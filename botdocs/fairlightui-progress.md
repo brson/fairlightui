@@ -104,90 +104,24 @@ parts that reach into M0 are done:
 - Snapshots print an sRGB hue plus an explicit `x2.50` factor above white, so
   an HDR value can never be mistaken for a clamped one in a diff.
 
-### Authoring model
+### Authoring model, materials and emission
 
-Two rules, both enforced by the compiler rather than remembered:
+Moved to **`botdocs/fairlightui-authoring.md`**, which is the guide for
+building a UI on this rather than a status log. In brief, and all done:
 
-1. A surface's colour is an `Albedo`. `Albedo::hex` of a value outside the
-   physical range (0.02 coal to 0.9 snow) **fails to build**, with a message
-   pointing at `Emission`.
-2. Anything brighter or more saturated than paint is an `Emission`: a hue plus
-   a strength in multiples of diffuse white.
-
-What an author does *not* have to know is the scaling, because there is none.
-The rig is normalized so a flat, non-emissive surface returns its albedo, and
-the SDR tone curve is the identity below its knee, so an authored `#3f3f3f`
-reaches the display as `#3f3f3f`. First byte of drift is around `#e8e8e8`,
-which is snow. `authored_albedo_reaches_the_display_unchanged` asserts it.
-
-Materials are fixed ids (`theme::material::ALUMINIUM`), so no widget takes a
-`&Materials` parameter any more.
-
-`tests/snapshots/swatches.txt` is the contact sheet: every authored value with
-what SDR and a 4x HDR display actually receive. It is how you answer "what
-will I get" without a GPU.
-
-### What an author writes
-
-Per element, three things:
-
-| | what it is | example |
-| --- | --- | --- |
-| **colour** | `Albedo` for a surface, `Emission` for something that glows | `Albedo::hex(0x3f3f3f)` |
-| **material** | one const; how the surface responds to light | `material::ANODISED` |
-| **relief** | how proud it sits, and the shape of that | `elevation::KNOB`, `Profile::Dome` |
-
-Once, globally: the lighting rig and the material table.
-
-A `Material` is three numbers and nothing else. `roughness` does most of the
-visible work. `metallic` is 0 or 1 and is not a style knob — it changes what
-the base colour *means*. `specular` is dielectric reflectance on the usual
-0-to-1 remapping where 0.5 is the 4% almost everything has; leave it there.
-
-Emission is **not** on the material. A material says how a surface responds to
-light; emission is light it makes. It was on both and getting multiplied,
-which is why there was a "backlit" pseudo-material. Now `Surface::emissive` is
-the whole story, an indicator's lens is the glossy plastic it actually is, and
-one lens serves every brightness. An indicator's "off" state is
-`Emission::DIM` rather than zero, because a lens is still a lens when unlit.
-
-### Metals are a separate case
-
-`metallic` changes what a base colour *means*, and checking albedo alone
-misses it. A dielectric returns light twice: a few percent bounces off the
-surface colourlessly, and the rest enters, scatters and comes back out
-coloured — that second path is diffuse albedo. A metal's free electrons
-absorb transmitted light within a fraction of a wavelength, so there is no
-second path at all: no diffuse, and the base colour is the *specular*
-reflectance instead. Real metals sit at 0.5 to 1.0 — aluminium 0.92, silver
-0.97, gold 1.0 red falling to 0.34 blue.
-
-Our knob was flagged `metallic: 1.0` with a base colour of 0.055, describing
-a metal seventeen times too dark to exist. It is anodised aluminium, and
-anodising grows an oxide layer that is a dielectric, so it is now
-`metallic: 0.0` with the same dark albedo. A genuine `bare-aluminium` with
-the correct F0 exists alongside it for anything that should read as raw
-metal.
-
-`is_plausible_pairing` checks the two together and is asserted over the
-theme, so an impossible surface cannot be reintroduced.
-
-### Emission is rationed to the display
-
-Building the sheet exposed a real problem. An emitter asking for 6x diffuse
-white on an SDR panel has to be brought under 1.0 by the tone curve, and the
-only currency it has is saturation: `#4fc3f7` arrived as `#b3e0fe`, saturation
-0.30 against the authored 0.68.
-
-So an author writes *intent* and `OutputTransform::grant_emission` decides
-what the display can pay: as much over-white as there is headroom, plus a
-small allowance so an SDR indicator still reads as lit. The accent now arrives
-at `#64c7f7` on SDR, keeping 0.60 of its 0.68, and at `#9fffff` on a 4x
-display where it genuinely glows.
-
-An emitter's lens is also dark when undriven (`LENS_REFLECTANCE`), because a
-lens that reflects as brightly as it glows has nowhere to go when it lights
-up.
+- Colours are typed by meaning. `Albedo` is range-checked at compile time;
+  `Emission` is a hue plus a strength in multiples of diffuse white.
+- A `Material` is three numbers — roughness, metallic, specular — and holds no
+  emission, because emission is light a surface makes rather than how it
+  responds to light.
+- `metallic` changes what the base colour means, so `is_plausible_pairing`
+  checks colour against material. It caught our knob being flagged as a metal
+  seventeen times too dark to exist; it is anodised, which is a dielectric.
+- Emission strength is intent. `grant_emission` gives out as much over-white as
+  the display has headroom for, because forcing an authored 6x through an SDR
+  tone curve costs saturation.
+- `tests/snapshots/swatches.txt` shows every authored value beside what SDR and
+  a 4x HDR display receive.
 
 ### The palette is albedo now
 

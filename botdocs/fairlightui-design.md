@@ -9,9 +9,14 @@ Developed in-tree under `crates/fairlightui-*`, but **not synth4-scoped**: no
 dependency may point at a synth4 crate, and the tree moves to its own
 repository once the MVP lands.
 
-Background: `botdocs/report-slint-material-metadata.md` (why extending Slint
-doesn't get us there) and `botdocs/report-custom-ui-toolkit.md` (the measured
-feature surface and the licensing case for owning the stack).
+**Building a UI on this?** Read `botdocs/fairlightui-authoring.md` instead.
+This document is about why the toolkit is shaped the way it is.
+
+Companion documents: `botdocs/fairlightui-progress.md` (status against the
+milestones), `botdocs/fairlightui-bibliography.md` (the reading), and the two
+reports that led here — `botdocs/report-slint-material-metadata.md` (why
+extending Slint doesn't get us there) and `botdocs/report-custom-ui-toolkit.md`
+(the measured feature surface and the licensing case for owning the stack).
 
 ---
 
@@ -235,13 +240,29 @@ pub enum Paint {
 
 pub enum Brush { Solid(Color), Linear { from: Color, to: Color, angle: f32 } }
 
+// A colour is reflectance or emission, never "just a colour". Both are sRGB
+// literals; the types record what the number means and reject impossible
+// values at compile time. See botdocs/fairlightui-authoring.md.
+pub struct Albedo(Color);                                  // 0.02 to 0.9
+pub struct Emission { chroma: Color, strength: f32 }        // multiples of white
+
 pub struct Surface {
     pub elevation: f32,        // logical px, relative to the parent plane
     pub profile:   Profile,    // how elevation varies across the shape
     pub material:  MaterialId, // index into the material LUT
+    pub emissive:  f32,        // light produced, 0 for an ordinary surface
 }
 
 pub enum Profile { Flat, Dome, Bevel(f32), Groove(f32) }
+
+// How a surface *responds* to light. Emission is not here: that is light the
+// surface makes, and it belongs to the node.
+pub struct Material {
+    pub name:      &'static str,
+    pub roughness: f32,  // 0 mirror, 1 diffuse
+    pub metallic:  f32,  // 0 or 1; changes what the base colour means
+    pub specular:  f32,  // dielectric reflectance, 0.5 is the usual 4%
+}
 
 pub struct Semantics {
     pub role:    Role,          // Knob, Slider, Button, Label, Meter, Group, None
@@ -254,6 +275,17 @@ pub struct Semantics {
 `Profile` is what collapses the knob. `heightmap.rs` already has a dome
 shader for ellipses; generalizing it to a per-node profile is what lets six
 nested gradient circles become one circle with `Profile::Dome`.
+
+**Colour is reflectance, not pixels.** A node's colour is albedo, and what
+reaches a display is `albedo * irradiance + albedo * emission`, encoded by the
+output transform. Authoring finished pixels instead would mean the deferred
+pass adds occlusion and specular on top of something already drawn as lit, the
+light-angle control cannot move a highlight that was painted in, and there is
+no principled difference between a surface that is pale and one that is
+glowing — which is the distinction the HDR requirement is about.
+
+The rig (`Lighting::STUDIO`) is normalized so a flat front-facing surface
+returns its albedo unchanged, so a palette is still picked by eye.
 
 **Arena, not `Vec<Node>` children.** The tree is
 `{ nodes: Vec<Node>, kids: Vec<NodeId> }` built through a `Builder` whose
@@ -409,12 +441,21 @@ Consequences of the switch:
   converts sRGB literals on the way in through a 256-entry const table so
   themes stay constants. Nothing downstream sees a non-linear value. Alpha is
   coverage, so it stays in 0 to 1.
+- **Colours are typed by meaning.** `Albedo` is checked against the physical
+  range for a surface at compile time; `Emission` carries a hue and a strength
+  in multiples of diffuse white. `botdocs/fairlightui-authoring.md` is the
+  guide for using them.
 - **`darker`/`brighter` scale light**, so `darker(1.0)` really is half. This
   is a deliberate break from Slint's HSV-value manipulation.
-- **Emission is a multiple of diffuse white.** `Material::emissive` is
-  unbounded — the backlit material sits at 6.0 — and `Surface::emissive` is a
-  per-node multiplier so one material serves controls driven to different
-  brightnesses. A meter fill sets it from the signal.
+- **Emission is a multiple of diffuse white**, and lives on the node rather
+  than the material: a material says how a surface responds to light, and
+  emission is light it makes. An emitter's lens reflects only a fraction of
+  its own hue, so an idle indicator is a dark tinted window.
+- **Strength is intent, not a promise.** `OutputTransform::grant_emission`
+  hands out as much over-white as the display has headroom for, plus a small
+  allowance so an SDR indicator still reads as lit. Forcing an authored 6x
+  through an SDR tone curve costs saturation — an accent arrives as a pale
+  wash — so the display is asked what it can pay.
 - **Render targets** are `Rgba16Float` for color, not `Rgba8`. The G-buffer
   keeps its `Rgba16Float` second attachment for elevation and material id.
 - **Bloom moves before the tone curve** and thresholds in absolute terms
@@ -430,13 +471,24 @@ Three, selected at runtime from surface capabilities:
 1. **HDR, scRGB or PQ.** Scale by the reference white level, no tone curve for
    in-range content, a gentle rolloff approaching peak luminance. Emissives
    exceed paper white because the display can show it.
-2. **SDR.** **Khronos PBR Neutral.** Our case is its stated case: sRGB-authored
-   colors that must land exactly, well-exposed, grayscale-ish lighting. ACES
-   and AgX both lose saturation, and because our inputs are Rec.709-bounded,
-   they make bright yellows, greens and blues unreachable — a theme color
-   would come out wrong. PBR Neutral does not compensate for the Abney effect,
-   so very bright reds go pink and blues purple; AgX does compensate but
-   over-rotates blue toward cyan even when nothing is desaturating.
+2. **SDR.** **Khronos PBR Neutral, without its black toe.** Our case is its
+   stated case: sRGB-authored colors that must land exactly, well-exposed,
+   grayscale-ish lighting. ACES and AgX both lose saturation, and because our
+   inputs are Rec.709-bounded, they make bright yellows, greens and blues
+   unreachable — a theme color would come out wrong. PBR Neutral does not
+   compensate for the Abney effect, so very bright reds go pink and blues
+   purple; AgX does compensate but over-rotates blue toward cyan even when
+   nothing is desaturating.
+
+   The published operator subtracts a black offset before compressing, which
+   is a filmic toe meant for captured content with a real black point.
+   Measured against a dark synthetic UI it is unusable: `#101014` becomes
+   `#010107` and `#262626` becomes `#080808`. The compression above the knee
+   is what the operator was chosen for and is kept; the toe is not, and
+   `pbr_neutral_toe_offset` carries the measurement. Note that diffuse white
+   maps to 0.88 rather than 1.0, deliberately: white is the brightest
+   *diffuse* surface, and a UI whose white already sits at the ceiling has
+   nowhere to put a glow.
 3. **Linear/none**, for tests and for the snapshot harness.
 
 Khronos' own guidance suggests splitting transforms per pass — neutral for
