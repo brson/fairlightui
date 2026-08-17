@@ -179,7 +179,7 @@ fn main_view(
             Node::fill(Style::stack().grow(1.0), theme::BG_INSET).surface(Surface {
                 elevation: elevation::METER_INSET,
                 profile: Profile::Groove(2.0),
-                material: MaterialId::DEFAULT,
+                ..Surface::FLAT
             }),
             |b| {
                 b.child(
@@ -202,6 +202,7 @@ fn main_view(
                                 marks: in_marks,
                                 scale: s,
                                 marks_height: mh,
+                                mats,
                             },
                         );
                         stereo_meter(
@@ -215,6 +216,7 @@ fn main_view(
                                 marks: gr_marks,
                                 scale: s,
                                 marks_height: mh,
+                                mats,
                             },
                         );
                         stereo_meter(
@@ -228,6 +230,7 @@ fn main_view(
                                 marks: in_marks,
                                 scale: s,
                                 marks_height: mh,
+                                mats,
                             },
                         );
                     },
@@ -425,6 +428,28 @@ fn every_elevated_command_carries_its_accumulated_height() {
         })
         .expect("the knob body");
     assert_eq!(knob_elev, elevation::PANEL + elevation::KNOB);
+}
+
+#[test]
+fn a_hot_meter_emits_more_light_than_white() {
+    // The HDR requirement, stated as a test: a meter near the top of its range
+    // must ask for more light than a diffuse white surface can reflect, so the
+    // output transform has something to roll off and a display with headroom
+    // has something to show.
+    let mats = Materials::new();
+    let hot = State { in_db: (18.0, 18.0), ..Default::default() };
+    let (list, _) = build(&hot, NATIVE);
+    let emit = list
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { physical, .. } if physical.material == mats.emissive => {
+                Some(physical.emissive * mats.table.get(mats.emissive).emissive)
+            }
+            _ => None,
+        })
+        .fold(0.0f32, f32::max);
+    assert!(emit > 1.0, "hottest emissive surface only reached {emit}x diffuse white");
 }
 
 #[test]

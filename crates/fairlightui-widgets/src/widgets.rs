@@ -20,6 +20,7 @@ pub fn panel(b: Build<'_>, style: Style, mats: &Materials, inset: bool) -> NodeI
             elevation: elev,
             profile: Profile::Bevel(2.0),
             material: mats.plastic,
+            ..Surface::FLAT
         }),
         |_| {},
     )
@@ -39,6 +40,7 @@ pub fn panel_with(
             elevation: elev,
             profile: Profile::Bevel(2.0),
             material: mats.plastic,
+            ..Surface::FLAT
         }),
         f,
     )
@@ -99,6 +101,7 @@ pub fn knob(b: Build<'_>, k: Knob<'_>) -> NodeId {
                             elevation: elevation::KNOB,
                             profile: Profile::Dome,
                             material: k.mats.aluminium,
+                            ..Surface::FLAT
                         })
                         .semantics(
                             Semantics::new(Role::Knob)
@@ -155,13 +158,21 @@ fn pointer_path(value: f32) -> Arc<[PathCmd]> {
 /// The fill is sized as a fraction of the track rather than in pixels, so the
 /// widget does not need to know its own resolved height. The Slint version
 /// needed the same thing and got it from a property binding.
-pub fn meter_bar(b: Build<'_>, accent: Color, level: f32, top_down: bool, width: f32) -> NodeId {
+pub fn meter_bar(
+    b: Build<'_>,
+    accent: Color,
+    level: f32,
+    top_down: bool,
+    width: f32,
+    mats: &Materials,
+) -> NodeId {
     let level = level.clamp(0.0, 1.0);
     b.child(
         Node::fill(Style::stack().w(width).grow(0.0), theme::BG.darker(0.5)).surface(Surface {
             elevation: elevation::TRACK,
             profile: Profile::Groove(1.0),
             material: MaterialId::DEFAULT,
+            ..Surface::FLAT
         }),
         |b| {
             // Pinning the fill to the top or the bottom is what makes a
@@ -180,7 +191,14 @@ pub fn meter_bar(b: Build<'_>, accent: Color, level: f32, top_down: bool, width:
             };
             style.width = Dim::Pct(1.0);
             style.height = Dim::Pct(level);
-            b.leaf(Node::fill(style, accent).surface(Surface::FLAT));
+            // The fill is backlit and driven by the signal: a meter near the
+            // top emits several times diffuse white, which is what makes it
+            // read as a lit bar rather than a coloured rectangle. On an SDR
+            // display the output transform rolls it off; given headroom it
+            // simply is brighter than the panel around it.
+            b.leaf(Node::fill(style, accent).surface(
+                Surface::FLAT.with_material(mats.emissive).with_emissive(0.25 + level * 0.75),
+            ));
         },
     )
 }
@@ -212,6 +230,7 @@ pub struct StereoMeter<'a> {
     /// set it. Without reactive bindings, geometry that used to be read back
     /// from layout is computed by the caller instead.
     pub marks_height: f32,
+    pub mats: &'a Materials,
 }
 
 pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
@@ -226,13 +245,13 @@ pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
             b.child(
                 Node::new(Style::row().gap(2.0 * s).grow(1.0).justify(Justify::Center)),
                 |b| {
-                    meter_bar(b, m.accent, m.left, m.top_down, 24.0 * s);
+                    meter_bar(b, m.accent, m.left, m.top_down, 24.0 * s, m.mats);
                     b.child(Node::new(Style::stack().w(28.0 * s)), |b| {
                         for (text, pos) in m.marks {
                             scale_mark(b, text, *pos, m.marks_height, s);
                         }
                     });
-                    meter_bar(b, m.accent, m.right, m.top_down, 24.0 * s);
+                    meter_bar(b, m.accent, m.right, m.top_down, 24.0 * s, m.mats);
                 },
             );
             b.leaf(Node::text(
@@ -290,6 +309,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider<'_>) -> NodeId {
                         elevation: elevation::TRACK,
                         profile: Profile::Groove(1.0),
                         material: MaterialId::DEFAULT,
+                        ..Surface::FLAT
                     }),
                 );
 
@@ -312,6 +332,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider<'_>) -> NodeId {
                                         elevation: elevation::DETENT_DOT,
                                         profile: Profile::Dome,
                                         material: r.mats.plastic,
+                                        ..Surface::FLAT
                                     }),
                                 |b| {
                                     let inset = (rim - dot) / 2.0;
@@ -400,6 +421,7 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
                         elevation: elevation::SLIDER_THUMB,
                         profile: Profile::Dome,
                         material: t.material,
+                        ..Surface::FLAT
                     })
                     .semantics(t.semantics),
             );
@@ -452,6 +474,7 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider<'_>) -> NodeId {
                     elevation: elevation::TRACK,
                     profile: Profile::Groove(1.0),
                     material: MaterialId::DEFAULT,
+                    ..Surface::FLAT
                 }),
             );
 
@@ -505,6 +528,7 @@ pub fn toolbar_button(
                 elevation: elevation::BUTTON,
                 profile: Profile::Bevel(1.5),
                 material: if active { mats.emissive } else { mats.plastic },
+                ..Surface::FLAT
             })
             .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
         |b| {
@@ -636,7 +660,7 @@ mod tests {
         let list = flatten_of(
             |b| {
                 b.child(Node::new(Style::row().at(0.0, 0.0).size(24.0, 100.0)), |b| {
-                    meter_bar(b, theme::ACCENT_INPUT, 0.25, false, 24.0);
+                    meter_bar(b, theme::ACCENT_INPUT, 0.25, false, 24.0, &Materials::new());
                 });
             },
             100.0,
@@ -661,7 +685,7 @@ mod tests {
         let list = flatten_of(
             |b| {
                 b.child(Node::new(Style::row().at(0.0, 0.0).size(24.0, 100.0)), |b| {
-                    meter_bar(b, theme::ACCENT_GR, 0.25, true, 24.0);
+                    meter_bar(b, theme::ACCENT_GR, 0.25, true, 24.0, &Materials::new());
                 });
             },
             100.0,

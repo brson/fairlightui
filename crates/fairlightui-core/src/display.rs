@@ -22,11 +22,25 @@ use crate::text::TextSpec;
 /// [`Surface`] on a node holds a delta. Material does not inherit: elevation is
 /// a displacement and composes, a material is a property of one surface and
 /// does not.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Physical {
     pub elevation: f32,
     pub profile: Profile,
     pub material: MaterialId,
+    /// Multiplier on the material's emissive term, so one backlit material can
+    /// serve controls driven to different brightnesses.
+    pub emissive: f32,
+}
+
+impl Default for Physical {
+    fn default() -> Self {
+        Physical {
+            elevation: 0.0,
+            profile: Profile::Flat,
+            material: MaterialId::DEFAULT,
+            emissive: 1.0,
+        }
+    }
 }
 
 /// One drawing command in absolute coordinates.
@@ -211,8 +225,20 @@ fn corners_str(c: &Corners) -> String {
 }
 
 fn color_str(c: &Color) -> String {
-    let [r, g, b, a] = c.to_rgba8();
-    if a == 255 { format!(" #{r:02x}{g:02x}{b:02x}") } else { format!(" #{r:02x}{g:02x}{b:02x}{a:02x}") }
+    // Print the sRGB hue and, separately, how far past diffuse white it goes.
+    // An HDR value would otherwise be indistinguishable from a clamped one in
+    // a snapshot, which is exactly the mistake worth catching.
+    let k = c.over_white_factor();
+    let [r, g, b, a] = if k > 1.0 { c.scale(1.0 / k).to_srgb8() } else { c.to_srgb8() };
+    let mut s = if a == 255 {
+        format!(" #{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!(" #{r:02x}{g:02x}{b:02x}{a:02x}")
+    };
+    if k > 1.0 {
+        let _ = write!(s, " x{k:.2}");
+    }
+    s
 }
 
 fn brush_str(b: &Brush) -> String {
@@ -244,6 +270,9 @@ fn phys_str(p: &Physical) -> String {
     }
     if p.material != MaterialId::DEFAULT {
         let _ = write!(s, " mat={}", p.material.0);
+        if p.emissive != 1.0 {
+            let _ = write!(s, " emit={}", f(p.emissive));
+        }
     }
     s
 }
@@ -285,6 +314,7 @@ fn emit(
         elevation: parent_elevation + node.surface.elevation,
         profile: node.surface.profile,
         material: node.surface.material,
+        emissive: node.surface.emissive,
     };
 
     if !clip.intersect(&rect).is_empty() || rect.is_empty() {

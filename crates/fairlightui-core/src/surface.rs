@@ -36,23 +36,44 @@ impl MaterialId {
 /// accumulates down the tree, so a panel raises its whole group and a knob
 /// inside it raises further. This mirrors the additive accumulation the
 /// existing height-map renderer already does in the framebuffer.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Surface {
     pub elevation: f32,
     pub profile: Profile,
     pub material: MaterialId,
+    /// Per-node multiplier on the material's emissive term.
+    ///
+    /// The material says what a backlit button is made of; this says how hard
+    /// this particular one is driven, so a meter LED can track its signal
+    /// without a material per brightness. 1.0 leaves the material alone.
+    pub emissive: f32,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Surface::FLAT
+    }
 }
 
 impl Surface {
-    pub const FLAT: Surface =
-        Surface { elevation: 0.0, profile: Profile::Flat, material: MaterialId::DEFAULT };
+    pub const FLAT: Surface = Surface {
+        elevation: 0.0,
+        profile: Profile::Flat,
+        material: MaterialId::DEFAULT,
+        emissive: 1.0,
+    };
 
     pub fn raised(elevation: f32) -> Self {
         Surface { elevation, ..Surface::FLAT }
     }
 
     pub fn dome(elevation: f32) -> Self {
-        Surface { elevation, profile: Profile::Dome, material: MaterialId::DEFAULT }
+        Surface { elevation, profile: Profile::Dome, ..Surface::FLAT }
+    }
+
+    /// Drive this surface's emission, as a multiple of its material's.
+    pub fn with_emissive(self, emissive: f32) -> Self {
+        Surface { emissive, ..self }
     }
 
     pub fn with_material(self, material: MaterialId) -> Self {
@@ -78,7 +99,12 @@ pub struct Material {
     pub metallic: f32,
     /// Specular intensity for dielectrics.
     pub specular: f32,
-    /// Self-illumination, added after lighting.
+    /// Self-illumination as a multiple of diffuse white, added after lighting.
+    ///
+    /// Unbounded: 1.0 is as bright as a fully lit white surface, and the
+    /// values that make a backlit control read as genuinely luminous are
+    /// several times that. Whether the display can show it is the output
+    /// transform's problem, not this table's.
     pub emissive: f32,
 }
 

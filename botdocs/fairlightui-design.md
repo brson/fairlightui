@@ -78,10 +78,10 @@ I had planned a swash glyph atlas. Three things make Slug clearly better here:
 the patent to the public domain via a terminal disclaimer effective
 **2026-03-17**, with reference vertex/fragment shaders released under MIT. It
 is now unencumbered for any purpose. There is Rust prior art in
-[`sluggrs`](https://github.com/folknor/sluggrs) (MIT/Apache/Zlib) — WGSL and
-wgpu-only, so not directly usable against our glow/OpenGL stack, but it
-confirms the port is tractable and that `skrifa` is the right crate for
-outline extraction.
+[`sluggrs`](https://github.com/folknor/sluggrs) (MIT/Apache/Zlib), a WGSL and
+wgpu implementation over `skrifa` and `cosmic-text`. §3A.3 moves the backend
+to wgpu for unrelated reasons, which makes that port directly relevant rather
+than merely indicative.
 
 Storage is modest for Latin: the paper measures Arial (3223 glyphs, 894 KB
 `.ttf`) at a 4096×11 curve texture plus a 4096×55 band texture, 1549 KB of
@@ -337,6 +337,123 @@ returns the topmost `Id` whose `Semantics::actions` accepts pointer input.
 
 ---
 
+## 3A. HDR
+
+A hard requirement: emissive elements must genuinely exceed diffuse white, not
+merely be the palest thing that still fits in 8 bits. This has consequences at
+every layer, and one of them invalidates a backend choice made in §4.
+
+### 3A.1 Two separable things
+
+**An HDR pipeline** means compositing in unbounded linear light at floating
+point, running bloom before any tone curve, and applying an output transform
+last. This works on every backend and on every display, and it is most of the
+perceptual win: highlights bloom correctly instead of clipping per channel,
+and a hue does not skew as it brightens.
+
+**HDR output** means values above SDR white actually reach the panel. That is
+gated by the platform, the display, and — for a plugin — the host.
+
+Design accordingly: **the pipeline is always HDR; the output transform is a
+swappable last stage.** SDR is then one output transform among several rather
+than a different renderer.
+
+### 3A.2 Platform reality for output
+
+| Platform | Mechanism | Verdict for a plugin |
+| --- | --- | --- |
+| macOS | EDR, opted into **per `CAMetalLayer`**: `wantsExtendedDynamicRangeContent = true`, an extended-linear colorspace, and an `rgba16Float` pixel format. Detect via `NSScreen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1`. | **Workable.** A child view can set it on its own backing layer. Caveat: enabling it on any on-screen layer flips the whole screen's compositor into EDR, changing how the *host* and other apps composite. `currentEDRHeadroom` ramps over seconds and depends on brightness at layer creation, so re-evaluate on brightness and screen changes. |
+| Windows | DXGI **flip-model** swapchain is mandatory; bitblt goes through a redirection surface and loses the range. FP16 defaults to `RGB_FULL_G10_NONE_P709` (scRGB); `R10G10B10A2` needs an explicit `SetColorSpace1(G2084_P2020)`. | **Workable but conditional.** `CreateSwapChainForComposition` decouples from the parent's redirection surface and is the robust route for an embedded child. Output is clamped unless the *desktop* is in Advanced Color mode — the host's own SDR-ness matters less than the system state. WDDM 2.7+ / 3.0+. |
+| Linux/X11 | None, and none planned. | **Not available.** |
+| Linux/Wayland | `color-management-v1`, merged Feb 2025 in wayland-protocols 1.41, still formally in testing. Reaches applications through EGL and Vulkan. Needs a compositor that implements it plus Mesa 25.1+ or NVIDIA 595.58.03+. | **Emerging.** Treat as opportunistic. |
+
+### 3A.3 This kills OpenGL
+
+§4 chose glow and OpenGL because they were already in the tree. OpenGL has no
+standard HDR swapchain: it is deprecated on macOS where EDR lives in
+CoreAnimation and Metal, has no Advanced Color presentation path on Windows,
+and on Wayland the color-management work reaches applications through EGL and
+Vulkan rather than GL.
+
+**M1 targets wgpu instead.** wgpu now exposes exactly what is needed:
+`SurfaceConfiguration::color_space`, `SurfaceCapabilities` reporting supported
+spaces, `SurfaceColorSpace::{ExtendedSrgbLinear, ExtendedSrgb, Bt2100Pq}` with
+`is_hdr()`, and `Surface::display_hdr_info` returning peak nits, SDR-white
+nits, EDR headroom and primaries. `Bt2100Pq` works on Vulkan, DX12 and Metal;
+encoded extended sRGB on Vulkan, Metal and WebGPU but not DX12. There is a
+`03_hdr_surface` example that prints capabilities and draws a luminance ramp.
+
+Note the most common setup error, worth stating once: **`ExtendedSrgbLinear`
+is scRGB and takes linear values; `ExtendedSrgb` is the same range
+sRGB-encoded.** Our shaders write linear, so it is the former.
+
+Consequences of the switch:
+
+- **Slug becomes easier, not harder.** The port target is WGSL rather than
+  GLSL 130, and [`sluggrs`](https://github.com/folknor/sluggrs) is already a
+  WGSL/wgpu Slug implementation over `skrifa` and `cosmic-text`, triple
+  licensed MIT/Apache/Zlib. It goes from "proves the port is tractable" to
+  "possibly usable directly".
+- **baseview must move.** It is pinned at `237d323` with raw-window-handle
+  0.5; wgpu needs 0.6. Commit `2436a6d` deliberately deferred that upgrade
+  because it also renames `WindowHandle`, `WindowOpenOptions` and
+  `open_parented`, and replaces `WindowScalePolicy` with
+  `fallback_scale_factor`. HDR makes that upgrade a prerequisite rather than
+  a nicety. It is also the right moment to revisit the `ScaleFactor(1.0)` pin
+  forced by the Mesa viewport bug, since the GL path causing it is going away.
+- The FBO-redirect hack disappears either way, since we own the surface.
+
+### 3A.4 Working space and encoding
+
+- **Colors are unbounded linear.** `Color` stores linear light; `Color::hex`
+  converts sRGB literals on the way in through a 256-entry const table so
+  themes stay constants. Nothing downstream sees a non-linear value. Alpha is
+  coverage, so it stays in 0 to 1.
+- **`darker`/`brighter` scale light**, so `darker(1.0)` really is half. This
+  is a deliberate break from Slint's HSV-value manipulation.
+- **Emission is a multiple of diffuse white.** `Material::emissive` is
+  unbounded — the backlit material sits at 6.0 — and `Surface::emissive` is a
+  per-node multiplier so one material serves controls driven to different
+  brightnesses. A meter fill sets it from the signal.
+- **Render targets** are `Rgba16Float` for color, not `Rgba8`. The G-buffer
+  keeps its `Rgba16Float` second attachment for elevation and material id.
+- **Bloom moves before the tone curve** and thresholds in absolute terms
+  rather than on a 0-to-1 luminance. The current `postfx.rs` screen-blends
+  bloom onto encoded values, which is wrong twice over.
+- **Dither moves after the output transform**, at output bit depth, where it
+  is meaningful.
+
+### 3A.5 Output transforms
+
+Three, selected at runtime from surface capabilities:
+
+1. **HDR, scRGB or PQ.** Scale by the reference white level, no tone curve for
+   in-range content, a gentle rolloff approaching peak luminance. Emissives
+   exceed paper white because the display can show it.
+2. **SDR.** **Khronos PBR Neutral.** Our case is its stated case: sRGB-authored
+   colors that must land exactly, well-exposed, grayscale-ish lighting. ACES
+   and AgX both lose saturation, and because our inputs are Rec.709-bounded,
+   they make bright yellows, greens and blues unreachable — a theme color
+   would come out wrong. PBR Neutral does not compensate for the Abney effect,
+   so very bright reds go pink and blues purple; AgX does compensate but
+   over-rotates blue toward cyan even when nothing is desaturating.
+3. **Linear/none**, for tests and for the snapshot harness.
+
+Khronos' own guidance suggests splitting transforms per pass — neutral for
+surfaces, filmic for HDR effects — and the deferred pass is already a natural
+seam for that if the single-transform result disappoints.
+
+### 3A.6 What HDR does not change
+
+The display list, the layout engine, hit-testing, semantics and the snapshot
+harness are all unaffected: they carry colors, and colors got a wider range.
+The snapshot format prints an sRGB hue plus an explicit `x2.50` factor when a
+value exceeds white, so an HDR value can never be mistaken for a clamped one
+in a diff.
+
+
+---
+
 ## 4. Dependencies
 
 Small, single-purpose, permissive. No integrated vendor stack.
@@ -346,9 +463,9 @@ Small, single-purpose, permissive. No integrated vendor stack.
 | Layout | **taffy** 0.10 | MIT | Already in our `Cargo.lock` (Slint pulls it in). Covers flex row/column, gap, padding, align, grow, %, and `position: absolute` with 4-sided inset — which is exactly the `x: inset; width: parent.width - inset*2` idiom throughout the knob and panel rims. Text measured via `compute_layout_with_measure`. |
 | Text shaping/layout/editing | **parley** | Apache-2.0/MIT | Shaping, line breaking, bidi, and `parley::editing` (`Cursor`, `Selection`, `PlainEditor`, IME). Removes the largest single effort item. |
 | Glyph outlines | **skrifa** | Apache-2.0/MIT | Outline extraction for Slug's curve/band textures. |
-| Glyph rasterization | **Slug**, ported | patent public domain 2026-03-17; MIT reference shaders | §2.1. |
+| Glyph rasterization | **Slug**, ported to WGSL | patent public domain 2026-03-17; MIT reference shaders | §2.1. `sluggrs` is an existing WGSL/wgpu port. |
 | Path tessellation | **lyon** | MIT/Apache-2.0 | Four stroke-only polylines. |
-| GL | **glow** 0.17 | MIT | Already in use. |
+| GPU | **wgpu** | MIT/Apache-2.0 | Not glow: OpenGL has no HDR swapchain on any of our targets. See §3A.3. |
 
 **Not femtovg.** The earlier report proposed it as a bootstrap. With Slug for
 text and lyon for four paths, femtovg's remaining job is nothing, and pulling
@@ -374,8 +491,9 @@ crates/
   fairlightui-core/      Node, Surface, Semantics, display list, taffy,
                          hit-test, interactions. No GPU, no windowing.
   fairlightui-text/      parley + skrifa; glyph runs and Slug curve/band data.
-  fairlightui-gl/        glow backend: instanced rects, Slug shader, lyon
-                         paths, MRT G-buffer, deferred lighting.
+  fairlightui-gpu/       wgpu backend: instanced rects, Slug shader, lyon
+                         paths, MRT G-buffer, deferred lighting, output
+                         transforms.
   fairlightui-widgets/   knob, meter, sliders, panel, button, label.
   fairlightui-test/      snapshot + golden-image harness, UX audit.
   fairlightui-baseview/  plugin windowing.        (post-MVP)
@@ -423,8 +541,8 @@ material pass live and the fake rims deleted.** Nothing else.
 ### In scope
 
 - `fairlightui-core`: node arena, taffy, display list, hit-test, interactions
-- `fairlightui-gl`: instanced rounded rects with MRT G-buffer, clip stack,
-  Slug text, lyon paths, deferred lighting (ported `postfx.rs`)
+- `fairlightui-gpu`: instanced rounded rects with MRT G-buffer, clip stack,
+  Slug text, lyon paths, deferred lighting, HDR and SDR output transforms
 - `fairlightui-text`: parley layout, skrifa outlines, Slug data prep
 - `fairlightui-widgets`: knob, meter bar, stereo meter, response slider,
   config slider, panel, button, label, path
@@ -456,12 +574,12 @@ post-MVP and all are needed before `synth4-wt-app` can move.
 | # | Content | Est. | Exit criterion |
 | --- | --- | --- | --- |
 | M0 | Core data model, taffy, display-list flattening, snapshot harness. No GPU. | 2 wk | Compressor layout reproduced as a snapshot test matching Slint's geometry within a pixel. |
-| M1 | GL backend: instanced rects, MRT, clip, deferred lighting ported. Text as boxes. | 2 wk | Compressor renders recognizably; AO/specular driven by real per-node elevation. |
-| M2 | Text: parley layout, Slug shader ported to GLSL, atlas fallback behind the same trait. | 2-3 wk | All 15 labels render at arbitrary fractional scale; glyph coverage present in RT1. |
+| M1 | wgpu backend: instanced rects, MRT G-buffer, clip, deferred lighting, output transforms. Text as boxes. | 3 wk | Compressor renders recognizably; AO/specular driven by real per-node elevation. |
+| M2 | Text: parley layout, Slug shader in WGSL, atlas fallback behind the same trait. | 2-3 wk | All 15 labels render at arbitrary fractional scale; glyph coverage present in RT1. |
 | M3 | Interactions, hit-test, bindings, CLAP gestures, lyon paths. | 1-2 wk | Knob/slider drags match current feel; host records automation as gestures. |
 | M4 | Widget set, port the compressor, delete the list above, ship. | 1-2 wk | Plugin runs on fairlightui; Slint removed from `synth4-effects`. |
 
-**8-11 weeks to MVP.** The line counts are modest; the schedule is dominated
+**9-12 weeks to MVP**, the extra week being the wgpu backend and output transforms. The line counts are modest; the schedule is dominated
 by pixel alignment, drag feel, and text quality.
 
 ### Sequencing notes
@@ -472,7 +590,7 @@ by pixel alignment, drag feel, and text quality.
   across reloads — that avoids the Rust ABI problem entirely and is enough for
   the pixel work.
 - **M2 is the risk.** Porting Slug's fragment shader from the MIT reference
-  HLSL to GLSL 130 is the one genuinely novel piece. Mitigate by defining a
+  HLSL to WGSL is the one genuinely novel piece, though `sluggrs` may have done it already. Mitigate by defining a
   `TextBackend` trait in M0 with a swash-atlas implementation as the fallback,
   so M2 can slip without blocking M3/M4.
 - **Do not port `synth4-wt-app` during the MVP.** It stays on Slint. Two
@@ -493,9 +611,15 @@ by pixel alignment, drag feel, and text quality.
   and Lengyel makes it opt-in for text known to be large. Our text is 6-14 px
   before scale, so build the bands but skip the split.
 - **HiDPI.** The current pipeline is pinned to `ScaleFactor(1.0)` by the
-  Mesa/DRI3 viewport bug (`botdocs/gldebug.md`). That constraint is
-  independent of the toolkit, but a new toolkit is the right moment to handle
-  scale factor properly rather than inheriting the pin. Decide in M1.
+  Mesa/DRI3 viewport bug (`botdocs/gldebug.md`). Moving off GL removes the
+  cause, and the baseview upgrade §3A.3 forces replaces `WindowScalePolicy`
+  with `fallback_scale_factor`, which means something different. Handle scale
+  properly in M1 rather than inheriting the pin.
+- **HDR is conditional and must degrade silently.** X11 has no path at all,
+  Wayland's is new and compositor-dependent, Windows needs the desktop in
+  Advanced Color mode, and macOS EDR alters compositing for every app on the
+  screen. The SDR output transform is the common case and has to look right on
+  its own merits, not as a fallback that looks broken.
 - **We own the bugs.** That is the deal, and it is only a good deal because
   §1.2 is bounded. Every menu, dialog, table and tooltip added later weakens
   the argument. Revisit deliberately, not by drift.

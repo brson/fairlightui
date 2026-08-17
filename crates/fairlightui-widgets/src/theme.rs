@@ -74,12 +74,15 @@ impl Materials {
             specular: 0.5,
             emissive: 0.0,
         });
+        // Six times diffuse white. On an SDR display the output transform
+        // rolls this off to white; with headroom it is what makes an active
+        // control read as lit rather than merely pale.
         let emissive = table.push(Material {
             name: "backlit",
             roughness: 0.9,
             metallic: 0.0,
             specular: 0.2,
-            emissive: 1.0,
+            emissive: 6.0,
         });
         Materials { table, aluminium, plastic, paint, emissive }
     }
@@ -101,6 +104,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_backlit_material_exceeds_diffuse_white() {
+        // The whole point of the HDR pipeline: an active control emits more
+        // light than a white surface can reflect.
+        let m = Materials::new();
+        assert!(m.table.get(m.emissive).emissive > 1.0);
+        assert_eq!(m.table.get(m.plastic).emissive, 0.0);
+    }
+
+    #[test]
     fn materials_have_distinct_ids() {
         let m = Materials::new();
         let ids = [m.aluminium, m.plastic, m.paint, m.emissive];
@@ -116,9 +128,9 @@ mod tests {
     fn accents_survived_the_port_unchanged() {
         // These are the colors that carry meaning rather than fake lighting,
         // so they must match the Slint theme byte for byte.
-        assert_eq!(ACCENT_INPUT.to_rgba8(), [0x4f, 0xc3, 0xf7, 0xff]);
-        assert_eq!(ACCENT_GR.to_rgba8(), [0xff, 0x8a, 0x65, 0xff]);
-        assert_eq!(ACCENT_OUTPUT.to_rgba8(), [0xae, 0xd5, 0x81, 0xff]);
-        assert_eq!(TEXT_LABEL.to_rgba8(), [0x98, 0x98, 0xa8, 0xff]);
+        assert_eq!(ACCENT_INPUT.to_srgb8(), [0x4f, 0xc3, 0xf7, 0xff]);
+        assert_eq!(ACCENT_GR.to_srgb8(), [0xff, 0x8a, 0x65, 0xff]);
+        assert_eq!(ACCENT_OUTPUT.to_srgb8(), [0xae, 0xd5, 0x81, 0xff]);
+        assert_eq!(TEXT_LABEL.to_srgb8(), [0x98, 0x98, 0xa8, 0xff]);
     }
 }

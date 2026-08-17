@@ -12,7 +12,7 @@ Status against the milestones in `botdocs/fairlightui-design.md`.
 | `fairlightui-widgets` | 1377 | theme, materials, knob, meters, sliders, panel, button, plus the compressor port |
 | `fairlightui-test` | 392 | snapshot harness, UX audit |
 
-102 tests, clippy clean. `fairlightui-core`'s entire dependency tree is one
+107 tests, clippy clean. `fairlightui-core`'s entire dependency tree is one
 crate: taffy.
 
 ### Exit criterion
@@ -60,6 +60,12 @@ the argument for the format being readable:
 
 ## Open questions
 
+Parity with Slint is explicitly **not** a goal — the UIs are being redone —
+which retires two questions this file previously carried. Whether a panel
+overflows the same way Slint's does no longer matters, and neither does the
+`Stack` in-flow rule differing from a bare `Rectangle`'s. Both are now just
+fairlightui semantics, documented where they are defined.
+
 1. **Post-layout geometry.** `area-height: marks.height` in Slint is a binding
    resolved after layout. Without a reactive graph the caller computes it —
    see `marks_height` in `tests/compressor.rs`, guarded by a test so the
@@ -68,27 +74,44 @@ the argument for the format being readable:
    layout twice, or add a post-layout hook that can feed the next frame.
    **Needs a decision before the widget set grows.**
 
-2. **A panel overflows.** The RESPONSE heading lands 4.4px above its panel's
-   top edge: the column's content (59.6) exceeds the panel's inner height
-   (38.8) and `justify: center` overflows symmetrically. The Slint original
-   has the same arithmetic and would overflow too, but that is unverified —
-   it needs a side-by-side against a running plugin.
+2. **Overflow has no policy.** The RESPONSE heading lands 4.4px above its
+   panel because the column's content (59.6) exceeds the panel's inner height
+   (38.8) and `justify: center` overflows symmetrically. That is CSS
+   behaviour inherited from taffy. Whether fairlightui should clamp instead,
+   or warn, or leave it, is now a design choice rather than a fidelity
+   question — and the redesign may simply give the panel more room.
 
-3. **Stack in-flow rule.** A child of a `Stack` with no position is treated as
-   absolute at (0, 0) with an automatic size, so it sizes to content rather
-   than filling. Slint's bare `Rectangle` child fills. Widgets say `.pin(0.0)`
-   explicitly, which is clearer but is a place where a port can silently
-   differ from its source.
-
-4. **Text metrics are a stub.** `FixedMetrics` gives a deterministic advance
+3. **Text metrics are a stub.** `FixedMetrics` gives a deterministic advance
    of half the font size, which is what makes snapshots hermetic. Every
-   text-driven dimension in the snapshots is therefore *self-consistent but
-   not yet Slint-faithful*. Real metrics arrive with parley in M2, and the
-   snapshots will move when they do.
+   text-driven dimension is therefore self-consistent but not typographically
+   real. Parley lands in M2 and the snapshots move with it.
+
+## HDR
+
+Added as a hard requirement after M0; see §3A of the design document. The
+parts that reach into M0 are done:
+
+- `Color` is unbounded linear light. `Color::hex` converts sRGB literals
+  through a 256-entry const table, so themes stay constants and nothing
+  downstream sees an encoded value.
+- `darker`/`brighter` scale light rather than an HSV value, so `darker(1.0)`
+  is half.
+- `Material::emissive` is an unbounded multiple of diffuse white; the backlit
+  material sits at 6.0. `Surface::emissive` is a per-node multiplier, so one
+  material serves controls driven to different brightnesses.
+- Meter fills are backlit and driven by signal level, which is the showcase
+  case. A hot meter asks for roughly 6x diffuse white; a quiet one 1.5x.
+- Snapshots print an sRGB hue plus an explicit `x2.50` factor above white, so
+  an HDR value can never be mistaken for a clamped one in a diff.
+
+The consequential finding is that **OpenGL cannot deliver HDR output on any
+target we care about**, so M1 moves to wgpu. That forces the baseview upgrade
+commit `2436a6d` deferred, and makes `sluggrs` directly relevant to M2.
 
 ## Not started
 
-M1 (GL backend, MRT G-buffer, deferred lighting), M2 (parley, Slug, glyph
-coverage), M3 (input routing, CLAP gestures), M4 (ship the plugin). The
-config and FX views of the compressor are also unported; they are further
-grids of `config_slider`, which is covered by its own snapshot.
+M1 (wgpu backend, MRT G-buffer, deferred lighting, output transforms), M2
+(parley, Slug, glyph coverage), M3 (input routing, CLAP gestures), M4 (ship
+the plugin). The config and FX views of the compressor are also unported;
+they are further grids of `config_slider`, which is covered by its own
+snapshot.
