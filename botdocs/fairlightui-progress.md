@@ -233,6 +233,30 @@ the swatch sheet was flattering the renderer. It has one now, and
 
 Not drawn yet: text and paths, which are M2.
 
+### Animation, and the frame loop
+
+There is no animation system. The demo takes wall-clock seconds since start,
+runs it through a sine, and derives every moving value — knob angle, meter
+levels, slider positions — from that one scalar. The whole tree is rebuilt
+from it each frame, laid out, flattened and uploaded. That is the
+rebuild-per-frame model doing exactly what §2.2 of the design says it should,
+and nothing else is involved.
+
+Measured at the demo's 90 commands: **about 100us per frame** for rebuild,
+layout and flatten, or 0.6% of a 16.7ms budget
+(`cargo run --release -p fairlightui-view --example bench`). For scale,
+Spineless Traversal measures Chrome taking 2.1ms to *incrementally* lay out
+2301 nodes with 23 dirty.
+
+**The loop is wrong for a plugin, though.** It calls `request_redraw` at the
+end of every frame under `ControlFlow::Poll`, so it redraws forever whether or
+not anything changed, paced only by vsync. That is fine for a demo whose whole
+point is to move, and wasteful in an editor sitting idle — the Slint pipeline
+it replaces had a `glFinish` throttle for this exact reason. Wanted: redraw on
+state change or while an animation is in flight, and `ControlFlow::Wait`
+otherwise. Display-list diffing would also give damage tracking, which the
+design calls for and nothing implements yet.
+
 ### Running it
 
 ```sh
