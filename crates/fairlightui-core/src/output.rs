@@ -1,0 +1,422 @@
+//! Display capability and the output transform.
+//!
+//! The pipeline composites in unbounded linear light. This module is the last
+//! stage: it decides what the display can actually show and maps the scene
+//! into it. Keeping the decision and the tone curve here, on the CPU and under
+//! test, means the shader is a transliteration rather than the specification.
+//!
+//! HDR output is conditional everywhere and absent on some platforms, so the
+//! SDR transform is the common case and has to look right on its own merits.
+
+use crate::color::Color;
+
+/// What the display can currently show, in multiples of SDR white.
+///
+/// Both macOS and wgpu report headroom in these units: 1.0 means the display
+/// can show diffuse white and nothing brighter.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DisplayInfo {
+    /// What the display could reach if it were in HDR mode.
+    ///
+    /// On macOS this is `NSScreen.maximumPotentialExtendedDynamicRange-`
+    /// `ColorComponentValue`. It is the right value for the initial "can this
+    /// display do HDR at all" decision, because the current value only reports
+    /// real headroom once EDR content is already on screen.
+    pub potential_headroom: f32,
+    /// What is available right now.
+    ///
+    /// On macOS this is `NSScreen.maximumExtendedDynamicRange-`
+    /// `ColorComponentValue`, which is dynamic: it falls as SDR brightness
+    /// rises, since headroom is roughly peak brightness over SDR brightness.
+    pub current_headroom: f32,
+    /// The luminance of diffuse white, in nits. 100 is the sRGB reference.
+    pub sdr_white_nits: f32,
+}
+
+impl Default for DisplayInfo {
+    fn default() -> Self {
+        DisplayInfo::SDR
+    }
+}
+
+impl DisplayInfo {
+    /// An ordinary display with no headroom.
+    pub const SDR: DisplayInfo =
+        DisplayInfo { potential_headroom: 1.0, current_headroom: 1.0, sdr_white_nits: 100.0 };
+
+    /// Whether the display is capable of HDR at all, whatever it is doing now.
+    pub fn is_hdr_capable(&self) -> bool {
+        self.potential_headroom > 1.0
+    }
+
+    /// Whether headroom is available right now.
+    pub fn has_headroom_now(&self) -> bool {
+        self.current_headroom > 1.0
+    }
+}
+
+/// How the composited scene is mapped to the display.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum OutputTransform {
+    /// Pass linear light through, scaled to the available headroom, with a
+    /// rolloff approaching peak. Emissive surfaces exceed diffuse white
+    /// because the display can show it.
+    Hdr { headroom: f32 },
+    /// Khronos PBR Neutral without its black toe. Chosen because our colors
+    /// are authored in sRGB and must land exactly; ACES and AgX both
+    /// desaturate, and with Rec.709-bounded inputs they make bright yellows,
+    /// greens and blues unreachable, which would come out as the wrong theme
+    /// color. The toe is dropped for the reason measured in
+    /// [`pbr_neutral_toe_offset`].
+    Sdr,
+    /// No transform. For tests and for the snapshot harness, where a tone
+    /// curve would only obscure what changed.
+    Linear,
+}
+
+/// How much headroom must be available before HDR is worth switching on.
+///
+/// Below this the difference is invisible and the switch costs a mode change
+/// that, on macOS, alters compositing for every other application on the
+/// screen.
+pub const MIN_USEFUL_HEADROOM: f32 = 1.2;
+
+impl OutputTransform {
+    /// Choose a transform for a display.
+    ///
+    /// The two-value rule matters. A display that *could* do HDR but reports
+    /// no headroom right now has either not been given EDR content yet, or the
+    /// user has raised SDR brightness until the headroom vanished. Selecting on
+    /// the potential value and clamping to the current one covers both: we ask
+    /// for HDR, and tone map to whatever we actually get.
+    pub fn select(info: &DisplayInfo) -> OutputTransform {
+        if !info.is_hdr_capable() || info.potential_headroom < MIN_USEFUL_HEADROOM {
+            return OutputTransform::Sdr;
+        }
+        let headroom = info.current_headroom.max(1.0).min(info.potential_headroom);
+        if headroom < MIN_USEFUL_HEADROOM {
+            // Capable, but nothing to spend right now. Stay SDR rather than
+            // producing a washed-out near-unity HDR image.
+            OutputTransform::Sdr
+        } else {
+            OutputTransform::Hdr { headroom }
+        }
+    }
+
+    pub fn is_hdr(&self) -> bool {
+        matches!(self, OutputTransform::Hdr { .. })
+    }
+
+    /// Map one composited color to display-referred linear light.
+    ///
+    /// The result is in 0 to 1 for [`OutputTransform::Sdr`], and in 0 to
+    /// `headroom` for [`OutputTransform::Hdr`]. Encoding to the surface format
+    /// happens after this, in the backend.
+    pub fn apply(&self, c: Color) -> Color {
+        match *self {
+            OutputTransform::Linear => c,
+            OutputTransform::Sdr => {
+                let [r, g, b] = pbr_neutral_no_toe([c.r, c.g, c.b]);
+                Color { r, g, b, a: c.a }
+            }
+            OutputTransform::Hdr { headroom } => {
+                let [r, g, b] = hdr_rolloff([c.r, c.g, c.b], headroom);
+                Color { r, g, b, a: c.a }
+            }
+        }
+    }
+}
+
+/// The Khronos PBR Neutral tone mapper, on linear input.
+///
+/// Below `START_COMPRESSION` the color passes through untouched, which is the
+/// property we are buying: a theme color renders as itself. Above it, the peak
+/// channel is compressed toward 1 and the color is desaturated toward that
+/// peak, so highlights roll off to white instead of clipping per channel and
+/// skewing hue.
+///
+/// Known limitation: no Abney compensation, so very bright reds tend pink and
+/// very bright blues tend purple. AgX compensates but over-rotates blue toward
+/// cyan even when nothing is desaturating, which is the worse trade here.
+pub fn pbr_neutral(c: [f32; 3]) -> [f32; 3] {
+    let offset = pbr_neutral_toe_offset(c);
+    pbr_neutral_no_toe([c[0] - offset, c[1] - offset, c[2] - offset])
+}
+
+/// The black offset PBR Neutral subtracts before compressing.
+///
+/// **We do not use this**, and the measurement is why. It is a filmic toe
+/// meant for captured HDR content with a real black point. Our UI is
+/// synthetic, authored directly in sRGB, and dark, so the toe eats it:
+///
+/// | theme color | published PBR Neutral |
+/// | --- | --- |
+/// | `#101014` backdrop | `#010107` |
+/// | `#141418` inset | `#010108` |
+/// | `#262626` background | `#080808` |
+/// | `#323232` panel | `#131313` |
+///
+/// The compression above the knee is what the operator was chosen for and is
+/// kept; see [`pbr_neutral_no_toe`].
+pub fn pbr_neutral_toe_offset(c: [f32; 3]) -> f32 {
+    let x = c[0].min(c[1]).min(c[2]);
+    if x < 0.08 { x - 6.25 * x * x } else { 0.04 }
+}
+
+/// PBR Neutral's compression and desaturation, without the black toe.
+///
+/// This is the transform the SDR path uses. Below the knee it is the exact
+/// identity, so a theme color renders as itself. Above it, the peak channel is
+/// compressed toward 1 and the color desaturates toward that peak, so
+/// highlights roll off to white instead of clipping per channel and skewing
+/// hue.
+///
+/// Note that diffuse white maps to 0.88, not 1.0. That is deliberate and is
+/// what the reserved range is for: white is the brightest *diffuse* surface,
+/// and an emissive one goes above it. A UI whose white already sits at the top
+/// of the range has nowhere to put a glow.
+///
+/// Known limitation, inherited: no Abney compensation, so very bright reds
+/// tend pink and very bright blues tend purple. AgX compensates but
+/// over-rotates blue toward cyan even when nothing is desaturating, which is
+/// the worse trade here.
+pub fn pbr_neutral_no_toe(c: [f32; 3]) -> [f32; 3] {
+    const START_COMPRESSION: f32 = 0.8 - 0.04;
+    const DESATURATION: f32 = 0.15;
+
+    let peak = c[0].max(c[1]).max(c[2]);
+    if peak < START_COMPRESSION {
+        return c;
+    }
+
+    let d = 1.0 - START_COMPRESSION;
+    let new_peak = 1.0 - d * d / (peak + d - START_COMPRESSION);
+    let scale = new_peak / peak;
+    let c = [c[0] * scale, c[1] * scale, c[2] * scale];
+
+    let g = 1.0 - 1.0 / (DESATURATION * (peak - new_peak) + 1.0);
+    [
+        c[0] + (new_peak - c[0]) * g,
+        c[1] + (new_peak - c[1]) * g,
+        c[2] + (new_peak - c[2]) * g,
+    ]
+}
+
+/// Scale into the available headroom with a soft shoulder near the top.
+///
+/// Content below diffuse white is untouched, so the bulk of a UI is
+/// unaffected by how much headroom happens to be available; only the part
+/// that asked to exceed white is affected, and it never hard-clips.
+pub fn hdr_rolloff(c: [f32; 3], headroom: f32) -> [f32; 3] {
+    let headroom = headroom.max(1.0);
+    let soft = |v: f32| {
+        if v <= 1.0 {
+            v
+        } else {
+            // Reinhard-style shoulder over the range above white, asymptotic
+            // to the headroom so nothing ever clips.
+            let over = v - 1.0;
+            let range = headroom - 1.0;
+            if range <= 0.0 { 1.0 } else { 1.0 + range * (over / (over + range)) }
+        }
+    };
+    [soft(c[0]), soft(c[1]), soft(c[2])]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn an_sdr_display_gets_the_sdr_transform() {
+        assert_eq!(OutputTransform::select(&DisplayInfo::SDR), OutputTransform::Sdr);
+    }
+
+    #[test]
+    fn a_capable_display_with_headroom_gets_hdr() {
+        let info = DisplayInfo {
+            potential_headroom: 4.0,
+            current_headroom: 3.0,
+            sdr_white_nits: 100.0,
+        };
+        assert_eq!(OutputTransform::select(&info), OutputTransform::Hdr { headroom: 3.0 });
+    }
+
+    #[test]
+    fn a_capable_display_with_no_headroom_right_now_falls_back() {
+        // The macOS case the fallback exists for: the panel can do EDR, but
+        // SDR brightness is high enough that nothing is left to spend.
+        let info = DisplayInfo {
+            potential_headroom: 4.0,
+            current_headroom: 1.0,
+            sdr_white_nits: 100.0,
+        };
+        assert_eq!(OutputTransform::select(&info), OutputTransform::Sdr);
+    }
+
+    #[test]
+    fn trivial_headroom_is_not_worth_a_mode_change() {
+        let info = DisplayInfo {
+            potential_headroom: 1.05,
+            current_headroom: 1.05,
+            sdr_white_nits: 100.0,
+        };
+        assert_eq!(OutputTransform::select(&info), OutputTransform::Sdr);
+    }
+
+    #[test]
+    fn current_headroom_is_clamped_to_potential() {
+        // Reported values disagree in practice; never ask for more than the
+        // display claims it could ever do.
+        let info = DisplayInfo {
+            potential_headroom: 2.0,
+            current_headroom: 9.0,
+            sdr_white_nits: 100.0,
+        };
+        assert_eq!(OutputTransform::select(&info), OutputTransform::Hdr { headroom: 2.0 });
+    }
+
+    #[test]
+    fn below_the_knee_the_sdr_transform_is_the_identity() {
+        // The property we are buying: a theme color renders as itself.
+        for c in [[0.05f32, 0.1, 0.2], [0.2, 0.2, 0.2], [0.3, 0.5, 0.6]] {
+            assert_eq!(pbr_neutral_no_toe(c), c);
+        }
+    }
+
+    #[test]
+    fn diffuse_white_leaves_room_above_it() {
+        // White is the brightest diffuse surface, not the top of the range.
+        let w = pbr_neutral_no_toe([1.0, 1.0, 1.0])[0];
+        assert!(w > 0.85 && w < 0.9, "white mapped to {w}");
+        // And an emissive gets that reserved space.
+        assert!(pbr_neutral_no_toe([6.0, 6.0, 6.0])[0] > w);
+    }
+
+    #[test]
+    fn the_black_toe_crushes_a_dark_theme() {
+        // Measured, because it matters and it is not obvious. PBR Neutral
+        // subtracts a black offset of up to 0.04 linear, which is a filmic toe
+        // meant for captured HDR content. Our UI is synthetic, authored
+        // directly in sRGB, and very dark: the backdrop is #101014.
+        //
+        // This test records what the published operator does to it. If the
+        // crush is unacceptable on a real screen, the fix is to drop the toe,
+        // not to abandon the operator -- everything above the knee is what we
+        // actually chose it for.
+        let srgb = |v: f32| {
+            let l = v.clamp(0.0, 1.0);
+            let e = if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+            (e * 255.0 + 0.5) as u8
+        };
+        let through = |hex: u32| {
+            let c = Color::hex(hex);
+            let out = pbr_neutral([c.r, c.g, c.b]);
+            [srgb(out[0]), srgb(out[1]), srgb(out[2])]
+        };
+
+        // Measured, and the reason `OutputTransform::Sdr` does not use it.
+        assert_eq!(through(0x101014), [1, 1, 7]);
+        assert_eq!(through(0x141418), [1, 1, 8]);
+        assert_eq!(through(0x262626), [8, 8, 8]);
+        assert_eq!(through(0x323232), [19, 19, 19]);
+
+        // Without the toe the same colors are untouched, which is what ships.
+        let no_toe = |hex: u32| {
+            let c = Color::hex(hex);
+            let out = pbr_neutral_no_toe([c.r, c.g, c.b]);
+            [srgb(out[0]), srgb(out[1]), srgb(out[2])]
+        };
+        assert_eq!(no_toe(0x101014), [0x10, 0x10, 0x14]);
+        assert_eq!(no_toe(0x262626), [0x26, 0x26, 0x26]);
+        assert_eq!(no_toe(0x323232), [0x32, 0x32, 0x32]);
+
+        // The accent does move slightly, because its blue channel sits above
+        // the compression knee: that is the cost of reserving range for
+        // emissives, and at roughly three percent on one channel it is a far
+        // better trade than the toe. Hue ordering is preserved.
+        let accent = no_toe(0x4fc3f7);
+        assert_eq!(accent, [80, 189, 239]);
+        assert!(accent[2] > accent[1] && accent[1] > accent[0], "hue order lost: {accent:?}");
+    }
+
+    #[test]
+    fn pbr_neutral_never_exceeds_white() {
+        for v in [1.0f32, 2.0, 6.0, 50.0, 1000.0] {
+            let out = pbr_neutral_no_toe([v, v * 0.5, v * 0.25]);
+            for ch in out {
+                assert!(ch <= 1.0 + 1e-4, "{v} produced {out:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn pbr_neutral_desaturates_toward_white_rather_than_clipping_per_channel() {
+        // A very bright saturated blue: clipping would leave it pure blue and
+        // skew the hue; the tone mapper pulls it toward white instead.
+        let out = pbr_neutral_no_toe([0.2, 0.4, 12.0]);
+        assert!(out[0] > 0.5, "red should rise as the color desaturates: {out:?}");
+        assert!(out[2] <= 1.0 + 1e-4);
+    }
+
+    #[test]
+    fn pbr_neutral_is_monotonic() {
+        let mut prev = -1.0f32;
+        let mut v = 0.0f32;
+        while v < 20.0 {
+            let out = pbr_neutral_no_toe([v, v, v])[0];
+            assert!(out >= prev - 1e-6, "not monotonic at {v}: {out} after {prev}");
+            prev = out;
+            v += 0.01;
+        }
+    }
+
+    #[test]
+    fn hdr_rolloff_leaves_everything_below_white_untouched() {
+        // Most of a UI is below white, and must not change with headroom.
+        for v in [0.0f32, 0.1, 0.5, 0.99, 1.0] {
+            assert!(close(hdr_rolloff([v, v, v], 4.0)[0], v));
+        }
+    }
+
+    #[test]
+    fn hdr_rolloff_is_asymptotic_to_the_headroom() {
+        let h = 4.0;
+        assert!(hdr_rolloff([6.0, 6.0, 6.0], h)[0] < h);
+        assert!(hdr_rolloff([1000.0, 1000.0, 1000.0], h)[0] < h);
+        // Approaches it rather than stopping short.
+        assert!(hdr_rolloff([1000.0, 1000.0, 1000.0], h)[0] > 3.9);
+    }
+
+    #[test]
+    fn hdr_rolloff_with_no_headroom_is_a_clamp() {
+        assert!(close(hdr_rolloff([5.0, 5.0, 5.0], 1.0)[0], 1.0));
+    }
+
+    #[test]
+    fn a_hot_emissive_survives_both_transforms_differently() {
+        // Six times diffuse white, the backlit material's setting.
+        let c = Color::linear(6.0, 6.0, 6.0, 1.0);
+        let sdr = OutputTransform::Sdr.apply(c);
+        let hdr = OutputTransform::Hdr { headroom: 4.0 }.apply(c);
+        assert!(sdr.r <= 1.0 + 1e-4, "SDR must fit the display: {}", sdr.r);
+        assert!(hdr.r > 1.0, "HDR must actually exceed white: {}", hdr.r);
+        assert!(hdr.r < 4.0);
+    }
+
+    #[test]
+    fn alpha_passes_through_every_transform() {
+        let c = Color::linear(2.0, 2.0, 2.0, 0.25);
+        for t in [
+            OutputTransform::Linear,
+            OutputTransform::Sdr,
+            OutputTransform::Hdr { headroom: 2.0 },
+        ] {
+            assert_eq!(t.apply(c).a, 0.25);
+        }
+    }
+}

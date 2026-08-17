@@ -103,17 +103,17 @@ impl Audit {
                         });
                     }
                 }
-                Role::Slider => {
-                    if r.h < t.min_inline_control && r.w < t.min_inline_control {
-                        out.push(Finding {
-                            what: name.clone(),
-                            rect: r,
-                            detail: format!(
-                                "no dimension reaches the {:.0} inline-control minimum",
-                                t.min_inline_control
-                            ),
-                        });
-                    }
+                Role::Slider
+                    if r.h < t.min_inline_control && r.w < t.min_inline_control =>
+                {
+                    out.push(Finding {
+                        what: name.clone(),
+                        rect: r,
+                        detail: format!(
+                            "no dimension reaches the {:.0} inline-control minimum",
+                            t.min_inline_control
+                        ),
+                    });
                 }
                 _ => {}
             }
