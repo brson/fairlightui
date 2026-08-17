@@ -171,8 +171,8 @@ that M0 was supposed to include.
 | | | state |
 | --- | --- | --- |
 | **M1a** | Scene file format | **done** |
-| **M1b** | Viewer skeleton: winit + wgpu, surface capabilities, HDR headroom report, clear to a colour | next |
-| **M1c** | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms | |
+| **M1c** | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms | **done for rects** |
+| **M1b** | Viewer app: winit window, surface capabilities, HDR headroom report | next |
 | **M1d** | Viewer as a tool: file watch and hot reload, rig controls, G-buffer channel inspector | |
 
 `/dev/dri` and lavapipe are both present in the dev sandbox, so the renderer
@@ -206,6 +206,40 @@ emission intact.
 One model change fell out: `Material::name` was `&'static str`, which cannot
 come back from a decoder and forced every material to be a compile-time
 constant. It is a `Str` now, and `Material` is `Clone` rather than `Copy`.
+
+### M1c — the renderer
+
+`fairlightui-gpu`: three passes, and the split is the architecture rather than
+an optimisation. Rects know shapes and nothing about light; the deferred pass
+knows light and nothing about shapes; the output pass knows the display and
+nothing about either. Everything composites in `Rgba16Float`.
+
+Verified by rendering offscreen and asserting on pixels, on a real GPU, with
+no window: rounded corners are round, clips cut, gradients run the right way,
+a dome shades across its face where a flat disc does not, an emitter is
+brighter than the same colour unlit, and headroom buys a brighter emitter.
+
+**The renderer contradicted the documentation, and the documentation was
+wrong.** A dielectric reflects a few percent of the key specularly whatever
+its base colour, so an authored albedo arrives slightly *lighter*:
+
+    #c0c0c0 -> #bebebe    #3f3f3f -> #424242
+    #9898a8 -> #9797a7    #27272d -> #2d2d32
+
+The lift is additive, so it is a level or two on a light colour and six on the
+darkest in the theme. `shade_flat` had no specular term at all, which meant
+the swatch sheet was flattering the renderer. It has one now, and
+`the_cpu_preview_predicts_the_gpu` asserts the two agree to within one level.
+
+Not drawn yet: text and paths, which are M2.
+
+## Wanted but not designed: a UI description format
+
+`fairlightui-io` is a *transport* for a rendered scene, below the widget code.
+A user-facing format for describing a GUI sits **above** it: a declarative
+authoring language that produces the node tree, in the position `.slint` files
+occupy today. That is a separate milestone and has not been designed. Until it
+exists, the viewer is fed by hardcoded example scenes.
 
 ## Not started
 

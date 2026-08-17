@@ -207,18 +207,60 @@ pub fn is_plausible_pairing(base: Color, material: &Material) -> bool {
 /// `emissive_scale` is the per-node multiplier from
 /// [`Surface::emissive`](crate::surface::Surface::emissive); emission is
 /// independent of the lighting, which is the entire point of it.
-pub fn shade_flat(
-    albedo: Color,
-    _material: &Material,
-    emission: f32,
-    light: &Lighting,
-) -> Color {
+pub fn shade_flat(albedo: Color, material: &Material, emission: f32, light: &Lighting) -> Color {
     // An emitter's lens is dark when unlit; an ordinary surface returns all of
     // what falls on it.
     let reflect = if emission > 0.0 { LENS_REFLECTANCE } else { 1.0 };
-    let gain = reflect * light.flat_irradiance() + emission;
+    let spec = flat_specular(material, light);
+    let kd = 1.0 - material.f0() * (1.0 - material.metallic).min(1.0);
+    let gain = reflect * light.flat_irradiance() * kd * (1.0 - material.metallic) + emission;
     let e = light.exposure;
-    Color { r: albedo.r * gain * e, g: albedo.g * gain * e, b: albedo.b * gain * e, a: albedo.a }
+    // A metal has no diffuse path, so its whole response is the specular term
+    // tinted by its base colour.
+    let metal = material.metallic;
+    let mk = spec * metal;
+    Color {
+        r: (albedo.r * (gain + mk) + spec * (1.0 - metal)) * e,
+        g: (albedo.g * (gain + mk) + spec * (1.0 - metal)) * e,
+        b: (albedo.b * (gain + mk) + spec * (1.0 - metal)) * e,
+        a: albedo.a,
+    }
+}
+
+/// The specular response of a flat, front-facing surface: GGX with the key.
+///
+/// This is the term that makes an authored colour and a rendered one differ.
+/// It is additive and independent of base colour, because a dielectric
+/// reflects a few percent whatever it is made of, so it is a couple of sRGB
+/// levels on a light surface and noticeably more on a dark one. Reproduced
+/// here so the CPU preview predicts the renderer rather than flattering it.
+pub fn flat_specular(material: &Material, light: &Lighting) -> f32 {
+    let l = light.key_direction();
+    // n and v are both (0, 0, 1) for a flat surface seen head on.
+    let hn = (l[0] * l[0] + l[1] * l[1] + (l[2] + 1.0) * (l[2] + 1.0)).sqrt();
+    if hn <= 0.0 {
+        return 0.0;
+    }
+    let n_dot_h = (l[2] + 1.0) / hn;
+    let h_dot_v = n_dot_h;
+    let n_dot_l = l[2].max(0.0);
+    if n_dot_l <= 0.0 {
+        return 0.0;
+    }
+    let rough = material.roughness.clamp(0.02, 1.0);
+    let a = (rough * rough).max(1e-3);
+    let a2 = a * a;
+    let dd = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    let ndf = a2 / (std::f32::consts::PI * dd * dd).max(1e-6);
+
+    let k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    let gv = 1.0 / (1.0 * (1.0 - k) + k);
+    let gl = n_dot_l / (n_dot_l * (1.0 - k) + k);
+
+    let f0 = if material.metallic > 0.5 { 1.0 } else { material.f0() };
+    let fresnel = f0 + (1.0 - f0) * (1.0 - h_dot_v).powi(5);
+
+    ndf * gv * gl * fresnel / (4.0 * n_dot_l).max(1e-4) * light.key_intensity * n_dot_l
 }
 
 #[cfg(test)]
@@ -230,12 +272,34 @@ mod tests {
     }
 
     #[test]
-    fn the_default_rig_returns_albedo_unchanged() {
-        // The property a palette is picked against.
-        assert!(close(Lighting::STUDIO.flat_irradiance(), 1.0), "{}", Lighting::STUDIO.flat_irradiance());
+    fn the_default_rig_returns_albedo_plus_a_sheen() {
+        // The rig is normalized so the *diffuse* response is the albedo. On top
+        // of that a dielectric reflects a few percent specularly whatever it is
+        // made of, so a rendered swatch reads a little lighter than authored:
+        // a level or two on a light colour, and more on a dark one, because the
+        // sheen is additive rather than proportional.
+        assert!(close(Lighting::STUDIO.flat_irradiance(), 1.0));
+        let sheen = flat_specular(&Material::default(), &Lighting::STUDIO);
+        assert!(sheen > 0.0 && sheen < 0.02, "sheen out of the expected range: {sheen}");
+
         let albedo = Color::linear(0.35, 0.2, 0.1, 1.0);
         let out = shade_flat(albedo, &Material::default(), 0.0, &Lighting::STUDIO);
-        assert!(close(out.r, 0.35) && close(out.g, 0.2) && close(out.b, 0.1), "{out:?}");
+        // Diffuse is albedo scaled by what did not reflect specularly.
+        let kd = 1.0 - Material::default().f0();
+        assert!(close(out.r, 0.35 * kd + sheen), "{out:?}");
+        assert!(out.r > 0.35 * 0.9 && out.r < 0.35 * 1.1, "still recognisably its albedo: {out:?}");
+    }
+
+    #[test]
+    fn the_sheen_matters_more_to_a_dark_surface() {
+        // Recorded because it is the reason the authoring guide cannot promise
+        // an exact round trip. The lift is constant, so its share is not.
+        let sheen = flat_specular(&Material::default(), &Lighting::STUDIO);
+        let dark = shade_flat(Color::linear(0.02, 0.02, 0.02, 1.0), &Material::default(), 0.0, &Lighting::STUDIO);
+        let light = shade_flat(Color::linear(0.5, 0.5, 0.5, 1.0), &Material::default(), 0.0, &Lighting::STUDIO);
+        assert!(dark.r / 0.02 > 1.2, "a dark surface is lifted appreciably: {dark:?}");
+        assert!(light.r / 0.5 < 1.05, "a light one barely at all: {light:?}");
+        assert!(sheen > 0.0);
     }
 
     #[test]
@@ -277,11 +341,13 @@ mod tests {
 
     #[test]
     fn zero_emission_is_an_ordinary_surface() {
-        // The boundary is worth stating: a surface that emits nothing is not a
-        // dark lens, it is paint, and returns everything that falls on it.
+        // A surface that emits nothing is not a dark lens; it is paint, and
+        // returns essentially everything that falls on it.
         let c = Color::linear(0.3, 0.3, 0.3, 1.0);
-        let out = shade_flat(c, &Material::default(), 0.0, &Lighting::STUDIO);
-        assert!((out.r - 0.3).abs() < 1e-3, "{out:?}");
+        let paint = shade_flat(c, &Material::default(), 0.0, &Lighting::STUDIO);
+        let lens = shade_flat(c, &Material::default(), 0.01, &Lighting::STUDIO);
+        assert!((paint.r - 0.3).abs() < 0.02, "{paint:?}");
+        assert!(lens.r < paint.r * 0.5, "an emitter's lens is much darker: {lens:?}");
     }
 
     #[test]
@@ -314,8 +380,9 @@ mod tests {
     #[test]
     fn exposure_is_a_global_stop() {
         let c = Color::linear(0.3, 0.3, 0.3, 1.0);
-        let l = Lighting { exposure: 2.0, ..Lighting::STUDIO };
-        assert!(close(shade_flat(c, &Material::default(), 0.0, &l).r, 0.6));
+        let one = shade_flat(c, &Material::default(), 0.0, &Lighting::STUDIO);
+        let two = shade_flat(c, &Material::default(), 0.0, &Lighting { exposure: 2.0, ..Lighting::STUDIO });
+        assert!(close(two.r, one.r * 2.0), "{one:?} then {two:?}");
     }
 
     #[test]

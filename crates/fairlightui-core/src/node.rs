@@ -419,6 +419,16 @@ impl Node {
         self
     }
 
+    /// Replace the fill brush, keeping radius and border.
+    pub fn paint_fill(mut self, brush: impl Into<Brush>) -> Self {
+        let brush = brush.into();
+        self.paint = match self.paint {
+            Paint::Fill { radius, border, .. } => Paint::Fill { brush, radius, border },
+            _ => Paint::Fill { brush, radius: Corners::ZERO, border: None },
+        };
+        self
+    }
+
     pub fn border(mut self, width: f32, brush: impl Into<Brush>) -> Self {
         if let Paint::Fill { border, .. } = &mut self.paint {
             *border = Some(Border { width, brush: brush.into() });

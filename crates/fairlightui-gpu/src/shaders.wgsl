@@ -1,0 +1,306 @@
+// fairlightui rendering, in three passes.
+//
+//   1. rect      instanced rounded rects -> albedo + G-buffer (MRT)
+//   2. deferred  G-buffer -> lit HDR linear
+//   3. output    HDR linear -> whatever the display can show
+//
+// The split is the point: pass 1 knows shapes and nothing about light, pass 2
+// knows light and nothing about shapes, and pass 3 knows the display and
+// nothing about either.
+
+// ---------------------------------------------------------------------------
+// Shared
+// ---------------------------------------------------------------------------
+
+struct Globals {
+    // Viewport in physical pixels.
+    viewport: vec2<f32>,
+    // Unit vector toward the key light; z points out of the screen.
+    key_dir: vec3<f32>,
+    key_intensity: f32,
+    ambient: f32,
+    exposure: f32,
+    // 0 = SDR (PBR Neutral without its toe), 1 = HDR, 2 = linear passthrough.
+    output_mode: u32,
+    // Multiples of diffuse white the display can show.
+    headroom: f32,
+};
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+// One vec4 per material: roughness, metallic, specular, unused.
+@group(0) @binding(1) var<uniform> materials: array<vec4<f32>, 256>;
+
+// ---------------------------------------------------------------------------
+// Pass 1: rects
+// ---------------------------------------------------------------------------
+
+struct Instance {
+    @location(0) rect: vec4<f32>,          // x, y, w, h in logical px
+    @location(1) radius: vec4<f32>,        // tl, tr, br, bl
+    @location(2) color_a: vec4<f32>,       // linear; solid, or gradient start
+    @location(3) color_b: vec4<f32>,       // gradient end
+    @location(4) grad: vec4<f32>,          // dir.xy, is_gradient, border_width
+    @location(5) border_color: vec4<f32>,
+    @location(6) surface: vec4<f32>,       // elevation, emissive, material, profile kind
+    @location(7) misc: vec4<f32>,          // profile param, _, _, _
+    @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
+};
+
+struct RectOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,         // position within the rect, in px
+    @location(1) size: vec2<f32>,
+    @location(2) radius: vec4<f32>,
+    @location(3) color_a: vec4<f32>,
+    @location(4) color_b: vec4<f32>,
+    @location(5) grad: vec4<f32>,
+    @location(6) border_color: vec4<f32>,
+    @location(7) surface: vec4<f32>,
+    @location(8) misc: vec4<f32>,
+    @location(9) clip: vec4<f32>,
+    @location(10) screen: vec2<f32>,
+};
+
+// Unit quad, two triangles, expanded from the vertex index.
+fn quad_corner(i: u32) -> vec2<f32> {
+    let x = f32((i & 1u) ^ ((i >> 1u) & 1u) * 0u);
+    switch i {
+        case 0u: { return vec2<f32>(0.0, 0.0); }
+        case 1u: { return vec2<f32>(1.0, 0.0); }
+        case 2u: { return vec2<f32>(0.0, 1.0); }
+        case 3u: { return vec2<f32>(1.0, 0.0); }
+        case 4u: { return vec2<f32>(1.0, 1.0); }
+        default: { return vec2<f32>(0.0, 1.0); }
+    }
+}
+
+@vertex
+fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
+    let corner = quad_corner(vi);
+    // Grow the quad by a pixel so antialiasing has somewhere to fall off.
+    let pad = 1.0;
+    let local = corner * (inst.rect.zw + pad * 2.0) - pad;
+    let px = inst.rect.xy + local;
+
+    var out: RectOut;
+    var ndc = px / globals.viewport * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.local = local;
+    out.size = inst.rect.zw;
+    out.radius = inst.radius;
+    out.color_a = inst.color_a;
+    out.color_b = inst.color_b;
+    out.grad = inst.grad;
+    out.border_color = inst.border_color;
+    out.surface = inst.surface;
+    out.misc = inst.misc;
+    out.clip = inst.clip;
+    out.screen = px;
+    return out;
+}
+
+// Signed distance to a rounded rectangle. Negative inside.
+fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>) -> f32 {
+    // Pick the radius for the quadrant this point is in.
+    var r = select(radius.w, radius.z, p.x > 0.0);      // bottom: bl, br
+    let top = select(radius.x, radius.y, p.x > 0.0);    // top: tl, tr
+    r = select(top, r, p.y > 0.0);
+
+    let q = abs(p) - half + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
+}
+
+struct RectTargets {
+    @location(0) albedo: vec4<f32>,
+    // R elevation, G emissive, B material id, A coverage.
+    @location(1) gbuffer: vec4<f32>,
+};
+
+@fragment
+fn rect_fs(in: RectOut) -> RectTargets {
+    // Outside the clip in force where this command was emitted.
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let half = in.size * 0.5;
+    let p = in.local - half;
+    let d = sd_round_rect(p, half, in.radius);
+
+    // One-pixel analytic antialiasing on the outline.
+    let coverage = clamp(0.5 - d, 0.0, 1.0);
+    if (coverage <= 0.0) {
+        discard;
+    }
+
+    // Fill: solid or a two-stop gradient along `grad.xy`.
+    var color = in.color_a;
+    if (in.grad.z > 0.5) {
+        let dir = in.grad.xy;
+        // Project onto the gradient axis and normalize to the rect's extent.
+        // The rect projects onto the gradient axis over `extent`, centred on
+        // the middle of the rect.
+        let extent = max(abs(dir.x) * in.size.x + abs(dir.y) * in.size.y, 1e-6);
+        let t = clamp(dot(in.local - half, dir) / extent + 0.5, 0.0, 1.0);
+        color = mix(in.color_a, in.color_b, t);
+    }
+
+    // Border, drawn inside the edge.
+    let border_w = in.grad.w;
+    if (border_w > 0.0 && d > -border_w) {
+        color = in.border_color;
+    }
+
+    // Distance inward from the edge, which is what every profile shapes on.
+    let inward = max(-d, 0.0);
+    let base = in.surface.x;
+    let kind = u32(in.surface.w + 0.5);
+    let param = max(in.misc.x, 1e-6);
+    var elevation = base;
+    if (kind == 1u) {
+        // Dome: a hemisphere over the inscribed extent.
+        let t = clamp(inward / max(min(half.x, half.y), 1e-6), 0.0, 1.0);
+        elevation = base * sqrt(max(t * (2.0 - t), 0.0));
+    } else if (kind == 2u) {
+        // Bevel: ramps up from the edge over `param` pixels.
+        elevation = base * clamp(inward / param, 0.0, 1.0);
+    } else if (kind == 3u) {
+        // Groove: an inverted bevel, deepest at the edge.
+        elevation = base * (2.0 - clamp(inward / param, 0.0, 1.0));
+    }
+
+    var out: RectTargets;
+    out.albedo = vec4<f32>(color.rgb, color.a * coverage);
+    out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, coverage) * (color.a * coverage);
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Pass 2 and 3: fullscreen
+// ---------------------------------------------------------------------------
+
+struct FsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
+    // One oversized triangle; cheaper than a quad and has no diagonal seam.
+    let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
+    var out: FsOut;
+    out.uv = uv;
+    out.pos = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+    out.pos.y = -out.pos.y;
+    return out;
+}
+
+@group(1) @binding(0) var albedo_tex: texture_2d<f32>;
+@group(1) @binding(1) var gbuffer_tex: texture_2d<f32>;
+@group(1) @binding(2) var tex_sampler: sampler;
+
+const PI: f32 = 3.14159265;
+
+// GGX normal distribution.
+fn d_ggx(n_dot_h: f32, roughness: f32) -> f32 {
+    let a = max(roughness * roughness, 1e-3);
+    let a2 = a * a;
+    let d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * d * d, 1e-6);
+}
+
+fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    let gv = n_dot_v / (n_dot_v * (1.0 - k) + k);
+    let gl = n_dot_l / (n_dot_l * (1.0 - k) + k);
+    return gv * gl;
+}
+
+@fragment
+fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let texel = 1.0 / globals.viewport;
+    let albedo = textureSample(albedo_tex, tex_sampler, in.uv);
+    let g = textureSample(gbuffer_tex, tex_sampler, in.uv);
+
+    // Normal from the elevation field. Screen y grows downward, so the y
+    // gradient is negated to keep the normal pointing out of the screen.
+    let hl = textureSample(gbuffer_tex, tex_sampler, in.uv - vec2<f32>(texel.x, 0.0)).r;
+    let hr = textureSample(gbuffer_tex, tex_sampler, in.uv + vec2<f32>(texel.x, 0.0)).r;
+    let hu = textureSample(gbuffer_tex, tex_sampler, in.uv - vec2<f32>(0.0, texel.y)).r;
+    let hd = textureSample(gbuffer_tex, tex_sampler, in.uv + vec2<f32>(0.0, texel.y)).r;
+    let n = normalize(vec3<f32>(hl - hr, hu - hd, 2.0));
+
+    let m = materials[u32(clamp(g.b, 0.0, 255.0) + 0.5)];
+    let roughness = clamp(m.x, 0.02, 1.0);
+    let metallic = clamp(m.y, 0.0, 1.0);
+    let specular = clamp(m.z, 0.0, 1.0);
+
+    let l = normalize(globals.key_dir);
+    let v = vec3<f32>(0.0, 0.0, 1.0);
+    let h = normalize(l + v);
+    let n_dot_l = max(dot(n, l), 0.0);
+    let n_dot_v = max(dot(n, v), 1e-4);
+    let n_dot_h = max(dot(n, h), 0.0);
+
+    // A dielectric's colour is diffuse albedo and its reflectance is a few
+    // percent; a metal has no diffuse and its colour *is* the reflectance.
+    let f0 = mix(vec3<f32>(0.08 * specular), albedo.rgb, metallic);
+
+    let ndf = d_ggx(n_dot_h, roughness);
+    let vis = smith_g(n_dot_v, n_dot_l, roughness);
+    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    let spec = ndf * vis * fresnel / max(4.0 * n_dot_v * max(n_dot_l, 1e-4), 1e-4)
+        * globals.key_intensity * n_dot_l;
+
+    // Energy conservation: light that reflects specularly is not also
+    // available to scatter diffusely, and a metal has no diffuse path at all.
+    let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+    let irradiance = globals.key_intensity * n_dot_l + globals.ambient;
+    let diffuse = albedo.rgb * kd * irradiance;
+
+    // Emission is light the surface makes, so it ignores the lighting.
+    let emission = albedo.rgb * g.g;
+
+    let lit = (diffuse + spec + emission) * globals.exposure;
+    return vec4<f32>(lit, albedo.a);
+}
+
+// Khronos PBR Neutral without its black toe. Below the knee this is the exact
+// identity, which is what lets a palette be authored by eye.
+fn pbr_neutral(c: vec3<f32>) -> vec3<f32> {
+    let start = 0.8 - 0.04;
+    let desat = 0.15;
+    let peak = max(c.r, max(c.g, c.b));
+    if (peak < start) {
+        return c;
+    }
+    let d = 1.0 - start;
+    let new_peak = 1.0 - d * d / (peak + d - start);
+    let scaled = c * (new_peak / peak);
+    let g = 1.0 - 1.0 / (desat * (peak - new_peak) + 1.0);
+    return mix(scaled, vec3<f32>(new_peak), g);
+}
+
+// Soft shoulder above diffuse white, asymptotic to the headroom.
+fn hdr_rolloff(c: vec3<f32>, headroom: f32) -> vec3<f32> {
+    let range = max(headroom - 1.0, 0.0);
+    let over = max(c - vec3<f32>(1.0), vec3<f32>(0.0));
+    let rolled = vec3<f32>(1.0) + range * (over / (over + vec3<f32>(max(range, 1e-6))));
+    return select(c, rolled, c > vec3<f32>(1.0));
+}
+
+@group(1) @binding(3) var lit_tex: texture_2d<f32>;
+
+@fragment
+fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(lit_tex, tex_sampler, in.uv);
+    var mapped = c.rgb;
+    if (globals.output_mode == 0u) {
+        mapped = pbr_neutral(c.rgb);
+    } else if (globals.output_mode == 1u) {
+        mapped = hdr_rolloff(c.rgb, globals.headroom);
+    }
+    return vec4<f32>(mapped, c.a);
+}
