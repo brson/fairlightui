@@ -99,7 +99,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                         .surface(Surface {
                             elevation: elevation::KNOB,
                             profile: Profile::Dome,
-                            material: material::ALUMINIUM,
+                            material: material::ANODISED,
                             ..Surface::FLAT
                         })
                         .semantics(
@@ -620,7 +620,7 @@ mod tests {
             })
             .expect("knob body");
         assert_eq!(body.profile, Profile::Dome);
-        assert_eq!(body.material, material::ALUMINIUM);
+        assert_eq!(body.material, material::ANODISED);
         assert_eq!(body.elevation, elevation::KNOB);
     }
 

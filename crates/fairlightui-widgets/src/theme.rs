@@ -32,9 +32,25 @@ pub const BG_INSET: Albedo = Albedo::hex(0x2b2b31);
 pub const BG: Albedo = Albedo::hex(0x343434);
 /// Panel face, about fresh asphalt.
 pub const BG_PANEL: Albedo = Albedo::hex(0x3f3f3f);
-/// Machined aluminium, faintly cool. The rings that used to fake its shading
-/// are gone; the material and the dome profile do that now.
+/// The knob cap: black anodised aluminium, faintly cool.
+///
+/// Anodising grows an aluminium-oxide layer, which is a *dielectric*, so this
+/// is a dark diffuse albedo and not a metal base colour. Bare aluminium
+/// reflects about 0.92 and would look like a mirror; the material was
+/// originally flagged metallic with this albedo, which described a metal
+/// seventeen times too dark to exist.
 pub const KNOB_SURFACE: Albedo = Albedo::hex(0x424648);
+
+/// Bare aluminium, for anything that should read as raw metal.
+///
+/// This is a specular reflectance, not a diffuse albedo, and is far too
+/// bright to be paint — pair it only with `material::BARE_ALUMINIUM`.
+pub const BARE_METAL: Color = Color::linear(
+    fairlightui_core::lighting::metal_f0::ALUMINIUM[0],
+    fairlightui_core::lighting::metal_f0::ALUMINIUM[1],
+    fairlightui_core::lighting::metal_f0::ALUMINIUM[2],
+    1.0,
+);
 /// Printed legend.
 pub const TEXT_LABEL: Albedo = Albedo::hex(0x9898a8);
 /// A legend printed on a lit button, dark against the light.
@@ -61,19 +77,27 @@ pub mod material {
     use fairlightui_core::surface::MaterialId;
 
     pub const DEFAULT: MaterialId = MaterialId(0);
-    pub const ALUMINIUM: MaterialId = MaterialId(1);
+    /// Anodised aluminium: a dielectric oxide coating over metal, so it takes
+    /// a dark diffuse albedo.
+    pub const ANODISED: MaterialId = MaterialId(1);
     pub const PLASTIC: MaterialId = MaterialId(2);
     pub const PAINT: MaterialId = MaterialId(3);
     pub const BACKLIT: MaterialId = MaterialId(4);
+    /// Genuine bare metal, which must be paired with a metal base colour.
+    pub const BARE_ALUMINIUM: MaterialId = MaterialId(5);
 }
 
 /// The material table the renderer uploads once per frame.
 pub fn standard_materials() -> MaterialTable {
     let mut t = MaterialTable::new();
-    t.push(Material { name: "brushed-aluminium", roughness: 0.35, metallic: 1.0, specular: 0.9, emissive: 0.0 });
+    // Dielectric: anodising grows an oxide layer, and the oxide is what you
+    // see, not the metal under it. Flagging this metallic with a dark base
+    // colour described a metal seventeen times too dark to exist.
+    t.push(Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.6, emissive: 0.0 });
     t.push(Material { name: "matte-plastic", roughness: 0.75, metallic: 0.0, specular: 0.35, emissive: 0.0 });
     t.push(Material { name: "satin-paint", roughness: 0.55, metallic: 0.0, specular: 0.5, emissive: 0.0 });
     t.push(Material { name: "backlit", roughness: 0.9, metallic: 0.0, specular: 0.2, emissive: 1.0 });
+    t.push(Material { name: "bare-aluminium", roughness: 0.25, metallic: 1.0, specular: 1.0, emissive: 0.0 });
     t
 }
 
@@ -116,12 +140,13 @@ mod tests {
         // The consts exist so widgets need no `&Materials` parameter; this is
         // what keeps them honest.
         let t = standard_materials();
-        assert_eq!(t.find("brushed-aluminium"), Some(material::ALUMINIUM));
+        assert_eq!(t.find("anodised-aluminium"), Some(material::ANODISED));
         assert_eq!(t.find("matte-plastic"), Some(material::PLASTIC));
         assert_eq!(t.find("satin-paint"), Some(material::PAINT));
         assert_eq!(t.find("backlit"), Some(material::BACKLIT));
+        assert_eq!(t.find("bare-aluminium"), Some(material::BARE_ALUMINIUM));
         assert_eq!(t.get(material::DEFAULT).name, "default");
-        assert_eq!(t.len(), 5);
+        assert_eq!(t.len(), 6);
     }
 
     #[test]
@@ -131,6 +156,42 @@ mod tests {
         let t = standard_materials();
         assert_eq!(t.get(material::BACKLIT).emissive, 1.0);
         assert_eq!(t.get(material::PLASTIC).emissive, 0.0);
+    }
+
+    #[test]
+    fn every_surface_pairs_a_possible_colour_with_its_material() {
+        // Albedo alone is not enough: `metallic` changes what the number
+        // means, so the two have to be checked together. This is what caught
+        // the knob being flagged as a metal seventeen times too dark to exist.
+        let t = standard_materials();
+        for (name, base, mat) in [
+            ("backdrop", BG_BACKDROP.color(), material::PLASTIC),
+            ("inset", BG_INSET.color(), material::PLASTIC),
+            ("chassis", BG.color(), material::PLASTIC),
+            ("panel", BG_PANEL.color(), material::PLASTIC),
+            ("knob", KNOB_SURFACE.color(), material::ANODISED),
+            ("legend", TEXT_LABEL.color(), material::PAINT),
+            ("bare metal", BARE_METAL, material::BARE_ALUMINIUM),
+        ] {
+            assert!(
+                is_plausible_pairing(base, t.get(mat)),
+                "{name} cannot exist as {}",
+                t.get(mat).name
+            );
+        }
+    }
+
+    #[test]
+    fn the_knob_is_a_dielectric_coating_not_a_metal() {
+        let t = standard_materials();
+        assert_eq!(t.get(material::ANODISED).metallic, 0.0);
+        assert_eq!(t.get(material::BARE_ALUMINIUM).metallic, 1.0);
+        // Swapping them would describe an impossible surface, which is the
+        // point of the pairing check.
+        assert!(!is_plausible_pairing(
+            KNOB_SURFACE.color(),
+            t.get(material::BARE_ALUMINIUM)
+        ));
     }
 
     #[test]

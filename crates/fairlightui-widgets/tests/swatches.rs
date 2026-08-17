@@ -72,7 +72,7 @@ fn sheet() -> String {
         ("bg-inset", theme::BG_INSET, material::PLASTIC),
         ("bg", theme::BG, material::PLASTIC),
         ("bg-panel", theme::BG_PANEL, material::PLASTIC),
-        ("knob-surface", theme::KNOB_SURFACE, material::ALUMINIUM),
+        ("knob-surface", theme::KNOB_SURFACE, material::ANODISED),
         ("text-label", theme::TEXT_LABEL, material::PAINT),
         ("text-on-lit", theme::TEXT_ON_LIT, material::PAINT),
     ] {

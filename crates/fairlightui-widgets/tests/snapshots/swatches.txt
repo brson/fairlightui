@@ -7,7 +7,7 @@ reflective
   bg-inset         #2b2b31   #2b2b31   #2b2b31   -           matte-plastic
   bg               #343434   #343434   #343434   -           matte-plastic
   bg-panel         #3f3f3f   #3f3f3f   #3f3f3f   -           matte-plastic
-  knob-surface     #424648   #424648   #424648   -           brushed-aluminium
+  knob-surface     #424648   #424648   #424648   -           anodised-aluminium
   text-label       #9898a8   #9898a8   #9898a8   -           satin-paint
   text-on-lit      #343434   #343434   #343434   -           satin-paint
 

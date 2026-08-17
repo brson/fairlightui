@@ -44,6 +44,38 @@ pub const ALBEDO_FLOOR: f32 = 0.02;
 /// Values above this want to be emissive.
 pub const ALBEDO_CEILING: f32 = 0.9;
 
+/// The dimmest a bare metal's base colour can plausibly be.
+///
+/// Metals are a separate case, and the reason is physical rather than
+/// conventional. A dielectric returns light in two ways: a few percent bounces
+/// straight off the surface as a colourless specular highlight, and the rest
+/// enters the material, scatters, and comes back out coloured. That second
+/// path is diffuse albedo. A metal has free electrons that absorb transmitted
+/// light within a fraction of a wavelength, so **there is no second path**:
+/// metals have no diffuse reflection at all, and their base colour is the
+/// colour of the specular reflection instead.
+///
+/// Specular reflectance for real metals is high. Aluminium is about 0.92,
+/// silver 0.97, gold 1.0 in red falling to 0.34 in blue. Nothing metallic sits
+/// down where a dark paint does, so a base colour below this paired with
+/// `metallic` near 1 describes a material that does not exist.
+pub const METAL_BASE_FLOOR: f32 = 0.5;
+
+/// Specular reflectance at normal incidence for common metals, linear.
+///
+/// From Lagarde's tables. These are laboratory-pure values and are references
+/// rather than targets; real surfaces are oxidised and dirty, which is
+/// modelled with roughness and a dielectric layer rather than by darkening the
+/// metal.
+pub mod metal_f0 {
+    pub const ALUMINIUM: [f32; 3] = [0.9132, 0.9215, 0.9245];
+    pub const SILVER: [f32; 3] = [0.9715, 0.9599, 0.9153];
+    pub const GOLD: [f32; 3] = [1.0000, 0.7656, 0.3361];
+    pub const COPPER: [f32; 3] = [0.9550, 0.6374, 0.5382];
+    pub const CHROMIUM: [f32; 3] = [0.5496, 0.5561, 0.5543];
+    pub const TITANIUM: [f32; 3] = [0.5419, 0.4968, 0.4494];
+}
+
 /// A single key light plus uniform ambient.
 ///
 /// Deliberately minimal. The UI is a flat plane seen head-on, so a full
@@ -134,11 +166,36 @@ pub fn is_plausible_albedo(c: Color) -> bool {
     min >= 0.0 && (ALBEDO_FLOOR..=ALBEDO_CEILING).contains(&max)
 }
 
+/// Whether a base colour and a material describe a surface that could exist.
+///
+/// The pairing matters because [`Material::metallic`] changes what the base
+/// colour *means*: for a dielectric it is diffuse albedo, for a metal it is
+/// specular reflectance. A dark base colour is perfectly ordinary paint and
+/// physically impossible metal, and nothing catches that except checking the
+/// two together.
+///
+/// A dark surface that should look metallic is almost always anodised,
+/// painted or powder-coated, all of which are dielectric coatings over the
+/// metal. Model those as dielectrics.
+pub fn is_plausible_pairing(base: Color, material: &Material) -> bool {
+    if material.metallic > 0.5 {
+        let max = base.r.max(base.g).max(base.b);
+        (METAL_BASE_FLOOR..=1.0).contains(&max)
+    } else {
+        is_plausible_albedo(base)
+    }
+}
+
 /// Shade a flat, front-facing surface.
 ///
 /// Bevels, domes and grooves need normals and belong in the deferred pass;
 /// this is the case that covers most of a UI and, being on the CPU, makes the
 /// whole chain from palette to encoded pixel testable without a GPU.
+///
+/// A Lambertian surface returns `albedo * irradiance / pi`, and there is no
+/// pi here on purpose: it is folded into the rig, which is normalized so a
+/// flat surface returns its albedo. Adding one back would be arithmetically
+/// tidier and would silently darken every palette in the tree by 3.14.
 ///
 /// `emissive_scale` is the per-node multiplier from
 /// [`Surface::emissive`](crate::surface::Surface::emissive); emission is
@@ -245,6 +302,39 @@ mod tests {
         let c = Color::linear(0.3, 0.3, 0.3, 1.0);
         let l = Lighting { exposure: 2.0, ..Lighting::STUDIO };
         assert!(close(shade_flat(c, &Material::default(), 1.0, &l).r, 0.6));
+    }
+
+    #[test]
+    fn a_dark_metal_is_not_a_material() {
+        // The check that caught our own knob. A base colour fine for paint
+        // describes a metal that does not exist.
+        let metal = Material { metallic: 1.0, ..Default::default() };
+        let dielectric = Material { metallic: 0.0, ..Default::default() };
+        let dark = Color::linear(0.055, 0.06, 0.065, 1.0);
+        assert!(is_plausible_pairing(dark, &dielectric), "dark paint is ordinary");
+        assert!(!is_plausible_pairing(dark, &metal), "dark metal is not");
+
+        let al = metal_f0::ALUMINIUM;
+        let bare = Color::linear(al[0], al[1], al[2], 1.0);
+        assert!(is_plausible_pairing(bare, &metal));
+        // And bare metal is far too bright to be paint.
+        assert!(!is_plausible_pairing(bare, &dielectric));
+    }
+
+    #[test]
+    fn the_metal_references_are_all_bright() {
+        for (name, f0) in [
+            ("aluminium", metal_f0::ALUMINIUM),
+            ("silver", metal_f0::SILVER),
+            ("gold", metal_f0::GOLD),
+            ("copper", metal_f0::COPPER),
+            ("chromium", metal_f0::CHROMIUM),
+            ("titanium", metal_f0::TITANIUM),
+        ] {
+            let max = f0[0].max(f0[1]).max(f0[2]);
+            assert!(max >= METAL_BASE_FLOOR, "{name} is below the metal floor: {max}");
+            assert!(max <= 1.0, "{name} exceeds unity: {max}");
+        }
     }
 
     #[test]

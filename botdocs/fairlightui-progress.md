@@ -127,6 +127,27 @@ Materials are fixed ids (`theme::material::ALUMINIUM`), so no widget takes a
 what SDR and a 4x HDR display actually receive. It is how you answer "what
 will I get" without a GPU.
 
+### Metals are a separate case
+
+`metallic` changes what a base colour *means*, and checking albedo alone
+misses it. A dielectric returns light twice: a few percent bounces off the
+surface colourlessly, and the rest enters, scatters and comes back out
+coloured — that second path is diffuse albedo. A metal's free electrons
+absorb transmitted light within a fraction of a wavelength, so there is no
+second path at all: no diffuse, and the base colour is the *specular*
+reflectance instead. Real metals sit at 0.5 to 1.0 — aluminium 0.92, silver
+0.97, gold 1.0 red falling to 0.34 blue.
+
+Our knob was flagged `metallic: 1.0` with a base colour of 0.055, describing
+a metal seventeen times too dark to exist. It is anodised aluminium, and
+anodising grows an oxide layer that is a dielectric, so it is now
+`metallic: 0.0` with the same dark albedo. A genuine `bare-aluminium` with
+the correct F0 exists alongside it for anything that should read as raw
+metal.
+
+`is_plausible_pairing` checks the two together and is asserted over the
+theme, so an impossible surface cannot be reintroduced.
+
 ### Emission is rationed to the display
 
 Building the sheet exposed a real problem. An emitter asking for 6x diffuse
