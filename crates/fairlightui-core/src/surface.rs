@@ -41,11 +41,18 @@ pub struct Surface {
     pub elevation: f32,
     pub profile: Profile,
     pub material: MaterialId,
-    /// Per-node multiplier on the material's emissive term.
+    /// Light this surface produces, as a multiple of diffuse white. Zero for
+    /// an ordinary surface.
     ///
-    /// The material says what a backlit button is made of; this says how hard
-    /// this particular one is driven, so a meter LED can track its signal
-    /// without a material per brightness. 1.0 leaves the material alone.
+    /// Emission belongs here and not on the material because a material
+    /// describes how a surface *responds* to light, and emission is light it
+    /// *makes*. Keeping them apart means an indicator's lens can be the glossy
+    /// plastic it actually is, and one lens serves every brightness rather
+    /// than needing a material per level.
+    ///
+    /// The colour emitted is the node's own colour, so a cyan indicator glows
+    /// cyan; [`LENS_REFLECTANCE`](crate::lighting::LENS_REFLECTANCE) keeps it
+    /// dark when undriven.
     pub emissive: f32,
 }
 
@@ -60,7 +67,7 @@ impl Surface {
         elevation: 0.0,
         profile: Profile::Flat,
         material: MaterialId::DEFAULT,
-        emissive: 1.0,
+        emissive: 0.0,
     };
 
     pub fn raised(elevation: f32) -> Self {
@@ -71,7 +78,7 @@ impl Surface {
         Surface { elevation, profile: Profile::Dome, ..Surface::FLAT }
     }
 
-    /// Drive this surface's emission, as a multiple of its material's.
+    /// Drive this surface's emission, in multiples of diffuse white.
     pub fn with_emissive(self, emissive: f32) -> Self {
         Surface { emissive, ..self }
     }
@@ -85,32 +92,48 @@ impl Surface {
     }
 }
 
-/// The lighting response of a named material.
+/// How a surface responds to light. Three numbers, and only three.
 ///
-/// Keeping these in a table indexed by [`MaterialId`] means the G-buffer needs
-/// eight bits for the whole material description, and the tuning surface is one
-/// table rather than parameters scattered through every widget.
+/// This is purely about *response*: emission is not here, because a material
+/// describes what a surface does with light that arrives, and emission is
+/// light it makes. That lives on [`Surface::emissive`].
+///
+/// Kept in a table indexed by [`MaterialId`] so the G-buffer needs eight bits
+/// for the whole description, and so the tuning surface is one table rather
+/// than parameters scattered through every widget.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Material {
     pub name: &'static str,
-    /// GGX roughness, 0 is a mirror and 1 is fully diffuse.
+    /// Microfacet roughness. 0 is a mirror, 1 is fully diffuse. This is the
+    /// dial that does most of the visible work.
     pub roughness: f32,
-    /// 0 for dielectrics, 1 for metals.
-    pub metallic: f32,
-    /// Specular intensity for dielectrics.
-    pub specular: f32,
-    /// Self-illumination as a multiple of diffuse white, added after lighting.
+    /// 0 for dielectrics, 1 for metals, and nothing in between for a real
+    /// surface.
     ///
-    /// Unbounded: 1.0 is as bright as a fully lit white surface, and the
-    /// values that make a backlit control read as genuinely luminous are
-    /// several times that. Whether the display can show it is the output
-    /// transform's problem, not this table's.
-    pub emissive: f32,
+    /// This is not a style knob: it changes what the *base colour* means. A
+    /// dielectric's colour is diffuse albedo; a metal's is specular
+    /// reflectance, and a metal has no diffuse term at all. See
+    /// [`is_plausible_pairing`](crate::lighting::is_plausible_pairing).
+    pub metallic: f32,
+    /// Dielectric reflectance, on the usual 0-to-1 remapping where 0.5 gives
+    /// the 4% that almost every non-metal has.
+    ///
+    /// Leave it at 0.5 unless there is a reason. Water, gems and coatings sit
+    /// a little higher. Ignored entirely when `metallic` is 1, since a metal's
+    /// reflectance comes from its base colour.
+    pub specular: f32,
+}
+
+impl Material {
+    /// The dielectric reflectance the 0-to-1 `specular` value stands for.
+    pub fn f0(&self) -> f32 {
+        0.08 * self.specular
+    }
 }
 
 impl Default for Material {
     fn default() -> Self {
-        Material { name: "default", roughness: 0.6, metallic: 0.0, specular: 0.5, emissive: 0.0 }
+        Material { name: "default", roughness: 0.6, metallic: 0.0, specular: 0.5 }
     }
 }
 
@@ -180,6 +203,13 @@ mod tests {
         let t = MaterialTable::new();
         assert_eq!(t.len(), 1);
         assert_eq!(t.get(MaterialId::DEFAULT).name, "default");
+    }
+
+    #[test]
+    fn the_default_specular_is_four_percent() {
+        // The value almost every dielectric has, and the reason 0.5 rather
+        // than 0.04 is the number an author sees.
+        assert!((Material::default().f0() - 0.04).abs() < 1e-6);
     }
 
     #[test]

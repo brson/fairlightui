@@ -2,9 +2,9 @@ viewport 840.00x340.00
 rect (0.00, 0.00) 840.00x340.00 #27272d
 rect (20.00, 20.00) 800.00x300.00 #343434
 clip (20.00, 20.00) 800.00x300.00
-  rect (20.00, 20.00) 200.00x203.20 #3f3f3f elev=1.00 bevel=2.00 mat=2
+  rect (20.00, 20.00) 200.00x203.20 #3f3f3f elev=1.00 bevel=2.00 mat=2 emit=0.00
   text (102.50, 50.00) 35.00x16.80 "+0 dB" size=14.00 w=500 #4fc3f7 elev=1.00 mat=4 emit=3.00
-  rect (70.00, 72.80) 100.00x100.00 #424648 r=50.00 elev=5.00 dome mat=1 #id
+  rect (70.00, 72.80) 100.00x100.00 #424648 r=50.00 elev=5.00 dome mat=1 emit=0.00 #id
   path (70.00, 72.80) 100.00x100.00 segs=2 stroke=2.00/#ffffff elev=5.00
   text (101.00, 178.80) 38.00x14.40 "INPUT" size=12.00 w=700 #9898a8 elev=1.00
   rect (221.00, 20.00) 398.00x203.20 #2b2b31 elev=-1.00 groove=2.00
@@ -38,30 +38,30 @@ clip (20.00, 20.00) 800.00x300.00
   rect (532.00, 36.00) 24.00x157.60 #2a2a2a elev=-1.50 groove=1.00
   rect (532.00, 93.13) 24.00x100.47 #aed581 elev=-2.00 mat=4 emit=4.37
   text (476.00, 203.60) 80.00x9.60 "OUT" size=8.00 w=700 #9898a8 elev=-1.00
-  rect (620.00, 20.00) 200.00x203.20 #3f3f3f elev=1.00 bevel=2.00 mat=2
+  rect (620.00, 20.00) 200.00x203.20 #3f3f3f elev=1.00 bevel=2.00 mat=2 emit=0.00
   text (702.50, 50.00) 35.00x16.80 "+0 dB" size=14.00 w=500 #aed581 elev=1.00 mat=4 emit=3.00
-  rect (670.00, 72.80) 100.00x100.00 #424648 r=50.00 elev=5.00 dome mat=1 #id
+  rect (670.00, 72.80) 100.00x100.00 #424648 r=50.00 elev=5.00 dome mat=1 emit=0.00 #id
   path (670.00, 72.80) 100.00x100.00 segs=2 stroke=2.00/#ffffff elev=5.00
   text (697.00, 178.80) 46.00x14.40 "OUTPUT" size=12.00 w=700 #9898a8 elev=1.00
-  rect (20.00, 224.20) 200.00x50.80 #3f3f3f elev=1.00 bevel=2.00 mat=2
-  rect (221.00, 224.20) 398.00x50.80 #3f3f3f elev=1.00 bevel=2.00 mat=2
+  rect (20.00, 224.20) 200.00x50.80 #3f3f3f elev=1.00 bevel=2.00 mat=2 emit=0.00
+  rect (221.00, 224.20) 398.00x50.80 #3f3f3f elev=1.00 bevel=2.00 mat=2 emit=0.00
   text (227.00, 219.80) 386.00x9.60 "RESPONSE" size=8.00 w=700 #9898a8 elev=1.00
   rect (255.00, 251.40) 330.00x4.00 #2b2b31 r=2.00 elev=0.50 groove=1.00
-  rect (249.00, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 #id
+  rect (249.00, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 emit=0.00 #id
   rect (252.00, 250.40) 6.00x6.00 #878795 r=3.00 elev=2.00
-  rect (331.50, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 #id
+  rect (331.50, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 emit=0.00 #id
   rect (334.50, 250.40) 6.00x6.00 #878795 r=3.00 elev=2.00
-  rect (414.00, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 #id
+  rect (414.00, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 emit=0.00 #id
   rect (417.00, 250.40) 6.00x6.00 #878795 r=3.00 elev=2.00
-  rect (496.50, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 #id
+  rect (496.50, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 emit=0.00 #id
   rect (499.50, 250.40) 6.00x6.00 #878795 r=3.00 elev=2.00
-  rect (579.00, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 #id
+  rect (579.00, 247.40) 12.00x12.00 #3f3f3f r=6.00 elev=2.00 dome mat=2 emit=0.00 #id
   rect (582.00, 250.40) 6.00x6.00 #878795 r=3.00 elev=2.00
   rect (412.00, 245.40) 16.00x16.00 #4fc3f7 r=8.00 elev=2.00 dome mat=4 emit=2.40 #id
   text (247.00, 263.40) 12.00x7.20 "FAST" size=6.00 w=700 #9898a8 elev=1.00
   text (581.00, 263.40) 12.00x7.20 "SLOW" size=6.00 w=700 #9898a8 elev=1.00
-  rect (620.00, 224.20) 200.00x50.80 #3f3f3f elev=1.00 bevel=2.00 mat=2
-  rect (20.00, 276.00) 800.00x44.00 #3f3f3f elev=1.00 bevel=2.00 mat=2
+  rect (620.00, 224.20) 200.00x50.80 #3f3f3f elev=1.00 bevel=2.00 mat=2 emit=0.00
+  rect (20.00, 276.00) 800.00x44.00 #3f3f3f elev=1.00 bevel=2.00 mat=2 emit=0.00
   rect (26.00, 284.00) 60.00x28.00 #4fc3f7 r=4.00 elev=2.00 bevel=1.50 mat=4 emit=2.10 #id
   text (26.00, 284.00) 60.00x28.00 "MAIN" size=8.00 w=700 #343434 elev=2.00
   rect (88.00, 284.00) 60.00x28.00 #2b2b31 r=4.00 elev=2.00 bevel=1.50 mat=2 emit=0.00 #id

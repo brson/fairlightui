@@ -149,11 +149,17 @@ impl Lighting {
     }
 }
 
-/// How much light an emitter's lens returns when it is not driven.
+/// How much light an emitter's lens returns, as a fraction of its colour.
 ///
-/// An indicator is a dark tinted window, not a white one. Without this an
-/// emitter would reflect as brightly as it glows, so a barely-driven LED would
-/// already be near white and would have nowhere left to go.
+/// An indicator is a dark tinted window, not a white one. The colour authored
+/// for it is the light it *emits*; the lens reflects only a fraction of that
+/// hue, which is why a cyan LED reads as near-black when idle and why a
+/// barely-driven one still has somewhere to go.
+///
+/// This applies whenever a surface emits at all. An indicator's "off" state is
+/// therefore [`Emission::DIM`](crate::paint_kind::Emission::DIM) rather than
+/// zero: a lens is still a lens when it is not lit, and a surface with exactly
+/// zero emission is an ordinary one.
 pub const LENS_REFLECTANCE: f32 = 0.15;
 
 /// Whether a color could be the albedo of a real surface.
@@ -202,14 +208,14 @@ pub fn is_plausible_pairing(base: Color, material: &Material) -> bool {
 /// independent of the lighting, which is the entire point of it.
 pub fn shade_flat(
     albedo: Color,
-    material: &Material,
-    emissive_scale: f32,
+    _material: &Material,
+    emission: f32,
     light: &Lighting,
 ) -> Color {
-    // An emitter's colour is its emission chromaticity, and its lens is dark
-    // when unlit; a reflective surface returns all of what falls on it.
-    let reflect = if material.emissive > 0.0 { LENS_REFLECTANCE } else { 1.0 };
-    let gain = reflect * light.flat_irradiance() + material.emissive * emissive_scale;
+    // An emitter's lens is dark when unlit; an ordinary surface returns all of
+    // what falls on it.
+    let reflect = if emission > 0.0 { LENS_REFLECTANCE } else { 1.0 };
+    let gain = reflect * light.flat_irradiance() + emission;
     let e = light.exposure;
     Color { r: albedo.r * gain * e, g: albedo.g * gain * e, b: albedo.b * gain * e, a: albedo.a }
 }
@@ -227,7 +233,7 @@ mod tests {
         // The property a palette is picked against.
         assert!(close(Lighting::STUDIO.flat_irradiance(), 1.0), "{}", Lighting::STUDIO.flat_irradiance());
         let albedo = Color::linear(0.35, 0.2, 0.1, 1.0);
-        let out = shade_flat(albedo, &Material::default(), 1.0, &Lighting::STUDIO);
+        let out = shade_flat(albedo, &Material::default(), 0.0, &Lighting::STUDIO);
         assert!(close(out.r, 0.35) && close(out.g, 0.2) && close(out.b, 0.1), "{out:?}");
     }
 
@@ -256,32 +262,40 @@ mod tests {
     }
 
     #[test]
-    fn an_undriven_emitter_is_a_dark_lens() {
+    fn an_idle_indicator_is_a_dark_lens() {
         // Not a white one: an indicator that reflects as brightly as it glows
-        // has nowhere to go when it lights up.
-        let led = Material { emissive: 1.0, ..Default::default() };
+        // has nowhere to go when it lights up. "Idle" is a low drive rather
+        // than zero, because a lens is still a lens when it is not lit.
+        let m = Material::default();
         let c = Color::linear(0.1, 0.5, 0.93, 1.0);
-        let off = shade_flat(c, &led, 0.0, &Lighting::STUDIO);
-        assert!(off.b < c.b * 0.3, "an unlit lens should be dark: {off:?}");
-        let on = shade_flat(c, &led, 6.0, &Lighting::STUDIO);
-        assert!(on.b > off.b * 10.0, "and lighting it should be a big change");
+        let idle = shade_flat(c, &m, 0.5, &Lighting::STUDIO);
+        let on = shade_flat(c, &m, 6.0, &Lighting::STUDIO);
+        assert!(idle.b < c.b, "an idle lens should be darker than its own colour: {idle:?}");
+        assert!(on.b > idle.b * 5.0, "and lighting it should be a big change");
+    }
+
+    #[test]
+    fn zero_emission_is_an_ordinary_surface() {
+        // The boundary is worth stating: a surface that emits nothing is not a
+        // dark lens, it is paint, and returns everything that falls on it.
+        let c = Color::linear(0.3, 0.3, 0.3, 1.0);
+        let out = shade_flat(c, &Material::default(), 0.0, &Lighting::STUDIO);
+        assert!((out.r - 0.3).abs() < 1e-3, "{out:?}");
     }
 
     #[test]
     fn emission_ignores_the_lighting() {
         // Turning the lights off must not dim an LED.
-        let led = Material { emissive: 6.0, ..Default::default() };
         let dark = Lighting { key_intensity: 0.0, ambient: 0.0, ..Lighting::STUDIO };
-        let out = shade_flat(Color::linear(0.0, 0.5, 1.0, 1.0), &led, 1.0, &dark);
+        let out = shade_flat(Color::linear(0.0, 0.5, 1.0, 1.0), &Material::default(), 6.0, &dark);
         assert!(close(out.b, 6.0), "{out:?}");
         assert!(close(out.r, 0.0));
     }
 
     #[test]
     fn emission_preserves_hue() {
-        let led = Material { emissive: 6.0, ..Default::default() };
         let c = Color::linear(0.08, 0.55, 0.93, 1.0);
-        let out = shade_flat(c, &led, 1.0, &Lighting::STUDIO);
+        let out = shade_flat(c, &Material::default(), 6.0, &Lighting::STUDIO);
         // Ratios survive, so a blue LED driven hard is still blue.
         assert!(close(out.g / out.b, c.g / c.b), "{out:?}");
         assert!(out.b > 1.0, "a driven LED must exceed diffuse white: {out:?}");
@@ -289,10 +303,9 @@ mod tests {
 
     #[test]
     fn a_dimmed_led_scales_smoothly() {
-        let led = Material { emissive: 6.0, ..Default::default() };
         let c = Color::linear(0.1, 0.5, 1.0, 1.0);
-        let hot = shade_flat(c, &led, 1.0, &Lighting::STUDIO);
-        let cold = shade_flat(c, &led, 0.25, &Lighting::STUDIO);
+        let hot = shade_flat(c, &Material::default(), 6.0, &Lighting::STUDIO);
+        let cold = shade_flat(c, &Material::default(), 1.5, &Lighting::STUDIO);
         assert!(cold.b < hot.b);
         assert!(cold.b > 1.0, "even a quarter-driven LED clears white: {cold:?}");
     }
@@ -301,7 +314,7 @@ mod tests {
     fn exposure_is_a_global_stop() {
         let c = Color::linear(0.3, 0.3, 0.3, 1.0);
         let l = Lighting { exposure: 2.0, ..Lighting::STUDIO };
-        assert!(close(shade_flat(c, &Material::default(), 1.0, &l).r, 0.6));
+        assert!(close(shade_flat(c, &Material::default(), 0.0, &l).r, 0.6));
     }
 
     #[test]

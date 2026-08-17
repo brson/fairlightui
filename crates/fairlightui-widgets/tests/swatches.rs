@@ -152,7 +152,7 @@ fn every_emitter_reads_as_lit_against_the_panel() {
             ("output", theme::ACCENT_OUTPUT),
         ] {
             let g = out.grant_emission(e.strength);
-            let lit = out.apply(shade_flat(e.chroma, t.get(material::BACKLIT), g, &Lighting::STUDIO));
+            let lit = out.apply(shade_flat(e.chroma, t.get(material::LENS), g, &Lighting::STUDIO));
             assert!(
                 lit.luminance() > panel_out * 8.0,
                 "{name} does not read as lit on {out:?}: {:.3} against a panel at {panel_out:.3}",
@@ -165,7 +165,7 @@ fn every_emitter_reads_as_lit_against_the_panel() {
     // diffuse white rather than merely approaching it.
     let hdr = OutputTransform::Hdr { headroom: 4.0 };
     let g = hdr.grant_emission(theme::ACCENT_INPUT.strength);
-    let lit = shade_flat(theme::ACCENT_INPUT.chroma, t.get(material::BACKLIT), g, &Lighting::STUDIO);
+    let lit = shade_flat(theme::ACCENT_INPUT.chroma, t.get(material::LENS), g, &Lighting::STUDIO);
     assert!(lit.is_over_white(), "{lit:?}");
 }
 
@@ -185,9 +185,9 @@ fn an_sdr_indicator_keeps_most_of_its_colour() {
 
     let granted = OutputTransform::Sdr.grant_emission(e.strength);
     let rationed = sat(OutputTransform::Sdr
-        .apply(shade_flat(e.chroma, t.get(material::BACKLIT), granted, &Lighting::STUDIO)));
+        .apply(shade_flat(e.chroma, t.get(material::LENS), granted, &Lighting::STUDIO)));
     let ungranted = sat(OutputTransform::Sdr
-        .apply(shade_flat(e.chroma, t.get(material::BACKLIT), e.strength, &Lighting::STUDIO)));
+        .apply(shade_flat(e.chroma, t.get(material::LENS), e.strength, &Lighting::STUDIO)));
 
     assert!(
         rationed > ungranted * 1.5,
@@ -207,7 +207,7 @@ fn a_dimmed_emitter_stays_below_white() {
     let e = theme::ACCENT_INPUT.at(Emission::DIM);
     for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
         let g = out.grant_emission(e.strength);
-        let lit = shade_flat(e.chroma, t.get(material::BACKLIT), g, &Lighting::STUDIO);
+        let lit = shade_flat(e.chroma, t.get(material::LENS), g, &Lighting::STUDIO);
         assert!(!lit.is_over_white(), "{lit:?} on {out:?}");
     }
 }

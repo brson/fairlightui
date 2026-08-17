@@ -127,6 +127,30 @@ Materials are fixed ids (`theme::material::ALUMINIUM`), so no widget takes a
 what SDR and a 4x HDR display actually receive. It is how you answer "what
 will I get" without a GPU.
 
+### What an author writes
+
+Per element, three things:
+
+| | what it is | example |
+| --- | --- | --- |
+| **colour** | `Albedo` for a surface, `Emission` for something that glows | `Albedo::hex(0x3f3f3f)` |
+| **material** | one const; how the surface responds to light | `material::ANODISED` |
+| **relief** | how proud it sits, and the shape of that | `elevation::KNOB`, `Profile::Dome` |
+
+Once, globally: the lighting rig and the material table.
+
+A `Material` is three numbers and nothing else. `roughness` does most of the
+visible work. `metallic` is 0 or 1 and is not a style knob — it changes what
+the base colour *means*. `specular` is dielectric reflectance on the usual
+0-to-1 remapping where 0.5 is the 4% almost everything has; leave it there.
+
+Emission is **not** on the material. A material says how a surface responds to
+light; emission is light it makes. It was on both and getting multiplied,
+which is why there was a "backlit" pseudo-material. Now `Surface::emissive` is
+the whole story, an indicator's lens is the glossy plastic it actually is, and
+one lens serves every brightness. An indicator's "off" state is
+`Emission::DIM` rather than zero, because a lens is still a lens when unlit.
+
 ### Metals are a separate case
 
 `metallic` changes what a base colour *means*, and checking albedo alone

@@ -427,15 +427,14 @@ fn a_hot_meter_emits_more_light_than_white() {
     // must ask for more light than a diffuse white surface can reflect, so the
     // output transform has something to roll off and a display with headroom
     // has something to show.
-    let mats = theme::standard_materials();
     let hot = State { in_db: (18.0, 18.0), ..Default::default() };
     let (list, _) = build(&hot, NATIVE);
     let emit = list
         .cmds
         .iter()
         .filter_map(|c| match c {
-            Cmd::Rect { physical, .. } if physical.material == theme::material::BACKLIT => {
-                Some(physical.emissive * mats.get(theme::material::BACKLIT).emissive)
+            Cmd::Rect { physical, .. } if physical.material == theme::material::LENS => {
+                Some(physical.emissive)
             }
             _ => None,
         })

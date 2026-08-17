@@ -82,7 +82,8 @@ pub mod material {
     pub const ANODISED: MaterialId = MaterialId(1);
     pub const PLASTIC: MaterialId = MaterialId(2);
     pub const PAINT: MaterialId = MaterialId(3);
-    pub const BACKLIT: MaterialId = MaterialId(4);
+    /// An indicator's window. Emission is a property of the node, not of this.
+    pub const LENS: MaterialId = MaterialId(4);
     /// Genuine bare metal, which must be paired with a metal base colour.
     pub const BARE_ALUMINIUM: MaterialId = MaterialId(5);
 }
@@ -93,11 +94,13 @@ pub fn standard_materials() -> MaterialTable {
     // Dielectric: anodising grows an oxide layer, and the oxide is what you
     // see, not the metal under it. Flagging this metallic with a dark base
     // colour described a metal seventeen times too dark to exist.
-    t.push(Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.6, emissive: 0.0 });
-    t.push(Material { name: "matte-plastic", roughness: 0.75, metallic: 0.0, specular: 0.35, emissive: 0.0 });
-    t.push(Material { name: "satin-paint", roughness: 0.55, metallic: 0.0, specular: 0.5, emissive: 0.0 });
-    t.push(Material { name: "backlit", roughness: 0.9, metallic: 0.0, specular: 0.2, emissive: 1.0 });
-    t.push(Material { name: "bare-aluminium", roughness: 0.25, metallic: 1.0, specular: 1.0, emissive: 0.0 });
+    t.push(Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.5 });
+    t.push(Material { name: "matte-plastic", roughness: 0.75, metallic: 0.0, specular: 0.5 });
+    t.push(Material { name: "satin-paint", roughness: 0.55, metallic: 0.0, specular: 0.5 });
+    // An indicator's window. Glossy, because a lens is, and emission is a
+    // property of the node rather than of this.
+    t.push(Material { name: "lens", roughness: 0.15, metallic: 0.0, specular: 0.6 });
+    t.push(Material { name: "bare-aluminium", roughness: 0.25, metallic: 1.0, specular: 0.5 });
     t
 }
 
@@ -126,9 +129,12 @@ pub fn reflective(mat: MaterialId, elevation: f32, profile: Profile) -> Surface 
     Surface { elevation, profile, material: mat, emissive: 0.0 }
 }
 
-/// An emissive surface driven at `strength` multiples of diffuse white.
+/// An indicator, driven at `strength` multiples of diffuse white.
+///
+/// The colour emitted is the node's own; a lens reflects only a fraction of
+/// its hue when idle, so an indicator reads as a dark window until it lights.
 pub fn emissive(strength: f32, elevation: f32, profile: Profile) -> Surface {
-    Surface { elevation, profile, material: material::BACKLIT, emissive: strength }
+    Surface { elevation, profile, material: material::LENS, emissive: strength }
 }
 
 #[cfg(test)]
@@ -143,19 +149,28 @@ mod tests {
         assert_eq!(t.find("anodised-aluminium"), Some(material::ANODISED));
         assert_eq!(t.find("matte-plastic"), Some(material::PLASTIC));
         assert_eq!(t.find("satin-paint"), Some(material::PAINT));
-        assert_eq!(t.find("backlit"), Some(material::BACKLIT));
+        assert_eq!(t.find("lens"), Some(material::LENS));
         assert_eq!(t.find("bare-aluminium"), Some(material::BARE_ALUMINIUM));
         assert_eq!(t.get(material::DEFAULT).name, "default");
         assert_eq!(t.len(), 6);
     }
 
     #[test]
-    fn the_backlit_material_carries_unit_emission() {
-        // Strength lives on the surface, so one material serves every
-        // brightness rather than needing a material per level.
+    fn no_material_carries_emission() {
+        // Emission is a property of a node, not of a substance: the same lens
+        // serves an idle indicator and a clipping alarm.
         let t = standard_materials();
-        assert_eq!(t.get(material::BACKLIT).emissive, 1.0);
-        assert_eq!(t.get(material::PLASTIC).emissive, 0.0);
+        assert!(t.iter().all(|m| m.metallic == 0.0 || m.name == "bare-aluminium"));
+        assert_eq!(emissive(6.0, 0.0, Profile::Flat).material, material::LENS);
+        assert_eq!(reflective(material::PLASTIC, 0.0, Profile::Flat).emissive, 0.0);
+    }
+
+    #[test]
+    fn every_dielectric_uses_the_ordinary_four_percent() {
+        let t = standard_materials();
+        for m in t.iter().filter(|m| m.metallic < 0.5) {
+            assert!((m.f0() - 0.04).abs() < 0.02, "{} has an odd reflectance: {}", m.name, m.f0());
+        }
     }
 
     #[test]
@@ -207,8 +222,8 @@ mod tests {
     #[test]
     fn a_driven_indicator_clears_white_and_stays_ahead_after_tone_mapping() {
         let t = standard_materials();
-        let led = t.get(material::BACKLIT);
-        let lit = shade_flat(ACCENT_INPUT.chroma, led, ACCENT_INPUT.strength, &Lighting::STUDIO);
+        let lens = t.get(material::LENS);
+        let lit = shade_flat(ACCENT_INPUT.chroma, lens, ACCENT_INPUT.strength, &Lighting::STUDIO);
         assert!(lit.is_over_white(), "{lit:?}");
 
         let panel = shade_flat(BG_PANEL.color(), t.get(material::PLASTIC), 0.0, &Lighting::STUDIO);

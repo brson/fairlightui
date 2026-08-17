@@ -726,7 +726,7 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(m, material::BACKLIT);
+        assert_eq!(m, material::LENS);
     }
 
     #[test]
