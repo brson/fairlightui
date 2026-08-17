@@ -5,7 +5,6 @@
 //! program carrying its own placeholder scene. There is one demo now, and this
 //! pins the round trip.
 
-use fairlightui_core::geom::Size;
 use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 
@@ -33,7 +32,7 @@ fn renderer() -> Option<Renderer> {
 
 #[test]
 fn a_dumped_scene_renders_identically_to_the_original() {
-    let original = demo::scene(Size::new(W as f32, H as f32), 0.0);
+    let original = demo::scene(0.0);
     let bytes = fairlightui_io::to_bytes(&original).expect("encode");
     let decoded = fairlightui_io::from_bytes(&bytes).expect("decode");
 
@@ -72,7 +71,7 @@ fn a_dumped_scene_renders_identically_to_the_original() {
 fn the_demo_is_not_a_near_empty_scene() {
     // The failure that prompted this file looked like a working renderer with
     // an almost blank picture, so assert the scene has substance.
-    let s = demo::scene(Size::new(W as f32, H as f32), 0.0);
+    let s = demo::scene(0.0);
     assert!(
         s.display.len() > 40,
         "the demo has only {} commands; the placeholder that caused the bug had seven",

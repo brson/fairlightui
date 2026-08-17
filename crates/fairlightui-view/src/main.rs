@@ -3,10 +3,18 @@
 //! ```text
 //! fairlightui-view                        open a window on the demo scene
 //! fairlightui-view scene.flui             open a window on a scene file
+//! fairlightui-view --zoom 3               open it at three times its size
 //! fairlightui-view --png out.png          render once, write a PNG, exit
 //! fairlightui-view --dump out.flui        write the scene as a file, exit
 //! fairlightui-view --caps                 report what this display can do
 //! ```
+//!
+//! A scene declares the size it was designed for, and the window opens at a
+//! multiple of it rather than at that size: the compressor is 840x340, whose
+//! 7 px labels are legible but not comfortably inspectable at 1:1. Resizing
+//! scales the whole scene uniformly and centres it, so the leftover is a
+//! border and never a reflow -- what is on screen stays the thing that was
+//! authored. Glyphs come from outlines, so zoom costs no sharpness.
 //!
 //! There is one definition of the demo scene, in `demo.rs`, and every mode
 //! uses it. An earlier build had a separate `dump` example carrying its own
@@ -20,24 +28,37 @@ mod demo;
 mod text;
 
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
+use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_gpu::{Frame, Renderer};
+
+/// How much larger than its natural size a scene opens by default.
+const DEFAULT_ZOOM: f32 = 2.0;
 
 struct Args {
     scene: Option<String>,
     png: Option<String>,
     dump: Option<String>,
     caps: bool,
-    width: u32,
-    height: u32,
+    /// Multiple of the scene's natural size. Ignored when `size` is given.
+    zoom: f32,
+    /// An explicit target size, overriding `zoom`.
+    size: Option<(u32, u32)>,
     /// Exit cleanly after this many frames. Exists so the shutdown path can be
     /// exercised without a human closing a window.
     frames: Option<u32>,
 }
 
 fn parse() -> Args {
-    let mut a =
-        Args { scene: None, png: None, dump: None, caps: false, width: 840, height: 340, frames: None };
+    let mut a = Args {
+        scene: None,
+        png: None,
+        dump: None,
+        caps: false,
+        zoom: DEFAULT_ZOOM,
+        size: None,
+        frames: None,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -45,12 +66,19 @@ fn parse() -> Args {
             "--dump" => a.dump = it.next(),
             "--caps" => a.caps = true,
             "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
+            "--zoom" => {
+                if let Some(z) = it.next().and_then(|v| v.parse::<f32>().ok())
+                    && z > 0.0
+                {
+                    a.zoom = z;
+                }
+            }
             "--size" => {
                 if let Some(s) = it.next()
                     && let Some((w, h)) = s.split_once('x')
+                    && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
                 {
-                    a.width = w.parse().unwrap_or(840);
-                    a.height = h.parse().unwrap_or(340);
+                    a.size = Some((w, h));
                 }
             }
             "-h" | "--help" => {
@@ -69,9 +97,26 @@ fn load(args: &Args, t: f32) -> fairlightui_io::Scene {
             eprintln!("{path}: {e}");
             std::process::exit(1);
         }),
-        None => demo::scene(Size::new(args.width as f32, args.height as f32), t),
+        None => demo::scene(t),
     }
 }
+
+impl Args {
+    /// The target size for a scene of natural size `natural`.
+    fn target(&self, natural: Size) -> (u32, u32) {
+        match self.size {
+            Some(wh) => wh,
+            None => (
+                (natural.w * self.zoom).round().max(1.0) as u32,
+                (natural.h * self.zoom).round().max(1.0) as u32,
+            ),
+        }
+    }
+}
+
+/// The border a fitted scene sits on. Black rather than the scene's own
+/// backdrop, so it reads as "outside the UI" and not as part of it.
+const LETTERBOX: [u8; 3] = [0, 0, 0];
 
 fn write_png(path: &str, img: &fairlightui_gpu::Image) -> std::io::Result<()> {
     let file = std::fs::File::create(path)?;
@@ -79,8 +124,27 @@ fn write_png(path: &str, img: &fairlightui_gpu::Image) -> std::io::Result<()> {
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut w = enc.write_header()?;
-    w.write_image_data(&img.pixels)?;
+    w.write_image_data(&composited(&img.pixels))?;
     Ok(())
+}
+
+/// Flatten the renderer's coverage alpha onto the letterbox colour.
+///
+/// The renderer leaves alpha at zero where nothing was drawn, which is the
+/// border left over when a scene is fitted to a window of another shape. A
+/// file has nothing to composite against, so it is resolved here: without
+/// this, the border takes on whatever colour the image viewer happens to use,
+/// which is white in most of them and misleading in all of them.
+fn composited(pixels: &[u8]) -> Vec<u8> {
+    let mut out = pixels.to_vec();
+    for px in out.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        for i in 0..3 {
+            px[i] = ((px[i] as u32 * a + LETTERBOX[i] as u32 * (255 - a)) / 255) as u8;
+        }
+        px[3] = 255;
+    }
+    out
 }
 
 fn main() {
@@ -100,23 +164,31 @@ fn main() {
 
     if let Some(path) = args.png.clone() {
         let scene = load(&args, 0.0);
-        let atlas = text::atlas_for(&scene.display);
+        let natural = scene.display.viewport;
+        let (w, h) = args.target(natural);
+        // Fit before building the atlas: glyph outlines are placed at the size
+        // they will be drawn, which is what keeps text sharp under zoom.
+        let display = scene.display.fitted(Fit::contain(natural, Size::new(w as f32, h as f32)));
+        let atlas = text::atlas_for(&display);
         let mut r = pollster::block_on(Renderer::new()).expect("no graphics adapter");
         let frame = Frame {
-            display: &scene.display,
+            display: &display,
             materials: &scene.materials,
             lighting: scene.lighting,
             // A file is not a display, so there is no headroom to spend.
             transform: OutputTransform::Sdr,
             glyphs: &atlas,
         };
-        let img = r.render_to_image(&frame, args.width, args.height);
+        let img = r.render_to_image(&frame, w, h);
         write_png(&path, &img).expect("write png");
-        println!("wrote {path} ({}x{})", args.width, args.height);
+        println!("wrote {path} ({w}x{h}) from a {}x{} scene", natural.w, natural.h);
         return;
     }
 
-    window::run(args);
+    // Load once up front for the natural size, which decides how big the
+    // window opens. The render loop reloads per frame so the demo can animate.
+    let natural = load(&args, 0.0).display.viewport;
+    window::run(args, natural);
 }
 
 /// What the adapters and, where we can ask, the display report.
@@ -144,6 +216,9 @@ mod window {
 
     struct App {
         args: Args,
+        /// The size the scene was designed for. Every fit is relative to it,
+        /// and the window opens at a multiple of it.
+        natural: Size,
         start: std::time::Instant,
         state: Option<State>,
         drawn: u32,
@@ -188,9 +263,10 @@ mod window {
             if self.state.is_some() {
                 return;
             }
+            let (w, h) = self.args.target(self.natural);
             let attrs = Window::default_attributes()
                 .with_title("fairlightui")
-                .with_inner_size(winit::dpi::LogicalSize::new(self.args.width, self.args.height));
+                .with_inner_size(winit::dpi::LogicalSize::new(w, h));
             let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
 
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
@@ -225,7 +301,15 @@ mod window {
                 height: size.height.max(1),
                 present_mode: wgpu::PresentMode::AutoVsync,
                 desired_maximum_frame_latency: 2,
-                alpha_mode: caps.alpha_modes[0],
+                // Opaque where offered. The renderer leaves alpha at zero on
+                // uncovered pixels, so a compositing alpha mode would let the
+                // desktop show through the letterbox instead of a border.
+                alpha_mode: caps
+                    .alpha_modes
+                    .iter()
+                    .copied()
+                    .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
+                    .unwrap_or(caps.alpha_modes[0]),
                 view_formats: vec![],
             };
             surface.configure(&renderer.device, &config);
@@ -251,19 +335,23 @@ mod window {
                 }
                 WindowEvent::RedrawRequested => {
                     let t = self.start.elapsed().as_secs_f32();
-                    let size =
-                        Size::new(state.config.width as f32, state.config.height as f32);
+                    let target = Size::new(state.config.width as f32, state.config.height as f32);
                     let scene = match &self.args.scene {
-                        Some(p) => fairlightui_io::read(p).unwrap_or_else(|_| demo::scene(size, t)),
-                        None => demo::scene(size, t),
+                        Some(p) => fairlightui_io::read(p).unwrap_or_else(|_| demo::scene(t)),
+                        None => demo::scene(t),
                     };
                     let Ok(surface_tex) = state.surface.get_current_texture() else {
                         return;
                     };
                     let view = surface_tex.texture.create_view(&Default::default());
-                    let atlas = text::atlas_for(&scene.display);
+                    // Scale to the window, then build the atlas: glyphs are
+                    // placed at the size they are drawn, so zooming sharpens
+                    // text rather than magnifying it.
+                    let display =
+                        scene.display.fitted(Fit::contain(self.natural, target));
+                    let atlas = text::atlas_for(&display);
                     let frame = Frame {
-                        display: &scene.display,
+                        display: &display,
                         materials: &scene.materials,
                         lighting: scene.lighting,
                         transform: OutputTransform::Sdr,
@@ -289,10 +377,11 @@ mod window {
         }
     }
 
-    pub fn run(args: Args) {
+    pub fn run(args: Args, natural: Size) {
         let event_loop = EventLoop::new().expect("event loop");
         event_loop.set_control_flow(ControlFlow::Poll);
-        let mut app = App { args, start: std::time::Instant::now(), state: None, drawn: 0 };
+        let mut app =
+            App { args, natural, start: std::time::Instant::now(), state: None, drawn: 0 };
         event_loop.run_app(&mut app).expect("run");
     }
 }

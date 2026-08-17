@@ -36,6 +36,7 @@
 pub mod build;
 pub mod color;
 pub mod display;
+pub mod fit;
 pub mod geom;
 pub mod hit;
 pub mod interact;
@@ -53,6 +54,7 @@ pub mod prelude {
     pub use crate::build::Builder;
     pub use crate::color::{Brush, Color};
     pub use crate::display::{Cmd, DisplayList, Physical};
+    pub use crate::fit::Fit;
     pub use crate::geom::{Corners, Point, Rect, Size};
     pub use crate::hit::hit_test;
     pub use crate::interact::{Click, Drag, Event, Interaction, Modifiers, Phase, Scroll};

@@ -380,6 +380,60 @@ Not subset. The full face ships including coverage nothing here uses; Latin-1
 would cut it by about three quarters, but that is a build step and 145 KB has
 not earned one.
 
+## Presenting a scene at a size other than its own
+
+A scene declares the size it was designed for -- `DisplayList::viewport` --
+and `Fit` maps it into a window of another shape: **uniform** scale plus a
+centring offset, so the leftover is a black border and never a reflow.
+
+```sh
+cargo run -p fairlightui-view              # opens at 2x, the default
+cargo run -p fairlightui-view -- --zoom 4
+cargo run -p fairlightui-view -- --size 1200x600
+```
+
+Deliberately not a re-layout. Re-solving at the window size would let panels
+grow and gaps stay put, which is right for an application window and wrong for
+judging a design: what is on screen would stop being what was authored.
+
+`DisplayList::fitted` scales every length, including the easy ones to forget:
+corner radii, border and stroke widths, bevel and groove widths, font size,
+letter spacing, and **elevation**. Elevation is a height in the same units as
+x and y, so leaving it be would flatten the relief in proportion to the zoom --
+a normal is made of the ratio between height and width, and only scaling both
+keeps it. `relief_keeps_its_shape_under_zoom` pins that. Colours, material ids,
+emission strength and gradient angles are not lengths and do not scale.
+
+Zoom costs no sharpness because glyphs come from outlines, and the atlas is
+built *after* the fit so glyphs are placed at the size they are drawn.
+
+`Fit::unpoint` inverts the mapping, which input routing will need in M3: the
+cursor arrives in window space and the display list is in its own, so without
+it every interaction would be off by the border.
+
+### Two real bugs this surfaced
+
+- **The device was capped at 2048 px textures.** `Limits::downlevel_defaults()`
+  was requested wholesale, but the resolution cap in it is not a feature
+  question -- it would have refused to render a maximised window on any modern
+  display. Now `.using_resolution(adapter.limits())` raises the dimension
+  limits and leaves the rest downlevel.
+- **The border was a hole, not a colour.** The renderer leaves alpha at zero
+  where nothing was drawn, which is correct and which tests rely on, so the
+  letterbox came out transparent and PNG viewers composited it against white.
+  Resolved in the viewer, where deciding what an uncovered pixel should look
+  like belongs: `composited` flattens onto black, and the window asks for an
+  opaque surface so the desktop cannot show through.
+
+### A test that had no teeth
+
+The pixel test first compared the *mean* difference between a 2x render
+downsampled and a 1x render. It passed with font scaling deliberately broken:
+text is about 1% of the frame and the flat panels around it match perfectly,
+so the mean moved 0.37 -> 0.67 and sailed under the threshold. Counting badly
+disagreeing pixels instead moves 390 -> 1569 and discriminates. Verified by
+mutation, both directions.
+
 ## Wanted but not designed: a UI description format
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.

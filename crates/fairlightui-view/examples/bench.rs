@@ -10,16 +10,14 @@
 
 #[path = "../src/demo.rs"]
 mod demo;
-use fairlightui_core::geom::Size;
 fn main() {
-    let size = Size::new(demo::WIDTH, demo::HEIGHT);
     let n = 2000;
     // Warm up so allocation growth is not in the measurement.
-    for i in 0..50 { std::hint::black_box(demo::scene(size, i as f32 * 0.01)); }
+    for i in 0..50 { std::hint::black_box(demo::scene(i as f32 * 0.01)); }
     let t0 = std::time::Instant::now();
     let mut cmds = 0;
     for i in 0..n {
-        let s = demo::scene(size, i as f32 * 0.001);
+        let s = demo::scene(i as f32 * 0.001);
         cmds += s.display.len();
         std::hint::black_box(&s);
     }

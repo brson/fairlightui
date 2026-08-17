@@ -12,21 +12,23 @@ use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
 pub const WIDTH: f32 = 840.0;
 pub const HEIGHT: f32 = 340.0;
 
-/// Build the demo display list at the given viewport size.
+/// Build the demo display list at its natural size.
+///
+/// There is no size parameter: the scene has one size it is designed for, and
+/// presenting it in a window of another size is [`Fit`]'s job, not layout's.
 ///
 /// Measures with `metrics`, which must be the same font that renders the
 /// glyphs: laying out with one set of advances and drawing with another puts
 /// the text somewhere other than the box reserved for it.
-pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
     // A slow sweep so a viewer shows the lighting and the meters moving.
     let sweep = (t * 0.6).sin() * 0.5 + 0.5;
 
+    let size = Size::new(WIDTH, HEIGHT);
     let mut b = Builder::new();
     let tree = b.build(Node::fill(Style::stack().fill(), theme::BG_BACKDROP), |b| {
-        let dx = (size.w - WIDTH) / 2.0;
-        let dy = (size.h - HEIGHT) / 2.0;
         b.child(
-            Node::fill(Style::row().at(dx, dy).size(WIDTH, HEIGHT).gap(1.0).clip(), theme::BG),
+            Node::fill(Style::row().size(WIDTH, HEIGHT).gap(1.0).clip(), theme::BG),
             |b| {
                 // Left: a knob on a panel.
                 fairlightui_widgets::panel_with(b, Style::stack().w(200.0), false, |b| {
@@ -138,7 +140,7 @@ pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairligh
 
         // A row of buttons along the bottom, one lit.
         b.child(
-            Node::new(Style::row().at(dx + 6.0, dy + HEIGHT - 40.0).gap(4.0)),
+            Node::new(Style::row().at(6.0, HEIGHT - 40.0).gap(4.0)),
             |b| {
                 for (i, name) in ["MAIN", "CONFIG", "FX"].into_iter().enumerate() {
                     fairlightui_widgets::toolbar_button(
@@ -154,7 +156,7 @@ pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairligh
 
         // A swatch strip: the same accent at rising drive, so the effect of
         // headroom is visible at a glance.
-        b.child(Node::new(Style::row().at(dx + 240.0, dy + HEIGHT - 34.0).gap(3.0)), |b| {
+        b.child(Node::new(Style::row().at(240.0, HEIGHT - 34.0).gap(3.0)), |b| {
             for i in 0..8 {
                 let k = (i as f32 + 1.0) / 4.0;
                 b.leaf(
@@ -174,7 +176,7 @@ pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairligh
 
         // And a material strip: one colour, four materials, so roughness and
         // metalness are comparable side by side.
-        b.child(Node::new(Style::row().at(dx + 460.0, dy + HEIGHT - 34.0).gap(3.0)), |b| {
+        b.child(Node::new(Style::row().at(460.0, HEIGHT - 34.0).gap(3.0)), |b| {
             for (albedo, mat) in [
                 (theme::BG_PANEL, material::PLASTIC),
                 (theme::KNOB_SURFACE, material::ANODISED),
@@ -200,6 +202,6 @@ pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairligh
 ///
 /// No fallback: the font is compiled in, so this lays out the same way on
 /// every machine and there is no branch where it does not.
-pub fn scene(size: Size, t: f32) -> fairlightui_io::Scene {
-    scene_with(size, t, &mut fairlightui_text::bundled::shaper())
+pub fn scene(t: f32) -> fairlightui_io::Scene {
+    scene_with(t, &mut fairlightui_text::bundled::shaper())
 }

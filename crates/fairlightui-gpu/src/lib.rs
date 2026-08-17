@@ -310,7 +310,15 @@ impl Renderer {
                 &wgpu::DeviceDescriptor {
                     label: Some("fairlightui"),
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::downlevel_defaults(),
+                    // Downlevel feature limits, but the adapter's real
+                    // resolution limits. The downlevel baseline caps textures
+                    // at 2048, which is not a feature question but a size one:
+                    // it would refuse to render a window merely for being
+                    // wider than 2048 px, and a maximised window on any modern
+                    // display is. `using_resolution` raises exactly the
+                    // dimension limits and leaves the rest downlevel.
+                    required_limits: wgpu::Limits::downlevel_defaults()
+                        .using_resolution(adapter.limits()),
                     memory_hints: wgpu::MemoryHints::default(),
                 },
                 None,

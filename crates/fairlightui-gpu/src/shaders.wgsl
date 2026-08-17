@@ -311,6 +311,10 @@ fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
     } else if (globals.output_mode == 1u) {
         mapped = hdr_rolloff(c.rgb, globals.headroom);
     }
+    // Alpha carries coverage: zero where no geometry was drawn. That is real
+    // information -- tests use it to assert nothing rendered, and a plugin
+    // host may want to composite. Deciding what an uncovered pixel should
+    // *look* like is the presenter's job, not the renderer's.
     return vec4<f32>(mapped, c.a);
 }
 
