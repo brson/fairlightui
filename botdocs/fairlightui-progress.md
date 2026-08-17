@@ -387,10 +387,14 @@ and `Fit` maps it into a window of another shape: **uniform** scale plus a
 centring offset, so the leftover is a black border and never a reflow.
 
 ```sh
-cargo run -p fairlightui-view              # opens at 2x, the default
-cargo run -p fairlightui-view -- --zoom 4
+cargo run -p fairlightui-view              # opens at the declared size, 1:1
+cargo run -p fairlightui-view -- --zoom 4  # larger, for inspecting small parts
 cargo run -p fairlightui-view -- --size 1200x600
 ```
+
+The window opens at 1:1 because a scene's declared viewport is the size it was
+designed for, and showing it at anything else first would be showing the design
+at a scale nobody chose.
 
 Deliberately not a re-layout. Re-solving at the window size would let panels
 grow and gaps stay put, which is right for an application window and wrong for

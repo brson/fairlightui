@@ -9,12 +9,12 @@
 //! fairlightui-view --caps                 report what this display can do
 //! ```
 //!
-//! A scene declares the size it was designed for, and the window opens at a
-//! multiple of it rather than at that size: the compressor is 840x340, whose
-//! 7 px labels are legible but not comfortably inspectable at 1:1. Resizing
-//! scales the whole scene uniformly and centres it, so the leftover is a
-//! border and never a reflow -- what is on screen stays the thing that was
-//! authored. Glyphs come from outlines, so zoom costs no sharpness.
+//! A scene declares the size it was designed for and the window opens at
+//! exactly that, so what you see first is the design at its intended scale.
+//! Resizing scales the whole scene uniformly and centres it, so the leftover
+//! is a border and never a reflow -- what is on screen stays the thing that
+//! was authored. `--zoom` starts larger for inspecting small elements; glyphs
+//! come from outlines, so that costs no sharpness.
 //!
 //! There is one definition of the demo scene, in `demo.rs`, and every mode
 //! uses it. An earlier build had a separate `dump` example carrying its own
@@ -33,7 +33,11 @@ use fairlightui_core::geom::Size;
 use fairlightui_gpu::{Frame, Renderer};
 
 /// How much larger than its natural size a scene opens by default.
-const DEFAULT_ZOOM: f32 = 2.0;
+///
+/// 1:1. A scene's declared viewport is the size it was designed for, so that
+/// is what it opens at; anything else would show the design at a scale nobody
+/// chose. Use `--zoom` to inspect small elements.
+const DEFAULT_ZOOM: f32 = 1.0;
 
 struct Args {
     scene: Option<String>,
@@ -217,7 +221,7 @@ mod window {
     struct App {
         args: Args,
         /// The size the scene was designed for. Every fit is relative to it,
-        /// and the window opens at a multiple of it.
+        /// and the window opens at it.
         natural: Size,
         start: std::time::Instant,
         state: Option<State>,

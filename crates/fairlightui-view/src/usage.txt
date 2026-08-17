@@ -9,12 +9,11 @@ fairlightui-view -- look at a fairlightui scene
   fairlightui-view --caps              report the graphics adapters
   fairlightui-view --frames 30         exit cleanly after 30 frames
 
-A scene declares the size it was designed for, and the window opens at
-twice that by default because small elements are hard to judge at 1:1.
-Resizing scales the whole scene uniformly and centres it: proportions are
-preserved and the leftover is a black border, never a reflow. Glyphs come
-from outlines rather than an atlas, so zooming adds detail instead of
-magnifying pixels.
+A scene declares the size it was designed for and the window opens at
+exactly that. Resizing scales the whole scene uniformly and centres it:
+proportions are preserved and the leftover is a black border, never a
+reflow. Glyphs come from outlines rather than an atlas, so --zoom adds
+detail instead of magnifying pixels.
 
 The PNG path needs no display server, so it works over ssh and in CI.
 Escape or closing the window exits.
