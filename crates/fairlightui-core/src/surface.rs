@@ -4,6 +4,9 @@
 //! renderer writes it to a G-buffer and a deferred pass computes lighting from
 //! it, so depth and material response are computed rather than painted.
 
+use crate::text::Str;
+
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// How elevation varies across a shape's interior.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Profile {
@@ -21,6 +24,7 @@ pub enum Profile {
     Groove(f32),
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// An index into the [`MaterialTable`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, PartialOrd, Ord)]
 pub struct MaterialId(pub u8);
@@ -30,6 +34,7 @@ impl MaterialId {
     pub const DEFAULT: MaterialId = MaterialId(0);
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// The physical description of a primitive's surface.
 ///
 /// `elevation` is a delta in logical pixels relative to the parent's plane and
@@ -92,6 +97,7 @@ impl Surface {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// How a surface responds to light. Three numbers, and only three.
 ///
 /// This is purely about *response*: emission is not here, because a material
@@ -101,9 +107,10 @@ impl Surface {
 /// Kept in a table indexed by [`MaterialId`] so the G-buffer needs eight bits
 /// for the whole description, and so the tuning surface is one table rather
 /// than parameters scattered through every widget.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Material {
-    pub name: &'static str,
+    /// For authoring and for the viewer's inspector. Not consulted by shading.
+    pub name: Str,
     /// Microfacet roughness. 0 is a mirror, 1 is fully diffuse. This is the
     /// dial that does most of the visible work.
     pub roughness: f32,
@@ -133,10 +140,11 @@ impl Material {
 
 impl Default for Material {
     fn default() -> Self {
-        Material { name: "default", roughness: 0.6, metallic: 0.0, specular: 0.5 }
+        Material { name: Str::Static("default"), roughness: 0.6, metallic: 0.0, specular: 0.5 }
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// The set of materials a scene can reference.
 #[derive(Clone, Debug)]
 pub struct MaterialTable {
@@ -172,7 +180,7 @@ impl MaterialTable {
     }
 
     pub fn find(&self, name: &str) -> Option<MaterialId> {
-        self.entries.iter().position(|m| m.name == name).map(|i| MaterialId(i as u8))
+        self.entries.iter().position(|m| m.name.as_str() == name).map(|i| MaterialId(i as u8))
     }
 
     pub fn len(&self) -> usize {
@@ -202,7 +210,7 @@ mod tests {
     fn default_material_is_entry_zero() {
         let t = MaterialTable::new();
         assert_eq!(t.len(), 1);
-        assert_eq!(t.get(MaterialId::DEFAULT).name, "default");
+        assert_eq!(t.get(MaterialId::DEFAULT).name.as_str(), "default");
     }
 
     #[test]
@@ -215,8 +223,13 @@ mod tests {
     #[test]
     fn push_returns_increasing_ids() {
         let mut t = MaterialTable::new();
-        let a = t.push(Material { name: "aluminium", roughness: 0.35, metallic: 1.0, ..Default::default() });
-        let b = t.push(Material { name: "plastic", ..Default::default() });
+        let a = t.push(Material {
+            name: Str::Static("aluminium"),
+            roughness: 0.35,
+            metallic: 1.0,
+            ..Default::default()
+        });
+        let b = t.push(Material { name: Str::Static("plastic"), ..Default::default() });
         assert_eq!(a, MaterialId(1));
         assert_eq!(b, MaterialId(2));
         assert_eq!(t.find("aluminium"), Some(a));
@@ -226,6 +239,6 @@ mod tests {
     #[test]
     fn unknown_id_falls_back_to_default() {
         let t = MaterialTable::new();
-        assert_eq!(t.get(MaterialId(200)).name, "default");
+        assert_eq!(t.get(MaterialId(200)).name.as_str(), "default");
     }
 }

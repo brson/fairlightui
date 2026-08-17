@@ -46,7 +46,7 @@ fn row(name: &str, authored: Color, surface: Surface, table: &MaterialTable) -> 
         srgb_hex(sdr),
         srgb_hex(hdr),
         over,
-        mat.name,
+        mat.name.as_str(),
     );
     s
 }

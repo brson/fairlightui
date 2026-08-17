@@ -1,0 +1,12 @@
+[package]
+name = "fairlightui-io"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "The fairlightui scene file format"
+
+[dependencies]
+fairlightui-core = { path = "../fairlightui-core", features = ["serde"] }
+postcard = { version = "1", features = ["alloc"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc", "rc"] }

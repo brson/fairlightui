@@ -94,13 +94,13 @@ pub fn standard_materials() -> MaterialTable {
     // Dielectric: anodising grows an oxide layer, and the oxide is what you
     // see, not the metal under it. Flagging this metallic with a dark base
     // colour described a metal seventeen times too dark to exist.
-    t.push(Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.5 });
-    t.push(Material { name: "matte-plastic", roughness: 0.75, metallic: 0.0, specular: 0.5 });
-    t.push(Material { name: "satin-paint", roughness: 0.55, metallic: 0.0, specular: 0.5 });
+    t.push(Material { name: Str::Static("anodised-aluminium"), roughness: 0.4, metallic: 0.0, specular: 0.5 });
+    t.push(Material { name: Str::Static("matte-plastic"), roughness: 0.75, metallic: 0.0, specular: 0.5 });
+    t.push(Material { name: Str::Static("satin-paint"), roughness: 0.55, metallic: 0.0, specular: 0.5 });
     // An indicator's window. Glossy, because a lens is, and emission is a
     // property of the node rather than of this.
-    t.push(Material { name: "lens", roughness: 0.15, metallic: 0.0, specular: 0.6 });
-    t.push(Material { name: "bare-aluminium", roughness: 0.25, metallic: 1.0, specular: 0.5 });
+    t.push(Material { name: Str::Static("lens"), roughness: 0.15, metallic: 0.0, specular: 0.6 });
+    t.push(Material { name: Str::Static("bare-aluminium"), roughness: 0.25, metallic: 1.0, specular: 0.5 });
     t
 }
 
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(t.find("satin-paint"), Some(material::PAINT));
         assert_eq!(t.find("lens"), Some(material::LENS));
         assert_eq!(t.find("bare-aluminium"), Some(material::BARE_ALUMINIUM));
-        assert_eq!(t.get(material::DEFAULT).name, "default");
+        assert_eq!(t.get(material::DEFAULT).name.as_str(), "default");
         assert_eq!(t.len(), 6);
     }
 
@@ -160,7 +160,7 @@ mod tests {
         // Emission is a property of a node, not of a substance: the same lens
         // serves an idle indicator and a clipping alarm.
         let t = standard_materials();
-        assert!(t.iter().all(|m| m.metallic == 0.0 || m.name == "bare-aluminium"));
+        assert!(t.iter().all(|m| m.metallic == 0.0 || m.name.as_str() == "bare-aluminium"));
         assert_eq!(emissive(6.0, 0.0, Profile::Flat).material, material::LENS);
         assert_eq!(reflective(material::PLASTIC, 0.0, Profile::Flat).emissive, 0.0);
     }

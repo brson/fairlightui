@@ -10,4 +10,5 @@ description = "Audio-oriented widgets for fairlightui"
 fairlightui-core = { path = "../fairlightui-core" }
 
 [dev-dependencies]
+fairlightui-io = { path = "../fairlightui-io" }
 fairlightui-test = { path = "../fairlightui-test" }

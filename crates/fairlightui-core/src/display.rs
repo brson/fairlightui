@@ -40,6 +40,7 @@ use crate::semantics::Semantics;
 use crate::surface::{MaterialId, Profile, Surface};
 use crate::text::TextSpec;
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A primitive's resolved physical description.
 ///
 /// `elevation` is absolute here, accumulated from every ancestor, whereas the
@@ -74,6 +75,7 @@ impl Default for Physical {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// One drawing command in absolute coordinates.
 ///
 /// `Text` carries an unshaped [`TextSpec`]. In M2 it is replaced by positioned
@@ -123,6 +125,7 @@ impl Cmd {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// An entry in the parallel semantics list.
 ///
 /// Kept out of [`Cmd`] because accessibility, hit-testing and the audit
@@ -146,6 +149,7 @@ impl SemanticEntry {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A frame's drawing commands, in back-to-front order.
 #[derive(Clone, Debug, Default)]
 pub struct DisplayList {
@@ -464,7 +468,7 @@ mod tests {
     #[test]
     fn material_does_not_inherit() {
         let mut table = crate::surface::MaterialTable::new();
-        let metal = table.push(crate::surface::Material { name: "metal", ..Default::default() });
+        let metal = table.push(crate::surface::Material { name: "metal".into(), ..Default::default() });
         let dl = run(
             |b| {
                 b.leaf(Node::fill(Style::inset_fill(0.0), Color::WHITE));

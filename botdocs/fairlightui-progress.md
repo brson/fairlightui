@@ -160,6 +160,53 @@ The consequential finding is that **OpenGL cannot deliver HDR output on any
 target we care about**, so M1 moves to wgpu. That forces the baseview upgrade
 commit `2436a6d` deferred, and makes `sluggrs` directly relevant to M2.
 
+## M1 — re-planned around a scene file and a viewer
+
+The original M1 was "wgpu backend inside the plugin". A viewer is a better
+container for the same work: it is a winit app, so we own the surface and HDR
+is reachable without first doing the baseview raw-window-handle upgrade; it is
+the fastest path to seeing pixels; and it doubles as the hot-reload preview
+that M0 was supposed to include.
+
+| | | state |
+| --- | --- | --- |
+| **M1a** | Scene file format | **done** |
+| **M1b** | Viewer skeleton: winit + wgpu, surface capabilities, HDR headroom report, clear to a colour | next |
+| **M1c** | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms | |
+| **M1d** | Viewer as a tool: file watch and hot reload, rig controls, G-buffer channel inspector | |
+
+`/dev/dri` and lavapipe are both present in the dev sandbox, so the renderer
+can be verified headless by rendering offscreen and asserting on pixels rather
+than by looking at it.
+
+### M1a — the scene file
+
+`fairlightui-io` carries a `Scene`: display list, material table, lighting
+rig, viewport. Magic, a version, then a postcard body. A version mismatch is a
+hard error rather than a migration, because a silently misread scene is worse
+than a refusal.
+
+Display capability and the output transform are deliberately **not** in the
+file. Those belong to the machine showing the scene, and baking them in would
+mean a scene recorded on an HDR laptop looked wrong on an SDR desktop.
+
+`serde` is a feature on `fairlightui-core`, off by default, so an application
+that only builds and renders scenes keeps its one-crate dependency tree.
+
+The compressor knob panel encodes to 726 bytes, and
+
+```sh
+cargo run -p fairlightui-widgets --example dump -- /tmp/scene.flui
+cargo run -p fairlightui-io --example show -- /tmp/scene.flui
+```
+
+round-trips to a byte-identical snapshot with elevation, profile, material and
+emission intact.
+
+One model change fell out: `Material::name` was `&'static str`, which cannot
+come back from a decoder and forced every material to be a compile-time
+constant. It is a `Str` now, and `Material` is `Clone` rather than `Copy`.
+
 ## Not started
 
 M1 (wgpu backend, MRT G-buffer, deferred lighting, output transforms), M2

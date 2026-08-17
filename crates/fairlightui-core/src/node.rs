@@ -8,6 +8,7 @@ use crate::semantics::Semantics;
 use crate::surface::Surface;
 use crate::text::TextSpec;
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A stable identity for a node, used by hit-testing and input bindings.
 ///
 /// Ids are supplied by widget code rather than derived from tree position, so
@@ -291,6 +292,7 @@ impl Style {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// How a stroked path joins its ends.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum LineCap {
@@ -300,6 +302,7 @@ pub enum LineCap {
     Square,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A stroke description.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Stroke {
@@ -319,6 +322,7 @@ impl Stroke {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A border drawn inside the node's box.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Border {
@@ -326,6 +330,7 @@ pub struct Border {
     pub brush: Brush,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// One segment of a path, in a normalized 0-to-1 box that is scaled to the
 /// node's rect at flatten time. This matches the `viewbox` convention the
 /// `.slint` sources use for their paths.

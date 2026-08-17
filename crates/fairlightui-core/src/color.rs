@@ -90,6 +90,7 @@ fn linear_to_srgb(c: f32) -> f32 {
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A non-premultiplied color in unbounded linear light.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Color {
@@ -200,6 +201,7 @@ impl Color {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// How a shape's interior is filled.
 ///
 /// Every gradient in the UIs seen so far is a vertical two-stop, so the

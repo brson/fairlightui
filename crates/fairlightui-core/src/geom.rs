@@ -1,5 +1,6 @@
 //! Geometric primitives, in logical pixels with a top-left origin.
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A point in logical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Point {
@@ -15,6 +16,7 @@ impl Point {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// A width and height in logical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Size {
@@ -30,6 +32,7 @@ impl Size {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// An axis-aligned rectangle in logical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rect {
@@ -117,6 +120,7 @@ impl Rect {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// Per-corner radii, ordered clockwise from the top left.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Corners {
