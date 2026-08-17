@@ -8,11 +8,11 @@ Status against the milestones in `botdocs/fairlightui-design.md`.
 
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 3372 | geometry, color, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs |
+| `fairlightui-core` | 4100 | geometry, color, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs |
 | `fairlightui-widgets` | 1377 | theme, materials, knob, meters, sliders, panel, button, plus the compressor port |
 | `fairlightui-test` | 392 | snapshot harness, UX audit |
 
-107 tests, clippy clean. `fairlightui-core`'s entire dependency tree is one
+137 tests, clippy clean. `fairlightui-core`'s entire dependency tree is one
 crate: taffy.
 
 ### Exit criterion
@@ -103,6 +103,39 @@ parts that reach into M0 are done:
   case. A hot meter asks for roughly 6x diffuse white; a quiet one 1.5x.
 - Snapshots print an sRGB hue plus an explicit `x2.50` factor above white, so
   an HDR value can never be mistaken for a clamped one in a diff.
+
+### The palette is albedo now
+
+A node's color is **reflectance**, not the finished pixel:
+`radiance = albedo * irradiance + albedo * emission`. The rig
+(`Lighting::STUDIO`) is normalized so a flat front-facing surface returns its
+albedo unchanged, which keeps a palette pickable by eye.
+
+This came out of measuring the tone mapper. Khronos PBR Neutral subtracts an
+assumed ambient lift before compressing, and three of the original theme
+values were darker than any real material, so there was nothing to subtract
+and they crushed to near-black. Dropping the toe was the immediate fix;
+authoring albedo is the real one.
+
+Two of the accents were impossible as albedo — `#ff8a65` has a red channel of
+exactly 1.0, a surface returning every red photon that lands on it. They are
+indicators, and are now emissive, which is also what lets them exceed diffuse
+white.
+
+| | before | after | why |
+| --- | --- | --- | --- |
+| backdrop | `#101014` | `#27272d` | was 0.005 linear, below the 0.02 floor |
+| inset | `#141418` | `#2b2b31` | was 0.007 |
+| chassis | `#262626` | `#343434` | was 0.019, darker than coal |
+| panel | `#323232` | `#3f3f3f` | legal, moved to keep its spacing |
+| knob | `#393c3e` | `#424648` | legal, moved to keep its spacing |
+| legend | `#9898a8` | unchanged | already legal |
+| accents | unchanged | unchanged | now emission chromaticity, not paint |
+
+`is_plausible_albedo` is asserted over every reflective theme color, so a
+future palette cannot silently reintroduce an impossible surface. The values
+above are a starting point chosen to preserve the original ordering, not a
+finished design.
 
 The consequential finding is that **OpenGL cannot deliver HDR output on any
 target we care about**, so M1 moves to wgpu. That forces the baseview upgrade

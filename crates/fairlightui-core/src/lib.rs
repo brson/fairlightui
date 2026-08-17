@@ -40,6 +40,7 @@ pub mod geom;
 pub mod hit;
 pub mod interact;
 pub mod layout;
+pub mod lighting;
 pub mod node;
 pub mod output;
 pub mod semantics;
@@ -54,6 +55,7 @@ pub mod prelude {
     pub use crate::geom::{Corners, Point, Rect, Size};
     pub use crate::hit::hit_test;
     pub use crate::interact::{Click, Drag, Event, Interaction, Modifiers, Phase, Scroll};
+    pub use crate::lighting::{Lighting, is_plausible_albedo, shade_flat};
     pub use crate::output::{DisplayInfo, OutputTransform};
     pub use crate::node::{
         Align, Border, Dim, Edges, Id, Justify, Layout, LineCap, Node, NodeId, PathCmd, Position,
