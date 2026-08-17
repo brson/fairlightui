@@ -1,0 +1,167 @@
+//! Hit-testing against a display list's semantics entries.
+
+use crate::display::{DisplayList, SemanticEntry};
+use crate::geom::Point;
+use crate::node::Id;
+
+/// What was found under a point.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Hit<'a> {
+    pub id: Id,
+    pub entry: &'a SemanticEntry,
+}
+
+/// The topmost control under `p` that accepts pointer input.
+///
+/// Entries are emitted back-to-front, so scanning in reverse visits the
+/// topmost first. Entries with no id cannot be targeted, since input bindings
+/// address controls by id.
+pub fn hit_test(list: &DisplayList, p: Point) -> Option<Hit<'_>> {
+    list.semantics.iter().rev().find_map(|e| {
+        let id = e.id?;
+        if e.semantics.accepts_pointer() && e.visible_rect().contains(p) {
+            Some(Hit { id, entry: e })
+        } else {
+            None
+        }
+    })
+}
+
+/// Every control under `p`, topmost first.
+///
+/// Useful for tests and for the audit harness, which wants to know about
+/// controls that another control is sitting on top of.
+pub fn hit_test_all(list: &DisplayList, p: Point) -> impl Iterator<Item = Hit<'_>> {
+    list.semantics.iter().rev().filter_map(move |e| {
+        let id = e.id?;
+        if e.semantics.accepts_pointer() && e.visible_rect().contains(p) {
+            Some(Hit { id, entry: e })
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::Builder;
+    use crate::color::Color;
+    use crate::display::flatten;
+    use crate::geom::Size;
+    use crate::layout::solve;
+    use crate::node::{Node, Style};
+    use crate::semantics::{Actions, Role, Semantics};
+    use crate::text::FixedMetrics;
+
+    const A: Id = Id::new("a");
+    const B: Id = Id::new("b");
+    const DECOR: Id = Id::new("decor");
+
+    fn button(x: f32, y: f32, w: f32, h: f32, id: Id) -> Node {
+        Node::fill(Style::stack().at(x, y).size(w, h), Color::WHITE)
+            .id(id)
+            .semantics(Semantics::new(Role::Button).actions(Actions::ACTIVATE))
+    }
+
+    fn build(f: impl FnOnce(&mut Builder), w: f32, h: f32) -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), f);
+        let mut m = FixedMetrics::default();
+        let l = solve(tree, Size::new(w, h), &mut m);
+        flatten(tree, &l)
+    }
+
+    #[test]
+    fn finds_the_control_under_the_point() {
+        let dl = build(
+            |b| {
+                b.leaf(button(0.0, 0.0, 20.0, 20.0, A));
+                b.leaf(button(40.0, 0.0, 20.0, 20.0, B));
+            },
+            100.0,
+            100.0,
+        );
+        assert_eq!(hit_test(&dl, Point::new(10.0, 10.0)).unwrap().id, A);
+        assert_eq!(hit_test(&dl, Point::new(50.0, 10.0)).unwrap().id, B);
+        assert!(hit_test(&dl, Point::new(30.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn topmost_wins_when_controls_overlap() {
+        let dl = build(
+            |b| {
+                b.leaf(button(0.0, 0.0, 50.0, 50.0, A));
+                b.leaf(button(0.0, 0.0, 50.0, 50.0, B));
+            },
+            100.0,
+            100.0,
+        );
+        // B is emitted last, so it is on top.
+        assert_eq!(hit_test(&dl, Point::new(10.0, 10.0)).unwrap().id, B);
+        let all: Vec<Id> = hit_test_all(&dl, Point::new(10.0, 10.0)).map(|h| h.id).collect();
+        assert_eq!(all, vec![B, A]);
+    }
+
+    #[test]
+    fn decorative_nodes_are_not_hit() {
+        let dl = build(
+            |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(0.0, 0.0).size(50.0, 50.0), Color::WHITE)
+                        .id(DECOR)
+                        .semantics(Semantics::new(Role::Label)),
+                );
+            },
+            100.0,
+            100.0,
+        );
+        assert!(hit_test(&dl, Point::new(10.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn clipped_away_parts_are_not_hit() {
+        let dl = build(
+            |b| {
+                b.child(
+                    Node::new(Style::stack().at(0.0, 0.0).size(30.0, 30.0).clip()),
+                    |b| {
+                        // Extends past the clip; only the first 30px are live.
+                        b.leaf(button(0.0, 0.0, 100.0, 20.0, A));
+                    },
+                );
+            },
+            200.0,
+            200.0,
+        );
+        assert_eq!(hit_test(&dl, Point::new(10.0, 10.0)).unwrap().id, A);
+        assert!(hit_test(&dl, Point::new(50.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn hidden_controls_are_not_hit() {
+        let dl = build(
+            |b| {
+                let mut n = button(0.0, 0.0, 50.0, 50.0, A);
+                n.style = n.style.hidden();
+                b.leaf(n);
+            },
+            100.0,
+            100.0,
+        );
+        assert!(hit_test(&dl, Point::new(10.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn far_edges_are_exclusive() {
+        let dl = build(
+            |b| {
+                b.leaf(button(0.0, 0.0, 20.0, 20.0, A));
+            },
+            100.0,
+            100.0,
+        );
+        assert!(hit_test(&dl, Point::new(19.9, 19.9)).is_some());
+        assert!(hit_test(&dl, Point::new(20.0, 10.0)).is_none());
+    }
+}

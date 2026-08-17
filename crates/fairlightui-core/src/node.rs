@@ -1,0 +1,566 @@
+//! The scene node, its style vocabulary, and the arena that holds a frame's tree.
+
+use std::sync::Arc;
+
+use crate::color::{Brush, Color};
+use crate::geom::Corners;
+use crate::semantics::Semantics;
+use crate::surface::Surface;
+use crate::text::TextSpec;
+
+/// A stable identity for a node, used by hit-testing and input bindings.
+///
+/// Ids are supplied by widget code rather than derived from tree position, so
+/// that a control keeps its identity when siblings appear and disappear.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub struct Id(pub u64);
+
+impl Id {
+    /// Derive an id from a name, hashed with FNV-1a at construction.
+    pub const fn new(name: &str) -> Self {
+        let bytes = name.as_bytes();
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut i = 0;
+        while i < bytes.len() {
+            hash ^= bytes[i] as u64;
+            hash = hash.wrapping_mul(0x1000_0000_01b3);
+            i += 1;
+        }
+        Id(hash)
+    }
+
+    /// Derive a distinct id for the `index`th item of a repeated group.
+    pub const fn indexed(self, index: usize) -> Self {
+        Id(self.0 ^ (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    }
+}
+
+/// How a node arranges its children.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Layout {
+    /// Children are positioned only by their own `position`, which is how a
+    /// bare `Rectangle` behaves in the `.slint` sources being ported.
+    #[default]
+    Stack,
+    Row,
+    Column,
+}
+
+/// Where a node's box comes from.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Position {
+    /// Placed by the parent's layout.
+    #[default]
+    InFlow,
+    /// Taken out of flow and pinned by the given insets. A side left as `None`
+    /// is free; giving all four and an automatic size stretches the node.
+    ///
+    /// Insets may be percentages, which is how a control whose travel depends
+    /// on a width it cannot know at build time positions itself. Pair a
+    /// percentage inset with a negative [`Style::margin`] to center the node on
+    /// that fraction rather than starting it there.
+    Absolute { left: Option<Dim>, top: Option<Dim>, right: Option<Dim>, bottom: Option<Dim> },
+}
+
+/// One axis of a size constraint.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Dim {
+    #[default]
+    Auto,
+    Px(f32),
+    /// A fraction of the parent's inner size, where 1.0 is 100%.
+    Pct(f32),
+}
+
+/// Four edge lengths.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Edges {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Edges {
+    pub const ZERO: Edges = Edges { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+
+    pub fn all(v: f32) -> Self {
+        Edges { left: v, top: v, right: v, bottom: v }
+    }
+
+    pub fn xy(x: f32, y: f32) -> Self {
+        Edges { left: x, top: y, right: x, bottom: y }
+    }
+}
+
+/// Cross-axis alignment of a row or column's children.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Align {
+    #[default]
+    Stretch,
+    Start,
+    Center,
+    End,
+}
+
+/// Main-axis distribution of a row or column's children.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Justify {
+    #[default]
+    Start,
+    Center,
+    End,
+    SpaceBetween,
+}
+
+/// Everything the layout engine needs about one node.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Style {
+    pub layout: Layout,
+    pub position: Position,
+    pub width: Dim,
+    pub height: Dim,
+    pub min_width: Dim,
+    pub min_height: Dim,
+    pub max_width: Dim,
+    pub max_height: Dim,
+    pub margin: Edges,
+    pub padding: Edges,
+    /// Space between children along the main axis.
+    pub gap: f32,
+    pub align: Align,
+    pub justify: Justify,
+    /// Share of leftover main-axis space, equivalent to `horizontal-stretch`
+    /// and `vertical-stretch` in the `.slint` sources.
+    pub grow: f32,
+    /// Whether this node clips its descendants to its own box.
+    pub clip: bool,
+    /// A hidden node is laid out but produces no drawing commands, matching
+    /// how `visible:` is used in the compressor UI to keep element ids in
+    /// scope across mode switches.
+    pub visible: bool,
+}
+
+impl Style {
+    pub fn new(layout: Layout) -> Self {
+        Style { layout, visible: true, ..Default::default() }
+    }
+
+    pub fn stack() -> Self {
+        Self::new(Layout::Stack)
+    }
+
+    pub fn row() -> Self {
+        Self::new(Layout::Row)
+    }
+
+    pub fn column() -> Self {
+        Self::new(Layout::Column)
+    }
+
+    /// Pin to all four edges of the parent, the `x: inset; width: parent.width
+    /// - inset * 2` idiom that appears throughout the ported UIs.
+    pub fn inset_fill(d: f32) -> Self {
+        Self::stack().pin(d)
+    }
+
+    pub fn at(mut self, x: f32, y: f32) -> Self {
+        self.position = Position::Absolute {
+            left: Some(Dim::Px(x)),
+            top: Some(Dim::Px(y)),
+            right: None,
+            bottom: None,
+        };
+        self
+    }
+
+    /// Place the left edge at a fraction of the parent's width, where 1.0 is
+    /// the full width. Combine with a negative left margin to center on it.
+    pub fn at_frac_x(mut self, frac: f32, y: f32) -> Self {
+        self.position = Position::Absolute {
+            left: Some(Dim::Pct(frac)),
+            top: Some(Dim::Px(y)),
+            right: None,
+            bottom: None,
+        };
+        self
+    }
+
+    /// Set only the vertical offset, leaving any horizontal pinning intact.
+    pub fn at_y(mut self, y: f32) -> Self {
+        self.position = match self.position {
+            Position::Absolute { left, right, bottom, .. } => {
+                Position::Absolute { left, top: Some(Dim::Px(y)), right, bottom }
+            }
+            Position::InFlow => Position::Absolute {
+                left: None,
+                top: Some(Dim::Px(y)),
+                right: None,
+                bottom: None,
+            },
+        };
+        self
+    }
+
+    /// Pin the left and right edges, leaving the vertical free.
+    pub fn pin_x(mut self, left: f32, right: f32) -> Self {
+        self.position =
+            Position::Absolute { left: Some(Dim::Px(left)), top: None, right: Some(Dim::Px(right)), bottom: None };
+        self
+    }
+
+    /// Pin to all four edges at distance `d`, keeping the current layout mode.
+    ///
+    /// [`Style::inset_fill`] is the same thing for a plain box; this is for a
+    /// row or column that should fill its parent.
+    pub fn pin(mut self, d: f32) -> Self {
+        self.position = Position::Absolute {
+            left: Some(Dim::Px(d)),
+            top: Some(Dim::Px(d)),
+            right: Some(Dim::Px(d)),
+            bottom: Some(Dim::Px(d)),
+        };
+        self
+    }
+
+    pub fn size(mut self, w: f32, h: f32) -> Self {
+        self.width = Dim::Px(w);
+        self.height = Dim::Px(h);
+        self
+    }
+
+    pub fn w(mut self, w: f32) -> Self {
+        self.width = Dim::Px(w);
+        self
+    }
+
+    pub fn h(mut self, h: f32) -> Self {
+        self.height = Dim::Px(h);
+        self
+    }
+
+    pub fn fill(mut self) -> Self {
+        self.width = Dim::Pct(1.0);
+        self.height = Dim::Pct(1.0);
+        self
+    }
+
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub fn padding(mut self, p: Edges) -> Self {
+        self.padding = p;
+        self
+    }
+
+    pub fn margin(mut self, m: Edges) -> Self {
+        self.margin = m;
+        self
+    }
+
+    pub fn align(mut self, a: Align) -> Self {
+        self.align = a;
+        self
+    }
+
+    pub fn justify(mut self, j: Justify) -> Self {
+        self.justify = j;
+        self
+    }
+
+    pub fn grow(mut self, g: f32) -> Self {
+        self.grow = g;
+        self
+    }
+
+    pub fn clip(mut self) -> Self {
+        self.clip = true;
+        self
+    }
+
+    pub fn hidden(mut self) -> Self {
+        self.visible = false;
+        self
+    }
+
+    pub fn visible_if(mut self, v: bool) -> Self {
+        self.visible = v;
+        self
+    }
+}
+
+/// How a stroked path joins its ends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LineCap {
+    #[default]
+    Butt,
+    Round,
+    Square,
+}
+
+/// A stroke description.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stroke {
+    pub brush: Brush,
+    pub width: f32,
+    pub cap: LineCap,
+}
+
+impl Stroke {
+    pub fn new(color: Color, width: f32) -> Self {
+        Stroke { brush: Brush::Solid(color), width, cap: LineCap::Butt }
+    }
+
+    pub fn cap(mut self, cap: LineCap) -> Self {
+        self.cap = cap;
+        self
+    }
+}
+
+/// A border drawn inside the node's box.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Border {
+    pub width: f32,
+    pub brush: Brush,
+}
+
+/// One segment of a path, in a normalized 0-to-1 box that is scaled to the
+/// node's rect at flatten time. This matches the `viewbox` convention the
+/// `.slint` sources use for their paths.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PathCmd {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    QuadTo(f32, f32, f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+/// What a node draws in its own box, before its children.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub enum Paint {
+    /// Draws nothing; the node exists for layout or grouping only.
+    #[default]
+    None,
+    Fill { brush: Brush, radius: Corners, border: Option<Border> },
+    Text { spec: TextSpec, color: Color },
+    Path { cmds: Arc<[PathCmd]>, stroke: Stroke },
+}
+
+/// A single scene node.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Node {
+    pub style: Style,
+    pub paint: Paint,
+    pub surface: Surface,
+    pub semantics: Semantics,
+    pub id: Option<Id>,
+}
+
+impl Node {
+    pub fn new(style: Style) -> Self {
+        Node { style, ..Default::default() }
+    }
+
+    pub fn fill(style: Style, brush: impl Into<Brush>) -> Self {
+        Node {
+            style,
+            paint: Paint::Fill { brush: brush.into(), radius: Corners::ZERO, border: None },
+            ..Default::default()
+        }
+    }
+
+    pub fn rounded(style: Style, brush: impl Into<Brush>, radius: f32) -> Self {
+        Node {
+            style,
+            paint: Paint::Fill {
+                brush: brush.into(),
+                radius: Corners::uniform(radius),
+                border: None,
+            },
+            ..Default::default()
+        }
+    }
+
+    pub fn text(style: Style, spec: TextSpec, color: Color) -> Self {
+        Node { style, paint: Paint::Text { spec, color }, ..Default::default() }
+    }
+
+    pub fn path(style: Style, cmds: impl Into<Arc<[PathCmd]>>, stroke: Stroke) -> Self {
+        Node { style, paint: Paint::Path { cmds: cmds.into(), stroke }, ..Default::default() }
+    }
+
+    pub fn id(mut self, id: Id) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    pub fn surface(mut self, s: Surface) -> Self {
+        self.surface = s;
+        self
+    }
+
+    pub fn elevation(mut self, e: f32) -> Self {
+        self.surface.elevation = e;
+        self
+    }
+
+    pub fn semantics(mut self, s: Semantics) -> Self {
+        self.semantics = s;
+        self
+    }
+
+    pub fn border(mut self, width: f32, brush: impl Into<Brush>) -> Self {
+        if let Paint::Fill { border, .. } = &mut self.paint {
+            *border = Some(Border { width, brush: brush.into() });
+        }
+        self
+    }
+}
+
+/// An index into a [`Tree`]'s node arena.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub u32);
+
+pub(crate) struct Entry {
+    pub node: Node,
+    pub first_child: Option<NodeId>,
+    pub last_child: Option<NodeId>,
+    pub next_sibling: Option<NodeId>,
+}
+
+/// A frame's scene tree, arena-allocated.
+///
+/// Children are a linked list so that depth-first construction needs no
+/// per-level scratch buffer, and the whole arena is reused between frames.
+#[derive(Default)]
+pub struct Tree {
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) root: Option<NodeId>,
+}
+
+impl Tree {
+    pub fn new() -> Self {
+        Tree::default()
+    }
+
+    pub fn root(&self) -> Option<NodeId> {
+        self.root
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.entries[id.0 as usize].node
+    }
+
+    pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
+        &mut self.entries[id.0 as usize].node
+    }
+
+    pub fn children(&self, id: NodeId) -> ChildIter<'_> {
+        ChildIter { tree: self, next: self.entries[id.0 as usize].first_child }
+    }
+
+    /// Drop all nodes but keep the allocation, so the next frame does not
+    /// re-allocate. This is what makes rebuilding every frame cheap.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.root = None;
+    }
+}
+
+pub struct ChildIter<'a> {
+    tree: &'a Tree,
+    next: Option<NodeId>,
+}
+
+impl Iterator for ChildIter<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        let cur = self.next?;
+        self.next = self.tree.entries[cur.0 as usize].next_sibling;
+        Some(cur)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_stable_and_distinct() {
+        assert_eq!(Id::new("input-knob"), Id::new("input-knob"));
+        assert_ne!(Id::new("input-knob"), Id::new("output-knob"));
+    }
+
+    #[test]
+    fn indexed_ids_differ_per_index() {
+        let base = Id::new("detent");
+        let ids: Vec<Id> = (0..5).map(|i| base.indexed(i)).collect();
+        for i in 0..ids.len() {
+            for j in (i + 1)..ids.len() {
+                assert_ne!(ids[i], ids[j], "collision at {i} and {j}");
+            }
+        }
+        assert_ne!(ids[0], base.indexed(1));
+    }
+
+    #[test]
+    fn style_builders_compose() {
+        let s = Style::column().gap(4.0).padding(Edges::all(2.0)).grow(1.0).clip();
+        assert_eq!(s.layout, Layout::Column);
+        assert_eq!(s.gap, 4.0);
+        assert_eq!(s.padding, Edges::all(2.0));
+        assert_eq!(s.grow, 1.0);
+        assert!(s.clip);
+        assert!(s.visible);
+    }
+
+    #[test]
+    fn percentage_insets_survive_the_builders() {
+        let s = Style::stack().at_frac_x(0.25, 4.0);
+        match s.position {
+            Position::Absolute { left, top, .. } => {
+                assert_eq!(left, Some(Dim::Pct(0.25)));
+                assert_eq!(top, Some(Dim::Px(4.0)));
+            }
+            _ => panic!("expected absolute"),
+        }
+    }
+
+    #[test]
+    fn at_y_keeps_horizontal_pinning() {
+        let s = Style::stack().pin_x(5.0, 6.0).at_y(7.0);
+        match s.position {
+            Position::Absolute { left, top, right, bottom } => {
+                assert_eq!(left, Some(Dim::Px(5.0)));
+                assert_eq!(right, Some(Dim::Px(6.0)));
+                assert_eq!(top, Some(Dim::Px(7.0)));
+                assert_eq!(bottom, None);
+            }
+            _ => panic!("expected absolute"),
+        }
+    }
+
+    #[test]
+    fn inset_fill_pins_all_four_sides() {
+        let s = Style::inset_fill(3.0);
+        match s.position {
+            Position::Absolute { left, top, right, bottom } => {
+                let px = Some(Dim::Px(3.0));
+                assert_eq!((left, top, right, bottom), (px, px, px, px));
+            }
+            _ => panic!("expected absolute"),
+        }
+    }
+}

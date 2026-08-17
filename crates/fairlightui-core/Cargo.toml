@@ -1,0 +1,12 @@
+[package]
+name = "fairlightui-core"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "Scene model, layout and display list for the fairlightui toolkit"
+
+# This crate is deliberately free of GPU, windowing and font dependencies, and
+# must never depend on a synth4 crate: fairlightui moves to its own repository.
+[dependencies]
+taffy = { version = "0.10", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }

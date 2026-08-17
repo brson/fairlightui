@@ -1,0 +1,418 @@
+//! Layout, via taffy.
+//!
+//! The scene tree is translated into a taffy tree, solved, and read back as
+//! absolute rectangles indexed by [`NodeId`]. Taffy is an implementation
+//! detail: nothing outside this module names a taffy type, so replacing it
+//! later touches one file.
+
+use taffy::prelude as tf;
+use taffy::prelude::TaffyAuto as _;
+use taffy::{AvailableSpace, TaffyTree};
+
+use crate::geom::{Rect, Size};
+use crate::node::{Dim, Layout as NodeLayout, Node, NodeId, Paint, Position, Style, Tree};
+use crate::text::TextMeasure;
+
+/// Absolute rectangles for every node in a tree, indexed by [`NodeId`].
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    rects: Vec<Rect>,
+    viewport: Size,
+}
+
+impl Layout {
+    pub fn rect(&self, id: NodeId) -> Rect {
+        self.rects[id.0 as usize]
+    }
+
+    pub fn viewport(&self) -> Size {
+        self.viewport
+    }
+
+    pub fn len(&self) -> usize {
+        self.rects.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rects.is_empty()
+    }
+}
+
+/// Solve `tree` into `viewport`, measuring text with `measure`.
+pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layout {
+    let mut out = Layout { rects: vec![Rect::ZERO; tree.len()], viewport };
+    let Some(root) = tree.root() else {
+        return out;
+    };
+
+    let mut taffy: TaffyTree<NodeId> = TaffyTree::with_capacity(tree.len());
+    // Slint works in fractional logical pixels and so do we; rounding here
+    // would make our geometry disagree with the sources being ported.
+    taffy.disable_rounding();
+
+    // taffy needs children before parents, so build post-order.
+    let mut taffy_ids: Vec<Option<tf::NodeId>> = vec![None; tree.len()];
+    let taffy_root = build_subtree(tree, root, &mut taffy, &mut taffy_ids, false);
+
+    let space = tf::Size {
+        width: AvailableSpace::Definite(viewport.w),
+        height: AvailableSpace::Definite(viewport.h),
+    };
+    let result = taffy.compute_layout_with_measure(
+        taffy_root,
+        space,
+        |known, available, _taffy_id, context, _style| {
+            measure_node(tree, measure, known, available, context.copied())
+        },
+    );
+    // The only documented failure is an invalid node id, which cannot happen
+    // for a tree we just built.
+    debug_assert!(result.is_ok(), "taffy rejected a tree we built: {result:?}");
+
+    read_back(tree, root, &taffy, &taffy_ids, 0.0, 0.0, &mut out.rects);
+    out
+}
+
+fn build_subtree(
+    tree: &Tree,
+    id: NodeId,
+    taffy: &mut TaffyTree<NodeId>,
+    taffy_ids: &mut [Option<tf::NodeId>],
+    parent_is_stack: bool,
+) -> tf::NodeId {
+    let node = tree.node(id);
+    let is_stack = node.style.layout == NodeLayout::Stack;
+
+    let kids: Vec<tf::NodeId> = tree
+        .children(id)
+        .map(|c| build_subtree(tree, c, taffy, taffy_ids, is_stack))
+        .collect();
+
+    let style = to_taffy(&node.style, parent_is_stack);
+    let tid = if kids.is_empty() {
+        taffy.new_leaf_with_context(style, id).expect("taffy leaf")
+    } else {
+        taffy.new_with_children(style, &kids).expect("taffy branch")
+    };
+    taffy_ids[id.0 as usize] = Some(tid);
+    tid
+}
+
+fn measure_node(
+    tree: &Tree,
+    measure: &mut dyn TextMeasure,
+    known: tf::Size<Option<f32>>,
+    available: tf::Size<AvailableSpace>,
+    context: Option<NodeId>,
+) -> tf::Size<f32> {
+    let Some(id) = context else {
+        return tf::Size::ZERO;
+    };
+    let Paint::Text { spec, .. } = &tree.node(id).paint else {
+        // Non-text leaves contribute no intrinsic size of their own.
+        return tf::Size::ZERO;
+    };
+
+    let width_limit = known.width.or(match available.width {
+        AvailableSpace::Definite(w) if spec.wrap => Some(w),
+        _ => None,
+    });
+    let s = measure.measure(spec, width_limit);
+    tf::Size { width: known.width.unwrap_or(s.w), height: known.height.unwrap_or(s.h) }
+}
+
+fn to_taffy(style: &Style, parent_is_stack: bool) -> tf::Style {
+    // A `Stack` reproduces a bare `Rectangle` in the sources being ported:
+    // children are positioned only by their own insets, and a child that asks
+    // for nothing fills its parent. Making that rule explicit here keeps it
+    // out of every widget.
+    let position = match style.position {
+        Position::Absolute { .. } => style.position,
+        Position::InFlow if parent_is_stack => Position::Absolute {
+            left: Some(Dim::Px(0.0)),
+            top: Some(Dim::Px(0.0)),
+            right: None,
+            bottom: None,
+        },
+        Position::InFlow => Position::InFlow,
+    };
+
+    let mut s = tf::Style {
+        display: tf::Display::Flex,
+        flex_direction: match style.layout {
+            NodeLayout::Row => tf::FlexDirection::Row,
+            // A stack never lays out in-flow children, so its direction is
+            // arbitrary; column matches the document order it would imply.
+            NodeLayout::Column | NodeLayout::Stack => tf::FlexDirection::Column,
+        },
+        size: tf::Size { width: to_dim(style.width), height: to_dim(style.height) },
+        min_size: tf::Size { width: to_dim(style.min_width), height: to_dim(style.min_height) },
+        max_size: tf::Size { width: to_dim(style.max_width), height: to_dim(style.max_height) },
+        // Margins may be negative, which is how a percentage-positioned node
+        // is centered on its fraction rather than started at it.
+        margin: tf::Rect {
+            left: tf::LengthPercentageAuto::length(style.margin.left),
+            right: tf::LengthPercentageAuto::length(style.margin.right),
+            top: tf::LengthPercentageAuto::length(style.margin.top),
+            bottom: tf::LengthPercentageAuto::length(style.margin.bottom),
+        },
+        padding: tf::Rect {
+            left: tf::length(style.padding.left),
+            right: tf::length(style.padding.right),
+            top: tf::length(style.padding.top),
+            bottom: tf::length(style.padding.bottom),
+        },
+        gap: tf::Size { width: tf::length(style.gap), height: tf::length(style.gap) },
+        flex_grow: style.grow,
+        // Slint does not shrink an element below the size it asked for, so a
+        // fixed width stays fixed even when the row is over-full.
+        flex_shrink: 0.0,
+        align_items: Some(match style.align {
+            crate::node::Align::Stretch => tf::AlignItems::Stretch,
+            crate::node::Align::Start => tf::AlignItems::FlexStart,
+            crate::node::Align::Center => tf::AlignItems::Center,
+            crate::node::Align::End => tf::AlignItems::FlexEnd,
+        }),
+        justify_content: Some(match style.justify {
+            crate::node::Justify::Start => tf::JustifyContent::FlexStart,
+            crate::node::Justify::Center => tf::JustifyContent::Center,
+            crate::node::Justify::End => tf::JustifyContent::FlexEnd,
+            crate::node::Justify::SpaceBetween => tf::JustifyContent::SpaceBetween,
+        }),
+        ..Default::default()
+    };
+
+    if let Position::Absolute { left, top, right, bottom } = position {
+        s.position = tf::Position::Absolute;
+        s.inset = tf::Rect {
+            left: opt_inset(left),
+            right: opt_inset(right),
+            top: opt_inset(top),
+            bottom: opt_inset(bottom),
+        };
+    }
+
+    s
+}
+
+fn to_dim(d: Dim) -> tf::Dimension {
+    match d {
+        Dim::Auto => tf::Dimension::AUTO,
+        Dim::Px(v) => tf::Dimension::length(v),
+        Dim::Pct(v) => tf::Dimension::percent(v),
+    }
+}
+
+fn opt_inset(v: Option<Dim>) -> tf::LengthPercentageAuto {
+    match v {
+        Some(Dim::Px(v)) => tf::LengthPercentageAuto::length(v),
+        Some(Dim::Pct(v)) => tf::LengthPercentageAuto::percent(v),
+        Some(Dim::Auto) | None => tf::LengthPercentageAuto::AUTO,
+    }
+}
+
+fn read_back(
+    tree: &Tree,
+    id: NodeId,
+    taffy: &TaffyTree<NodeId>,
+    taffy_ids: &[Option<tf::NodeId>],
+    parent_x: f32,
+    parent_y: f32,
+    out: &mut [Rect],
+) {
+    let tid = taffy_ids[id.0 as usize].expect("every node was given a taffy id");
+    let l = taffy.layout(tid).expect("layout was computed");
+    let x = parent_x + l.location.x;
+    let y = parent_y + l.location.y;
+    out[id.0 as usize] = Rect::new(x, y, l.size.width, l.size.height);
+
+    for child in tree.children(id) {
+        read_back(tree, child, taffy, taffy_ids, x, y, out);
+    }
+}
+
+/// The rectangle a node's own paint occupies, which is its layout box.
+pub fn paint_rect(layout: &Layout, _node: &Node, id: NodeId) -> Rect {
+    layout.rect(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::Builder;
+    use crate::node::{Align, Edges, Justify};
+    use crate::text::{FixedMetrics, Font, TextSpec};
+
+    fn solve_with(tree: &Tree, w: f32, h: f32) -> Layout {
+        let mut m = FixedMetrics::default();
+        solve(tree, Size::new(w, h), &mut m)
+    }
+
+    #[test]
+    fn row_places_children_left_to_right_with_gap() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().gap(4.0).fill()), |b| {
+            b.leaf(Node::new(Style::stack().size(20.0, 10.0)));
+            b.leaf(Node::new(Style::stack().size(30.0, 10.0)));
+        });
+        let l = solve_with(tree, 100.0, 50.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]), Rect::new(0.0, 0.0, 20.0, 10.0));
+        assert_eq!(l.rect(kids[1]), Rect::new(24.0, 0.0, 30.0, 10.0));
+    }
+
+    #[test]
+    fn column_stacks_downward_and_padding_offsets_the_first_child() {
+        let mut b = Builder::new();
+        let tree = b.build(
+            Node::new(Style::column().gap(2.0).padding(Edges::all(5.0)).fill()),
+            |b| {
+                b.leaf(Node::new(Style::stack().size(10.0, 10.0)));
+                b.leaf(Node::new(Style::stack().size(10.0, 10.0)));
+            },
+        );
+        let l = solve_with(tree, 100.0, 100.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]), Rect::new(5.0, 5.0, 10.0, 10.0));
+        assert_eq!(l.rect(kids[1]), Rect::new(5.0, 17.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn grow_shares_leftover_space() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().fill()), |b| {
+            b.leaf(Node::new(Style::stack().w(20.0).grow(0.0)));
+            b.leaf(Node::new(Style::stack().grow(1.0)));
+            b.leaf(Node::new(Style::stack().grow(1.0)));
+        });
+        let l = solve_with(tree, 100.0, 10.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]).w, 20.0);
+        assert_eq!(l.rect(kids[1]).w, 40.0);
+        assert_eq!(l.rect(kids[2]).w, 40.0);
+        assert_eq!(l.rect(kids[2]).x, 60.0);
+    }
+
+    #[test]
+    fn inset_fill_reproduces_the_nested_rim_idiom() {
+        // `Rectangle { x: 3px; y: 3px; width: parent.width - 6px; ... }`
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::new(Style::inset_fill(3.0)));
+        });
+        let l = solve_with(tree, 100.0, 60.0);
+        let kid = tree.children(tree.root().unwrap()).next().unwrap();
+        assert_eq!(l.rect(kid), Rect::new(3.0, 3.0, 94.0, 54.0));
+    }
+
+    #[test]
+    fn stack_children_fill_the_parent_by_default() {
+        // A bare child of a Rectangle fills it in Slint, and must here too.
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::new(Style::stack().fill()));
+        });
+        let l = solve_with(tree, 80.0, 40.0);
+        let kid = tree.children(tree.root().unwrap()).next().unwrap();
+        assert_eq!(l.rect(kid), Rect::new(0.0, 0.0, 80.0, 40.0));
+    }
+
+    #[test]
+    fn absolute_child_is_placed_at_its_offset() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::new(Style::stack().at(10.0, 20.0).size(15.0, 25.0)));
+        });
+        let l = solve_with(tree, 100.0, 100.0);
+        let kid = tree.children(tree.root().unwrap()).next().unwrap();
+        assert_eq!(l.rect(kid), Rect::new(10.0, 20.0, 15.0, 25.0));
+    }
+
+    #[test]
+    fn absolute_children_do_not_displace_each_other() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::new(Style::stack().at(5.0, 5.0).size(10.0, 10.0)));
+            b.leaf(Node::new(Style::stack().at(5.0, 5.0).size(10.0, 10.0)));
+        });
+        let l = solve_with(tree, 100.0, 100.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]), l.rect(kids[1]));
+    }
+
+    #[test]
+    fn text_takes_its_measured_size() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::column().align(Align::Start).fill()), |b| {
+            b.leaf(Node::text(
+                Style::stack(),
+                TextSpec::new("ABCD", Font::new(10.0)),
+                crate::color::Color::WHITE,
+            ));
+        });
+        let l = solve_with(tree, 100.0, 100.0);
+        let kid = tree.children(tree.root().unwrap()).next().unwrap();
+        // FixedMetrics: 4 chars * 10px * 0.5 advance, 10px * 1.2 line height.
+        assert_eq!(l.rect(kid).size(), Size::new(20.0, 12.0));
+    }
+
+    #[test]
+    fn centering_matches_the_knob_layout_idiom() {
+        let mut b = Builder::new();
+        let tree =
+            b.build(Node::new(Style::row().justify(Justify::Center).align(Align::Center).fill()), |b| {
+                b.leaf(Node::new(Style::stack().size(20.0, 20.0)));
+            });
+        let l = solve_with(tree, 100.0, 60.0);
+        let kid = tree.children(tree.root().unwrap()).next().unwrap();
+        assert_eq!(l.rect(kid), Rect::new(40.0, 20.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn nested_absolute_offsets_accumulate() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.child(Node::new(Style::stack().at(10.0, 10.0).size(50.0, 50.0)), |b| {
+                b.leaf(Node::new(Style::stack().at(5.0, 5.0).size(10.0, 10.0)));
+            });
+        });
+        let l = solve_with(tree, 100.0, 100.0);
+        let outer = tree.children(tree.root().unwrap()).next().unwrap();
+        let inner = tree.children(outer).next().unwrap();
+        assert_eq!(l.rect(inner), Rect::new(15.0, 15.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn percentage_inset_with_negative_margin_centers_on_the_fraction() {
+        // The travelling-thumb idiom: a box pinned half a thumb in from each
+        // edge turns "fraction of the usable travel" into a percentage the
+        // engine can resolve without the widget knowing the resolved width.
+        let thumb = 16.0;
+        for (frac, want_center) in [(0.0, 8.0), (0.5, 50.0), (1.0, 92.0)] {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.child(Node::new(Style::stack().pin_x(thumb / 2.0, thumb / 2.0).at_y(0.0)), |b| {
+                    let mut st = Style::stack().at_frac_x(frac, 0.0).size(thumb, thumb);
+                    st.margin = Edges { left: -thumb / 2.0, ..Edges::ZERO };
+                    b.leaf(Node::new(st));
+                });
+            });
+            let l = solve_with(tree, 100.0, 20.0);
+            let travel = tree.children(tree.root().unwrap()).next().unwrap();
+            let thumb_id = tree.children(travel).next().unwrap();
+            let r = l.rect(thumb_id);
+            assert!(
+                (r.center().x - want_center).abs() < 0.01,
+                "frac {frac} put the center at {} not {want_center}",
+                r.center().x
+            );
+        }
+    }
+
+    #[test]
+    fn empty_tree_solves_to_nothing() {
+        let tree = Tree::new();
+        let l = solve_with(&tree, 100.0, 100.0);
+        assert!(l.is_empty());
+    }
+}
