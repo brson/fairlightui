@@ -569,15 +569,18 @@ per-primitive material metadata without forking it.
 ```
 crates/
   fairlightui-core/      Node, Surface, Semantics, display list, taffy,
-                         hit-test, interactions. No GPU, no windowing.
-  fairlightui-text/      parley + skrifa; glyph runs and Slug curve/band data.
-  fairlightui-gpu/       wgpu backend: instanced rects, Slug shader, lyon
-                         paths, MRT G-buffer, deferred lighting, output
-                         transforms.
+                         hit-test, interactions, lighting, output transforms.
+                         No GPU, no windowing, no font.
+  fairlightui-io/        the scene file: display list, materials, rig.
+  fairlightui-gpu/       wgpu backend: instanced rects, MRT G-buffer,
+                         deferred lighting, output transforms, and offscreen
+                         readback so it can be tested without a display.
   fairlightui-widgets/   knob, meter, sliders, panel, button, label.
-  fairlightui-test/      snapshot + golden-image harness, UX audit.
-  fairlightui-baseview/  plugin windowing.        (post-MVP)
-  fairlightui-winit/     desktop windowing.       (post-MVP)
+  fairlightui-test/      snapshot harness, UX audit.
+  fairlightui-view/      the viewer: window, PNG output, scene dump.
+
+  fairlightui-text/      parley + skrifa, Slug curve and band data.    (M2)
+  fairlightui-baseview/  plugin windowing.                             (M4)
 ```
 
 Rules from day one, because they are cheap now and expensive later:
@@ -620,9 +623,13 @@ material pass live and the fake rims deleted.** Nothing else.
 
 ### In scope
 
-- `fairlightui-core`: node arena, taffy, display list, hit-test, interactions
+- `fairlightui-core`: node arena, taffy, display list, hit-test, interactions,
+  lighting rig, output transforms
+- `fairlightui-io`: the scene file, so producing and rendering a scene are
+  separate programs
 - `fairlightui-gpu`: instanced rounded rects with MRT G-buffer, clip stack,
   Slug text, lyon paths, deferred lighting, HDR and SDR output transforms
+- `fairlightui-view`: the viewer, which is also how the renderer gets looked at
 - `fairlightui-text`: parley layout, skrifa outlines, Slug data prep
 - `fairlightui-widgets`: knob, meter bar, stereo meter, response slider,
   config slider, panel, button, label, path
@@ -634,8 +641,12 @@ material pass live and the fake rims deleted.** Nothing else.
 ### Explicitly out of scope
 
 Scrolling, virtualized lists, images, text input, focus and keyboard routing,
-an AccessKit backend, animations, multi-window, popups, wgpu. All are
-post-MVP and all are needed before `synth4-wt-app` can move.
+an AccessKit backend, animations, multi-window and popups. All are post-MVP
+and all are needed before `synth4-wt-app` can move.
+
+(An earlier revision of this list also said "wgpu", from when the backend was
+meant to be glow. §3A.3 reversed that: wgpu *is* the backend, because OpenGL
+cannot deliver HDR output on any target we care about.)
 
 ### Deletions the MVP earns
 
@@ -653,14 +664,21 @@ post-MVP and all are needed before `synth4-wt-app` can move.
 
 | # | Content | Est. | Exit criterion |
 | --- | --- | --- | --- |
-| M0 | Core data model, taffy, display-list flattening, snapshot harness. No GPU. | 2 wk | Compressor layout reproduced as a snapshot test matching Slint's geometry within a pixel. |
-| M1 | wgpu backend: instanced rects, MRT G-buffer, clip, deferred lighting, output transforms. Text as boxes. | 3 wk | Compressor renders recognizably; AO/specular driven by real per-node elevation. |
-| M2 | Text: parley layout, Slug shader in WGSL, atlas fallback behind the same trait. | 2-3 wk | All 15 labels render at arbitrary fractional scale; glyph coverage present in RT1. |
-| M3 | Interactions, hit-test, bindings, CLAP gestures, lyon paths. | 1-2 wk | Knob/slider drags match current feel; host records automation as gestures. |
+| M0 | Core data model, taffy, display-list flattening, snapshot harness. No GPU. | 2 wk | **Done.** Compressor layout reproduced as a snapshot, checked by hand against the source arithmetic. |
+| M1a | Scene file: display list, materials, rig. | 0.5 wk | **Done.** Byte-identical render after a round trip. |
+| M1b | Viewer: window, PNG output, scene dump. | 0.5 wk | **Done.** Window confirmed on hardware; the PNG path needs no display. |
+| M1c | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms. | 2 wk | **Done for rects.** Verified by offscreen render and pixel assertions. |
+| M1d | Viewer as a tool: file watch and hot reload, rig controls, G-buffer inspector. | 0.5 wk | A palette or rig change is visible without a rebuild. |
+| M2 | Text: parley layout, Slug shader in WGSL, atlas fallback behind the same trait. | 2-3 wk | Labels render at arbitrary fractional scale; glyph coverage present in the G-buffer. |
+| M3 | Interactions, hit-test, bindings, CLAP gestures, lyon paths. | 1-2 wk | Knob and slider drags match the current feel; the host records automation as gestures. |
 | M4 | Widget set, port the compressor, delete the list above, ship. | 1-2 wk | Plugin runs on fairlightui; Slint removed from `synth4-effects`. |
 
-**9-12 weeks to MVP**, the extra week being the wgpu backend and output transforms. The line counts are modest; the schedule is dominated
-by pixel alignment, drag feel, and text quality.
+**9-12 weeks to MVP.** M0 through M1c are done. The line counts are modest;
+the schedule is dominated by pixel alignment, drag feel and text quality.
+
+Parity with Slint was dropped as a goal partway through, so M0's original exit
+criterion — matching Slint's geometry within a pixel — was retired in favour of
+checking the layout against the source arithmetic by hand.
 
 ### Sequencing notes
 

@@ -8,12 +8,15 @@ Status against the milestones in `botdocs/fairlightui-design.md`.
 
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 4100 | geometry, color, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs |
-| `fairlightui-widgets` | 1377 | theme, materials, knob, meters, sliders, panel, button, plus the compressor port |
+| `fairlightui-core` | 4900 | geometry, colour, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
+| `fairlightui-widgets` | 1725 | theme, materials, knob, meters, sliders, panel, button, plus the compressor port |
+| `fairlightui-gpu` | 1294 | wgpu renderer and shaders |
+| `fairlightui-view` | 668 | viewer, demo scene, benchmark |
 | `fairlightui-test` | 392 | snapshot harness, UX audit |
+| `fairlightui-io` | 311 | the scene file format |
 
-137 tests, clippy clean. `fairlightui-core`'s entire dependency tree is one
-crate: taffy.
+186 tests plus two ignored window tests, clippy clean. `fairlightui-core`'s
+entire default dependency tree is one crate: taffy.
 
 ### Exit criterion
 
@@ -196,7 +199,7 @@ that only builds and renders scenes keeps its one-crate dependency tree.
 The compressor knob panel encodes to 726 bytes, and
 
 ```sh
-cargo run -p fairlightui-widgets --example dump -- /tmp/scene.flui
+cargo run -p fairlightui-view -- --dump /tmp/scene.flui
 cargo run -p fairlightui-io --example show -- /tmp/scene.flui
 ```
 
