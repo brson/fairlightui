@@ -8,7 +8,6 @@
 pub mod theme;
 pub mod widgets;
 
-pub use theme::Materials;
 pub use widgets::*;
 
 use fairlightui_core::prelude::*;

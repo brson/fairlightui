@@ -104,6 +104,46 @@ parts that reach into M0 are done:
 - Snapshots print an sRGB hue plus an explicit `x2.50` factor above white, so
   an HDR value can never be mistaken for a clamped one in a diff.
 
+### Authoring model
+
+Two rules, both enforced by the compiler rather than remembered:
+
+1. A surface's colour is an `Albedo`. `Albedo::hex` of a value outside the
+   physical range (0.02 coal to 0.9 snow) **fails to build**, with a message
+   pointing at `Emission`.
+2. Anything brighter or more saturated than paint is an `Emission`: a hue plus
+   a strength in multiples of diffuse white.
+
+What an author does *not* have to know is the scaling, because there is none.
+The rig is normalized so a flat, non-emissive surface returns its albedo, and
+the SDR tone curve is the identity below its knee, so an authored `#3f3f3f`
+reaches the display as `#3f3f3f`. First byte of drift is around `#e8e8e8`,
+which is snow. `authored_albedo_reaches_the_display_unchanged` asserts it.
+
+Materials are fixed ids (`theme::material::ALUMINIUM`), so no widget takes a
+`&Materials` parameter any more.
+
+`tests/snapshots/swatches.txt` is the contact sheet: every authored value with
+what SDR and a 4x HDR display actually receive. It is how you answer "what
+will I get" without a GPU.
+
+### Emission is rationed to the display
+
+Building the sheet exposed a real problem. An emitter asking for 6x diffuse
+white on an SDR panel has to be brought under 1.0 by the tone curve, and the
+only currency it has is saturation: `#4fc3f7` arrived as `#b3e0fe`, saturation
+0.30 against the authored 0.68.
+
+So an author writes *intent* and `OutputTransform::grant_emission` decides
+what the display can pay: as much over-white as there is headroom, plus a
+small allowance so an SDR indicator still reads as lit. The accent now arrives
+at `#64c7f7` on SDR, keeping 0.60 of its 0.68, and at `#9fffff` on a 4x
+display where it genuinely glows.
+
+An emitter's lens is also dark when undriven (`LENS_REFLECTANCE`), because a
+lens that reflects as brightly as it glows has nowhere to go when it lights
+up.
+
 ### The palette is albedo now
 
 A node's color is **reflectance**, not the finished pixel:

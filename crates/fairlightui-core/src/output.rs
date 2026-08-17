@@ -81,6 +81,12 @@ pub enum OutputTransform {
 /// screen.
 pub const MIN_USEFUL_HEADROOM: f32 = 1.2;
 
+/// How far past diffuse white an emitter may go with no headroom at all.
+///
+/// Small on purpose: it buys the tone curve's gentlest, most saturation-
+/// preserving stretch, and everything beyond it is paid for in colour.
+pub const SDR_EMISSION_ALLOWANCE: f32 = 0.3;
+
 impl OutputTransform {
     /// Choose a transform for a display.
     ///
@@ -105,6 +111,37 @@ impl OutputTransform {
 
     pub fn is_hdr(&self) -> bool {
         matches!(self, OutputTransform::Hdr { .. })
+    }
+
+    /// Available headroom, in multiples of diffuse white.
+    pub fn headroom(&self) -> f32 {
+        match *self {
+            OutputTransform::Hdr { headroom } => headroom,
+            OutputTransform::Sdr | OutputTransform::Linear => 1.0,
+        }
+    }
+
+    /// How much of an emitter's requested drive this display can actually give.
+    ///
+    /// An author writes what an element *is* — an indicator at six times
+    /// diffuse white — and this decides what that becomes on the display in
+    /// front of them. It is not a nicety. An emitter asking for 6x on an SDR
+    /// panel has to be brought back under 1.0 by the tone curve, and the only
+    /// currency it has to pay with is saturation: `#4fc3f7` at 6x arrives as
+    /// `#b3e0fe`, a pale wash with saturation 0.30 against the authored 0.68.
+    /// Granting 1.3x instead keeps 0.61 and is still the brightest thing on
+    /// screen, which is all "lit" can mean without headroom.
+    ///
+    /// The rule is simply: grant as much over-white as the display has, plus a
+    /// small allowance so an SDR indicator still reads as lit rather than
+    /// painted. Emitters below white are left alone.
+    pub fn grant_emission(&self, strength: f32) -> f32 {
+        let over = strength - 1.0;
+        if over <= 0.0 {
+            return strength;
+        }
+        let budget = (self.headroom() - 1.0) + SDR_EMISSION_ALLOWANCE;
+        1.0 + over.min(budget)
     }
 
     /// Map one composited color to display-referred linear light.
@@ -406,6 +443,44 @@ mod tests {
         assert!(sdr.r <= 1.0 + 1e-4, "SDR must fit the display: {}", sdr.r);
         assert!(hdr.r > 1.0, "HDR must actually exceed white: {}", hdr.r);
         assert!(hdr.r < 4.0);
+    }
+
+    #[test]
+    fn sdr_grants_an_emitter_only_a_token_of_over_white() {
+        let sdr = OutputTransform::Sdr;
+        assert!((sdr.grant_emission(6.0) - 1.3).abs() < 1e-5);
+        assert!((sdr.grant_emission(12.0) - 1.3).abs() < 1e-5);
+    }
+
+    #[test]
+    fn headroom_is_spent_on_emitters() {
+        let hdr = OutputTransform::Hdr { headroom: 4.0 };
+        assert!((hdr.grant_emission(6.0) - 4.3).abs() < 1e-5);
+        // A display with room to spare grants the full request and no more.
+        let big = OutputTransform::Hdr { headroom: 8.0 };
+        assert!((big.grant_emission(6.0) - 6.0).abs() < 1e-5);
+        assert!((big.grant_emission(2.0) - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn granting_is_monotonic_in_both_arguments() {
+        let mut prev = 0.0;
+        for h in [1.0f32, 1.5, 2.0, 4.0, 8.0, 16.0] {
+            let g = OutputTransform::Hdr { headroom: h }.grant_emission(6.0);
+            assert!(g >= prev, "headroom {h} granted less than the one below it");
+            prev = g;
+        }
+        let t = OutputTransform::Hdr { headroom: 4.0 };
+        assert!(t.grant_emission(2.0) <= t.grant_emission(3.0));
+    }
+
+    #[test]
+    fn a_dim_emitter_is_never_boosted() {
+        // Below white there is nothing to ration.
+        for t in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 8.0 }] {
+            assert_eq!(t.grant_emission(0.5), 0.5);
+            assert_eq!(t.grant_emission(1.0), 1.0);
+        }
     }
 
     #[test]

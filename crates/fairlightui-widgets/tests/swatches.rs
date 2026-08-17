@@ -1,0 +1,213 @@
+//! What the palette actually looks like, resolved through the whole pipeline.
+//!
+//! This is the answer to "how do I know what I'll get". Rather than reasoning
+//! about irradiance and tone curves, read the sheet: it takes every authored
+//! value, runs it through the rig, the tone curve and the sRGB encode, and
+//! prints what a display receives.
+//!
+//! Regenerate after a palette or rig change with
+//! `UPDATE_SNAPSHOTS=1 cargo test -p fairlightui-widgets --test swatches`.
+
+use std::fmt::Write as _;
+
+use fairlightui_core::prelude::*;
+use fairlightui_core::surface::{Material, MaterialTable};
+use fairlightui_test::assert_snapshot;
+use fairlightui_widgets::theme::{self, material};
+
+fn srgb_hex(c: Color) -> String {
+    let [r, g, b, _] = c.to_srgb8();
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// Author's value, then what the display gets, for both output transforms.
+fn row(name: &str, authored: Color, surface: Surface, table: &MaterialTable) -> String {
+    let mat: &Material = table.get(surface.material);
+    let hdr_t = OutputTransform::Hdr { headroom: 4.0 };
+    let sdr_t = OutputTransform::Sdr;
+
+    // Each display grants the emitter what it can actually show.
+    let for_sdr = shade_flat(authored, mat, sdr_t.grant_emission(surface.emissive), &Lighting::STUDIO);
+    let for_hdr = shade_flat(authored, mat, hdr_t.grant_emission(surface.emissive), &Lighting::STUDIO);
+    let sdr = sdr_t.apply(for_sdr);
+    let hdr = hdr_t.apply(for_hdr);
+
+    let over = if surface.emissive > 1.0 {
+        format!("{:.1} -> {:.1}", surface.emissive, hdr_t.grant_emission(surface.emissive))
+    } else {
+        "-".to_string()
+    };
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "{:<16} {:<9} {:<9} {:<9} {:<11} {}",
+        name,
+        srgb_hex(authored),
+        srgb_hex(sdr),
+        srgb_hex(hdr),
+        over,
+        mat.name,
+    );
+    s
+}
+
+fn sheet() -> String {
+    let t = theme::standard_materials();
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "Lighting::STUDIO, flat irradiance {:.3}\n",
+        Lighting::STUDIO.flat_irradiance()
+    );
+    let _ = writeln!(
+        s,
+        "{:<16} {:<9} {:<9} {:<9} {:<11} material",
+        "name", "authored", "sdr", "hdr(4x)", "drive"
+    );
+    let _ = writeln!(s, "{}", "-".repeat(72));
+
+    let _ = writeln!(s, "reflective");
+    for (name, a, m) in [
+        ("bg-backdrop", theme::BG_BACKDROP, material::PLASTIC),
+        ("bg-inset", theme::BG_INSET, material::PLASTIC),
+        ("bg", theme::BG, material::PLASTIC),
+        ("bg-panel", theme::BG_PANEL, material::PLASTIC),
+        ("knob-surface", theme::KNOB_SURFACE, material::ALUMINIUM),
+        ("text-label", theme::TEXT_LABEL, material::PAINT),
+        ("text-on-lit", theme::TEXT_ON_LIT, material::PAINT),
+    ] {
+        let _ = writeln!(s, "  {}", row(name, a.color(), theme::reflective(m, 0.0, Profile::Flat), &t));
+    }
+
+    let _ = writeln!(s, "\nemissive, at their default drive");
+    for (name, e) in [
+        ("accent-input", theme::ACCENT_INPUT),
+        ("accent-gr", theme::ACCENT_GR),
+        ("accent-output", theme::ACCENT_OUTPUT),
+    ] {
+        let surf = theme::emissive(e.strength, 0.0, Profile::Flat);
+        let _ = writeln!(s, "  {}", row(name, e.chroma, surf, &t));
+    }
+
+    let _ = writeln!(s, "\nthe input accent across its drive range");
+    for (label, k) in [
+        ("dim", Emission::DIM / Emission::INDICATOR),
+        ("quarter", 0.25),
+        ("half", 0.5),
+        ("indicator", 1.0),
+        ("alarm", Emission::ALARM / Emission::INDICATOR),
+    ] {
+        let e = theme::ACCENT_INPUT.scaled(k);
+        let surf = theme::emissive(e.strength, 0.0, Profile::Flat);
+        let _ = writeln!(s, "  {}", row(label, e.chroma, surf, &t));
+    }
+
+    s
+}
+
+#[test]
+fn palette_swatch_sheet() {
+    assert_snapshot!("swatches", &sheet());
+}
+
+#[test]
+fn authored_albedo_reaches_the_display_unchanged() {
+    // The ergonomic guarantee the whole authoring model rests on: for a flat,
+    // non-emissive surface there is no scaling to reason about. If this ever
+    // fails, the rig is no longer normalized and every palette in the codebase
+    // silently shifted.
+    let t = theme::standard_materials();
+    for a in [
+        theme::BG_BACKDROP,
+        theme::BG_INSET,
+        theme::BG,
+        theme::BG_PANEL,
+        theme::KNOB_SURFACE,
+        theme::TEXT_LABEL,
+    ] {
+        let lit = shade_flat(a.color(), t.get(material::PLASTIC), 0.0, &Lighting::STUDIO);
+        let out = OutputTransform::Sdr.apply(lit);
+        assert_eq!(
+            out.to_srgb8(),
+            a.color().to_srgb8(),
+            "authored {} did not survive the pipeline",
+            srgb_hex(a.color())
+        );
+    }
+}
+
+#[test]
+fn every_emitter_reads_as_lit_against_the_panel() {
+    // "Lit" on an SDR display cannot mean "above diffuse white" -- a green
+    // indicator whose chroma peaks at 0.66 has no way to get there. What it
+    // can mean, and what actually reads, is far brighter than the surface it
+    // sits on.
+    let t = theme::standard_materials();
+    let panel = shade_flat(theme::BG_PANEL.color(), t.get(material::PLASTIC), 0.0, &Lighting::STUDIO);
+    for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
+        let panel_out = out.apply(panel).luminance();
+        for (name, e) in [
+            ("input", theme::ACCENT_INPUT),
+            ("gr", theme::ACCENT_GR),
+            ("output", theme::ACCENT_OUTPUT),
+        ] {
+            let g = out.grant_emission(e.strength);
+            let lit = out.apply(shade_flat(e.chroma, t.get(material::BACKLIT), g, &Lighting::STUDIO));
+            assert!(
+                lit.luminance() > panel_out * 8.0,
+                "{name} does not read as lit on {out:?}: {:.3} against a panel at {panel_out:.3}",
+                lit.luminance()
+            );
+        }
+    }
+
+    // And on a display with headroom, the brightest of them genuinely exceeds
+    // diffuse white rather than merely approaching it.
+    let hdr = OutputTransform::Hdr { headroom: 4.0 };
+    let g = hdr.grant_emission(theme::ACCENT_INPUT.strength);
+    let lit = shade_flat(theme::ACCENT_INPUT.chroma, t.get(material::BACKLIT), g, &Lighting::STUDIO);
+    assert!(lit.is_over_white(), "{lit:?}");
+}
+
+#[test]
+fn an_sdr_indicator_keeps_most_of_its_colour() {
+    // The reason emission is rationed. At the authored 6x an SDR display can
+    // only pay in saturation, and the accent arrives as a pale wash. Measured:
+    // rationing keeps 0.595 of the authored 0.680, against 0.30 without it.
+    let t = theme::standard_materials();
+    let e = theme::ACCENT_INPUT;
+    let sat = |c: Color| {
+        let [r, g, b, _] = c.to_srgb8();
+        let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
+        if mx == 0.0 { 0.0 } else { (mx - mn) / mx }
+    };
+    let authored = sat(e.chroma);
+
+    let granted = OutputTransform::Sdr.grant_emission(e.strength);
+    let rationed = sat(OutputTransform::Sdr
+        .apply(shade_flat(e.chroma, t.get(material::BACKLIT), granted, &Lighting::STUDIO)));
+    let ungranted = sat(OutputTransform::Sdr
+        .apply(shade_flat(e.chroma, t.get(material::BACKLIT), e.strength, &Lighting::STUDIO)));
+
+    assert!(
+        rationed > ungranted * 1.5,
+        "rationing should buy back colour: {rationed} against {ungranted} ungranted"
+    );
+    assert!(
+        rationed > authored * 0.85,
+        "and most of the authored colour survives: {rationed} against {authored} authored"
+    );
+}
+
+#[test]
+fn a_dimmed_emitter_stays_below_white() {
+    // An idle indicator should be tinted, not glowing, or nothing else can
+    // stand out against it.
+    let t = theme::standard_materials();
+    let e = theme::ACCENT_INPUT.at(Emission::DIM);
+    for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
+        let g = out.grant_emission(e.strength);
+        let lit = shade_flat(e.chroma, t.get(material::BACKLIT), g, &Lighting::STUDIO);
+        assert!(!lit.is_over_white(), "{lit:?} on {out:?}");
+    }
+}

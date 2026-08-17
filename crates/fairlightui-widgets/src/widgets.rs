@@ -5,7 +5,7 @@ use std::sync::Arc;
 use fairlightui_core::prelude::*;
 
 use crate::Build;
-use crate::theme::{self, Materials, elevation};
+use crate::theme::{self, elevation, material};
 
 /// A raised section panel.
 ///
@@ -13,13 +13,13 @@ use crate::theme::{self, Materials, elevation};
 /// rim gradient inset by one pixel, and the surface inset by two. All three
 /// were painting a bevel. This is one rectangle with a [`Profile::Bevel`], and
 /// the bevel is shaded from the same light as everything else.
-pub fn panel(b: Build<'_>, style: Style, mats: &Materials, inset: bool) -> NodeId {
+pub fn panel(b: Build<'_>, style: Style, inset: bool) -> NodeId {
     let elev = if inset { -elevation::PANEL } else { elevation::PANEL };
     b.child(
         Node::fill(style, theme::BG_PANEL).surface(Surface {
             elevation: elev,
             profile: Profile::Bevel(2.0),
-            material: mats.plastic,
+            material: material::PLASTIC,
             ..Surface::FLAT
         }),
         |_| {},
@@ -30,7 +30,6 @@ pub fn panel(b: Build<'_>, style: Style, mats: &Materials, inset: bool) -> NodeI
 pub fn panel_with(
     b: Build<'_>,
     style: Style,
-    mats: &Materials,
     inset: bool,
     f: impl FnOnce(&mut Builder),
 ) -> NodeId {
@@ -39,7 +38,7 @@ pub fn panel_with(
         Node::fill(style, theme::BG_PANEL).surface(Surface {
             elevation: elev,
             profile: Profile::Bevel(2.0),
-            material: mats.plastic,
+            material: material::PLASTIC,
             ..Surface::FLAT
         }),
         f,
@@ -47,20 +46,19 @@ pub fn panel_with(
 }
 
 /// Everything a [`knob`] needs.
-pub struct Knob<'a> {
+pub struct Knob {
     pub id: Id,
     pub label: &'static str,
-    pub accent: Color,
+    pub accent: Emission,
     /// Position in range, 0 to 1.
     pub value: f32,
     /// Diameter of the body in logical pixels.
     pub size: f32,
     pub min_db: f32,
     pub max_db: f32,
-    pub mats: &'a Materials,
 }
 
-impl Knob<'_> {
+impl Knob {
     pub fn db(&self) -> f32 {
         self.min_db + self.value * (self.max_db - self.min_db)
     }
@@ -72,7 +70,7 @@ impl Knob<'_> {
 /// own vertical gradient, to fake a machined rim. Here the body is one circle
 /// with [`Profile::Dome`] on a brushed-aluminium material: eight nodes become
 /// three, and the highlight moves when the light does.
-pub fn knob(b: Build<'_>, k: Knob<'_>) -> NodeId {
+pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
     let size = k.size;
     let db = k.db().round() as i32;
     let readout = if db >= 0 { format!("+{db} dB") } else { format!("{db} dB") };
@@ -90,8 +88,9 @@ pub fn knob(b: Build<'_>, k: Knob<'_>) -> NodeId {
                     align: TextAlign::Center,
                     ..Default::default()
                 },
-                k.accent,
-            ));
+                k.accent.chroma,
+            )
+            .surface(theme::emissive(k.accent.strength * 0.5, 0.0, Profile::Flat)));
 
             b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
                 b.child(
@@ -100,7 +99,7 @@ pub fn knob(b: Build<'_>, k: Knob<'_>) -> NodeId {
                         .surface(Surface {
                             elevation: elevation::KNOB,
                             profile: Profile::Dome,
-                            material: k.mats.aluminium,
+                            material: material::ALUMINIUM,
                             ..Surface::FLAT
                         })
                         .semantics(
@@ -160,11 +159,10 @@ fn pointer_path(value: f32) -> Arc<[PathCmd]> {
 /// needed the same thing and got it from a property binding.
 pub fn meter_bar(
     b: Build<'_>,
-    accent: Color,
+    accent: Emission,
     level: f32,
     top_down: bool,
     width: f32,
-    mats: &Materials,
 ) -> NodeId {
     let level = level.clamp(0.0, 1.0);
     b.child(
@@ -197,7 +195,7 @@ pub fn meter_bar(
             // display the output transform rolls it off; given headroom it
             // simply is brighter than the panel around it.
             b.leaf(Node::fill(style, accent).surface(
-                Surface::FLAT.with_material(mats.emissive).with_emissive(0.25 + level * 0.75),
+                theme::emissive(accent.strength * (0.25 + level * 0.75), elevation::TRACK, Profile::Flat),
             ));
         },
     )
@@ -220,7 +218,7 @@ pub fn scale_mark(b: Build<'_>, text: &'static str, pos: f32, area_height: f32, 
 /// A stereo pair of meters with a tick scale between them.
 pub struct StereoMeter<'a> {
     pub label: &'static str,
-    pub accent: Color,
+    pub accent: Emission,
     pub left: f32,
     pub right: f32,
     pub top_down: bool,
@@ -230,7 +228,6 @@ pub struct StereoMeter<'a> {
     /// set it. Without reactive bindings, geometry that used to be read back
     /// from layout is computed by the caller instead.
     pub marks_height: f32,
-    pub mats: &'a Materials,
 }
 
 pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
@@ -245,13 +242,13 @@ pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
             b.child(
                 Node::new(Style::row().gap(2.0 * s).grow(1.0).justify(Justify::Center)),
                 |b| {
-                    meter_bar(b, m.accent, m.left, m.top_down, 24.0 * s, m.mats);
+                    meter_bar(b, m.accent, m.left, m.top_down, 24.0 * s);
                     b.child(Node::new(Style::stack().w(28.0 * s)), |b| {
                         for (text, pos) in m.marks {
                             scale_mark(b, text, *pos, m.marks_height, s);
                         }
                     });
-                    meter_bar(b, m.accent, m.right, m.top_down, 24.0 * s, m.mats);
+                    meter_bar(b, m.accent, m.right, m.top_down, 24.0 * s);
                 },
             );
             b.leaf(Node::text(
@@ -269,15 +266,13 @@ pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
 }
 
 /// The detented response slider.
-pub struct ResponseSlider<'a> {
+pub struct ResponseSlider {
     pub id: Id,
     pub value: f32,
     pub scale: f32,
-    pub width: f32,
-    pub mats: &'a Materials,
 }
 
-pub fn response_slider(b: Build<'_>, r: ResponseSlider<'_>) -> NodeId {
+pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
     let s = r.scale;
     let track_h = 4.0 * s;
     let thumb = 16.0 * s;
@@ -331,7 +326,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider<'_>) -> NodeId {
                                     .surface(Surface {
                                         elevation: elevation::DETENT_DOT,
                                         profile: Profile::Dome,
-                                        material: r.mats.plastic,
+                                        material: material::PLASTIC,
                                         ..Surface::FLAT
                                     }),
                                 |b| {
@@ -355,7 +350,6 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider<'_>) -> NodeId {
                         size: thumb,
                         row_h: thumb,
                         color: theme::ACCENT_INPUT,
-                        material: r.mats.aluminium,
                         semantics: Semantics::new(Role::Slider)
                             .label("RESPONSE")
                             .value(r.value, format!("{:.2}", r.value))
@@ -394,8 +388,9 @@ struct ThumbSpec {
     frac: f32,
     size: f32,
     row_h: f32,
-    color: Color,
-    material: MaterialId,
+    /// A slider cap is an illuminated indicator, the same accent as the meter
+    /// it belongs to, so it is emissive rather than painted.
+    color: Emission,
     semantics: Semantics,
 }
 
@@ -417,12 +412,11 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
             b.leaf(
                 Node::rounded(style, t.color, t.size / 2.0)
                     .id(t.id)
-                    .surface(Surface {
-                        elevation: elevation::SLIDER_THUMB,
-                        profile: Profile::Dome,
-                        material: t.material,
-                        ..Surface::FLAT
-                    })
+                    .surface(theme::emissive(
+                        t.color.strength * 0.4,
+                        elevation::SLIDER_THUMB,
+                        Profile::Dome,
+                    ))
                     .semantics(t.semantics),
             );
         },
@@ -430,7 +424,7 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
 }
 
 /// A labelled horizontal parameter slider with a value readout.
-pub struct ConfigSlider<'a> {
+pub struct ConfigSlider {
     pub id: Id,
     pub label: &'static str,
     pub unit: &'static str,
@@ -438,10 +432,9 @@ pub struct ConfigSlider<'a> {
     pub min: f32,
     pub max: f32,
     pub scale: f32,
-    pub mats: &'a Materials,
 }
 
-pub fn config_slider(b: Build<'_>, c: ConfigSlider<'_>) -> NodeId {
+pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
     let s = c.scale;
     let row_h = 18.0 * s;
     let track_h = 3.0 * s;
@@ -486,7 +479,6 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider<'_>) -> NodeId {
                     size: thumb,
                     row_h,
                     color: theme::ACCENT_INPUT,
-                    material: c.mats.aluminium,
                     semantics: Semantics::new(Role::Slider)
                         .label(c.label)
                         .value(frac, readout.clone())
@@ -516,19 +508,17 @@ pub fn toolbar_button(
     text: &'static str,
     active: bool,
     scale: f32,
-    mats: &Materials,
 ) -> NodeId {
     let s = scale;
-    let bg = if active { theme::ACCENT_INPUT } else { theme::BG_INSET };
-    let fg = if active { theme::BG } else { theme::TEXT_LABEL };
+    let bg: Brush = if active { theme::ACCENT_INPUT.into() } else { theme::BG_INSET.into() };
+    let fg = if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL };
     b.child(
         Node::rounded(Style::stack().size(60.0 * s, 28.0 * s), bg, 4.0 * s)
             .id(id)
-            .surface(Surface {
-                elevation: elevation::BUTTON,
-                profile: Profile::Bevel(1.5),
-                material: if active { mats.emissive } else { mats.plastic },
-                ..Surface::FLAT
+            .surface(if active {
+                theme::emissive(theme::ACCENT_INPUT.strength * 0.35, elevation::BUTTON, Profile::Bevel(1.5))
+            } else {
+                theme::reflective(material::PLASTIC, elevation::BUTTON, Profile::Bevel(1.5))
             })
             .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
         |b| {
@@ -548,7 +538,7 @@ pub fn toolbar_button(
 }
 
 /// A centered section heading.
-pub fn heading(b: Build<'_>, text: &'static str, size: f32, color: Color, tracking: f32) {
+pub fn heading(b: Build<'_>, text: &'static str, size: f32, color: impl Into<Color>, tracking: f32) {
     b.leaf(Node::text(
         Style::stack(),
         TextSpec {
@@ -576,7 +566,6 @@ mod tests {
 
     #[test]
     fn knob_is_three_nodes_not_eight() {
-        let mats = Materials::new();
         let mut b = Builder::new();
         let tree = b.build(Node::new(Style::stack().fill()), |b| {
             knob(
@@ -589,7 +578,6 @@ mod tests {
                     size: 100.0,
                     min_db: -36.0,
                     max_db: 36.0,
-                    mats: &mats,
                 },
             );
         });
@@ -605,7 +593,6 @@ mod tests {
 
     #[test]
     fn knob_body_is_a_dome_on_aluminium() {
-        let mats = Materials::new();
         let list = flatten_of(
             |b| {
                 knob(
@@ -618,7 +605,6 @@ mod tests {
                         size: 100.0,
                         min_db: -36.0,
                         max_db: 36.0,
-                        mats: &mats,
                     },
                 );
             },
@@ -634,7 +620,7 @@ mod tests {
             })
             .expect("knob body");
         assert_eq!(body.profile, Profile::Dome);
-        assert_eq!(body.material, mats.aluminium);
+        assert_eq!(body.material, material::ALUMINIUM);
         assert_eq!(body.elevation, elevation::KNOB);
     }
 
@@ -660,7 +646,7 @@ mod tests {
         let list = flatten_of(
             |b| {
                 b.child(Node::new(Style::row().at(0.0, 0.0).size(24.0, 100.0)), |b| {
-                    meter_bar(b, theme::ACCENT_INPUT, 0.25, false, 24.0, &Materials::new());
+                    meter_bar(b, theme::ACCENT_INPUT, 0.25, false, 24.0);
                 });
             },
             100.0,
@@ -685,7 +671,7 @@ mod tests {
         let list = flatten_of(
             |b| {
                 b.child(Node::new(Style::row().at(0.0, 0.0).size(24.0, 100.0)), |b| {
-                    meter_bar(b, theme::ACCENT_GR, 0.25, true, 24.0, &Materials::new());
+                    meter_bar(b, theme::ACCENT_GR, 0.25, true, 24.0);
                 });
             },
             100.0,
@@ -705,13 +691,12 @@ mod tests {
 
     #[test]
     fn detent_dots_get_distinct_ids() {
-        let mats = Materials::new();
         let mut b = Builder::new();
         let base = Id::new("resp");
         let tree = b.build(Node::new(Style::stack().fill()), |b| {
             response_slider(
                 b,
-                ResponseSlider { id: base, value: 0.5, scale: 1.0, width: 300.0, mats: &mats },
+                ResponseSlider { id: base, value: 0.5, scale: 1.0 },
             );
         });
         let mut m = FixedMetrics::default();
@@ -726,10 +711,9 @@ mod tests {
 
     #[test]
     fn active_toolbar_button_uses_the_backlit_material() {
-        let mats = Materials::new();
         let list = flatten_of(
             |b| {
-                toolbar_button(b, Id::new("main"), "MAIN", true, 1.0, &mats);
+                toolbar_button(b, Id::new("main"), "MAIN", true, 1.0);
             },
             200.0,
             100.0,
@@ -742,15 +726,14 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(m, mats.emissive);
+        assert_eq!(m, material::BACKLIT);
     }
 
     #[test]
     fn panel_is_one_rect_not_three() {
-        let mats = Materials::new();
         let list = flatten_of(
             |b| {
-                panel(b, Style::stack().at(0.0, 0.0).size(100.0, 50.0), &mats, false);
+                panel(b, Style::stack().at(0.0, 0.0).size(100.0, 50.0), false);
             },
             200.0,
             100.0,
@@ -767,10 +750,9 @@ mod tests {
 
     #[test]
     fn an_inset_panel_is_recessed() {
-        let mats = Materials::new();
         let list = flatten_of(
             |b| {
-                panel(b, Style::stack().at(0.0, 0.0).size(100.0, 50.0), &mats, true);
+                panel(b, Style::stack().at(0.0, 0.0).size(100.0, 50.0), true);
             },
             200.0,
             100.0,

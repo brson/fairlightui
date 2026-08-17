@@ -117,6 +117,13 @@ impl Lighting {
     }
 }
 
+/// How much light an emitter's lens returns when it is not driven.
+///
+/// An indicator is a dark tinted window, not a white one. Without this an
+/// emitter would reflect as brightly as it glows, so a barely-driven LED would
+/// already be near white and would have nowhere left to go.
+pub const LENS_REFLECTANCE: f32 = 0.15;
+
 /// Whether a color could be the albedo of a real surface.
 ///
 /// Used by theme tests. A failure is not a bug in the renderer; it means the
@@ -142,7 +149,10 @@ pub fn shade_flat(
     emissive_scale: f32,
     light: &Lighting,
 ) -> Color {
-    let gain = light.flat_irradiance() + material.emissive * emissive_scale;
+    // An emitter's colour is its emission chromaticity, and its lens is dark
+    // when unlit; a reflective surface returns all of what falls on it.
+    let reflect = if material.emissive > 0.0 { LENS_REFLECTANCE } else { 1.0 };
+    let gain = reflect * light.flat_irradiance() + material.emissive * emissive_scale;
     let e = light.exposure;
     Color { r: albedo.r * gain * e, g: albedo.g * gain * e, b: albedo.b * gain * e, a: albedo.a }
 }
@@ -186,6 +196,18 @@ mod tests {
     fn ambient_alone_still_lights_the_scene() {
         let l = Lighting { key_intensity: 0.0, ambient: 0.5, ..Lighting::STUDIO };
         assert!(close(l.flat_irradiance(), 0.5));
+    }
+
+    #[test]
+    fn an_undriven_emitter_is_a_dark_lens() {
+        // Not a white one: an indicator that reflects as brightly as it glows
+        // has nowhere to go when it lights up.
+        let led = Material { emissive: 1.0, ..Default::default() };
+        let c = Color::linear(0.1, 0.5, 0.93, 1.0);
+        let off = shade_flat(c, &led, 0.0, &Lighting::STUDIO);
+        assert!(off.b < c.b * 0.3, "an unlit lens should be dark: {off:?}");
+        let on = shade_flat(c, &led, 6.0, &Lighting::STUDIO);
+        assert!(on.b > off.b * 10.0, "and lighting it should be a big change");
     }
 
     #[test]

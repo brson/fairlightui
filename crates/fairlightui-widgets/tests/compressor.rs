@@ -76,7 +76,7 @@ fn marks_height(scale: f32) -> f32 {
     inner - 10.0 * scale - 4.0 * scale - 10.0 * scale - label_h
 }
 
-fn view(state: &State, mats: &Materials, viewport: Size) -> (Builder, f32) {
+fn view(state: &State, viewport: Size) -> (Builder, f32) {
     let scale = ((viewport.w - DEVICE_MARGIN * 2.0) / REF_W)
         .min((viewport.h - DEVICE_MARGIN * 2.0) / REF_H);
     let s = scale;
@@ -115,13 +115,13 @@ fn view(state: &State, mats: &Materials, viewport: Size) -> (Builder, f32) {
                     b.child(
                         Node::new(Style::column().pin(0.0).gap(1.0 * s).visible_if(state.mode == 0)),
                         |b| {
-                            main_view(b, state, mats, s, mh, &in_marks, &gr_marks);
+                            main_view(b, state, s, mh, &in_marks, &gr_marks);
                         },
                     );
                 });
 
                 // Toolbar.
-                panel_with(b, Style::stack().h(TOOLBAR_H * s), mats, false, |b| {
+                panel_with(b, Style::stack().h(TOOLBAR_H * s), false, |b| {
                     b.child(
                         Node::new(
                             Style::row()
@@ -131,9 +131,9 @@ fn view(state: &State, mats: &Materials, viewport: Size) -> (Builder, f32) {
                                 .align(Align::Center),
                         ),
                         |b| {
-                            toolbar_button(b, BTN_MAIN, "MAIN", state.mode == 0, s, mats);
-                            toolbar_button(b, BTN_CONFIG, "CONFIG", state.mode == 1, s, mats);
-                            toolbar_button(b, BTN_FX, "FX", state.mode == 2, s, mats);
+                            toolbar_button(b, BTN_MAIN, "MAIN", state.mode == 0, s);
+                            toolbar_button(b, BTN_CONFIG, "CONFIG", state.mode == 1, s);
+                            toolbar_button(b, BTN_FX, "FX", state.mode == 2, s);
                         },
                     );
                 });
@@ -147,7 +147,6 @@ fn view(state: &State, mats: &Materials, viewport: Size) -> (Builder, f32) {
 fn main_view(
     b: &mut Builder,
     state: &State,
-    mats: &Materials,
     s: f32,
     mh: f32,
     in_marks: &[(&'static str, f32)],
@@ -155,7 +154,7 @@ fn main_view(
 ) {
     // Knobs and meters.
     b.child(Node::new(Style::row().gap(1.0 * s).grow(4.0)), |b| {
-        panel_with(b, Style::stack().w(SIDE_PANEL_W * s), mats, false, |b| {
+        panel_with(b, Style::stack().w(SIDE_PANEL_W * s), false, |b| {
             b.child(Node::new(Style::column().pin(0.0).justify(Justify::Center)), |b| {
                 b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
                     knob(
@@ -168,7 +167,6 @@ fn main_view(
                             size: KNOB_SIZE * s,
                             min_db: -36.0,
                             max_db: 36.0,
-                            mats,
                         },
                     );
                 });
@@ -202,7 +200,6 @@ fn main_view(
                                 marks: in_marks,
                                 scale: s,
                                 marks_height: mh,
-                                mats,
                             },
                         );
                         stereo_meter(
@@ -216,7 +213,6 @@ fn main_view(
                                 marks: gr_marks,
                                 scale: s,
                                 marks_height: mh,
-                                mats,
                             },
                         );
                         stereo_meter(
@@ -230,7 +226,6 @@ fn main_view(
                                 marks: in_marks,
                                 scale: s,
                                 marks_height: mh,
-                                mats,
                             },
                         );
                     },
@@ -238,7 +233,7 @@ fn main_view(
             },
         );
 
-        panel_with(b, Style::stack().w(SIDE_PANEL_W * s), mats, false, |b| {
+        panel_with(b, Style::stack().w(SIDE_PANEL_W * s), false, |b| {
             b.child(Node::new(Style::column().pin(0.0).justify(Justify::Center)), |b| {
                 b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
                     knob(
@@ -251,7 +246,6 @@ fn main_view(
                             size: KNOB_SIZE * s,
                             min_db: -36.0,
                             max_db: 36.0,
-                            mats,
                         },
                     );
                 });
@@ -261,8 +255,8 @@ fn main_view(
 
     // Response row.
     b.child(Node::new(Style::row().gap(1.0 * s).grow(1.0)), |b| {
-        panel(b, Style::stack().w(SIDE_PANEL_W * s), mats, false);
-        panel_with(b, Style::stack().grow(1.0), mats, false, |b| {
+        panel(b, Style::stack().w(SIDE_PANEL_W * s), false);
+        panel_with(b, Style::stack().grow(1.0), false, |b| {
             b.child(
                 Node::new(
                     Style::column()
@@ -279,20 +273,17 @@ fn main_view(
                             id: RESP_SLIDER,
                             value: state.response,
                             scale: s,
-                            width: (REF_W - SIDE_PANEL_W * 2.0) * s - INNER_PAD * s * 2.0,
-                            mats,
                         },
                     );
                 },
             );
         });
-        panel(b, Style::stack().w(SIDE_PANEL_W * s), mats, false);
+        panel(b, Style::stack().w(SIDE_PANEL_W * s), false);
     });
 }
 
 fn build(state: &State, viewport: Size) -> (DisplayList, f32) {
-    let mats = Materials::new();
-    let (b, scale) = view(state, &mats, viewport);
+    let (b, scale) = view(state, viewport);
     let tree = b.tree();
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, viewport, &mut m);
@@ -436,15 +427,15 @@ fn a_hot_meter_emits_more_light_than_white() {
     // must ask for more light than a diffuse white surface can reflect, so the
     // output transform has something to roll off and a display with headroom
     // has something to show.
-    let mats = Materials::new();
+    let mats = theme::standard_materials();
     let hot = State { in_db: (18.0, 18.0), ..Default::default() };
     let (list, _) = build(&hot, NATIVE);
     let emit = list
         .cmds
         .iter()
         .filter_map(|c| match c {
-            Cmd::Rect { physical, .. } if physical.material == mats.emissive => {
-                Some(physical.emissive * mats.table.get(mats.emissive).emissive)
+            Cmd::Rect { physical, .. } if physical.material == theme::material::BACKLIT => {
+                Some(physical.emissive * mats.get(theme::material::BACKLIT).emissive)
             }
             _ => None,
         })
@@ -461,7 +452,6 @@ fn the_display_list_is_deterministic() {
 
 #[test]
 fn config_sliders_lay_out_in_a_column() {
-    let mats = Materials::new();
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::column().fill().gap(1.0)), |b| {
         for (i, (label, unit, v, min, max)) in [
@@ -483,7 +473,6 @@ fn config_sliders_lay_out_in_a_column() {
                     min,
                     max,
                     scale: 1.0,
-                    mats: &mats,
                 },
             );
         }

@@ -384,8 +384,10 @@ impl Node {
         }
     }
 
-    pub fn text(style: Style, spec: TextSpec, color: Color) -> Self {
-        Node { style, paint: Paint::Text { spec, color }, ..Default::default() }
+    /// Text is paint on a surface, so its colour is an albedo. A lit legend
+    /// passes the emitter's chroma and carries the strength on its surface.
+    pub fn text(style: Style, spec: TextSpec, color: impl Into<Color>) -> Self {
+        Node { style, paint: Paint::Text { spec, color: color.into() }, ..Default::default() }
     }
 
     pub fn path(style: Style, cmds: impl Into<Arc<[PathCmd]>>, stroke: Stroke) -> Self {
