@@ -298,6 +298,63 @@ example is deleted and `a_dumped_scene_renders_identically_to_the_original`
 pins the round trip: same command count, same snapshot, and a byte-identical
 render.
 
+## M2: text, done
+
+`fairlightui-text` (skrifa) plus a Slug fragment shader in
+`fairlightui-gpu/src/shaders.wgsl`. Glyphs are rasterized on the GPU straight
+from Bezier outlines: **no atlas, no distance field, no per-size cache.**
+
+The demo now draws its real labels: "+0 dB", "INPUT", "MAIN"/"CONFIG"/"FX",
+the meter scale marks, "RESPONSE", "ATK"/"REL"/"KNEE"/"RATIO" with values, and
+"FAST"/"SLOW".
+
+### Why outlines rather than an atlas
+
+Two reasons specific to this project. Our UIs scale continuously, so font sizes
+are arbitrary, fractional and never repeat -- an atlas either blurs or thrashes.
+And the fragment shader computes *analytic coverage*, so the material pass gets
+exact per-glyph coverage and text can be engraved or embossed rather than
+sitting flat on the surface.
+
+Verified by `glyphs_scale_without_an_atlas` at 12.0 / 23.7 / 47.3 px, and by
+eye at 1x / 2x / 4x. A 7 px label looked clipped in the full render; rendering
+it at 4x showed it is not, so that was an artifact of viewing a 840x340 image
+and not a defect.
+
+### What was simplified, deliberately
+
+Both are recorded next to the code, not just here.
+
+- **Horizontal rays only.** The paper also casts vertical rays to guard
+  near-horizontal edges. UI text at these sizes has not needed it. If a
+  near-horizontal stem ever drops out, this is why.
+- **No bands.** Bands are the paper's acceleration structure, and it notes the
+  split variant actively *hurts* at small sizes. UI text is 6-14 px, where a
+  glyph has tens of curves and the straightforward loop is affordable.
+  `outline.rs` says where they go if profiling disagrees.
+
+### parley is deferred, not rejected
+
+The design named parley. M2 ships one-line layout over skrifa advances instead.
+Text *input* is out of MVP scope, so parley's editor buys nothing yet, and the
+genuinely novel risk in this milestone was the shader rather than the layout.
+`Shaper` is the seam: real shaping means reimplementing one trait and changing
+nothing else. No shaping means no bidi, no ligatures, no complex scripts --
+fine for "ATK" and "-20", not fine for a text field.
+
+### Two things worth knowing
+
+- **The glyph pass binds an empty bind group at index 1.** It writes the
+  albedo/G-buffer targets that group 1 would otherwise bind, and wgpu requires
+  contiguous layouts. It is a real hole, not a placeholder for something
+  missing.
+- **Layout and rendering must share a font stack.** `demo::scene_with` takes
+  the metrics so measuring and drawing agree; measuring with one set of
+  advances and drawing with another puts text outside the box reserved for it.
+  Font discovery lives in `fairlightui_text::system` -- a list of likely paths,
+  not fontconfig. With no font found, text does not draw and everything else
+  still does.
+
 ## Wanted but not designed: a UI description format
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.
@@ -308,8 +365,17 @@ exists, the viewer is fed by hardcoded example scenes.
 
 ## Not started
 
-M1 (wgpu backend, MRT G-buffer, deferred lighting, output transforms), M2
-(parley, Slug, glyph coverage), M3 (input routing, CLAP gestures), M4 (ship
-the plugin). The config and FX views of the compressor are also unported;
-they are further grids of `config_slider`, which is covered by its own
-snapshot.
+M1d (viewer as a tool: file watch and hot reload, rig controls, G-buffer
+inspector), M3 (input routing, CLAP gestures, lyon paths), M4 (ship the
+plugin).
+
+Known gaps in what renders today:
+
+- **Paths are not drawn**, so the knob's pointer line is missing. That is M3.
+- **Ambient occlusion is not ported** from the old `postfx.rs`. It is the one
+  real regression against the Slint pipeline.
+- The demo's emission swatch strip overlaps the meter labels. A demo layout
+  problem, not a renderer one.
+
+The config and FX views of the compressor are also unported; they are further
+grids of `config_slider`, which is covered by its own snapshot.

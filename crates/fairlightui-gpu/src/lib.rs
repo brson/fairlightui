@@ -25,6 +25,33 @@ use fairlightui_core::surface::{MaterialTable, Profile};
 /// transform.
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// Glyph outlines the renderer can draw, uploaded once and indexed per glyph.
+///
+/// Produced by `fairlightui-text`. Kept as a plain slice of quadratics so this
+/// crate needs no font dependency: the GPU half of Slug does not care where
+/// the curves came from.
+#[derive(Clone, Debug, Default)]
+pub struct GlyphAtlas {
+    /// Flattened quadratics: p0, p1, p2 per curve, in em space.
+    pub curves: Vec<[f32; 6]>,
+    /// Per placed glyph, resolved by the caller: which curves and where.
+    pub placements: Vec<GlyphPlacement>,
+}
+
+/// One glyph to draw.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct GlyphPlacement {
+    /// Index of the `Cmd::Text` this glyph belongs to.
+    pub cmd: u32,
+    /// Pen origin in logical pixels; y is the baseline.
+    pub origin: [f32; 2],
+    pub font_size: f32,
+    /// Bounding box in em space: min x, min y, max x, max y.
+    pub bounds: [f32; 4],
+    pub first_curve: u32,
+    pub curve_count: u32,
+}
+
 /// Everything the renderer needs that is not the display list.
 #[derive(Clone, Debug)]
 pub struct Frame<'a> {
@@ -32,6 +59,9 @@ pub struct Frame<'a> {
     pub materials: &'a MaterialTable,
     pub lighting: Lighting,
     pub transform: OutputTransform,
+    /// Glyphs to draw. Empty renders no text, which is what happens when no
+    /// font is available.
+    pub glyphs: &'a GlyphAtlas,
 }
 
 #[repr(C)]
@@ -45,6 +75,17 @@ struct Globals {
     exposure: f32,
     output_mode: u32,
     headroom: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct GlyphInst {
+    rect: [f32; 4],
+    origin: [f32; 4],
+    range: [f32; 4],
+    color: [f32; 4],
+    surface: [f32; 4],
+    clip: [f32; 4],
 }
 
 #[repr(C)]
@@ -144,6 +185,75 @@ fn build_instances(list: &DisplayList) -> Vec<Instance> {
     out
 }
 
+/// Clip, colour and surface for one text command.
+type TextPaint = (Rect, [f32; 4], [f32; 4]);
+
+/// Glyph instances, resolved against the clip in force for each text command.
+fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, t: OutputTransform) -> Vec<GlyphInst> {
+    // Clip and paint per text command, walked the same way as the rects.
+    let mut per_cmd: Vec<Option<TextPaint>> = vec![None; list.cmds.len()];
+    let mut clip: Vec<Rect> = Vec::new();
+    let unbounded =
+        Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
+    for (i, cmd) in list.cmds.iter().enumerate() {
+        match cmd {
+            Cmd::PushClip(r) => {
+                let next = clip.last().map_or(*r, |c| c.intersect(r));
+                clip.push(next);
+            }
+            Cmd::PopClip => {
+                clip.pop();
+            }
+            Cmd::Text { color, physical, .. } => {
+                let region = clip.last().copied().unwrap_or(unbounded);
+                per_cmd[i] = Some((
+                    region,
+                    rgba(*color),
+                    [
+                        physical.elevation,
+                        t.grant_emission(physical.emissive),
+                        physical.material.0 as f32,
+                        profile_kind(physical.profile).0,
+                    ],
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::with_capacity(atlas.placements.len());
+    for g in &atlas.placements {
+        let Some(Some((region, color, surface))) = per_cmd.get(g.cmd as usize).copied() else {
+            continue;
+        };
+        if g.curve_count == 0 {
+            continue;
+        }
+        // The glyph's em-space bounds, in screen pixels, padded by a pixel so
+        // antialiasing at the outline has somewhere to fall off.
+        let s = g.font_size;
+        let pad = 1.0;
+        let x0 = g.origin[0] + g.bounds[0] * s - pad;
+        let x1 = g.origin[0] + g.bounds[2] * s + pad;
+        // Font y grows up, screen y grows down.
+        let y0 = g.origin[1] - g.bounds[3] * s - pad;
+        let y1 = g.origin[1] - g.bounds[1] * s + pad;
+        let rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
+        if region.intersect(&rect).is_empty() {
+            continue;
+        }
+        out.push(GlyphInst {
+            rect: [rect.x, rect.y, rect.w, rect.h],
+            origin: [g.origin[0], g.origin[1], s, 0.0],
+            range: [g.first_curve as f32, g.curve_count as f32, 0.0, 0.0],
+            color,
+            surface,
+            clip: [region.x, region.y, region.w, region.h],
+        });
+    }
+    out
+}
+
 fn radius_array(c: Corners) -> [f32; 4] {
     [c.tl, c.tr, c.br, c.bl]
 }
@@ -169,6 +279,11 @@ pub struct Renderer {
     globals_bind: wgpu::BindGroup,
     sampler: wgpu::Sampler,
     rect_pipeline: wgpu::RenderPipeline,
+    glyph_pipeline: wgpu::RenderPipeline,
+    glyph_instances: wgpu::Buffer,
+    glyph_capacity: u64,
+    curve_layout: wgpu::BindGroupLayout,
+    empty_bind: wgpu::BindGroup,
     deferred_pipeline: wgpu::RenderPipeline,
     output_pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
     shader: wgpu::ShaderModule,
@@ -378,6 +493,91 @@ impl Renderer {
             cache: None,
         });
 
+        // Curves live in a texture rather than a storage buffer so the
+        // downlevel limits stay reachable; fragment-stage storage buffers are
+        // not available everywhere.
+        let curve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("curves"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        // Group 1 is empty on purpose. The glyph pass writes the albedo and
+        // G-buffer targets, so it must not bind them, but the curve texture
+        // sits at group 2 in the shared shader module and bind group layouts
+        // have to be contiguous.
+        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("empty"),
+            entries: &[],
+        });
+        let empty_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("empty"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let glyph_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("glyphs"),
+            bind_group_layouts: &[&globals_layout, &empty_layout, &curve_layout],
+            push_constant_ranges: &[],
+        });
+        let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..6)
+            .map(|i| wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: (i * 16) as u64,
+                shader_location: i as u32,
+            })
+            .collect();
+        let glyph_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("glyphs"),
+            layout: Some(&glyph_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("glyph_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GlyphInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &glyph_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("glyph_fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let glyph_capacity = 256;
+        let glyph_instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("glyph instances"),
+            size: glyph_capacity * std::mem::size_of::<GlyphInst>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         let instance_capacity = 256;
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instances"),
@@ -398,6 +598,11 @@ impl Renderer {
             globals_bind,
             sampler,
             rect_pipeline,
+            glyph_pipeline,
+            glyph_instances,
+            glyph_capacity,
+            curve_layout,
+            empty_bind,
             deferred_pipeline,
             output_pipelines: Vec::new(),
             shader,
@@ -485,6 +690,75 @@ impl Renderer {
         instances.len() as u32
     }
 
+    /// Upload glyph instances and the curve texture they index into.
+    fn upload_glyphs(&mut self, frame: &Frame<'_>) -> (u32, Option<wgpu::BindGroup>) {
+        let glyphs = build_glyphs(frame.display, frame.glyphs, frame.transform);
+        if glyphs.is_empty() || frame.glyphs.curves.is_empty() {
+            return (0, None);
+        }
+
+        // Two RGBA32F texels per curve: (p0, p1) then (p2, unused).
+        const W: u32 = 1024;
+        let texels = frame.glyphs.curves.len() * 2;
+        let rows = (texels as u32).div_ceil(W).max(1);
+        let mut data = vec![0f32; (W * rows * 4) as usize];
+        for (i, c) in frame.glyphs.curves.iter().enumerate() {
+            let a = i * 8;
+            data[a] = c[0];
+            data[a + 1] = c[1];
+            data[a + 2] = c[2];
+            data[a + 3] = c[3];
+            data[a + 4] = c[4];
+            data[a + 5] = c[5];
+        }
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("curves"),
+            size: wgpu::Extent3d { width: W, height: rows, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&data),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(W * 16),
+                rows_per_image: Some(rows),
+            },
+            wgpu::Extent3d { width: W, height: rows, depth_or_array_layers: 1 },
+        );
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("curves"),
+            layout: &self.curve_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())),
+            }],
+        });
+
+        let needed = glyphs.len() as u64;
+        if needed > self.glyph_capacity {
+            self.glyph_capacity = needed.next_power_of_two();
+            self.glyph_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("glyph instances"),
+                size: self.glyph_capacity * std::mem::size_of::<GlyphInst>() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        self.queue.write_buffer(&self.glyph_instances, 0, bytemuck::cast_slice(&glyphs));
+        (glyphs.len() as u32, Some(bind))
+    }
+
     /// Run all three passes into `target`.
     pub fn render(
         &mut self,
@@ -495,6 +769,7 @@ impl Renderer {
         height: u32,
     ) {
         let count = self.upload(frame, width, height);
+        let (glyph_count, curve_bind) = self.upload_glyphs(frame);
 
         let make = |label, device: &wgpu::Device| {
             device
@@ -572,6 +847,17 @@ impl Renderer {
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..count);
+            }
+            // Glyphs after rects, so text sits on the surfaces beneath it.
+            if let Some(curves) = curve_bind.as_ref()
+                && glyph_count > 0
+            {
+                pass.set_pipeline(&self.glyph_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, curves, &[]);
+                pass.set_vertex_buffer(0, self.glyph_instances.slice(..));
+                pass.draw(0..6, 0..glyph_count);
             }
         }
 

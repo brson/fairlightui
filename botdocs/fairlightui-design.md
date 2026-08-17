@@ -579,7 +579,7 @@ crates/
   fairlightui-test/      snapshot harness, UX audit.
   fairlightui-view/      the viewer: window, PNG output, scene dump.
 
-  fairlightui-text/      parley + skrifa, Slug curve and band data.    (M2)
+  fairlightui-text/      skrifa outlines, one-line layout, Slug curves.
   fairlightui-baseview/  plugin windowing.                             (M4)
 ```
 
@@ -669,11 +669,11 @@ cannot deliver HDR output on any target we care about.)
 | M1b | Viewer: window, PNG output, scene dump. | 0.5 wk | **Done.** Window confirmed on hardware; the PNG path needs no display. |
 | M1c | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms. | 2 wk | **Done for rects.** Verified by offscreen render and pixel assertions. |
 | M1d | Viewer as a tool: file watch and hot reload, rig controls, G-buffer inspector. | 0.5 wk | A palette or rig change is visible without a rebuild. |
-| M2 | Text: parley layout, Slug shader in WGSL, atlas fallback behind the same trait. | 2-3 wk | Labels render at arbitrary fractional scale; glyph coverage present in the G-buffer. |
+| M2 | Text: glyph outlines, Slug shader in WGSL. | 2-3 wk | **Done.** Labels render at arbitrary fractional scale from outlines, no atlas; verified at 12.0/23.7/47.3 px and by a counter staying hollow. |
 | M3 | Interactions, hit-test, bindings, CLAP gestures, lyon paths. | 1-2 wk | Knob and slider drags match the current feel; the host records automation as gestures. |
 | M4 | Widget set, port the compressor, delete the list above, ship. | 1-2 wk | Plugin runs on fairlightui; Slint removed from `synth4-effects`. |
 
-**9-12 weeks to MVP.** M0 through M1c are done. The line counts are modest;
+**9-12 weeks to MVP.** M0 through M1c and M2 are done. The line counts are modest;
 the schedule is dominated by pixel alignment, drag feel and text quality.
 
 Parity with Slint was dropped as a goal partway through, so M0's original exit
@@ -687,10 +687,17 @@ checking the layout against the source arithmetic by hand.
   drives a fixed set of scripted states rather than preserving live state
   across reloads — that avoids the Rust ABI problem entirely and is enough for
   the pixel work.
-- **M2 is the risk.** Porting Slug's fragment shader from the MIT reference
-  HLSL to WGSL is the one genuinely novel piece, though `sluggrs` may have done it already. Mitigate by defining a
-  `TextBackend` trait in M0 with a swash-atlas implementation as the fallback,
-  so M2 can slip without blocking M3/M4.
+- **M2 was the risk, and it landed.** Porting Slug's fragment shader to WGSL
+  was the one genuinely novel piece and it works; the atlas fallback was never
+  needed and is not built. Two simplifications were taken deliberately and are
+  recorded where they live: horizontal rays only (the paper's vertical pass
+  guards near-horizontal edges, which UI text at these sizes has not needed),
+  and no bands (an acceleration structure whose split variant the paper says
+  hurts at small sizes).
+- **parley is deferred, not rejected.** M2 ships one-line layout over skrifa
+  advances. Text *input* is out of MVP scope, so parley's editor buys nothing
+  yet, and the novel risk was the shader rather than the layout. `Shaper` is
+  the seam it slots into: real shaping means reimplementing one trait.
 - **Do not port `synth4-wt-app` during the MVP.** It stays on Slint. Two
   toolkits coexisting for one quarter is acceptable; scope creep into
   `ScrollView`/`ListView`/`TextInput` before the plugin ships is not.

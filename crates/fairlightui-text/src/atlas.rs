@@ -1,0 +1,157 @@
+//! Turning a display list's text into glyph outlines the renderer can draw.
+//!
+//! This is the bridge: `fairlightui-gpu` knows nothing about fonts, and this
+//! crate knows nothing about wgpu. What crosses between them is a flat list of
+//! quadratics and where each glyph sits.
+
+use fairlightui_core::display::{Cmd, DisplayList};
+use fairlightui_core::text::{TextAlign, TextValign};
+
+use crate::{GlyphOutlines, Shaper};
+
+/// One glyph to draw, in the renderer's terms.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Placement {
+    pub cmd: u32,
+    pub origin: [f32; 2],
+    pub font_size: f32,
+    pub bounds: [f32; 4],
+    pub first_curve: u32,
+    pub curve_count: u32,
+}
+
+/// Curves plus placements for every `Cmd::Text` in a display list.
+#[derive(Clone, Debug, Default)]
+pub struct TextAtlas {
+    /// Flattened quadratics: p0, p1, p2 per curve, in em space.
+    pub curves: Vec<[f32; 6]>,
+    pub placements: Vec<Placement>,
+}
+
+/// Lay out every text command and collect the glyphs it needs.
+///
+/// Alignment is resolved here because it depends on the measured run width,
+/// which is a font question rather than a layout-engine one.
+pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
+    let mut outlines = GlyphOutlines::new();
+    let mut placements = Vec::new();
+
+    for (i, cmd) in list.cmds.iter().enumerate() {
+        let Cmd::Text { rect, spec, .. } = cmd else { continue };
+        if spec.text.is_empty() {
+            continue;
+        }
+        let run = shaper.shape(spec);
+
+        let x = match spec.align {
+            TextAlign::Left => rect.x,
+            TextAlign::Center => rect.x + (rect.w - run.width) / 2.0,
+            TextAlign::Right => rect.x + rect.w - run.width,
+        };
+        let baseline = match spec.valign {
+            TextValign::Top => rect.y + run.baseline,
+            TextValign::Center => rect.y + (rect.h - run.height) / 2.0 + run.baseline,
+            TextValign::Bottom => rect.y + rect.h - run.height + run.baseline,
+        };
+
+        for g in &run.glyphs {
+            let r = outlines.insert(&shaper.font, g.glyph);
+            if r.is_empty() {
+                continue;
+            }
+            placements.push(Placement {
+                cmd: i as u32,
+                origin: [x + g.x, baseline + g.y],
+                font_size: run.font_size,
+                bounds: r.bounds,
+                first_curve: r.start,
+                curve_count: r.count,
+            });
+        }
+    }
+
+    let curves = outlines
+        .curves
+        .iter()
+        .map(|q| [q.p0[0], q.p0[1], q.p1[0], q.p1[1], q.p2[0], q.p2[1]])
+        .collect();
+    TextAtlas { curves, placements }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::prelude::*;
+
+    fn shaper() -> Option<Shaper> {
+        crate::system::shaper()
+    }
+
+    fn list_with(text: &'static str, align: TextAlign) -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::text(
+                Style::inset_fill(0.0),
+                TextSpec {
+                    text: text.into(),
+                    font: fairlightui_core::text::Font::new(20.0),
+                    align,
+                    ..Default::default()
+                },
+                Color::WHITE,
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(200.0, 40.0), &mut m);
+        display::flatten(tree, &l)
+    }
+
+    #[test]
+    fn every_visible_glyph_gets_a_placement() {
+        let Some(s) = shaper() else {
+            eprintln!("no font; skipping");
+            return;
+        };
+        let a = build(&list_with("ABC", TextAlign::Left), &s);
+        assert_eq!(a.placements.len(), 3);
+        assert!(!a.curves.is_empty());
+        // Advancing, left to right.
+        assert!(a.placements[1].origin[0] > a.placements[0].origin[0]);
+        assert!(a.placements[2].origin[0] > a.placements[1].origin[0]);
+    }
+
+    #[test]
+    fn a_space_contributes_no_glyph_but_still_advances() {
+        let Some(s) = shaper() else { return };
+        let a = build(&list_with("A B", TextAlign::Left), &s);
+        assert_eq!(a.placements.len(), 2, "the space should have no outline");
+        assert!(a.placements[1].origin[0] > a.placements[0].origin[0] * 2.0);
+    }
+
+    #[test]
+    fn alignment_moves_the_run_within_its_box() {
+        let Some(s) = shaper() else { return };
+        let left = build(&list_with("ABC", TextAlign::Left), &s);
+        let centre = build(&list_with("ABC", TextAlign::Center), &s);
+        let right = build(&list_with("ABC", TextAlign::Right), &s);
+        let x = |a: &TextAtlas| a.placements[0].origin[0];
+        assert!(x(&left) < x(&centre), "{} {}", x(&left), x(&centre));
+        assert!(x(&centre) < x(&right));
+    }
+
+    #[test]
+    fn a_repeated_glyph_shares_one_extraction() {
+        let Some(s) = shaper() else { return };
+        let one = build(&list_with("A", TextAlign::Left), &s);
+        let many = build(&list_with("AAAA", TextAlign::Left), &s);
+        assert_eq!(many.placements.len(), 4);
+        assert_eq!(many.curves.len(), one.curves.len(), "curves were duplicated");
+    }
+
+    #[test]
+    fn empty_text_produces_nothing() {
+        let Some(s) = shaper() else { return };
+        let a = build(&list_with("", TextAlign::Left), &s);
+        assert!(a.placements.is_empty());
+    }
+}

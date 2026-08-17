@@ -17,6 +17,7 @@
 //! needs a real surface.
 
 mod demo;
+mod text;
 
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::geom::Size;
@@ -99,6 +100,7 @@ fn main() {
 
     if let Some(path) = args.png.clone() {
         let scene = load(&args, 0.0);
+        let atlas = text::atlas_for(&scene.display);
         let mut r = pollster::block_on(Renderer::new()).expect("no graphics adapter");
         let frame = Frame {
             display: &scene.display,
@@ -106,6 +108,7 @@ fn main() {
             lighting: scene.lighting,
             // A file is not a display, so there is no headroom to spend.
             transform: OutputTransform::Sdr,
+            glyphs: &atlas,
         };
         let img = r.render_to_image(&frame, args.width, args.height);
         write_png(&path, &img).expect("write png");
@@ -258,11 +261,13 @@ mod window {
                         return;
                     };
                     let view = surface_tex.texture.create_view(&Default::default());
+                    let atlas = text::atlas_for(&scene.display);
                     let frame = Frame {
                         display: &scene.display,
                         materials: &scene.materials,
                         lighting: scene.lighting,
                         transform: OutputTransform::Sdr,
+                        glyphs: &atlas,
                     };
                     state.renderer.render(
                         &frame,

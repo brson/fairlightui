@@ -55,6 +55,7 @@ fn a_dumped_scene_renders_identically_to_the_original() {
                 materials: &s.materials,
                 lighting: s.lighting,
                 transform: OutputTransform::Sdr,
+                glyphs: &Default::default(),
             },
             W,
             H,

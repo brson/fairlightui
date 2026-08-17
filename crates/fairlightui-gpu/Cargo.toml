@@ -7,6 +7,7 @@ edition = "2024"
 description = "wgpu renderer for fairlightui: G-buffer, deferred lighting, output transforms"
 
 [dev-dependencies]
+fairlightui-text = { path = "../fairlightui-text" }
 pollster = "0.4"
 
 [dependencies]

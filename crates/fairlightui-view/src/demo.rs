@@ -5,6 +5,7 @@
 //! been designed yet, so for now a demo is Rust.
 
 use fairlightui_core::prelude::*;
+use fairlightui_core::text::TextMeasure;
 use fairlightui_widgets::theme::{self, elevation, material};
 use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
 
@@ -12,7 +13,11 @@ pub const WIDTH: f32 = 840.0;
 pub const HEIGHT: f32 = 340.0;
 
 /// Build the demo display list at the given viewport size.
-pub fn scene(size: Size, t: f32) -> fairlightui_io::Scene {
+///
+/// Measures with `metrics`, which should be the same font stack that renders
+/// the glyphs: laying out with one set of advances and drawing with another
+/// puts the text somewhere other than the box reserved for it.
+pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
     // A slow sweep so a viewer shows the lighting and the meters moving.
     let sweep = (t * 0.6).sin() * 0.5 + 0.5;
 
@@ -185,8 +190,19 @@ pub fn scene(size: Size, t: f32) -> fairlightui_io::Scene {
         });
     });
 
-    let mut metrics = FixedMetrics::default();
-    let layout = layout::solve(tree, size, &mut metrics);
+    let layout = layout::solve(tree, size, metrics);
     let display = display::flatten(tree, &layout);
     fairlightui_io::Scene::new(display, theme::standard_materials(), Lighting::STUDIO)
+}
+
+
+/// The demo, measured with whatever font stack is available.
+///
+/// Falls back to [`FixedMetrics`] when no font is found, so the layout is
+/// still exercised even where nothing can be drawn.
+pub fn scene(size: Size, t: f32) -> fairlightui_io::Scene {
+    match fairlightui_text::system::shaper() {
+        Some(mut s) => scene_with(size, t, &mut s),
+        None => scene_with(size, t, &mut FixedMetrics::default()),
+    }
 }

@@ -313,3 +313,141 @@ fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(mapped, c.a);
 }
+
+// ---------------------------------------------------------------------------
+// Pass 1b: glyphs, by the Slug algorithm
+//
+// Coverage is computed analytically from the glyph's quadratic Beziers, in the
+// fragment shader, with no atlas and no distance field. See Appendix A of
+// botdocs/fairlightui-design.md; the magic constant below is from the paper
+// and encodes all eight equivalence classes of a quadratic's y-sign pattern.
+//
+// Only horizontal rays for now. The paper averages two axes for better
+// isotropy at a cost; one axis is the conservative starting point and the
+// place to look first if small text reads unevenly.
+// ---------------------------------------------------------------------------
+
+struct GlyphInstance {
+    @location(0) rect: vec4<f32>,      // screen quad: x, y, w, h
+    @location(1) origin: vec4<f32>,    // pen x, baseline y, font size px, _
+    @location(2) range: vec4<f32>,     // first curve, curve count, _, _
+    @location(3) color: vec4<f32>,
+    @location(4) surface: vec4<f32>,   // elevation, emissive, material, profile kind
+    @location(5) clip: vec4<f32>,
+};
+
+struct GlyphOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) screen: vec2<f32>,
+    @location(1) origin: vec4<f32>,
+    @location(2) range: vec4<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) surface: vec4<f32>,
+    @location(5) clip: vec4<f32>,
+};
+
+@group(2) @binding(0) var curve_tex: texture_2d<f32>;
+
+@vertex
+fn glyph_vs(@builtin(vertex_index) vi: u32, inst: GlyphInstance) -> GlyphOut {
+    let corner = quad_corner(vi);
+    let px = inst.rect.xy + corner * inst.rect.zw;
+    var ndc = px / globals.viewport * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+
+    var out: GlyphOut;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.screen = px;
+    out.origin = inst.origin;
+    out.range = inst.range;
+    out.color = inst.color;
+    out.surface = inst.surface;
+    out.clip = inst.clip;
+    return out;
+}
+
+// Two texels per curve: (p0, p1) then (p2, unused).
+fn fetch_curve(i: u32) -> array<vec2<f32>, 3> {
+    let w = u32(textureDimensions(curve_tex).x);
+    let a = i * 2u;
+    let b = a + 1u;
+    let t0 = textureLoad(curve_tex, vec2<i32>(i32(a % w), i32(a / w)), 0);
+    let t1 = textureLoad(curve_tex, vec2<i32>(i32(b % w), i32(b / w)), 0);
+    return array<vec2<f32>, 3>(t0.xy, t0.zw, t1.xy);
+}
+
+@fragment
+fn glyph_fs(in: GlyphOut) -> RectTargets {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let size = in.origin.z;
+    // Screen to em space, relative to the glyph's origin. Font y grows upward.
+    let e = vec2<f32>(
+        (in.screen.x - in.origin.x) / size,
+        -(in.screen.y - in.origin.y) / size,
+    );
+
+    let first = u32(in.range.x + 0.5);
+    let count = u32(in.range.y + 0.5);
+    var coverage = 0.0;
+
+    for (var k = 0u; k < count; k = k + 1u) {
+        let c = fetch_curve(first + k);
+        // Translate so the pixel being shaded is at the origin.
+        let q0 = c[0] - e;
+        let q1 = c[1] - e;
+        let q2 = c[2] - e;
+
+        // Classify on the signs of the y coordinates alone. This is the
+        // paper's contribution: no range test on t, so no precision failure
+        // where a contour is tangent to the ray at a shared control point.
+        var code = 0u;
+        if (q0.y > 0.0) { code = code + 2u; }
+        if (q1.y > 0.0) { code = code + 4u; }
+        if (q2.y > 0.0) { code = code + 8u; }
+        let bits = 0x2E74u >> code;
+        if ((bits & 3u) == 0u) {
+            continue;
+        }
+
+        let a = q0.y - 2.0 * q1.y + q2.y;
+        let b = q0.y - q1.y;
+        let cc = q0.y;
+        var t0 = 0.0;
+        var t1 = 0.0;
+        if (abs(a) < 1e-6) {
+            // Nearly linear in y: one root.
+            let t = cc / (2.0 * b);
+            t0 = t;
+            t1 = t;
+        } else {
+            // Clamped so classes C and F, where the discriminant can go
+            // negative, collapse to a double root that cancels itself.
+            let d = sqrt(max(b * b - a * cc, 0.0));
+            t0 = (b - d) / a;
+            t1 = (b + d) / a;
+        }
+
+        let ax = q0.x - 2.0 * q1.x + q2.x;
+        let bx = q0.x - q1.x;
+        if ((bits & 1u) != 0u) {
+            coverage = coverage + clamp(size * (ax * t0 * t0 - 2.0 * bx * t0 + q0.x) + 0.5, 0.0, 1.0);
+        }
+        if ((bits & 2u) != 0u) {
+            coverage = coverage - clamp(size * (ax * t1 * t1 - 2.0 * bx * t1 + q0.x) + 0.5, 0.0, 1.0);
+        }
+    }
+
+    let alpha = clamp(abs(coverage), 0.0, 1.0) * in.color.a;
+    if (alpha <= 0.0) {
+        discard;
+    }
+
+    var out: RectTargets;
+    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha) * alpha;
+    return out;
+}

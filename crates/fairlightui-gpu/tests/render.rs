@@ -54,7 +54,14 @@ fn materials() -> MaterialTable {
 
 fn shot(r: &mut Renderer, list: &DisplayList, transform: OutputTransform) -> Image {
     let mats = materials();
-    let frame = Frame { display: list, materials: &mats, lighting: Lighting::STUDIO, transform };
+    let empty = Default::default();
+    let frame = Frame {
+        display: list,
+        materials: &mats,
+        lighting: Lighting::STUDIO,
+        transform,
+        glyphs: &empty,
+    };
     r.render_to_image(&frame, W, H)
 }
 
@@ -258,5 +265,169 @@ fn an_empty_scene_renders_nothing_without_crashing() {
         let list = DisplayList { viewport: Size::new(W as f32, H as f32), ..Default::default() };
         let img = shot(&mut r, &list, OutputTransform::Sdr);
         assert_eq!(img.pixel(W / 2, H / 2)[3], 0);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Text, by the Slug algorithm: outlines evaluated in the fragment shader.
+// ---------------------------------------------------------------------------
+
+const FONTS: &[&str] = &[
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+];
+
+/// A display list with one line of text, and the glyph atlas for it.
+fn text_scene(s: &str, size: f32) -> Option<(DisplayList, fairlightui_gpu::GlyphAtlas)> {
+    let font = fairlightui_text::Font::find_any(FONTS)?;
+    let shaper = fairlightui_text::Shaper::new(font);
+    let mut b = Builder::new();
+    let owned = s.to_string();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::text(
+            Style::inset_fill(0.0),
+            TextSpec {
+                text: owned.into(),
+                font: Font::new(size),
+                align: TextAlign::Center,
+                valign: TextValign::Center,
+                ..Default::default()
+            },
+            Color::hex(0xf0f0f0),
+        ));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    let list = display::flatten(tree, &l);
+    let atlas = fairlightui_text::atlas::build(&list, &shaper);
+    Some((
+        list,
+        fairlightui_gpu::GlyphAtlas {
+            curves: atlas.curves,
+            placements: atlas
+                .placements
+                .iter()
+                .map(|p| fairlightui_gpu::GlyphPlacement {
+                    cmd: p.cmd,
+                    origin: p.origin,
+                    font_size: p.font_size,
+                    bounds: p.bounds,
+                    first_curve: p.first_curve,
+                    curve_count: p.curve_count,
+                })
+                .collect(),
+        },
+    ))
+}
+
+fn shoot_text(r: &mut Renderer, s: &str, size: f32) -> Option<Image> {
+    let (list, atlas) = text_scene(s, size)?;
+    let mats = materials();
+    let frame = Frame {
+        display: &list,
+        materials: &mats,
+        lighting: Lighting::STUDIO,
+        transform: OutputTransform::Sdr,
+        glyphs: &atlas,
+    };
+    Some(r.render_to_image(&frame, W, H))
+}
+
+/// Fraction of pixels with any coverage.
+fn ink(img: &Image) -> f32 {
+    let n = (img.width * img.height) as f32;
+    let mut c = 0.0;
+    for y in 0..img.height {
+        for x in 0..img.width {
+            if img.pixel(x, y)[3] > 8 {
+                c += 1.0;
+            }
+        }
+    }
+    c / n
+}
+
+#[test]
+fn a_glyph_actually_rasterizes() {
+    gpu_test!(r, {
+        let Some(img) = shoot_text(&mut r, "H", 48.0) else {
+            eprintln!("no font; skipping");
+            return;
+        };
+        let covered = ink(&img);
+        assert!(covered > 0.02, "an H at 48px covered only {covered:.4} of the frame");
+        assert!(covered < 0.6, "coverage of {covered:.4} suggests fill leaked past the outline");
+    });
+}
+
+#[test]
+fn a_counter_stays_hollow() {
+    // The winding rule doing its job: the hole in an O must not be filled, and
+    // an unclosed contour or a sign error shows up here first.
+    gpu_test!(r, {
+        let Some(img) = shoot_text(&mut r, "O", 56.0) else { return };
+        let cx = W / 2;
+        let cy = H / 2;
+        assert_eq!(img.pixel(cx, cy)[3], 0, "the counter of an O was filled in");
+        // ...while the stroke either side of it is not empty.
+        let left = (0..cx).filter(|x| img.pixel(*x, cy)[3] > 8).count();
+        assert!(left > 0, "no ink on the left stroke of the O");
+    });
+}
+
+#[test]
+fn more_text_puts_down_more_ink() {
+    gpu_test!(r, {
+        let Some(a) = shoot_text(&mut r, "I", 40.0) else { return };
+        let b = shoot_text(&mut r, "MMM", 40.0).unwrap();
+        assert!(ink(&b) > ink(&a) * 2.0, "{} vs {}", ink(&a), ink(&b));
+    });
+}
+
+#[test]
+fn glyphs_scale_without_an_atlas() {
+    // The property that motivated Slug: arbitrary fractional sizes, no cache,
+    // no resampling. Coverage should grow roughly with the square of the size.
+    gpu_test!(r, {
+        let Some(small) = shoot_text(&mut r, "B", 12.0) else { return };
+        let mid = shoot_text(&mut r, "B", 23.7).unwrap();
+        let big = shoot_text(&mut r, "B", 47.3).unwrap();
+        assert!(ink(&small) > 0.0, "12px produced nothing");
+        assert!(ink(&mid) > ink(&small) * 2.0, "{} {}", ink(&small), ink(&mid));
+        assert!(ink(&big) > ink(&mid) * 2.0, "{} {}", ink(&mid), ink(&big));
+    });
+}
+
+#[test]
+fn a_glyph_is_antialiased_rather_than_hard_edged() {
+    gpu_test!(r, {
+        let Some(img) = shoot_text(&mut r, "O", 52.0) else { return };
+        let partial = (0..img.height)
+            .flat_map(|y| (0..img.width).map(move |x| (x, y)))
+            .filter(|(x, y)| {
+                let a = img.pixel(*x, *y)[3];
+                a > 8 && a < 247
+            })
+            .count();
+        assert!(partial > 40, "only {partial} partially covered pixels; edges look hard");
+    });
+}
+
+#[test]
+fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
+    gpu_test!(r, {
+        let Some((list, _)) = text_scene("HELLO", 32.0) else { return };
+        let mats = materials();
+        let empty = fairlightui_gpu::GlyphAtlas::default();
+        let frame = Frame {
+            display: &list,
+            materials: &mats,
+            lighting: Lighting::STUDIO,
+            transform: OutputTransform::Sdr,
+            glyphs: &empty,
+        };
+        let img = r.render_to_image(&frame, W, H);
+        assert_eq!(ink(&img), 0.0);
     });
 }
