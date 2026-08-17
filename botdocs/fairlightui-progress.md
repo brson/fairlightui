@@ -348,12 +348,37 @@ fine for "ATK" and "-20", not fine for a text field.
   albedo/G-buffer targets that group 1 would otherwise bind, and wgpu requires
   contiguous layouts. It is a real hole, not a placeholder for something
   missing.
-- **Layout and rendering must share a font stack.** `demo::scene_with` takes
-  the metrics so measuring and drawing agree; measuring with one set of
-  advances and drawing with another puts text outside the box reserved for it.
-  Font discovery lives in `fairlightui_text::system` -- a list of likely paths,
-  not fontconfig. With no font found, text does not draw and everything else
-  still does.
+- **Layout and rendering must share a font.** `demo::scene_with` takes the
+  metrics so measuring and drawing agree; measuring with one set of advances
+  and drawing with another puts text outside the box reserved for it.
+
+## The font ships with the toolkit
+
+`crates/fairlightui-text/fonts/Roboto-Regular.ttf`, 145 KB, Apache-2.0, the
+same face the Slint UIs already use. `bundled::sans()` is the default and it is
+infallible. `system::find_font()` still exists but is opt-in.
+
+The reason is not convenience. **Layout is computed from font metrics**, so a
+UI measured with whatever font a machine happens to have is a UI whose geometry
+changes per machine: snapshots would disagree between developers, and a plugin
+would lay out one way here and another inside a customer's DAW. A pixel
+measurement only means something if the metrics behind it ship with the code.
+`measuring_does_not_depend_on_the_machine` pins one such width as a constant of
+the source tree.
+
+The path list was also already wrong in a way that proves the point -- it had
+Debian's DejaVu directory but not Fedora's, so it would have found nothing on
+the machine this repo is developed on and text would have silently vanished.
+Both are in the list now, and nothing depends on it.
+
+Digits are the same width to within one unit at 2048 per em, checked by
+`digits_are_the_same_width`, so animated numeric readouts do not jitter. That
+matters here because applying OpenType `tnum` needs a shaper and there isn't
+one; the font has to come that way.
+
+Not subset. The full face ships including coverage nothing here uses; Latin-1
+would cut it by about three quarters, but that is a build step and 145 KB has
+not earned one.
 
 ## Wanted but not designed: a UI description format
 

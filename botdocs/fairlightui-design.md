@@ -579,7 +579,8 @@ crates/
   fairlightui-test/      snapshot harness, UX audit.
   fairlightui-view/      the viewer: window, PNG output, scene dump.
 
-  fairlightui-text/      skrifa outlines, one-line layout, Slug curves.
+  fairlightui-text/      skrifa outlines, one-line layout, Slug curves,
+                         and the bundled font.
   fairlightui-baseview/  plugin windowing.                             (M4)
 ```
 

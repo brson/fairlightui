@@ -14,9 +14,9 @@ pub const HEIGHT: f32 = 340.0;
 
 /// Build the demo display list at the given viewport size.
 ///
-/// Measures with `metrics`, which should be the same font stack that renders
-/// the glyphs: laying out with one set of advances and drawing with another
-/// puts the text somewhere other than the box reserved for it.
+/// Measures with `metrics`, which must be the same font that renders the
+/// glyphs: laying out with one set of advances and drawing with another puts
+/// the text somewhere other than the box reserved for it.
 pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
     // A slow sweep so a viewer shows the lighting and the meters moving.
     let sweep = (t * 0.6).sin() * 0.5 + 0.5;
@@ -196,13 +196,10 @@ pub fn scene_with(size: Size, t: f32, metrics: &mut dyn TextMeasure) -> fairligh
 }
 
 
-/// The demo, measured with whatever font stack is available.
+/// The demo, measured with the bundled font.
 ///
-/// Falls back to [`FixedMetrics`] when no font is found, so the layout is
-/// still exercised even where nothing can be drawn.
+/// No fallback: the font is compiled in, so this lays out the same way on
+/// every machine and there is no branch where it does not.
 pub fn scene(size: Size, t: f32) -> fairlightui_io::Scene {
-    match fairlightui_text::system::shaper() {
-        Some(mut s) => scene_with(size, t, &mut s),
-        None => scene_with(size, t, &mut FixedMetrics::default()),
-    }
+    scene_with(size, t, &mut fairlightui_text::bundled::shaper())
 }

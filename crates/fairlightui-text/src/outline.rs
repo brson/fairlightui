@@ -232,16 +232,13 @@ impl OutlinePen for QuadPen<'_> {
 mod tests {
     use super::*;
 
-    fn font() -> Option<Font> {
-        crate::system::find_font()
+    fn font() -> Font {
+        crate::bundled::sans()
     }
 
     #[test]
     fn a_glyph_yields_curves_inside_its_em_box() {
-        let Some(f) = font() else {
-            eprintln!("no font; skipping");
-            return;
-        };
+        let f = font();
         let mut o = GlyphOutlines::new();
         let r = o.insert(&f, f.glyph_for('M').unwrap());
         assert!(r.count > 4, "M should have several curves, got {}", r.count);
@@ -252,7 +249,7 @@ mod tests {
 
     #[test]
     fn a_descender_goes_below_the_baseline() {
-        let Some(f) = font() else { return };
+        let f = font();
         let mut o = GlyphOutlines::new();
         let g = o.insert(&f, f.glyph_for('g').unwrap());
         assert!(g.bounds[1] < -0.01, "g should descend: {:?}", g.bounds);
@@ -264,7 +261,7 @@ mod tests {
     fn every_contour_is_closed() {
         // Slug counts ray crossings, so an unclosed contour leaks fill across
         // the rest of the glyph.
-        let Some(f) = font() else { return };
+        let f = font();
         let mut o = GlyphOutlines::new();
         for ch in ['A', 'O', 'g', '8', 'i', 'W'] {
             let start_len = o.curves.len();
@@ -292,7 +289,7 @@ mod tests {
 
     #[test]
     fn ranges_are_contiguous_and_do_not_overlap() {
-        let Some(f) = font() else { return };
+        let f = font();
         let mut o = GlyphOutlines::new();
         let mut expected = 0u32;
         for ch in ['A', 'B', 'C'] {
@@ -306,7 +303,7 @@ mod tests {
 
     #[test]
     fn inserting_twice_reuses_the_first_extraction() {
-        let Some(f) = font() else { return };
+        let f = font();
         let mut o = GlyphOutlines::new();
         let gid = f.glyph_for('A').unwrap();
         let a = o.insert(&f, gid);
@@ -318,7 +315,7 @@ mod tests {
 
     #[test]
     fn a_blank_glyph_has_no_curves() {
-        let Some(f) = font() else { return };
+        let f = font();
         let mut o = GlyphOutlines::new();
         let r = o.insert(&f, f.glyph_for(' ').unwrap());
         assert!(r.is_empty(), "space should have no outline");

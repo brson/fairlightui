@@ -83,8 +83,8 @@ mod tests {
     use super::*;
     use fairlightui_core::prelude::*;
 
-    fn shaper() -> Option<Shaper> {
-        crate::system::shaper()
+    fn shaper() -> Shaper {
+        crate::bundled::shaper()
     }
 
     fn list_with(text: &'static str, align: TextAlign) -> DisplayList {
@@ -108,10 +108,7 @@ mod tests {
 
     #[test]
     fn every_visible_glyph_gets_a_placement() {
-        let Some(s) = shaper() else {
-            eprintln!("no font; skipping");
-            return;
-        };
+        let s = shaper();
         let a = build(&list_with("ABC", TextAlign::Left), &s);
         assert_eq!(a.placements.len(), 3);
         assert!(!a.curves.is_empty());
@@ -122,7 +119,7 @@ mod tests {
 
     #[test]
     fn a_space_contributes_no_glyph_but_still_advances() {
-        let Some(s) = shaper() else { return };
+        let s = shaper();
         let a = build(&list_with("A B", TextAlign::Left), &s);
         assert_eq!(a.placements.len(), 2, "the space should have no outline");
         assert!(a.placements[1].origin[0] > a.placements[0].origin[0] * 2.0);
@@ -130,7 +127,7 @@ mod tests {
 
     #[test]
     fn alignment_moves_the_run_within_its_box() {
-        let Some(s) = shaper() else { return };
+        let s = shaper();
         let left = build(&list_with("ABC", TextAlign::Left), &s);
         let centre = build(&list_with("ABC", TextAlign::Center), &s);
         let right = build(&list_with("ABC", TextAlign::Right), &s);
@@ -141,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_repeated_glyph_shares_one_extraction() {
-        let Some(s) = shaper() else { return };
+        let s = shaper();
         let one = build(&list_with("A", TextAlign::Left), &s);
         let many = build(&list_with("AAAA", TextAlign::Left), &s);
         assert_eq!(many.placements.len(), 4);
@@ -150,7 +147,7 @@ mod tests {
 
     #[test]
     fn empty_text_produces_nothing() {
-        let Some(s) = shaper() else { return };
+        let s = shaper();
         let a = build(&list_with("", TextAlign::Left), &s);
         assert!(a.placements.is_empty());
     }

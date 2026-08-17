@@ -22,6 +22,7 @@
 //! than the layout. [`Shaper`] is the seam parley slots into.
 
 pub mod atlas;
+pub mod bundled;
 pub mod outline;
 pub mod system;
 
@@ -184,16 +185,13 @@ mod tests {
     use super::*;
     use fairlightui_core::text::Font as SpecFont;
 
-    fn font() -> Option<Font> {
-        crate::system::find_font()
+    fn font() -> Font {
+        crate::bundled::sans()
     }
 
     #[test]
     fn a_font_reports_sane_metrics() {
-        let Some(f) = font() else {
-            eprintln!("no font; skipping");
-            return;
-        };
+        let f = font();
         assert!(f.units_per_em() >= 16.0);
         assert!(f.ascent_em() > 0.5 && f.ascent_em() < 1.5, "{}", f.ascent_em());
         assert!(f.descent_em() < 0.0, "descent is below the baseline");
@@ -202,7 +200,7 @@ mod tests {
 
     #[test]
     fn advances_are_real_and_differ_per_glyph() {
-        let Some(f) = font() else { return };
+        let f = font();
         let i = f.glyph_for('i').unwrap();
         let m = f.glyph_for('M').unwrap();
         assert!(f.advance_em(m) > f.advance_em(i) * 1.5, "M should be much wider than i");
@@ -211,7 +209,7 @@ mod tests {
 
     #[test]
     fn a_run_advances_by_the_sum_of_its_glyphs() {
-        let Some(f) = font() else { return };
+        let f = font();
         let s = Shaper::new(f.clone());
         let run = s.shape(&TextSpec::new("MMM", SpecFont::new(100.0)));
         assert_eq!(run.glyphs.len(), 3);
@@ -222,7 +220,7 @@ mod tests {
 
     #[test]
     fn letter_spacing_lands_between_glyphs_only() {
-        let Some(f) = font() else { return };
+        let f = font();
         let s = Shaper::new(f);
         let plain = s.shape(&TextSpec::new("AB", SpecFont::new(20.0)));
         let spaced = s.shape(&TextSpec::new("AB", SpecFont::new(20.0).tracking(5.0)));
@@ -231,7 +229,7 @@ mod tests {
 
     #[test]
     fn measuring_scales_with_size() {
-        let Some(f) = font() else { return };
+        let f = font();
         let mut s = Shaper::new(f);
         let a = s.measure(&TextSpec::new("HELLO", SpecFont::new(10.0)), None);
         let b = s.measure(&TextSpec::new("HELLO", SpecFont::new(20.0)), None);
@@ -241,7 +239,7 @@ mod tests {
 
     #[test]
     fn an_unmapped_character_is_skipped_rather_than_panicking() {
-        let Some(f) = font() else { return };
+        let f = font();
         let s = Shaper::new(f);
         let run = s.shape(&TextSpec::new("A\u{10FFFF}B", SpecFont::new(12.0)));
         assert!(run.glyphs.len() <= 3);
@@ -250,7 +248,7 @@ mod tests {
 
     #[test]
     fn empty_text_has_width_zero_but_a_line_height() {
-        let Some(f) = font() else { return };
+        let f = font();
         let s = Shaper::new(f);
         let run = s.shape(&TextSpec::new("", SpecFont::new(14.0)));
         assert_eq!(run.width, 0.0);
