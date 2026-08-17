@@ -260,7 +260,12 @@ pub fn flat_specular(material: &Material, light: &Lighting) -> f32 {
     let f0 = if material.metallic > 0.5 { 1.0 } else { material.f0() };
     let fresnel = f0 + (1.0 - f0) * (1.0 - h_dot_v).powi(5);
 
-    ndf * gv * gl * fresnel / (4.0 * n_dot_l).max(1e-4) * light.key_intensity * n_dot_l
+    let key = ndf * gv * gl * fresnel / (4.0 * n_dot_l).max(1e-4) * light.key_intensity * n_dot_l;
+    // Ambient specular, standing in for an environment. A metal has no diffuse
+    // path, so without this it is black wherever the key's highlight misses.
+    // Weighted by metalness; see the shader for why a dielectric is excluded.
+    let ambient = f0 * light.ambient * (2.0 - rough) * material.metallic;
+    key + ambient
 }
 
 #[cfg(test)]

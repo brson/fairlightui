@@ -1,0 +1,10 @@
+fairlightui-view -- look at a fairlightui scene
+
+  fairlightui-view                     open a window on the demo scene
+  fairlightui-view scene.flui          open a window on a scene file
+  fairlightui-view --png out.png       render once, write a PNG, exit
+  fairlightui-view --caps              report the graphics adapters
+  fairlightui-view --size 1200x600     set the viewport
+
+The PNG path needs no display server, so it works over ssh and in CI.
+Escape or closing the window exits.

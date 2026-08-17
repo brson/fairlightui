@@ -260,10 +260,19 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let irradiance = globals.key_intensity * n_dot_l + globals.ambient;
     let diffuse = albedo.rgb * kd * irradiance;
 
+    // Ambient specular, standing in for an environment. Without it a metal has
+    // no diffuse path and only a point key to reflect, so it renders black
+    // everywhere the highlight misses -- which is what a mirror in an empty
+    // room actually looks like, and not what a knob should.
+    // Weighted by metalness: a dielectric already gets its few percent from
+    // the key, and adding an environment term on top lifts a near-black panel
+    // far more than it deserves. A metal has nothing else, so it gets it all.
+    let ambient_spec = f0 * globals.ambient * (2.0 - roughness) * metallic;
+
     // Emission is light the surface makes, so it ignores the lighting.
     let emission = albedo.rgb * g.g;
 
-    let lit = (diffuse + spec + emission) * globals.exposure;
+    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure;
     return vec4<f32>(lit, albedo.a);
 }
 

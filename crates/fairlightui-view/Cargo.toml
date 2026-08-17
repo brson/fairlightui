@@ -1,0 +1,17 @@
+[package]
+name = "fairlightui-view"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "Viewer for fairlightui scenes: a window, or a PNG"
+
+[dependencies]
+fairlightui-core = { path = "../fairlightui-core" }
+fairlightui-gpu = { path = "../fairlightui-gpu" }
+fairlightui-io = { path = "../fairlightui-io" }
+fairlightui-widgets = { path = "../fairlightui-widgets" }
+png = "0.17"
+pollster = "0.4"
+wgpu = "24"
+winit = "0.30"
