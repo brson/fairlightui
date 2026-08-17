@@ -295,6 +295,34 @@ practice.
 
 ### 3.2 Display list
 
+The layering line, since it is easy to assume the wrong one. A command is a
+brush and a `Physical`, and nothing in the display list names a tone curve, a
+headroom, a nit, a colour space or a transfer function — `display.rs` depends
+on neither `lighting` nor `output`. A renderer may light in HDR and tone map,
+light in low dynamic range and clamp, or ignore `Physical` entirely and blit
+flat colours.
+
+Two commitments are real, and neither is about HDR. Colour is **unbounded
+linear light** rather than an encoded value, which any renderer doing
+arithmetic wants anyway. And colour is **albedo**, so lighting is expected to
+happen: a renderer that never multiplies by irradiance produces a flat,
+contrastless image whose intended near-blacks sit at mid grey, because the
+darkness is meant to come from dim light rather than dark paint. `emissive`
+has the same character — multiples of diffuse white presuppose a reference
+white.
+
+So the model is **dynamic-range agnostic but not lighting agnostic**. How
+bright a display goes is a property of the display; whether surfaces are lit
+is a property of the design.
+
+`lighting` and `output` live in this crate for testability rather than because
+they are part of the model: `shade_flat` is a reference implementation of the
+flat case so the whole chain from palette to encoded pixel can be tested with
+no GPU, and the real thing runs on normals in the deferred pass. Nothing the
+model emits references either module, so the layering holds; if the crate
+boundary ever needs to advertise that, they split out.
+
+
 ```rust
 pub enum Cmd {
     Rect   { rect: Rect, radius: Corners, brush: Brush,

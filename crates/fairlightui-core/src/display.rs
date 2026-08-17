@@ -4,6 +4,30 @@
 //! of drawing commands. The color pass, the material pass, hit-testing, the
 //! semantics walk and the snapshot tests are all consumers of this one
 //! structure, which is why it is data and not a trait.
+//!
+//! # What the display list commits to, and what it does not
+//!
+//! A command is a brush and a [`Physical`], and that is all. Nothing here
+//! names a tone curve, a headroom, a nit, a colour space or a transfer
+//! function, and this module depends on neither [`crate::lighting`] nor
+//! [`crate::output`]. A renderer is free to light in HDR and tone map, to
+//! light in low dynamic range and clamp, or to ignore [`Physical`] entirely
+//! and blit flat colours — see `two_renderers_can_read_the_same_list`.
+//!
+//! Two commitments are real, and neither is about HDR:
+//!
+//! 1. **Colour is unbounded linear light**, not an encoded value. Any renderer
+//!    doing arithmetic on colour wants this anyway.
+//! 2. **Colour is albedo, so lighting is expected to happen.** A renderer that
+//!    does not multiply by irradiance will produce a flat, contrastless image
+//!    in which the intended near-blacks sit at mid grey, because the darkness
+//!    is meant to come from dim light rather than dark paint. `emissive` has
+//!    the same character: multiples of diffuse white presuppose a reference
+//!    white to be a multiple of.
+//!
+//! So the model is dynamic-range agnostic but not lighting agnostic. That is
+//! the deliberate line: how bright a display goes is a property of the
+//! display, and whether surfaces are lit is a property of the design.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -27,18 +51,25 @@ pub struct Physical {
     pub elevation: f32,
     pub profile: Profile,
     pub material: MaterialId,
-    /// Multiplier on the material's emissive term, so one backlit material can
-    /// serve controls driven to different brightnesses.
+    /// Light this primitive produces, in multiples of diffuse white. Zero for
+    /// an ordinary surface.
+    ///
+    /// A request, not a promise: a renderer decides what its display can
+    /// actually pay, typically through
+    /// [`OutputTransform::grant_emission`](crate::output::OutputTransform::grant_emission).
     pub emissive: f32,
 }
 
 impl Default for Physical {
     fn default() -> Self {
+        // Zero, matching `Surface::FLAT`: an ordinary surface makes no light.
+        // This read 1.0 while emission was a multiplier on a material term,
+        // which would now mean a default primitive glows at diffuse white.
         Physical {
             elevation: 0.0,
             profile: Profile::Flat,
             material: MaterialId::DEFAULT,
-            emissive: 1.0,
+            emissive: 0.0,
         }
     }
 }
@@ -550,6 +581,55 @@ mod tests {
             Cmd::Rect { radius, .. } => assert_eq!(*radius, Corners::uniform(20.0)),
             other => panic!("expected rect, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_default_primitive_makes_no_light() {
+        assert_eq!(Physical::default().emissive, 0.0);
+        assert_eq!(Physical::default().emissive, Surface::FLAT.emissive);
+    }
+
+    #[test]
+    fn two_renderers_can_read_the_same_list() {
+        // The layering claim, made executable. One consumer ignores `Physical`
+        // completely and treats a brush as a finished colour; the other lights
+        // it. Both compile and both work, which is what "the model does not
+        // care how you render it" has to mean.
+        let dl = run(
+            |b| {
+                b.leaf(
+                    Node::fill(Style::inset_fill(0.0), Color::hex(0x4fc3f7))
+                        .surface(Surface::FLAT.with_emissive(6.0)),
+                );
+            },
+            Node::new(Style::stack().fill()),
+            10.0,
+            10.0,
+        );
+
+        let brush_of = |c: &Cmd| match c {
+            Cmd::Rect { brush: Brush::Solid(col), .. } => *col,
+            _ => panic!("expected a solid rect"),
+        };
+        let physical_of = |c: &Cmd| match c {
+            Cmd::Rect { physical, .. } => *physical,
+            _ => panic!("expected a rect"),
+        };
+
+        // Consumer A: no lighting, no tone curve, no notion of dynamic range.
+        let flat = brush_of(&dl.cmds[0]);
+        assert!(!flat.is_over_white());
+
+        // Consumer B: the same command, lit.
+        let p = physical_of(&dl.cmds[0]);
+        let lit = crate::lighting::shade_flat(
+            flat,
+            &crate::surface::Material::default(),
+            p.emissive,
+            &crate::lighting::Lighting::STUDIO,
+        );
+        assert!(lit.is_over_white(), "the lit reading should exceed white: {lit:?}");
+        assert!(lit.luminance() > flat.luminance());
     }
 
     #[test]
