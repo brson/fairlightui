@@ -172,7 +172,7 @@ that M0 was supposed to include.
 | --- | --- | --- |
 | **M1a** | Scene file format | **done** |
 | **M1c** | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms | **done for rects** |
-| **M1b** | Viewer app: winit window, surface capabilities, HDR headroom report | next |
+| **M1b** | Viewer app: winit window, PNG output, scene dump | **done** (window confirmed working on hardware) |
 | **M1d** | Viewer as a tool: file watch and hot reload, rig controls, G-buffer channel inspector | |
 
 `/dev/dri` and lavapipe are both present in the dev sandbox, so the renderer
@@ -232,6 +232,23 @@ the swatch sheet was flattering the renderer. It has one now, and
 `the_cpu_preview_predicts_the_gpu` asserts the two agree to within one level.
 
 Not drawn yet: text and paths, which are M2.
+
+### Running it
+
+```sh
+cargo run -p fairlightui-view                      # window on the demo scene
+cargo run -p fairlightui-view -- --png out.png     # render once, no display needed
+cargo run -p fairlightui-view -- --dump s.flui     # write the scene as a file
+cargo run -p fairlightui-view -- s.flui            # window on a scene file
+```
+
+**One definition of the demo scene**, in `crates/fairlightui-view/src/demo.rs`,
+used by every mode. An earlier build had a separate `dump` example in
+`fairlightui-widgets` carrying its own seven-command placeholder, so a dumped
+file rendered as a lone knob while the window showed the real thing. That
+example is deleted and `a_dumped_scene_renders_identically_to_the_original`
+pins the round trip: same command count, same snapshot, and a byte-identical
+render.
 
 ## Wanted but not designed: a UI description format
 

@@ -4,8 +4,13 @@
 //! fairlightui-view                        open a window on the demo scene
 //! fairlightui-view scene.flui             open a window on a scene file
 //! fairlightui-view --png out.png          render once, write a PNG, exit
+//! fairlightui-view --dump out.flui        write the scene as a file, exit
 //! fairlightui-view --caps                 report what this display can do
 //! ```
+//!
+//! There is one definition of the demo scene, in `demo.rs`, and every mode
+//! uses it. An earlier build had a separate `dump` example carrying its own
+//! placeholder scene, so a dumped file rendered as something else entirely.
 //!
 //! The PNG path needs no display server, which is what makes it usable over
 //! ssh and in CI. The window path is the one that can show HDR, since that
@@ -20,6 +25,7 @@ use fairlightui_gpu::{Frame, Renderer};
 struct Args {
     scene: Option<String>,
     png: Option<String>,
+    dump: Option<String>,
     caps: bool,
     width: u32,
     height: u32,
@@ -27,11 +33,12 @@ struct Args {
 
 fn parse() -> Args {
     let mut a =
-        Args { scene: None, png: None, caps: false, width: 840, height: 340 };
+        Args { scene: None, png: None, dump: None, caps: false, width: 840, height: 340 };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--png" => a.png = it.next(),
+            "--dump" => a.dump = it.next(),
             "--caps" => a.caps = true,
             "--size" => {
                 if let Some(s) = it.next()
@@ -76,6 +83,13 @@ fn main() {
 
     if args.caps {
         report_capabilities();
+        return;
+    }
+
+    if let Some(path) = args.dump.clone() {
+        let scene = load(&args, 0.0);
+        fairlightui_io::write(&path, &scene).expect("write scene");
+        println!("wrote {path}: {} commands, {} materials", scene.display.len(), scene.materials.len());
         return;
     }
 
