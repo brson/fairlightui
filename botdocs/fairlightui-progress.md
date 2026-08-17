@@ -248,6 +248,19 @@ layout and flatten, or 0.6% of a 16.7ms budget
 Spineless Traversal measures Chrome taking 2.1ms to *incrementally* lay out
 2301 nodes with 23 dirty.
 
+**Shutdown was a segfault, and is fixed.** wgpu brings up every backend, so
+on Linux it holds a GLES/EGL instance even when the Vulkan adapter was
+chosen. Dropping that calls `eglTerminate`, which marshals on the Wayland
+connection — and winit had already closed it, so the process died in
+libwayland-client on the way out. A use-after-free across two C libraries
+that neither Rust's types nor wgpu's API can express.
+
+The fix is to drop the graphics stack in winit's `exiting` hook, while the
+connection is still live, with `State`'s field order chosen so surface, device
+and instance go in that sequence and the window last. `tests/shutdown.rs`
+spawns the real binary with `--frames` and insists on a zero exit status,
+because nothing in an ordinary test suite touches a shutdown path.
+
 **The loop is wrong for a plugin, though.** It calls `request_redraw` at the
 end of every frame under `ControlFlow::Poll`, so it redraws forever whether or
 not anything changed, paced only by vsync. That is fine for a demo whose whole

@@ -29,17 +29,21 @@ struct Args {
     caps: bool,
     width: u32,
     height: u32,
+    /// Exit cleanly after this many frames. Exists so the shutdown path can be
+    /// exercised without a human closing a window.
+    frames: Option<u32>,
 }
 
 fn parse() -> Args {
     let mut a =
-        Args { scene: None, png: None, dump: None, caps: false, width: 840, height: 340 };
+        Args { scene: None, png: None, dump: None, caps: false, width: 840, height: 340, frames: None };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--png" => a.png = it.next(),
             "--dump" => a.dump = it.next(),
             "--caps" => a.caps = true,
+            "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
             "--size" => {
                 if let Some(s) = it.next()
                     && let Some((w, h)) = s.split_once('x')
@@ -139,16 +143,42 @@ mod window {
         args: Args,
         start: std::time::Instant,
         state: Option<State>,
+        drawn: u32,
     }
 
+    /// Field order is drop order, and here it is load-bearing.
+    ///
+    /// wgpu's instance brings up *every* backend, so on Linux it holds a
+    /// GLES/EGL instance even when the Vulkan adapter was chosen. Dropping that
+    /// calls `eglTerminate`, which marshals a request on the Wayland
+    /// connection — and if winit has already torn the connection down, that is
+    /// a write to a freed `wl_display` and a segfault. Neither Rust nor wgpu
+    /// can see the dependency, because it runs through two C libraries.
+    ///
+    /// So: surface first, then the device, then the instance, and the window
+    /// last of all. `App::exiting` then drops the whole lot while winit still
+    /// has a live connection.
     struct State {
-        window: Arc<Window>,
         surface: wgpu::Surface<'static>,
-        config: wgpu::SurfaceConfiguration,
         renderer: Renderer,
+        /// Held only to pin its lifetime: it must outlive the surface and die
+        /// before winit closes the display connection.
+        #[allow(dead_code)]
+        instance: wgpu::Instance,
+        window: Arc<Window>,
+        config: wgpu::SurfaceConfiguration,
     }
 
     impl ApplicationHandler for App {
+        /// Tear the graphics stack down here, not in `Drop`.
+        ///
+        /// winit calls this before it closes its connection to the display
+        /// server. Leaving it to the end of `run` means EGL outlives the
+        /// Wayland connection it needs in order to shut down. See [`State`].
+        fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+            self.state = None;
+        }
+
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             if self.state.is_some() {
                 return;
@@ -194,7 +224,7 @@ mod window {
                 view_formats: vec![],
             };
             surface.configure(&renderer.device, &config);
-            self.state = Some(State { window, surface, config, renderer });
+            self.state = Some(State { surface, renderer, instance, window, config });
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -240,6 +270,11 @@ mod window {
                         state.config.height,
                     );
                     surface_tex.present();
+                    self.drawn += 1;
+                    if self.args.frames.is_some_and(|n| self.drawn >= n) {
+                        event_loop.exit();
+                        return;
+                    }
                     state.window.request_redraw();
                 }
                 _ => {}
@@ -250,7 +285,7 @@ mod window {
     pub fn run(args: Args) {
         let event_loop = EventLoop::new().expect("event loop");
         event_loop.set_control_flow(ControlFlow::Poll);
-        let mut app = App { args, start: std::time::Instant::now(), state: None };
+        let mut app = App { args, start: std::time::Instant::now(), state: None, drawn: 0 };
         event_loop.run_app(&mut app).expect("run");
     }
 }
