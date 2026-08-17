@@ -146,35 +146,37 @@ mod window {
         drawn: u32,
     }
 
-    /// Field order is drop order, and here it is load-bearing.
+    /// **Field order is drop order, and it is the whole fix.** Measured: with
+    /// `window` declared first this segfaults on exit 40 runs out of 40; with
+    /// `surface` first, 0 out of 20.
     ///
-    /// wgpu's instance brings up *every* backend, so on Linux it holds a
-    /// GLES/EGL instance even when the Vulkan adapter was chosen. Dropping that
-    /// calls `eglTerminate`, which marshals a request on the Wayland
-    /// connection — and if winit has already torn the connection down, that is
-    /// a write to a freed `wl_display` and a segfault. Neither Rust nor wgpu
-    /// can see the dependency, because it runs through two C libraries.
+    /// The surface holds its own `Arc<Window>`, so declaring `window` first
+    /// drops only our handle - and then the *surface* teardown drops the last
+    /// reference, destroying the window and its Wayland objects part-way
+    /// through EGL's own shutdown. `eglTerminate` marshals onto a connection
+    /// being dismantled underneath it and the process dies inside
+    /// libwayland-client.
     ///
-    /// So: surface first, then the device, then the instance, and the window
-    /// last of all. `App::exiting` then drops the whole lot while winit still
-    /// has a live connection.
+    /// wgpu makes this reachable at all because its instance brings up *every*
+    /// backend, so a GLES/EGL instance exists and must be terminated on Linux
+    /// even when the Vulkan adapter is the one in use.
+    ///
+    /// Neither Rust nor wgpu can express the constraint: it runs through two C
+    /// libraries with no type connecting them.
     struct State {
         surface: wgpu::Surface<'static>,
         renderer: Renderer,
-        /// Held only to pin its lifetime: it must outlive the surface and die
-        /// before winit closes the display connection.
-        #[allow(dead_code)]
-        instance: wgpu::Instance,
         window: Arc<Window>,
         config: wgpu::SurfaceConfiguration,
     }
 
     impl ApplicationHandler for App {
-        /// Tear the graphics stack down here, not in `Drop`.
+        /// Release the graphics stack while winit's connection is still live.
         ///
-        /// winit calls this before it closes its connection to the display
-        /// server. Leaving it to the end of `run` means EGL outlives the
-        /// Wayland connection it needs in order to shut down. See [`State`].
+        /// Belt and braces, not the fix: [`State`]'s field order is what stops
+        /// the crash, and this was measured to be neither necessary nor
+        /// sufficient on its own. Kept because it makes the teardown point
+        /// explicit rather than incidental to where `run` returns.
         fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
             self.state = None;
         }
@@ -224,7 +226,7 @@ mod window {
                 view_formats: vec![],
             };
             surface.configure(&renderer.device, &config);
-            self.state = Some(State { surface, renderer, instance, window, config });
+            self.state = Some(State { surface, renderer, window, config });
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {

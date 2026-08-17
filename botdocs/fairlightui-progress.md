@@ -248,18 +248,26 @@ layout and flatten, or 0.6% of a 16.7ms budget
 Spineless Traversal measures Chrome taking 2.1ms to *incrementally* lay out
 2301 nodes with 23 dirty.
 
-**Shutdown was a segfault, and is fixed.** wgpu brings up every backend, so
-on Linux it holds a GLES/EGL instance even when the Vulkan adapter was
-chosen. Dropping that calls `eglTerminate`, which marshals on the Wayland
-connection — and winit had already closed it, so the process died in
-libwayland-client on the way out. A use-after-free across two C libraries
-that neither Rust's types nor wgpu's API can express.
+**Shutdown was a segfault, and is fixed.** `State`'s field order is drop
+order, and it was wrong: `window` was declared before `surface`. The surface
+holds its own `Arc<Window>`, so dropping our handle first left the *surface*
+teardown to drop the last reference, destroying the window and its Wayland
+objects part-way through EGL's own shutdown. `eglTerminate` then marshalled
+onto a connection being dismantled underneath it and the process died inside
+libwayland-client. wgpu makes it reachable at all because its instance brings
+up every backend, so a GLES/EGL instance exists and must be terminated even
+when Vulkan is the adapter in use.
 
-The fix is to drop the graphics stack in winit's `exiting` hook, while the
-connection is still live, with `State`'s field order chosen so surface, device
-and instance go in that sequence and the window last. `tests/shutdown.rs`
-spawns the real binary with `--frames` and insists on a zero exit status,
-because nothing in an ordinary test suite touches a shutdown path.
+Measured rather than assumed, after a first attempt got it wrong: original
+order fails 40 runs out of 40, corrected order 0 out of 20. Holding the
+instance alive was tried and does nothing (20/20 still fail). Winit's
+`exiting` hook is kept as belt and braces but is neither necessary nor
+sufficient on its own.
+
+`tests/shutdown.rs` spawns the real binary and insists on a zero exit status.
+It is `#[ignore]`d because it opens real windows -- `just test-window` runs
+it. A hidden window is not an alternative: an unmapped surface never reaches
+the faulting path, so a test using one passes whether or not the bug exists.
 
 **The loop is wrong for a plugin, though.** It calls `request_redraw` at the
 end of every frame under `ControlFlow::Poll`, so it redraws forever whether or

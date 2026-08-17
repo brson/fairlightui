@@ -7,8 +7,13 @@
 //! use-after-free across two C libraries that neither Rust nor wgpu can see.
 //!
 //! Nothing in a normal test suite touches a shutdown path, so this spawns the
-//! real binary, renders a few frames and insists on a zero exit status. It
-//! skips where there is no display server rather than failing.
+//! real binary, renders a few frames and insists on a zero exit status.
+//!
+//! **These open real windows, so they are `#[ignore]`d.** Run them with
+//! `just test-window`, or `cargo test -p fairlightui-view -- --ignored`. A
+//! hidden window is not an option: an unmapped surface does not reach the
+//! faulting path, so a test using one would pass whether or not the bug was
+//! present. They skip where there is no display server rather than failing.
 
 use std::process::Command;
 
@@ -17,6 +22,7 @@ fn has_display() -> bool {
 }
 
 #[test]
+#[ignore = "opens a window; run with --ignored or `just test-window`"]
 fn the_viewer_exits_without_a_segfault() {
     if !has_display() {
         eprintln!("no display server; skipping");
@@ -37,6 +43,7 @@ fn the_viewer_exits_without_a_segfault() {
 }
 
 #[test]
+#[ignore = "opens a window; run with --ignored or `just test-window`"]
 fn the_viewer_exits_cleanly_after_loading_a_scene_file() {
     if !has_display() {
         eprintln!("no display server; skipping");

@@ -6,6 +6,7 @@ fairlightui-view -- look at a fairlightui scene
   fairlightui-view --dump out.flui     write the scene as a file, exit
   fairlightui-view --caps              report the graphics adapters
   fairlightui-view --size 1200x600     set the viewport
+  fairlightui-view --frames 30         exit cleanly after 30 frames
 
 The PNG path needs no display server, so it works over ssh and in CI.
 Escape or closing the window exits.
