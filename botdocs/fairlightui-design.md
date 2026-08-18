@@ -899,10 +899,10 @@ cannot deliver HDR output on any target we care about.)
 | M1c | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms. | 2 wk | **Done for rects.** Verified by offscreen render and pixel assertions. |
 | M1d | Viewer as a tool: file watch and hot reload, rig controls, G-buffer inspector. | 0.5 wk | A palette or rig change is visible without a rebuild. |
 | M2 | Text: glyph outlines, Slug shader in WGSL. | 2-3 wk | **Done.** Labels render at arbitrary fractional scale from outlines, no atlas; verified at 12.0/23.7/47.3 px and by a counter staying hollow. |
-| M3 | Interactions, hit-test, bindings, CLAP gestures, lyon paths. | 1-2 wk | Knob and slider drags match the current feel; the host records automation as gestures. |
+| M3 | Interactions, hit-test, intents, CLAP gestures, lyon paths. | 1-2 wk | **Input done**, paths and the CLAP adapter outstanding. Knob, sliders and tabs are live; the whole loop is tested with no window and no GPU. |
 | M4 | Widget set, port the compressor, delete the list above, ship. | 1-2 wk | Plugin runs on fairlightui; Slint removed from `synth4-effects`. |
 
-**9-12 weeks to MVP.** M0 through M1c and M2 are done. The line counts are modest;
+**9-12 weeks to MVP.** M0 through M1c, M2, and M3's input half are done. The line counts are modest;
 the schedule is dominated by pixel alignment, drag feel and text quality.
 
 Parity with Slint was dropped as a goal partway through, so M0's original exit

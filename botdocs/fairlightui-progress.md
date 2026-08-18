@@ -500,6 +500,66 @@ An earlier claim in the design doc that rebuild would sit "two orders of
 magnitude" below Chrome's incremental layout was optimistic by a factor of ten.
 Corrected in place rather than left to mislead.
 
+## M3: input, done
+
+`fairlightui-core/src/ui.rs` is the router; `Model` / `view` / `apply` live in
+the viewer. The knob, all four config sliders, the response slider and the tab
+buttons are live: drag, shift-drag for fine, wheel to nudge, click to select,
+and leave-the-window to cancel.
+
+Architecture is `fairlightui-design.md` SS3.5. What is worth recording here is
+what building it settled.
+
+**No per-control registration was needed.** The design sketched
+`ui.bind(id, interaction, closure)`. It turned out the display list already
+declares everything: `Semantics` carries `Role`, `Actions` and the current
+normalized `Value`, and `hit_test` returns them. So the router reads the list
+and emits generic actions -- which means a `.flui` file is interactive with no
+application code, and no closure ever enters the tree.
+
+**Drag geometry is inferred from `Role` plus the rect.** `Slider` sweeps along
+its own long axis, which is what its appearance promises; `Knob` uses a fixed
+200 px vertical travel, because a knob's rect is small but its range is not.
+Shift divides by 8. This is a convention and it is written down as one; a
+control needing different sensitivity has nowhere to say so, and the fix would
+be a field on `Semantics`, not a callback.
+
+**Drags are grab-relative**, anchored to the value at press, so grabbing never
+makes a control jump to the cursor. Verified by mutation: replacing the origin
+with a constant fails eight tests across both layers.
+
+**Deltas are measured from the press, not the previous event**, so a drag is
+idempotent under dropped moves.
+
+**The viewer keeps last frame's display list** and hit-tests against that --
+the list the user was actually looking at, not one rebuilt at event time.
+
+**`Ui` holds the `Fit`** and takes events in window space. A drag at 2x zoom
+moves by the scene distance, not the window one, so a zoomed UI is not twice
+as sensitive.
+
+### What the tests cover that unit tests could not
+
+`tests/input.rs` drives the whole loop headless -- no window, no GPU. It exists
+because every link in the chain is a different file and nothing else crosses
+them: that the ids the demo builds are the ids it applies, that the normalized
+value a widget *declares* is the one the model *holds* (disagree and every drag
+starts from the wrong origin), and that a gesture therefore changes what the
+next frame draws.
+
+One test asserts the meters still animate while the controls hold still.
+Conflating outputs with controls is how a knob ends up drifting on its own.
+
+### Still outstanding in M3
+
+- **Paths**, so the knob gets its pointer line. The renderer still ignores
+  `Cmd::Path`.
+- **The CLAP adapter.** `Begin`/`End` map to `begin_gesture`/`end_gesture` but
+  nothing consumes them yet.
+- Keyboard focus and arrow-key increment (`Actions::FOCUS`/`INCREMENT` are
+  declared and unused), and double-click-to-default (`ClickData::count` is
+  already there).
+
 ## Wanted but not designed: a UI description format
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.

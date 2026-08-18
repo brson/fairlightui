@@ -1,3 +1,7 @@
+// Included by several targets with `#[path]`, each using a different subset:
+// the viewer drives the model, the benches only build scenes.
+#![allow(dead_code)]
+
 //! A scene worth looking at, until a UI description format exists.
 //!
 //! Hardcoded on purpose. `fairlightui-io` is a transport for a rendered scene;
@@ -5,12 +9,114 @@
 //! been designed yet, so for now a demo is Rust.
 
 use fairlightui_core::prelude::*;
+use fairlightui_core::ui::Action;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_widgets::theme::{self, elevation, material};
 use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
 
 pub const WIDTH: f32 = 840.0;
 pub const HEIGHT: f32 = 340.0;
+
+/// Everything the user can change.
+///
+/// The application's state, and the only thing `view` reads. Values are
+/// normalized 0..1 because that is what an [`Action`] carries and what the
+/// widgets declare; mapping to dB or milliseconds is this layer's job, not the
+/// toolkit's. In a plugin this struct is the parameter store, and `apply`
+/// becomes a lookup by id rather than a written-out match.
+#[derive(Clone, Debug)]
+pub struct Model {
+    pub input: f32,
+    pub attack: f32,
+    pub release: f32,
+    pub knee: f32,
+    pub ratio: f32,
+    pub response: f32,
+    pub tab: usize,
+    /// The value a gesture started from, so [`Action::Cancel`] can restore it.
+    /// This is why cancel is a separate intent rather than an early end.
+    pending: Option<(Id, f32)>,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Model {
+            input: 0.5,
+            attack: 0.12,
+            release: 0.12,
+            knee: 0.2,
+            ratio: 0.08,
+            response: 0.5,
+            tab: 0,
+            pending: None,
+        }
+    }
+}
+
+/// Ids the demo's controls are addressed by. Stable across frames, which is
+/// what lets a gesture outlive the display list it started on.
+pub const ID_INPUT: Id = Id::new("input");
+pub const ID_CFG: Id = Id::new("cfg");
+pub const ID_RESP: Id = Id::new("resp");
+pub const ID_BTN: Id = Id::new("btn");
+
+impl Model {
+    fn slot(&mut self, id: Id) -> Option<&mut f32> {
+        if id == ID_INPUT {
+            return Some(&mut self.input);
+        }
+        if id == ID_RESP {
+            return Some(&mut self.response);
+        }
+        for (i, field) in [0, 1, 2, 3].into_iter().enumerate() {
+            if id == ID_CFG.indexed(i) {
+                return Some(match field {
+                    0 => &mut self.attack,
+                    1 => &mut self.release,
+                    2 => &mut self.knee,
+                    _ => &mut self.ratio,
+                });
+            }
+        }
+        None
+    }
+
+    /// Apply one intent. The toolkit never does this itself.
+    pub fn apply(&mut self, action: Action) {
+        match action {
+            Action::Begin { id } => {
+                let before = self.slot(id).map(|v| *v);
+                self.pending = before.map(|v| (id, v));
+            }
+            Action::SetValue { id, normalized } => {
+                if let Some(v) = self.slot(id) {
+                    *v = normalized;
+                }
+            }
+            Action::End { .. } => self.pending = None,
+            Action::Cancel { id } => {
+                if let Some((pid, before)) = self.pending.take()
+                    && pid == id
+                    && let Some(v) = self.slot(id)
+                {
+                    *v = before;
+                }
+            }
+            Action::Activate { id } => {
+                for i in 0..3 {
+                    if id == ID_BTN.indexed(i) {
+                        self.tab = i;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Map a normalized value onto a display range.
+fn to_range(n: f32, lo: f32, hi: f32) -> f32 {
+    lo + n.clamp(0.0, 1.0) * (hi - lo)
+}
 
 /// Build the demo display list at its natural size.
 ///
@@ -20,9 +126,10 @@ pub const HEIGHT: f32 = 340.0;
 /// Measures with `metrics`, which must be the same font that renders the
 /// glyphs: laying out with one set of advances and drawing with another puts
 /// the text somewhere other than the box reserved for it.
-pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
-    // A slow sweep so a viewer shows the lighting and the meters moving.
-    let sweep = (t * 0.6).sin() * 0.5 + 0.5;
+pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    // Meters are outputs, not controls, so they still run off the clock. The
+    // controls come from the model and move only when the user moves them.
+    let level = (t * 0.6).sin() * 0.5 + 0.5;
 
     let size = Size::new(WIDTH, HEIGHT);
     let mut b = Builder::new();
@@ -39,10 +146,10 @@ pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scen
                                 fairlightui_widgets::knob(
                                     b,
                                     Knob {
-                                        id: Id::new("input"),
+                                        id: ID_INPUT,
                                         label: "INPUT",
                                         accent: theme::ACCENT_INPUT,
-                                        value: sweep,
+                                        value: m.input,
                                         size: 100.0,
                                         min_db: -36.0,
                                         max_db: 36.0,
@@ -69,9 +176,9 @@ pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scen
                                 let marks: Vec<(&'static str, f32)> =
                                     vec![("+20", 0.0), ("0", 0.25), ("-20", 0.5), ("-40", 0.75), ("-60", 1.0)];
                                 for (label, accent, level) in [
-                                    ("IN", theme::ACCENT_INPUT, sweep),
-                                    ("GR", theme::ACCENT_GR, 1.0 - sweep * 0.6),
-                                    ("OUT", theme::ACCENT_OUTPUT, sweep * 0.85 + 0.1),
+                                    ("IN", theme::ACCENT_INPUT, level),
+                                    ("GR", theme::ACCENT_GR, 1.0 - level * 0.6),
+                                    ("OUT", theme::ACCENT_OUTPUT, level * 0.85 + 0.1),
                                 ] {
                                     fairlightui_widgets::stereo_meter(
                                         b,
@@ -106,11 +213,11 @@ pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scen
                                 theme::TEXT_LABEL,
                                 1.0,
                             );
-                            for (i, (label, unit, v, lo, hi)) in [
-                                ("ATK", "ms", 5.0f32 + sweep * 40.0, 0.01f32, 200.0f32),
-                                ("REL", "ms", 250.0, 10.0, 2000.0),
-                                ("KNEE", "dB", 6.0, 0.0, 30.0),
-                                ("RATIO", ":1", 4.0 + sweep * 8.0, 1.0, 40.0),
+                            for (i, (label, unit, n, lo, hi)) in [
+                                ("ATK", "ms", m.attack, 0.01f32, 200.0f32),
+                                ("REL", "ms", m.release, 10.0, 2000.0),
+                                ("KNEE", "dB", m.knee, 0.0, 30.0),
+                                ("RATIO", ":1", m.ratio, 1.0, 40.0),
                             ]
                             .into_iter()
                             .enumerate()
@@ -118,10 +225,10 @@ pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scen
                                 fairlightui_widgets::config_slider(
                                     b,
                                     ConfigSlider {
-                                        id: Id::new("cfg").indexed(i),
+                                        id: ID_CFG.indexed(i),
                                         label,
                                         unit,
-                                        value: v,
+                                        value: to_range(n, lo, hi),
                                         min: lo,
                                         max: hi,
                                         scale: 1.0,
@@ -130,7 +237,7 @@ pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scen
                             }
                             fairlightui_widgets::response_slider(
                                 b,
-                                ResponseSlider { id: Id::new("resp"), value: sweep, scale: 1.0 },
+                                ResponseSlider { id: ID_RESP, value: m.response, scale: 1.0 },
                             );
                         },
                     );
@@ -143,13 +250,7 @@ pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scen
             Node::new(Style::row().at(6.0, HEIGHT - 40.0).gap(4.0)),
             |b| {
                 for (i, name) in ["MAIN", "CONFIG", "FX"].into_iter().enumerate() {
-                    fairlightui_widgets::toolbar_button(
-                        b,
-                        Id::new("btn").indexed(i),
-                        name,
-                        i == 0,
-                        1.0,
-                    );
+                    fairlightui_widgets::toolbar_button(b, ID_BTN.indexed(i), name, i == m.tab, 1.0);
                 }
             },
         );
@@ -202,6 +303,6 @@ pub fn scene_with(t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scen
 ///
 /// No fallback: the font is compiled in, so this lays out the same way on
 /// every machine and there is no branch where it does not.
-pub fn scene(t: f32) -> fairlightui_io::Scene {
-    scene_with(t, &mut fairlightui_text::bundled::shaper())
+pub fn scene(m: &Model, t: f32) -> fairlightui_io::Scene {
+    scene_with(m, t, &mut fairlightui_text::bundled::shaper())
 }

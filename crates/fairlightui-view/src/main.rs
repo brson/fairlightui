@@ -30,6 +30,9 @@ mod text;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
+use fairlightui_core::geom::Point;
+use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
+use fairlightui_core::ui::Ui;
 use fairlightui_gpu::{Frame, Renderer};
 
 /// How much larger than its natural size a scene opens by default.
@@ -95,13 +98,13 @@ fn parse() -> Args {
     a
 }
 
-fn load(args: &Args, t: f32) -> fairlightui_io::Scene {
+fn load(args: &Args, model: &demo::Model, t: f32) -> fairlightui_io::Scene {
     match &args.scene {
         Some(path) => fairlightui_io::read(path).unwrap_or_else(|e| {
             eprintln!("{path}: {e}");
             std::process::exit(1);
         }),
-        None => demo::scene(t),
+        None => demo::scene(model, t),
     }
 }
 
@@ -160,14 +163,14 @@ fn main() {
     }
 
     if let Some(path) = args.dump.clone() {
-        let scene = load(&args, 0.0);
+        let scene = load(&args, &demo::Model::default(), 0.0);
         fairlightui_io::write(&path, &scene).expect("write scene");
         println!("wrote {path}: {} commands, {} materials", scene.display.len(), scene.materials.len());
         return;
     }
 
     if let Some(path) = args.png.clone() {
-        let scene = load(&args, 0.0);
+        let scene = load(&args, &demo::Model::default(), 0.0);
         let natural = scene.display.viewport;
         let (w, h) = args.target(natural);
         // Fit before building the atlas: glyph outlines are placed at the size
@@ -191,7 +194,7 @@ fn main() {
 
     // Load once up front for the natural size, which decides how big the
     // window opens. The render loop reloads per frame so the demo can animate.
-    let natural = load(&args, 0.0).display.viewport;
+    let natural = load(&args, &demo::Model::default(), 0.0).display.viewport;
     window::run(args, natural);
 }
 
@@ -220,6 +223,10 @@ mod window {
 
     struct App {
         args: Args,
+        model: demo::Model,
+        ui: Ui,
+        cursor: Point,
+        mods: Modifiers,
         /// The size the scene was designed for. Every fit is relative to it,
         /// and the window opens at it.
         natural: Size,
@@ -247,9 +254,33 @@ mod window {
     /// libraries with no type connecting them.
     struct State {
         surface: wgpu::Surface<'static>,
+        /// What was last drawn. Events hit-test against the list the user was
+        /// actually looking at, not one rebuilt at event time.
+        last: Option<fairlightui_core::display::DisplayList>,
         renderer: Renderer,
         window: Arc<Window>,
         config: wgpu::SurfaceConfiguration,
+    }
+
+    impl App {
+        /// One input event: route it, then apply whatever the user asked for.
+        ///
+        /// This is the whole loop. The toolkit decides *what was asked*; the
+        /// application decides *what that means*. A plugin swaps the body of
+        /// `Model::apply` for parameter writes bracketed as host gestures and
+        /// changes nothing else.
+        fn input(&mut self, kind: EventKind) {
+            let Some(list) = self.state.as_ref().and_then(|s| s.last.as_ref()) else { return };
+            let ev = Event {
+                kind,
+                pos: self.cursor,
+                mods: self.mods,
+                time: self.start.elapsed().as_secs_f64(),
+            };
+            for action in self.ui.event(ev, list) {
+                self.model.apply(action);
+            }
+        }
     }
 
     impl ApplicationHandler for App {
@@ -317,13 +348,48 @@ mod window {
                 view_formats: vec![],
             };
             surface.configure(&renderer.device, &config);
-            self.state = Some(State { surface, renderer, window, config });
+            self.state = Some(State { surface, last: None, renderer, window, config });
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
             let Some(state) = self.state.as_mut() else { return };
             match event {
                 WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::CursorMoved { position, .. } => {
+                    self.cursor = Point::new(position.x as f32, position.y as f32);
+                    self.input(EventKind::PointerMove);
+                }
+                WindowEvent::MouseInput { state: btn_state, button, .. } => {
+                    let button = match button {
+                        winit::event::MouseButton::Left => Button::Left,
+                        winit::event::MouseButton::Right => Button::Right,
+                        _ => Button::Middle,
+                    };
+                    self.input(match btn_state {
+                        winit::event::ElementState::Pressed => EventKind::PointerDown(button),
+                        winit::event::ElementState::Released => EventKind::PointerUp(button),
+                    });
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let (dx, dy) = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(x, y) => (x, y),
+                        // A pixel delta is far finer than a notch, so scale it
+                        // down or one flick sweeps the whole range.
+                        winit::event::MouseScrollDelta::PixelDelta(p) => {
+                            (p.x as f32 / 50.0, p.y as f32 / 50.0)
+                        }
+                    };
+                    self.input(EventKind::Scroll { dx, dy });
+                }
+                WindowEvent::CursorLeft { .. } => self.input(EventKind::PointerLeave),
+                WindowEvent::ModifiersChanged(m) => {
+                    let st = m.state();
+                    self.mods = Modifiers {
+                        shift: st.shift_key(),
+                        ctrl: st.control_key(),
+                        alt: st.alt_key(),
+                    };
+                }
                 WindowEvent::KeyboardInput { event, .. } => {
                     if event.state.is_pressed()
                         && event.logical_key
@@ -341,8 +407,9 @@ mod window {
                     let t = self.start.elapsed().as_secs_f32();
                     let target = Size::new(state.config.width as f32, state.config.height as f32);
                     let scene = match &self.args.scene {
-                        Some(p) => fairlightui_io::read(p).unwrap_or_else(|_| demo::scene(t)),
-                        None => demo::scene(t),
+                        Some(p) => fairlightui_io::read(p)
+                            .unwrap_or_else(|_| demo::scene(&self.model, t)),
+                        None => demo::scene(&self.model, t),
                     };
                     let Ok(surface_tex) = state.surface.get_current_texture() else {
                         return;
@@ -351,8 +418,10 @@ mod window {
                     // Scale to the window, then build the atlas: glyphs are
                     // placed at the size they are drawn, so zooming sharpens
                     // text rather than magnifying it.
-                    let display =
-                        scene.display.fitted(Fit::contain(self.natural, target));
+                    let fit = Fit::contain(self.natural, target);
+                    self.ui.set_fit(fit);
+                    state.last = Some(scene.display.clone());
+                    let display = scene.display.fitted(fit);
                     let atlas = text::atlas_for(&display);
                     let frame = Frame {
                         display: &display,
@@ -384,8 +453,17 @@ mod window {
     pub fn run(args: Args, natural: Size) {
         let event_loop = EventLoop::new().expect("event loop");
         event_loop.set_control_flow(ControlFlow::Poll);
-        let mut app =
-            App { args, natural, start: std::time::Instant::now(), state: None, drawn: 0 };
+        let mut app = App {
+            args,
+            model: demo::Model::default(),
+            ui: Ui::new(),
+            cursor: Point::new(0.0, 0.0),
+            mods: Modifiers::default(),
+            natural,
+            start: std::time::Instant::now(),
+            state: None,
+            drawn: 0,
+        };
         event_loop.run_app(&mut app).expect("run");
     }
 }

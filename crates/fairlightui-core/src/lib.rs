@@ -46,6 +46,7 @@ pub mod node;
 pub mod output;
 pub mod paint_kind;
 pub mod semantics;
+pub mod ui;
 pub mod surface;
 pub mod text;
 
@@ -55,6 +56,7 @@ pub mod prelude {
     pub use crate::color::{Brush, Color};
     pub use crate::display::{Cmd, DisplayList, Physical};
     pub use crate::fit::Fit;
+    pub use crate::ui::{Action, Ui};
     pub use crate::geom::{Corners, Point, Rect, Size};
     pub use crate::hit::hit_test;
     pub use crate::interact::{Click, Drag, Event, Interaction, Modifiers, Phase, Scroll};

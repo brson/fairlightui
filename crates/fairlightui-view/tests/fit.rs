@@ -35,7 +35,7 @@ fn renderer() -> Option<Renderer> {
 
 /// Render the demo fitted into `w` by `h`, as the viewer does.
 fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
-    let scene = demo::scene(0.0);
+    let scene = demo::scene(&demo::Model::default(), 0.0);
     let display = scene.display.fitted(Fit::contain(natural(), Size::new(w as f32, h as f32)));
     let built = fairlightui_text::atlas::build(&display, &bundled::shaper());
     let atlas = fairlightui_gpu::GlyphAtlas {
