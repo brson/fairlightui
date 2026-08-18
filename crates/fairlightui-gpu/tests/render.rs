@@ -431,3 +431,238 @@ fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
         assert_eq!(ink(&img), 0.0);
     });
 }
+
+// ---------------------------------------------------------------------------
+// Stroked paths
+// ---------------------------------------------------------------------------
+
+/// A scene with one stroked path filling the viewport's viewbox.
+fn one_path(cmds: &[PathCmd], width: f32, color: Color) -> DisplayList {
+    let owned: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(cmds);
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::path(
+            Style::inset_fill(0.0),
+            owned.clone(),
+            Stroke { brush: Brush::Solid(color), width, cap: LineCap::Round },
+        ));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+fn pixel(img: &Image, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * img.width + x) * 4) as usize;
+    [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], img.pixels[i + 3]]
+}
+
+/// Count of pixels with any coverage, as distinct from the `ink` fraction
+/// above; strokes cover so little of the frame that a fraction rounds away.
+fn covered_px(img: &Image) -> usize {
+    img.pixels.chunks_exact(4).filter(|p| p[3] > 0).count()
+}
+
+#[test]
+fn a_path_actually_strokes() {
+    gpu_test!(r, {
+        let empty = shot(&mut r, &one_path(&[], 2.0, Color::WHITE), OutputTransform::Sdr);
+        let drawn = shot(
+            &mut r,
+            &one_path(
+                &[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)],
+                2.0,
+                Color::WHITE,
+            ),
+            OutputTransform::Sdr,
+        );
+        assert_eq!(covered_px(&empty), 0, "an empty path drew something");
+        assert!(covered_px(&drawn) > 40, "the stroke put down {} pixels", covered_px(&drawn));
+        // On the line, and clear of it.
+        assert!(pixel(&drawn, 32, 32)[3] > 200, "nothing on the line");
+        assert_eq!(pixel(&drawn, 32, 8)[3], 0, "ink far from the line");
+    });
+}
+
+#[test]
+fn a_thicker_stroke_covers_more() {
+    gpu_test!(r, {
+        let thin = covered_px(&shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)], 1.0, Color::WHITE),
+            OutputTransform::Sdr,
+        ));
+        let fat = covered_px(&shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)], 6.0, Color::WHITE),
+            OutputTransform::Sdr,
+        ));
+        assert!(fat > thin * 2, "thin {thin} fat {fat}");
+    });
+}
+
+#[test]
+fn a_stroke_is_antialiased_rather_than_hard_edged() {
+    // A diagonal, so the edge cannot land on the pixel grid.
+    gpu_test!(r, {
+        let img = shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.1), PathCmd::LineTo(0.9, 0.9)], 3.0, Color::WHITE),
+            OutputTransform::Sdr,
+        );
+        let partial =
+            img.pixels.chunks_exact(4).filter(|p| p[3] > 16 && p[3] < 239).count();
+        assert!(partial > 20, "only {partial} partially covered pixels; the edge is hard");
+    });
+}
+
+#[test]
+fn a_join_does_not_darken_where_segments_meet() {
+    // The reason strokes take a minimum distance over all segments rather than
+    // drawing each as its own quad: overlapping quads blend twice and leave a
+    // visible knot at every join.
+    gpu_test!(r, {
+        let img = shot(
+            &mut r,
+            &one_path(
+                &[PathCmd::MoveTo(0.2, 0.5), PathCmd::LineTo(0.5, 0.5), PathCmd::LineTo(0.8, 0.5)],
+                6.0,
+                Color { r: 0.5, g: 0.5, b: 0.5, a: 0.5 },
+            ),
+            OutputTransform::Sdr,
+        );
+        // Sample along the middle of the stroke, across the join at x = 32.
+        let mid: Vec<[u8; 4]> = (20..45).map(|x| pixel(&img, x, 32)).collect();
+        let lo = mid.iter().map(|p| p[0]).min().unwrap();
+        let hi = mid.iter().map(|p| p[0]).max().unwrap();
+        assert!(hi - lo <= 2, "the stroke varies from {lo} to {hi} across the join");
+    });
+}
+
+#[test]
+fn a_curve_strokes_smoothly() {
+    gpu_test!(r, {
+        let img = shot(
+            &mut r,
+            &one_path(
+                &[PathCmd::MoveTo(0.1, 0.8), PathCmd::QuadTo(0.5, 0.0, 0.9, 0.8)],
+                3.0,
+                Color::WHITE,
+            ),
+            OutputTransform::Sdr,
+        );
+        assert!(covered_px(&img) > 100, "the curve barely drew: {}", covered_px(&img));
+        // The apex of this quadratic sits at y = 0.4 of the box.
+        let col: Vec<u8> = (0..H).map(|y| pixel(&img, 32, y)[3]).collect();
+        let top = col.iter().position(|a| *a > 128).expect("nothing in the middle column");
+        assert!((20..32).contains(&(top as u32)), "apex at row {top}");
+    });
+}
+
+#[test]
+fn a_stroke_outside_its_clip_is_not_drawn() {
+    gpu_test!(r, {
+        let cmds: std::sync::Arc<[PathCmd]> =
+            std::sync::Arc::from([PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)].as_slice());
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            // A clipping box occupying the left half only.
+            b.child(Node::new(Style::stack().at(0.0, 0.0).size(20.0, H as f32).clip()), |b| {
+                b.leaf(Node::path(
+                    Style::stack().at(0.0, 0.0).size(W as f32, H as f32),
+                    cmds.clone(),
+                    Stroke { brush: Brush::Solid(Color::WHITE), width: 3.0, cap: LineCap::Round },
+                ));
+            });
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+        assert!(pixel(&img, 10, 32)[3] > 100, "nothing drawn inside the clip");
+        assert_eq!(pixel(&img, 50, 32)[3], 0, "the stroke escaped its clip");
+    });
+}
+
+#[test]
+fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
+    // Both index the same texture, and segments are numbered from the end of
+    // the glyph curves. Get that base wrong and the stroke reads glyph data as
+    // if it were segments. The glyphs here must actually render, or the base is
+    // zero and the test proves nothing -- which is exactly how a first version
+    // of it passed with the offset deliberately broken.
+    gpu_test!(r, {
+        let alone = shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)], 2.0, Color::WHITE),
+            OutputTransform::Sdr,
+        );
+
+        let cmds: std::sync::Arc<[PathCmd]> =
+            std::sync::Arc::from([PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)].as_slice());
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::text(
+                Style::stack().at(0.0, 0.0).size(W as f32, 12.0),
+                TextSpec::new("A", fairlightui_core::text::Font::new(10.0)),
+                Color::WHITE,
+            ));
+            b.leaf(Node::path(
+                Style::stack().at(0.0, 0.0).size(W as f32, H as f32),
+                cmds.clone(),
+                Stroke { brush: Brush::Solid(Color::WHITE), width: 2.0, cap: LineCap::Round },
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let list = display::flatten(tree, &l);
+        let text_cmd = list
+            .cmds
+            .iter()
+            .position(|c| matches!(c, Cmd::Text { .. }))
+            .expect("the sample has text") as u32;
+
+        // A closed square in em space, as four straight quadratics. Enough to
+        // rasterize, and enough to make the segment base non-zero.
+        let line = |a: [f32; 2], b: [f32; 2]| {
+            [a[0], a[1], (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, b[0], b[1]]
+        };
+        let atlas = fairlightui_gpu::GlyphAtlas {
+            curves: vec![
+                line([0.1, 0.1], [0.6, 0.1]),
+                line([0.6, 0.1], [0.6, 0.6]),
+                line([0.6, 0.6], [0.1, 0.6]),
+                line([0.1, 0.6], [0.1, 0.1]),
+            ],
+            placements: vec![fairlightui_gpu::GlyphPlacement {
+                cmd: text_cmd,
+                origin: [4.0, 12.0],
+                font_size: 14.0,
+                bounds: [0.1, 0.1, 0.6, 0.6],
+                first_curve: 0,
+                curve_count: 4,
+            }],
+        };
+        let mats = materials();
+        let img = r.render_to_image(
+            &Frame {
+                display: &list,
+                materials: &mats,
+                lighting: Lighting::STUDIO,
+                transform: OutputTransform::Sdr,
+                glyphs: &atlas,
+            },
+            W,
+            H,
+        );
+        // The glyph really drew, so the base really is non-zero.
+        assert!(pixel(&img, 8, 6)[3] > 100, "the stand-in glyph did not rasterize");
+        // And the stroke is where it was without it.
+        for x in [16u32, 32, 48] {
+            assert_eq!(
+                pixel(&img, x, 32)[3] > 100,
+                pixel(&alone, x, 32)[3] > 100,
+                "the stroke moved at x={x} once glyph curves shared the texture"
+            );
+        }
+    });
+}

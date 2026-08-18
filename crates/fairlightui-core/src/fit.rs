@@ -20,7 +20,6 @@
 
 use crate::display::{Cmd, DisplayList};
 use crate::geom::{Corners, Rect, Size};
-use crate::node::PathCmd;
 use crate::surface::Profile;
 
 /// Where a display list's viewport lands inside a target of another size.
@@ -129,10 +128,14 @@ impl DisplayList {
                     spec.font.letter_spacing *= s;
                     scale_physical(physical, s);
                 }
-                Cmd::Path { rect, cmds, stroke, physical, .. } => {
+                Cmd::Path { rect, stroke, physical, .. } => {
+                    // `cmds` is deliberately untouched. Path coordinates live
+                    // in a normalized 0-to-1 viewbox scaled to `rect` when
+                    // drawn, so scaling the rect has already moved them.
+                    // Scaling them here too sent a knob's pointer off the knob
+                    // -- invisible for as long as nothing rendered paths.
                     *rect = fit.rect(*rect);
                     stroke.width *= s;
-                    *cmds = cmds.iter().map(|c| scale_path(*c, fit)).collect();
                     scale_physical(physical, s);
                 }
                 Cmd::PushClip(rect) => *rect = fit.rect(*rect),
@@ -154,31 +157,6 @@ fn scale_physical(p: &mut crate::display::Physical, s: f32) {
         Profile::Groove(w) => Profile::Groove(w * s),
         other => other,
     };
-}
-
-fn scale_path(c: PathCmd, f: Fit) -> PathCmd {
-    match c {
-        PathCmd::MoveTo(x, y) => {
-            let (x, y) = f.point(x, y);
-            PathCmd::MoveTo(x, y)
-        }
-        PathCmd::LineTo(x, y) => {
-            let (x, y) = f.point(x, y);
-            PathCmd::LineTo(x, y)
-        }
-        PathCmd::QuadTo(cx, cy, x, y) => {
-            let (cx, cy) = f.point(cx, cy);
-            let (x, y) = f.point(x, y);
-            PathCmd::QuadTo(cx, cy, x, y)
-        }
-        PathCmd::CubicTo(ax, ay, bx, by, x, y) => {
-            let (ax, ay) = f.point(ax, ay);
-            let (bx, by) = f.point(bx, by);
-            let (x, y) = f.point(x, y);
-            PathCmd::CubicTo(ax, ay, bx, by, x, y)
-        }
-        PathCmd::Close => PathCmd::Close,
-    }
 }
 
 #[cfg(test)]
@@ -348,6 +326,43 @@ mod tests {
             .fitted(Fit { scale: 2.0, dx: 0.0, dy: 0.0 })
             .fitted(Fit { scale: 3.0, dx: 0.0, dy: 0.0 });
         assert_eq!(once.snapshot(), twice.snapshot());
+    }
+
+    #[test]
+    fn a_paths_viewbox_is_not_scaled_with_the_geometry() {
+        // Path commands are a normalized 0-to-1 box mapped onto `rect`, so
+        // scaling the rect is the whole transform. Scaling the commands too
+        // would put a knob's pointer outside the knob, and nothing would have
+        // noticed until paths started rendering.
+        use crate::node::{PathCmd, Stroke};
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::path(
+                Style::stack().at(10.0, 10.0).size(50.0, 50.0),
+                std::sync::Arc::from(
+                    [PathCmd::MoveTo(0.5, 0.5), PathCmd::LineTo(0.9, 0.5)].as_slice(),
+                ),
+                Stroke { brush: Brush::Solid(Color::WHITE), width: 2.0, cap: crate::node::LineCap::Round },
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, nat(), &mut m);
+        let list = display::flatten(tree, &l);
+        let two = list.fitted(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
+
+        let path_of = |d: &DisplayList| {
+            d.cmds.iter().find_map(|c| match c {
+                Cmd::Path { rect, cmds, stroke, .. } => {
+                    Some((*rect, cmds.to_vec(), stroke.width))
+                }
+                _ => None,
+            })
+        };
+        let (r0, c0, w0) = path_of(&list).expect("the sample has a path");
+        let (r1, c1, w1) = path_of(&two).unwrap();
+        assert_eq!(c0, c1, "the viewbox was scaled as if it were absolute");
+        assert_eq!(r1.w, r0.w * 2.0, "the rect should carry the scale");
+        assert_eq!(w1, w0 * 2.0, "stroke width is a length and should scale");
     }
 
     #[test]

@@ -16,6 +16,7 @@
 use bytemuck::{Pod, Zeroable};
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::display::{Cmd, DisplayList};
+use fairlightui_core::path;
 use fairlightui_core::geom::{Corners, Rect};
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::output::OutputTransform;
@@ -82,6 +83,17 @@ struct Globals {
 struct GlyphInst {
     rect: [f32; 4],
     origin: [f32; 4],
+    range: [f32; 4],
+    color: [f32; 4],
+    surface: [f32; 4],
+    clip: [f32; 4],
+}
+
+/// One stroked path. `range` is (first segment, segment count, half width, _).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct StrokeInst {
+    rect: [f32; 4],
     range: [f32; 4],
     color: [f32; 4],
     surface: [f32; 4],
@@ -254,6 +266,84 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, t: OutputTransform) -> V
     out
 }
 
+/// Stroke instances, plus the flattened segments they index into.
+///
+/// Flattening happens here rather than in the display list because the
+/// tolerance is in device pixels, and by this point the fit has been applied --
+/// so a zoomed path is subdivided further instead of being magnified.
+fn build_strokes(
+    list: &DisplayList,
+    t: OutputTransform,
+    seg_base: usize,
+) -> (Vec<StrokeInst>, Vec<[f32; 4]>) {
+    let mut out = Vec::new();
+    let mut segs: Vec<[f32; 4]> = Vec::new();
+    let mut clip: Vec<Rect> = Vec::new();
+    let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
+
+    for cmd in &list.cmds {
+        match cmd {
+            Cmd::PushClip(r) => {
+                let next = clip.last().map_or(*r, |c| c.intersect(r));
+                clip.push(next);
+            }
+            Cmd::PopClip => {
+                clip.pop();
+            }
+            Cmd::Path { rect, cmds, stroke, physical, .. } => {
+                let region = clip.last().copied().unwrap_or(unbounded);
+                let polys = path::flatten(cmds, *rect, path::TOLERANCE);
+                let these = path::segments(&polys);
+                if these.is_empty() {
+                    continue;
+                }
+                let half = (stroke.width * 0.5).max(0.5);
+                // Bounds from the segments themselves rather than the node's
+                // rect: a path need not fill its viewbox, and a fat stroke can
+                // spill past it.
+                let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                for s in &these {
+                    for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
+                        b[0] = b[0].min(x);
+                        b[1] = b[1].min(y);
+                        b[2] = b[2].max(x);
+                        b[3] = b[3].max(y);
+                    }
+                }
+                let pad = half + 1.0;
+                let quad = Rect::new(
+                    b[0] - pad,
+                    b[1] - pad,
+                    (b[2] - b[0]) + pad * 2.0,
+                    (b[3] - b[1]) + pad * 2.0,
+                );
+                if region.intersect(&quad).is_empty() {
+                    continue;
+                }
+                let color = match stroke.brush {
+                    Brush::Solid(c) => rgba(c),
+                    Brush::Linear { from, .. } => rgba(from),
+                };
+                out.push(StrokeInst {
+                    rect: [quad.x, quad.y, quad.w, quad.h],
+                    range: [(seg_base + segs.len()) as f32, these.len() as f32, half, 0.0],
+                    color,
+                    surface: [
+                        physical.elevation,
+                        t.grant_emission(physical.emissive),
+                        physical.material.0 as f32,
+                        profile_kind(physical.profile).0,
+                    ],
+                    clip: [region.x, region.y, region.w, region.h],
+                });
+                segs.extend(these);
+            }
+            _ => {}
+        }
+    }
+    (out, segs)
+}
+
 fn radius_array(c: Corners) -> [f32; 4] {
     [c.tl, c.tr, c.br, c.bl]
 }
@@ -282,6 +372,9 @@ pub struct Renderer {
     glyph_pipeline: wgpu::RenderPipeline,
     glyph_instances: wgpu::Buffer,
     glyph_capacity: u64,
+    stroke_pipeline: wgpu::RenderPipeline,
+    stroke_instances: wgpu::Buffer,
+    stroke_capacity: u64,
     curve_layout: wgpu::BindGroupLayout,
     empty_bind: wgpu::BindGroup,
     deferred_pipeline: wgpu::RenderPipeline,
@@ -542,6 +635,52 @@ impl Renderer {
                 shader_location: i as u32,
             })
             .collect();
+        let stroke_attrs: Vec<wgpu::VertexAttribute> = (0..5)
+            .map(|i| wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: (i * 16) as u64,
+                shader_location: i as u32,
+            })
+            .collect();
+        let stroke_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("strokes"),
+            // The same layout as glyphs: strokes read the shared geometry
+            // texture at group 2 and must not bind the targets they write.
+            layout: Some(&glyph_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("stroke_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<StrokeInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &stroke_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("stroke_fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let glyph_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("glyphs"),
             layout: Some(&glyph_layout),
@@ -578,6 +717,13 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
+        let stroke_capacity = 64;
+        let stroke_instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("stroke instances"),
+            size: stroke_capacity * std::mem::size_of::<StrokeInst>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let glyph_capacity = 256;
         let glyph_instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("glyph instances"),
@@ -609,6 +755,9 @@ impl Renderer {
             glyph_pipeline,
             glyph_instances,
             glyph_capacity,
+            stroke_pipeline,
+            stroke_instances,
+            stroke_capacity,
             curve_layout,
             empty_bind,
             deferred_pipeline,
@@ -699,25 +848,47 @@ impl Renderer {
     }
 
     /// Upload glyph instances and the curve texture they index into.
-    fn upload_glyphs(&mut self, frame: &Frame<'_>) -> (u32, Option<wgpu::BindGroup>) {
+    /// Upload glyph curves and path segments, and the instances indexing them.
+    ///
+    /// One texture for both. A glyph curve is three points and a path segment
+    /// is two, but both fit in the same two-texel slot, so sharing the resource
+    /// costs an unused texel per segment and saves a second upload path that
+    /// would have drifted from this one.
+    fn upload_geometry(&mut self, frame: &Frame<'_>) -> (u32, u32, Option<wgpu::BindGroup>) {
         let glyphs = build_glyphs(frame.display, frame.glyphs, frame.transform);
-        if glyphs.is_empty() || frame.glyphs.curves.is_empty() {
-            return (0, None);
+        let have_glyphs = !glyphs.is_empty() && !frame.glyphs.curves.is_empty();
+        let glyph_curves = if have_glyphs { frame.glyphs.curves.len() } else { 0 };
+        // Segments are numbered from the end of the glyph curves, so one range
+        // scheme addresses both.
+        let (strokes, segments) = build_strokes(frame.display, frame.transform, glyph_curves);
+        if !have_glyphs && strokes.is_empty() {
+            return (0, 0, None);
         }
 
-        // Two RGBA32F texels per curve: (p0, p1) then (p2, unused).
+        // Two RGBA32F texels per entry: a curve is (p0, p1) then (p2, unused);
+        // a segment is (p0, p1) then unused.
         const W: u32 = 1024;
-        let texels = frame.glyphs.curves.len() * 2;
+        let entries = glyph_curves + segments.len();
+        let texels = entries * 2;
         let rows = (texels as u32).div_ceil(W).max(1);
         let mut data = vec![0f32; (W * rows * 4) as usize];
-        for (i, c) in frame.glyphs.curves.iter().enumerate() {
-            let a = i * 8;
-            data[a] = c[0];
-            data[a + 1] = c[1];
-            data[a + 2] = c[2];
-            data[a + 3] = c[3];
-            data[a + 4] = c[4];
-            data[a + 5] = c[5];
+        if have_glyphs {
+            for (i, c) in frame.glyphs.curves.iter().enumerate() {
+                let a = i * 8;
+                data[a] = c[0];
+                data[a + 1] = c[1];
+                data[a + 2] = c[2];
+                data[a + 3] = c[3];
+                data[a + 4] = c[4];
+                data[a + 5] = c[5];
+            }
+        }
+        for (i, seg) in segments.iter().enumerate() {
+            let a = (glyph_curves + i) * 8;
+            data[a] = seg[0];
+            data[a + 1] = seg[1];
+            data[a + 2] = seg[2];
+            data[a + 3] = seg[3];
         }
         let tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("curves"),
@@ -753,7 +924,21 @@ impl Renderer {
             }],
         });
 
-        let needed = glyphs.len() as u64;
+        if !strokes.is_empty() {
+            let needed = strokes.len() as u64;
+            if needed > self.stroke_capacity {
+                self.stroke_capacity = needed.next_power_of_two();
+                self.stroke_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("stroke instances"),
+                    size: self.stroke_capacity * std::mem::size_of::<StrokeInst>() as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            }
+            self.queue.write_buffer(&self.stroke_instances, 0, bytemuck::cast_slice(&strokes));
+        }
+
+        let needed = glyphs.len().max(1) as u64;
         if needed > self.glyph_capacity {
             self.glyph_capacity = needed.next_power_of_two();
             self.glyph_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -763,8 +948,10 @@ impl Renderer {
                 mapped_at_creation: false,
             });
         }
-        self.queue.write_buffer(&self.glyph_instances, 0, bytemuck::cast_slice(&glyphs));
-        (glyphs.len() as u32, Some(bind))
+        if !glyphs.is_empty() {
+            self.queue.write_buffer(&self.glyph_instances, 0, bytemuck::cast_slice(&glyphs));
+        }
+        (glyphs.len() as u32, strokes.len() as u32, Some(bind))
     }
 
     /// Run all three passes into `target`.
@@ -777,7 +964,7 @@ impl Renderer {
         height: u32,
     ) {
         let count = self.upload(frame, width, height);
-        let (glyph_count, curve_bind) = self.upload_glyphs(frame);
+        let (glyph_count, stroke_count, curve_bind) = self.upload_geometry(frame);
 
         let make = |label, device: &wgpu::Device| {
             device
@@ -866,6 +1053,18 @@ impl Renderer {
                 pass.set_bind_group(2, curves, &[]);
                 pass.set_vertex_buffer(0, self.glyph_instances.slice(..));
                 pass.draw(0..6, 0..glyph_count);
+            }
+            // Strokes last: an indicator line sits on top of the control it
+            // points at, and of any label sharing the same box.
+            if let Some(geometry) = curve_bind.as_ref()
+                && stroke_count > 0
+            {
+                pass.set_pipeline(&self.stroke_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, geometry, &[]);
+                pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
+                pass.draw(0..6, 0..stroke_count);
             }
         }
 

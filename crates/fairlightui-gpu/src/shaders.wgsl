@@ -455,3 +455,102 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha) * alpha;
     return out;
 }
+
+// ---------------------------------------------------------------------------
+// Pass 1c: stroked paths
+//
+// Strokes are a distance query, not a winding test, so this does not reuse the
+// Slug machinery above. The distance from a point to a quadratic Bezier needs
+// a cubic solved per curve per fragment; against a line segment it is a dot
+// product. So paths arrive already flattened -- see fairlightui-core's `path`
+// module for why that costs nothing: the tolerance is in device pixels and
+// flattening happens after the fit, so zooming subdivides further rather than
+// magnifying a polygon.
+//
+// Taking the minimum distance over every segment gives round joins and round
+// caps for free, and -- unlike drawing each segment as its own quad -- never
+// double-blends where segments meet.
+// ---------------------------------------------------------------------------
+
+struct StrokeInstance {
+    @location(0) rect: vec4<f32>,    // screen quad: x, y, w, h
+    @location(1) range: vec4<f32>,   // first segment, segment count, half width, _
+    @location(2) color: vec4<f32>,
+    @location(3) surface: vec4<f32>, // elevation, emissive, material, profile kind
+    @location(4) clip: vec4<f32>,
+};
+
+struct StrokeOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) screen: vec2<f32>,
+    @location(1) range: vec4<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) surface: vec4<f32>,
+    @location(4) clip: vec4<f32>,
+};
+
+@vertex
+fn stroke_vs(@builtin(vertex_index) vi: u32, inst: StrokeInstance) -> StrokeOut {
+    let corner = quad_corner(vi);
+    let px = inst.rect.xy + corner * inst.rect.zw;
+    var ndc = px / globals.viewport * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+
+    var out: StrokeOut;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.screen = px;
+    out.range = inst.range;
+    out.color = inst.color;
+    out.surface = inst.surface;
+    out.clip = inst.clip;
+    return out;
+}
+
+// Segments share the curve texture: texel 0 holds (p0, p1), texel 1 is unused.
+// One resource and one upload path rather than two that would drift apart.
+fn fetch_segment(i: u32) -> vec4<f32> {
+    let w = u32(textureDimensions(curve_tex).x);
+    let a = i * 2u;
+    return textureLoad(curve_tex, vec2<i32>(i32(a % w), i32(a / w)), 0);
+}
+
+fn dist_to_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let v = b - a;
+    let w = p - a;
+    let len2 = dot(v, v);
+    var t = 0.0;
+    if (len2 > 0.0) {
+        t = clamp(dot(w, v) / len2, 0.0, 1.0);
+    }
+    return length(w - v * t);
+}
+
+@fragment
+fn stroke_fs(in: StrokeOut) -> RectTargets {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let first = u32(in.range.x + 0.5);
+    let count = u32(in.range.y + 0.5);
+    let half_width = in.range.z;
+
+    var d = 1e30;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let s = fetch_segment(first + k);
+        d = min(d, dist_to_segment(in.screen, s.xy, s.zw));
+    }
+
+    // A pixel-wide falloff either side of the edge. The geometry is already in
+    // device pixels, so this needs no derivative.
+    let alpha = (1.0 - smoothstep(half_width - 0.5, half_width + 0.5, d)) * in.color.a;
+    if (alpha <= 0.0) {
+        discard;
+    }
+
+    var out: RectTargets;
+    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha) * alpha;
+    return out;
+}

@@ -550,15 +550,56 @@ next frame draws.
 One test asserts the meters still animate while the controls hold still.
 Conflating outputs with controls is how a knob ends up drifting on its own.
 
+## Paths: stroked, and a bug they exposed
+
+`fairlightui-core/src/path.rs` flattens; `stroke_vs`/`stroke_fs` in the shader
+draw. The knob has its pointer line.
+
+**Flattened, not analytic, and that is not a compromise.** Fair to ask why,
+given glyphs are rasterized from their Beziers directly. Filling and stroking
+are different problems: a fill is a winding test, cheap and exact per curve,
+while a stroke is a *distance* query, and the distance from a point to a
+quadratic needs a cubic solved per curve per fragment. Against a polyline it is
+a dot product. And the tolerance is in device pixels with flattening happening
+**after** the fit, so zooming subdivides further rather than magnifying a
+polygon. `zooming_gets_more_segments_at_the_same_tolerance` pins that.
+
+**Minimum distance over all segments**, rather than a quad per segment. That
+gives round joins and caps for free and never double-blends where segments
+meet -- overlapping translucent quads leave a visible knot at every join.
+`a_join_does_not_darken_where_segments_meet` pins it.
+
+**Segments share the glyph curve texture**, numbered from the end of the glyph
+curves. A glyph curve is three points and a segment is two, so both fit the same
+two-texel slot; sharing costs an unused texel per segment and saves a second
+upload path that would have drifted.
+
+### The bug paths exposed
+
+`DisplayList::fitted` was scaling path coordinates as if they were absolute.
+They are a normalized 0-to-1 viewbox mapped onto `rect`, which the fit has
+already scaled, so at 2x zoom the knob's pointer would have flown off the knob.
+Latent since the fit landed and undetectable while nothing rendered paths.
+
+### A test that had no teeth, again
+
+`strokes_and_glyphs_share_the_geometry_texture_without_colliding` passed with
+the segment base deliberately zeroed, because its atlas had no *placements* --
+so no glyphs rendered, the base was zero anyway, and the mutation was a no-op.
+Fixed by giving it a stand-in glyph that actually rasterizes, and it now asserts
+the glyph drew before asserting the stroke did not move. Second time this
+session that a test needed mutation to prove it was testing anything.
+
 ### Still outstanding in M3
 
-- **Paths**, so the knob gets its pointer line. The renderer still ignores
-  `Cmd::Path`.
 - **The CLAP adapter.** `Begin`/`End` map to `begin_gesture`/`end_gesture` but
   nothing consumes them yet.
 - Keyboard focus and arrow-key increment (`Actions::FOCUS`/`INCREMENT` are
   declared and unused), and double-click-to-default (`ClickData::count` is
   already there).
+- `LineCap` is carried through but not honoured: min-distance gives round caps
+  unconditionally. `Butt` and `Square` need per-segment end handling. Nothing in
+  the ported UIs asks for them.
 
 ## Wanted but not designed: a UI description format
 

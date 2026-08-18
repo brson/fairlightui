@@ -43,6 +43,7 @@ pub mod interact;
 pub mod layout;
 pub mod lighting;
 pub mod node;
+pub mod path;
 pub mod output;
 pub mod paint_kind;
 pub mod semantics;
