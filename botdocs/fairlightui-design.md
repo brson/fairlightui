@@ -106,15 +106,94 @@ drops. Even highly-tuned incremental layout is expensive at web scale, and
 most of the cost is cache misses walking auxiliary nodes to *find* the dirty
 ones.
 
-Our trees are ~200 nodes of trivial flexbox. Full rebuild plus taffy will sit
-two orders of magnitude below that. So: no incremental layout, no reactive
-property graph, no dirty bits.
+Our trees are ~200 nodes of trivial flexbox. So: no incremental layout, no
+reactive property graph, no dirty bits.
 
-The paper also marks the cliff. If a fairlightui screen ever reaches thousands
+**Measured, replacing an earlier guess.** This section used to predict "two
+orders of magnitude below" Chrome's 2.1 ms. It is one, not two. The compressor
+rebuilds in **199 us for 90 commands — 1.2% of a 60 Hz frame** (`examples/`
+`bench.rs`). The decision stands comfortably; the margin was overstated, and a
+doc that overstates a margin is how a cliff gets walked off later.
+
+`examples/scale.rs` measures where the cliff is: about **2.8 us per command,
+roughly linear, so a frame budget runs out near 2000-2500 commands** rebuilt
+from scratch. That is one and a half orders of magnitude of headroom for a
+plugin UI and a real wall past it.
+
+The paper also marks that cliff. If a fairlightui screen ever reaches thousands
 of nodes — a sample browser with 10k rows — rebuild-per-frame stops being
 free. The answer is **bound the tree, don't incrementalize the traversal**:
 virtualize so only visible rows are built. That keeps one simple invariant
-forever instead of importing an incremental layout engine.
+forever instead of importing an incremental layout engine. Note that retention
+would not save us there either; every toolkit virtualizes long lists, retained
+or not.
+
+### 2.2a Where the time actually goes
+
+`examples/stages.rs`, at 512 sliders / 2049 commands:
+
+| stage | cost | share |
+| --- | --- | --- |
+| build (view -> tree) | 262 us | 4% |
+| **layout (taffy + text)** | **6179 us** | **94%** |
+| flatten (tree -> display list) | 123 us | 2% |
+
+and re-running layout with metrics that do no font work gives 3268 us, so
+**about half of layout is text measurement**.
+
+This contradicts the obvious guess and is the reason to keep the benches. The
+two stages that would parallelise trivially are, together, 6% of the frame.
+
+The optimisation ladder, cheapest first, none of which needs an architectural
+change:
+
+1. **Cache font tables and text measurements.** See the known bug in
+   `fairlightui-progress.md`: `Font::glyph_for` and `Font::advance_em` each
+   re-parse the font, twice per character per frame. Largest single win.
+2. **Skip idle frames.** Most UIs are idle most of the time.
+3. **Retain taffy's tree and `mark_dirty`.** taffy is built for this; we throw
+   its cached measurements away every frame.
+4. **Virtualize long lists.**
+5. Diff the display list and patch GPU buffers.
+6. Damage rectangles — the worst fit here, since deferred lighting means a rig
+   change touches every pixel. Probably never.
+
+**Incrementality beats parallelism when the delta is small**, which for a UI it
+almost always is. Memoising gets ~100x on a typical frame; parallelism gets Nx
+on every frame including the ones that should not have been computed. See
+§2.2b.
+
+### 2.2b Parallelism outlook
+
+Prospects are decent and it is the wrong next lever. Recorded so the question
+does not get re-litigated from scratch.
+
+What the architecture already gets right: intents rather than callbacks mean
+**no user code runs mid-traversal**, so a traversal is a pure map — a
+callback-based toolkit cannot safely parallelise traversal at all. Stages are
+pure, there is no shared mutable state, and ids are content-derived (FNV of a
+name, not a sequence counter) so parallel construction needs no coordination
+to establish identity.
+
+Where it would go, in order of payoff:
+
+- **Parallel text pre-measure** is the one clean win: measurement is keyed by
+  `(text, font, size)`, so it is an embarrassingly parallel map that can run
+  *before* layout, lifting shaping out of the critical traversal without
+  touching taffy.
+- **Parallel flatten** — segmented writes into pre-assigned ranges. Only worth
+  it above ~10k commands.
+- **Parallel layout** is the hard one. Measure is bottom-up, arrange is
+  top-down, and taffy is `&mut TaffyTree` today. Meyerovich & Bodik, *Fast and
+  Parallel Webpage Layout* (WWW 2010), got ~5x on 6 cores for CSS layout, but
+  Servo's experience is the cautionary half: parallel *style* (Stylo) shipped
+  into Firefox and won big, parallel *layout* was much harder to keep correct
+  with more situational wins.
+
+**Hard constraint: determinism.** This project's confidence is snapshot-based,
+so any parallel stage must be byte-identical regardless of scheduling.
+Segmented writes preserve that; unordered accumulation would break snapshots
+intermittently, which is the worst failure mode available.
 
 If we are ever wrong about that, the modern technique is Spineless Traversal's
 dirty-node priority queue with order maintenance — nodes carry timestamps, an
@@ -394,6 +473,147 @@ adapter maps `Phase::Start`/`End` onto `begin_gesture`/`end_gesture` — see
 
 Hit-testing walks the display list front-to-back honoring the clip stack and
 returns the topmost `Id` whose `Semantics::actions` accepts pointer input.
+
+**Refinement.** The `ui.bind(id, interaction, closure)` sketch above asks the
+app to register a closure per control. That is workable but unnecessary: the
+display list *already declares* everything needed. `Semantics` carries `Role`
+(Knob/Slider/Button), `Actions` (`SET_VALUE`, `ACTIVATE`, ...) and
+`Value { normalized, display }`, and `hit_test` already returns them. So the
+router can emit generic actions with no per-control registration at all, and
+a `.flui` file becomes interactive with no app code — see §3.5.
+
+---
+
+### 3.5 Application state and the intent model
+
+The load-bearing decision for interaction. Three kinds of state get conflated
+and must not be:
+
+| | example | owner | lifetime |
+| --- | --- | --- | --- |
+| **Parameter state** | attack = 25 ms | the **app** (param store / host) | forever |
+| **Interaction state** | "drag on `cfg/0` began at y=112, value 0.31" | the **toolkit** | one gesture |
+| **View state** | hover, focus, active id | the **toolkit** | one frame or gesture |
+
+Selected tab is parameter state, not view state: it is app-meaningful and
+persists.
+
+```
+Model  --view(&Model, t)-->  Tree --layout--> DisplayList(+semantics)
+  ^                                                   |
+  |                                                   v
+apply(&mut Model, Action)  <--  Ui::event(ev) --------+
+```
+
+```rust
+pub enum Action {
+    Begin { id: Id },                        // CLAP begin_gesture
+    SetValue { id: Id, normalized: f32 },    // param change
+    End { id: Id },                          // CLAP end_gesture
+    Cancel { id: Id },                       // Esc or right-click mid-drag
+    Activate { id: Id },                     // button
+}
+```
+
+**The toolkit never mutates app state; it emits intents.** If the UI owned
+parameter values you would need two-way sync with the host, and automation
+would be a special case fighting the drag. Emitting intents means a host
+automation move and a user drag take the *identical* path: both change the
+model, and the next frame's `view()` reads it. Rebuild-per-frame is what makes
+that free.
+
+So the knob's drawn angle comes from the model, never from the drag FSM. A
+host that quantizes a stepped param shows the truth on the next frame with no
+reconciliation code.
+
+**Why Begin and End are separate intents rather than inferred.** "A gesture is
+in flight" is information a consumer needs and cannot reconstruct from a
+stream of `SetValue`. A host uses it to group a hundred automation points into
+one undoable edit, to suppress smoothing, to show a touch indicator, and to
+know when to resume automation. `Cancel` is likewise not `End`: "abandon and
+restore" is a different instruction from "finish here".
+
+**Values are normalized 0..1**, because the intent must be expressible by a
+widget that does not know the parameter's units or curve. A knob does not know
+what dB is. That is also what CLAP and VST use for automation, and what
+`Semantics::Value.normalized` already stores.
+
+**Stable ids are what make a rebuilt list support a multi-frame gesture.**
+`Id::new("cfg").indexed(i)` is an FNV hash of a name, stable by construction,
+so the toolkit can throw the display list away 60 times a second and a drag
+that began three frames ago still means something. `Ui` keys interaction state
+by `Id`, never by index or pointer.
+
+**Rules that keep an intent an intent:** no reference, no closure, no lifetime,
+nothing borrowed. `Clone + PartialEq + Debug`, ideally serializable. The moment
+one wants a `&mut` inside it, the model has broken and it is a callback with
+extra steps.
+
+**The one real gap: pixels to normalized.** Nothing declares how a drag delta
+becomes a value delta. Inferred from `Role` plus the entry's rect, which covers
+the current widget set: `Slider` travels along its rect's long axis, `Knob`
+drags vertically against a fixed ~200 px travel (a knob's rect is small but its
+range is not). Shift is fine mode. Drag is **grab-relative** — capture the
+origin from `Value.normalized` at `Start`, then `origin + delta * sensitivity`
+— because absolute would make the knob jump to the cursor on grab. This is a
+convention, not a derivation; if a control needs different sensitivity the fix
+is a field on `Semantics`, not a callback.
+
+**Coordinates.** `Ui` holds the `Fit` and takes events in *window* space,
+unpointing internally. Requiring callers to unpoint first is one line and
+forgettable, and an embedder who forgets gets input silently offset by the
+letterbox.
+
+**Testable headless.** The whole loop runs with no GPU and no window:
+synthesize events, assert the actions, apply them, assert the next display
+list's `Value.normalized` moved.
+
+#### How this compares
+
+Two axes get run together, and they are orthogonal:
+
+| | two-way binding / direct write | brackets to an external store |
+| --- | --- | --- |
+| **retained tree** | Qt/QML, Slint | JUCE + APVTS |
+| **rebuilt view** | Dear ImGui, egui | Elm, Iced, **fairlightui** |
+
+This is the Elm architecture with IMGUI's interaction core — `Action` is `Msg`,
+`apply` is `update`, and active/hover keyed by a hashed id is ImGui by way of
+egui. Neither half is unproven.
+
+Note what the big toolkits actually do: React, Flutter and SwiftUI all
+**rebuild a cheap declarative layer and retain the expensive one**. The
+question is never rebuild-vs-retain, it is where the retention boundary sits.
+Ours sits at zero because nothing has needed it yet; §2.2a is the ladder for
+moving it.
+
+**Be precise about what converges.** JUCE is retained *and* brackets its writes
+— but via callbacks and a mediator, not intents. `SliderAttachment` is a
+`Slider::Listener` calling `beginChangeGesture()` / `setValueNotifyingHost()` /
+`endChangeGesture()`, with `dontSendNotification` on the way back to break the
+feedback loop that two-way observer wiring creates. nih-plug's `ParamSetter` is
+likewise method calls. So what is proven across JUCE, nih-plug and CLAP is the
+**protocol**: gesture-bracketed writes to an external authority, normalized
+values, the store as source of truth. Representing them as *data* is our
+addition, validated by Elm and Iced in general UI but not by prior art in
+audio. Its justification here is local — serializable display lists, headless
+testing, and one mechanism shared with accessibility.
+
+There is a mechanical reason retained trees favour callbacks: intents-as-data
+need a moment where the UI hands something back to a caller, and a rebuild
+loop provides one every frame. A retained tree has no such moment, so the only
+way information gets out is if a widget *holds* something to call.
+
+**The cost, honestly.** Boilerplate — egui's
+`ui.add(Slider::new(&mut self.attack, ...))` is one line and does everything;
+ours needs an id, a read in `view`, and an arm in `apply`. And indirection: you
+cannot read a widget and see what it does. For a plugin toolkit that must
+coexist with a host writing the same values, that is worth paying. For a
+general desktop app toolkit it probably is not, and egui wins.
+
+The `apply` match growing per parameter is Elm's classic scaling complaint. The
+mitigation is what plugins already do: a plugin's model *is* a parameter table,
+so `apply` is `params.by_id(id).set(v)`, a lookup rather than a written match.
 
 ---
 

@@ -438,6 +438,44 @@ so the mean moved 0.37 -> 0.67 and sailed under the threshold. Counting badly
 disagreeing pixels instead moves 390 -> 1569 and discriminates. Verified by
 mutation, both directions.
 
+## Known bug: the font is re-parsed per character
+
+`Font::glyph_for` and `Font::advance_em` each call `FontRef::new(&self.data)`,
+re-parsing the font's table directory and rebuilding the charmap or
+glyph-metrics view. **Twice per character, every frame.** Introduced in M2.
+
+Measured cost: about half of layout, and layout is 94% of the frame. At 512
+sliders that is ~2.9 ms of a 6.2 ms frame. A cached charmap plus a measurement
+cache keyed by `(text, size)` should take most of it to near zero.
+
+This is the single largest win available anywhere in the pipeline and it needs
+no architectural change. Do it before anything clever.
+
+## Performance profile
+
+Two benches guard the rebuild-per-frame bet. Numbers and analysis live in
+`fairlightui-design.md` SS2.2, 2.2a and 2.2b; the short version:
+
+```sh
+cargo run --release -p fairlightui-view --example bench   # one scene
+cargo run --release -p fairlightui-view --example scale   # cost vs node count
+cargo run --release -p fairlightui-view --example stages  # which stage
+```
+
+- The compressor: **199 us, 90 commands, 1.2% of a 60 Hz frame.**
+- The wall: **~2.8 us per command, roughly linear, budget gone near 2000-2500
+  commands** rebuilt from scratch.
+- The split at 512 sliders: **layout 94%, build 4%, flatten 2%**, and about
+  half of layout is text measurement.
+
+That last line is why the benches are worth keeping: it contradicts the obvious
+guess, and the two stages that would parallelise trivially are together 6% of
+the frame.
+
+An earlier claim in the design doc that rebuild would sit "two orders of
+magnitude" below Chrome's incremental layout was optimistic by a factor of ten.
+Corrected in place rather than left to mislead.
+
 ## Wanted but not designed: a UI description format
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.
