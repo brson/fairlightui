@@ -136,17 +136,90 @@ pub struct ShapedRun {
     pub font_size: f32,
 }
 
+/// Remembers measured sizes so layout does not reshape the same string.
+///
+/// Layout asks for the same measurement far more often than it asks for
+/// distinct ones. Measured on a grid of 512 sliders: **3072 measure calls,
+/// 101 distinct `(text, size)` pairs.** taffy measures each node about twice
+/// while resolving flex, and labels like "ATK" and units like "ms" repeat
+/// across every row.
+///
+/// Keys are hashed rather than stored as owned strings so a lookup allocates
+/// nothing, and the full key is kept alongside and **verified on hit** -- a
+/// hash collision therefore costs a miss, never a wrong size.
+#[derive(Default)]
+struct MeasureCache {
+    map: std::collections::HashMap<u64, Entry>,
+}
+
+struct Entry {
+    text: Box<str>,
+    size: u32,
+    spacing: u32,
+    width: u32,
+    result: Size,
+}
+
+/// Cleared wholesale past this many entries.
+///
+/// Animated numeric readouts produce endlessly new strings -- "25ms", "26ms" --
+/// so an unbounded cache would grow forever. Nearly all the win is *within* a
+/// frame, so discarding across frames costs almost nothing, and clearing is
+/// simpler than an eviction policy.
+const CACHE_CAP: usize = 512;
+
+impl MeasureCache {
+    fn key(spec: &TextSpec, available_width: Option<f32>) -> (u64, u32, u32, u32) {
+        // FNV-1a, as used for `Id`, over the text and the metrics that change
+        // the answer.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut eat = |bytes: &[u8]| {
+            for b in bytes {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x1000_0000_01b3);
+            }
+        };
+        let size = spec.font.size.to_bits();
+        let spacing = spec.font.letter_spacing.to_bits();
+        // Width is part of the key so that adding wrapping later cannot
+        // silently serve a size measured against a different constraint.
+        let width = available_width.map_or(u32::MAX, f32::to_bits);
+        eat(spec.text.as_str().as_bytes());
+        eat(&size.to_le_bytes());
+        eat(&spacing.to_le_bytes());
+        eat(&width.to_le_bytes());
+        (h, size, spacing, width)
+    }
+
+    fn get(&self, spec: &TextSpec, available_width: Option<f32>) -> Option<Size> {
+        let (h, size, spacing, width) = Self::key(spec, available_width);
+        let e = self.map.get(&h)?;
+        (e.size == size && e.spacing == spacing && e.width == width
+            && &*e.text == spec.text.as_str())
+            .then_some(e.result)
+    }
+
+    fn put(&mut self, spec: &TextSpec, available_width: Option<f32>, result: Size) {
+        let (h, size, spacing, width) = Self::key(spec, available_width);
+        if self.map.len() >= CACHE_CAP {
+            self.map.clear();
+        }
+        self.map.insert(h, Entry { text: spec.text.as_str().into(), size, spacing, width, result });
+    }
+}
+
 /// Turns a [`TextSpec`] into positioned glyphs.
 ///
 /// The seam parley replaces: swapping in real shaping means implementing this
 /// differently and changing nothing else.
 pub struct Shaper {
     pub font: Font,
+    cache: MeasureCache,
 }
 
 impl Shaper {
     pub fn new(font: Font) -> Self {
-        Shaper { font }
+        Shaper { font, cache: MeasureCache::default() }
     }
 
     pub fn shape(&self, spec: &TextSpec) -> ShapedRun {
@@ -154,14 +227,27 @@ impl Shaper {
         let mut glyphs = Vec::with_capacity(spec.text.len());
         let mut pen = 0.0f32;
         let mut first = true;
+
+        // Parse the font once for the whole run.
+        //
+        // `Font::glyph_for` and `Font::advance_em` each build a `FontRef` from
+        // the raw bytes, so going through them per character re-parsed the
+        // table directory twice per glyph. That was about half of layout, and
+        // layout is 94% of a frame. The charmap and metrics views are cheap to
+        // hold and valid for the whole run.
+        let f = self.font.font_ref();
+        let charmap = f.charmap();
+        let metrics = f.glyph_metrics(SkSize::unscaled(), LocationRef::default());
+        let upem = self.font.units_per_em();
+
         for ch in spec.text.chars() {
             if !first {
                 pen += spec.font.letter_spacing;
             }
             first = false;
-            let Some(gid) = self.font.glyph_for(ch) else { continue };
+            let Some(gid) = charmap.map(ch) else { continue };
             glyphs.push(PlacedGlyph { glyph: gid, x: pen, y: 0.0 });
-            pen += self.font.advance_em(gid) * size;
+            pen += metrics.advance_width(gid).unwrap_or(0.0) / upem * size;
         }
         ShapedRun {
             glyphs,
@@ -174,9 +260,14 @@ impl Shaper {
 }
 
 impl TextMeasure for Shaper {
-    fn measure(&mut self, spec: &TextSpec, _available_width: Option<f32>) -> Size {
+    fn measure(&mut self, spec: &TextSpec, available_width: Option<f32>) -> Size {
+        if let Some(hit) = self.cache.get(spec, available_width) {
+            return hit;
+        }
         let run = self.shape(spec);
-        Size::new(run.width, run.height)
+        let size = Size::new(run.width, run.height);
+        self.cache.put(spec, available_width, size);
+        size
     }
 }
 
@@ -244,6 +335,48 @@ mod tests {
         let run = s.shape(&TextSpec::new("A\u{10FFFF}B", SpecFont::new(12.0)));
         assert!(run.glyphs.len() <= 3);
         assert!(run.width > 0.0);
+    }
+
+    #[test]
+    fn the_cache_returns_what_shaping_would_have() {
+        // The cache is only safe if it is invisible. Measure everything twice
+        // and check the second answer against a shaper that never caches.
+        let mut cached = Shaper::new(font());
+        for text in ["ATK", "25ms", "", "RATIO", "-20", "ATK"] {
+            for size in [7.0, 9.0, 12.5] {
+                let spec = TextSpec::new(text, SpecFont::new(size));
+                let fresh = Shaper::new(font()).shape(&spec);
+                let a = cached.measure(&spec, None);
+                let b = cached.measure(&spec, None);
+                assert_eq!(a, b, "{text:?} at {size} changed on the second call");
+                assert_eq!(a, Size::new(fresh.width, fresh.height), "{text:?} at {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn size_and_spacing_are_part_of_the_key() {
+        let mut s = Shaper::new(font());
+        let a = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0)), None);
+        let b = s.measure(&TextSpec::new("ATK", SpecFont::new(20.0)), None);
+        let c = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0).tracking(4.0)), None);
+        assert!(b.w > a.w * 1.9, "size did not reach the key: {a:?} {b:?}");
+        assert!(c.w > a.w, "letter spacing did not reach the key: {a:?} {c:?}");
+    }
+
+    #[test]
+    fn the_cache_stays_bounded_and_correct_past_its_cap() {
+        // Animated readouts make endlessly new strings, so the cache clears
+        // rather than growing. Correctness must survive the clear.
+        let mut s = Shaper::new(font());
+        let spec = TextSpec::new("ATK", SpecFont::new(9.0));
+        let before = s.measure(&spec, None);
+        for i in 0..(CACHE_CAP * 2) {
+            let t = TextSpec::new(format!("{i}ms"), SpecFont::new(9.0));
+            s.measure(&t, None);
+        }
+        assert!(s.cache.map.len() <= CACHE_CAP, "cache grew to {}", s.cache.map.len());
+        assert_eq!(s.measure(&spec, None), before, "a value changed across a clear");
     }
 
     #[test]

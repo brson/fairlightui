@@ -438,18 +438,42 @@ so the mean moved 0.37 -> 0.67 and sailed under the threshold. Counting badly
 disagreeing pixels instead moves 390 -> 1569 and discriminates. Verified by
 mutation, both directions.
 
-## Known bug: the font is re-parsed per character
+## Text measurement: found by profiling, fixed
 
-`Font::glyph_for` and `Font::advance_em` each call `FontRef::new(&self.data)`,
-re-parsing the font's table directory and rebuilding the charmap or
-glyph-metrics view. **Twice per character, every frame.** Introduced in M2.
+Two separate wastes, both in the layout hot path.
 
-Measured cost: about half of layout, and layout is 94% of the frame. At 512
-sliders that is ~2.9 ms of a 6.2 ms frame. A cached charmap plus a measurement
-cache keyed by `(text, size)` should take most of it to near zero.
+**The font was re-parsed per character.** `Font::glyph_for` and
+`Font::advance_em` each called `FontRef::new(&self.data)`, rebuilding the
+table directory and the charmap or glyph-metrics view -- twice per character,
+every frame. Introduced in M2. `Shaper::shape` now parses once per run and
+reuses the views. The public per-glyph accessors stay for callers that want
+one lookup; they are simply no longer on the hot path.
 
-This is the single largest win available anywhere in the pipeline and it needs
-no architectural change. Do it before anything clever.
+**Layout asked 3072 times for 101 distinct answers.** taffy measures each node
+about twice while resolving flex, and labels like "ATK" and units like "ms"
+repeat on every row. `Shaper` now memoizes measurements.
+
+Together: text measurement went from ~2.9 ms of a 6.2 ms frame to ~150 us,
+which is within noise of doing no font work at all. The demo scene went from
+199 us to 160 us per frame, 0.96% of a 60 Hz frame.
+
+Cache design worth knowing:
+
+- Keys are **hashed (FNV-1a, as `Id` does) and the full key verified on hit**,
+  so a lookup allocates nothing and a hash collision costs a miss rather than
+  a wrong size. Verified by mutation: dropping `size` from both the hash and
+  the check fails three tests.
+- `available_width` is in the key even though nothing wraps yet, so adding
+  wrapping later cannot silently serve a size measured against a different
+  constraint.
+- The cache **clears wholesale past 512 entries** rather than evicting.
+  Animated readouts make endlessly new strings ("25ms", "26ms"), so it would
+  otherwise grow forever; nearly all the win is within a single frame, so
+  discarding across frames costs almost nothing.
+
+The lesson worth keeping: the guess was "8% of layout, not worth it", and
+counting the calls said 97% of them were duplicates. Two minutes of
+instrumentation changed the decision.
 
 ## Performance profile
 

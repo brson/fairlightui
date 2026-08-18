@@ -130,7 +130,7 @@ or not.
 
 ### 2.2a Where the time actually goes
 
-`examples/stages.rs`, at 512 sliders / 2049 commands:
+`examples/stages.rs`, at 512 sliders / 2049 commands, as first measured:
 
 | stage | cost | share |
 | --- | --- | --- |
@@ -138,19 +138,27 @@ or not.
 | **layout (taffy + text)** | **6179 us** | **94%** |
 | flatten (tree -> display list) | 123 us | 2% |
 
-and re-running layout with metrics that do no font work gives 3268 us, so
-**about half of layout is text measurement**.
+and re-running layout with metrics that do no font work gave 3268 us, so
+**about half of layout was text measurement**.
 
 This contradicts the obvious guess and is the reason to keep the benches. The
 two stages that would parallelise trivially are, together, 6% of the frame.
 
+**Since fixed** (see the ladder's item 1, now done): layout is about 3870 us
+and text measurement is ~150 us, within noise of doing no font work at all.
+The frame is now taffy plus a little. Note the machine is a shared container
+and run-to-run variance is +/-20%, so only *within-run* comparisons of
+`layout` against `nofont` are trustworthy.
+
 The optimisation ladder, cheapest first, none of which needs an architectural
 change:
 
-1. **Cache font tables and text measurements.** See the known bug in
-   `fairlightui-progress.md`: `Font::glyph_for` and `Font::advance_em` each
-   re-parse the font, twice per character per frame. Largest single win.
-2. **Skip idle frames.** Most UIs are idle most of the time.
+1. ~~**Cache font tables and text measurements.**~~ **Done.** Two separate
+   wins: parse the font once per run rather than twice per character, and
+   memoize measurements, since layout asks 3072 times for 101 distinct
+   answers. Together ~20x off text measurement.
+2. **Skip idle frames.** Most UIs are idle most of the time. Now the cheapest
+   remaining win, and the viewer still spins under `ControlFlow::Poll`.
 3. **Retain taffy's tree and `mark_dirty`.** taffy is built for this; we throw
    its cached measurements away every frame.
 4. **Virtualize long lists.**

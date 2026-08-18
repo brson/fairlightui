@@ -34,10 +34,20 @@ fn build(n: usize) -> Builder {
     b
 }
 
+/// Counts measure calls, to tell a per-node cost from a repeated-call one.
+struct Counting<'a> { inner: &'a mut dyn fairlightui_core::text::TextMeasure, calls: usize, distinct: std::collections::HashSet<(String, u32)> }
+impl fairlightui_core::text::TextMeasure for Counting<'_> {
+    fn measure(&mut self, spec: &fairlightui_core::text::TextSpec, w: Option<f32>) -> Size {
+        self.calls += 1;
+        self.distinct.insert((spec.text.to_string(), spec.font.size.to_bits()));
+        self.inner.measure(spec, w)
+    }
+}
+
 fn main() {
     let mut m = fairlightui_text::bundled::shaper();
     let vp = Size::new(2400.0, 1600.0);
-    println!("{:>8} {:>10} {:>10} {:>10} {:>10} {:>12}", "sliders", "build us", "layout us", "flatten us", "cmds", "nofont us");
+    println!("{:>8} {:>10} {:>10} {:>10} {:>10} {:>12} {:>7} {:>9}", "sliders", "build us", "layout us", "flatten us", "cmds", "nofont us", "measures", "distinct");
     for n in [32usize, 128, 512] {
         let reps = 200;
         for _ in 0..10 { std::hint::black_box(build(n)); }
@@ -64,6 +74,9 @@ fn main() {
         let t = std::time::Instant::now();
         for _ in 0..reps { std::hint::black_box(layout::solve(tree, vp, &mut fixed)); }
         let tfix = t.elapsed().as_secs_f64() * 1e6 / reps as f64;
-        println!("{n:>8} {tb:>10.0} {tl:>10.0} {tf:>10.0} {cmds:>10} {tfix:>12.0}");
+        let mut c = Counting { inner: &mut m, calls: 0, distinct: Default::default() };
+        let _ = layout::solve(tree, vp, &mut c);
+        let (calls, distinct) = (c.calls, c.distinct.len());
+        println!("{n:>8} {tb:>10.0} {tl:>10.0} {tf:>10.0} {cmds:>10} {tfix:>12.0} {calls:>7} {distinct:>9}");
     }
 }
