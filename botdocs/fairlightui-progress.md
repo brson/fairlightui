@@ -550,6 +550,38 @@ next frame draws.
 One test asserts the meters still animate while the controls hold still.
 Conflating outputs with controls is how a knob ends up drifting on its own.
 
+## Slider sensitivity: the declared rect is the travel
+
+Reported as "the mouse velocity on the sliders is too fast". It was: **ten
+pixels of mouse swept the entire parameter.**
+
+`travelling_thumb` declared the id and semantics on the *thumb*, a 10 px dot,
+and `Travel::infer` takes a slider's sensitivity from the width of the rect
+that declared it. So travel was 10 px instead of the track's 96.
+
+Now declared on the travel box -- the container whose width is exactly the
+distance the thumb's centre moves. Config sliders went 10 -> 96 px, the
+response slider 16 -> 128, and the thumb now tracks the pointer 1:1, which is
+correct by construction rather than by a tuned constant.
+
+It also makes the whole track grabbable instead of a 10 px dot, which is what
+every slider does.
+
+**The UX audit had already caught this and nobody noticed.**
+`compressor_audit.txt` carried the line
+
+```
+Slider "RESPONSE" at (412, 245) 16x16: no dimension reaches the 28 inline-control minimum
+```
+
+as an accepted finding. It was reporting a real defect -- the control declared
+itself to be the size of its thumb -- and it had been snapshotted as known and
+tolerated. Worth remembering when reading that file: an accepted audit line is
+a deferred bug, not a false positive.
+
+Pinned by `a_sliders_thumb_tracks_the_pointer_one_to_one` and, from the other
+side and cheaply, `a_slider_declares_its_track_rather_than_its_thumb`.
+
 ## Paths: stroked, and a bug they exposed
 
 `fairlightui-core/src/path.rs` flattens; `stroke_vs`/`stroke_fs` in the shader

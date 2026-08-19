@@ -131,6 +131,87 @@ fn a_config_slider_drags_along_its_track() {
     assert!(m.attack <= 1.0);
 }
 
+/// The semantics entry a control declared, so a test can ask how big the
+/// thing the router measures actually is.
+fn entry_of(id: fairlightui_core::node::Id, m: &Model) -> fairlightui_core::display::SemanticEntry {
+    demo::scene(m, 0.0)
+        .display
+        .semantics
+        .iter()
+        .find(|e| e.id == Some(id))
+        .unwrap_or_else(|| panic!("{id:?} is not in the demo"))
+        .clone()
+}
+
+#[test]
+fn a_sliders_thumb_tracks_the_pointer_one_to_one() {
+    // The property that makes a slider feel like a slider: move the mouse a
+    // third of the way along the track and the value moves a third.
+    //
+    // This regressed badly once. The semantics were declared on the *thumb*,
+    // a 10px dot, and input infers travel from the rect that declared it -- so
+    // ten pixels of mouse swept the entire parameter. Declaring on the travel
+    // box instead makes the mapping correct by construction.
+    let mut m = Model::default();
+    let id = demo::ID_CFG.indexed(0);
+    let track = entry_of(id, &m).rect;
+    m.attack = 0.0;
+
+    let mut ui = Ui::new();
+    let start = Point::new(track.x, track.y + track.h / 2.0);
+    let third = Point::new(track.x + track.w / 3.0, start.y);
+    gesture(&mut m, &mut ui, &[Event::down(start, 0.0), Event::moved(third, 0.1)]);
+    assert!((m.attack - 1.0 / 3.0).abs() < 0.01, "a third along gave {}", m.attack);
+
+    // And the full width is the full range, no more and no less.
+    let mut m = Model::default();
+    m.attack = 0.0;
+    let mut ui = Ui::new();
+    let end = Point::new(track.x + track.w, start.y);
+    gesture(&mut m, &mut ui, &[Event::down(start, 0.0), Event::moved(end, 0.1)]);
+    assert!((m.attack - 1.0).abs() < 1e-4, "the full track gave {}", m.attack);
+}
+
+#[test]
+fn a_slider_declares_its_track_rather_than_its_thumb() {
+    // Guards the same bug from the other side, and cheaply: whatever the
+    // layout does, the rect a slider declares must be a track-shaped thing and
+    // not a dot.
+    let m = Model::default();
+    for id in [demo::ID_CFG.indexed(0), demo::ID_CFG.indexed(3), demo::ID_RESP] {
+        let r = entry_of(id, &m).rect;
+        assert!(r.w > 40.0, "{id:?} declares a {}px travel; that is a thumb", r.w);
+        assert!(r.w > r.h * 3.0, "{id:?} is {}x{}, not a horizontal track", r.w, r.h);
+    }
+}
+
+#[test]
+fn a_slider_can_be_grabbed_anywhere_on_its_track() {
+    // Not just on the thumb. Clicking the track at rest must start a gesture.
+    let mut m = Model::default();
+    let id = demo::ID_CFG.indexed(1);
+    let track = entry_of(id, &m).rect;
+    let mut ui = Ui::new();
+    // Far from the thumb, which sits at 0.12 of the way along.
+    let far = Point::new(track.x + track.w * 0.9, track.y + track.h / 2.0);
+    let out = gesture(&mut m, &mut ui, &[Event::down(far, 0.0)]);
+    assert_eq!(out, vec![Action::Begin { id }], "the track is not grabbable");
+}
+
+#[test]
+fn grabbing_the_track_does_not_jump_the_value() {
+    // Grab-relative, so pressing at the far end of the track must not snap the
+    // value there. It moves from where it was.
+    let mut m = Model::default();
+    let id = demo::ID_CFG.indexed(1);
+    let before = m.release;
+    let track = entry_of(id, &m).rect;
+    let mut ui = Ui::new();
+    let far = Point::new(track.x + track.w * 0.9, track.y + track.h / 2.0);
+    gesture(&mut m, &mut ui, &[Event::down(far, 0.0)]);
+    assert_eq!(m.release, before, "pressing the track jumped the value");
+}
+
 #[test]
 fn clicking_a_tab_selects_it() {
     let mut m = Model::default();

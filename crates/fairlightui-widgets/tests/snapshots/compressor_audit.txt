@@ -1,4 +1,3 @@
-Slider "RESPONSE" at (412, 245) 16x16: no dimension reaches the 28 inline-control minimum
 Button "MAIN" at (26, 284) 60x28: height 28.0 is below the 32 button minimum
 Button "CONFIG" at (88, 284) 60x28: height 28.0 is below the 32 button minimum
 Button "FX" at (150, 284) 60x28: height 28.0 is below the 32 button minimum

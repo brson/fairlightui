@@ -402,23 +402,30 @@ struct ThumbSpec {
 /// a negative margin of half a thumb centers the thumb on it rather than
 /// starting it there. This is why [`Position::Absolute`] insets take a [`Dim`].
 fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
+    // The id and semantics go on the travel box, not on the thumb.
+    //
+    // Two reasons, and the first is a correctness one. Input infers a slider's
+    // sensitivity from the width of the rect that declared it, and this box is
+    // *exactly* the distance the thumb's centre moves. Declaring on the thumb
+    // instead made a 10 px dot the travel, so ten pixels of mouse swept the
+    // whole parameter.
+    //
+    // The second is that grabbing anywhere on the track should work, which is
+    // what every slider does and what a 10 px target does not.
     b.child(
-        Node::new(Style::stack().pin_x(t.size / 2.0, t.size / 2.0).at_y(0.0).h(t.row_h)),
+        Node::new(Style::stack().pin_x(t.size / 2.0, t.size / 2.0).at_y(0.0).h(t.row_h))
+            .id(t.id)
+            .semantics(t.semantics),
         |b| {
             let mut style = Style::stack()
                 .at_frac_x(t.frac.clamp(0.0, 1.0), (t.row_h - t.size) / 2.0)
                 .size(t.size, t.size);
             style.margin = Edges { left: -t.size / 2.0, ..Edges::ZERO };
-            b.leaf(
-                Node::rounded(style, t.color, t.size / 2.0)
-                    .id(t.id)
-                    .surface(theme::emissive(
-                        t.color.strength * 0.4,
-                        elevation::SLIDER_THUMB,
-                        Profile::Dome,
-                    ))
-                    .semantics(t.semantics),
-            );
+            b.leaf(Node::rounded(style, t.color, t.size / 2.0).surface(theme::emissive(
+                t.color.strength * 0.4,
+                elevation::SLIDER_THUMB,
+                Profile::Dome,
+            )));
         },
     );
 }
