@@ -380,30 +380,26 @@ fn fetch_curve(i: u32) -> array<vec2<f32>, 3> {
     return array<vec2<f32>, 3>(t0.xy, t0.zw, t1.xy);
 }
 
-@fragment
-fn glyph_fs(in: GlyphOut) -> RectTargets {
-    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
-        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
-        discard;
-    }
-
-    let size = in.origin.z;
-    // Screen to em space, relative to the glyph's origin. Font y grows upward.
-    let e = vec2<f32>(
-        (in.screen.x - in.origin.x) / size,
-        -(in.screen.y - in.origin.y) / size,
-    );
-
-    let first = u32(in.range.x + 0.5);
-    let count = u32(in.range.y + 0.5);
+// Coverage from rays cast along one axis.
+//
+// `vertical` swaps x and y, which is the paper's second pass. A single axis
+// cannot resolve features parallel to it: the bottom bar of an L at 6 px is
+// thinner than a pixel, so a horizontal ray either lands inside it and reports
+// full coverage or misses and reports none. The bar flickers with sub-pixel
+// position and, at small sizes, mostly vanishes -- "SLOW" rendered as "SI OW".
+fn slug_axis(e: vec2<f32>, first: u32, count: u32, size: f32, vertical: bool) -> f32 {
     var coverage = 0.0;
-
     for (var k = 0u; k < count; k = k + 1u) {
         let c = fetch_curve(first + k);
         // Translate so the pixel being shaded is at the origin.
-        let q0 = c[0] - e;
-        let q1 = c[1] - e;
-        let q2 = c[2] - e;
+        var q0 = c[0] - e;
+        var q1 = c[1] - e;
+        var q2 = c[2] - e;
+        if (vertical) {
+            q0 = q0.yx;
+            q1 = q1.yx;
+            q2 = q2.yx;
+        }
 
         // Classify on the signs of the y coordinates alone. This is the
         // paper's contribution: no range test on t, so no precision failure
@@ -444,8 +440,32 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
             coverage = coverage - clamp(size * (ax * t1 * t1 - 2.0 * bx * t1 + q0.x) + 0.5, 0.0, 1.0);
         }
     }
+    return coverage;
+}
 
-    let alpha = clamp(abs(coverage), 0.0, 1.0) * in.color.a;
+@fragment
+fn glyph_fs(in: GlyphOut) -> RectTargets {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let size = in.origin.z;
+    // Screen to em space, relative to the glyph's origin. Font y grows upward.
+    let e = vec2<f32>(
+        (in.screen.x - in.origin.x) / size,
+        -(in.screen.y - in.origin.y) / size,
+    );
+
+    let first = u32(in.range.x + 0.5);
+    let count = u32(in.range.y + 0.5);
+
+    // Both axes, averaged. Swapping x and y mirrors every contour, so the two
+    // windings come out with opposite sign -- take each magnitude rather than
+    // summing, or they cancel.
+    let horizontal = abs(slug_axis(e, first, count, size, false));
+    let vertical = abs(slug_axis(e, first, count, size, true));
+    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * in.color.a;
     if (alpha <= 0.0) {
         discard;
     }

@@ -919,10 +919,10 @@ checking the layout against the source arithmetic by hand.
 - **M2 was the risk, and it landed.** Porting Slug's fragment shader to WGSL
   was the one genuinely novel piece and it works; the atlas fallback was never
   needed and is not built. Two simplifications were taken deliberately and are
-  recorded where they live: horizontal rays only (the paper's vertical pass
-  guards near-horizontal edges, which UI text at these sizes has not needed),
-  and no bands (an acceleration structure whose split variant the paper says
-  hurts at small sizes).
+  recorded where they live. One has since been reversed: horizontal rays alone
+  dropped the bottom bar of an L at 6 px, so both axes are cast and averaged
+  after all. The other stands -- no bands, an acceleration structure whose
+  split variant the paper says hurts at small sizes.
 - **parley is deferred, not rejected.** M2 ships one-line layout over skrifa
   advances. Text *input* is out of MVP scope, so parley's editor buys nothing
   yet, and the novel risk was the shader rather than the layout. `Shaper` is

@@ -325,9 +325,25 @@ and not a defect.
 
 Both are recorded next to the code, not just here.
 
-- **Horizontal rays only.** The paper also casts vertical rays to guard
-  near-horizontal edges. UI text at these sizes has not needed it. If a
-  near-horizontal stem ever drops out, this is why.
+- ~~**Horizontal rays only.**~~ **Reversed; it did need it.** "SLOW" rendered
+  as "SI OW" at 6 px: the bottom bar of an L is half a pixel tall, and a
+  horizontal ray antialiases *along* itself rather than across, so for a
+  horizontal edge it is binary -- the ray either lands inside the bar and
+  reports full coverage or misses and reports none. Measured across eight
+  sub-pixel offsets, a single axis gave `[8, 0, 0, 0, 3, 8, 8, 8]`: gone
+  entirely at three of eight positions.
+
+  Both axes are now cast and averaged, which is the paper's second pass. Note
+  what that does and does not buy: the same bar measures 2.01 to 5.99 against
+  an honest 4.0, because the vertical pass sees it correctly while the
+  horizontal one is still binary. So averaging **damps** the anisotropy rather
+  than removing it, and the floor is what matters -- it is well clear of zero.
+  Removing it again is caught by `a_sub_pixel_bar_never_disappears_whatever_-`
+  `its_position`.
+
+  Cost: the per-fragment curve loop runs twice. Not separately measured; glyph
+  fragments are a small share of a UI frame and correctness at 6 px is not
+  optional.
 - **No bands.** Bands are the paper's acceleration structure, and it notes the
   split variant actively *hurts* at small sizes. UI text is 6-14 px, where a
   glyph has tens of curves and the straightforward loop is affordable.

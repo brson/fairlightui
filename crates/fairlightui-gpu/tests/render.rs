@@ -666,3 +666,129 @@ fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
         }
     });
 }
+
+// ---------------------------------------------------------------------------
+// Sub-pixel features, which is why rays are cast along both axes
+// ---------------------------------------------------------------------------
+
+/// A closed rectangle in em space, as four straight quadratics.
+///
+/// Stands in for the bottom bar of an L without needing a font. Wound
+/// counter-clockwise in font space, where y grows upward.
+fn bar_glyph(y0: f32, y1: f32) -> Vec<[f32; 6]> {
+    let seg = |a: [f32; 2], b: [f32; 2]| {
+        [a[0], a[1], (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, b[0], b[1]]
+    };
+    vec![
+        seg([0.1, y0], [0.9, y0]),
+        seg([0.9, y0], [0.9, y1]),
+        seg([0.9, y1], [0.1, y1]),
+        seg([0.1, y1], [0.1, y0]),
+    ]
+}
+
+/// Render one glyph of `curves` at `size`, with its origin at `origin`.
+fn shoot_glyph(r: &mut Renderer, curves: Vec<[f32; 6]>, bounds: [f32; 4], size: f32, origin: [f32; 2]) -> Image {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::text(
+            Style::inset_fill(0.0),
+            TextSpec::new("x", fairlightui_core::text::Font::new(size)),
+            Color::WHITE,
+        ));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    let list = display::flatten(tree, &l);
+    let cmd = list.cmds.iter().position(|c| matches!(c, Cmd::Text { .. })).unwrap() as u32;
+    let count = curves.len() as u32;
+    let atlas = fairlightui_gpu::GlyphAtlas {
+        curves,
+        placements: vec![fairlightui_gpu::GlyphPlacement {
+            cmd,
+            origin,
+            font_size: size,
+            bounds,
+            first_curve: 0,
+            curve_count: count,
+        }],
+    };
+    let mats = materials();
+    r.render_to_image(
+        &Frame {
+            display: &list,
+            materials: &mats,
+            lighting: Lighting::STUDIO,
+            transform: OutputTransform::Sdr,
+            glyphs: &atlas,
+        },
+        W,
+        H,
+    )
+}
+
+/// Total coverage, as a stand-in for how much of the shape survived.
+fn total_alpha(img: &Image) -> f32 {
+    img.pixels.chunks_exact(4).map(|p| p[3] as f32 / 255.0).sum()
+}
+
+#[test]
+fn a_bar_thinner_than_a_pixel_still_draws() {
+    // Horizontal rays alone cannot see this: the ray either lands inside the
+    // bar and reports full coverage or misses entirely. At 10px this bar is
+    // half a pixel tall, and with one axis it vanished for most sub-pixel
+    // positions -- which is why "SLOW" rendered as "SI OW".
+    gpu_test!(r, {
+        let img = shoot_glyph(&mut r, bar_glyph(0.10, 0.15), [0.1, 0.10, 0.9, 0.15], 10.0, [10.0, 40.0]);
+        let a = total_alpha(&img);
+        assert!(a > 1.0, "a half-pixel bar produced {a} coverage; it dropped out");
+    });
+}
+
+#[test]
+fn a_sub_pixel_bar_never_disappears_whatever_its_position() {
+    // The defect was not only that the bar vanished at one offset but that it
+    // came and went with sub-pixel placement.
+    //
+    // Averaging two axes damps that; it does not remove it, and the numbers
+    // say why. The bar is 8 px wide and half a pixel tall, so the honest
+    // answer is 4.0. A horizontal ray antialiases *along* itself, not across,
+    // so for a horizontal edge it is binary: 0 or 8. The vertical pass sees
+    // the bar properly and returns 4. Averaged, that is 2 or 6 -- measured
+    // exactly, 2.01 to 5.99.
+    //
+    // So this asserts the property that matters, which is that the floor is
+    // well clear of zero. Going back to one axis puts it at zero.
+    gpu_test!(r, {
+        let mut seen = Vec::new();
+        for i in 0..8 {
+            let dy = i as f32 / 8.0;
+            let img = shoot_glyph(
+                &mut r,
+                bar_glyph(0.10, 0.15),
+                [0.1, 0.10, 0.9, 0.15],
+                10.0,
+                [10.0, 40.0 + dy],
+            );
+            seen.push(total_alpha(&img));
+        }
+        let lo = seen.iter().copied().fold(f32::MAX, f32::min);
+        let hi = seen.iter().copied().fold(0.0f32, f32::max);
+        assert!(lo > 1.5, "the bar disappeared at some offset: {seen:?}");
+        assert!(hi / lo < 3.5, "coverage swings {lo} to {hi}; worse than two-axis averaging");
+    });
+}
+
+#[test]
+fn a_thick_bar_is_unaffected_by_the_second_axis() {
+    // Averaging two axes must not thin down shapes that were already fine.
+    // A bar several pixels tall should come out essentially solid.
+    gpu_test!(r, {
+        let img = shoot_glyph(&mut r, bar_glyph(0.1, 0.6), [0.1, 0.1, 0.9, 0.6], 40.0, [8.0, 50.0]);
+        // 0.8 x 0.5 em at 40px is 32 x 20 px, so about 640 covered pixels.
+        let a = total_alpha(&img);
+        assert!(a > 500.0, "a solid bar only reached {a} coverage");
+        // And its interior is fully opaque, not half-covered by the averaging.
+        assert_eq!(pixel(&img, 24, 32)[3], 255, "the interior is not solid");
+    });
+}
