@@ -87,11 +87,13 @@ fn a_proportional_window_has_no_border() {
 #[test]
 fn a_taller_window_letterboxes_rather_than_stretching() {
     let Some(mut r) = renderer() else { return };
-    let (w, h) = (840, 680);
+    // Derived from the demo rather than hardcoded: the scene's own width and
+    // twice its height, so "exactly half covered" holds by construction
+    // whatever the demo grows into.
+    let (w, h) = (demo::WIDTH as u32, demo::HEIGHT as u32 * 2);
     let px = shoot(&mut r, w, h);
 
-    // The scene is 840x340 fitted into 840x680: scale 1, centred, so exactly
-    // half the height is content and the rest is border.
+    // Scale 1, centred, so exactly half the height is content.
     let f = Fit::contain(natural(), Size::new(w as f32, h as f32));
     assert_eq!(f.scale, 1.0);
     let c = covered(&px);
@@ -109,7 +111,7 @@ fn a_taller_window_letterboxes_rather_than_stretching() {
 #[test]
 fn a_wider_window_pillarboxes() {
     let Some(mut r) = renderer() else { return };
-    let (w, h) = (1680, 340);
+    let (w, h) = (demo::WIDTH as u32 * 2, demo::HEIGHT as u32);
     let px = shoot(&mut r, w, h);
     let col_covered = |x: u32| {
         (0..h).filter(|y| px[((y * w + x) * 4 + 3) as usize] > 0).count() as f32 / h as f32

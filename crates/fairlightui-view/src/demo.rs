@@ -15,7 +15,12 @@ use fairlightui_widgets::theme::{self, elevation, material};
 use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
 
 pub const WIDTH: f32 = 840.0;
-pub const HEIGHT: f32 = 340.0;
+/// The compressor itself.
+pub const DEVICE_H: f32 = 340.0;
+/// A band beneath it for the reference swatches, which are not part of the
+/// device and should not sit on top of it.
+pub const SWATCH_H: f32 = 68.0;
+pub const HEIGHT: f32 = DEVICE_H + SWATCH_H;
 
 /// Everything the user can change.
 ///
@@ -135,7 +140,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
     let mut b = Builder::new();
     let tree = b.build(Node::fill(Style::stack().fill(), theme::BG_BACKDROP), |b| {
         b.child(
-            Node::fill(Style::row().size(WIDTH, HEIGHT).gap(1.0).clip(), theme::BG),
+            Node::fill(Style::row().size(WIDTH, DEVICE_H).gap(1.0).clip(), theme::BG),
             |b| {
                 // Left: a knob on a panel.
                 fairlightui_widgets::panel_with(b, Style::stack().w(200.0), false, |b| {
@@ -247,7 +252,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
 
         // A row of buttons along the bottom, one lit.
         b.child(
-            Node::new(Style::row().at(6.0, HEIGHT - 40.0).gap(4.0)),
+            Node::new(Style::row().at(6.0, DEVICE_H - 40.0).gap(4.0)),
             |b| {
                 for (i, name) in ["MAIN", "CONFIG", "FX"].into_iter().enumerate() {
                     fairlightui_widgets::toolbar_button(b, ID_BTN.indexed(i), name, i == m.tab, 1.0);
@@ -255,42 +260,73 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
             },
         );
 
-        // A swatch strip: the same accent at rising drive, so the effect of
-        // headroom is visible at a glance.
-        b.child(Node::new(Style::row().at(240.0, HEIGHT - 34.0).gap(3.0)), |b| {
-            for i in 0..8 {
-                let k = (i as f32 + 1.0) / 4.0;
-                b.leaf(
-                    Node::rounded(
-                        Style::stack().size(22.0, 22.0),
-                        theme::ACCENT_INPUT,
-                        4.0,
-                    )
-                    .surface(theme::emissive(
-                        theme::ACCENT_INPUT.strength * k,
-                        elevation::BUTTON,
-                        Profile::Bevel(2.0),
-                    )),
-                );
-            }
-        });
+        // Reference swatches, in a band of their own below the device.
+        //
+        // These are not part of the compressor. They are here because this
+        // toolkit's whole premise is physical shading, and a number in a test
+        // cannot show what emission drive or a material actually looks like on
+        // a GPU. They used to be dropped on top of the meters, unlabelled,
+        // which made them read as a rendering fault rather than a reference.
+        b.child(
+            Node::new(
+                Style::row()
+                    .at(0.0, DEVICE_H)
+                    .size(WIDTH, SWATCH_H)
+                    .padding(Edges::all(8.0))
+                    .gap(28.0)
+                    .align(Align::Center),
+            ),
+            |b| {
+                b.child(Node::new(Style::column().gap(4.0)), |b| {
+                    fairlightui_widgets::heading(b, "EMISSION 0.25x - 2x", 7.0, theme::TEXT_LABEL, 1.0);
+                    b.child(Node::new(Style::row().gap(3.0)), |b| {
+                        for i in 0..8 {
+                            let k = (i as f32 + 1.0) / 4.0;
+                            b.leaf(
+                                Node::rounded(
+                                    Style::stack().size(22.0, 22.0),
+                                    theme::ACCENT_INPUT,
+                                    4.0,
+                                )
+                                // Multiples of diffuse white, straddling what
+                                // SDR can pay for. Sweeping multiples of
+                                // INDICATOR instead put every swatch far above
+                                // the clamp, so all eight came out identical --
+                                // truthful, but it read as a broken gradient.
+                                .surface(theme::emissive(
+                                    k,
+                                    elevation::BUTTON,
+                                    Profile::Bevel(2.0),
+                                )),
+                            );
+                        }
+                    });
+                });
 
-        // And a material strip: one colour, four materials, so roughness and
-        // metalness are comparable side by side.
-        b.child(Node::new(Style::row().at(460.0, HEIGHT - 34.0).gap(3.0)), |b| {
-            for (albedo, mat) in [
-                (theme::BG_PANEL, material::PLASTIC),
-                (theme::KNOB_SURFACE, material::ANODISED),
-                (theme::TEXT_LABEL, material::PAINT),
-                (Albedo::unchecked(theme::BARE_METAL), material::BARE_ALUMINIUM),
-            ] {
-                b.leaf(
-                    Node::rounded(Style::stack().size(22.0, 22.0), albedo, 11.0).surface(
-                        theme::reflective(mat, elevation::KNOB, Profile::Dome),
-                    ),
-                );
-            }
-        });
+                b.child(Node::new(Style::column().gap(4.0)), |b| {
+                    fairlightui_widgets::heading(b, "MATERIALS", 7.0, theme::TEXT_LABEL, 1.0);
+                    b.child(Node::new(Style::row().gap(3.0)), |b| {
+                        // One shape, four materials, so roughness and metalness
+                        // are comparable side by side.
+                        for (albedo, mat) in [
+                            (theme::BG_PANEL, material::PLASTIC),
+                            (theme::KNOB_SURFACE, material::ANODISED),
+                            (theme::TEXT_LABEL, material::PAINT),
+                            (Albedo::unchecked(theme::BARE_METAL), material::BARE_ALUMINIUM),
+                        ] {
+                            b.leaf(
+                                Node::rounded(Style::stack().size(22.0, 22.0), albedo, 11.0)
+                                    .surface(theme::reflective(
+                                        mat,
+                                        elevation::KNOB,
+                                        Profile::Dome,
+                                    )),
+                            );
+                        }
+                    });
+                });
+            },
+        );
     });
 
     let layout = layout::solve(tree, size, metrics);
