@@ -649,13 +649,22 @@ session that a test needed mutation to prove it was testing anything.
   unconditionally. `Butt` and `Square` need per-segment end handling. Nothing in
   the ported UIs asks for them.
 
-## Wanted but not designed: a UI description format
+## The UI description format: sketched, not built
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.
-A user-facing format for describing a GUI sits **above** it: a declarative
-authoring language that produces the node tree, in the position `.slint` files
-occupy today. That is a separate milestone and has not been designed. Until it
-exists, the viewer is fed by hardcoded example scenes.
+A user-facing format for describing a GUI sits **above** it, where `.slint`
+files are today. First design pass is in `fairlightui-language.md`.
+
+The two findings worth carrying even if the design changes:
+
+- **It is far smaller than Slint's language**, because intents mean no
+  callbacks, rebuild-per-frame means no reactivity, and a single writer means
+  no two-way bindings. That is most of what makes a UI language a compiler.
+- **A `.fui` file can be self-sufficient.** Since intents address controls by
+  id, a generic `model[id] = v` apply makes any document fully interactive with
+  no Rust at all. One file, one window, no build -- which is the whole point.
+
+Until it exists, the viewer is fed by `demo.rs`.
 
 ## Not started
 
