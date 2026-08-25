@@ -8,7 +8,8 @@
 
 use crate::text::Str;
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// What a node is, for consumers that need meaning rather than pixels.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Role {
@@ -30,7 +31,8 @@ pub enum Role {
     ListItem,
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// The actions a node accepts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Actions(u16);
@@ -69,7 +71,8 @@ impl core::ops::BitOr for Actions {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// A node's current value, for controls that have one.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Value {
@@ -79,7 +82,8 @@ pub struct Value {
     pub display: Str,
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// The meaning of a node, as declared by the widget that built it.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Semantics {

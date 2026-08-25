@@ -815,9 +815,12 @@ crates/
 Rules from day one, because they are cheap now and expensive later:
 
 - **No synth4 dependency, in any direction, ever.** This moves out.
-- **No `rmx`.** The workspace uses rustmax in the CLI and DSP crates; a
-  reusable UI toolkit wants a minimal dependency footprint. Applications built
-  on fairlightui use rustmax freely.
+- **Third-party crates come in through `rmx`.** The workspace reaches rustmax's
+  re-exports rather than depending on the underlying crates directly, and
+  fairlightui follows that convention like everything else. Crates rustmax does
+  not re-export -- taffy, skrifa, wgpu, winit -- stay direct dependencies. Keep
+  the set small anyway: a reusable UI toolkit wants a modest dependency
+  footprint, and `rmx` is one crate but not a light one.
 - **Windowing stays outside the toolkit.** fairlightui consumes events and
   produces a display list. It does not own a window, an event loop, or a GL
   context.

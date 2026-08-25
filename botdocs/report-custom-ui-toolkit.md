@@ -283,9 +283,11 @@ crate from day one, not a module in `synth4-gui`:
 - Windowing stays out of the toolkit. `synth4-gui` keeps the baseview
   integration for plugins; desktop apps use winit. The toolkit consumes
   events and produces a display list; it does not own a window.
-- **No `rmx` dependency.** The workspace uses rustmax in the CLI and DSP
-  crates, but a reusable UI toolkit should have a minimal dependency
-  footprint. Applications built on it can use rustmax freely.
+- **Third-party crates come in through `rmx`.** The workspace reaches
+  rustmax's re-exports rather than the underlying crates directly, and the
+  toolkit follows that convention. Crates rustmax does not re-export stay
+  direct dependencies. Keep the set small regardless: a reusable UI toolkit
+  should have a modest dependency footprint.
 
 ## 8. Staging
 

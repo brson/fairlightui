@@ -10,9 +10,10 @@ description = "Scene model, layout and display list for the fairlightui toolkit"
 # must never depend on a synth4 crate: fairlightui moves to its own repository.
 [features]
 # Off by default: the wire format is opt-in, so an application that only
-# builds and renders scenes keeps a one-crate dependency tree.
-serde = ["dep:serde"]
+# builds and renders scenes keeps a one-crate dependency tree. Enabling it
+# pulls in `rmx`, which is a large tree.
+serde = ["dep:rmx"]
 
 [dependencies]
-serde = { version = "1", optional = true, default-features = false, features = ["derive", "alloc", "rc"] }
+rmx = { workspace = true, optional = true }
 taffy = { version = "0.10", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }

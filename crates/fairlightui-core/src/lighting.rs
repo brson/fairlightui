@@ -76,7 +76,8 @@ pub mod metal_f0 {
     pub const TITANIUM: [f32; 3] = [0.5419, 0.4968, 0.4494];
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// A single key light plus uniform ambient.
 ///
 /// Deliberately minimal. The UI is a flat plane seen head-on, so a full

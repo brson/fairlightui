@@ -58,15 +58,15 @@ impl std::fmt::Display for Str {
 /// since a `&'static str` cannot be produced at runtime; equality is by
 /// content, so nothing downstream can tell.
 #[cfg(feature = "serde")]
-impl serde::Serialize for Str {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+impl rmx::serde::Serialize for Str {
+    fn serialize<S: rmx::serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(self.as_str())
     }
 }
 
 #[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Str {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+impl<'de> rmx::serde::Deserialize<'de> for Str {
+    fn deserialize<D: rmx::serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         Ok(Str::Shared(String::deserialize(d)?.into()))
     }
 }
@@ -89,7 +89,8 @@ impl Default for Str {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// Horizontal alignment of text within its box.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TextAlign {
@@ -99,7 +100,8 @@ pub enum TextAlign {
     Right,
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// Vertical alignment of text within its box.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TextValign {
@@ -109,7 +111,8 @@ pub enum TextValign {
     Bottom,
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// What to do when text does not fit its box.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Overflow {
@@ -118,7 +121,8 @@ pub enum Overflow {
     Elide,
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// Font selection and metrics-affecting attributes.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Font {
@@ -152,7 +156,8 @@ impl Font {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// Everything needed to lay out and draw a run of text.
 ///
 /// In M2 the display list will carry positioned glyphs rather than this, and

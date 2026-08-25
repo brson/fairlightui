@@ -1,6 +1,7 @@
 //! Geometric primitives, in logical pixels with a top-left origin.
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// A point in logical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Point {
@@ -16,7 +17,8 @@ impl Point {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// A width and height in logical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Size {
@@ -32,7 +34,8 @@ impl Size {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// An axis-aligned rectangle in logical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rect {
@@ -120,7 +123,8 @@ impl Rect {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// Per-corner radii, ordered clockwise from the top left.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Corners {

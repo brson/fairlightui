@@ -9,4 +9,4 @@ description = "The fairlightui scene file format"
 [dependencies]
 fairlightui-core = { path = "../fairlightui-core", features = ["serde"] }
 postcard = { version = "1", features = ["alloc"] }
-serde = { version = "1", default-features = false, features = ["derive", "alloc", "rc"] }
+rmx.workspace = true

@@ -6,7 +6,8 @@
 
 use crate::text::Str;
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// How elevation varies across a shape's interior.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Profile {
@@ -24,7 +25,8 @@ pub enum Profile {
     Groove(f32),
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// An index into the [`MaterialTable`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, PartialOrd, Ord)]
 pub struct MaterialId(pub u8);
@@ -34,7 +36,8 @@ impl MaterialId {
     pub const DEFAULT: MaterialId = MaterialId(0);
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// The physical description of a primitive's surface.
 ///
 /// `elevation` is a delta in logical pixels relative to the parent's plane and
@@ -97,7 +100,8 @@ impl Surface {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// How a surface responds to light. Three numbers, and only three.
 ///
 /// This is purely about *response*: emission is not here, because a material
@@ -144,7 +148,8 @@ impl Default for Material {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// The set of materials a scene can reference.
 #[derive(Clone, Debug)]
 pub struct MaterialTable {

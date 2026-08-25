@@ -25,7 +25,7 @@ use fairlightui_core::display::DisplayList;
 use fairlightui_core::geom::Size;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::surface::MaterialTable;
-use serde::{Deserialize, Serialize};
+use rmx::serde::{Deserialize, Serialize};
 
 /// File magic: "FLUI" and a byte that is not valid UTF-8 continuation, so a
 /// scene file is never mistaken for text.
@@ -36,6 +36,7 @@ pub const VERSION: u16 = 1;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(crate = "rmx::serde")]
 pub struct Scene {
     pub viewport: Size,
     pub lighting: Lighting,
