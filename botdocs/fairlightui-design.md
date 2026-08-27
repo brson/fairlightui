@@ -805,7 +805,8 @@ crates/
                          readback so it can be tested without a display.
   fairlightui-widgets/   knob, meter, sliders, panel, button, label.
   fairlightui-test/      snapshot harness, UX audit.
-  fairlightui-view/      the viewer: window, PNG output, scene dump.
+  fairlightui-view/      the application host: window, PNG output, scene
+                         dump, and the viewer binary on top of it.
 
   fairlightui-text/      skrifa outlines, one-line layout, Slug curves,
                          and the bundled font.
@@ -861,7 +862,8 @@ material pass live and the fake rims deleted.** Nothing else.
   separate programs
 - `fairlightui-gpu`: instanced rounded rects with MRT G-buffer, clip stack,
   Slug text, stroked paths, deferred lighting, HDR and SDR output transforms
-- `fairlightui-view`: the viewer, which is also how the renderer gets looked at
+- `fairlightui-view`: the application host and the viewer built on it, which
+  is also how the renderer gets looked at
 - `fairlightui-text`: parley layout, skrifa outlines, Slug data prep
 - `fairlightui-widgets`: knob, meter bar, stereo meter, response slider,
   config slider, panel, button, label, path

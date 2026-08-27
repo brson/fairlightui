@@ -13,8 +13,7 @@ use fairlightui_core::geom::Point;
 use fairlightui_core::interact::{Event, Modifiers};
 use fairlightui_core::ui::{Action, Ui, FINE_RATIO, KNOB_TRAVEL};
 
-#[path = "../src/demo.rs"]
-mod demo;
+use fairlightui_view::demo;
 
 use demo::Model;
 

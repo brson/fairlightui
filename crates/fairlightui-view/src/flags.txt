@@ -1,0 +1,7 @@
+  --zoom N          open at N times the scene's natural size
+  --size WxH        open at exactly this size, overriding --zoom
+  --png FILE        render one frame, write a PNG, exit
+  --dump FILE       write the scene as a .flui file, exit
+  --caps            report the graphics adapters, exit
+  --frames N        exit cleanly after N frames
+  -h, --help        this message

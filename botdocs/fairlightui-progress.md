@@ -11,7 +11,7 @@ Status against the milestones in `botdocs/fairlightui-design.md`.
 | `fairlightui-core` | 4900 | geometry, colour, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
 | `fairlightui-widgets` | 1725 | theme, materials, knob, meters, sliders, panel, button, plus the compressor port |
 | `fairlightui-gpu` | 1294 | wgpu renderer and shaders |
-| `fairlightui-view` | 668 | viewer, demo scene, benchmark |
+| `fairlightui-view` | 989 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
 | `fairlightui-test` | 392 | snapshot harness, UX audit |
 | `fairlightui-io` | 311 | the scene file format |
 
@@ -297,6 +297,26 @@ file rendered as a lone knob while the window showed the real thing. That
 example is deleted and `a_dumped_scene_renders_identically_to_the_original`
 pins the round trip: same command count, same snapshot, and a byte-identical
 render.
+
+### The host is a library
+
+`fairlightui-view` is a library with a thin binary on top. An application is a
+`fairlightui_view::App` -- state, `scene(&self, t, metrics)`, `apply(action)` -- and
+`run(app)` supplies the arguments, window, swapchain, fit, atlas, routing and
+teardown. `main.rs` is now nine lines: parse, then host either `demo::Model` or
+a `SceneFile`.
+
+The alternative was that a second demo copied the window module, which is 250
+lines including the drop-order constraint that segfaults when it is got wrong.
+A copy is a copy of that too. It also means every demo answers `--png` and
+`--frames`, so any of them runs in CI without a display server.
+
+`examples/mixer.rs` is the second application: four channel strips and a master
+bus, meters driven by the model rather than the clock, so a drag has a visible
+consequence somewhere other than the control being dragged. `tests/host.rs`
+covers the plumbing they all inherit -- opening at the natural size, zoom and
+its overrides, and a scene file that shows the last good scene when it catches
+a generator mid-write. How to write one: `botdocs/fairlightui-demos.md`.
 
 ## M2: text, done
 

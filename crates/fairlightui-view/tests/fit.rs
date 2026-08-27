@@ -12,8 +12,7 @@ use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 use fairlightui_text::bundled;
 
-#[path = "../src/demo.rs"]
-mod demo;
+use fairlightui_view::demo;
 
 fn natural() -> Size {
     Size::new(demo::WIDTH, demo::HEIGHT)

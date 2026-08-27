@@ -8,8 +8,7 @@
 //! (PLDI 2025) measures Chrome taking 2.1ms to *incrementally* lay out a
 //! 2301-node tree with 23 nodes dirty.
 
-#[path = "../src/demo.rs"]
-mod demo;
+use fairlightui_view::demo;
 fn main() {
     let m = demo::Model::default();
     let n = 2000;

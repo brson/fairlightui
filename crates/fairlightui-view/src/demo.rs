@@ -1,7 +1,3 @@
-// Included by several targets with `#[path]`, each using a different subset:
-// the viewer drives the model, the benches only build scenes.
-#![allow(dead_code)]
-
 //! A scene worth looking at, until a UI description format exists.
 //!
 //! Hardcoded on purpose. `fairlightui-io` is a transport for a rendered scene;
@@ -115,6 +111,24 @@ impl Model {
                 }
             }
         }
+    }
+}
+
+/// The demo as something the viewer can host.
+///
+/// Three lines, and they are the three things an application is: what a frame
+/// looks like, what an intent means, and what to call the window.
+impl crate::App for Model {
+    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+        scene_with(self, t, metrics)
+    }
+
+    fn apply(&mut self, action: Action) {
+        Model::apply(self, action);
+    }
+
+    fn title(&self) -> &str {
+        "fairlightui - compressor"
     }
 }
 

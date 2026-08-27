@@ -19,3 +19,4 @@ winit = "0.30"
 
 [dev-dependencies]
 pollster = "0.4"
+rmx.workspace = true

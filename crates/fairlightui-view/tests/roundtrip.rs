@@ -8,8 +8,7 @@
 use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 
-#[path = "../src/demo.rs"]
-mod demo;
+use fairlightui_view::demo;
 
 // The demo's own size: smaller and the device is centred off-screen and
 // culled, which is correct behaviour and makes a poor test subject.

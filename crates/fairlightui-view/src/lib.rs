@@ -1,0 +1,580 @@
+//! Hosting a fairlightui application: a window, a PNG, or a scene file.
+//!
+//! An application is an [`App`]: state, a function from that state to a
+//! [`Scene`](fairlightui_io::Scene), and a place to apply the [`Action`]s the
+//! toolkit emits. [`run`] supplies everything around it -- argument parsing,
+//! the window, the swapchain, the fit, the glyph atlas, the event routing --
+//! so a demo is the two functions that are actually about the UI:
+//!
+//! ```no_run
+//! use fairlightui_core::prelude::*;
+//! use fairlightui_core::text::TextMeasure;
+//!
+//! struct Mine { gain: f32 }
+//!
+//! impl fairlightui_view::App for Mine {
+//!     fn scene(&self, _t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+//!         # unimplemented!()
+//!         // build, layout::solve, display::flatten, Scene::new
+//!     }
+//!     fn apply(&mut self, action: Action) {
+//!         if let Action::SetValue { normalized, .. } = action { self.gain = normalized }
+//!     }
+//! }
+//!
+//! fairlightui_view::run(Mine { gain: 0.5 });
+//! ```
+//!
+//! Every host built this way answers the same flags, so `--png` and `--frames`
+//! make any demo runnable in CI without a display server, and `--zoom` works
+//! on all of them.
+//!
+//! This exists as a library because the alternative was copying the window
+//! module. That is 250 lines including a drop-order constraint that segfaults
+//! when it is got wrong (see [`window::State`]), and a copy is a copy of that
+//! too.
+
+pub mod demo;
+mod text;
+
+use fairlightui_core::fit::Fit;
+use fairlightui_core::geom::Size;
+use fairlightui_core::output::{DisplayInfo, OutputTransform};
+use fairlightui_core::text::TextMeasure;
+use fairlightui_core::ui::Action;
+use fairlightui_gpu::{Frame, Renderer};
+
+pub use fairlightui_io::Scene;
+
+/// An application the viewer can host.
+///
+/// [`scene`](App::scene) takes `&self`: a frame is a pure function of the
+/// application's state, and the toolkit has no reactive graph that would let
+/// it be anything else. Mutation happens in [`apply`](App::apply), from the
+/// intents the user's gestures produced, and nowhere else.
+pub trait App {
+    /// Build the frame for time `t`, in seconds since the host started.
+    ///
+    /// Measure with `metrics` rather than a shaper of your own: layout is
+    /// computed from font metrics, so measuring with one font and drawing with
+    /// another puts the text somewhere other than the box reserved for it.
+    /// The host passes the same face it will render with.
+    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene;
+
+    /// Apply one intent. The toolkit never touches application state itself.
+    ///
+    /// The default ignores them, which is what a scene with no controls wants.
+    fn apply(&mut self, action: Action) {
+        let _ = action;
+    }
+
+    /// The window title.
+    fn title(&self) -> &str {
+        "fairlightui"
+    }
+}
+
+/// The flags every host accepts, for a `--help` message.
+pub const FLAGS: &str = include_str!("flags.txt");
+
+/// What the flags parsed to.
+///
+/// Public because a host binary may need to look at [`Args::scene`] before
+/// deciding which [`App`] to run, which is what the viewer does.
+#[derive(Clone, Debug)]
+pub struct Args {
+    /// A positional path, if one was given. [`run`] rejects it; a host that
+    /// wants it consults it and calls [`run_with`].
+    pub scene: Option<String>,
+    pub png: Option<String>,
+    pub dump: Option<String>,
+    pub caps: bool,
+    /// Multiple of the scene's natural size. Ignored when `size` is given.
+    pub zoom: f32,
+    /// An explicit target size, overriding `zoom`.
+    pub size: Option<(u32, u32)>,
+    /// Exit cleanly after this many frames. Exists so the shutdown path can be
+    /// exercised without a human closing a window.
+    pub frames: Option<u32>,
+}
+
+/// How much larger than its natural size a scene opens by default.
+///
+/// 1:1. A scene's declared viewport is the size it was designed for, so that
+/// is what it opens at; anything else would show the design at a scale nobody
+/// chose. Use `--zoom` to inspect small elements.
+const DEFAULT_ZOOM: f32 = 1.0;
+
+impl Default for Args {
+    fn default() -> Self {
+        Args {
+            scene: None,
+            png: None,
+            dump: None,
+            caps: false,
+            zoom: DEFAULT_ZOOM,
+            size: None,
+            frames: None,
+        }
+    }
+}
+
+impl Args {
+    /// Parse this process's arguments, printing `prelude` then [`FLAGS`] and
+    /// exiting on `--help`.
+    pub fn parse(prelude: &str) -> Args {
+        Args::parse_from(std::env::args().skip(1), prelude)
+    }
+
+    pub fn parse_from(args: impl IntoIterator<Item = String>, prelude: &str) -> Args {
+        let mut a = Args::default();
+        let mut it = args.into_iter();
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "--png" => a.png = it.next(),
+                "--dump" => a.dump = it.next(),
+                "--caps" => a.caps = true,
+                "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
+                "--zoom" => {
+                    if let Some(z) = it.next().and_then(|v| v.parse::<f32>().ok())
+                        && z > 0.0
+                    {
+                        a.zoom = z;
+                    }
+                }
+                "--size" => {
+                    if let Some(s) = it.next()
+                        && let Some((w, h)) = s.split_once('x')
+                        && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
+                    {
+                        a.size = Some((w, h));
+                    }
+                }
+                "-h" | "--help" => {
+                    if !prelude.is_empty() {
+                        println!("{prelude}");
+                    }
+                    println!("{FLAGS}");
+                    std::process::exit(0);
+                }
+                other => a.scene = Some(other.to_string()),
+            }
+        }
+        a
+    }
+
+    /// The target size for a scene of natural size `natural`.
+    pub fn target(&self, natural: Size) -> (u32, u32) {
+        match self.size {
+            Some(wh) => wh,
+            None => (
+                (natural.w * self.zoom).round().max(1.0) as u32,
+                (natural.h * self.zoom).round().max(1.0) as u32,
+            ),
+        }
+    }
+}
+
+/// Host `app`, parsing this process's arguments.
+///
+/// The whole of a demo app's `main`.
+pub fn run(app: impl App + 'static) {
+    let args = Args::parse("");
+    if let Some(path) = &args.scene {
+        eprintln!("unexpected argument: {path}");
+        eprintln!("this program hosts its own scene; `fairlightui-view` is what opens a file");
+        std::process::exit(2);
+    }
+    run_with(args, app);
+}
+
+/// Host `app` with arguments already parsed.
+pub fn run_with(args: Args, app: impl App + 'static) {
+    if args.caps {
+        report_capabilities();
+        return;
+    }
+
+    // One shaper for the life of the host: it caches measurements, and nearly
+    // all of the win is within a frame but some of it is across frames.
+    let mut metrics = fairlightui_text::bundled::shaper();
+
+    if let Some(path) = &args.dump {
+        let scene = app.scene(0.0, &mut metrics);
+        fairlightui_io::write(path, &scene).expect("write scene");
+        println!(
+            "wrote {path}: {} commands, {} materials",
+            scene.display.len(),
+            scene.materials.len()
+        );
+        return;
+    }
+
+    if let Some(path) = &args.png {
+        let scene = app.scene(0.0, &mut metrics);
+        let natural = scene.display.viewport;
+        let (w, h) = args.target(natural);
+        // Fit before building the atlas: glyph outlines are placed at the size
+        // they will be drawn, which is what keeps text sharp under zoom.
+        let display = scene.display.fitted(Fit::contain(natural, Size::new(w as f32, h as f32)));
+        let atlas = text::atlas_for(&display);
+        let mut r = pollster::block_on(Renderer::new()).expect("no graphics adapter");
+        let frame = Frame {
+            display: &display,
+            materials: &scene.materials,
+            lighting: scene.lighting,
+            // A file is not a display, so there is no headroom to spend.
+            transform: OutputTransform::Sdr,
+            glyphs: &atlas,
+        };
+        let img = r.render_to_image(&frame, w, h);
+        write_png(path, &img).expect("write png");
+        println!("wrote {path} ({w}x{h}) from a {}x{} scene", natural.w, natural.h);
+        return;
+    }
+
+    // Build once up front for the natural size, which decides how big the
+    // window opens. The loop rebuilds per frame so the scene can animate.
+    let natural = app.scene(0.0, &mut metrics).display.viewport;
+    window::run(args, Box::new(app), metrics, natural);
+}
+
+/// An [`App`] that is a `.flui` file on disk, re-read every frame.
+///
+/// A picture, not a program: the router still hit-tests it, but there is no
+/// model for an intent to land in. Re-reading is what makes hot reload a file
+/// watch -- leave the viewer open and rewrite the file.
+pub struct SceneFile {
+    path: std::path::PathBuf,
+    /// The last scene that parsed. A generator rewriting the file is not
+    /// atomic, so a frame can land on a half-written one; showing the previous
+    /// scene for that frame is the only answer that is not a lie about what
+    /// the file contains.
+    last: std::cell::RefCell<Scene>,
+}
+
+impl SceneFile {
+    /// Read `path` now, so a bad path fails before a window opens.
+    pub fn open(path: impl AsRef<std::path::Path>) -> SceneFile {
+        let path = path.as_ref().to_path_buf();
+        let scene = fairlightui_io::read(&path).unwrap_or_else(|e| {
+            eprintln!("{}: {e}", path.display());
+            std::process::exit(1);
+        });
+        SceneFile { path, last: std::cell::RefCell::new(scene) }
+    }
+}
+
+impl App for SceneFile {
+    fn scene(&self, _t: f32, _metrics: &mut dyn TextMeasure) -> Scene {
+        if let Ok(fresh) = fairlightui_io::read(&self.path) {
+            *self.last.borrow_mut() = fresh;
+        }
+        self.last.borrow().clone()
+    }
+}
+
+/// What the adapters and, where we can ask, the display report.
+fn report_capabilities() {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    println!("adapters:");
+    for a in instance.enumerate_adapters(wgpu::Backends::all()) {
+        let i = a.get_info();
+        println!("  {:?}  {}  ({:?})", i.backend, i.name, i.device_type);
+    }
+    println!();
+    println!("display: this build cannot query headroom without a surface.");
+    println!("         Open a window and it will report what the surface offers.");
+    let t = OutputTransform::select(&DisplayInfo::SDR);
+    println!("         With no headroom the transform is {t:?}.");
+}
+
+/// The border a fitted scene sits on. Black rather than the scene's own
+/// backdrop, so it reads as "outside the UI" and not as part of it.
+const LETTERBOX: [u8; 3] = [0, 0, 0];
+
+fn write_png(path: &str, img: &fairlightui_gpu::Image) -> std::io::Result<()> {
+    let file = std::fs::File::create(path)?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), img.width, img.height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header()?;
+    w.write_image_data(&composited(&img.pixels))?;
+    Ok(())
+}
+
+/// Flatten the renderer's coverage alpha onto the letterbox colour.
+///
+/// The renderer leaves alpha at zero where nothing was drawn, which is the
+/// border left over when a scene is fitted to a window of another shape. A
+/// file has nothing to composite against, so it is resolved here: without
+/// this, the border takes on whatever colour the image viewer happens to use,
+/// which is white in most of them and misleading in all of them.
+fn composited(pixels: &[u8]) -> Vec<u8> {
+    let mut out = pixels.to_vec();
+    for px in out.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        for i in 0..3 {
+            px[i] = ((px[i] as u32 * a + LETTERBOX[i] as u32 * (255 - a)) / 255) as u8;
+        }
+        px[3] = 255;
+    }
+    out
+}
+
+mod window {
+    use super::*;
+    use std::sync::Arc;
+    use fairlightui_core::geom::Point;
+    use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
+    use fairlightui_core::ui::Ui;
+    use fairlightui_text::Shaper;
+    use winit::application::ApplicationHandler;
+    use winit::event::WindowEvent;
+    use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+    use winit::window::{Window, WindowId};
+
+    struct Host {
+        args: Args,
+        app: Box<dyn App>,
+        metrics: Shaper,
+        ui: Ui,
+        cursor: Point,
+        mods: Modifiers,
+        /// The size the scene was designed for. Every fit is relative to it,
+        /// and the window opens at it.
+        natural: Size,
+        start: std::time::Instant,
+        state: Option<State>,
+        drawn: u32,
+    }
+
+    /// **Field order is drop order, and it is the whole fix.** Measured: with
+    /// `window` declared first this segfaults on exit 40 runs out of 40; with
+    /// `surface` first, 0 out of 20.
+    ///
+    /// The surface holds its own `Arc<Window>`, so declaring `window` first
+    /// drops only our handle - and then the *surface* teardown drops the last
+    /// reference, destroying the window and its Wayland objects part-way
+    /// through EGL's own shutdown. `eglTerminate` marshals onto a connection
+    /// being dismantled underneath it and the process dies inside
+    /// libwayland-client.
+    ///
+    /// wgpu makes this reachable at all because its instance brings up *every*
+    /// backend, so a GLES/EGL instance exists and must be terminated on Linux
+    /// even when the Vulkan adapter is the one in use.
+    ///
+    /// Neither Rust nor wgpu can express the constraint: it runs through two C
+    /// libraries with no type connecting them.
+    pub struct State {
+        surface: wgpu::Surface<'static>,
+        /// What was last drawn. Events hit-test against the list the user was
+        /// actually looking at, not one rebuilt at event time.
+        last: Option<fairlightui_core::display::DisplayList>,
+        renderer: Renderer,
+        window: Arc<Window>,
+        config: wgpu::SurfaceConfiguration,
+    }
+
+    impl Host {
+        /// One input event: route it, then apply whatever the user asked for.
+        ///
+        /// This is the whole loop. The toolkit decides *what was asked*; the
+        /// application decides *what that means*. A plugin swaps the body of
+        /// `App::apply` for parameter writes bracketed as host gestures and
+        /// changes nothing else.
+        fn input(&mut self, kind: EventKind) {
+            let Some(list) = self.state.as_ref().and_then(|s| s.last.as_ref()) else { return };
+            let ev = Event {
+                kind,
+                pos: self.cursor,
+                mods: self.mods,
+                time: self.start.elapsed().as_secs_f64(),
+            };
+            for action in self.ui.event(ev, list) {
+                self.app.apply(action);
+            }
+        }
+    }
+
+    impl ApplicationHandler for Host {
+        /// Release the graphics stack while winit's connection is still live.
+        ///
+        /// Belt and braces, not the fix: [`State`]'s field order is what stops
+        /// the crash, and this was measured to be neither necessary nor
+        /// sufficient on its own. Kept because it makes the teardown point
+        /// explicit rather than incidental to where `run` returns.
+        fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+            self.state = None;
+        }
+
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            if self.state.is_some() {
+                return;
+            }
+            let (w, h) = self.args.target(self.natural);
+            let attrs = Window::default_attributes()
+                .with_title(self.app.title().to_string())
+                .with_inner_size(winit::dpi::LogicalSize::new(w, h));
+            let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+            let surface = instance.create_surface(window.clone()).expect("create surface");
+            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+            }))
+            .expect("no adapter for this surface");
+
+            let caps = surface.get_capabilities(&adapter);
+            println!("adapter: {}", adapter.get_info().name);
+            println!("surface formats: {:?}", caps.formats);
+            // wgpu 24 has no colour-space selection, so this build is SDR only.
+            // When it lands, this is where headroom would be queried and the
+            // transform chosen from it.
+            println!("output transform: Sdr (this build has no HDR surface path)");
+
+            let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
+            let size = window.inner_size();
+            let format = caps
+                .formats
+                .iter()
+                .copied()
+                .find(|f| f.is_srgb())
+                .unwrap_or(caps.formats[0]);
+            let config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                width: size.width.max(1),
+                height: size.height.max(1),
+                present_mode: wgpu::PresentMode::AutoVsync,
+                desired_maximum_frame_latency: 2,
+                // Opaque where offered. The renderer leaves alpha at zero on
+                // uncovered pixels, so a compositing alpha mode would let the
+                // desktop show through the letterbox instead of a border.
+                alpha_mode: caps
+                    .alpha_modes
+                    .iter()
+                    .copied()
+                    .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
+                    .unwrap_or(caps.alpha_modes[0]),
+                view_formats: vec![],
+            };
+            surface.configure(&renderer.device, &config);
+            self.state = Some(State { surface, last: None, renderer, window, config });
+        }
+
+        fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+            let Some(state) = self.state.as_mut() else { return };
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::CursorMoved { position, .. } => {
+                    self.cursor = Point::new(position.x as f32, position.y as f32);
+                    self.input(EventKind::PointerMove);
+                }
+                WindowEvent::MouseInput { state: btn_state, button, .. } => {
+                    let button = match button {
+                        winit::event::MouseButton::Left => Button::Left,
+                        winit::event::MouseButton::Right => Button::Right,
+                        _ => Button::Middle,
+                    };
+                    self.input(match btn_state {
+                        winit::event::ElementState::Pressed => EventKind::PointerDown(button),
+                        winit::event::ElementState::Released => EventKind::PointerUp(button),
+                    });
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let (dx, dy) = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(x, y) => (x, y),
+                        // A pixel delta is far finer than a notch, so scale it
+                        // down or one flick sweeps the whole range.
+                        winit::event::MouseScrollDelta::PixelDelta(p) => {
+                            (p.x as f32 / 50.0, p.y as f32 / 50.0)
+                        }
+                    };
+                    self.input(EventKind::Scroll { dx, dy });
+                }
+                WindowEvent::CursorLeft { .. } => self.input(EventKind::PointerLeave),
+                WindowEvent::ModifiersChanged(m) => {
+                    let st = m.state();
+                    self.mods = Modifiers {
+                        shift: st.shift_key(),
+                        ctrl: st.control_key(),
+                        alt: st.alt_key(),
+                    };
+                }
+                WindowEvent::KeyboardInput { event, .. } => {
+                    if event.state.is_pressed()
+                        && event.logical_key
+                            == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+                    {
+                        event_loop.exit();
+                    }
+                }
+                WindowEvent::Resized(size) => {
+                    state.config.width = size.width.max(1);
+                    state.config.height = size.height.max(1);
+                    state.surface.configure(&state.renderer.device, &state.config);
+                }
+                WindowEvent::RedrawRequested => {
+                    let t = self.start.elapsed().as_secs_f32();
+                    let target = Size::new(state.config.width as f32, state.config.height as f32);
+                    let scene = self.app.scene(t, &mut self.metrics);
+                    let Ok(surface_tex) = state.surface.get_current_texture() else {
+                        return;
+                    };
+                    let view = surface_tex.texture.create_view(&Default::default());
+                    // Scale to the window, then build the atlas: glyphs are
+                    // placed at the size they are drawn, so zooming sharpens
+                    // text rather than magnifying it.
+                    let fit = Fit::contain(self.natural, target);
+                    self.ui.set_fit(fit);
+                    state.last = Some(scene.display.clone());
+                    let display = scene.display.fitted(fit);
+                    let atlas = text::atlas_for(&display);
+                    let frame = Frame {
+                        display: &display,
+                        materials: &scene.materials,
+                        lighting: scene.lighting,
+                        transform: OutputTransform::Sdr,
+                        glyphs: &atlas,
+                    };
+                    state.renderer.render(
+                        &frame,
+                        &view,
+                        state.config.format,
+                        state.config.width,
+                        state.config.height,
+                    );
+                    surface_tex.present();
+                    self.drawn += 1;
+                    if self.args.frames.is_some_and(|n| self.drawn >= n) {
+                        event_loop.exit();
+                        return;
+                    }
+                    state.window.request_redraw();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn run(args: Args, app: Box<dyn App>, metrics: Shaper, natural: Size) {
+        let event_loop = EventLoop::new().expect("event loop");
+        event_loop.set_control_flow(ControlFlow::Poll);
+        let mut host = Host {
+            args,
+            app,
+            metrics,
+            ui: Ui::new(),
+            cursor: Point::new(0.0, 0.0),
+            mods: Modifiers::default(),
+            natural,
+            start: std::time::Instant::now(),
+            state: None,
+            drawn: 0,
+        };
+        event_loop.run_app(&mut host).expect("run");
+    }
+}
