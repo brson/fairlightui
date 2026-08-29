@@ -69,13 +69,10 @@ overflows the same way Slint's does no longer matters, and neither does the
 `Stack` in-flow rule differing from a bare `Rectangle`'s. Both are now just
 fairlightui semantics, documented where they are defined.
 
-1. **Post-layout geometry.** `area-height: marks.height` in Slint is a binding
-   resolved after layout. Without a reactive graph the caller computes it —
-   see `marks_height` in `tests/compressor.rs`, guarded by a test so the
-   duplication cannot drift silently. This is the one real ergonomic
-   regression against Slint so far. Options: leave it to the caller, run
-   layout twice, or add a post-layout hook that can feed the next frame.
-   **Needs a decision before the widget set grows.**
+1. ~~**Post-layout geometry.**~~ **Settled; see "Placement the solver cannot
+   know" below.** The answer was neither a caller computation nor a second
+   layout pass: the two things a node cannot say before it is measured are
+   declared on the style and applied at read-back.
 
 2. **Overflow has no policy.** The RESPONSE heading lands 4.4px above its
    panel because the column's content (59.6) exceeds the panel's inner height
@@ -685,6 +682,115 @@ The two findings worth carrying even if the design changes:
   no Rust at all. One file, one window, no build -- which is the whole point.
 
 Until it exists, the viewer is fed by `demo.rs`.
+
+## Layout fundamentals, read off the other UIs in the repo
+
+The compressor is ported and the gain-staging amplifier needs nothing the
+compressor did not. What the *other* `.slint` sources in this repo ask for —
+`ui-prototype/` (the mediadb browser) and `crates/synth4-wt-app/ui/` — was read
+off and the cheap half of it built. What is left is recorded under "Shapes,
+still outstanding" below.
+
+### Placement the solver cannot know
+
+`Style::place` carries a `Place { x, y }` of optional `Anchor`s, applied during
+read-back rather than fed to taffy. An anchor centres a node on a fraction of
+its parent and optionally clamps it wholly inside.
+
+Two things a node cannot express before layout runs, and both are the same
+shape: centring on a fraction needs half its own size, staying inside needs all
+of it. This is what `area-height: marks.height` was in Slint — a binding
+resolved after layout — and it was open question #1.
+
+It is a **placement correction and never a resize**, which is what makes it
+free: no second solve, nothing re-measures, and descendants follow because
+read-back passes the corrected rect down. `an_anchor_moves_a_node_without_`
+`resizing_it` pins that, because the moment it fed back into sizing this would
+need a fixed point.
+
+What it deleted: `StereoMeter::marks_height`, the nine-line `marks_height` in
+`tests/compressor.rs` re-deriving the tick column's height from a copy of the
+layout arithmetic, the three call sites threading it, and the test guarding the
+copy against drift. Both compressor snapshots are byte-identical afterwards, so
+the engine's clamp agrees exactly with what the hand arithmetic produced.
+
+It also fixed a latent bug nobody had noticed. `scale_mark` computed its own
+label height as `font.size * 1.2` — the `FixedMetrics` line-height ratio, not
+the real font's. Every snapshot is taken with `FixedMetrics`, so the two agreed
+in every test and disagreed in the shipping renderer, where Roboto's ratio is
+about 1.17. Centring and clamping were both off by a fraction of a pixel in the
+only build that matters. The engine uses the measured height, so the question
+cannot be asked wrong now.
+
+### Shrink is a field, not a constant
+
+`flex_shrink` was hardcoded to `0.0` with a comment explaining that Slint does
+not shrink. Parity with Slint was retired as a goal, and a table whose columns
+cannot shrink overflows a narrow window instead of eliding.
+
+The **default stays 0**, which is where this departs from CSS. A knob squeezed
+to 40% of its width is a bug, not a layout; a cell that should give way says
+so. That is the opposite of the CSS default and it is the reason CSS authors
+write `flex-shrink: 0` on everything that matters.
+
+### Elision is real now
+
+`Overflow::Elide` was declared in `text.rs` and read by nothing — the sample
+browser's name column and its track name both want it. It needed both halves:
+
+- **Layout**: a text that has declared it will elide gets a zero automatic
+  minimum width, because "I will elide" and "my full width is a floor" are a
+  contradiction and taffy resolves it in favour of the floor. CSS has the same
+  trap and makes every author write `min-width: 0` by hand. An explicit minimum
+  still wins.
+- **Rendering**: `Shaper::shape_elided` truncates the shaped run and appends
+  U+2026. It works on the shaped run rather than the string because how much
+  fits is a question about advances. That is also the note for later: a real
+  shaper can move cluster boundaries under a truncation, so parley will want to
+  re-shape rather than trim.
+
+Line metrics are deliberately untouched by elision — an elided cell must not
+sit at a different height from its neighbours.
+
+### Wrap and aspect ratio
+
+Both were already in taffy behind a hardcoded value. `Style::wrap()` is what
+`layer_panel.slint` hand-rolls, wrapping its add-button grid into rows of
+3/3/2. `Style::square()` / `.aspect(r)` is what every knob call site threads a
+single `size` into two dimensions for.
+
+### CSS Grid was considered and not taken
+
+taffy's grid is behind a feature flag that pulls in a second crate, which would
+end the property that `fairlightui-core`'s entire default dependency tree is
+one crate. Without subgrid it also does not express "row rectangle with shared
+columns" cleanly, and every column in `sample_list.slint` is a fixed width or a
+stretch — nothing there needs track sizing at all. Revisit when a genuinely
+content-sized column appears.
+
+### Shapes, still outstanding
+
+Read off the same sources, and none of it is built:
+
+- **Paths do not scale.** `stroke_fs` loops over every segment of a path for
+  every fragment in the path's bounding box, and `stroke_vs` emits one quad
+  over the whole node rect. Two segments for a knob pointer is free; a
+  512-point waveform in an 800x200 box is ~80M distance evaluations a frame.
+  Every audio-shaped display in this repo — waveform, EQ curve, envelope,
+  scope — is a many-point path, so this is the wall between drawing a device
+  panel and drawing audio.
+- **No filled paths.** `Paint::Path` carries only a `Stroke`.
+  `sample_list.slint` fills its waveform thumbnails.
+- **No image primitive**, which `waveform.slint` uses today by rendering on the
+  CPU. `Paint::Image` is in the design's data model and not in the code.
+- **No subtree dimming.** `layer_panel.slint` dims disabled and muted rows with
+  `opacity`. Alpha-compositing an already-lit subtree fights the deferred pass;
+  the physically honest version is an irradiance multiplier. Worth settling
+  before the easy wrong version gets added.
+- **No scroll container.** `Role::ScrollArea` and `Actions::SCROLL` are
+  declared and unused. Per §2.2 this is one feature with virtualization rather
+  than two — a scroll offset alone invites a 10k-row tree that
+  rebuild-per-frame cannot afford.
 
 ## Not started
 

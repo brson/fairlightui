@@ -10,8 +10,8 @@ use taffy::prelude::TaffyAuto as _;
 use taffy::{AvailableSpace, TaffyTree};
 
 use crate::geom::{Rect, Size};
-use crate::node::{Dim, Layout as NodeLayout, Node, NodeId, Paint, Position, Style, Tree};
-use crate::text::TextMeasure;
+use crate::node::{Anchor, Dim, Layout as NodeLayout, Node, NodeId, Paint, Position, Tree};
+use crate::text::{Overflow, TextMeasure};
 
 /// Absolute rectangles for every node in a tree, indexed by [`NodeId`].
 #[derive(Clone, Debug, Default)]
@@ -69,7 +69,8 @@ pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layo
     // for a tree we just built.
     debug_assert!(result.is_ok(), "taffy rejected a tree we built: {result:?}");
 
-    read_back(tree, root, &taffy, &taffy_ids, 0.0, 0.0, &mut out.rects);
+    // The root has no parent, so an anchor on it resolves against the viewport.
+    read_back(tree, root, &taffy, &taffy_ids, Rect::from_size(viewport), &mut out.rects);
     out
 }
 
@@ -88,7 +89,7 @@ fn build_subtree(
         .map(|c| build_subtree(tree, c, taffy, taffy_ids, is_stack))
         .collect();
 
-    let style = to_taffy(&node.style, parent_is_stack);
+    let style = to_taffy(node, parent_is_stack);
     let tid = if kids.is_empty() {
         taffy.new_leaf_with_context(style, id).expect("taffy leaf")
     } else {
@@ -121,7 +122,9 @@ fn measure_node(
     tf::Size { width: known.width.unwrap_or(s.w), height: known.height.unwrap_or(s.h) }
 }
 
-fn to_taffy(style: &Style, parent_is_stack: bool) -> tf::Style {
+fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
+    let style = &node.style;
+
     // A `Stack` reproduces a bare `Rectangle` in the sources being ported:
     // children are positioned only by their own insets, and a child that asks
     // for nothing fills its parent. Making that rule explicit here keeps it
@@ -137,6 +140,15 @@ fn to_taffy(style: &Style, parent_is_stack: bool) -> tf::Style {
         Position::InFlow => Position::InFlow,
     };
 
+    // A text that has said it will elide cannot also demand its full width as
+    // a floor; that pairing is a contradiction, and taffy's automatic minimum
+    // size would otherwise resolve it in favour of the floor and the text would
+    // never elide. CSS has the same trap and makes every author write
+    // `min-width: 0` by hand. An explicit minimum still wins.
+    let elides = matches!(&node.paint, Paint::Text { spec, .. } if spec.overflow == Overflow::Elide);
+    let min_width =
+        if elides && style.min_width == Dim::Auto { tf::Dimension::length(0.0) } else { to_dim(style.min_width) };
+
     let mut s = tf::Style {
         display: tf::Display::Flex,
         flex_direction: match style.layout {
@@ -145,8 +157,10 @@ fn to_taffy(style: &Style, parent_is_stack: bool) -> tf::Style {
             // arbitrary; column matches the document order it would imply.
             NodeLayout::Column | NodeLayout::Stack => tf::FlexDirection::Column,
         },
+        flex_wrap: if style.wrap { tf::FlexWrap::Wrap } else { tf::FlexWrap::NoWrap },
+        aspect_ratio: style.aspect,
         size: tf::Size { width: to_dim(style.width), height: to_dim(style.height) },
-        min_size: tf::Size { width: to_dim(style.min_width), height: to_dim(style.min_height) },
+        min_size: tf::Size { width: min_width, height: to_dim(style.min_height) },
         max_size: tf::Size { width: to_dim(style.max_width), height: to_dim(style.max_height) },
         // Margins may be negative, which is how a percentage-positioned node
         // is centered on its fraction rather than started at it.
@@ -164,9 +178,7 @@ fn to_taffy(style: &Style, parent_is_stack: bool) -> tf::Style {
         },
         gap: tf::Size { width: tf::length(style.gap), height: tf::length(style.gap) },
         flex_grow: style.grow,
-        // Slint does not shrink an element below the size it asked for, so a
-        // fixed width stays fixed even when the row is over-full.
-        flex_shrink: 0.0,
+        flex_shrink: style.shrink,
         align_items: Some(match style.align {
             crate::node::Align::Stretch => tf::AlignItems::Stretch,
             crate::node::Align::Start => tf::AlignItems::FlexStart,
@@ -216,19 +228,46 @@ fn read_back(
     id: NodeId,
     taffy: &TaffyTree<NodeId>,
     taffy_ids: &[Option<tf::NodeId>],
-    parent_x: f32,
-    parent_y: f32,
+    parent: Rect,
     out: &mut [Rect],
 ) {
     let tid = taffy_ids[id.0 as usize].expect("every node was given a taffy id");
     let l = taffy.layout(tid).expect("layout was computed");
-    let x = parent_x + l.location.x;
-    let y = parent_y + l.location.y;
-    out[id.0 as usize] = Rect::new(x, y, l.size.width, l.size.height);
+    let mut rect = Rect::new(
+        parent.x + l.location.x,
+        parent.y + l.location.y,
+        l.size.width,
+        l.size.height,
+    );
+
+    // The one thing the solver could not know: where this node goes given how
+    // big it turned out to be. Applied here rather than fed back in, because it
+    // moves the box and never resizes it.
+    let place = tree.node(id).style.place;
+    if let Some(a) = place.x {
+        rect.x = anchored(a, parent.x, parent.w, rect.w);
+    }
+    if let Some(a) = place.y {
+        rect.y = anchored(a, parent.y, parent.h, rect.h);
+    }
+
+    out[id.0 as usize] = rect;
 
     for child in tree.children(id) {
-        read_back(tree, child, taffy, taffy_ids, x, y, out);
+        read_back(tree, child, taffy, taffy_ids, rect, out);
     }
+}
+
+/// Centre `size` on `anchor` within a parent span, optionally clamped inside it.
+fn anchored(anchor: Anchor, parent_origin: f32, parent_size: f32, size: f32) -> f32 {
+    let v = parent_origin + anchor.fraction * parent_size - size / 2.0;
+    if !anchor.clamp {
+        return v;
+    }
+    // A node larger than its parent has no position that is inside it; the
+    // leading edge is the one that keeps the visible part meaningful.
+    let hi = (parent_origin + parent_size - size).max(parent_origin);
+    v.clamp(parent_origin, hi)
 }
 
 /// The rectangle a node's own paint occupies, which is its layout box.
@@ -240,7 +279,7 @@ pub fn paint_rect(layout: &Layout, _node: &Node, id: NodeId) -> Rect {
 mod tests {
     use super::*;
     use crate::build::Builder;
-    use crate::node::{Align, Edges, Justify};
+    use crate::node::{Align, Edges, Justify, Style};
     use crate::text::{FixedMetrics, Font, TextSpec};
 
     fn solve_with(tree: &Tree, w: f32, h: f32) -> Layout {
@@ -407,6 +446,207 @@ mod tests {
                 r.center().x
             );
         }
+    }
+
+    #[test]
+    fn an_anchor_centers_a_node_on_a_fraction_of_its_parent() {
+        for (frac, want_center) in [(0.0, 0.0), (0.25, 25.0), (1.0, 100.0)] {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(Node::new(Style::stack().size(20.0, 10.0).place_y(Anchor::at(frac))));
+            });
+            let l = solve_with(tree, 50.0, 100.0);
+            let kid = tree.children(tree.root().unwrap()).next().unwrap();
+            assert_eq!(l.rect(kid).center().y, want_center, "at fraction {frac}");
+        }
+    }
+
+    #[test]
+    fn a_clamped_anchor_keeps_the_whole_node_inside_the_parent() {
+        // The tick-label case: the end marks would otherwise hang half out of
+        // the column they label.
+        for (frac, want_y) in [(0.0, 0.0), (0.5, 45.0), (1.0, 90.0)] {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(Node::new(
+                    Style::stack().size(20.0, 10.0).place_y(Anchor::at(frac).clamped()),
+                ));
+            });
+            let l = solve_with(tree, 50.0, 100.0);
+            let kid = tree.children(tree.root().unwrap()).next().unwrap();
+            assert_eq!(l.rect(kid).y, want_y, "at fraction {frac}");
+        }
+    }
+
+    #[test]
+    fn an_anchor_resolves_against_the_parent_rather_than_the_viewport() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.child(Node::new(Style::stack().at(10.0, 40.0).size(30.0, 20.0)), |b| {
+                b.leaf(Node::new(Style::stack().size(4.0, 4.0).place_y(Anchor::at(0.5))));
+            });
+        });
+        let l = solve_with(tree, 200.0, 200.0);
+        let outer = tree.children(tree.root().unwrap()).next().unwrap();
+        let inner = tree.children(outer).next().unwrap();
+        // Half way down a 20-tall box that starts at y=40, less half of 4.
+        assert_eq!(l.rect(inner).y, 48.0);
+    }
+
+    #[test]
+    fn an_anchor_moves_a_nodes_descendants_with_it() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.child(Node::new(Style::stack().size(20.0, 20.0).place_y(Anchor::at(0.5))), |b| {
+                b.leaf(Node::new(Style::stack().at(2.0, 3.0).size(4.0, 4.0)));
+            });
+        });
+        let l = solve_with(tree, 100.0, 100.0);
+        let outer = tree.children(tree.root().unwrap()).next().unwrap();
+        let inner = tree.children(outer).next().unwrap();
+        assert_eq!(l.rect(outer).y, 40.0);
+        assert_eq!(l.rect(inner).y, 43.0, "the child did not follow its parent");
+    }
+
+    #[test]
+    fn an_anchor_moves_a_node_without_resizing_it() {
+        // Placement is a correction, not a constraint: if it ever fed back into
+        // the solver, a second pass would be needed and this would drift.
+        let build = |anchor: Option<Anchor>| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                let mut st = Style::stack().size(20.0, 10.0);
+                if let Some(a) = anchor {
+                    st = st.place_y(a);
+                }
+                b.leaf(Node::new(st));
+            });
+            let l = solve_with(tree, 50.0, 100.0);
+            l.rect(tree.children(tree.root().unwrap()).next().unwrap()).size()
+        };
+        assert_eq!(build(None), build(Some(Anchor::at(0.7).clamped())));
+    }
+
+    #[test]
+    fn a_node_taller_than_its_parent_clamps_to_the_leading_edge() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::new(Style::stack().size(5.0, 80.0).place_y(Anchor::at(1.0).clamped())));
+        });
+        let l = solve_with(tree, 50.0, 20.0);
+        let kid = tree.children(tree.root().unwrap()).next().unwrap();
+        assert_eq!(l.rect(kid).y, 0.0);
+    }
+
+    #[test]
+    fn nothing_shrinks_unless_it_says_so() {
+        // A knob squeezed to 40% of its width is a bug, not a layout, so the
+        // default differs from CSS.
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().fill()), |b| {
+            b.leaf(Node::new(Style::stack().w(80.0)));
+            b.leaf(Node::new(Style::stack().w(80.0)));
+        });
+        let l = solve_with(tree, 100.0, 20.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]).w, 80.0);
+        assert_eq!(l.rect(kids[1]).w, 80.0);
+    }
+
+    #[test]
+    fn shrink_gives_back_the_overflow() {
+        // The table case: fixed numeric columns hold their width and the name
+        // column gives way instead of the row overflowing.
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().fill()), |b| {
+            b.leaf(Node::new(Style::stack().w(80.0).shrink(1.0)));
+            b.leaf(Node::new(Style::stack().w(80.0)));
+        });
+        let l = solve_with(tree, 100.0, 20.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]).w, 20.0);
+        assert_eq!(l.rect(kids[1]).w, 80.0, "a column with no shrink must hold its width");
+    }
+
+    #[test]
+    fn wrapping_starts_a_new_line() {
+        // The add-button sidebar, which is hand-wrapped into rows of three in
+        // the Slint source.
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().wrap().fill()), |b| {
+            for _ in 0..4 {
+                b.leaf(Node::new(Style::stack().size(40.0, 10.0)));
+            }
+        });
+        let l = solve_with(tree, 100.0, 100.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[1]).y, l.rect(kids[0]).y, "two fit on the first line");
+        assert!(l.rect(kids[2]).y > l.rect(kids[0]).y, "the third should have wrapped");
+        assert_eq!(l.rect(kids[2]).x, l.rect(kids[0]).x);
+    }
+
+    #[test]
+    fn an_aspect_ratio_derives_the_dimension_that_was_not_given() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::column().align(Align::Start).fill()), |b| {
+            b.leaf(Node::new(Style::stack().w(48.0).square()));
+            b.leaf(Node::new(Style::stack().h(30.0).aspect(2.0)));
+        });
+        let l = solve_with(tree, 200.0, 200.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]).size(), Size::new(48.0, 48.0));
+        assert_eq!(l.rect(kids[1]).size(), Size::new(60.0, 30.0));
+    }
+
+    #[test]
+    fn text_that_elides_may_be_laid_out_narrower_than_its_content() {
+        // Without this, taffy's automatic minimum size makes the run's own
+        // width a floor, the box never gets smaller than the text, and nothing
+        // ever elides. CSS has the same trap; there the author writes
+        // `min-width: 0` at every site.
+        let cell = |elide: bool| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::row().fill()), |b| {
+                b.leaf(Node::text(
+                    Style::stack().grow(1.0).shrink(1.0),
+                    TextSpec {
+                        text: "a name far too long for the column".into(),
+                        font: Font::new(10.0),
+                        overflow: if elide { Overflow::Elide } else { Overflow::Clip },
+                        ..Default::default()
+                    },
+                    crate::color::Color::WHITE,
+                ));
+                b.leaf(Node::new(Style::stack().w(60.0)));
+            });
+            let l = solve_with(tree, 100.0, 20.0);
+            l.rect(tree.children(tree.root().unwrap()).next().unwrap()).w
+        };
+        assert_eq!(cell(true), 40.0, "an eliding cell should yield the fixed column its width");
+        assert!(cell(false) > 40.0, "without elide the text's own width is a floor");
+    }
+
+    #[test]
+    fn an_explicit_minimum_still_beats_elision() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().fill()), |b| {
+            let mut st = Style::stack().grow(1.0).shrink(1.0);
+            st.min_width = Dim::Px(70.0);
+            b.leaf(Node::text(
+                st,
+                TextSpec {
+                    text: "a name far too long".into(),
+                    font: Font::new(10.0),
+                    overflow: Overflow::Elide,
+                    ..Default::default()
+                },
+                crate::color::Color::WHITE,
+            ));
+            b.leaf(Node::new(Style::stack().w(60.0)));
+        });
+        let l = solve_with(tree, 100.0, 20.0);
+        let kid = tree.children(tree.root().unwrap()).next().unwrap();
+        assert_eq!(l.rect(kid).w, 70.0);
     }
 
     #[test]

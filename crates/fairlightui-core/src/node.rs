@@ -95,6 +95,50 @@ impl Edges {
     }
 }
 
+/// Where along one axis of the parent a node's centre goes.
+///
+/// See [`Place`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Anchor {
+    /// Fraction of the parent's box: 0 is the leading edge, 1 the trailing one.
+    pub fraction: f32,
+    /// Keep the whole node inside the parent, so an anchor at 0 or 1 puts an
+    /// edge flush rather than leaving half the node hanging outside.
+    pub clamp: bool,
+}
+
+impl Anchor {
+    pub const fn at(fraction: f32) -> Self {
+        Anchor { fraction, clamp: false }
+    }
+
+    pub const fn clamped(self) -> Self {
+        Anchor { clamp: true, ..self }
+    }
+}
+
+/// Placement that can only be resolved once a node's own size is known.
+///
+/// Both cases are ones a node cannot express before layout runs: centring on a
+/// fraction of the parent needs half the node's own size, and staying inside
+/// the parent needs all of it. Slint expressed them as bindings read back after
+/// layout — `area-height: marks.height` — which a rebuild-per-frame engine has
+/// no place for, so the caller was computing them from a copy of the layout
+/// arithmetic instead.
+///
+/// The engine applies them at read-back, when both sizes are in hand. This is a
+/// *placement* correction and never changes a size, so it needs no second solve
+/// and nothing downstream re-measures. Descendants move with the node, because
+/// read-back passes the corrected rect down.
+///
+/// The fraction is of the parent's box, the same box
+/// [`Position::Absolute`] insets resolve against.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Place {
+    pub x: Option<Anchor>,
+    pub y: Option<Anchor>,
+}
+
 /// Cross-axis alignment of a row or column's children.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Align {
@@ -135,6 +179,22 @@ pub struct Style {
     /// Share of leftover main-axis space, equivalent to `horizontal-stretch`
     /// and `vertical-stretch` in the `.slint` sources.
     pub grow: f32,
+    /// Share of the overflow this node gives back when the line is over-full.
+    ///
+    /// Zero by default, unlike CSS, because a control that asks for a size
+    /// means it: a knob squeezed to 40% of its width is a bug, not a layout.
+    /// A cell that should give way — a table's name column beside fixed
+    /// numeric ones — says so.
+    pub shrink: f32,
+    /// Whether children that do not fit start a new line.
+    pub wrap: bool,
+    /// Width divided by height, if this node's shape is fixed.
+    ///
+    /// Every knob call site in the `.slint` sources threads one `size` into
+    /// both dimensions; this says it once.
+    pub aspect: Option<f32>,
+    /// Corrections applied after the size is known. See [`Place`].
+    pub place: Place,
     /// Whether this node clips its descendants to its own box.
     pub clip: bool,
     /// A hidden node is laid out but produces no drawing commands, matching
@@ -274,6 +334,40 @@ impl Style {
 
     pub fn grow(mut self, g: f32) -> Self {
         self.grow = g;
+        self
+    }
+
+    pub fn shrink(mut self, s: f32) -> Self {
+        self.shrink = s;
+        self
+    }
+
+    /// Let children that do not fit start a new line.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
+
+    /// Constrain this node to a width-over-height ratio.
+    pub fn aspect(mut self, ratio: f32) -> Self {
+        self.aspect = Some(ratio);
+        self
+    }
+
+    /// Constrain this node to a square, the case every knob wants.
+    pub fn square(self) -> Self {
+        self.aspect(1.0)
+    }
+
+    /// Centre this node on a fraction of the parent's width. See [`Place`].
+    pub fn place_x(mut self, anchor: Anchor) -> Self {
+        self.place.x = Some(anchor);
+        self
+    }
+
+    /// Centre this node on a fraction of the parent's height. See [`Place`].
+    pub fn place_y(mut self, anchor: Anchor) -> Self {
+        self.place.y = Some(anchor);
         self
     }
 
@@ -546,6 +640,33 @@ mod tests {
         assert_eq!(s.grow, 1.0);
         assert!(s.clip);
         assert!(s.visible);
+    }
+
+    #[test]
+    fn a_control_holds_its_size_unless_it_offers_to_shrink() {
+        // The default differs from CSS on purpose, so it is worth pinning.
+        assert_eq!(Style::row().shrink, 0.0);
+        assert_eq!(Style::row().shrink(1.0).shrink, 1.0);
+    }
+
+    #[test]
+    fn square_is_an_aspect_ratio_of_one() {
+        assert_eq!(Style::stack().square().aspect, Some(1.0));
+        assert_eq!(Style::stack().aspect, None);
+    }
+
+    #[test]
+    fn an_anchor_is_unclamped_until_it_is_asked_for() {
+        let free = Anchor::at(0.25);
+        assert_eq!((free.fraction, free.clamp), (0.25, false));
+        assert!(free.clamped().clamp);
+    }
+
+    #[test]
+    fn placing_one_axis_leaves_the_other_to_the_solver() {
+        let s = Style::stack().place_y(Anchor::at(0.5).clamped());
+        assert_eq!(s.place.x, None);
+        assert_eq!(s.place.y, Some(Anchor { fraction: 0.5, clamp: true }));
     }
 
     #[test]

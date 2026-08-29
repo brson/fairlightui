@@ -202,11 +202,15 @@ pub fn meter_bar(
 }
 
 /// A dB tick label beside a meter.
-pub fn scale_mark(b: Build<'_>, text: &'static str, pos: f32, area_height: f32, scale: f32) {
+///
+/// `pos` is the fraction of the tick column the label centres on, and the
+/// column is whatever the layout gave it. This was the one place a caller had
+/// to hand-compute a resolved height — Slint's `area-height: marks.height` —
+/// and it was also computing the label's own height from a line-height ratio
+/// that only happened to match the test metrics.
+pub fn scale_mark(b: Build<'_>, text: &'static str, pos: f32, scale: f32) {
     let font = theme::label_font(8.0 * scale);
-    let h = font.size * 1.2;
-    let y = (pos * area_height - h / 2.0).clamp(0.0, (area_height - h).max(0.0));
-    let mut style = Style::stack().at(0.0, y);
+    let mut style = Style::stack().at(0.0, 0.0).place_y(Anchor::at(pos).clamped());
     style.width = Dim::Pct(1.0);
     b.leaf(Node::text(
         style,
@@ -224,10 +228,6 @@ pub struct StereoMeter<'a> {
     pub top_down: bool,
     pub marks: &'a [(&'static str, f32)],
     pub scale: f32,
-    /// Resolved height of the tick column, which the caller knows because it
-    /// set it. Without reactive bindings, geometry that used to be read back
-    /// from layout is computed by the caller instead.
-    pub marks_height: f32,
 }
 
 pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
@@ -245,7 +245,7 @@ pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
                     meter_bar(b, m.accent, m.left, m.top_down, 24.0 * s);
                     b.child(Node::new(Style::stack().w(28.0 * s)), |b| {
                         for (text, pos) in m.marks {
-                            scale_mark(b, text, *pos, m.marks_height, s);
+                            scale_mark(b, text, *pos, s);
                         }
                     });
                     meter_bar(b, m.accent, m.right, m.top_down, 24.0 * s);

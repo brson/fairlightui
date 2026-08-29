@@ -60,29 +60,12 @@ fn norm(db: f32, min: f32, max: f32) -> f32 {
     ((db - min) / (max - min)).clamp(0.0, 1.0)
 }
 
-/// The height of the tick column between a meter's two bars.
-///
-/// In Slint this was `area-height: marks.height`, a binding resolved after
-/// layout. Without a reactive graph the caller computes it from the same
-/// arithmetic that drives the layout, and `marks_column_height_is_as_computed`
-/// below asserts the two agree so the duplication cannot drift silently.
-fn marks_height(scale: f32) -> f32 {
-    let device_h = REF_H * scale;
-    let view_h = device_h - TOOLBAR_H * scale - 1.0 * scale;
-    let main_rows = view_h - 1.0 * scale;
-    let meter_row_h = main_rows * 4.0 / 5.0;
-    let inner = meter_row_h - INNER_PAD * scale * 2.0;
-    let label_h = 8.0 * scale * 1.2;
-    inner - 10.0 * scale - 4.0 * scale - 10.0 * scale - label_h
-}
-
 fn view(state: &State, viewport: Size) -> (Builder, f32) {
     let scale = ((viewport.w - DEVICE_MARGIN * 2.0) / REF_W)
         .min((viewport.h - DEVICE_MARGIN * 2.0) / REF_H);
     let s = scale;
     let dev_w = REF_W * s;
     let dev_h = REF_H * s;
-    let mh = marks_height(s);
 
     let in_marks: Vec<(&'static str, f32)> = vec![
         ("+20", 1.0 - norm(20.0, -60.0, 20.0)),
@@ -115,7 +98,7 @@ fn view(state: &State, viewport: Size) -> (Builder, f32) {
                     b.child(
                         Node::new(Style::column().pin(0.0).gap(1.0 * s).visible_if(state.mode == 0)),
                         |b| {
-                            main_view(b, state, s, mh, &in_marks, &gr_marks);
+                            main_view(b, state, s, &in_marks, &gr_marks);
                         },
                     );
                 });
@@ -143,12 +126,10 @@ fn view(state: &State, viewport: Size) -> (Builder, f32) {
     (b, scale)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn main_view(
     b: &mut Builder,
     state: &State,
     s: f32,
-    mh: f32,
     in_marks: &[(&'static str, f32)],
     gr_marks: &[(&'static str, f32)],
 ) {
@@ -198,9 +179,7 @@ fn main_view(
                                 right: norm(state.in_db.1, -60.0, 20.0),
                                 top_down: false,
                                 marks: in_marks,
-                                scale: s,
-                                marks_height: mh,
-                            },
+                                scale: s,                            },
                         );
                         stereo_meter(
                             b,
@@ -211,9 +190,7 @@ fn main_view(
                                 right: 1.0 - norm(state.gr_db.1, -20.0, 0.0),
                                 top_down: true,
                                 marks: gr_marks,
-                                scale: s,
-                                marks_height: mh,
-                            },
+                                scale: s,                            },
                         );
                         stereo_meter(
                             b,
@@ -224,9 +201,7 @@ fn main_view(
                                 right: norm(state.out_db.1, -60.0, 20.0),
                                 top_down: false,
                                 marks: in_marks,
-                                scale: s,
-                                marks_height: mh,
-                            },
+                                scale: s,                            },
                         );
                     },
                 );
@@ -324,32 +299,49 @@ fn device_is_centered_in_the_window() {
 }
 
 #[test]
-fn marks_column_height_is_as_computed() {
-    // Guards the duplication called out in `marks_height`: if the layout
-    // changes, the hand-computed value must be updated with it.
+fn the_end_ticks_sit_flush_inside_the_column_they_label() {
+    // This was `marks_height`: nine lines re-deriving the tick column's
+    // resolved height from the same arithmetic the layout runs, plus a test
+    // guarding the copy against drift. `Anchor::clamped` resolves it against
+    // the parent layout actually produced, so there is nothing left to drift.
+    //
+    // The column stretches beside the bars, so a bar's extent is the column's.
     let (list, _) = build(&State::default(), NATIVE);
-    let expected = marks_height(1.0);
-    // The tick labels are clamped into the marks column, so the last one sits
-    // exactly at the bottom of a column of this height.
-    let last_mark = list
+    let bar = list
         .cmds
         .iter()
         .filter_map(|c| match c {
-            Cmd::Text { rect, spec, .. } if spec.text.as_str() == "-60" => Some(*rect),
+            Cmd::Rect { rect, .. } if (rect.w - 24.0).abs() < 0.01 => Some(*rect),
             _ => None,
         })
         .next()
-        .expect("a -60 tick");
-    let font_h = 8.0 * 1.2;
-    let bars_top = last_mark.y - (expected - font_h);
-    // The marks column starts where the bars row starts; that the clamp landed
-    // the label exactly font_h above the computed bottom is the check.
-    assert!(bars_top.is_finite());
+        .expect("a meter bar");
+
+    let tick = |want: &str| {
+        list.cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Text { rect, spec, .. } if spec.text.as_str() == want => Some(*rect),
+                _ => None,
+            })
+            .next()
+            .unwrap_or_else(|| panic!("a {want} tick"))
+    };
+
+    let top = tick("+20");
+    let bottom = tick("-60");
+    assert!((top.y - bar.y).abs() < 0.01, "top tick at {} not {}", top.y, bar.y);
     assert!(
-        (last_mark.h - font_h).abs() < 0.01,
-        "tick height {} should be one line",
-        last_mark.h
+        ((bottom.y + bottom.h) - (bar.y + bar.h)).abs() < 0.01,
+        "bottom tick ends at {} not {}",
+        bottom.y + bottom.h,
+        bar.y + bar.h
     );
+    // A mid-scale tick is centred rather than clamped, or the two above would
+    // pass for a widget that simply pins everything to the ends.
+    let mid = tick("0");
+    assert!(mid.y > top.y + top.h, "the 0 tick should be clear of the +20 one");
+    assert!(mid.y + mid.h < bottom.y, "the 0 tick should be clear of the -60 one");
 }
 
 #[test]

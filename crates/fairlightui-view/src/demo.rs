@@ -209,7 +209,6 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                             top_down: label == "GR",
                                             marks: &marks,
                                             scale: 1.0,
-                                            marks_height: 158.0,
                                         },
                                     );
                                 }

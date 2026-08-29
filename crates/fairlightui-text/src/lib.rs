@@ -257,6 +257,53 @@ impl Shaper {
             font_size: size,
         }
     }
+
+    /// Shape `spec`, truncating with an ellipsis if it would exceed `max_width`.
+    ///
+    /// Truncation happens after shaping rather than by trimming the string,
+    /// because how much fits is a question about advances and only the shaped
+    /// run knows them. That also means this is the seam where a real shaper
+    /// would need to re-shape the truncated text — cluster boundaries can move
+    /// under it — which is noted here rather than discovered later.
+    ///
+    /// If not even the ellipsis fits, the ellipsis is what is returned. Keeping
+    /// the box's promise is the parent's job, via `clip`.
+    pub fn shape_elided(&self, spec: &TextSpec, max_width: f32) -> ShapedRun {
+        let run = self.shape(spec);
+        if run.width <= max_width {
+            return run;
+        }
+
+        let ls = spec.font.letter_spacing;
+        let ellipsis = self.shape(&TextSpec {
+            text: "\u{2026}".into(),
+            font: spec.font.clone(),
+            ..Default::default()
+        });
+
+        // `glyphs[k].x` is the pen position before glyph k, which includes the
+        // letter spacing that precedes it; the first k glyphs alone are that
+        // much less one gap.
+        let prefix = |k: usize| -> f32 {
+            match k {
+                0 => 0.0,
+                k if k >= run.glyphs.len() => run.width,
+                k => run.glyphs[k].x - ls,
+            }
+        };
+        let total = |k: usize| prefix(k) + if k > 0 { ls } else { 0.0 } + ellipsis.width;
+
+        let mut keep = 0;
+        while keep < run.glyphs.len() && total(keep + 1) <= max_width {
+            keep += 1;
+        }
+
+        let pen = prefix(keep) + if keep > 0 { ls } else { 0.0 };
+        let mut glyphs: Vec<PlacedGlyph> = run.glyphs[..keep].to_vec();
+        glyphs.extend(ellipsis.glyphs.iter().map(|g| PlacedGlyph { x: g.x + pen, ..*g }));
+
+        ShapedRun { glyphs, width: pen + ellipsis.width, ..run }
+    }
 }
 
 impl TextMeasure for Shaper {
@@ -377,6 +424,85 @@ mod tests {
         }
         assert!(s.cache.map.len() <= CACHE_CAP, "cache grew to {}", s.cache.map.len());
         assert_eq!(s.measure(&spec, None), before, "a value changed across a clear");
+    }
+
+    #[test]
+    fn the_bundled_font_can_draw_an_ellipsis() {
+        // Elision degrades to a bare truncation without it, which would be a
+        // silent loss of the only cue that anything was cut.
+        assert!(font().glyph_for('\u{2026}').is_some());
+    }
+
+    #[test]
+    fn text_that_fits_is_not_elided() {
+        let s = Shaper::new(font());
+        let spec = TextSpec::new("ATK", SpecFont::new(10.0));
+        let full = s.shape(&spec);
+        let elided = s.shape_elided(&spec, full.width + 1.0);
+        assert_eq!(elided.glyphs.len(), full.glyphs.len());
+        assert_eq!(elided.width, full.width);
+    }
+
+    #[test]
+    fn an_elided_run_fits_the_width_it_was_given() {
+        let s = Shaper::new(font());
+        let spec = TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0));
+        let full = s.shape(&spec);
+        for w in [10.0, 25.0, 40.0, 60.0, full.width - 0.5] {
+            let e = s.shape_elided(&spec, w);
+            assert!(e.width <= w + 0.01, "width {} exceeded the {w} it was given", e.width);
+            assert!(e.glyphs.len() < full.glyphs.len(), "nothing was cut at {w}");
+        }
+    }
+
+    #[test]
+    fn an_elided_run_ends_with_the_ellipsis_and_keeps_the_head() {
+        let s = Shaper::new(font());
+        let spec = TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0));
+        let full = s.shape(&spec);
+        let e = s.shape_elided(&spec, 50.0);
+        let ellipsis = font().glyph_for('\u{2026}').unwrap();
+
+        assert_eq!(e.glyphs.last().unwrap().glyph, ellipsis);
+        // The head is untouched, at the same positions it had before.
+        let kept = e.glyphs.len() - 1;
+        assert!(kept > 0);
+        for i in 0..kept {
+            assert_eq!(e.glyphs[i], full.glyphs[i], "glyph {i} moved");
+        }
+        // And the ellipsis sits after the last kept glyph, not on top of it.
+        assert!(e.glyphs[kept].x > e.glyphs[kept - 1].x);
+    }
+
+    #[test]
+    fn a_width_too_small_for_anything_still_marks_the_elision() {
+        let s = Shaper::new(font());
+        let e = s.shape_elided(&TextSpec::new("BD_808.wav", SpecFont::new(12.0)), 0.0);
+        assert_eq!(e.glyphs.len(), 1);
+        assert_eq!(e.glyphs[0].glyph, font().glyph_for('\u{2026}').unwrap());
+    }
+
+    #[test]
+    fn elision_accounts_for_letter_spacing() {
+        // Tracked text runs out of room sooner, so a run measured without the
+        // spacing would overflow the box it was fitted to.
+        let s = Shaper::new(font());
+        let plain = s.shape_elided(&TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0)), 50.0);
+        let tracked = s
+            .shape_elided(&TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0).tracking(3.0)), 50.0);
+        assert!(tracked.glyphs.len() < plain.glyphs.len(), "{} {}", tracked.glyphs.len(), plain.glyphs.len());
+        assert!(tracked.width <= 50.01, "{}", tracked.width);
+    }
+
+    #[test]
+    fn eliding_leaves_the_line_metrics_alone() {
+        // Only the glyphs change: a shorter run must not shift the baseline, or
+        // an elided cell would sit at a different height from its neighbours.
+        let s = Shaper::new(font());
+        let spec = TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0));
+        let full = s.shape(&spec);
+        let e = s.shape_elided(&spec, 40.0);
+        assert_eq!((e.baseline, e.height, e.font_size), (full.baseline, full.height, full.font_size));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! quadratics and where each glyph sits.
 
 use fairlightui_core::display::{Cmd, DisplayList};
-use fairlightui_core::text::{TextAlign, TextValign};
+use fairlightui_core::text::{Overflow, TextAlign, TextValign};
 
 use crate::{GlyphOutlines, Shaper};
 
@@ -41,7 +41,14 @@ pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
         if spec.text.is_empty() {
             continue;
         }
-        let run = shaper.shape(spec);
+        // Elision belongs here and not in layout: it needs the box the solver
+        // arrived at, and it changes what is drawn rather than how big anything
+        // is. `layout.rs` does the other half — letting the box get smaller
+        // than the text in the first place.
+        let run = match spec.overflow {
+            Overflow::Elide => shaper.shape_elided(spec, rect.w),
+            Overflow::Clip => shaper.shape(spec),
+        };
 
         let x = match spec.align {
             TextAlign::Left => rect.x,
@@ -143,6 +150,45 @@ mod tests {
         let many = build(&list_with("AAAA", TextAlign::Left), &s);
         assert_eq!(many.placements.len(), 4);
         assert_eq!(many.curves.len(), one.curves.len(), "curves were duplicated");
+    }
+
+    /// A long name in a narrow cell, the sample-browser case, end to end.
+    fn narrow_cell(overflow: Overflow) -> TextAtlas {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().fill()), |b| {
+            b.leaf(Node::text(
+                Style::stack().grow(1.0).shrink(1.0),
+                TextSpec {
+                    text: "BD_808_Punchy.wav".into(),
+                    font: fairlightui_core::text::Font::new(12.0),
+                    overflow,
+                    ..Default::default()
+                },
+                Color::WHITE,
+            ));
+            b.leaf(Node::new(Style::stack().w(60.0)));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(100.0, 20.0), &mut m);
+        build(&display::flatten(tree, &l), &shaper())
+    }
+
+    #[test]
+    fn an_eliding_cell_draws_fewer_glyphs_and_stays_in_its_box() {
+        let elided = narrow_cell(Overflow::Elide);
+        let clipped = narrow_cell(Overflow::Clip);
+        assert!(
+            elided.placements.len() < clipped.placements.len(),
+            "{} vs {}",
+            elided.placements.len(),
+            clipped.placements.len()
+        );
+        // The cell is the 40px left over once the fixed column takes its 60.
+        let right = |a: &TextAtlas| {
+            a.placements.iter().map(|p| p.origin[0]).fold(f32::MIN, f32::max)
+        };
+        assert!(right(&elided) < 40.0, "elided run ran past its cell: {}", right(&elided));
+        assert!(right(&clipped) > 40.0, "the clipped run should overrun, or this proves nothing");
     }
 
     #[test]

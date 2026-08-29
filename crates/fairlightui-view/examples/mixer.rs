@@ -214,11 +214,6 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                             top_down: false,
                             marks: &marks,
                             scale: 1.0,
-                            // The resolved height of the tick column: 180 less
-                            // the widget's own 14 of padding, its 10 gap and
-                            // its 9.6 of label. Without reactive bindings the
-                            // caller computes what layout would have told it.
-                            marks_height: 146.0,
                         },
                     );
                 });
