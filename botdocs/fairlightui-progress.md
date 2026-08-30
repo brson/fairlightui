@@ -1074,8 +1074,10 @@ three shaders has ever read. It carries the dim factor now. Rects use the spare
 
 ## Ambient occlusion
 
-Ported from `synth4-gui/src/postfx.rs`, which was the last recorded visual
-regression against the Slint pipeline. It is horizon marching over the
+Ported from `synth4-gui/src/postfx.rs`. This file called it "the one real
+regression against the Slint pipeline", which was wrong — see "What the old
+post-chain still has that this does not", below. It was the most *important*
+one. It is horizon marching over the
 elevation field the deferred pass already samples for its normals, so it costs
 extra taps rather than a second geometry pass: four steps along the key for the
 cast shadow, and four directions at 0.4 of the reach for the omnidirectional
@@ -1219,6 +1221,42 @@ block on a panel has no edge until something lights it. Giving the sample
 blocks relief fixed it — which is the argument for the whole toolkit, so it may
 as well be the first thing the page shows.
 
+## What the old post-chain still has that this does not
+
+Prompted by asking whether an emitter lights what is next to it. It does not,
+and measurably so: a lamp driven to 12x diffuse white — `Emission::ALARM` —
+changes the panel one pixel away by **exactly zero**, at every distance out to
+40 px. `emission` is `albedo.rgb * g.g` and `irradiance` comes only from the
+globals, so nothing in the deferred pass reads a neighbour's emission. It does
+read a neighbour's *elevation*, for normals and for occlusion, so the machinery
+for a neighbourhood gather is already there.
+
+Two separate absences hide behind that one question:
+
+- **Local illumination — never existed.** A lamp acting as a light source for
+  the geometry around it is one-bounce screen-space GI, and neither pipeline has
+  ever done it. Not a regression, and a real feature if wanted: inject emissive
+  pixels into a low-resolution irradiance buffer and add it to the ambient term,
+  which is the same place occlusion already attenuates.
+- **Bloom — a regression, and one this file missed.** `postfx.rs` thresholds at
+  0.45, blurs at quarter resolution through a ping-pong pair in
+  `compositor.rs`, and screen-blends the result. Screen-blending is what makes a
+  halo bleed onto dark surroundings and fade on bright ones, so it reads as
+  glow rather than as haze. Nothing of it was ported.
+
+  It is also the effect with the strongest argument in this pipeline
+  specifically. Emission is unbounded here and an SDR panel flattens everything
+  past 1.0, so a 6x indicator and a 12x alarm land in the same place. Bloom is
+  how a display without the headroom still says "that one is brighter" —
+  spreading the excess over area when it cannot spend it on intensity.
+
+The full list of what `postfx.rs` does and this does not: **bloom**, vignette,
+film grain, fresnel rim lighting, and output dither. Occlusion and specular are
+ported and improved on. Of the rest, dither is the one with a correctness
+argument — an 8-bit target banding a dark gradient is visible, and this
+renderer composites in `Rgba16Float` and then quantises with nothing to break
+up the steps.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
@@ -1228,8 +1266,7 @@ risk of adding more capability is finding out late that something structural
 does not work inside a host.
 
 Two things, and only the first is an unknown. Ambient occlusion used to be a
-third — the one recorded visual regression against the Slint pipeline — and is
-now ported; see below.
+third and is now ported; see below.
 
 **1. The window.** `synth4-clap/src/gui.rs` already parents a baseview window to
 the DAW and hands it to Slint. Swapping in a fairlightui `Renderer` means
