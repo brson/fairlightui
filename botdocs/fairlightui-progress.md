@@ -1364,6 +1364,41 @@ of glare once bloom exists, and the eye reads them as the subject rather than as
 chrome. The toggles use about a tenth of an indicator's drive. An indicator says
 "this is happening"; a switch says "this is on", and that wants far less light.
 
+## `Profile::Groove` is not an inverted bevel
+
+Reported from the showcase: the groove looked odd — inset by its occlusion but
+partly outset by its shading. It is, and the cause is the profile rather than
+the render.
+
+    bevel  +3:  edge  0.0 -> interior  3.0   ramp rises inward
+    groove -3:  edge -6.0 -> interior -3.0   ramp rises inward
+    bevel  -3:  edge -0.0 -> interior -3.0   ramp falls inward
+
+**A groove's ramp runs the same way a raised bevel's does.** `base * (2 - t)`
+puts the rim at twice the depth of the floor and rises inward from it, so the
+ramp turns away from the key and goes dark at the top edge — the signature of
+something *raised* — while the depth reads as recessed through occlusion. Two
+contradictory cues, which is exactly what was seen.
+
+**What the eye reads as a recess is a lit top edge**, and that needs the ramp to
+fall inward, which is a `Bevel` with a *negative* elevation. Rendered side by
+side, `Bevel(-3)` is unmistakably inset and `Groove(-3)` is not.
+
+So the doc was wrong: "inverted bevel" describes a shape it does not compute.
+Corrected to say what it is — a bevel sunk so its rim is twice as deep as its
+floor, an undercut recess — and to point at `Bevel` with a negative elevation
+for anything that should simply look inset.
+
+The showcase's PROFILE row now shows a bevel at both signs, because the sign is
+what decides raised or sunk and that is the more useful thing to demonstrate.
+
+**Not changed: the formula.** Every use of `Groove` is one logical pixel on a
+meter or slider track, where what shows is the dark line of the undercut and the
+ramp is far too small to read — so the shape is doing no harm where it is
+actually used. Making it a true two-walled channel, or deleting it in favour of
+a negative bevel, both change how the shipping compressor looks, and that is a
+call to make deliberately rather than in passing.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

@@ -20,8 +20,25 @@ pub enum Profile {
     /// gradient rings that were previously used to fake the same shading.
     Dome,
     /// Flat on top with a ramp of the given width, in logical pixels, at the edge.
+    ///
+    /// **The sign of the elevation is what makes this read as raised or sunk**,
+    /// not the choice of profile. Positive and the ramp rises inward, so the
+    /// top edge turns away from the key and goes dark: outset. Negative and it
+    /// falls inward, lighting the top edge, which is what the eye reads as a
+    /// recess.
     Bevel(f32),
-    /// Inverted bevel: a recessed channel of the given width at the edge.
+    /// A bevel sunk so that its rim is twice as deep as its floor: an
+    /// undercut recess.
+    ///
+    /// The doc here used to read "inverted bevel", which is not what it
+    /// computes — the ramp rises inward exactly as a bevel's does, so at any
+    /// size where the ramp is visible it shades like a raised edge inside a
+    /// dark surround, which reads as neither one thing nor the other. It is
+    /// used at one logical pixel on meter and slider tracks, where what shows
+    /// is the dark line of the undercut and the ramp is too small to read.
+    ///
+    /// For something that should simply look inset, use a [`Profile::Bevel`]
+    /// with a negative elevation.
     Groove(f32),
 }
 
