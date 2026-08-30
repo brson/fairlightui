@@ -1399,6 +1399,64 @@ actually used. Making it a true two-walled channel, or deleting it in favour of
 a negative bevel, both change how the shipping compressor looks, and that is a
 call to make deliberately rather than in passing.
 
+## Materials: five more, and a bug the fifth uncovered
+
+The showcase's material row looked flat, and measurement said why. Four of the
+six standard materials were `metallic 0, specular 0.5` differing only in
+roughness — and for a dielectric, roughness modulates a specular lobe worth 4%
+of the key, so on a lit dome those four spanned 78 to 123 out of 255 and read as
+one material at four polishes.
+
+| material | rough | metal | spec | brightest | range |
+| --- | --- | --- | --- | --- | --- |
+| default | 0.6 | 0 | 0.5 | 86 | 61 |
+| anodised-aluminium | 0.4 | 0 | 0.5 | 123 | 98 |
+| matte-plastic | 0.75 | 0 | 0.5 | 78 | 54 |
+| satin-paint | 0.55 | 0 | 0.5 | 90 | 66 |
+| lens | 0.15 | 0 | 0.6 | **253** | 228 |
+| bare-aluminium | 0.25 | **1** | 0.5 | **255** | 221 |
+
+Only the two axes that actually move something — very low roughness, or
+metallic — produced a distinct surface. So five were added at the ends of those
+axes: `rubber` (0.92 rough, 0.35 specular, below the ordinary 4%, which is what
+makes it read as dead rather than merely rough), `gloss-lacquer` and `glass`
+(coatings, which `specular`'s own doc allows above 4%), and `cast-metal` and
+`polished-metal`.
+
+**Metal colour was the biggest thing going unused.** A metal's base colour *is*
+its specular reflectance, so gold, copper and chromium look nothing alike — and
+`lighting::metal_f0` has had all of them measured since M0 with only aluminium
+exposed. `GOLD_METAL`, `COPPER_METAL` and `STEEL_METAL` now sit beside
+`BARE_METAL`, and the material only says how polished a thing is.
+
+### The material id is interpolated, and it showed
+
+Adding those made a real defect visible: every rubber dome had a **dashed dark
+ring** around its antialiased rim.
+
+The G-buffer carries the material as an *index*, in a channel alpha-blended
+like every other, so a partly covered edge pixel gets an id **between** the two
+materials. There is no average of "rubber" and "glass". With the old table it
+never mattered — the dielectrics were 0 to 4 and the sole metal was 5, so no
+pair in use straddled anything. A rubber dome at id 6 on a plastic panel at id 2
+crossed **id 5, bare-aluminium**, and a metal has no diffuse term, so the dark
+rubber colour read as specular reflectance came out near black.
+
+Isolated by rendering the same dome at ids 2, 3 and 6 over the same panel: only
+the one four steps away, crossing the metal, had the ring.
+
+Fixed for now by **ordering the table so an in-between id is a material
+genuinely in between** — every dielectric before every metal, roughest to
+smoothest within each group, pinned by `dielectrics_come_before_metals`. That is
+the best an index can do and it removes the visible artifact.
+
+**The real fix is to stop storing an index.** Carrying roughness, metallic and
+specular directly would interpolate meaningfully, and the channels exist: the
+G-buffer's `(elevation, emissive, material, alpha)` and the dim target's
+`(dim, unused, unused, alpha)` hold exactly the six needed. It would also delete
+the material uniform buffer, its binding, and the table lookup in the shader.
+Not done here because it reaches into all three instance builders.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

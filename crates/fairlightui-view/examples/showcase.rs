@@ -522,7 +522,7 @@ fn shapes(b: Build<'_>, t: f32) {
 fn surface(b: Build<'_>, t: f32) {
     let pulse = 0.5 + 0.5 * (t * 1.6).sin();
     b.child(Node::new(Style::column().pin(0.0).gap(10.0)), |b| {
-        b.child(Node::new(Style::row().gap(10.0).h(150.0)), |b| {
+        b.child(Node::new(Style::row().gap(10.0).h(190.0)), |b| {
             cell(b, "PROFILE", 300.0, |b| {
                 row(b, 8.0, |b| {
                     // The fourth and fifth are the same profile at opposite
@@ -556,26 +556,48 @@ fn surface(b: Build<'_>, t: f32) {
                 label(b, "flat, dome, bevel up, bevel down, groove", 7.0);
             });
 
-            cell(b, "MATERIAL", 270.0, |b| {
-                row(b, 8.0, |b| {
-                    let mats = [
-                        (theme::material::DEFAULT, theme::BG_PANEL.color()),
-                        (theme::material::ANODISED, theme::KNOB_SURFACE.color()),
-                        (theme::material::PLASTIC, theme::BG_PANEL.color()),
-                        (theme::material::PAINT, theme::BG.color()),
-                        (theme::material::BARE_ALUMINIUM, theme::BARE_METAL),
-                    ];
-                    for (m, colour) in mats {
+            cell(b, "MATERIAL", 320.0, |b| {
+                // Two rows, because the interesting axis is not the same in
+                // both. A dielectric's colour is its diffuse albedo, so it is
+                // half the appearance and drawing every one at the same grey
+                // hides most of what a material does. A metal's colour *is* its
+                // specular reflectance, so the metals differ by colour and the
+                // material only says how polished each is.
+                let dielectrics = [
+                    (theme::material::RUBBER, 0x2f2f31u32),
+                    (theme::material::PLASTIC, 0x4a5568),
+                    (theme::material::ANODISED, 0x6b6b6b),
+                    (theme::material::GLOSS_LACQUER, 0x8a3f3a),
+                    (theme::material::GLASS, 0x2b3a3f),
+                ];
+                row(b, 6.0, |b| {
+                    for (m, hex) in dielectrics {
                         b.leaf(
-                            Node::rounded(Style::stack().size(44.0, 44.0), colour, 22.0)
-                                .surface(theme::reflective(m, 5.0, Profile::Dome)),
+                            Node::rounded(Style::stack().size(36.0, 36.0), Color::hex(hex), 18.0)
+                                .surface(theme::reflective(m, 4.0, Profile::Dome)),
                         );
                     }
                 });
-                label(b, "same dome, five materials; the last is a metal", 7.0);
+                label(b, "rubber, plastic, anodised, lacquer, glass", 7.0);
+                let metals = [
+                    (theme::material::CAST_METAL, theme::BARE_METAL),
+                    (theme::material::BARE_ALUMINIUM, theme::BARE_METAL),
+                    (theme::material::POLISHED_METAL, theme::STEEL_METAL),
+                    (theme::material::POLISHED_METAL, theme::GOLD_METAL),
+                    (theme::material::POLISHED_METAL, theme::COPPER_METAL),
+                ];
+                row(b, 6.0, |b| {
+                    for (m, colour) in metals {
+                        b.leaf(
+                            Node::rounded(Style::stack().size(36.0, 36.0), colour, 18.0)
+                                .surface(theme::reflective(m, 4.0, Profile::Dome)),
+                        );
+                    }
+                });
+                label(b, "cast, bare, polished steel, gold, copper", 7.0);
             });
 
-            cell(b, "EMISSION — HDR", 270.0, |b| {
+            cell(b, "EMISSION — HDR", 240.0, |b| {
                 // The *named* strengths, which is what an author writes. On an
                 // SDR panel the tone curve flattens everything past 1.0, so
                 // these three used to arrive as the same swatch and this cell
