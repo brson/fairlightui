@@ -720,16 +720,35 @@ session that a test needed mutation to prove it was testing anything.
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.
 A user-facing format for describing a GUI sits **above** it, where `.slint`
-files are today. First design pass is in `fairlightui-language.md`.
+files are today. Design is in `fairlightui-language.md`, now at revision 2
+after the viewer became a library and `dim`, anisotropy and two more demos
+landed.
 
-The two findings worth carrying even if the design changes:
+The findings worth carrying even if the design changes:
 
 - **It is far smaller than Slint's language**, because intents mean no
   callbacks, rebuild-per-frame means no reactivity, and a single writer means
   no two-way bindings. That is most of what makes a UI language a compiler.
-- **A `.fui` file can be self-sufficient.** Since intents address controls by
-  id, a generic `model[id] = v` apply makes any document fully interactive with
-  no Rust at all. One file, one window, no build -- which is the whole point.
+  This is now measured rather than asserted: at 129 commands, building the tree
+  is 14 of 187 microseconds of frame CPU (`examples/stages.rs`), so an
+  interpreter ten times slower than the Rust build stage still costs 2% of a
+  60 Hz budget.
+- **A `.fui` file can be *nearly* self-sufficient.** Since intents address
+  controls by id, a generic `model[slot] = v` apply makes every knob and slider
+  in a document work with no Rust at all. Rev 1 claimed this covered buttons
+  too, and it does not — the compressor's own tab row needs `tab = i`, not
+  `= 1.0`, so a document has to declare what an activation writes.
+- **The parser is not the cost.** The widget registry and the typed property
+  bag are about three quarters of it. Rev 1 sized the project by its grammar.
+- **There is a slice worth building on its own** — a document carrying only
+  `lighting`, `materials` and literal-valued nodes, with no expressions and no
+  model. It discharges M1d's exit criterion (a palette or rig change visible
+  without a rebuild) in two or three days.
+
+Two things in the existing code would be frozen as user-facing contracts the
+moment a document names them, and should be fixed first: widget labels are
+`&'static str` and cannot take a string read from a file, and `value` means a
+normalized fraction on `Knob` but display units on `ConfigSlider`.
 
 Until it exists, the viewer is fed by `demo.rs`.
 
