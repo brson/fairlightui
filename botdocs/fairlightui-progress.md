@@ -1179,16 +1179,39 @@ diffuse term was swamping the emission before it could vary. Fixing the shader
 made the ramp read, and made the compressor demo's own swatch strip ramp for
 the first time.
 
-Two things followed from it that are worth keeping:
+**Three earlier tests broke, correctly.** They measured emission by
+differencing an emitter against plain paint, which is only valid while emission
+is purely additive. A lens changes the diffuse term too, so the unlit reference
+is now a *barely* lit lens rather than an ordinary surface.
 
-- **The two constants are not linked.** The shader has its own 0.15 and nothing
-  makes it track `lighting::LENS_REFLECTANCE`. What holds them together is
-  `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and before that test
-  existed they had already drifted.
-- **Three earlier tests broke, correctly.** They measured emission by
-  differencing an emitter against plain paint, which is only valid while
-  emission is purely additive. A lens changes the diffuse term too, so the
-  unlit reference is now a *barely* lit lens rather than an ordinary surface.
+### The constants are generated now, not copied
+
+Asking whether the two 0.15s could be linked turned up that it was never one
+constant. Four numbers were written out on both sides of the CPU/GPU boundary:
+
+| | |
+| --- | --- |
+| `lighting::LENS_REFLECTANCE` | how much of the key an indicator's lens returns |
+| `surface::DIELECTRIC_F0` | reflectance a dielectric's specular term is built on |
+| `output::START_COMPRESSION` | where the SDR tone curve stops being the identity |
+| `output::DESATURATION` | how hard it pulls toward the peak channel above that |
+
+Two of them are 0.15 and unrelated, which is exactly the arrangement in which
+someone changes one and "fixes" the other.
+
+`shader_source()` now formats them from the Rust definitions and prepends the
+result to `shaders.wgsl`, so there is one definition and the shader reads it.
+Verified by changing each constant in Rust and watching the rendered pixels
+follow — and, with the preamble bypassed, watching the two sides diverge.
+
+The cost is that `shaders.wgsl` no longer compiles standalone: a bare `naga`
+run reports the four names undeclared. That is said at the top of the file, and
+it is the better trade — writing them out twice is what let the lens go missing
+from the shader in the first place.
+
+`{:?}` rather than `{}` for the f32 literals, so what reaches the shader reads
+back to the same bits. An abbreviated decimal would put the drift straight
+back.
 
 The other thing building it exposed was less interesting but worth saying: the
 first version of three pages was nearly invisible, because a panel-coloured

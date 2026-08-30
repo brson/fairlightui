@@ -200,6 +200,15 @@ pub fn pbr_neutral_toe_offset(c: [f32; 3]) -> f32 {
     if x < 0.08 { x - 6.25 * x * x } else { 0.04 }
 }
 
+/// Where PBR Neutral's compression starts, below which it is the identity.
+///
+/// Public because the renderer needs the same number: see `fairlightui-gpu`'s
+/// shader preamble.
+pub const START_COMPRESSION: f32 = 0.8 - 0.04;
+
+/// How hard PBR Neutral desaturates toward the peak channel above the knee.
+pub const DESATURATION: f32 = 0.15;
+
 /// PBR Neutral's compression and desaturation, without the black toe.
 ///
 /// This is the transform the SDR path uses. Below the knee it is the exact
@@ -218,9 +227,6 @@ pub fn pbr_neutral_toe_offset(c: [f32; 3]) -> f32 {
 /// over-rotates blue toward cyan even when nothing is desaturating, which is
 /// the worse trade here.
 pub fn pbr_neutral_no_toe(c: [f32; 3]) -> [f32; 3] {
-    const START_COMPRESSION: f32 = 0.8 - 0.04;
-    const DESATURATION: f32 = 0.15;
-
     let peak = c[0].max(c[1]).max(c[2]);
     if peak < START_COMPRESSION {
         return c;

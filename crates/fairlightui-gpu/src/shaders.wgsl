@@ -1,3 +1,9 @@
+// The fragment and vertex shaders. **Not standalone**: `shader_source()` in
+// `lib.rs` prepends the constants this shares with `fairlightui-core`, so a
+// bare `naga shaders.wgsl` will report `LENS_REFLECTANCE` and friends
+// undeclared. That is deliberate — writing them out twice is what let the lens
+// go missing from this file for as long as it did.
+
 // fairlightui rendering, in three passes.
 //
 //   1. rect      instanced rounded rects -> albedo + G-buffer (MRT)
@@ -331,7 +337,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
 
     // A dielectric's colour is diffuse albedo and its reflectance is a few
     // percent; a metal has no diffuse and its colour *is* the reflectance.
-    let f0 = mix(vec3<f32>(0.08 * specular), albedo.rgb, metallic);
+    let f0 = mix(vec3<f32>(DIELECTRIC_F0 * specular), albedo.rgb, metallic);
 
     let ndf = d_ggx(n_dot_h, roughness);
     let vis = smith_g(n_dot_v, n_dot_l, roughness);
@@ -351,8 +357,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // `shade_flat` uses. Nothing links the two constants; what keeps them
     // together is `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and
     // before that test existed they had already drifted apart.
-    let lens_reflectance = 0.15;
-    let reflect = select(1.0, lens_reflectance, g.g > 0.0);
+    let reflect = select(1.0, LENS_REFLECTANCE, g.g > 0.0);
 
     let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
     let diffuse = albedo.rgb * kd * irradiance * reflect;
@@ -385,8 +390,8 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
 // Khronos PBR Neutral without its black toe. Below the knee this is the exact
 // identity, which is what lets a palette be authored by eye.
 fn pbr_neutral(c: vec3<f32>) -> vec3<f32> {
-    let start = 0.8 - 0.04;
-    let desat = 0.15;
+    let start = TONE_START_COMPRESSION;
+    let desat = TONE_DESATURATION;
     let peak = max(c.r, max(c.g, c.b));
     if (peak < start) {
         return c;

@@ -1668,31 +1668,32 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
     // showcase's emission ramp ran into.
     gpu_test!(r, {
         let mats = materials();
-        for strength in [0.2f32, 0.5, 1.0, 2.0] {
-            let a = Color::hex(0x4fc3f7);
-            // Granted first, as the renderer does: emission strength is a
-            // request and the display decides what it pays, so comparing a
-            // raw 2.0 against a granted one measures the grant rather than
-            // the shading.
-            let t = OutputTransform::Linear;
-            let granted = t.grant_emission(strength);
-            let cpu = t
-                .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &Lighting::STUDIO))
-                .to_srgb8();
-            let img = shot(
-                &mut r,
-                &one_rect(a, Surface::FLAT.with_emissive(strength)),
-                OutputTransform::Linear,
-            );
-            let gpu = img.pixel(W / 2, H / 2);
-            assert!(
-                diff(cpu, gpu) <= 2,
-                "at {strength}x the preview says #{:02x}{:02x}{:02x} and the renderer {}",
-                cpu[0],
-                cpu[1],
-                cpu[2],
-                img.hex(W / 2, H / 2)
-            );
+        // Both transforms. `Sdr` additionally exercises the tone curve's
+        // compression branch, whose two constants are the other half of what
+        // the shader preamble links; everything the sibling test walks sits
+        // below the knee, so that branch had no agreement check at all.
+        for t in [OutputTransform::Linear, OutputTransform::Sdr] {
+            for strength in [0.2f32, 0.5, 1.0, 2.0, 6.0] {
+                let a = Color::hex(0x4fc3f7);
+                // Granted first, as the renderer does: emission strength is a
+                // request and the display decides what it pays, so comparing a
+                // raw 6.0 against a granted one measures the grant rather than
+                // the shading.
+                let granted = t.grant_emission(strength);
+                let cpu = t
+                    .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &Lighting::STUDIO))
+                    .to_srgb8();
+                let img = shot(&mut r, &one_rect(a, Surface::FLAT.with_emissive(strength)), t);
+                let gpu = img.pixel(W / 2, H / 2);
+                assert!(
+                    diff(cpu, gpu) <= 2,
+                    "{t:?} at {strength}x: preview #{:02x}{:02x}{:02x}, renderer {}",
+                    cpu[0],
+                    cpu[1],
+                    cpu[2],
+                    img.hex(W / 2, H / 2)
+                );
+            }
         }
     });
 }

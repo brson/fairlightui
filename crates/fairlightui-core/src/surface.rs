@@ -160,10 +160,17 @@ pub struct Material {
     pub specular: f32,
 }
 
+/// Reflectance of a dielectric at `specular` = 1.
+///
+/// The 0-to-1 `specular` value is a remapping of this, so 0.5 gives the 4% that
+/// almost every non-metal has. Public because the renderer needs the same
+/// number: see `fairlightui-gpu`'s shader preamble.
+pub const DIELECTRIC_F0: f32 = 0.08;
+
 impl Material {
     /// The dielectric reflectance the 0-to-1 `specular` value stands for.
     pub fn f0(&self) -> f32 {
-        0.08 * self.specular
+        DIELECTRIC_F0 * self.specular
     }
 }
 
