@@ -786,12 +786,11 @@ Read off the same sources, and none of it is built:
   the costs measured: **`botdocs/report-gpu-stroking.md`**. Short version --
   neither paper is needed. The current shader is linear in segment count at
   ~2.9us/segment, so a 2048-point wavetable frame eats 35% of a 60Hz budget
-  and 4096 points eats 71%. But waveform-shaped data wants the existing rect
-  pipeline as min/max columns, measured **53x cheaper** and near-flat in count,
-  and the stroke shader wants Lengyel's band acceleration applied to the
-  min-distance loop it already has -- a distance query is local, so the cull is
-  exact and one band direction suffices. Fill stays a genuine separate feature
-  for the thumbnails.
+  and 4096 points eats 71%. But waveform-shaped data does not want a path at
+  all, and `Cmd::Columns` now draws it (below); what is left for the stroke
+  shader is Lengyel's band acceleration on the min-distance loop it already
+  has -- a distance query is local, so the cull is exact and one band
+  direction suffices. Fill stays a genuine separate feature for the thumbnails.
 
 - **No image primitive**, which `waveform.slint` uses today by rendering on the
   CPU. `Paint::Image` is in the design's data model and not in the code.
@@ -803,6 +802,39 @@ Read off the same sources, and none of it is built:
   declared and unused. Per §2.2 this is one feature with virtualization rather
   than two — a scroll offset alone invites a 10k-row tree that
   rebuild-per-frame cannot afford.
+
+## Column series: `Cmd::Columns`
+
+A waveform is one layout box whose contents are a pure function of that box and
+an array. The columns were never layout participants, and building them as
+nodes cost ~0.7us each in taffy -- 3ms of a 16.7ms frame at 4096 columns --
+solving a flex problem for boxes that lay nothing out.
+
+`Paint::Columns` declares the series; flatten emits one `Cmd::Columns` carrying
+the rect and the normalized data; `column_rects` expands it in the renderer.
+Cost is **flat in sample count** -- two commands in the display list whatever
+the buffer length -- and about 0.05ms CPU plus 0.2ms GPU at 4096 points against
+11.9ms for the same data as a stroked path.
+
+**It expands in the renderer rather than at flatten, and that is the whole
+design.** How finely to resolve a series depends on the device pixels it lands
+on, and `Fit` is applied to the display list after it is built. Expanding
+earlier fixes the count to the logical width, so a 2x display gets columns
+twice as wide instead of twice as many -- half the detail the panel could show.
+Every other primitive already works this way: glyph outlines are placed after
+the fit, and paths are flattened after it so zooming subdivides further.
+
+Three things that read as convenience beforehand and turned out to matter:
+
+- The display list is one command per series, so snapshots stay readable --
+  `columns (x, y) wxh n=4096 drawn=200` rather than 800 near-identical rects.
+- The scene file carries the series rather than its geometry, so a file
+  recorded on a 1x machine still holds the samples a 2x machine can resolve.
+- Hit-testing and semantics see one control, which is what a waveform is.
+
+Decimation reduces by min and max rather than averaging, because a waveform
+exists to show its peaks; a zero-width span still draws a centre line, because
+silence should read as silence rather than as nothing.
 
 ## Not started
 

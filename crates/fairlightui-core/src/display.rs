@@ -106,6 +106,23 @@ pub enum Cmd {
         physical: Physical,
         id: Option<Id>,
     },
+    /// A column series, still as data.
+    ///
+    /// It stays unexpanded all the way to the renderer for the same reason a
+    /// path keeps its viewbox and a glyph keeps its outline: how finely to
+    /// resolve it depends on the device pixels it lands on, and
+    /// [`Fit`](crate::fit::Fit) is applied to this list *after* it is built.
+    /// Expanding earlier would fix the column count to the logical width and
+    /// throw away half the detail on a 2x display.
+    ///
+    /// Call [`column_rects`] to draw it.
+    Columns {
+        rect: Rect,
+        values: Arc<[Column]>,
+        brush: Brush,
+        physical: Physical,
+        id: Option<Id>,
+    },
     PushClip(Rect),
     PopClip,
 }
@@ -114,17 +131,69 @@ impl Cmd {
     /// The rectangle this command occupies, or `None` for clip markers.
     pub fn rect(&self) -> Option<Rect> {
         match self {
-            Cmd::Rect { rect, .. } | Cmd::Text { rect, .. } | Cmd::Path { rect, .. } => Some(*rect),
+            Cmd::Rect { rect, .. }
+            | Cmd::Text { rect, .. }
+            | Cmd::Path { rect, .. }
+            | Cmd::Columns { rect, .. } => Some(*rect),
             Cmd::PushClip(_) | Cmd::PopClip => None,
         }
     }
 
     pub fn id(&self) -> Option<Id> {
         match self {
-            Cmd::Rect { id, .. } | Cmd::Text { id, .. } | Cmd::Path { id, .. } => *id,
+            Cmd::Rect { id, .. }
+            | Cmd::Text { id, .. }
+            | Cmd::Path { id, .. }
+            | Cmd::Columns { id, .. } => *id,
             Cmd::PushClip(_) | Cmd::PopClip => None,
         }
     }
+}
+
+/// The thinnest a column is drawn, in the units `rect` is in.
+///
+/// A span of zero is silence, and silence should read as a centre line rather
+/// than as nothing at all.
+pub const MIN_COLUMN_SPAN: f32 = 1.0;
+
+/// The rectangles a [`Cmd::Columns`] draws as, in `rect`'s coordinate space.
+///
+/// **How many columns to draw is decided here**, and it has to be this late:
+/// the right number is one per *device* pixel of the width, and a display list
+/// is scaled by [`Fit`](crate::fit::Fit) after it is built. Deciding at flatten
+/// time instead fixes the count to the logical width, so a 2x display gets
+/// columns twice as wide rather than twice as many.
+///
+/// A 4096-sample waveform in a 200px box draws 200 columns, each reducing its
+/// group by min and max. Twenty columns to a pixel would be wasted work that
+/// also aliases, and averaging instead of min/max would flatten exactly the
+/// peaks a waveform exists to show. So the drawn count is bounded by the width
+/// and a longer buffer costs nothing to display.
+pub fn column_rects(rect: Rect, values: &[Column]) -> impl Iterator<Item = Rect> + '_ {
+    let n = if values.is_empty() || rect.w <= 0.0 || rect.h < 0.0 {
+        0
+    } else {
+        values.len().min(rect.w.ceil() as usize).max(1)
+    };
+    let cw = rect.w / n.max(1) as f32;
+
+    (0..n).map(move |i| {
+        // Since `n <= values.len()`, consecutive bounds differ by at least
+        // `values.len() / n >= 1`, so no group is ever empty.
+        let (start, end) = (i * values.len() / n, (i + 1) * values.len() / n);
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for v in &values[start..end] {
+            lo = lo.min(v.lo);
+            hi = hi.max(v.hi);
+        }
+
+        let (mut y, mut h) = (rect.y + lo * rect.h, (hi - lo) * rect.h);
+        if h < MIN_COLUMN_SPAN {
+            y -= (MIN_COLUMN_SPAN - h) / 2.0;
+            h = MIN_COLUMN_SPAN;
+        }
+        Rect::new(rect.x + i as f32 * cw, y, cw, h)
+    })
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -222,6 +291,21 @@ impl DisplayList {
                         f(spec.font.size),
                         spec.font.weight,
                         color_str(color),
+                        phys_str(physical),
+                        id_str(id)
+                    );
+                }
+                Cmd::Columns { rect, values, brush, physical, id } => {
+                    // The series as data, plus how many it resolves to here.
+                    // Printing the expanded rects instead would bury a frame's
+                    // real content under 800 near-identical lines.
+                    let _ = writeln!(
+                        s,
+                        "{pad}columns {} n={} drawn={} {}{}{}",
+                        rect_str(rect),
+                        values.len(),
+                        column_rects(*rect, values).count(),
+                        brush_str(brush),
                         phys_str(physical),
                         id_str(id)
                     );
@@ -424,65 +508,16 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
             }
         }
         Paint::Columns { values, brush } => {
-            emit_columns(values, *brush, rect, physical, node.id, out);
+            if !values.is_empty() && !brush.is_invisible() {
+                out.cmds.push(Cmd::Columns {
+                    rect,
+                    values: values.clone(),
+                    brush: *brush,
+                    physical,
+                    id: node.id,
+                });
+            }
         }
-    }
-}
-
-/// The thinnest a column is drawn, in logical pixels.
-///
-/// A span of zero is silence, and silence should read as a centre line rather
-/// than as nothing at all.
-const MIN_COLUMN_SPAN: f32 = 1.0;
-
-/// Expand a column series against the box layout arrived at.
-///
-/// **How many columns to draw is decided here**, and it has to be: the right
-/// number is one per pixel of the resolved width, which nothing before layout
-/// knows. A 4096-sample waveform in a 200px box draws 200 columns, each
-/// reducing its group by min and max — twenty columns to a pixel would be
-/// wasted work that also aliases, and averaging instead of min/max would flatten
-/// exactly the peaks a waveform exists to show.
-///
-/// Consequently the command count is bounded by the width, not by the length of
-/// the data, so a longer buffer costs nothing to display.
-fn emit_columns(
-    values: &[Column],
-    brush: Brush,
-    rect: Rect,
-    physical: Physical,
-    id: Option<Id>,
-    out: &mut DisplayList,
-) {
-    if values.is_empty() || rect.w <= 0.0 || brush.is_invisible() {
-        return;
-    }
-    let n = values.len().min(rect.w.ceil() as usize).max(1);
-    let cw = rect.w / n as f32;
-
-    for i in 0..n {
-        // Since `n <= values.len()`, consecutive bounds differ by at least
-        // `values.len() / n >= 1`, so no group is ever empty.
-        let (start, end) = (i * values.len() / n, (i + 1) * values.len() / n);
-        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-        for v in &values[start..end] {
-            lo = lo.min(v.lo);
-            hi = hi.max(v.hi);
-        }
-
-        let (mut y, mut h) = (rect.y + lo * rect.h, (hi - lo) * rect.h);
-        if h < MIN_COLUMN_SPAN {
-            y -= (MIN_COLUMN_SPAN - h) / 2.0;
-            h = MIN_COLUMN_SPAN;
-        }
-        out.cmds.push(Cmd::Rect {
-            rect: Rect::new(rect.x + i as f32 * cw, y, cw, h),
-            radius: Corners::ZERO,
-            brush,
-            border: None,
-            physical,
-            id,
-        });
     }
 }
 
@@ -700,21 +735,26 @@ mod tests {
         assert!(lit.luminance() > flat.luminance());
     }
 
-    fn cols(values: &[Column], w: f32, h: f32) -> Vec<Rect> {
+    fn series(values: &[Column], w: f32, h: f32) -> DisplayList {
         let vals: Vec<Column> = values.to_vec();
-        let dl = run(
+        run(
             move |b| {
                 b.leaf(Node::columns(Style::inset_fill(0.0), vals, Color::WHITE));
             },
             Node::new(Style::stack().fill()),
             w,
             h,
-        );
+        )
+    }
+
+    /// The rects a series draws as, which is what a consumer sees.
+    fn cols(values: &[Column], w: f32, h: f32) -> Vec<Rect> {
+        let dl = series(values, w, h);
         dl.cmds
             .iter()
-            .filter_map(|c| match c {
-                Cmd::Rect { rect, .. } => Some(*rect),
-                _ => None,
+            .flat_map(|c| match c {
+                Cmd::Columns { rect, values, .. } => column_rects(*rect, values).collect(),
+                _ => vec![],
             })
             .collect()
     }
@@ -811,43 +851,45 @@ mod tests {
     }
 
     #[test]
-    fn a_zoomed_series_keeps_its_columns_rather_than_gaining_detail() {
-        // Pins a real limitation of expanding at flatten rather than at the
-        // Cmd level. Every other primitive is resolution independent under the
-        // fit -- glyphs come from outlines placed after it, paths are flattened
-        // after it and subdivide further -- but a column series has already
-        // been reduced to rects by then, so `fitted` can only make the columns
-        // wider. On a 2x display that is half the detail the panel could show.
-        //
-        // The fix is a `Cmd::Columns` the renderer expands, which would let the
-        // count be chosen against device pixels. Until then this is the
-        // behaviour, and it is here so that changing it is a visible decision.
+    fn a_zoomed_series_gains_columns_rather_than_widening_them() {
+        // The reason the series stays a command instead of being expanded at
+        // flatten time. Every other primitive is resolution independent under
+        // the fit -- glyph outlines are placed after it, paths are flattened
+        // after it and subdivide further -- and a series has to be too, or a 2x
+        // display shows half the detail the panel could.
         let v: Vec<Column> = (0..400).map(|i| Column::new(i as f32 / 800.0, 1.0)).collect();
+        assert_eq!(cols(&v, 100.0, 20.0).len(), 100);
 
-        let at_100 = cols(&v, 100.0, 20.0);
-        let at_200 = cols(&v, 200.0, 20.0);
-        assert_eq!((at_100.len(), at_200.len()), (100, 200));
+        let zoomed = series(&v, 100.0, 20.0)
+            .fitted(crate::fit::Fit::contain(Size::new(100.0, 20.0), Size::new(200.0, 40.0)));
+        let drawn: Vec<Rect> = zoomed
+            .cmds
+            .iter()
+            .flat_map(|c| match c {
+                Cmd::Columns { rect, values, .. } => column_rects(*rect, values).collect(),
+                _ => vec![],
+            })
+            .collect();
 
-        let zoomed = {
-            let vals = v.clone();
-            let dl = run(
-                move |b| {
-                    b.leaf(Node::columns(Style::inset_fill(0.0), vals, Color::WHITE));
-                },
-                Node::new(Style::stack().fill()),
-                100.0,
-                20.0,
-            );
-            dl.fitted(crate::fit::Fit::contain(Size::new(100.0, 20.0), Size::new(200.0, 40.0)))
-        };
-        let n = zoomed.cmds.iter().filter(|c| matches!(c, Cmd::Rect { .. })).count();
-        assert_eq!(n, 100, "zooming should not change the column count today");
-        assert!(n < at_200.len(), "and that is strictly less detail than solving at 200");
+        assert_eq!(drawn.len(), 200, "twice the pixels should buy twice the columns");
+        // And they are still one device pixel wide, not two.
+        assert!((drawn[0].w - 1.0).abs() < 0.01, "{:?}", drawn[0]);
+        assert!((drawn.last().unwrap().x + drawn.last().unwrap().w - 200.0).abs() < 0.01);
     }
 
     #[test]
-    fn columns_carry_the_nodes_surface_and_id() {
-        // They are the node, so relief and identity have to survive expansion.
+    fn a_series_snapshots_as_data_rather_than_as_eight_hundred_rectangles() {
+        // The other reason it stays a command. A frame's real content must not
+        // be buried under near-identical lines, and a scene file should carry
+        // the series rather than its geometry.
+        let v: Vec<Column> = (0..4096).map(|_| Column::new(0.25, 0.75)).collect();
+        let snap = series(&v, 200.0, 20.0).snapshot();
+        assert_eq!(snap.lines().count(), 2, "{snap}");
+        assert!(snap.contains("n=4096 drawn=200"), "{snap}");
+    }
+
+    #[test]
+    fn a_series_carries_the_nodes_surface_and_id() {
         let dl = run(
             |b| {
                 b.leaf(
@@ -860,12 +902,12 @@ mod tests {
             20.0,
             20.0,
         );
-        assert_eq!(dl.cmds.len(), 2);
-        for c in &dl.cmds {
-            let Cmd::Rect { physical, id, .. } = c else { panic!("expected rects") };
-            assert_eq!(physical.elevation, 3.0);
-            assert_eq!(*id, Some(Id::new("wave")));
-        }
+        assert_eq!(dl.cmds.len(), 1, "a series is one command whatever its length");
+        let Cmd::Columns { physical, id, rect, .. } = &dl.cmds[0] else { panic!("expected a series") };
+        assert_eq!(physical.elevation, 3.0);
+        assert_eq!(*id, Some(Id::new("wave")));
+        // The rect is the box, so bounds and hit-testing see one control.
+        assert_eq!(*rect, Rect::new(0.0, 0.0, 20.0, 20.0));
     }
 
     #[test]

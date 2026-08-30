@@ -293,13 +293,47 @@ Two consequences, and the second is the stronger argument:
 
 - **Taffy sees one node.** That is the 92%, and it holds however the box was
   sized, which the fast-path idea did not.
-- **The right number of columns is a function of the resolved width, and only
-  flatten knows it.** A 4096-sample waveform in a 200 px box wants 200 columns,
-  not 4096 — twenty columns per pixel is wasted work that also aliases.
-  Decimating at expansion time caps the command count at the pixel width no
-  matter how long the data is, which no amount of build-time cleverness can
-  do. Unmeasured, but it would make the cost independent of sample count
-  entirely.
+- **The right number of columns is a function of the resolved width**, so
+  nothing before layout can know it. A 4096-sample waveform in a 200 px box
+  wants 200 columns, not 4096 — twenty columns per pixel is wasted work that
+  also aliases. Decimating at expansion time caps the drawn count at the pixel
+  width no matter how long the data is, which no build-time scheme can do.
+
+  Sharpened once built: it is the *device* width, not the resolved logical one,
+  and the two differ by the fit. Which is why the expansion ended up in the
+  renderer rather than in flatten.
+
+### Built: `Cmd::Columns`, expanded by the renderer
+
+Implemented at the command level, not the paint level. `Paint::Columns` becomes
+one `Cmd::Columns` at flatten, carrying the rect and the data; `column_rects`
+expands it in `fairlightui-gpu`, after `Fit` has been applied.
+
+The reason is the one thing a flatten-time expansion gives up. Every other
+primitive is resolution independent under the fit: glyph outlines are placed
+after it, and `path.rs` flattens after it so zooming subdivides further. A
+series expanded at flatten has already been reduced to rectangles, so `fitted`
+can only make its columns *wider* — on a 2x display, half the detail the panel
+could show. `a_series_resolves_detail_the_display_can_show_but_the_layout_`
+`could_not` renders twice as many samples as logical pixels and asserts the
+alternation is merged at 1x and resolved at 2x. Verified by mutation: dropping
+the fit's `Cmd::Columns` arm fails it and its core-side counterpart.
+
+Three things fell out that were listed as convenience and turned out to matter:
+
+- **The display list is 2 commands** — backdrop plus series — whatever the
+  sample count, so flatten's contribution disappears entirely.
+- **Snapshots stay readable.** One line, `columns (x, y) wxh n=4096 drawn=200`,
+  rather than 800 near-identical rectangles burying the rest of the frame.
+- **The scene file carries the series, not its geometry**, so a file recorded
+  on a 1x machine still has the samples a 2x machine can resolve. Pinned by
+  `a_column_series_survives_as_data_not_as_rectangles`.
+
+The surface was small, as predicted: `values` are normalized so `fitted` only
+scales the rect, `hit.rs` reads semantics and did not change, and the serde
+derive was automatic. The renderer work was extracting `rect_instance` so a
+column produces exactly what an ordinary rect does rather than a near-copy that
+could drift.
 
 ### Built, and measured
 
@@ -307,49 +341,25 @@ Two consequences, and the second is the stronger argument:
 in `display.rs` expands it against `layout.rect(id)`, and decimation reduces by
 min and max to one column per pixel of resolved width.
 
-| points | as a path | columns as nodes | `Paint::Columns` | commands |
+| points | as a path | columns as nodes | `Cmd::Columns` | commands |
 | --- | --- | --- | --- | --- |
-| 128 | 3 µs | 42 µs | 5 µs | 129 |
-| 512 | 8 µs | 355 µs | 12 µs | 513 |
-| 800 | 8 µs | 186 µs | 18 µs | 801 |
-| 2048 | 20 µs | 1445 µs | 32 µs | 801 |
-| 4096 | 41 µs | 3013 µs | 48 µs | 801 |
+| 128 | 4 µs | 67 µs | 4 µs | 2 |
+| 512 | 11 µs | 464 µs | 6 µs | 2 |
+| 800 | 10 µs | 269 µs | 10 µs | 2 |
+| 2048 | 25 µs | 2232 µs | 24 µs | 2 |
+| 4096 | 50 µs | 4801 µs | 48 µs | 2 |
 
-**61x faster than one node per column at 4096 points, and flat in sample
-count** — 2048 and 4096 both produce 801 commands because the viewport is 800
-wide, so a longer buffer costs nothing to display. Full-frame at 4096 points,
-against 11.9 ms for the same data as a path:
+**Two orders of magnitude cheaper than one node per column at 4096 points, and
+flat in sample count** — the display list holds the same two commands whatever
+the buffer length, so a longer buffer costs nothing to display. What remains is
+building the `Vec<Column>` itself. Full-frame at 4096 points, against 11.9 ms
+for the same data as a stroked path:
 
-    0.05 ms CPU + 0.21 ms GPU = 0.26 ms, about 1.6% of a 60 Hz frame
+    0.05 ms CPU + ~0.2 ms GPU, well under 2% of a 60 Hz frame
 
 Verified visually as well as numerically: 4096 samples decimated to 516 columns
 in a box the widget never chose — `grow(1.0)` beside a fixed sidebar — renders
 as a correct envelope.
-
-### The one thing it gives up
-
-Expanding at flatten means the column count is chosen against the **logical**
-width. Every other primitive is resolution independent under `Fit`: glyph
-outlines are placed after the fit, and `path.rs` flattens after it so zooming
-subdivides further. A column series has already been reduced to rects by then,
-so `fitted` can only make the columns wider — on a 2x display, half the detail
-the panel could show.
-
-That is the concrete argument for escalating to a **`Cmd::Columns` the renderer
-expands**, which this report previously listed only for display-list size and
-snapshot readability. Those still apply — one command instead of 801, and a
-scene file carrying data rather than geometry — but resolution independence is
-the one that is a correctness claim rather than a convenience.
-
-The escalation is not large. `values` are normalized, so `fitted` only scales
-the rect; `hit.rs` reads semantics and does not change; the serde derive is
-automatic and the scene file shrinks; `snapshot()` gets *better*, one line
-instead of 801. The real work is `upload` in `fairlightui-gpu` expanding to
-rect instances, which is the loop `emit_columns` already is.
-
-Pinned meanwhile by
-`a_zoomed_series_keeps_its_columns_rather_than_gaining_detail`, so changing it
-is a visible decision rather than a silent one.
 
 ## Recommendation
 

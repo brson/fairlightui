@@ -138,6 +138,16 @@ impl DisplayList {
                     stroke.width *= s;
                     scale_physical(physical, s);
                 }
+                Cmd::Columns { rect, physical, .. } => {
+                    // `values` is untouched, like a path's viewbox: the spans
+                    // are normalized to `rect`, which has just been scaled. And
+                    // because the count is chosen from the *scaled* width when
+                    // the series is drawn, zooming buys more columns rather
+                    // than wider ones -- which is the whole reason this stays a
+                    // command instead of being expanded at flatten time.
+                    *rect = fit.rect(*rect);
+                    scale_physical(physical, s);
+                }
                 Cmd::PushClip(rect) => *rect = fit.rect(*rect),
                 Cmd::PopClip => {}
             }

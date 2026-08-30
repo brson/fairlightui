@@ -152,6 +152,14 @@ mod tests {
                 [PathCmd::MoveTo(0.0, 0.0), PathCmd::LineTo(1.0, 1.0)].as_slice(),
                 Stroke::new(Color::WHITE, 1.5).cap(LineCap::Round),
             ));
+            // More columns than the box is wide, so the file has to carry the
+            // series rather than the geometry: a decoder that resolved it early
+            // would lose the samples the display might have been able to show.
+            b.leaf(Node::columns(
+                Style::stack().at(4.0, 20.0).size(20.0, 8.0),
+                (0..64).map(|i| Column::new(i as f32 / 128.0, 1.0)).collect::<Vec<_>>(),
+                Color::hex(0x9898a8),
+            ));
         });
         let mut m = FixedMetrics::default();
         let l = layout::solve(tree, Size::new(80.0, 40.0), &mut m);
@@ -238,6 +246,20 @@ mod tests {
         let (cmds, stroke) = path.expect("the path vanished");
         assert_eq!(cmds.len(), 2);
         assert_eq!(stroke.cap, LineCap::Round);
+    }
+
+    #[test]
+    fn a_column_series_survives_as_data_not_as_rectangles() {
+        let b = from_bytes(&to_bytes(&sample()).unwrap()).unwrap();
+        let series = b.display.cmds.iter().find_map(|c| match c {
+            Cmd::Columns { values, rect, .. } => Some((values.clone(), *rect)),
+            _ => None,
+        });
+        let (values, rect) = series.expect("the series vanished");
+        // All 64 samples, not the 20 the box could draw at this size.
+        assert_eq!(values.len(), 64);
+        assert_eq!(values[0], Column::new(0.0, 1.0));
+        assert_eq!(rect.w, 20.0);
     }
 
     #[test]

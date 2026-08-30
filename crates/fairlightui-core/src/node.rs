@@ -471,6 +471,8 @@ pub enum Paint {
     Columns { values: Arc<[Column]>, brush: Brush },
 }
 
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// One column of a [`Paint::Columns`] series: the low and high edge of a span,
 /// normalized to the node's box with 0 at the top, as [`PathCmd`]'s viewbox is.
 ///

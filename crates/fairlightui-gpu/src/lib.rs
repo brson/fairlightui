@@ -15,9 +15,10 @@
 
 use bytemuck::{Pod, Zeroable};
 use fairlightui_core::color::{Brush, Color};
-use fairlightui_core::display::{Cmd, DisplayList};
+use fairlightui_core::display::{column_rects, Cmd, DisplayList, Physical};
 use fairlightui_core::path;
 use fairlightui_core::geom::{Corners, Rect};
+use fairlightui_core::node::Border;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::output::OutputTransform;
 use fairlightui_core::surface::{MaterialTable, Profile};
@@ -135,6 +136,7 @@ fn rgba(c: Color) -> [f32; 4] {
 fn build_instances(list: &DisplayList) -> Vec<Instance> {
     let mut out = Vec::with_capacity(list.cmds.len());
     let mut clip: Vec<Rect> = Vec::new();
+    let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
 
     for cmd in &list.cmds {
         match cmd {
@@ -146,55 +148,74 @@ fn build_instances(list: &DisplayList) -> Vec<Instance> {
                 clip.pop();
             }
             Cmd::Rect { rect, radius, brush, border, physical, .. } => {
-                let region = clip.last().copied().unwrap_or(Rect::new(
-                    f32::MIN / 4.0,
-                    f32::MIN / 4.0,
-                    f32::MAX / 2.0,
-                    f32::MAX / 2.0,
-                ));
+                let region = clip.last().copied().unwrap_or(unbounded);
                 if region.intersect(rect).is_empty() {
                     continue;
                 }
-                let (kind, param) = profile_kind(physical.profile);
-                let (color_a, color_b, grad_dir, is_grad) = match brush {
-                    Brush::Solid(c) => (rgba(*c), rgba(*c), [0.0, 0.0], 0.0),
-                    Brush::Linear { angle_deg, from, to } => {
-                        // CSS convention: 0 points up, 90 right.
-                        let a = angle_deg.to_radians();
-                        (rgba(*from), rgba(*to), [a.sin(), -a.cos()], 1.0)
+                out.push(rect_instance(*rect, *radius, brush, *border, physical, region));
+            }
+            Cmd::Columns { rect, values, brush, physical, .. } => {
+                // Expanded here, not at flatten, because the count depends on
+                // device pixels and the fit has already been applied. A zoomed
+                // series therefore gains columns rather than widening them,
+                // exactly as a zoomed path gains segments.
+                let region = clip.last().copied().unwrap_or(unbounded);
+                if region.intersect(rect).is_empty() {
+                    continue;
+                }
+                for r in column_rects(*rect, values) {
+                    if region.intersect(&r).is_empty() {
+                        continue;
                     }
-                };
-                let (bw, bc) = match border {
-                    Some(b) => (
-                        b.width,
-                        match b.brush {
-                            Brush::Solid(c) => rgba(c),
-                            Brush::Linear { from, .. } => rgba(from),
-                        },
-                    ),
-                    None => (0.0, [0.0; 4]),
-                };
-                out.push(Instance {
-                    rect: [rect.x, rect.y, rect.w, rect.h],
-                    radius: radius_array(*radius),
-                    color_a,
-                    color_b,
-                    grad: [grad_dir[0], grad_dir[1], is_grad, bw],
-                    border_color: bc,
-                    surface: [
-                        physical.elevation,
-                        physical.emissive,
-                        physical.material.0 as f32,
-                        kind,
-                    ],
-                    misc: [param, 0.0, 0.0, 0.0],
-                    clip: [region.x, region.y, region.w, region.h],
-                });
+                    out.push(rect_instance(r, Corners::ZERO, brush, None, physical, region));
+                }
             }
             Cmd::Text { .. } | Cmd::Path { .. } => {}
         }
     }
     out
+}
+
+/// One rounded-rect instance. Shared so a column series produces exactly what
+/// an ordinary rect does rather than a near-copy that can drift from it.
+fn rect_instance(
+    rect: Rect,
+    radius: Corners,
+    brush: &Brush,
+    border: Option<Border>,
+    physical: &Physical,
+    region: Rect,
+) -> Instance {
+    let (kind, param) = profile_kind(physical.profile);
+    let (color_a, color_b, grad_dir, is_grad) = match brush {
+        Brush::Solid(c) => (rgba(*c), rgba(*c), [0.0, 0.0], 0.0),
+        Brush::Linear { angle_deg, from, to } => {
+            // CSS convention: 0 points up, 90 right.
+            let a = angle_deg.to_radians();
+            (rgba(*from), rgba(*to), [a.sin(), -a.cos()], 1.0)
+        }
+    };
+    let (bw, bc) = match border {
+        Some(b) => (
+            b.width,
+            match b.brush {
+                Brush::Solid(c) => rgba(c),
+                Brush::Linear { from, .. } => rgba(from),
+            },
+        ),
+        None => (0.0, [0.0; 4]),
+    };
+    Instance {
+        rect: [rect.x, rect.y, rect.w, rect.h],
+        radius: radius_array(radius),
+        color_a,
+        color_b,
+        grad: [grad_dir[0], grad_dir[1], is_grad, bw],
+        border_color: bc,
+        surface: [physical.elevation, physical.emissive, physical.material.0 as f32, kind],
+        misc: [param, 0.0, 0.0, 0.0],
+        clip: [region.x, region.y, region.w, region.h],
+    }
 }
 
 /// Clip, colour and surface for one text command.

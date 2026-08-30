@@ -792,3 +792,68 @@ fn a_thick_bar_is_unaffected_by_the_second_axis() {
         assert_eq!(pixel(&img, 24, 32)[3], 255, "the interior is not solid");
     });
 }
+
+/// A scene with one column series filling the viewport.
+fn one_series(values: &[Column]) -> DisplayList {
+    let owned: Vec<Column> = values.to_vec();
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::columns(Style::inset_fill(0.0), owned, Color::WHITE));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn a_column_series_actually_draws() {
+    gpu_test!(r, {
+        // A band across the middle third, so what is drawn and what is not are
+        // both checkable by position rather than by total coverage alone.
+        let v: Vec<Column> = (0..W as usize).map(|_| Column::new(0.33, 0.66)).collect();
+        let img = shot(&mut r, &one_series(&v), OutputTransform::Sdr);
+        assert!(pixel(&img, 32, 32)[3] > 200, "nothing in the band");
+        assert_eq!(pixel(&img, 32, 4)[3], 0, "ink above the band");
+        assert_eq!(pixel(&img, 32, 60)[3], 0, "ink below the band");
+        // A third of a 64x64 frame, give or take the edges.
+        let covered = covered_px(&img);
+        assert!((1000..1600).contains(&covered), "covered {covered} px");
+    });
+}
+
+#[test]
+fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
+    // The whole reason the series stays a command. Twice as many samples as
+    // logical pixels: at 1x each column merges a pair and the alternation is
+    // lost, at 2x each column is one sample and the alternation appears. Had
+    // the count been fixed at flatten time, 2x would only have widened the
+    // merged columns and the detail would have been gone for good.
+    gpu_test!(r, {
+        let v: Vec<Column> = (0..W as usize * 2)
+            .map(|i| if i % 2 == 0 { Column::new(0.0, 1.0) } else { Column::new(0.5, 0.5) })
+            .collect();
+        let natural = Size::new(W as f32, H as f32);
+        let list = one_series(&v);
+
+        let at_1x = shot(&mut r, &list, OutputTransform::Sdr);
+        assert!(pixel(&at_1x, 2, 8)[3] > 200, "1x should be solid");
+        assert!(pixel(&at_1x, 3, 8)[3] > 200, "1x merges the pairs, so no gaps");
+
+        let big = list.fitted(Fit::contain(natural, Size::new(W as f32 * 2.0, H as f32 * 2.0)));
+        let mats = materials();
+        let empty = Default::default();
+        let at_2x = r.render_to_image(
+            &Frame {
+                display: &big,
+                materials: &mats,
+                lighting: Lighting::STUDIO,
+                transform: OutputTransform::Sdr,
+                glyphs: &empty,
+            },
+            W * 2,
+            H * 2,
+        );
+        assert!(pixel(&at_2x, 2, 8)[3] > 200, "a full column went missing at 2x");
+        assert_eq!(pixel(&at_2x, 3, 8)[3], 0, "2x did not resolve the alternation");
+    });
+}
