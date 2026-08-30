@@ -774,13 +774,22 @@ Read off the same sources, and none of it is built:
 
 - **Paths do not scale.** `stroke_fs` loops over every segment of a path for
   every fragment in the path's bounding box, and `stroke_vs` emits one quad
-  over the whole node rect. Two segments for a knob pointer is free; a
-  512-point waveform in an 800x200 box is ~80M distance evaluations a frame.
+  over the whole node rect. Two segments for a knob pointer is free; an
+  800-point waveform in an 800x200 box is ~128M distance evaluations a frame.
   Every audio-shaped display in this repo — waveform, EQ curve, envelope,
   scope — is a many-point path, so this is the wall between drawing a device
   panel and drawing audio.
 - **No filled paths.** `Paint::Path` carries only a `Stroke`.
   `sample_list.slint` fills its waveform thumbnails.
+
+  These two are **one feature, not two**: stroke expansion turns a stroke into
+  a fill of its outline, so fill is the prerequisite rather than the sibling.
+  Both deferred papers have now been read against our pipeline —
+  `botdocs/report-gpu-stroking.md` — and the conclusion is expansion on the
+  CPU (its parallel form solves a problem we do not have at our scale) feeding
+  the Slug winding test we already run for glyphs, extended with Lengyel's
+  band acceleration. Note that expansion *without* bands does not help: it
+  trades 800 segments for 1600 in the same per-fragment loop.
 - **No image primitive**, which `waveform.slint` uses today by rendering on the
   CPU. `Paint::Image` is in the design's data model and not in the code.
 - **No subtree dimming.** `layer_panel.slint` dims disabled and muted rows with

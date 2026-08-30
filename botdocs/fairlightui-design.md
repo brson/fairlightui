@@ -277,10 +277,16 @@ even though no MVP consumer reads it.
   cache update via a synthesized dependency graph is the natural *later*
   optimization: per-subtree display-list caches keyed by content hash. Not
   MVP.
-- **Levien & Uguray, *GPU-friendly Stroke Expansion*, arXiv:2405.00127** and
+- ~~**Levien & Uguray, *GPU-friendly Stroke Expansion*, arXiv:2405.00127** and
   **Kilgard, *Polar Stroking*, arXiv:2007.00308** — the correct answer if
   paths ever matter. We have four, all stroke-only polylines. lyon on the CPU
-  is sufficient indefinitely.
+  is sufficient indefinitely.~~ **The condition has fired; both papers have
+  been read against our pipeline in `botdocs/report-gpu-stroking.md`.** "We
+  have four" was true of the compressor and false of every other UI in this
+  repo. Two details of this entry were also wrong: lyon was never used — what
+  shipped is flattening plus min-distance in the fragment shader — and the
+  upgrade `path.rs` names for itself, the analytic stroke, does not fix the
+  `area × segments` cost that is the actual failure mode.
 - **Badros, Borning & Stuckey, *Cassowary*, ACM TOCHI 8(4), 2001** —
   constraint layout is more expressive than flexbox and much harder to make
   fast. Nothing in the measured surface needs it.
