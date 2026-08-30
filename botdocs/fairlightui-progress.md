@@ -1333,6 +1333,37 @@ is small. Both are lengths in logical pixels that travel *outside* the display
 list, so `DisplayList::fitted` never saw them. `Lighting::scaled(k)` is the
 rule made explicit, and the host applies it beside `fitted`.
 
+## Switching the shading chain off, a layer at a time
+
+The showcase's SHADING row turns each of key, ambient, specular, relief,
+occlusion and bloom off on its own. It is the first thing resembling M1d's "rig
+controls", and it needed almost nothing: four of the six were already
+magnitudes on `Lighting` that go to zero, and the two that were not are
+worth having anyway.
+
+- **`Lighting::specular`** multiplies both specular terms. The question "what is
+  the sheen doing to this palette" is one an author has when a theme looks
+  washed out, and `postfx.rs` had the same knob.
+- **`Lighting::relief`** scales the elevation field where normals are derived
+  from it, so 0 faces every normal front and the whole frame shades as if it
+  were painted. That is the toolkit's central claim made switchable, and it
+  reads immediately: the four profiles collapse into four flat rectangles and
+  the five material domes into five discs.
+
+  Deliberately independent of `ao_strength`, which reads the elevation field
+  directly rather than through a normal — so occlusion survives relief being
+  switched off, and the two can be told apart.
+
+All six off is **dark, not flat**: with no key and no ambient there is nothing
+to return and only emitters are left. The row goes dark with everything else,
+and stays clickable, because hit-testing reads the semantics plane and does not
+care how lit a control is.
+
+One thing the row itself taught: six lit accent buttons in a row is a great deal
+of glare once bloom exists, and the eye reads them as the subject rather than as
+chrome. The toggles use about a tenth of an indicator's drive. An indicator says
+"this is happening"; a switch says "this is on", and that wants far less light.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

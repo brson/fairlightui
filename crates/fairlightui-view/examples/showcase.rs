@@ -12,8 +12,21 @@
 //! a stroked path.
 //!
 //! The window opens on the first page and the tabs switch between them.
-//! `SHOWCASE_PAGE=2` picks the starting page, which is what makes `--png`
-//! able to capture any of them without a display.
+//! `SHOWCASE_PAGE=2` picks the starting page and `SHOWCASE_LAYERS=101010` the
+//! shading switches, which is what makes `--png` able to capture any state of
+//! it without a display.
+//!
+//! The SHADING row switches each layer of the chain off on its own. Every one
+//! is a field of the rig rather than something this demo invented, so it is a
+//! control surface for the renderer rather than a set of hooks put in for a
+//! screenshot.
+//!
+//! Note what happens with **all six off**: the frame goes dark rather than
+//! flat, because with no key and no ambient there is no light to return and
+//! only the things that make their own are left. The row goes dark with it --
+//! hit-testing reads the semantics plane and does not care how lit a control
+//! is, so the buttons still work, but they cannot be seen. That is a fair
+//! picture of the thing being demonstrated rather than a bug to design around.
 //!
 //! `demo.rs` remains the compressor; this is the reference sheet.
 
@@ -29,8 +42,26 @@ const W: f32 = 900.0;
 const H: f32 = 560.0;
 const PAGES: [&str; 4] = ["SHAPES", "SURFACE", "LAYOUT", "CONTROLS"];
 
+/// The layers of the shading chain, each switchable on its own.
+///
+/// Every one of them is a field of the rig rather than something this demo
+/// invented, so the row is a control surface for the renderer and not a set of
+/// hooks put in for a screenshot. Turning them all off leaves flat paint --
+/// which is what a UI toolkit without any of this draws, and the shortest
+/// argument for the rest of the toolkit.
+const LAYERS: [(&str, &str); 6] = [
+    ("KEY", "the directional light"),
+    ("AMB", "the fill that stops a face going black"),
+    ("SPEC", "the sheen every dielectric has"),
+    ("RELIEF", "normals from the elevation field"),
+    ("AO", "occlusion in the creases"),
+    ("BLOOM", "glow past diffuse white"),
+];
+
 struct Showcase {
     page: usize,
+    /// One flag per entry in [`LAYERS`], all on to begin with.
+    layers: [bool; LAYERS.len()],
     /// One knob and four sliders, so the interaction half is real rather than
     /// painted: dragging any of them changes what the next frame draws.
     gain: f32,
@@ -45,7 +76,21 @@ impl Default for Showcase {
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|p| *p < PAGES.len())
             .unwrap_or(0);
-        Showcase { page, gain: 0.5, sliders: [0.3, 0.55, 0.7, 0.45], detent: 0.5 }
+        // One character per switch, so a state can be captured without a
+        // display: `SHOWCASE_LAYERS=100000` is the key light and nothing else.
+        let mut layers = [true; LAYERS.len()];
+        if let Ok(mask) = std::env::var("SHOWCASE_LAYERS") {
+            for (flag, c) in layers.iter_mut().zip(mask.chars()) {
+                *flag = c != '0';
+            }
+        }
+        Showcase {
+            page,
+            layers,
+            gain: 0.5,
+            sliders: [0.3, 0.55, 0.7, 0.45],
+            detent: 0.5,
+        }
     }
 }
 
@@ -55,6 +100,31 @@ fn page_id(i: usize) -> Id {
 
 fn slider_id(i: usize) -> Id {
     Id::new("slider").indexed(i)
+}
+
+fn layer_id(i: usize) -> Id {
+    Id::new("layer").indexed(i)
+}
+
+impl Showcase {
+    /// The rig with the switched-off layers zeroed.
+    ///
+    /// Zero rather than a separate flag, because every one of these is already
+    /// a magnitude: there is nothing to add to the renderer to make them
+    /// switchable, which is the point.
+    fn rig(&self) -> Lighting {
+        let on = |i: usize, v: f32| if self.layers[i] { v } else { 0.0 };
+        let base = Lighting::STUDIO;
+        Lighting {
+            key_intensity: on(0, base.key_intensity),
+            ambient: on(1, base.ambient),
+            specular: on(2, base.specular),
+            relief: on(3, base.relief),
+            ao_strength: on(4, base.ao_strength),
+            bloom_strength: on(5, base.bloom_strength),
+            ..base
+        }
+    }
 }
 
 impl fairlightui_view::App for Showcase {
@@ -67,6 +137,7 @@ impl fairlightui_view::App for Showcase {
         let tree = b.build(Node::fill(Style::stack().fill(), theme::BG_BACKDROP), |b| {
             b.child(Node::new(Style::column().pin(12.0).gap(10.0)), |b| {
                 tab_bar(b, self.page);
+                layer_bar(b, &self.layers);
                 b.child(Node::new(Style::stack().grow(1.0)), |b| match self.page {
                     0 => shapes(b, t),
                     1 => surface(b, t),
@@ -77,7 +148,7 @@ impl fairlightui_view::App for Showcase {
             });
         });
         let l = layout::solve(tree, Size::new(W, H), metrics);
-        Scene::new(display::flatten(tree, &l), theme::standard_materials(), Lighting::STUDIO)
+        Scene::new(display::flatten(tree, &l), theme::standard_materials(), self.rig())
     }
 
     fn apply(&mut self, action: Action) {
@@ -85,6 +156,8 @@ impl fairlightui_view::App for Showcase {
             Action::Activate { id } => {
                 if let Some(i) = (0..PAGES.len()).find(|i| page_id(*i) == id) {
                     self.page = i;
+                } else if let Some(i) = (0..LAYERS.len()).find(|i| layer_id(*i) == id) {
+                    self.layers[i] = !self.layers[i];
                 }
             }
             Action::SetValue { id, normalized } => {
@@ -114,6 +187,85 @@ fn tab_bar(b: Build<'_>, page: usize) {
             },
         );
     });
+}
+
+/// One button per shading layer, plus what is left when they are all off.
+fn layer_bar(b: Build<'_>, layers: &[bool; LAYERS.len()]) {
+    fairlightui_widgets::panel_with(b, Style::stack().h(30.0), false, |b| {
+        b.child(Node::new(Style::row().pin(5.0).gap(5.0).align(Align::Center)), |b| {
+            b.leaf(Node::text(
+                Style::stack().w(52.0),
+                TextSpec {
+                    text: "SHADING".into(),
+                    font: theme::label_font(7.0).weight(700).tracking(0.8),
+                    valign: TextValign::Center,
+                    ..Default::default()
+                },
+                theme::TEXT_LABEL,
+            ));
+            for (i, (name, _)) in LAYERS.iter().enumerate() {
+                toggle(b, layer_id(i), name, layers[i]);
+            }
+            b.leaf(Node::new(Style::stack().grow(1.0)));
+            // Says what is missing, using the descriptions the table already
+            // carries. All off is not "flat paint" -- with no key and no
+            // ambient there is no light at all, and what is left is only the
+            // things that make their own.
+            let off: Vec<usize> = (0..LAYERS.len()).filter(|i| !layers[*i]).collect();
+            let caption: Str = match off.as_slice() {
+                [] => "switch a layer off to see what it was doing".into(),
+                [i] => format!("without {}", LAYERS[*i].1).into(),
+                _ if off.len() == LAYERS.len() => {
+                    "no light at all; only what makes its own".into()
+                }
+                _ => format!("{} layers off", off.len()).into(),
+            };
+            b.leaf(Node::text(
+                Style::stack().w(280.0),
+                TextSpec {
+                    text: caption,
+                    font: theme::label_font(7.0),
+                    align: TextAlign::Right,
+                    valign: TextValign::Center,
+                    ..Default::default()
+                },
+                theme::TEXT_LABEL,
+            ));
+        });
+    });
+}
+
+/// A quieter `toolbar_button`.
+///
+/// Six lit accents in a row is a lot of glare from something that is chrome
+/// rather than content -- with bloom on they wash the top of the frame, and the
+/// eye reads them as the subject. An indicator says "this is happening"; these
+/// say "this is switched on", which wants far less light.
+fn toggle(b: Build<'_>, id: Id, text: &'static str, on: bool) {
+    let bg: Brush = if on { theme::ACCENT_INPUT.into() } else { theme::BG_INSET.into() };
+    b.child(
+        Node::rounded(Style::stack().size(58.0, 20.0), bg, 3.0)
+            .id(id)
+            .surface(if on {
+                theme::emissive(0.55, 1.0, Profile::Bevel(1.5))
+            } else {
+                theme::reflective(theme::material::PLASTIC, 1.0, Profile::Bevel(1.5))
+            })
+            .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
+        |b| {
+            b.leaf(Node::text(
+                Style::inset_fill(0.0),
+                TextSpec {
+                    text: text.into(),
+                    font: theme::label_font(7.0).weight(700).tracking(0.5),
+                    align: TextAlign::Center,
+                    valign: TextValign::Center,
+                    ..Default::default()
+                },
+                if on { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL },
+            ));
+        },
+    );
 }
 
 fn footer(b: Build<'_>) {

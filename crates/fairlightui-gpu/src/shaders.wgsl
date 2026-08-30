@@ -35,6 +35,8 @@ struct Globals {
     bloom_strength: f32,
     bloom_threshold: f32,
     bloom_radius: f32,
+    specular: f32,
+    relief: f32,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -297,7 +299,9 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let hr = textureSample(gbuffer_tex, tex_sampler, in.uv + vec2<f32>(texel.x, 0.0)).r;
     let hu = textureSample(gbuffer_tex, tex_sampler, in.uv - vec2<f32>(0.0, texel.y)).r;
     let hd = textureSample(gbuffer_tex, tex_sampler, in.uv + vec2<f32>(0.0, texel.y)).r;
-    let n = normalize(vec3<f32>(hl - hr, hu - hd, 2.0));
+    // `relief` scales the height differences, so 0 faces every normal front
+    // and the frame shades as if it were painted flat.
+    let n = normalize(vec3<f32>((hl - hr) * globals.relief, (hu - hd) * globals.relief, 2.0));
 
     let m = materials[u32(clamp(g.b, 0.0, 255.0) + 0.5)];
     let roughness = clamp(m.x, 0.02, 1.0);
@@ -362,7 +366,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let vis = smith_g(n_dot_v, n_dot_l, roughness);
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
     let spec = ndf * vis * fresnel / max(4.0 * n_dot_v * max(n_dot_l, 1e-4), 1e-4)
-        * globals.key_intensity * n_dot_l * key_vis;
+        * globals.key_intensity * n_dot_l * key_vis * globals.specular;
 
     // Energy conservation: light that reflects specularly is not also
     // available to scatter diffusely, and a metal has no diffuse path at all.
@@ -388,7 +392,8 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // Weighted by metalness: a dielectric already gets its few percent from
     // the key, and adding an environment term on top lifts a near-black panel
     // far more than it deserves. A metal has nothing else, so it gets it all.
-    let ambient_spec = f0 * globals.ambient * amb_vis * (2.0 - roughness) * metallic;
+    let ambient_spec =
+        f0 * globals.ambient * amb_vis * (2.0 - roughness) * metallic * globals.specular;
 
     // Emission is light the surface makes, so it ignores the lighting -- and
     // the occlusion with it. A lamp in a crease is still a lamp; the Slint

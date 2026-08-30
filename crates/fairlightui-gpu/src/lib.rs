@@ -82,8 +82,10 @@ struct Globals {
     bloom_strength: f32,
     bloom_threshold: f32,
     bloom_radius: f32,
+    specular: f32,
+    relief: f32,
     // A uniform buffer's size must be a multiple of 16.
-    _pad1: [f32; 3],
+    _pad1: [f32; 1],
 }
 
 #[repr(C)]
@@ -1269,7 +1271,9 @@ impl Renderer {
             bloom_strength: frame.lighting.bloom_strength,
             bloom_threshold: frame.lighting.bloom_threshold,
             bloom_radius: frame.lighting.bloom_radius,
-            _pad1: [0.0; 3],
+            specular: frame.lighting.specular,
+            relief: frame.lighting.relief,
+            _pad1: [0.0; 1],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         self.queue

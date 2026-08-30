@@ -103,6 +103,22 @@ pub struct Lighting {
     pub ambient: f32,
     /// Overall gain applied after shading, the equivalent of a camera stop.
     pub exposure: f32,
+    /// Multiplier on the specular response, 1.0 for the material's own.
+    ///
+    /// A rig control rather than a material one: turning it down asks what the
+    /// sheen is contributing to a whole scene, which is the question an author
+    /// has when a palette looks washed out. 0 leaves only the diffuse term.
+    pub specular: f32,
+    /// Multiplier on the elevation field when normals are derived from it, 1.0
+    /// for the relief as authored.
+    ///
+    /// 0 makes every normal face front, so the whole frame shades as if it were
+    /// flat. That is the toolkit's central claim made switchable: what is left
+    /// is what a painted UI would have had.
+    ///
+    /// Independent of [`Lighting::ao_strength`], which reads the elevation field
+    /// directly rather than through a normal, so occlusion survives this.
+    pub relief: f32,
     /// How hard creases are darkened by the relief around them. 0 turns
     /// ambient occlusion off.
     ///
@@ -169,6 +185,8 @@ impl Lighting {
         key_intensity: 1.0509038,
         ambient: 0.14,
         exposure: 1.0,
+        specular: 1.0,
+        relief: 1.0,
         ao_strength: 0.7,
         ao_radius: 2.3,
         bloom_strength: 0.11,
