@@ -1160,6 +1160,42 @@ was a fixture that could not tell the difference:
   needed an upright step, a wider radius, and a probe placed between what an
   aligned axis can see and what one at 45 degrees can.
 
+## The showcase, and the bug it found
+
+`fairlightui-view/examples/showcase.rs` puts every capability on four tabbed
+pages. It exists to be read as much as run, and it earned its place immediately
+by finding a divergence nothing else covered.
+
+**An emitter's lens was not dark on the GPU.** `LENS_REFLECTANCE` — an
+indicator returns 15% of what falls on it, which is what makes a cyan LED read
+as a dark window until it lights — was applied in `shade_flat`, the CPU
+reference, and **not in the shader**. `the_cpu_preview_predicts_the_gpu` walks
+ordinary surfaces only, so nothing noticed. At 0.2x the preview said `#357b9b`
+and the renderer said `#59d2ff`.
+
+It surfaced as a *design* problem rather than a numerical one: an emission ramp
+of 0.2, 0.5, 1 and 2 came out as four identical bright swatches, because the
+diffuse term was swamping the emission before it could vary. Fixing the shader
+made the ramp read, and made the compressor demo's own swatch strip ramp for
+the first time.
+
+Two things followed from it that are worth keeping:
+
+- **The two constants are not linked.** The shader has its own 0.15 and nothing
+  makes it track `lighting::LENS_REFLECTANCE`. What holds them together is
+  `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and before that test
+  existed they had already drifted.
+- **Three earlier tests broke, correctly.** They measured emission by
+  differencing an emitter against plain paint, which is only valid while
+  emission is purely additive. A lens changes the diffuse term too, so the
+  unlit reference is now a *barely* lit lens rather than an ordinary surface.
+
+The other thing building it exposed was less interesting but worth saying: the
+first version of three pages was nearly invisible, because a panel-coloured
+block on a panel has no edge until something lights it. Giving the sample
+blocks relief fixed it — which is the argument for the whole toolkit, so it may
+as well be the first thing the page shows.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

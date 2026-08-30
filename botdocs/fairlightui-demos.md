@@ -62,8 +62,17 @@ core, widgets, text, gpu and io are all in scope with no new manifest. A demo
 that outgrows an example becomes its own crate depending on `fairlightui-view`,
 and nothing about it changes.
 
-`examples/mixer.rs` is the worked example -- four channel strips and a master
-bus, with the meters driven by the model rather than by the clock.
+Two worked examples:
+
+- **`examples/showcase.rs`** -- every capability the toolkit has, on four tabbed
+  pages: shapes, surface, layout, controls. Written to be read as much as run,
+  and arranged so each rule is *visible* rather than described: an elided cell
+  beside a fixed column, a dimmed row beside the same row undimmed, 2048
+  samples as a column series beside the same data as a stroked path.
+  `SHOWCASE_PAGE=2` picks the starting page, so `--png` can capture any of them
+  without a display.
+- **`examples/mixer.rs`** -- four channel strips and a master bus, with the
+  meters driven by the model rather than by the clock.
 
 ## 2. What the host gives you, and what it does not
 

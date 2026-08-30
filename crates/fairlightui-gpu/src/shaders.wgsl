@@ -342,8 +342,20 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // Energy conservation: light that reflects specularly is not also
     // available to scatter diffusely, and a metal has no diffuse path at all.
     let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+    // An indicator is a dark tinted window. The colour authored for it is the
+    // light it *emits*, and its lens returns only a fraction of what falls on
+    // it -- which is what lets a barely-driven lamp still have somewhere to go,
+    // and what stops a cyan LED reading as a cyan sticker when idle.
+    //
+    // Must match `LENS_REFLECTANCE` in `fairlightui-core::lighting`, which
+    // `shade_flat` uses. Nothing links the two constants; what keeps them
+    // together is `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and
+    // before that test existed they had already drifted apart.
+    let lens_reflectance = 0.15;
+    let reflect = select(1.0, lens_reflectance, g.g > 0.0);
+
     let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
-    let diffuse = albedo.rgb * kd * irradiance;
+    let diffuse = albedo.rgb * kd * irradiance * reflect;
 
     // Ambient specular, standing in for an environment. Without it a metal has
     // no diffuse path and only a point key to reflect, so it renders black

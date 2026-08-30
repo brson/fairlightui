@@ -1089,9 +1089,14 @@ fn emission_ratio(
 ) -> f32 {
     // Emission of 1.0, not the 6.0 an indicator uses: at 6x an 8-bit target
     // clamps and the ratio being measured stops being a ratio.
+    // The unlit reference is a *barely* lit lens, not plain paint. An emitter's
+    // lens returns only 15% of what falls on it, so swapping emission in also
+    // swaps the diffuse term, and a difference against a non-emissive surface
+    // would measure both. Both members of each pair are lenses now.
     let lit = Surface::FLAT.with_emissive(1.0);
-    let full = centre_light(r, &scene(1.0, lit)) - centre_light(r, &scene(1.0, Surface::FLAT));
-    let half = centre_light(r, &scene(0.5, lit)) - centre_light(r, &scene(0.5, Surface::FLAT));
+    let off = Surface::FLAT.with_emissive(0.01);
+    let full = centre_light(r, &scene(1.0, lit)) - centre_light(r, &scene(1.0, off));
+    let half = centre_light(r, &scene(0.5, lit)) - centre_light(r, &scene(0.5, off));
     assert!(full > 0.5, "the emitter did nothing: {full}");
     half / full
 }
@@ -1163,6 +1168,8 @@ fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
         // target clamps and the ratio being measured stops being a ratio.
         // Default material, so nothing but the emission channel differs.
         let emitter = Surface::FLAT.with_emissive(1.0);
+        // A barely-lit lens rather than plain paint; see `emission_ratio`.
+        let idle = Surface::FLAT.with_emissive(0.01);
         // Linear output transform *and* an sRGB decode on readback: the target
         // is `Rgba8UnormSrgb`, so the hardware encodes on write and a ratio
         // taken over the raw bytes is not a ratio of light.
@@ -1176,8 +1183,8 @@ fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
         };
         // Emitter against no emitter at the *same* alpha, so the albedo is
         // identical within each pair and the difference is emission alone.
-        let full_gain = lum(1.0, emitter, &mut r) - lum(1.0, Surface::FLAT, &mut r);
-        let half_gain = lum(0.5, emitter, &mut r) - lum(0.5, Surface::FLAT, &mut r);
+        let full_gain = lum(1.0, emitter, &mut r) - lum(1.0, idle, &mut r);
+        let half_gain = lum(0.5, emitter, &mut r) - lum(0.5, idle, &mut r);
         assert!(full_gain > 0.5, "the emitter did nothing: {full_gain}");
         let ratio = half_gain / full_gain;
         // Straight: 0.50. Premultiplied and blended again: 0.25.
@@ -1513,7 +1520,9 @@ fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
                 let img = shot_lit_as(r, &scene(s, y), Lighting::STUDIO, OutputTransform::Linear);
                 lin_lum(&img, 32, py)
             };
-            at(0.6, r) - at(0.0, r)
+            // 0.01 rather than 0: both readings are then lenses, and the
+            // difference is emission alone.
+            at(0.6, r) - at(0.01, r)
         };
         // Hard against the step, so both the key march and the much shorter
         // ambient marches reach it, and well clear of it.
@@ -1644,5 +1653,46 @@ fn a_head_on_key_still_darkens_a_crease() {
         let rig = Lighting { key_elevation_deg: 90.0, ..Lighting::STUDIO };
         let d = darkening(&mut r, &raised_slab(), rig, 32, 41);
         assert!(d > 4, "a head-on key left the crease undarkened: {d}");
+    });
+}
+
+#[test]
+fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
+    // `the_cpu_preview_predicts_the_gpu` walks ordinary surfaces only, and the
+    // two disagreed on emissive ones for as long as that was the whole test.
+    //
+    // An indicator is a dark tinted window: the colour authored for it is the
+    // light it *emits*, and the lens returns only `LENS_REFLECTANCE` of what
+    // falls on it. Without that the diffuse term swamps the emission and a
+    // driven lamp looks the same as an idle one, which is what building the
+    // showcase's emission ramp ran into.
+    gpu_test!(r, {
+        let mats = materials();
+        for strength in [0.2f32, 0.5, 1.0, 2.0] {
+            let a = Color::hex(0x4fc3f7);
+            // Granted first, as the renderer does: emission strength is a
+            // request and the display decides what it pays, so comparing a
+            // raw 2.0 against a granted one measures the grant rather than
+            // the shading.
+            let t = OutputTransform::Linear;
+            let granted = t.grant_emission(strength);
+            let cpu = t
+                .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &Lighting::STUDIO))
+                .to_srgb8();
+            let img = shot(
+                &mut r,
+                &one_rect(a, Surface::FLAT.with_emissive(strength)),
+                OutputTransform::Linear,
+            );
+            let gpu = img.pixel(W / 2, H / 2);
+            assert!(
+                diff(cpu, gpu) <= 2,
+                "at {strength}x the preview says #{:02x}{:02x}{:02x} and the renderer {}",
+                cpu[0],
+                cpu[1],
+                cpu[2],
+                img.hex(W / 2, H / 2)
+            );
+        }
     });
 }

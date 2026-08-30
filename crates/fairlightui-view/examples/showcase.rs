@@ -1,0 +1,785 @@
+//! Every capability the toolkit has, on four pages, in one window.
+//!
+//!     cargo run --release -p fairlightui-view --example showcase
+//!     cargo run --release -p fairlightui-view --example showcase -- --zoom 2
+//!     cargo run --release -p fairlightui-view --example showcase -- --png /tmp/s.png
+//!
+//! Written to be *read* as much as run: each page is one function, and each
+//! group inside it is the smallest thing that demonstrates one feature. Where a
+//! feature has a non-obvious rule, the group is arranged so the rule is visible
+//! rather than described -- an elided cell next to one that overflows, a dimmed
+//! row next to the same row undimmed, a column series next to the same data as
+//! a stroked path.
+//!
+//! The window opens on the first page and the tabs switch between them.
+//! `SHOWCASE_PAGE=2` picks the starting page, which is what makes `--png`
+//! able to capture any of them without a display.
+//!
+//! `demo.rs` remains the compressor; this is the reference sheet.
+
+use std::sync::Arc;
+
+use fairlightui_core::prelude::*;
+use fairlightui_core::node::Paint;
+use fairlightui_core::text::TextMeasure;
+use fairlightui_io::Scene;
+use fairlightui_widgets::{theme, Build, ConfigSlider, Knob, StereoMeter};
+
+const W: f32 = 900.0;
+const H: f32 = 560.0;
+const PAGES: [&str; 4] = ["SHAPES", "SURFACE", "LAYOUT", "CONTROLS"];
+
+struct Showcase {
+    page: usize,
+    /// One knob and four sliders, so the interaction half is real rather than
+    /// painted: dragging any of them changes what the next frame draws.
+    gain: f32,
+    sliders: [f32; 4],
+    detent: f32,
+}
+
+impl Default for Showcase {
+    fn default() -> Self {
+        let page = std::env::var("SHOWCASE_PAGE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|p| *p < PAGES.len())
+            .unwrap_or(0);
+        Showcase { page, gain: 0.5, sliders: [0.3, 0.55, 0.7, 0.45], detent: 0.5 }
+    }
+}
+
+fn page_id(i: usize) -> Id {
+    Id::new("page").indexed(i)
+}
+
+fn slider_id(i: usize) -> Id {
+    Id::new("slider").indexed(i)
+}
+
+impl fairlightui_view::App for Showcase {
+    fn title(&self) -> &str {
+        "fairlightui — showcase"
+    }
+
+    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), theme::BG_BACKDROP), |b| {
+            b.child(Node::new(Style::column().pin(12.0).gap(10.0)), |b| {
+                tab_bar(b, self.page);
+                b.child(Node::new(Style::stack().grow(1.0)), |b| match self.page {
+                    0 => shapes(b, t),
+                    1 => surface(b, t),
+                    2 => layout_page(b),
+                    _ => controls(b, self, t),
+                });
+                footer(b);
+            });
+        });
+        let l = layout::solve(tree, Size::new(W, H), metrics);
+        Scene::new(display::flatten(tree, &l), theme::standard_materials(), Lighting::STUDIO)
+    }
+
+    fn apply(&mut self, action: Action) {
+        match action {
+            Action::Activate { id } => {
+                if let Some(i) = (0..PAGES.len()).find(|i| page_id(*i) == id) {
+                    self.page = i;
+                }
+            }
+            Action::SetValue { id, normalized } => {
+                if id == Id::new("gain") {
+                    self.gain = normalized;
+                } else if id == Id::new("detent") {
+                    self.detent = normalized;
+                } else if let Some(i) = (0..4).find(|i| slider_id(*i) == id) {
+                    self.sliders[i] = normalized;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// --- chrome ----------------------------------------------------------------
+
+fn tab_bar(b: Build<'_>, page: usize) {
+    fairlightui_widgets::panel_with(b, Style::stack().h(34.0), false, |b| {
+        b.child(
+            Node::new(Style::row().pin(5.0).gap(5.0).align(Align::Stretch)),
+            |b| {
+                for (i, name) in PAGES.iter().enumerate() {
+                    fairlightui_widgets::toolbar_button(b, page_id(i), name, i == page, 1.0);
+                }
+            },
+        );
+    });
+}
+
+fn footer(b: Build<'_>) {
+    b.child(Node::new(Style::row().h(16.0).gap(8.0).align(Align::Center)), |b| {
+        label(b, "drag a knob or slider, click a tab, wheel over a control", 8.0);
+    });
+}
+
+// --- shared helpers --------------------------------------------------------
+
+fn label(b: Build<'_>, text: &'static str, size: f32) {
+    b.leaf(Node::text(
+        Style::stack(),
+        TextSpec {
+            text: text.into(),
+            font: theme::label_font(size),
+            valign: TextValign::Center,
+            ..Default::default()
+        },
+        theme::TEXT_LABEL,
+    ));
+}
+
+/// A titled cell. Every group on every page is one of these, so the pages read
+/// as a grid of claims rather than as a picture.
+fn cell(b: Build<'_>, title: &'static str, w: f32, body: impl FnOnce(Build<'_>)) {
+    b.child(Node::new(Style::column().w(w).gap(6.0)), |b| {
+        b.leaf(Node::text(
+            Style::stack().h(10.0),
+            TextSpec {
+                text: title.into(),
+                font: theme::label_font(7.0).weight(700).tracking(0.8),
+                ..Default::default()
+            },
+            theme::TEXT_LABEL,
+        ));
+        fairlightui_widgets::panel_with(b, Style::stack().grow(1.0), true, |b| {
+            b.child(Node::new(Style::column().pin(8.0).gap(6.0)), body);
+        });
+    });
+}
+
+/// The same, but taking the leftover width rather than a fixed one.
+fn cell_flex(b: Build<'_>, title: &'static str, body: impl FnOnce(Build<'_>)) {
+    b.child(Node::new(Style::column().grow(1.0).gap(6.0)), |b| {
+        b.leaf(Node::text(
+            Style::stack().h(10.0),
+            TextSpec {
+                text: title.into(),
+                font: theme::label_font(7.0).weight(700).tracking(0.8),
+                ..Default::default()
+            },
+            theme::TEXT_LABEL,
+        ));
+        fairlightui_widgets::panel_with(b, Style::stack().grow(1.0), true, |b| {
+            b.child(Node::new(Style::column().pin(8.0).gap(6.0)), body);
+        });
+    });
+}
+
+fn row(b: Build<'_>, gap: f32, body: impl FnOnce(Build<'_>)) {
+    b.child(Node::new(Style::row().gap(gap).align(Align::Center)), body);
+}
+
+/// A deterministic stand-in for a signal, used by both the column series and
+/// the stroked path so the two can be compared on the same data.
+fn sample(i: usize, n: usize, t: f32) -> f32 {
+    let x = i as f32 / n as f32;
+    let env = (x * std::f32::consts::PI).sin();
+    let a = (x * 220.0 + t).sin() * 0.6 + (x * 37.0 - t * 0.5).sin() * 0.4;
+    0.5 + a * env * 0.45
+}
+
+// --- page 1: shapes --------------------------------------------------------
+
+fn shapes(b: Build<'_>, t: f32) {
+    b.child(Node::new(Style::column().pin(0.0).gap(10.0)), |b| {
+        b.child(Node::new(Style::row().gap(10.0).h(150.0)), |b| {
+            cell(b, "RECTANGLES", 200.0, |b| {
+                row(b, 8.0, |b| {
+                    // Raised, because a panel-coloured shape on a panel is
+                    // invisible until something lights its edges -- which is
+                    // the argument for the whole toolkit, so it may as well be
+                    // the first thing on the page.
+                    let lift = Surface::raised(3.0).with_profile(Profile::Bevel(2.0));
+                    b.leaf(
+                        Node::fill(Style::stack().size(40.0, 40.0), theme::BG_PANEL)
+                            .surface(lift),
+                    );
+                    b.leaf(
+                        Node::rounded(Style::stack().size(40.0, 40.0), theme::BG_PANEL, 8.0)
+                            .surface(lift),
+                    );
+                    b.leaf(
+                        Node::rounded(Style::stack().size(40.0, 40.0), theme::KNOB_SURFACE, 20.0)
+                            .surface(theme::reflective(
+                                theme::material::ANODISED,
+                                4.0,
+                                Profile::Dome,
+                            )),
+                    );
+                });
+                label(b, "square, rounded, circle", 7.0);
+                row(b, 8.0, |b| {
+                    // Per-corner radii and a border, which `Node::rounded` does
+                    // not reach: the paint is built directly.
+                    let mut n = Node::rounded(Style::stack().size(88.0, 26.0), theme::BG, 0.0);
+                    if let Paint::Fill { radius, .. } = &mut n.paint {
+                        *radius = Corners { tl: 12.0, tr: 2.0, br: 12.0, bl: 2.0 };
+                    }
+                    b.leaf(n.border(1.0, theme::TEXT_LABEL));
+                });
+                label(b, "per-corner radii, border", 7.0);
+            });
+
+            cell(b, "GRADIENT", 150.0, |b| {
+                for angle in [180.0f32, 90.0] {
+                    b.leaf(Node::fill(
+                        Style::stack().size(120.0, 30.0),
+                        Brush::Linear {
+                            angle_deg: angle,
+                            from: theme::TEXT_LABEL.color(),
+                            to: theme::BG_INSET.color(),
+                        },
+                    ));
+                }
+                label(b, "two stops; rims are computed, not painted", 7.0);
+            });
+
+            cell(b, "TEXT", 200.0, |b| {
+                b.leaf(Node::text(
+                    Style::stack(),
+                    TextSpec {
+                        text: "Weights 400 / 700".into(),
+                        font: theme::label_font(11.0),
+                        ..Default::default()
+                    },
+                    theme::TEXT_LABEL,
+                ));
+                b.leaf(Node::text(
+                    Style::stack(),
+                    TextSpec {
+                        text: "TRACKED CAPS".into(),
+                        font: theme::label_font(9.0).weight(700).tracking(2.0),
+                        ..Default::default()
+                    },
+                    theme::TEXT_LABEL,
+                ));
+                // The elision rule: a cell that may elide must also be allowed
+                // to shrink, or it simply demands its full width.
+                b.child(Node::new(Style::row().gap(4.0)), |b| {
+                    b.leaf(Node::text(
+                        Style::stack().grow(1.0).shrink(1.0),
+                        TextSpec {
+                            text: "BD_808_Punchy_Long.wav".into(),
+                            font: theme::label_font(8.0),
+                            overflow: Overflow::Elide,
+                            ..Default::default()
+                        },
+                        theme::TEXT_LABEL,
+                    ));
+                    b.leaf(Node::text(
+                        Style::stack().w(34.0),
+                        TextSpec {
+                            text: "156K".into(),
+                            font: theme::label_font(8.0),
+                            align: TextAlign::Right,
+                            ..Default::default()
+                        },
+                        theme::TEXT_LABEL,
+                    ));
+                });
+                label(b, "elided against a fixed column", 7.0);
+            });
+
+            cell(b, "PATHS", 260.0, |b| {
+                row(b, 10.0, |b| {
+                    // Stroked, filled, and both on one path.
+                    let tri: Arc<[PathCmd]> = Arc::from(
+                        [
+                            PathCmd::MoveTo(0.5, 0.05),
+                            PathCmd::LineTo(0.95, 0.9),
+                            PathCmd::LineTo(0.05, 0.9),
+                            PathCmd::Close,
+                        ]
+                        .as_slice(),
+                    );
+                    b.leaf(Node::path(
+                        Style::stack().size(50.0, 50.0),
+                        tri.clone(),
+                        Stroke::new(theme::TEXT_LABEL.color(), 2.0).cap(LineCap::Round),
+                    ));
+                    b.leaf(Node::filled_path(
+                        Style::stack().size(50.0, 50.0),
+                        tri.clone(),
+                        theme::KNOB_SURFACE,
+                    ));
+                    b.leaf(
+                        Node::filled_path(Style::stack().size(50.0, 50.0), tri, theme::KNOB_SURFACE)
+                            .stroked(Stroke::new(theme::ACCENT_OUTPUT.chroma, 1.5)),
+                    );
+                    // A curve, to show flattening happens after the fit.
+                    b.leaf(Node::path(
+                        Style::stack().size(80.0, 50.0),
+                        [
+                            PathCmd::MoveTo(0.02, 0.85),
+                            PathCmd::CubicTo(0.35, 0.85, 0.3, 0.1, 0.6, 0.15),
+                            PathCmd::CubicTo(0.85, 0.2, 0.8, 0.8, 0.98, 0.6),
+                        ]
+                        .as_slice(),
+                        Stroke::new(theme::ACCENT_INPUT.chroma, 2.0).cap(LineCap::Round),
+                    ));
+                });
+                label(b, "stroke, fill, both, and a cubic", 7.0);
+            });
+        });
+
+        b.child(Node::new(Style::row().gap(10.0).grow(1.0)), |b| {
+            cell(b, "COLUMN SERIES — 2048 SAMPLES, ONE COMMAND", 520.0, |b| {
+                let n = 2048;
+                let values: Vec<Column> = (0..n)
+                    .map(|i| {
+                        let a = sample(i, n, t);
+                        Column::new(a.min(1.0 - a), a.max(1.0 - a))
+                    })
+                    .collect();
+                b.leaf(
+                    Node::columns(Style::stack().grow(1.0), values, theme::ACCENT_INPUT.chroma)
+                        .surface(theme::emissive(1.2, 0.0, Profile::Flat)),
+                );
+                label(b, "the engine picks the count from the width it is given", 7.0);
+            });
+
+            cell(b, "THE SAME DATA AS A PATH", 300.0, |b| {
+                let n = 256;
+                let mut cmds = Vec::with_capacity(n);
+                cmds.push(PathCmd::MoveTo(0.0, sample(0, n, t)));
+                for i in 1..n {
+                    cmds.push(PathCmd::LineTo(i as f32 / (n - 1) as f32, sample(i, n, t)));
+                }
+                b.leaf(Node::path(
+                    Style::stack().grow(1.0),
+                    Arc::from(cmds),
+                    Stroke::new(theme::ACCENT_OUTPUT.chroma, 1.5),
+                ));
+                label(b, "right for a curve, wrong for a waveform", 7.0);
+            });
+        });
+    });
+}
+
+// --- page 2: surface -------------------------------------------------------
+
+fn surface(b: Build<'_>, t: f32) {
+    let pulse = 0.5 + 0.5 * (t * 1.6).sin();
+    b.child(Node::new(Style::column().pin(0.0).gap(10.0)), |b| {
+        b.child(Node::new(Style::row().gap(10.0).h(150.0)), |b| {
+            cell(b, "PROFILE", 300.0, |b| {
+                row(b, 10.0, |b| {
+                    let shapes: [(Profile, f32); 4] = [
+                        (Profile::Flat, 3.0),
+                        (Profile::Dome, 6.0),
+                        (Profile::Bevel(4.0), 4.0),
+                        (Profile::Groove(4.0), -3.0),
+                    ];
+                    for (profile, elevation) in shapes {
+                        let radius = if profile == Profile::Dome { 27.0 } else { 6.0 };
+                        b.leaf(
+                            Node::rounded(
+                                Style::stack().size(54.0, 54.0),
+                                theme::KNOB_SURFACE,
+                                radius,
+                            )
+                            .surface(theme::reflective(
+                                theme::material::ANODISED,
+                                elevation,
+                                profile,
+                            )),
+                        );
+                    }
+                });
+                label(b, "flat, dome, bevel, groove — one node each", 7.0);
+            });
+
+            cell(b, "MATERIAL", 270.0, |b| {
+                row(b, 8.0, |b| {
+                    let mats = [
+                        (theme::material::DEFAULT, theme::BG_PANEL.color()),
+                        (theme::material::ANODISED, theme::KNOB_SURFACE.color()),
+                        (theme::material::PLASTIC, theme::BG_PANEL.color()),
+                        (theme::material::PAINT, theme::BG.color()),
+                        (theme::material::BARE_ALUMINIUM, theme::BARE_METAL),
+                    ];
+                    for (m, colour) in mats {
+                        b.leaf(
+                            Node::rounded(Style::stack().size(44.0, 44.0), colour, 22.0)
+                                .surface(theme::reflective(m, 5.0, Profile::Dome)),
+                        );
+                    }
+                });
+                label(b, "same dome, five materials; the last is a metal", 7.0);
+            });
+
+            cell(b, "EMISSION — HDR", 270.0, |b| {
+                // One hue, four strengths, chosen to *straddle* diffuse white
+                // rather than to sit above it. The named constants are 0.5, 6
+                // and 12, and on an SDR panel the top two land in the same
+                // place -- four identical swatches demonstrate nothing, so the
+                // ramp is drawn where it is still a ramp and the flattening is
+                // said instead.
+                row(b, 6.0, |b| {
+                    for strength in [0.2f32, 0.5, 1.0, 2.0] {
+                        b.leaf(
+                            Node::rounded(
+                                Style::stack().size(38.0, 30.0),
+                                theme::ACCENT_INPUT,
+                                4.0,
+                            )
+                            .surface(theme::emissive(strength, 0.0, Profile::Flat)),
+                        );
+                    }
+                });
+                label(b, "0.2, 0.5, 1, 2 x diffuse white", 7.0);
+                // Driven from the clock, which is what a meter fill does.
+                b.leaf(
+                    Node::rounded(
+                        Style::stack().h(14.0),
+                        theme::ACCENT_OUTPUT,
+                        3.0,
+                    )
+                    .surface(theme::emissive(0.2 + pulse * 1.3, 0.0, Profile::Flat)),
+                );
+                label(b, "driven from the clock; past 1 an SDR panel flattens it", 7.0);
+            });
+        });
+
+        b.child(Node::new(Style::row().gap(10.0).grow(1.0)), |b| {
+            cell(b, "ELEVATION ACCUMULATES", 260.0, |b| {
+                // Each box is raised relative to its parent, so the innermost
+                // sits at the sum. Occlusion is what makes that legible.
+                b.child(
+                    Node::rounded(Style::stack().grow(1.0), theme::BG.color(), 4.0)
+                        .surface(Surface::raised(2.0).with_profile(Profile::Bevel(3.0))),
+                    |b| {
+                        b.child(
+                            Node::rounded(Style::inset_fill(14.0), theme::BG_PANEL.color(), 4.0)
+                                .surface(Surface::raised(3.0).with_profile(Profile::Bevel(3.0))),
+                            |b| {
+                                b.leaf(
+                                    Node::rounded(
+                                        Style::inset_fill(14.0),
+                                        theme::KNOB_SURFACE.color(),
+                                        4.0,
+                                    )
+                                    .surface(
+                                        Surface::raised(4.0).with_profile(Profile::Bevel(3.0)),
+                                    ),
+                                );
+                            },
+                        );
+                    },
+                );
+                label(b, "2 + 3 + 4 px, and the shadows each casts", 7.0);
+            });
+
+            cell(b, "SUBTREE DIMMING", 300.0, |b| {
+                for (i, d) in [1.0f32, 0.55, 0.3].iter().enumerate() {
+                    b.child(
+                        Node::rounded(Style::stack().h(28.0), theme::BG_PANEL.color(), 4.0)
+                            .surface(
+                                Surface::raised(1.5)
+                                    .with_profile(Profile::Bevel(2.0))
+                                    .dimmed(*d),
+                            ),
+                        |b| {
+                            b.child(
+                                Node::new(Style::row().pin(5.0).gap(8.0).align(Align::Center)),
+                                |b| {
+                                    b.leaf(
+                                        Node::rounded(
+                                            Style::stack().size(18.0, 18.0),
+                                            theme::KNOB_SURFACE,
+                                            9.0,
+                                        )
+                                        .surface(theme::reflective(
+                                            theme::material::ANODISED,
+                                            3.0,
+                                            Profile::Dome,
+                                        )),
+                                    );
+                                    b.leaf(
+                                        Node::rounded(
+                                            Style::stack().size(40.0, 10.0),
+                                            theme::ACCENT_INPUT,
+                                            2.0,
+                                        )
+                                        .surface(theme::emissive(
+                                            Emission::INDICATOR,
+                                            0.0,
+                                            Profile::Flat,
+                                        )),
+                                    );
+                                    label(
+                                        b,
+                                        ["ACTIVE", "MUTED", "DISABLED"][i],
+                                        8.0,
+                                    );
+                                },
+                            );
+                        },
+                    );
+                }
+                label(b, "one call dims the row, its knob and its lamp", 7.0);
+            });
+
+            cell(b, "OCCLUSION", 260.0, |b| {
+                // Steps of increasing height against a flat ground, so the
+                // shadow lengthens with what casts it.
+                b.child(
+                    Node::new(
+                        Style::row()
+                            .grow(1.0)
+                            .gap(16.0)
+                            .justify(Justify::Center)
+                            .align(Align::Center),
+                    ),
+                    |b| {
+                        for h in [1.0f32, 3.0, 7.0, 12.0] {
+                            b.leaf(
+                                Node::rounded(
+                                    Style::stack().size(38.0, 76.0),
+                                    theme::BG_PANEL,
+                                    3.0,
+                                )
+                                .surface(Surface::raised(h)),
+                            );
+                        }
+                    },
+                );
+                label(b, "shadow length follows the step, and the key", 7.0);
+            });
+        });
+    });
+}
+
+// --- page 3: layout --------------------------------------------------------
+
+fn layout_page(b: Build<'_>) {
+    // Raised and bevelled, because a panel-coloured block on a panel is
+    // invisible until its edges catch the key. The first version of this page
+    // was four cells of nothing.
+    let lift = Surface::raised(2.5).with_profile(Profile::Bevel(2.0));
+    let block = move |b: Build<'_>, w: f32, h: f32| {
+        b.leaf(
+            Node::rounded(Style::stack().size(w, h), theme::BG_PANEL, 2.0).surface(lift),
+        );
+    };
+    b.child(Node::new(Style::column().pin(0.0).gap(10.0)), |b| {
+        b.child(Node::new(Style::row().gap(10.0).h(150.0)), |b| {
+            cell(b, "GROW", 200.0, |b| {
+                b.child(Node::new(Style::row().gap(4.0).h(24.0)), |b| {
+                    b.leaf(Node::rounded(Style::stack().w(30.0), theme::BG, 2.0).surface(lift));
+                    b.leaf(Node::rounded(Style::stack().grow(1.0), theme::BG_PANEL, 2.0).surface(lift));
+                    b.leaf(Node::rounded(Style::stack().grow(2.0), theme::BG_PANEL, 2.0).surface(lift));
+                });
+                label(b, "fixed, 1fr, 2fr", 7.0);
+            });
+
+            cell(b, "SHRINK", 200.0, |b| {
+                // Default is 0, unlike CSS: a control that asks for a size
+                // means it. The first box gives way; the second does not.
+                b.child(Node::new(Style::row().gap(4.0).h(24.0)), |b| {
+                    b.leaf(
+                        Node::rounded(Style::stack().w(140.0).shrink(1.0), theme::BG_PANEL, 2.0)
+                            .surface(lift),
+                    );
+                    b.leaf(
+                        Node::rounded(Style::stack().w(70.0), theme::BG, 2.0).surface(lift),
+                    );
+                });
+                label(b, "only what offers to shrink does", 7.0);
+            });
+
+            cell(b, "WRAP", 200.0, |b| {
+                b.child(Node::new(Style::row().wrap().gap(4.0)), |b| {
+                    for _ in 0..9 {
+                        block(b, 50.0, 18.0);
+                    }
+                });
+                label(b, "a new line rather than an overflow", 7.0);
+            });
+
+            cell(b, "ASPECT", 200.0, |b| {
+                row(b, 8.0, |b| {
+                    b.leaf(
+                        Node::rounded(Style::stack().w(46.0).square(), theme::BG_PANEL, 3.0)
+                            .surface(lift),
+                    );
+                    b.leaf(
+                        Node::rounded(Style::stack().h(30.0).aspect(2.5), theme::BG_PANEL, 3.0)
+                            .surface(lift),
+                    );
+                });
+                label(b, "one dimension given, the other derived", 7.0);
+            });
+        });
+
+        b.child(Node::new(Style::row().gap(10.0).grow(1.0)), |b| {
+            cell(b, "ANCHOR — CENTRED ON A FRACTION, CLAMPED", 260.0, |b| {
+                // The tick-column idiom: the engine knows the parent's height
+                // and the label's, so the caller declares neither.
+                b.child(Node::new(Style::stack().grow(1.0)), |b| {
+                    for (text, frac) in
+                        [("0", 0.0f32), ("-12", 0.25), ("-24", 0.5), ("-48", 0.8), ("-inf", 1.0)]
+                    {
+                        let mut st =
+                            Style::stack().at(0.0, 0.0).place_y(Anchor::at(frac).clamped());
+                        st.width = Dim::Pct(1.0);
+                        b.leaf(Node::text(
+                            st,
+                            TextSpec {
+                                text: text.into(),
+                                font: theme::label_font(8.0),
+                                align: TextAlign::Center,
+                                ..Default::default()
+                            },
+                            theme::TEXT_LABEL,
+                        ));
+                    }
+                });
+                label(b, "the ends sit flush, not half outside", 7.0);
+            });
+
+            cell(b, "ALIGN AND JUSTIFY", 300.0, |b| {
+                for j in [Justify::Start, Justify::Center, Justify::SpaceBetween] {
+                    b.child(
+                        Node::rounded(Style::stack().h(24.0), theme::BG_BACKDROP, 2.0),
+                        |b| {
+                            b.child(
+                                Node::new(
+                                    Style::row()
+                                        .pin(3.0)
+                                        .gap(4.0)
+                                        .justify(j)
+                                        .align(Align::Center),
+                                ),
+                                |b| {
+                                    for _ in 0..3 {
+                                        block(b, 30.0, 12.0);
+                                    }
+                                },
+                            );
+                        },
+                    );
+                }
+                label(b, "start, centre, space-between", 7.0);
+            });
+
+            cell(b, "CLIP", 260.0, |b| {
+                b.child(
+                    Node::rounded(Style::stack().grow(1.0).clip(), theme::BG_BACKDROP, 4.0),
+                    |b| {
+                        // Deliberately larger than its parent.
+                        b.leaf(
+                            Node::rounded(
+                                Style::stack().at(30.0, 12.0).size(300.0, 40.0),
+                                theme::ACCENT_OUTPUT,
+                                6.0,
+                            )
+                            .surface(theme::emissive(1.5, 0.0, Profile::Flat)),
+                        );
+                    },
+                );
+                label(b, "clipped to the box, and hit-tested to it too", 7.0);
+            });
+        });
+    });
+}
+
+// --- page 4: controls ------------------------------------------------------
+
+fn controls(b: Build<'_>, s: &Showcase, t: f32) {
+    let level = |phase: f32| (0.5 + 0.42 * (t * 1.1 + phase).sin()).clamp(0.0, 1.0);
+    b.child(Node::new(Style::row().pin(0.0).gap(10.0)), |b| {
+        cell(b, "KNOB", 170.0, |b| {
+            b.child(Node::new(Style::row().grow(1.0).justify(Justify::Center)), |b| {
+                fairlightui_widgets::knob(
+                    b,
+                    Knob {
+                        id: Id::new("gain"),
+                        label: "INPUT",
+                        accent: theme::ACCENT_INPUT,
+                        value: s.gain,
+                        size: 96.0,
+                        min_db: -36.0,
+                        max_db: 36.0,
+                    },
+                );
+            });
+            label(b, "drag, shift for fine, wheel to nudge", 7.0);
+        });
+
+        cell(b, "SLIDERS", 250.0, |b| {
+            b.child(Node::new(Style::column().grow(1.0).gap(2.0)), |b| {
+                for (i, (name, unit, max)) in
+                    [("ATK", "ms", 100.0f32), ("REL", "ms", 500.0), ("KNEE", "dB", 24.0), ("RATIO", ":1", 20.0)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    fairlightui_widgets::config_slider(
+                        b,
+                        ConfigSlider {
+                            id: slider_id(i),
+                            label: name,
+                            unit,
+                            value: s.sliders[i] * max,
+                            min: 0.0,
+                            max,
+                            scale: 1.0,
+                        },
+                    );
+                }
+            });
+            label(b, "the whole track is the target, not the thumb", 7.0);
+        });
+
+        cell(b, "DETENTED", 170.0, |b| {
+            b.child(Node::new(Style::column().grow(1.0).justify(Justify::Center)), |b| {
+                fairlightui_widgets::response_slider(
+                    b,
+                    fairlightui_widgets::ResponseSlider {
+                        id: Id::new("detent"),
+                        value: s.detent,
+                        scale: 1.0,
+                    },
+                );
+            });
+            label(b, "dots are nodes with ids, not painted marks", 7.0);
+        });
+
+        cell_flex(b, "METERS — DRIVEN, NOT PAINTED", |b| {
+            b.child(Node::new(Style::row().grow(1.0).gap(4.0)), |b| {
+                let marks: &[(&'static str, f32)] = &[("+20", 0.0), ("-20", 0.5), ("-60", 1.0)];
+                for (label_text, accent, phase, top_down) in [
+                    ("IN", theme::ACCENT_INPUT, 0.0, false),
+                    ("GR", theme::ACCENT_GR, 2.1, true),
+                    ("OUT", theme::ACCENT_OUTPUT, 4.2, false),
+                ] {
+                    fairlightui_widgets::stereo_meter(
+                        b,
+                        StereoMeter {
+                            label: label_text,
+                            accent,
+                            left: level(phase),
+                            right: level(phase + 0.4),
+                            top_down,
+                            marks,
+                            scale: 1.0,
+                        },
+                    );
+                }
+            });
+        });
+    });
+}
+
+fn main() {
+    fairlightui_view::run(Showcase::default())
+}
