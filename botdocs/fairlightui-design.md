@@ -481,7 +481,8 @@ essentially the whole UI in one draw call, writing both attachments. Runs of
 consecutive same-kind commands batch; the display list is mostly rects, so the
 runs are long.
 
-Then the deferred pass — a rewrite of `postfx.rs` — reconstructs normals from
+Then the deferred pass — a rewrite of `postfx.rs`, including its ambient
+occlusion, which is horizon marching over the same elevation field — reconstructs normals from
 RT1, looks up per-pixel roughness/metallic/emissive from the material LUT
 (a UBO indexed by RT1.G), and applies GGX specular, AO, fresnel, bloom,
 vignette, grain and dither. The existing `PostFxConfig` uniforms survive as

@@ -44,7 +44,9 @@ panel really does have a sheen — but it means you should pick colours by eye
 and then **check the swatch sheet** (§6) rather than assume a round trip.
 
 What else departs from the authored value is what should: relief catching the
-key light, occlusion in a crease, specular on metal, and emission.
+key light, occlusion in a crease, specular on metal, and emission. All of those
+need *relief* to happen — a flat surface has no horizon, so ambient occlusion is
+exactly zero on one and the swatch above holds.
 
 ---
 

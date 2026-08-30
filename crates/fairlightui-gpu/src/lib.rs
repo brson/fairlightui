@@ -77,6 +77,10 @@ struct Globals {
     exposure: f32,
     output_mode: u32,
     headroom: f32,
+    ao_strength: f32,
+    ao_radius: f32,
+    // A uniform buffer's size must be a multiple of 16.
+    _pad1: [f32; 2],
 }
 
 #[repr(C)]
@@ -1075,6 +1079,9 @@ impl Renderer {
                 OutputTransform::Linear => 2,
             },
             headroom: frame.transform.headroom(),
+            ao_strength: frame.lighting.ao_strength,
+            ao_radius: frame.lighting.ao_radius,
+            _pad1: [0.0; 2],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         self.queue

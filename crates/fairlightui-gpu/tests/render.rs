@@ -1270,3 +1270,259 @@ fn nested_dimming_multiplies() {
         assert!((ratio - 0.25).abs() < 0.03, "0.5 inside 0.5 gave {ratio:.3}, not 0.25");
     });
 }
+
+fn shot_lit(r: &mut Renderer, list: &DisplayList, lighting: Lighting) -> Image {
+    shot_lit_as(r, list, lighting, OutputTransform::Sdr)
+}
+
+fn shot_lit_as(
+    r: &mut Renderer,
+    list: &DisplayList,
+    lighting: Lighting,
+    transform: OutputTransform,
+) -> Image {
+    let mats = materials();
+    let empty = Default::default();
+    r.render_to_image(
+        &Frame { display: list, materials: &mats, lighting, transform, glyphs: &empty },
+        W,
+        H,
+    )
+}
+
+/// A flat backdrop with a raised slab across its middle.
+fn raised_slab() -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
+        b.leaf(
+            Node::fill(Style::stack().at(0.0, 24.0).size(64.0, 16.0), Color::hex(0x343434))
+                .surface(Surface::raised(5.0)),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+fn lum(img: &Image, x: u32, y: u32) -> i32 {
+    let p = pixel(img, x, y);
+    p[0] as i32 + p[1] as i32 + p[2] as i32
+}
+
+/// Light, not bytes. The target is `Rgba8UnormSrgb`, so a difference taken over
+/// the raw values is steeper at the dark end -- which turns "the same increment
+/// of emission" into two different numbers depending on how lit the surface
+/// under it was.
+fn lin_lum(img: &Image, x: u32, y: u32) -> f32 {
+    let d = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let p = pixel(img, x, y);
+    d(p[0]) + d(p[1]) + d(p[2])
+}
+
+#[test]
+fn ambient_occlusion_leaves_a_flat_surface_exactly_alone() {
+    // The invariant the whole palette rests on: the rig is normalized so a
+    // flat front-facing surface returns its albedo, and occlusion must not
+    // move that. A flat elevation field has no horizon, so this holds by
+    // construction -- and it is worth an assertion, because an AO that leaked
+    // a constant would shift every colour in the theme.
+    gpu_test!(r, {
+        let flat = one_rect(Color::hex(0x9898a8), Surface::raised(3.0));
+        let off = shot_lit(&mut r, &flat, Lighting { ao_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &flat, Lighting::STUDIO);
+        const { assert!(Lighting::STUDIO.ao_strength > 0.0, "the rig has AO off, so this proves nothing") };
+        for (x, y) in [(8u32, 8u32), (32, 32), (56, 56)] {
+            assert_eq!(
+                pixel(&off, x, y),
+                pixel(&on, x, y),
+                "occlusion changed a flat surface at ({x}, {y})"
+            );
+        }
+    });
+}
+
+#[test]
+fn ambient_occlusion_darkens_the_foot_of_a_step() {
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &slab, Lighting::STUDIO);
+        // Just below the slab's lower edge, on the backdrop.
+        let (x, y) = (32, 42);
+        assert!(
+            lum(&on, x, y) < lum(&off, x, y) - 8,
+            "no occlusion at the foot of the step: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+        // Far from it, the backdrop is untouched.
+        assert_eq!(lum(&on, 32, 60), lum(&off, 32, 60), "occlusion reached too far");
+    });
+}
+
+#[test]
+fn the_shadow_falls_on_the_side_away_from_the_key() {
+    // Occlusion is found by marching *toward* the light, so the darkened side
+    // is the one the slab stands between and the key. The rig lights from just
+    // off the top, so that is the underside.
+    gpu_test!(r, {
+        let on = shot_lit(&mut r, &raised_slab(), Lighting::STUDIO);
+        let above = lum(&on, 32, 21);
+        let below = lum(&on, 32, 42);
+        assert!(
+            below < above - 8,
+            "shadow on the wrong side: above {above}, below {below}"
+        );
+    });
+}
+
+#[test]
+fn the_key_term_is_occluded_and_not_only_the_ambient() {
+    // The mirror of the test below, isolated by killing the ambient instead.
+    // Without both, half the shading could stop being occluded and the
+    // remaining half would still darken the crease enough to look right.
+    gpu_test!(r, {
+        let key_only = Lighting { ambient: 0.0, ..Lighting::STUDIO };
+        let slab = raised_slab();
+        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..key_only });
+        let on = shot_lit(&mut r, &slab, key_only);
+        // A ratio, not a threshold: with the ambient killed, the key is nearly
+        // all the light, so occluding it has to remove most of the pixel. A
+        // margin of a few levels would also pass on the residual specular
+        // sheen alone, which is how a version with no key shadowing at all
+        // slipped through.
+        let (x, y) = (32, 42);
+        assert!(
+            (lum(&on, x, y) as f32) < lum(&off, x, y) as f32 * 0.7,
+            "the key term was not shadowed: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+    });
+}
+
+#[test]
+fn ao_strength_scales_the_darkening() {
+    // The parameter's contract. Without this, ignoring it entirely still passes
+    // every other test here, because they all ask only whether a crease got
+    // darker.
+    // Checked under each half of the rig on its own, because with both lit the
+    // key dominates and an ambient term that ignored the parameter would hide
+    // behind it.
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let rigs = [
+            ("key only", Lighting { ambient: 0.0, ..Lighting::STUDIO }),
+            ("ambient only", Lighting { key_intensity: 0.0, ..Lighting::STUDIO }),
+        ];
+        for (label, rig) in rigs {
+            let at = |k: f32, r: &mut Renderer| {
+                // One pixel off the step, which is inside the ambient marches'
+                // much shorter reach as well as the key's.
+                lum(&shot_lit(r, &slab, Lighting { ao_strength: k, ..rig }), 32, 41)
+            };
+            let off = at(0.0, &mut r) as f32;
+            let half = off - at(0.35, &mut r) as f32;
+            let full = off - at(0.7, &mut r) as f32;
+            assert!(full > 4.0, "{label}: no darkening to scale: {full}");
+            let ratio = half / full;
+            assert!(
+                (0.35..0.65).contains(&ratio),
+                "{label}: half strength darkened {ratio:.2} as much"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_shadow_fades_with_distance_from_what_casts_it() {
+    // Occlusion is a slope, `rise / run`, so a step of a given height occludes
+    // less the further away the sample is. Drop the divide and the shadow
+    // becomes a hard-edged block of the marching radius instead.
+    gpu_test!(r, {
+        let on = shot_lit(&mut r, &raised_slab(), Lighting::STUDIO);
+        let near = lum(&on, 32, 42);
+        let mid = lum(&on, 32, 46);
+        let far = lum(&on, 32, 58);
+        assert!(near < mid, "no falloff between 2px and 6px: {near} then {mid}");
+        assert!(mid < far, "no falloff between 6px and out of reach: {mid} then {far}");
+    });
+}
+
+#[test]
+fn the_ambient_term_is_occluded_and_not_only_the_key() {
+    // Isolated by killing the key: with ambient light alone, any darkening has
+    // to come from the omnidirectional half. The sample sits *above* the slab,
+    // where marching toward the key finds nothing and only the perpendicular
+    // marches reach it.
+    gpu_test!(r, {
+        let ambient_only = Lighting { key_intensity: 0.0, ..Lighting::STUDIO };
+        let slab = raised_slab();
+        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..ambient_only });
+        let on = shot_lit(&mut r, &slab, ambient_only);
+        // One pixel clear of the slab on each side: the ambient marches reach
+        // only 0.4 of the radius, so a probe three pixels away finds nothing.
+        //
+        // *Both* sides matter. The underside is the one the key direction
+        // points along, and an ambient set of base+90/180/270 has a blind spot
+        // exactly there -- so a version that skipped it would still darken the
+        // top of the step and look fine.
+        for (label, y) in [("above", 23u32), ("below", 41)] {
+            assert!(
+                lum(&on, 32, y) < lum(&off, 32, y) - 2,
+                "the ambient term was not occluded {label} the step: {} then {}",
+                lum(&off, 32, y),
+                lum(&on, 32, y)
+            );
+        }
+    });
+}
+
+#[test]
+fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
+    // Emission is light the surface makes, so it is not occluded. The Slint
+    // pipeline this replaces multiplied the finished pixel and dimmed its own
+    // indicators wherever they sat in a recess.
+    //
+    // Comparing the same emitter in the recess and in the open, rather than
+    // just checking it is visible: an occluded emitter is still bright, so
+    // "visible" passes whether or not the bug is there. Linear out and a modest
+    // strength, because at 6x both readings clamp and the difference vanishes.
+    gpu_test!(r, {
+        let scene = |strength: f32, y: f32| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(0.0, 24.0).size(64.0, 16.0), Color::hex(0x343434))
+                        .surface(Surface::raised(5.0)),
+                );
+                b.leaf(
+                    Node::fill(Style::stack().at(24.0, y).size(16.0, 5.0), Color::hex(0x9898a8))
+                        .surface(Surface::FLAT.with_emissive(strength)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let gain = |y: f32, py: u32, r: &mut Renderer| {
+            let at = |s: f32, r: &mut Renderer| {
+                let img = shot_lit_as(r, &scene(s, y), Lighting::STUDIO, OutputTransform::Linear);
+                lin_lum(&img, 32, py)
+            };
+            at(0.6, r) - at(0.0, r)
+        };
+        // Hard against the step, so both the key march and the much shorter
+        // ambient marches reach it, and well clear of it.
+        let recess = gain(40.0, 41, &mut r);
+        let open = gain(56.0, 58, &mut r);
+        assert!(open > 0.1, "the emitter did nothing in the open: {open}");
+        assert!(
+            (recess - open).abs() <= open * 0.1,
+            "the emitter dimmed in the recess: {recess:.4} against {open:.4} in the open"
+        );
+    });
+}

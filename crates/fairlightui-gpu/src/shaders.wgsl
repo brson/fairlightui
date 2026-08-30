@@ -24,6 +24,8 @@ struct Globals {
     output_mode: u32,
     // Multiples of diffuse white the display can show.
     headroom: f32,
+    ao_strength: f32,
+    ao_radius: f32,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -236,6 +238,28 @@ fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
     return gv * gl;
 }
 
+// The largest horizon angle found marching the elevation field in one
+// direction, as a slope: `rise / run`, both in logical pixels.
+//
+// The height-map AO in the Slint pipeline this replaces worked the same way but
+// had to multiply the result by seven, because its heights were normalized and
+// the ratio meant nothing. Elevation is in pixels here and so is the step, so
+// the ratio is the tangent of the horizon angle and needs no gain: a 45-degree
+// bank occludes at 1.0 by construction.
+fn horizon(uv: vec2<f32>, h: f32, dir: vec2<f32>, steps: i32, radius: f32) -> f32 {
+    let texel = 1.0 / globals.viewport;
+    var occ = 0.0;
+    for (var i = 1; i <= steps; i = i + 1) {
+        let d = radius * f32(i);
+        // `textureSampleLevel`, not `textureSample`: the implicit-derivative
+        // form may only be called from uniform control flow, and this is inside
+        // a loop inside a branch.
+        let s = textureSampleLevel(gbuffer_tex, tex_sampler, uv + dir * texel * d, 0.0).r;
+        occ = max(occ, (s - h) / d);
+    }
+    return occ;
+}
+
 @fragment
 fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let texel = 1.0 / globals.viewport;
@@ -255,6 +279,43 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let metallic = clamp(m.y, 0.0, 1.0);
     let specular = clamp(m.z, 0.0, 1.0);
 
+    // Occlusion from the same elevation field the normal came from. The key is
+    // shadowed along its own direction -- four steps, because a cast shadow
+    // reaches -- and the ambient term is darkened from three others at reduced
+    // reach, which is the omnidirectional half that darkens a crease the key
+    // does not point into.
+    //
+    // A key that is head-on has no direction to shadow along, and normalizing
+    // its zero-length projection would be a NaN, so it simply does not cast.
+    var key_vis = 1.0;
+    var amb_vis = 1.0;
+    if (globals.ao_strength > 0.0) {
+        let flat_len = length(globals.key_dir.xy);
+        if (flat_len > 1e-4) {
+            let kd = globals.key_dir.xy / flat_len;
+            key_vis = 1.0
+                - clamp(horizon(in.uv, g.r, kd, 4, globals.ao_radius), 0.0, 1.0)
+                * globals.ao_strength;
+            // Four directions at reduced reach, *including* the key's own.
+            // Ambient light arrives from everywhere, so a step that only
+            // occludes from the direction the key happens to sit in still
+            // blocks the sky from that direction. Starting this loop at 1 --
+            // which is what the Slint shader's structure implied, since it
+            // recovered the missing direction by taking `max(keyOcc, ambOcc)`
+            // rather than keeping the two separate -- leaves a blind spot
+            // exactly along the key, and a crease under a step gets no ambient
+            // occlusion at all.
+            var amb = 0.0;
+            let base = atan2(kd.y, kd.x);
+            for (var d = 0; d <= 3; d = d + 1) {
+                let a = base + f32(d) * 1.5707963;
+                let dir = vec2<f32>(cos(a), sin(a));
+                amb = max(amb, horizon(in.uv, g.r, dir, 2, globals.ao_radius * 0.4));
+            }
+            amb_vis = 1.0 - clamp(amb, 0.0, 1.0) * globals.ao_strength;
+        }
+    }
+
     let l = normalize(globals.key_dir);
     let v = vec3<f32>(0.0, 0.0, 1.0);
     let h = normalize(l + v);
@@ -270,12 +331,12 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let vis = smith_g(n_dot_v, n_dot_l, roughness);
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
     let spec = ndf * vis * fresnel / max(4.0 * n_dot_v * max(n_dot_l, 1e-4), 1e-4)
-        * globals.key_intensity * n_dot_l;
+        * globals.key_intensity * n_dot_l * key_vis;
 
     // Energy conservation: light that reflects specularly is not also
     // available to scatter diffusely, and a metal has no diffuse path at all.
     let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
-    let irradiance = globals.key_intensity * n_dot_l + globals.ambient;
+    let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
     let diffuse = albedo.rgb * kd * irradiance;
 
     // Ambient specular, standing in for an environment. Without it a metal has
@@ -285,9 +346,12 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // Weighted by metalness: a dielectric already gets its few percent from
     // the key, and adding an environment term on top lifts a near-black panel
     // far more than it deserves. A metal has nothing else, so it gets it all.
-    let ambient_spec = f0 * globals.ambient * (2.0 - roughness) * metallic;
+    let ambient_spec = f0 * globals.ambient * amb_vis * (2.0 - roughness) * metallic;
 
-    // Emission is light the surface makes, so it ignores the lighting.
+    // Emission is light the surface makes, so it ignores the lighting -- and
+    // the occlusion with it. A lamp in a crease is still a lamp; the Slint
+    // pipeline this replaces multiplied the finished pixel and dimmed its own
+    // indicators in their recesses.
     let emission = albedo.rgb * g.g;
 
     // Dimming multiplies the *radiance*, so diffuse, specular and emission all

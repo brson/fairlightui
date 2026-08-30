@@ -100,6 +100,18 @@ pub struct Lighting {
     pub ambient: f32,
     /// Overall gain applied after shading, the equivalent of a camera stop.
     pub exposure: f32,
+    /// How hard creases are darkened by the relief around them. 0 turns
+    /// ambient occlusion off.
+    ///
+    /// Occlusion is estimated from the elevation field, which the deferred pass
+    /// already samples for its normals, so it costs marching rather than a
+    /// second geometry pass. It attenuates *light arriving*, not the surface:
+    /// the key is shadowed along its own direction and the ambient term is
+    /// darkened omnidirectionally, and emission is left alone, because a lamp
+    /// in a crease is still a lamp.
+    pub ao_strength: f32,
+    /// How far, in logical pixels, a crease reaches to darken its surroundings.
+    pub ao_radius: f32,
 }
 
 impl Default for Lighting {
@@ -122,6 +134,8 @@ impl Lighting {
         key_intensity: 1.0509038,
         ambient: 0.14,
         exposure: 1.0,
+        ao_strength: 0.7,
+        ao_radius: 2.3,
     };
 
     /// Irradiance reaching a flat surface in the UI plane.

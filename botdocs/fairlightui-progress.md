@@ -1072,6 +1072,53 @@ glyph, stroke and fill instances carried `profile_kind`, which none of those
 three shaders has ever read. It carries the dim factor now. Rects use the spare
 `misc.y`.
 
+## Ambient occlusion
+
+Ported from `synth4-gui/src/postfx.rs`, which was the last recorded visual
+regression against the Slint pipeline. It is horizon marching over the
+elevation field the deferred pass already samples for its normals, so it costs
+extra taps rather than a second geometry pass: four steps along the key for the
+cast shadow, and four directions at 0.4 of the reach for the omnidirectional
+half. `Lighting::ao_strength` and `ao_radius` control it, 0.7 and 2.3 px.
+
+Three things are different from the shader it replaces, and all three are
+improvements rather than translation:
+
+- **No magic gain.** The old shader multiplied the raw occlusion by seven,
+  because its heights were normalized and the ratio meant nothing. Elevation is
+  in logical pixels here and so is the step, so `(rise / run)` is the tangent of
+  the horizon angle and a 45-degree bank occludes at 1.0 by construction.
+- **Light is attenuated, not the pixel.** The old shader multiplied the finished
+  colour, which conflates a cast shadow with a crease. Here the key march
+  attenuates the key term and the short marches attenuate the ambient term,
+  separately.
+- **Emission is not occluded.** A lamp in a crease is still a lamp. The old
+  shader dimmed its own indicators wherever they sat in a recess.
+
+A flat surface has no horizon, so occlusion is exactly zero there and the rig's
+normalization — flat front-facing surface returns its albedo — survives
+untouched. That is asserted rather than assumed, because an AO that leaked a
+constant would shift every colour in the theme.
+
+### A mutation found a modelling bug, not a test gap
+
+Multiplying emission by the ambient visibility should have failed a test and
+did not, and the reason was not the test. The ambient directions were
+`base + 90/180/270` degrees — the structure the Slint shader implies — which
+has a blind spot **exactly along the key**. The old shader got away with it by
+recovering the missing direction through `max(keyOcc, ambOcc)`; splitting them
+apart, as the physical reading requires, exposes the hole. A crease directly
+under a step got no ambient occlusion at all.
+
+Fixed by marching four directions including the key's own. The test that now
+guards it probes *both* sides of a step, because a version with the blind spot
+still darkens the top and looks entirely correct.
+
+Eight mutations are confirmed to fail: dropping either half of the attenuation,
+occluding emission, marching away from the light instead of toward it, dropping
+the distance divide, ignoring the strength parameter in either term, and
+reinstating the blind spot.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
@@ -1080,7 +1127,9 @@ depends on Slint; nothing in the repo runs on fairlightui, and the compressor
 risk of adding more capability is finding out late that something structural
 does not work inside a host.
 
-Three things, and only the first is an unknown.
+Two things, and only the first is an unknown. Ambient occlusion used to be a
+third — the one recorded visual regression against the Slint pipeline — and is
+now ported; see below.
 
 **1. The window.** `synth4-clap/src/gui.rs` already parents a baseview window to
 the DAW and hands it to Slint. Swapping in a fairlightui `Renderer` means
@@ -1101,9 +1150,6 @@ it is the one remaining thing that could change the plan.**
 **2. The CLAP adapter**, carried over from M3. `Begin`/`End` map to
 `begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot record
 automation from the UI. Fully specified, small.
-
-**3. Ambient occlusion**, which lives in `synth4-gui/src/postfx.rs` and was
-never ported. The one recorded visual regression against the Slint pipeline.
 
 The compressor's config and FX views are also unported. They are further grids
 of `config_slider`, covered by its own snapshot, and mechanical.
