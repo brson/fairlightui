@@ -557,11 +557,24 @@ An earlier claim in the design doc that rebuild would sit "two orders of
 magnitude" below Chrome's incremental layout was optimistic by a factor of ten.
 Corrected in place rather than left to mislead.
 
-**The 2000-2500 command wall is real and has been hit once**, by the obvious
-way to draw a waveform: one node per column costs ~0.7 us each in taffy, so
-4096 columns is 3 ms before anything is drawn. `Cmd::Columns` is the answer,
-and the general lesson is the one §2.2 states — bound what the layout engine
-sees rather than making it cleverer.
+**The wall is further out than §2.2 used to say**, and has been approached
+once rather than hit. Re-measured, the 16.7 ms budget goes at about 2000
+config sliders / 3969 commands, not the 2000-2500 commands the design doc
+carried from before the text-measurement fix.
+
+The approach was the obvious way to draw a waveform: one node per column costs
+~0.7 us each in taffy, so 4096 columns is 3 ms — 18% of a frame for a single
+widget, which is unacceptable in a frame that has to draw everything else, but
+not the wall. Exhausting the budget with plain columns would take about 22,000
+of them.
+
+Two things worth keeping from that. **A command is not a fixed unit of cost**:
+a config slider's commands run ~1.65 us each because they include text, a bare
+absolutely-positioned rect ~0.7 us, so "commands" is a proxy whose exchange rate
+varies severalfold with what the commands are. And the general lesson is the one
+§2.2 states — bound what the layout engine sees rather than making it cleverer.
+`Cmd::Columns` does that for data-shaped displays; virtualization is the same
+move for long lists, and is not built.
 
 ## M3: input, done
 

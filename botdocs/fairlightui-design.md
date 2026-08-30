@@ -122,10 +122,27 @@ rebuilds in **199 us for 90 commands — 1.2% of a 60 Hz frame** (`examples/`
 `bench.rs`). The decision stands comfortably; the margin was overstated, and a
 doc that overstates a margin is how a cliff gets walked off later.
 
-`examples/scale.rs` measures where the cliff is: about **2.8 us per command,
-roughly linear, so a frame budget runs out near 2000-2500 commands** rebuilt
-from scratch. That is one and a half orders of magnitude of headroom for a
-plugin UI and a real wall past it.
+`examples/scale.rs` measures where the cliff is. **Re-measured after the
+text-measurement fix of §2.2a, which moved it out by about a factor of two;
+this section previously said 2.8 us per command and a budget gone near
+2000-2500 commands, and that is now too pessimistic.**
+
+| sliders | commands | us/frame | of 16.7 ms |
+| --- | --- | --- | --- |
+| 128 | 513 | 626 | 3.8% |
+| 512 | 2049 | 3384 | 20.3% |
+| 1024 | 2945 | 6563 | 39.3% |
+| 2048 | 3969 | 16778 | 100.5% |
+
+So a frame's budget goes at roughly **2000 config sliders**, and 2049 commands
+— the old cliff figure — is a fifth of a frame. Note the caveat in `scale.rs`:
+past 512 sliders the grid overflows the test viewport and clipped rows emit no
+commands, so the command count undercounts the work while layout still pays for
+every node. That is why us/cmd appears to climb from 1.2 to 4.2 rather than
+holding flat; it is the denominator, not superlinearity. **The honest
+independent variable is nodes, not commands.**
+
+That is a comfortable margin for a plugin UI and a real wall past it.
 
 The paper also marks that cliff. If a fairlightui screen ever reaches thousands
 of nodes — a sample browser with 10k rows — rebuild-per-frame stops being
