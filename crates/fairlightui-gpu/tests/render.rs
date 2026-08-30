@@ -123,7 +123,7 @@ fn an_albedo_arrives_close_to_itself_lifted_by_the_sheen() {
 #[test]
 fn an_emissive_surface_is_brighter_than_the_same_colour_unlit() {
     gpu_test!(r, {
-        let c = Color::hex(0x4fc3f7);
+        let c = Color::hex(0x9898a8);
         let plain = shot(&mut r, &one_rect(c, Surface::FLAT), OutputTransform::Sdr);
         let lit = shot(
             &mut r,
@@ -147,7 +147,7 @@ fn headroom_buys_a_brighter_emitter() {
     // The same scene on two displays. The one with headroom must show more.
     gpu_test!(r, {
         let list = one_rect(
-            Color::hex(0x4fc3f7),
+            Color::hex(0x9898a8),
             Surface::FLAT.with_material(MaterialId(1)).with_emissive(6.0),
         );
         let sdr = shot(&mut r, &list, OutputTransform::Sdr);
@@ -1046,5 +1046,144 @@ fn a_sub_pixel_filled_bar_never_disappears_whatever_its_position() {
         // An 0.8-of-the-width bar 0.4px thick is about 20 pixels' worth of ink.
         // Half of that is a generous floor; zero is the failure being guarded.
         assert!(worst > 5.0, "the bar vanished at some offset: {worst} ink at worst");
+    });
+}
+
+/// A backdrop, then a rect of the *same colour* over it at the given alpha.
+///
+/// Over an opaque backdrop rather than the cleared target, because that is the
+/// real case and because blending against nothing hides what blending does. The
+/// two colours match so that the blended albedo is the same whatever the alpha,
+/// which leaves the G-buffer as the only thing the alpha can change.
+fn over_backdrop(alpha: f32, surface: Surface) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x9898a8)), |b| {
+        let mut c = Color::hex(0x9898a8);
+        c.a = alpha;
+        b.leaf(Node::fill(Style::inset_fill(0.0), c).surface(surface));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// Linear light from the centre pixel. The target is `Rgba8UnormSrgb`, so the
+/// hardware encodes on write and a ratio taken over the raw bytes is not a
+/// ratio of light.
+fn centre_light(r: &mut Renderer, list: &DisplayList) -> f32 {
+    let decode = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let p = pixel(&shot(r, list, OutputTransform::Linear), W / 2, H / 2);
+    decode(p[0]) + decode(p[1]) + decode(p[2])
+}
+
+/// An emissive primitive at half alpha must emit half as much as at full.
+///
+/// Returns the ratio, which is 0.50 when the G-buffer is written straight and
+/// 0.25 when it is premultiplied and then blended again.
+fn emission_ratio(
+    r: &mut Renderer,
+    scene: impl Fn(f32, Surface) -> DisplayList,
+) -> f32 {
+    // Emission of 1.0, not the 6.0 an indicator uses: at 6x an 8-bit target
+    // clamps and the ratio being measured stops being a ratio.
+    let lit = Surface::FLAT.with_emissive(1.0);
+    let full = centre_light(r, &scene(1.0, lit)) - centre_light(r, &scene(1.0, Surface::FLAT));
+    let half = centre_light(r, &scene(0.5, lit)) - centre_light(r, &scene(0.5, Surface::FLAT));
+    assert!(full > 0.5, "the emitter did nothing: {full}");
+    half / full
+}
+
+/// The same backdrop colour under a filled path and under a fat stroke, so the
+/// blended albedo does not move with the alpha and only the G-buffer can.
+fn emissive_shape(alpha: f32, surface: Surface, stroked: bool) -> DisplayList {
+    let mut c = Color::hex(0x9898a8);
+    c.a = alpha;
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x9898a8)), |b| {
+        if stroked {
+            b.leaf(
+                Node::path(
+                    Style::inset_fill(0.0),
+                    [PathCmd::MoveTo(0.0, 0.5), PathCmd::LineTo(1.0, 0.5)].as_slice(),
+                    Stroke::new(c, 30.0),
+                )
+                .surface(surface),
+            );
+        } else {
+            b.leaf(
+                Node::filled_path(
+                    Style::inset_fill(0.0),
+                    [
+                        PathCmd::MoveTo(0.1, 0.1),
+                        PathCmd::LineTo(0.9, 0.1),
+                        PathCmd::LineTo(0.9, 0.9),
+                        PathCmd::LineTo(0.1, 0.9),
+                        PathCmd::Close,
+                    ]
+                    .as_slice(),
+                    c,
+                )
+                .surface(surface),
+            );
+        }
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn every_primitive_writes_the_gbuffer_straight_not_premultiplied() {
+    // Four shaders share this line and all four had it wrong. A test that only
+    // covered rects would have left three latent.
+    gpu_test!(r, {
+        for (what, stroked) in [("a filled path", false), ("a stroke", true)] {
+            let ratio = emission_ratio(&mut r, |a, s| emissive_shape(a, s, stroked));
+            assert!(
+                (0.45..0.55).contains(&ratio),
+                "{what} at half alpha emitted {ratio:.3} of full, not half"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
+    // The G-buffer carries *quantities* -- an elevation in pixels, an emission
+    // strength, a material index -- not colours. Alpha-blending them is a
+    // coverage-weighted average, so they must be written straight and let the
+    // blender do the weighting. Writing them premultiplied makes the blender
+    // apply the alpha a second time, and emission is where that shows first
+    // because it is the term with the range to notice.
+    gpu_test!(r, {
+        // Emission of 1.0, not the 6.0 an indicator uses: at 6x an 8-bit
+        // target clamps and the ratio being measured stops being a ratio.
+        // Default material, so nothing but the emission channel differs.
+        let emitter = Surface::FLAT.with_emissive(1.0);
+        // Linear output transform *and* an sRGB decode on readback: the target
+        // is `Rgba8UnormSrgb`, so the hardware encodes on write and a ratio
+        // taken over the raw bytes is not a ratio of light.
+        let decode = |v: u8| {
+            let c = v as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let lum = |a: f32, s: Surface, r: &mut Renderer| {
+            let p = pixel(&shot(r, &over_backdrop(a, s), OutputTransform::Linear), W / 2, H / 2);
+            decode(p[0]) + decode(p[1]) + decode(p[2])
+        };
+        // Emitter against no emitter at the *same* alpha, so the albedo is
+        // identical within each pair and the difference is emission alone.
+        let full_gain = lum(1.0, emitter, &mut r) - lum(1.0, Surface::FLAT, &mut r);
+        let half_gain = lum(0.5, emitter, &mut r) - lum(0.5, Surface::FLAT, &mut r);
+        assert!(full_gain > 0.5, "the emitter did nothing: {full_gain}");
+        let ratio = half_gain / full_gain;
+        // Straight: 0.50. Premultiplied and blended again: 0.25.
+        assert!(
+            (0.45..0.55).contains(&ratio),
+            "half alpha emitted {ratio:.3} of full, not half"
+        );
     });
 }

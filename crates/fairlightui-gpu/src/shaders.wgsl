@@ -171,9 +171,20 @@ fn rect_fs(in: RectOut) -> RectTargets {
         elevation = base * (2.0 - clamp(inward / param, 0.0, 1.0));
     }
 
+    // The G-buffer carries *quantities* -- an elevation in pixels, an emission
+    // strength, a material index -- not colours, and it is alpha-blended like
+    // the albedo target. `ALPHA_BLENDING` computes `src * src.a + dst * (1-a)`,
+    // which is already the coverage-weighted average these channels want, so
+    // they are written **straight**. Premultiplying them here applied the alpha
+    // a second time: an emitter at half alpha came out at a quarter strength,
+    // and every antialiased edge lost its relief and its material id along with
+    // it. `a_partly_transparent_emitter_emits_in_proportion_to_its_alpha` pins
+    // it, and had to measure in linear light with a non-clipping emission --
+    // through the sRGB encode, or above 1.0, the ratio is not a ratio.
+    let a = color.a * coverage;
     var out: RectTargets;
-    out.albedo = vec4<f32>(color.rgb, color.a * coverage);
-    out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, coverage) * (color.a * coverage);
+    out.albedo = vec4<f32>(color.rgb, a);
+    out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, a);
     return out;
 }
 
@@ -472,7 +483,8 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
 
     var out: RectTargets;
     out.albedo = vec4<f32>(in.color.rgb, alpha);
-    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha) * alpha;
+    // Straight, not premultiplied: see the note in `rect_fs`.
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     return out;
 }
 
@@ -614,7 +626,8 @@ fn fill_fs(in: StrokeOut) -> RectTargets {
 
     var out: RectTargets;
     out.albedo = vec4<f32>(in.color.rgb, alpha);
-    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha) * alpha;
+    // Straight, not premultiplied: see the note in `rect_fs`.
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     return out;
 }
 
@@ -644,6 +657,7 @@ fn stroke_fs(in: StrokeOut) -> RectTargets {
 
     var out: RectTargets;
     out.albedo = vec4<f32>(in.color.rgb, alpha);
-    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha) * alpha;
+    // Straight, not premultiplied: see the note in `rect_fs`.
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     return out;
 }

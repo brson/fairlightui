@@ -975,6 +975,63 @@ Decimation reduces by min and max rather than averaging, because a waveform
 exists to show its peaks; a zero-width span still draws a centre line, because
 silence should read as silence rather than as nothing.
 
+## The G-buffer was premultiplied and blended again
+
+Every fragment shader wrote its second target as
+
+```wgsl
+out.gbuffer = vec4<f32>(elevation, emissive, material, alpha) * alpha;
+```
+
+while both targets used `BlendState::ALPHA_BLENDING`, which computes
+`src * src.a + dst * (1 - src.a)`. So the alpha was applied **twice**: once in
+the shader and once by the blender.
+
+The G-buffer does not carry colour. It carries an **elevation in pixels**, an
+**emission strength** and a **material index**, and alpha-blending those is
+already the coverage-weighted average they want — provided they are written
+straight, exactly as the albedo target does. Premultiplying is the mistake, and
+it was in all four shaders: rects, glyphs, strokes and fills.
+
+Opaque primitives were unaffected, because `1 x 1 = 1`, which is why nothing
+looked obviously wrong. What was wrong was **every antialiased edge and
+anything with alpha below one**: at half alpha an emitter came out at a quarter
+strength, and edge pixels lost their relief and had their material index pulled
+toward zero — toward the default material — manufacturing a spurious normal
+gradient at every boundary in the frame.
+
+Fixed by dropping the `* alpha` and putting the alpha in `.w` so the blender
+does the one multiply it is there to do.
+
+### The measurement took three attempts, and the first two lied
+
+Worth recording, because each failure looked like a passing test.
+
+1. **A confounded baseline.** Comparing an emitter against a *plain* rect of a
+   different colour meant the albedo changed between the two, so the ratio
+   measured albedo and emission together. It reported a negative gain.
+2. **Reading sRGB bytes as if they were light.** The target is
+   `Rgba8UnormSrgb`, so the hardware encodes on write. Differencing the raw
+   bytes gave 0.44 — close enough to a half to pass a loose assertion, and not
+   a ratio of anything.
+3. **Clipping.** With the emission at 6.0, the indicator strength, the full
+   case saturated the 8-bit target while the half case did not, so the ratio
+   was between two differently-clamped numbers.
+
+Only with a matched backdrop colour, an sRGB decode on readback, and emission
+turned down to 1.0 did the number resolve: **0.258**, against the 0.25 that
+double multiplication predicts. After the fix, 0.499.
+
+A loose assertion band is what let attempts 2 and 3 pass. The band is 0.45-0.55
+now, which the broken renderer misses by a factor of two.
+
+### And the first test only covered a quarter of the bug
+
+Four shaders had the identical line; a test that drew a rect caught one of
+them. Reverting the fix in the glyph, stroke and fill shaders left the suite
+green. There is a second test over a filled path and a stroke, and both
+mutations are confirmed to fail it.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
