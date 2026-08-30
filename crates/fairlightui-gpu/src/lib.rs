@@ -21,7 +21,7 @@ use fairlightui_core::geom::{Corners, Rect};
 use fairlightui_core::node::Border;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::output::OutputTransform;
-use fairlightui_core::surface::{MaterialTable, Profile};
+use fairlightui_core::surface::{Grain, Material, MaterialTable, Profile};
 
 /// Colour and G-buffer are both float so nothing clamps before the output
 /// transform.
@@ -100,6 +100,7 @@ struct GlyphInst {
     clip: [f32; 4],
     /// metallic, specular, and two spare
     material: [f32; 4],
+    grain: [f32; 4],
 }
 
 /// One stroked path. `range` is (first segment, segment count, half width, _).
@@ -114,6 +115,7 @@ struct StrokeInst {
     clip: [f32; 4],
     /// metallic, specular, and two spare
     material: [f32; 4],
+    grain: [f32; 4],
 }
 
 #[repr(C)]
@@ -128,6 +130,7 @@ struct Instance {
     surface: [f32; 4],
     misc: [f32; 4],
     clip: [f32; 4],
+    grain: [f32; 4],
 }
 
 /// The shader, with the constants it shares with the model prepended.
@@ -209,6 +212,31 @@ fn material_of(t: &MaterialTable, id: fairlightui_core::surface::MaterialId) -> 
     (m.roughness, m.metallic, m.specular)
 }
 
+/// A material's grain packed for the shader's `grain_vector`.
+///
+/// `(strength, angle, centre x, centre y)`, and **the sign of the strength
+/// selects the mode**: positive is a fixed direction at `angle`, negative is
+/// radial about the centre. One attribute rather than two, and the sign is the
+/// one bit that distinguishes them, so nothing has to be packed into a channel
+/// that also carries a magnitude.
+///
+/// The centre is in screen space and comes from the primitive's *own* rect, not
+/// from whatever quad the instance happens to cover. That matters for strokes:
+/// a stroked path is split into bands, and resolving a radial grain about each
+/// band's quad would restart the pattern at every band boundary.
+fn grain_of(m: &Material, centre: (f32, f32)) -> [f32; 4] {
+    let strength = m.anisotropy.clamp(0.0, 1.0);
+    match m.grain {
+        Grain::Linear(angle) => [strength, angle, 0.0, 0.0],
+        Grain::Radial => [-strength, 0.0, centre.0, centre.1],
+    }
+}
+
+/// The centre of a rect, which is where a radial grain turns about.
+fn centre_of(r: Rect) -> (f32, f32) {
+    (r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
 /// Turn a display list into instances, dropping what this pass cannot draw.
 ///
 /// Clip regions are honoured by intersecting rectangles rather than by a
@@ -270,6 +298,7 @@ fn rect_instance(
 ) -> Instance {
     let (kind, param) = profile_kind(physical.profile);
     let (roughness, metallic, specular) = material_of(mats, physical.material);
+    let grain = grain_of(mats.get(physical.material), centre_of(rect));
     let (color_a, color_b, grad_dir, is_grad) = match brush {
         Brush::Solid(c) => (rgba(*c), rgba(*c), [0.0, 0.0], 0.0),
         Brush::Linear { angle_deg, from, to } => {
@@ -297,12 +326,13 @@ fn rect_instance(
         border_color: bc,
         surface: [physical.elevation, physical.emissive, roughness, kind],
         misc: [param, physical.dim, metallic, specular],
+        grain,
         clip: [region.x, region.y, region.w, region.h],
     }
 }
 
-/// Clip, colour, surface and material for one text command.
-type TextPaint = (Rect, [f32; 4], [f32; 4], [f32; 4]);
+/// Clip, colour, surface, material and grain for one text command.
+type TextPaint = (Rect, [f32; 4], [f32; 4], [f32; 4], [f32; 4]);
 
 /// Glyph instances, resolved against the clip in force for each text command.
 fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) -> Vec<GlyphInst> {
@@ -320,7 +350,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
             Cmd::PopClip => {
                 clip.pop();
             }
-            Cmd::Text { color, physical, .. } => {
+            Cmd::Text { rect, color, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 let (roughness, metallic, specular) = material_of(mats, physical.material);
                 per_cmd[i] = Some((
@@ -331,6 +361,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
                     // which they do.
                     [physical.elevation, physical.emissive, roughness, physical.dim],
                     [metallic, specular, 0.0, 0.0],
+                    grain_of(mats.get(physical.material), centre_of(*rect)),
                 ));
             }
             _ => {}
@@ -339,7 +370,8 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
 
     let mut out = Vec::with_capacity(atlas.placements.len());
     for g in &atlas.placements {
-        let Some(Some((region, color, surface, material))) = per_cmd.get(g.cmd as usize).copied()
+        let Some(Some((region, color, surface, material, grain))) =
+            per_cmd.get(g.cmd as usize).copied()
         else {
             continue;
         };
@@ -367,6 +399,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
             surface,
             clip: [region.x, region.y, region.w, region.h],
             material,
+            grain,
         });
     }
     out
@@ -406,6 +439,7 @@ fn build_strokes(
                 let surface =
                     [physical.elevation, physical.emissive, roughness, physical.dim];
                 let material = [metallic, specular, 0.0, 0.0];
+                let grain = grain_of(mats.get(physical.material), centre_of(*rect));
 
                 if let Some(brush) = fill {
                     // Filled first: a shape is filled and then stroked, and the
@@ -429,6 +463,7 @@ fn build_strokes(
                             surface,
                             clip: [region.x, region.y, region.w, region.h],
                             material,
+                            grain,
                         });
                         segs.extend(closed);
                     }
@@ -461,6 +496,7 @@ fn build_strokes(
                         surface,
                         clip: [region.x, region.y, region.w, region.h],
                         material,
+                        grain,
                     });
                 }
             }
@@ -751,6 +787,7 @@ impl Renderer {
                 },
                 tex_entry(3),
                 tex_entry(4),
+                tex_entry(5),
             ],
         });
 
@@ -778,7 +815,7 @@ impl Renderer {
         });
 
         // Instance layout mirrors `Instance`, eight vec4s.
-        let attrs: Vec<wgpu::VertexAttribute> = (0..9)
+        let attrs: Vec<wgpu::VertexAttribute> = (0..10)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
@@ -805,6 +842,11 @@ impl Renderer {
                 entry_point: Some("rect_fs"),
                 compilation_options: Default::default(),
                 targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                     Some(wgpu::ColorTargetState {
                         format: HDR_FORMAT,
                         blend,
@@ -1016,14 +1058,14 @@ impl Renderer {
             bind_group_layouts: &[&globals_layout, &empty_layout, &curve_layout],
             push_constant_ranges: &[],
         });
-        let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..7)
+        let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..8)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
                 shader_location: i as u32,
             })
             .collect();
-        let stroke_attrs: Vec<wgpu::VertexAttribute> = (0..6)
+        let stroke_attrs: Vec<wgpu::VertexAttribute> = (0..7)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
@@ -1050,6 +1092,11 @@ impl Renderer {
                 entry_point: Some("stroke_fs"),
                 compilation_options: Default::default(),
                 targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                     Some(wgpu::ColorTargetState {
                         format: HDR_FORMAT,
                         blend,
@@ -1107,6 +1154,11 @@ impl Renderer {
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                 ],
             }),
             primitive: wgpu::PrimitiveState::default(),
@@ -1134,6 +1186,11 @@ impl Renderer {
                 entry_point: Some("glyph_fs"),
                 compilation_options: Default::default(),
                 targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                     Some(wgpu::ColorTargetState {
                         format: HDR_FORMAT,
                         blend,
@@ -1440,6 +1497,7 @@ impl Renderer {
         let albedo = make("albedo", &self.device);
         let gbuffer = make("gbuffer", &self.device);
         let dim = make("dim", &self.device);
+        let aniso = make("aniso", &self.device);
         let lit = make("lit", &self.device);
 
         // Bloom is a mip chain: halve the frame five or so times, then walk
@@ -1507,6 +1565,10 @@ impl Renderer {
                         binding: 4,
                         resource: wgpu::BindingResource::TextureView(&dim),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&aniso),
+                    },
                 ],
             })
         };
@@ -1549,6 +1611,12 @@ impl Renderer {
                             }),
                             store: wgpu::StoreOp::Store,
                         },
+                    }),
+                    // Zero is the right clear here: no grain.
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &aniso,
+                        resolve_target: None,
+                        ops: clear,
                     }),
                 ],
                 ..Default::default()
@@ -1931,6 +1999,8 @@ mod tests {
             roughness: 0.31,
             metallic: 1.0,
             specular: 0.7,
+            anisotropy: 0.6,
+            grain: Grain::Linear(0.4),
         };
         let filler = || Material { name: Str::Static("filler"), ..Default::default() };
 

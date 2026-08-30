@@ -106,6 +106,50 @@ fn layer_id(i: usize) -> Id {
     Id::new("layer").indexed(i)
 }
 
+/// Materials the theme has no reason to carry, so that the grain row can show
+/// a whole axis rather than the one point on it the theme needs.
+///
+/// A table is just a `Vec`, so a demo extends it by pushing. Ids continue from
+/// where `standard_materials` stopped, and nothing has to be reserved for them:
+/// the renderer resolves an id to its numbers when it builds instances, so what
+/// a material is worth no longer depends on where it sits.
+mod demo_material {
+    use fairlightui_core::surface::{Grain, Material, MaterialId, MaterialTable};
+    use fairlightui_core::text::Str;
+    use fairlightui_widgets::theme;
+
+    /// Brushed lightly, to show that the grain is a range and not a switch.
+    pub const GRAIN_WEAK: MaterialId = MaterialId(13);
+    /// The same brushing at full strength.
+    ///
+    /// Both of these run up the screen rather than across it, which is the
+    /// quarter turn from `theme::material::BRUSHED_METAL`. With the key
+    /// overhead a dome's highlight is already a band across the top, so a grain
+    /// that runs the same way lengthens something the eye has nothing to
+    /// compare against; one at right angles pulls it down the face instead.
+    pub const GRAIN_STRONG: MaterialId = MaterialId(14);
+
+    pub fn table() -> MaterialTable {
+        let mut t = theme::standard_materials();
+        let weak = Material {
+            name: Str::Static("grain-weak"),
+            roughness: 0.3,
+            metallic: 1.0,
+            specular: 0.5,
+            anisotropy: 0.45,
+            grain: Grain::Linear(std::f32::consts::FRAC_PI_2),
+        };
+        let strong = Material {
+            name: Str::Static("grain-strong"),
+            anisotropy: 0.85,
+            ..weak.clone()
+        };
+        assert_eq!(t.push(weak), GRAIN_WEAK);
+        assert_eq!(t.push(strong), GRAIN_STRONG);
+        t
+    }
+}
+
 impl Showcase {
     /// The rig with the switched-off layers zeroed.
     ///
@@ -148,7 +192,7 @@ impl fairlightui_view::App for Showcase {
             });
         });
         let l = layout::solve(tree, Size::new(W, H), metrics);
-        Scene::new(display::flatten(tree, &l), theme::standard_materials(), self.rig())
+        Scene::new(display::flatten(tree, &l), demo_material::table(), self.rig())
     }
 
     fn apply(&mut self, action: Action) {
@@ -595,6 +639,42 @@ fn surface(b: Build<'_>, t: f32) {
                     }
                 });
                 label(b, "cast, bare, polished steel, gold, copper", 7.0);
+
+                // The grain. Every swatch here is the same metal at the same
+                // roughness, so the only thing that differs is how the lobe is
+                // spent: `anisotropy` trades width across the grain for width
+                // along it, which turns the round highlight into a streak
+                // without making the surface any brighter overall.
+                //
+                // The last two are the point of carrying a direction at all. A
+                // linear grain gives a straight streak that runs the way the
+                // brush went; a radial one is resolved per fragment about the
+                // shape's centre, so the streak closes into the arc a lathe
+                // leaves on a knob cap.
+                let grains = [
+                    theme::material::BARE_ALUMINIUM,
+                    demo_material::GRAIN_WEAK,
+                    demo_material::GRAIN_STRONG,
+                    theme::material::BRUSHED_METAL,
+                    theme::material::TURNED_METAL,
+                ];
+                row(b, 6.0, |b| {
+                    // Chromium rather than the aluminium the row above uses.
+                    // A grain moves light around without adding any, so on a
+                    // metal bright enough to clip its own highlight the whole
+                    // effect happens inside the flat top of the curve.
+                    for m in grains {
+                        b.leaf(
+                            Node::rounded(
+                                Style::stack().size(36.0, 36.0),
+                                theme::STEEL_METAL,
+                                18.0,
+                            )
+                            .surface(theme::reflective(m, 4.0, Profile::Dome)),
+                        );
+                    }
+                });
+                label(b, "grain: none, weak, strong, at right angles, turned", 7.0);
             });
 
             cell(b, "EMISSION — HDR", 240.0, |b| {

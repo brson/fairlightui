@@ -5,7 +5,7 @@
 //! runs on a machine with no GPU at all.
 
 use fairlightui_core::prelude::*;
-use fairlightui_core::surface::{Material, MaterialTable};
+use fairlightui_core::surface::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_gpu::{Frame, Image, Renderer};
 
 const W: u32 = 64;
@@ -46,9 +46,29 @@ fn one_rect(color: Color, surface: Surface) -> DisplayList {
     display::flatten(tree, &l)
 }
 
+/// Ids 2, 3 and 4 are the same brushed metal at three grain angles.
+const BRUSHED: [MaterialId; 3] = [MaterialId(2), MaterialId(3), MaterialId(4)];
+/// The same metal turned about the centre instead.
+const TURNED: MaterialId = MaterialId(5);
+
 fn materials() -> MaterialTable {
     let mut t = MaterialTable::new();
     t.push(Material { name: "lens".into(), roughness: 0.15, ..Default::default() });
+    for (id, angle) in BRUSHED.iter().zip([0.0, std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_2])
+    {
+        assert_eq!(
+            t.push(Material {
+                name: "brushed".into(),
+                roughness: 0.3,
+                metallic: 1.0,
+                specular: 0.5,
+                anisotropy: 0.85,
+                grain: Grain::Linear(angle),
+            }),
+            *id
+        );
+    }
+    assert_eq!(t.push(Material { grain: Grain::Radial, ..t.get(BRUSHED[0]).clone() }), TURNED);
     t
 }
 
@@ -93,6 +113,106 @@ fn the_cpu_preview_predicts_the_gpu() {
                 img.hex(W / 2, H / 2)
             );
         }
+    });
+}
+
+#[test]
+fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
+    // A flat rect is where the two models are directly comparable: every
+    // fragment shares one normal, so the renderer is solving exactly the
+    // problem `flat_specular` states. That makes this the one place the double
+    // angle round trip can be checked end to end -- the grain angle goes to the
+    // GPU as an angle, is written to the buffer doubled, and is halved again in
+    // the deferred pass, and a sign lost anywhere in that would land here.
+    gpu_test!(r, {
+        let mats = materials();
+        let colour = Color::hex(0xb8b8b8);
+        let mut seen = Vec::new();
+        for id in BRUSHED {
+            let m = mats.get(id);
+            let cpu =
+                OutputTransform::Sdr.apply(shade_flat(colour, m, 0.0, &Lighting::STUDIO)).to_srgb8();
+            let img = shot(
+                &mut r,
+                &one_rect(colour, Surface::FLAT.with_material(id)),
+                OutputTransform::Sdr,
+            );
+            let gpu = img.pixel(W / 2, H / 2);
+            assert!(
+                diff(cpu, gpu) <= 1,
+                "{:?}: preview says #{:02x}{:02x}{:02x}, renderer says {}",
+                m.grain,
+                cpu[0],
+                cpu[1],
+                cpu[2],
+                img.hex(W / 2, H / 2)
+            );
+            seen.push(gpu[0]);
+        }
+        // And the agreement has to be on something that moved. Three angles of
+        // the same brushing must not render alike, or the test above would pass
+        // just as well with the grain thrown away on both sides.
+        let (lo, hi) = (*seen.iter().min().unwrap(), *seen.iter().max().unwrap());
+        assert!(hi - lo > 8, "the grain angle changed nothing: {seen:?}");
+    });
+}
+
+#[test]
+fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
+    // A grain is an orientation, not a heading, so a lathe's grain at a point
+    // and at the point opposite it are the *same* grain -- and on a flat rect
+    // nothing else varies, so the two pixels have to come out identical. That
+    // is the property the double angle exists to give: at plain angle the two
+    // are half a turn apart and would shade differently.
+    //
+    // The second half is what stops it passing trivially. A quarter turn away
+    // the grain really is perpendicular, so those pixels must differ, or a
+    // renderer ignoring the grain entirely would satisfy the first assertion.
+    gpu_test!(r, {
+        let list = one_rect(Color::hex(0xb8b8b8), Surface::FLAT.with_material(TURNED));
+        let img = shot(&mut r, &list, OutputTransform::Sdr);
+        // A pixel's centre sits at a half integer, so the one diametrically
+        // opposite `(x, y)` in a full-bleed rect is `(W - 1 - x, H - 1 - y)`.
+        // Mirroring about `W / 2` instead leaves the pair a pixel apart, which
+        // on this surface is a few degrees of grain and seventeen levels of
+        // grey -- a real asymmetry, and not the one under test.
+        let opposite = |x: u32, y: u32| img.pixel(W - 1 - x, H - 1 - y);
+        let d = W.min(H) / 4;
+        for (x, y) in [(W / 2 + d, H / 2), (W / 2, H / 2 + d), (W / 2 + d, H / 2 + d)] {
+            assert_eq!(
+                img.pixel(x, y),
+                opposite(x, y),
+                "the grain differed across the centre at ({x}, {y})"
+            );
+        }
+        let (along, across) = (img.pixel(W / 2 + d, H / 2), img.pixel(W / 2, H / 2 + d));
+        assert!(
+            diff(along, across) > 8,
+            "a quarter turn of the grain changed nothing: {along:?} vs {across:?}"
+        );
+
+        // And it runs *around* the centre rather than out from it. Directly
+        // right of centre a turned grain points straight up the screen, so that
+        // pixel has to match the same metal brushed at a right angle and not
+        // the one brushed along x. Without the half turn the two swap, which
+        // turns a knob cap's ring into a starburst and nothing else notices.
+        let mut at = |id| {
+            let list = one_rect(Color::hex(0xb8b8b8), Surface::FLAT.with_material(id));
+            shot(&mut r, &list, OutputTransform::Sdr).pixel(W / 2 + d, H / 2)
+        };
+        let (perpendicular, parallel) = (at(BRUSHED[2]), at(BRUSHED[0]));
+        //
+        // Compared as *which of the two it is nearer*, not against a tolerance:
+        // the pixel's centre sits half a pixel off the axis, so the grain there
+        // is a degree or two past the right angle, and on this surface a degree
+        // is worth several levels of grey.
+        let turned = img.pixel(W / 2 + d, H / 2);
+        let (near, far) = (diff(turned, perpendicular), diff(turned, parallel));
+        assert!(
+            near * 4 < far,
+            "a turned grain read as {turned:?}: {near} from the perpendicular \
+             brushing {perpendicular:?} but {far} from the parallel one {parallel:?}"
+        );
     });
 }
 

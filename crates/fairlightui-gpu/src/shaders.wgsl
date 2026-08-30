@@ -53,9 +53,10 @@ struct Instance {
     @location(3) color_b: vec4<f32>,       // gradient end
     @location(4) grad: vec4<f32>,          // dir.xy, is_gradient, border_width
     @location(5) border_color: vec4<f32>,
-    @location(6) surface: vec4<f32>,       // elevation, emissive, material, profile kind
-    @location(7) misc: vec4<f32>,          // profile param, _, _, _
+    @location(6) surface: vec4<f32>,       // elevation, emissive, roughness, profile kind
+    @location(7) misc: vec4<f32>,          // profile param, dim, metallic, specular
     @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
+    @location(9) grain: vec4<f32>,         // see `grain_vector`
 };
 
 struct RectOut {
@@ -71,6 +72,7 @@ struct RectOut {
     @location(8) misc: vec4<f32>,
     @location(9) clip: vec4<f32>,
     @location(10) screen: vec2<f32>,
+    @location(11) grain: vec4<f32>,
 };
 
 // Unit quad, two triangles, expanded from the vertex index.
@@ -108,6 +110,7 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     out.surface = inst.surface;
     out.misc = inst.misc;
     out.clip = inst.clip;
+    out.grain = inst.grain;
     out.screen = px;
     return out;
 }
@@ -135,7 +138,42 @@ struct RectTargets {
     // error. Its spare channels then took the two material terms that would not
     // fit alongside roughness.
     @location(2) dim: vec4<f32>,
+    // RG the grain vector, B unused, A coverage. See `grain_vector`.
+    @location(3) aniso: vec4<f32>,
 };
+
+// A surface's grain as a vector the blender can average: its direction at
+// double angle, scaled by how strong the grain is.
+//
+// **Double angle because a grain is an orientation, not a heading.** At plain
+// angle a horizontal grain is 0 and its own equal is PI, so an antialiased edge
+// between two identical brushed panels would average them to PI/2 -- a grain
+// perpendicular to both. Doubling makes the two coincide. It also gives the
+// right answer where they genuinely differ: two grains at right angles average
+// to zero length, which is no grain, which is what crossed brushing looks like.
+//
+// `grain.x` is the strength, and **its sign selects the mode**: positive means
+// a fixed direction at `grain.y` radians, negative means radial about the point
+// `grain.zw`, which is what a lathe leaves on a knob cap. Nothing downstream
+// sees the mode -- what reaches the target is the resolved vector -- so the
+// buffer holds no flag to be blended into nonsense.
+fn grain_vector(grain: vec4<f32>, screen: vec2<f32>) -> vec2<f32> {
+    let strength = abs(grain.x);
+    if (grain.x >= 0.0) {
+        let doubled = grain.y * 2.0;
+        return vec2<f32>(cos(doubled), sin(doubled)) * strength;
+    }
+    // The grain runs around the centre, so it is perpendicular to the offset --
+    // a quarter turn, which at double angle is a half turn. Doubling a vector's
+    // angle needs no trig: cos 2a is (x^2 - y^2) / r^2 and sin 2a is 2xy / r^2,
+    // and negating both is the half turn.
+    let offset = screen - grain.zw;
+    let r2 = dot(offset, offset);
+    let turned =
+        vec2<f32>(offset.y * offset.y - offset.x * offset.x, -2.0 * offset.x * offset.y);
+    // Dead centre the grain has no direction, which is true of a turned cap.
+    return select(vec2<f32>(0.0), turned / r2 * strength, r2 > 1e-6);
+}
 
 @fragment
 fn rect_fs(in: RectOut) -> RectTargets {
@@ -206,6 +244,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
     out.albedo = vec4<f32>(color.rgb, a);
     out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, a);
     out.dim = vec4<f32>(in.misc.y, in.misc.z, in.misc.w, a);
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, a);
     return out;
 }
 
@@ -233,15 +272,33 @@ fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
 @group(1) @binding(1) var gbuffer_tex: texture_2d<f32>;
 @group(1) @binding(2) var tex_sampler: sampler;
 @group(1) @binding(4) var dim_tex: texture_2d<f32>;
+@group(1) @binding(5) var aniso_tex: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
-// GGX normal distribution.
-fn d_ggx(n_dot_h: f32, roughness: f32) -> f32 {
-    let a = max(roughness * roughness, 1e-3);
-    let a2 = a * a;
-    let d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * d * d, 1e-6);
+// Split a GGX roughness into the two the grain runs along and across.
+//
+// Burley's mapping. The grain *spends* the lobe's width rather than adding any:
+// `ax * ay` is `a * a` whatever the strength, so a brushed surface stretches its
+// highlight without also becoming brighter. Must match `anisotropy_axes` in
+// `fairlightui-core::lighting`.
+fn anisotropy_axes(a: f32, anisotropy: f32) -> vec2<f32> {
+    let aspect = sqrt(1.0 - 0.9 * clamp(anisotropy, 0.0, 1.0));
+    return vec2<f32>(a / aspect, a * aspect);
+}
+
+// Anisotropic GGX, given the half vector resolved along the grain, across it,
+// and along the normal.
+//
+// An exact generalisation of the isotropic form, which is why this runs on
+// every fragment rather than behind a branch: at `ax == ay` it agrees term for
+// term, guard included. Scaling by `ax * ay` is what makes that true -- the
+// textbook `1 / (PI * ax * ay * d * d)` clamps a different quantity and at
+// roughness 0.04 that alone moves the peak by a factor of 48000.
+fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -> f32 {
+    let d = ax * ay * ((h_dot_t / ax) * (h_dot_t / ax)
+        + (h_dot_b / ay) * (h_dot_b / ay) + n_dot_h * n_dot_h);
+    return ax * ay / max(PI * d * d, 1e-6);
 }
 
 fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
@@ -374,7 +431,34 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // percent; a metal has no diffuse and its colour *is* the reflectance.
     let f0 = mix(vec3<f32>(DIELECTRIC_F0 * specular), albedo.rgb, metallic);
 
-    let ndf = d_ggx(n_dot_h, roughness);
+    // Recover the grain from the vector the forward pass wrote. Its length is
+    // the strength and its direction is the grain's, at double angle -- so
+    // halving is a square root rather than an `atan2`:
+    // cos t is sqrt((1 + cos 2t) / 2) and sin t is sqrt((1 - cos 2t) / 2),
+    // taking the sign from sin 2t. `sign` is wrong for that last part, since a
+    // grain straight up the screen has sin 2t of zero and `sign` would return a
+    // zero-length tangent.
+    let grain = textureSample(aniso_tex, tex_sampler, in.uv).xy;
+    let anisotropy = clamp(length(grain), 0.0, 1.0);
+    let unit = grain / max(anisotropy, 1e-6);
+    let cos2t = select(1.0, unit.x, anisotropy > 1e-4);
+    let sin2t = select(0.0, unit.y, anisotropy > 1e-4);
+    let flat_t = vec3<f32>(
+        sqrt(max(0.5 * (1.0 + cos2t), 0.0)),
+        select(1.0, -1.0, sin2t < 0.0) * sqrt(max(0.5 * (1.0 - cos2t), 0.0)),
+        0.0,
+    );
+    // Onto the relief's tangent plane, so a grain on a domed cap follows the
+    // dome rather than the screen.
+    let t = normalize(flat_t - n * dot(n, flat_t));
+    let b = cross(n, t);
+    let axes = anisotropy_axes(max(roughness * roughness, 1e-3), anisotropy);
+
+    let ndf = d_ggx_aniso(dot(h, t), dot(h, b), n_dot_h, axes.x, axes.y);
+    // The visibility term stays isotropic. It is the distribution that gives a
+    // brushed surface its stretched highlight; Smith's anisotropic form changes
+    // the shoulder by a few percent and would need the whole term rewritten
+    // from the Schlick-k approximation this shares with the CPU preview.
     let vis = smith_g(n_dot_v, n_dot_l, roughness);
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
     let spec = ndf * vis * fresnel / max(4.0 * n_dot_v * max(n_dot_l, 1e-4), 1e-4)
@@ -567,6 +651,7 @@ struct GlyphInstance {
     @location(4) surface: vec4<f32>,   // elevation, emissive, roughness, dim
     @location(5) clip: vec4<f32>,
     @location(6) material: vec4<f32>,  // metallic, specular, _, _
+    @location(7) grain: vec4<f32>,     // see `grain_vector`
 };
 
 struct GlyphOut {
@@ -578,6 +663,7 @@ struct GlyphOut {
     @location(4) surface: vec4<f32>,
     @location(5) clip: vec4<f32>,
     @location(6) material: vec4<f32>,
+    @location(7) grain: vec4<f32>,
 };
 
 @group(2) @binding(0) var curve_tex: texture_2d<f32>;
@@ -598,6 +684,7 @@ fn glyph_vs(@builtin(vertex_index) vi: u32, inst: GlyphInstance) -> GlyphOut {
     out.surface = inst.surface;
     out.clip = inst.clip;
     out.material = inst.material;
+    out.grain = inst.grain;
     return out;
 }
 
@@ -706,6 +793,7 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
     return out;
 }
 
@@ -732,6 +820,7 @@ struct StrokeInstance {
     @location(3) surface: vec4<f32>, // elevation, emissive, roughness, dim
     @location(4) clip: vec4<f32>,
     @location(5) material: vec4<f32>, // metallic, specular, _, _
+    @location(6) grain: vec4<f32>,    // see `grain_vector`
 };
 
 struct StrokeOut {
@@ -742,6 +831,7 @@ struct StrokeOut {
     @location(3) surface: vec4<f32>,
     @location(4) clip: vec4<f32>,
     @location(5) material: vec4<f32>,
+    @location(6) grain: vec4<f32>,
 };
 
 @vertex
@@ -759,6 +849,7 @@ fn stroke_vs(@builtin(vertex_index) vi: u32, inst: StrokeInstance) -> StrokeOut 
     out.surface = inst.surface;
     out.clip = inst.clip;
     out.material = inst.material;
+    out.grain = inst.grain;
     return out;
 }
 
@@ -853,6 +944,7 @@ fn fill_fs(in: StrokeOut) -> RectTargets {
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
     return out;
 }
 
@@ -885,5 +977,6 @@ fn stroke_fs(in: StrokeOut) -> RectTargets {
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
     return out;
 }

@@ -119,10 +119,11 @@ Two things worth knowing:
 
 ## 3. Material
 
-Three numbers, and only three.
+Three numbers do the work, and a fourth for surfaces with a grain.
 
 ```rust
-Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.5 }
+Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.5,
+           ..Default::default() }
 ```
 
 - **`roughness`** — 0 is a mirror, 1 is fully diffuse. This is the dial that
@@ -132,9 +133,42 @@ Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 
 - **`specular`** — dielectric reflectance on the usual 0-to-1 remapping, where
   0.5 gives the 4% that almost every non-metal has. Leave it at 0.5 unless
   there is a reason. Ignored entirely for metals.
+- **`anisotropy` and `grain`** — brushed and turned metal. See below.
 
 Emission is *not* here. A material describes how a surface responds to light
 that arrives; emission is light it makes. That lives on the node.
+
+### Brushed and turned: the grain
+
+`roughness` says how big the highlight is; `anisotropy` says how much of that
+size is spent *along* the grain instead of across it. It moves light without
+adding any, so a brushed surface has a streak where a bead-blasted one has a
+blob, and neither is brighter than the other.
+
+```rust
+Material { name: "brushed-metal", roughness: 0.3, metallic: 1.0, specular: 0.5,
+           anisotropy: 0.85, grain: Grain::Linear(0.0) }
+```
+
+- **`anisotropy`** — 0 to 1. 0.85 reads as strongly brushed and is the practical
+  ceiling; the last of the range thins the streak to a line and the surface
+  stops reading as metal. A machined faceplate is nearer 0.6.
+- **`grain`** — `Linear(radians)` for a brush that went one way, `Radial` for
+  something turned on a lathe. Radial is resolved per fragment about the
+  primitive's centre, so the streak closes into the ring a knob cap has.
+
+`theme::material::BRUSHED_METAL` and `TURNED_METAL` are both there. Two things
+worth knowing before reaching for it:
+
+- **It is only visible where the normal sweeps.** On a flat plate every
+  fragment shares one normal, so a grain changes the whole surface's brightness
+  and nothing else. On a dome the highlight has somewhere to stretch to. Put it
+  on caps, domes and bevels rather than on a flat backdrop.
+- **Direction interacts with the key.** With the key overhead a dome's highlight
+  is already a band across the top, so a horizontal grain lengthens something
+  the eye has nothing to compare against, while one at right angles pulls the
+  highlight down the face and is unmistakable. The showcase's SURFACE page has
+  the whole axis side by side.
 
 ### Metals are a different kind of thing
 

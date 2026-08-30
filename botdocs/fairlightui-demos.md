@@ -71,7 +71,10 @@ Two worked examples:
   samples as a column series beside the same data as a stroked path.
   A SHADING row switches each layer of the chain -- key, ambient, specular,
   relief, occlusion, bloom -- off on its own, so what each contributes can be
-  seen rather than argued about. `SHOWCASE_PAGE=2` picks the starting page and
+  seen rather than argued about. Its MATERIAL cell also shows how a demo
+  extends a theme: `demo_material` clones `standard_materials` and pushes the
+  two grain strengths the theme has no reason to carry, which is all a material
+  table is. `SHOWCASE_PAGE=2` picks the starting page and
   `SHOWCASE_LAYERS=111011` the switches, so `--png` can capture any state
   without a display.
 - **`examples/mixer.rs`** -- four channel strips and a master bus, with the

@@ -144,15 +144,16 @@ impl Surface {
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// How a surface responds to light. Three numbers, and only three.
+/// How a surface responds to light.
 ///
 /// This is purely about *response*: emission is not here, because a material
 /// describes what a surface does with light that arrives, and emission is
 /// light it makes. That lives on [`Surface::emissive`].
 ///
-/// Kept in a table indexed by [`MaterialId`] so the G-buffer needs eight bits
-/// for the whole description, and so the tuning surface is one table rather
-/// than parameters scattered through every widget.
+/// Kept in a table indexed by [`MaterialId`] so the tuning surface is one table
+/// rather than parameters scattered through every widget. The id is an
+/// authoring handle only -- the renderer resolves it to these numbers when it
+/// builds instances, because an index cannot be blended across an edge.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Material {
     /// For authoring and for the viewer's inspector. Not consulted by shading.
@@ -175,6 +176,43 @@ pub struct Material {
     /// a little higher. Ignored entirely when `metallic` is 1, since a metal's
     /// reflectance comes from its base colour.
     pub specular: f32,
+    /// How much the microfacets are combed into a grain, from 0 for none to 1.
+    ///
+    /// This is the brushed-metal dial. `roughness` says how big the highlight
+    /// is; this says how much of that size is spent along [`Material::grain`]
+    /// instead of across it, so the round blob becomes a streak while covering
+    /// the same area. 0.9 is the practical ceiling and reads as strongly
+    /// brushed; a machined faceplate is nearer 0.6.
+    ///
+    /// Only the specular lobe changes shape. Nothing else about the surface
+    /// does, so an anisotropic material is still worth pairing with the
+    /// `roughness` its finish implies.
+    pub anisotropy: f32,
+    /// Which way the grain runs. Ignored when `anisotropy` is 0.
+    pub grain: Grain,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// The direction a surface is brushed, sanded or turned in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Grain {
+    /// A fixed direction, in radians anticlockwise from the x axis.
+    ///
+    /// The grain is an orientation rather than a heading, so this is periodic
+    /// in pi and `Linear(0.0)` and `Linear(PI)` are the same surface.
+    Linear(f32),
+    /// Around the centre of the primitive: what a lathe leaves on a knob cap.
+    ///
+    /// The direction is per fragment, so the highlight runs as an arc
+    /// concentric with the shape rather than as a straight streak.
+    Radial,
+}
+
+impl Default for Grain {
+    fn default() -> Self {
+        Grain::Linear(0.0)
+    }
 }
 
 /// Reflectance of a dielectric at `specular` = 1.
@@ -193,7 +231,14 @@ impl Material {
 
 impl Default for Material {
     fn default() -> Self {
-        Material { name: Str::Static("default"), roughness: 0.6, metallic: 0.0, specular: 0.5 }
+        Material {
+            name: Str::Static("default"),
+            roughness: 0.6,
+            metallic: 0.0,
+            specular: 0.5,
+            anisotropy: 0.0,
+            grain: Grain::Linear(0.0),
+        }
     }
 }
 

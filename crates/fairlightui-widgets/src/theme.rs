@@ -18,7 +18,7 @@
 //! key light, occlusion in a crease, specular on the metal, and emission.
 
 use fairlightui_core::prelude::*;
-use fairlightui_core::surface::{Material, MaterialTable};
+use fairlightui_core::surface::{Grain, Material, MaterialTable};
 
 // ---------------------------------------------------------------------------
 // Reflective surfaces
@@ -90,68 +90,93 @@ pub mod material {
     use fairlightui_core::surface::MaterialId;
 
     pub const DEFAULT: MaterialId = MaterialId(0);
-    /// Anodised aluminium: a dielectric oxide coating over metal, so it takes
-    /// a dark diffuse albedo.
     pub const RUBBER: MaterialId = MaterialId(1);
     pub const PLASTIC: MaterialId = MaterialId(2);
     pub const PAINT: MaterialId = MaterialId(3);
+    /// Anodised aluminium: a dielectric oxide coating over metal, so it takes
+    /// a dark diffuse albedo.
     pub const ANODISED: MaterialId = MaterialId(4);
     /// An indicator's window. Emission is a property of the node, not of this.
     pub const LENS: MaterialId = MaterialId(5);
-    /// Genuine bare metal, which must be paired with a metal base colour.
     pub const GLOSS_LACQUER: MaterialId = MaterialId(6);
     pub const GLASS: MaterialId = MaterialId(7);
     pub const CAST_METAL: MaterialId = MaterialId(8);
+    /// Genuine bare metal, which must be paired with a metal base colour.
     pub const BARE_ALUMINIUM: MaterialId = MaterialId(9);
     pub const POLISHED_METAL: MaterialId = MaterialId(10);
+    /// Brushed along the x axis: a faceplate, a fader cap, a rack ear.
+    pub const BRUSHED_METAL: MaterialId = MaterialId(11);
+    /// Turned about the centre, which is what a lathe leaves on a knob cap.
+    pub const TURNED_METAL: MaterialId = MaterialId(12);
 }
 
 /// The material table the renderer uploads once per frame.
 pub fn standard_materials() -> MaterialTable {
-    // **Ordered so that interpolating between two ids stays sensible.**
+    // Grouped by kind, roughest to smoothest within each group, which is now a
+    // convenience for reading the table rather than a requirement.
     //
-    // The G-buffer carries the id in a channel that is alpha-blended like every
-    // other, so a partly covered pixel at the edge of one material over another
-    // gets an id *between* them. That is meaningless in general -- there is no
-    // average of "rubber" and "glass" -- and it was visibly wrong: a rubber dome
-    // (id 6) on a plastic panel (id 2) had its antialiased rim shaded as
-    // bare-aluminium (id 5), and a metal has no diffuse term, so a dark colour
-    // read as specular reflectance came out near black. A dashed dark ring.
+    // It used to be load-bearing. The G-buffer carried the id in a channel
+    // alpha-blended like every other, so a partly covered pixel at the edge of
+    // one material over another got an id *between* them -- meaningless in
+    // general, and visibly wrong: a rubber dome on a plastic panel had its
+    // antialiased rim shaded as the bare aluminium that happened to sit between
+    // them, and a metal has no diffuse term, so a dark colour read as specular
+    // reflectance came out near black. Ordering the table so an in-between id
+    // was a material genuinely in between was the best an index could do.
     //
-    // Every dielectric therefore comes before every metal, which is the one
-    // boundary that cannot be crossed harmlessly, and within each group the
-    // order runs roughest to smoothest. An in-between id is then a material
-    // genuinely in between, which is the best an index can do.
-    // `dielectrics_come_before_metals` pins it.
-    //
-    // The real fix is to stop storing an index at all and carry roughness,
-    // metallic and specular directly -- those interpolate meaningfully -- which
-    // also deletes the material uniform and the table lookup in the shader.
+    // The buffer carries roughness, metallic and specular themselves now, so
+    // nothing depends on where a material sits. New entries can go wherever
+    // they read best; `dielectrics_come_before_metals` keeps that tidy.
     let mut t = MaterialTable::new();
 
     // Dielectrics, roughest first. `default` is pinned at id 0 by the table.
-    t.push(Material { name: Str::Static("rubber"), roughness: 0.92, metallic: 0.0, specular: 0.35 });
-    t.push(Material { name: Str::Static("matte-plastic"), roughness: 0.75, metallic: 0.0, specular: 0.5 });
-    t.push(Material { name: Str::Static("satin-paint"), roughness: 0.55, metallic: 0.0, specular: 0.5 });
+    t.push(Material { name: Str::Static("rubber"), roughness: 0.92, metallic: 0.0, specular: 0.35, ..Default::default() });
+    t.push(Material { name: Str::Static("matte-plastic"), roughness: 0.75, metallic: 0.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("satin-paint"), roughness: 0.55, metallic: 0.0, specular: 0.5, ..Default::default() });
     // Anodising grows an oxide layer, and the oxide is what you see, not the
     // metal under it. Flagging this metallic with a dark base colour described
     // a metal seventeen times too dark to exist.
-    t.push(Material { name: Str::Static("anodised-aluminium"), roughness: 0.4, metallic: 0.0, specular: 0.5 });
+    t.push(Material { name: Str::Static("anodised-aluminium"), roughness: 0.4, metallic: 0.0, specular: 0.5, ..Default::default() });
     // An indicator's window. Glossy, because a lens is, and emission is a
     // property of the node rather than of this.
-    t.push(Material { name: Str::Static("lens"), roughness: 0.15, metallic: 0.0, specular: 0.6 });
+    t.push(Material { name: Str::Static("lens"), roughness: 0.15, metallic: 0.0, specular: 0.6, ..Default::default() });
     // Coatings: `specular`'s own doc allows these to sit higher than the
     // ordinary 4%, and low roughness with high reflectance is what a lacquered
     // panel looks like.
-    t.push(Material { name: Str::Static("gloss-lacquer"), roughness: 0.08, metallic: 0.0, specular: 0.85 });
-    t.push(Material { name: Str::Static("glass"), roughness: 0.04, metallic: 0.0, specular: 1.0 });
+    t.push(Material { name: Str::Static("gloss-lacquer"), roughness: 0.08, metallic: 0.0, specular: 0.85, ..Default::default() });
+    t.push(Material { name: Str::Static("glass"), roughness: 0.04, metallic: 0.0, specular: 1.0, ..Default::default() });
 
     // Metals, roughest first. What colour a metal is belongs to the node -- its
     // base colour *is* its specular reflectance -- so these say only how
     // polished it is. See `BARE_METAL`, `GOLD_METAL` and friends.
-    t.push(Material { name: Str::Static("cast-metal"), roughness: 0.62, metallic: 1.0, specular: 0.5 });
-    t.push(Material { name: Str::Static("bare-aluminium"), roughness: 0.25, metallic: 1.0, specular: 0.5 });
-    t.push(Material { name: Str::Static("polished-metal"), roughness: 0.06, metallic: 1.0, specular: 0.5 });
+    t.push(Material { name: Str::Static("cast-metal"), roughness: 0.62, metallic: 1.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("bare-aluminium"), roughness: 0.25, metallic: 1.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("polished-metal"), roughness: 0.06, metallic: 1.0, specular: 0.5, ..Default::default() });
+
+    // Brushed and turned. `anisotropy` spends the highlight's width along the
+    // grain rather than adding to it, so these are the same metal as
+    // `bare-aluminium` with the lobe stretched -- which is what the difference
+    // between a bead-blasted panel and a brushed one actually is.
+    //
+    // 0.85 rather than 1.0: the last of the range compresses the lobe hard
+    // enough that the streak thins to a line and the surface stops reading as
+    // metal at all.
+    t.push(Material {
+        name: Str::Static("brushed-metal"),
+        roughness: 0.3,
+        metallic: 1.0,
+        specular: 0.5,
+        anisotropy: 0.85,
+        grain: Grain::Linear(0.0),
+    });
+    t.push(Material {
+        name: Str::Static("turned-metal"),
+        roughness: 0.3,
+        metallic: 1.0,
+        specular: 0.5,
+        anisotropy: 0.85,
+        grain: Grain::Radial,
+    });
     t
 }
 
@@ -208,8 +233,10 @@ mod tests {
         assert_eq!(t.find("glass"), Some(material::GLASS));
         assert_eq!(t.find("polished-metal"), Some(material::POLISHED_METAL));
         assert_eq!(t.find("cast-metal"), Some(material::CAST_METAL));
+        assert_eq!(t.find("brushed-metal"), Some(material::BRUSHED_METAL));
+        assert_eq!(t.find("turned-metal"), Some(material::TURNED_METAL));
         assert_eq!(t.get(material::DEFAULT).name.as_str(), "default");
-        assert_eq!(t.len(), 11);
+        assert_eq!(t.len(), 13);
     }
 
     #[test]

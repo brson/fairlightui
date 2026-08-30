@@ -1494,6 +1494,122 @@ the two differ by exactly that id. Four mutations were each killed: the id
 restored to the roughness slot, metallic zeroed, specular pinned at 0.5, and
 metallic and specular swapped.
 
+## Anisotropy: brushed and turned metal
+
+A grain is the one material axis an audio panel actually wants that roughness
+cannot fake. `Material` gained `anisotropy`, a 0-to-1 strength, and `Grain`,
+which is either `Linear(radians)` or `Radial`.
+
+`anisotropy` **spends** the highlight's width rather than adding any. Burley's
+mapping splits the GGX alpha into `ax = a / aspect` and `ay = a * aspect` with
+`aspect = sqrt(1 - 0.9 * anisotropy)`, so `ax * ay` is invariant: a brushed
+surface stretches its highlight into a streak without becoming brighter.
+`a_grain_spends_the_lobes_width_rather_than_adding_to_it` pins the invariant,
+and it earned its keep immediately -- the first version clamped `ax` at 1.0,
+which moved the lobe's area by 11% at roughness 0.7 and the test caught it.
+
+The anisotropic distribution replaced the isotropic one outright rather than
+sitting behind a branch, because at `ax == ay` the two are the same function.
+Proving that took care: written the textbook way as
+`1 / (PI * ax * ay * d * d)` the guard clamps a different quantity than the
+isotropic form's, and at roughness 0.04 that alone moved the peak by a factor
+of 48000. Scaling through by `ax * ay` makes them agree term for term, guard
+included. `the_anisotropic_lobe_reduces_to_the_isotropic_one` pins it, and the
+showcase re-rendered afterwards differs by at most 1/255 on a handful of
+pixels -- float reassociation, nothing structural.
+
+The visibility term stays isotropic. That is a deliberate approximation, not an
+oversight: the distribution is what gives a brushed surface its streak, and
+Smith's anisotropic form would need the whole term rewritten away from the
+Schlick-k approximation this shares with the CPU preview.
+
+### A grain is an orientation, not a heading
+
+Which is why the buffer carries it at **double angle**. At plain angle a
+horizontal grain is 0 and its own equal is PI, so an antialiased edge between
+two identically brushed panels would average them to PI/2 -- perpendicular to
+both. Doubling makes the two coincide, and it gives the right answer where they
+genuinely differ: two grains at right angles average to zero length, which is
+no grain, which is what crossed brushing looks like. This is the same lesson as
+the material id, one level down -- what goes in a blended channel has to be a
+quantity whose average means something.
+
+The strength rides in the vector's length, so one 2-channel write carries both.
+The mode does not reach the buffer at all: the *instance* says radial or linear
+in the sign of its strength, and the forward pass resolves it, so what blends
+is only ever a resolved direction.
+
+**Radial is resolved per fragment about the primitive's own rect.** Not the
+instance's quad -- a stroked path is split into bands, and turning about each
+band's quad would restart the pattern at every band boundary. Doubling a
+vector's angle needs no trig (`cos 2a` is `(x^2-y^2)/r^2` and `sin 2a` is
+`2xy/r^2`), and the quarter turn that makes the grain run *around* the centre
+rather than out from it is a negation once doubled.
+
+### What pins it
+
+- `the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too` renders a flat
+  rect at three grain angles and matches each against `shade_flat` within a
+  level, then asserts the three do not render alike -- otherwise both sides
+  ignoring the grain would pass.
+- `a_turned_grain_is_the_same_surface_either_side_of_its_centre` is the double
+  angle end to end: opposite points of a turned cap are the *same* grain, so
+  they must render identically, and a quarter turn away must not. It also
+  checks the turned grain matches the *perpendicular* brushing rather than the
+  parallel one, which is the only thing that would notice the quarter turn
+  going missing -- without it a knob cap's ring becomes a starburst.
+- Seven mutations killed: the angle not doubled, the linear grain dropped, the
+  radial grain dropped, the radial half turn dropped, the two axes swapped,
+  `anisotropy_axes` ignoring its argument, and `sign()` in place of the select
+  that recovers the tangent -- `sign(0)` is 0, which for a grain straight up
+  the screen would give a zero-length tangent.
+
+Writing that first test cost a wrong assumption first: a pixel's centre sits at
+a half integer, so the pixel opposite `x` in a full-bleed rect is `W - 1 - x`
+and not `W - x`. Mirroring about `W / 2` leaves the pair one pixel apart, which
+on that surface is a couple of degrees of grain and seventeen levels of grey.
+
+### The CPU preview cannot answer for a radial grain, so it averages
+
+`flat_specular` describes a flat surface with no extent, and a radial grain has
+a different direction at every point of one. Measured across the grain angle at
+roughness 0.25 the response spans 0.246 to 0.974 -- so previewing along any one
+axis is wrong by up to 47%, and the first version of this did exactly that with
+a doc comment claiming it was within a few percent. The test disagreed.
+
+It reports the mean over 32 angles instead, which is the area average of a
+turned cap rather than a fudge: on a full annulus every angle occurs equally
+often. That mean tracks the isotropic response to within about 1% for light
+brushing and drifts to 17% at the strongest, because conserving the lobe's
+*area* does not conserve a nonlinear response to it.
+
+### It cost a fourth render target, and that turned out to be the story
+
+There was nowhere to put two more channels. The three targets were exactly full
+after the material refactor, and the alphas are not spare -- each is its own
+target's blend factor.
+
+The fourth target is priced, and the number is not small:
+
+| viewport | three targets | four | delta |
+| --- | --- | --- | --- |
+| 1800x1120 | 9.87 ms | 13.05 ms | +3.2 ms (+32%) |
+| 900x560 | 1.76 ms | 2.69 ms | +0.9 ms (+53%) |
+| 450x280 | 1.00 ms | 1.01 ms | none |
+
+**It tracks area, not primitives.** Going from one dome to a thousand is worth
+about 0.4 ms; doubling each side of the viewport is worth five times the whole
+frame. That is not the shading -- it is the per-frame render target allocation
+this file has flagged as unmeasured since M1c, now measured at roughly **1.7 ms
+per megapixel per frame per target**, far more traffic than writing and reading
+one can explain. There are five full-res `Rgba16Float` attachments plus the
+bloom chain, all created from scratch on every `render`.
+
+So the honest reading is that anisotropy did not cost 32% of a frame; it made
+visible a fixed 1.7 ms/MP that all five targets have always been paying.
+Caching them across frames, keyed by size, is the fix and would pay for this
+several times over. `examples/target_cost.rs` is the harness.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
