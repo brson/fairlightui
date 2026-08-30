@@ -782,15 +782,60 @@ Read off the same sources, and none of it is built:
 - **No filled paths.** `Paint::Path` carries only a `Stroke`.
   `sample_list.slint` fills its waveform thumbnails.
 
-  Both deferred stroking papers have now been read against our pipeline and
-  the costs measured: **`botdocs/report-gpu-stroking.md`**. Short version --
-  neither paper is needed. The current shader is linear in segment count at
-  ~2.9us/segment, so a 2048-point wavetable frame eats 35% of a 60Hz budget
-  and 4096 points eats 71%. But waveform-shaped data does not want a path at
-  all, and `Cmd::Columns` now draws it (below); what is left for the stroke
-  shader is Lengyel's band acceleration on the min-distance loop it already
-  has -- a distance query is local, so the cull is exact and one band
-  direction suffices. Fill stays a genuine separate feature for the thumbnails.
+  Both deferred stroking papers have been read against our pipeline and the
+  costs measured: **`botdocs/report-gpu-stroking.md`**. Neither is needed.
+  Waveform-shaped data does not want a path at all and `Cmd::Columns` now draws
+  it; the stroke shader has been banded and its cost went from linear in
+  segment count to flat. **Fill is the only piece of this still unbuilt**, and
+  the only one the browser's thumbnails need.
+
+## Bands on the stroke shader
+
+The shader was linear in segment count at ~2.9us/segment -- a 2048-point
+wavetable frame took 35% of a 60Hz budget and 4096 points took 71% -- because
+`stroke_vs` emitted one quad over the node's rect and `stroke_fs` looped every
+segment for every fragment inside it.
+
+`build_strokes` now emits **one instance per band**: a quad over a slice of the
+bounding box, over a slice of the segment buffer. **`stroke_fs` is unchanged**;
+it still loops the range it is handed. Cost went **linear to flat** -- 41x at
+4096 points, and past that the residual is smaller than the run-to-run noise.
+
+Both terms of `area x segments` fall at once. Band count scales with segment
+count, so the per-fragment loop stays near `BAND_TARGET`; and each band's quad
+is tightened to the cross-axis extent of its own segments, which for a curve
+that is a function of x collapses the covered area to the ribbon itself.
+
+**A distance query bands better than a winding query, and that is the whole
+reason this was cheap.** Slug's bands serve a ray that runs to infinity, so they
+must be perpendicular to it, and since the shader casts both axes a fill is
+priced by the worse one. A distance query is local: a segment further than
+`half_width + 0.5` cannot affect coverage, so culling is *exact* rather than
+approximate, one band direction suffices, and the better one can be picked.
+Bands tile the quad, so nothing is shaded twice and the no-double-blend property
+`a_join_does_not_darken_where_segments_meet` pins is untouched. Baking the band
+into the draw also means no band lookup in the shader and no divergence.
+
+### The pixel tests could not see the rule that mattered
+
+Dropping the along-axis padding -- which is what keeps a band correct near its
+boundary -- changes nothing visible on a dense path, because a neighbouring
+segment in the same band is always nearly as close. It matters where a path
+*ends* near a boundary: the band on the far side is empty and the cap is
+clipped. So the invariant is tested against a **dashed** fixture, two hundred
+short strokes with four hundred ends, asserting directly that every band holds
+every segment within `pad` of its slab -- with a counter proving at least one
+segment straddled a boundary, or the test proves nothing.
+
+Each of the three rules has exactly one test that notices it, confirmed by
+mutation: along-axis padding fails only the invariant test, cross-axis padding
+only the two pixel tests, overlapping bands only the tiling test.
+
+Worth recording how that was found. A first pass appeared to survive a mutation
+check and had not: the backup being restored between mutations predated the unit
+tests, so every restore silently deleted them and `cargo test` reported zero
+tests as success. Third time in this file that a test needed to be seen failing
+before it meant anything.
 
 - **No image primitive**, which `waveform.slint` uses today by rendering on the
   CPU. `Paint::Image` is in the design's data model and not in the code.

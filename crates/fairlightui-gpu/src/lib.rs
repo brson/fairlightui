@@ -299,6 +299,7 @@ fn build_strokes(
 ) -> (Vec<StrokeInst>, Vec<[f32; 4]>) {
     let mut out = Vec::new();
     let mut segs: Vec<[f32; 4]> = Vec::new();
+    let mut bands: Vec<Band> = Vec::new();
     let mut clip: Vec<Rect> = Vec::new();
     let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
 
@@ -345,24 +346,158 @@ fn build_strokes(
                     Brush::Solid(c) => rgba(c),
                     Brush::Linear { from, .. } => rgba(from),
                 };
-                out.push(StrokeInst {
-                    rect: [quad.x, quad.y, quad.w, quad.h],
-                    range: [(seg_base + segs.len()) as f32, these.len() as f32, half, 0.0],
-                    color,
-                    surface: [
-                        physical.elevation,
-                        t.grant_emission(physical.emissive),
-                        physical.material.0 as f32,
-                        profile_kind(physical.profile).0,
-                    ],
-                    clip: [region.x, region.y, region.w, region.h],
-                });
-                segs.extend(these);
+                let surface = [
+                    physical.elevation,
+                    t.grant_emission(physical.emissive),
+                    physical.material.0 as f32,
+                    profile_kind(physical.profile).0,
+                ];
+                band_stroke(&these, quad, pad, &mut segs, &mut bands);
+                for &(rect, first, count) in &bands {
+                    if region.intersect(&rect).is_empty() {
+                        continue;
+                    }
+                    out.push(StrokeInst {
+                        rect: [rect.x, rect.y, rect.w, rect.h],
+                        range: [(seg_base + first) as f32, count as f32, half, 0.0],
+                        color,
+                        surface,
+                        clip: [region.x, region.y, region.w, region.h],
+                    });
+                }
             }
             _ => {}
         }
     }
     (out, segs)
+}
+
+/// Segments a band aims to hold.
+///
+/// From the occupancy measured in `botdocs/report-gpu-stroking.md`: past
+/// roughly this the per-fragment loop stops dominating, and finer bands start
+/// duplicating boundary segments faster than they remove interior ones.
+const BAND_TARGET: usize = 32;
+
+/// Below this a path is one band. A knob pointer is two segments, and the
+/// bookkeeping would cost more than the loop it saves.
+const BAND_MIN_SEGMENTS: usize = 64;
+
+const MAX_BANDS: usize = 256;
+
+/// Split a stroke into bands, each drawn as its own quad over its own segments.
+///
+/// `stroke_fs` is unchanged by this: it still loops the range it is given. What
+/// changes is that the range is a slice of the path rather than all of it, and
+/// the quad is a slice of the bounding box rather than all of it. So the win is
+/// on both terms of `area x segments` at once, and there is no band lookup in
+/// the shader and no divergence — every fragment in a quad loops the same list.
+///
+/// **The cull is exact, not approximate.** A distance query is local: a segment
+/// further than `pad` cannot affect coverage, so a band that holds every segment
+/// within `pad` of it produces the same picture as one holding all of them.
+/// That is what separates this from Slug's bands, which serve a winding query
+/// whose ray runs to infinity and so must be perpendicular to it.
+///
+/// Bands tile the quad exactly, so no fragment is shaded twice and the
+/// no-double-blend property that `a_join_does_not_darken_where_segments_meet`
+/// pins is untouched.
+/// A band: the quad to draw, and the slice of the segment buffer it loops.
+type Band = (Rect, usize, usize);
+
+fn band_stroke(
+    these: &[[f32; 4]],
+    quad: Rect,
+    pad: f32,
+    segs: &mut Vec<[f32; 4]>,
+    out: &mut Vec<Band>,
+) {
+    out.clear();
+
+    // Band along the longer axis. A waveform, an EQ curve and an envelope are
+    // all wide and short, and splitting the long axis is what separates their
+    // segments; a shape monotone on neither axis measures near-isotropic, so a
+    // shape heuristic is enough and trying both would cost more than it saves.
+    let axis = usize::from(quad.h > quad.w);
+    let (origin, span) = if axis == 0 { (quad.x, quad.w) } else { (quad.y, quad.h) };
+
+    // A band narrower than a few stroke widths stops paying, because every
+    // segment near a boundary lands in both neighbours.
+    let by_width = (span / (4.0 * pad).max(1.0)) as usize;
+    let n = (these.len() / BAND_TARGET).min(by_width).clamp(1, MAX_BANDS);
+
+    if n == 1 || these.len() < BAND_MIN_SEGMENTS {
+        let first = segs.len();
+        segs.extend_from_slice(these);
+        out.push((quad, first, these.len()));
+        return;
+    }
+
+    // Edges computed from the fraction so the last one lands exactly on the far
+    // side: bands that did not quite meet would leave unshaded seams.
+    let edge = |k: usize| origin + span * (k as f32 / n as f32);
+    let band_of = |v: f32| {
+        (((v - origin) / span * n as f32).floor().max(0.0) as usize).min(n - 1)
+    };
+    let range_of = |s: &[f32; 4]| {
+        let (a, b) = (s[axis], s[axis + 2]);
+        (band_of(a.min(b) - pad), band_of(a.max(b) + pad))
+    };
+
+    // Counting sort: one pass to size the bands, one to fill them. Visiting
+    // every band for every segment would be O(bands x segments), which at 256
+    // bands and 4096 segments is a million tests in the frame budget.
+    let mut counts = vec![0usize; n + 1];
+    for s in these {
+        let (lo, hi) = range_of(s);
+        for c in counts.iter_mut().take(hi + 1).skip(lo) {
+            *c += 1;
+        }
+    }
+    let base = segs.len();
+    let mut offset = base;
+    let mut starts = Vec::with_capacity(n + 1);
+    for c in counts.iter().take(n) {
+        starts.push(offset);
+        offset += c;
+    }
+    starts.push(offset);
+    segs.resize(offset, [0.0; 4]);
+
+    // Cross-axis extent per band, so a band's quad is only as tall as the part
+    // of the stroke it holds. For a curve that is a function of x this is most
+    // of the win: the covered area collapses to the ribbon itself.
+    let mut lo_c = vec![f32::MAX; n];
+    let mut hi_c = vec![f32::MIN; n];
+    let mut cursor: Vec<usize> = starts[..n].to_vec();
+    let cross = axis ^ 1;
+    for s in these {
+        let (lo, hi) = range_of(s);
+        let (c0, c1) = (s[cross].min(s[cross + 2]), s[cross].max(s[cross + 2]));
+        for b in lo..=hi {
+            segs[cursor[b]] = *s;
+            cursor[b] += 1;
+            lo_c[b] = lo_c[b].min(c0);
+            hi_c[b] = hi_c[b].max(c1);
+        }
+    }
+
+    for b in 0..n {
+        let count = starts[b + 1] - starts[b];
+        if count == 0 {
+            // A gap in the path costs nothing at all, which the single-quad
+            // form could not express.
+            continue;
+        }
+        let (a0, a1) = (edge(b), edge(b + 1));
+        let (c0, c1) = (lo_c[b] - pad, hi_c[b] + pad);
+        let rect = if axis == 0 {
+            Rect::new(a0, c0, a1 - a0, c1 - c0)
+        } else {
+            Rect::new(c0, a0, c1 - c0, a1 - a0)
+        };
+        out.push((rect, starts[b], count));
+    }
 }
 
 fn radius_array(c: Corners) -> [f32; 4] {
@@ -1227,5 +1362,129 @@ impl Image {
             out.extend_from_slice(&p[..3]);
         }
         std::fs::write(path, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dashed line: many short strokes, so the path has many *ends*. Band
+    /// boundaries near an end are where the padding earns its keep, and a
+    /// continuous path hides that because a neighbouring segment is always
+    /// nearly as close.
+    fn dashes(n: usize) -> Vec<[f32; 4]> {
+        (0..n)
+            .map(|i| {
+                let x = 10.0 + i as f32 * 3.0;
+                [x, 40.0, x + 1.7, 40.0]
+            })
+            .collect()
+    }
+
+    fn quad_of(these: &[[f32; 4]], pad: f32) -> Rect {
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for s in these {
+            for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
+                b[0] = b[0].min(x);
+                b[1] = b[1].min(y);
+                b[2] = b[2].max(x);
+                b[3] = b[3].max(y);
+            }
+        }
+        Rect::new(b[0] - pad, b[1] - pad, (b[2] - b[0]) + pad * 2.0, (b[3] - b[1]) + pad * 2.0)
+    }
+
+    fn banded(these: &[[f32; 4]], pad: f32) -> (Vec<[f32; 4]>, Vec<Band>) {
+        let (mut segs, mut bands) = (Vec::new(), Vec::new());
+        band_stroke(these, quad_of(these, pad), pad, &mut segs, &mut bands);
+        (segs, bands)
+    }
+
+    #[test]
+    fn a_band_holds_every_segment_that_can_reach_it() {
+        // The whole correctness claim. Culling by distance is exact only if a
+        // band keeps everything within `pad` of its slab. Dropping that is
+        // invisible on a dense path -- a neighbouring segment is always nearly
+        // as close -- and clips the cap wherever a path ends near a boundary,
+        // which is why the fixture is dashed rather than continuous.
+        let pad = 2.0;
+        let these = dashes(200);
+        let (segs, bands) = banded(&these, pad);
+        assert!(bands.len() > 4, "the fixture should band, got {}", bands.len());
+
+        let mut checked = 0;
+        for &(rect, first, count) in &bands {
+            let held = &segs[first..first + count];
+            for s in &these {
+                let (x0, x1) = (s[0].min(s[2]), s[0].max(s[2]));
+                // Outside the slab, but close enough to shade a fragment in it.
+                if x1 + pad >= rect.x && x0 - pad <= rect.x + rect.w {
+                    if x1 < rect.x || x0 > rect.x + rect.w {
+                        checked += 1;
+                    }
+                    assert!(
+                        held.contains(s),
+                        "band at x={} lost a segment at {x0}..{x1} that reaches it",
+                        rect.x
+                    );
+                }
+            }
+        }
+        assert!(checked > 0, "no segment straddled a boundary, so nothing was proved");
+    }
+
+    #[test]
+    fn bands_never_overlap() {
+        // Two quads covering one fragment would blend the stroke over itself,
+        // which is the artifact `a_join_does_not_darken_where_segments_meet`
+        // exists to prevent.
+        let (_, bands) = banded(&dashes(200), 2.0);
+        for w in bands.windows(2) {
+            let (a, b) = (w[0].0, w[1].0);
+            assert!(a.x + a.w <= b.x + 1e-3, "bands overlap: {a:?} then {b:?}");
+        }
+    }
+
+    #[test]
+    fn every_segment_survives_banding() {
+        let these = dashes(200);
+        let (segs, _) = banded(&these, 2.0);
+        for s in &these {
+            assert!(segs.contains(s), "a segment was dropped entirely");
+        }
+    }
+
+    #[test]
+    fn a_short_path_is_drawn_as_one_band() {
+        // A knob pointer is two segments; the bookkeeping would cost more than
+        // the loop it saves.
+        let these = dashes(4);
+        let quad = quad_of(&these, 1.0);
+        let (_, bands) = banded(&these, 1.0);
+        assert_eq!(bands.len(), 1);
+        assert_eq!(bands[0], (quad, 0, 4));
+    }
+
+    #[test]
+    fn banding_shrinks_the_loop_a_fragment_runs() {
+        // The point of the exercise, stated as a number rather than a hope.
+        let these = dashes(400);
+        let (_, bands) = banded(&these, 2.0);
+        let worst = bands.iter().map(|&(_, _, n)| n).max().unwrap();
+        assert!(worst * 4 < these.len(), "worst band holds {worst} of {}", these.len());
+    }
+
+    #[test]
+    fn banding_appends_to_the_shared_buffer_rather_than_assuming_it_starts_empty() {
+        // Segments are numbered across every path in the frame, so a second
+        // path's bands must index past the first path's.
+        let pad = 2.0;
+        let these = dashes(200);
+        let quad = quad_of(&these, pad);
+        let (mut segs, mut bands) = (vec![[9.0; 4]; 7], Vec::new());
+        band_stroke(&these, quad, pad, &mut segs, &mut bands);
+        assert!(bands.iter().all(|&(_, first, _)| first >= 7), "a band indexed into another path");
+        assert_eq!(&segs[..7], &[[9.0; 4]; 7], "the earlier path's segments moved");
     }
 }

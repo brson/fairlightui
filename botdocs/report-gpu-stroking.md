@@ -361,25 +361,90 @@ Verified visually as well as numerically: 4096 samples decimated to 516 columns
 in a box the widget never chose — `grow(1.0)` beside a fixed sidebar — renders
 as a correct envelope.
 
+## Bands: built, and the cost is now flat
+
+Implemented in `build_strokes`, not in the shader. `stroke_fs` is byte-for-byte
+unchanged — it still loops the range it is handed. What changed is that a path
+now emits one instance *per band*: a quad covering a slice of the bounding box,
+over a slice of the segment buffer.
+
+Measured, same harness, marginal over a backdrop-only baseline:
+
+| points | segments | before | after |
+| --- | --- | --- | --- |
+| 128 | 127 | 1.2 ms | ~0.4 ms |
+| 800 | 799 | 2.3 ms | ~0.4 ms |
+| 2048 | 2047 | 5.8 ms | ~0.3 ms |
+| 4096 | 4095 | 11.9 ms | ~0.3 ms |
+
+**Linear became flat.** 41x at 4096 points, and the residual varies by less than
+the run-to-run noise, so segment count no longer shows up at all in the range
+tested. Both terms of `area x segments` fall at once: band count scales with
+segment count so the per-fragment loop stays around `BAND_TARGET`, and each
+band's quad is tightened to the cross-axis extent of its own segments, which for
+a curve that is a function of x collapses the covered area to the ribbon itself.
+
+Three properties worth recording:
+
+- **No divergence and no band lookup.** Slug selects a band per fragment from
+  the pixel's coordinate, so neighbours in a wavefront can loop lists of
+  different lengths. Baking the band into the draw means every fragment in a
+  quad loops the same list.
+- **The cull is exact.** A segment further than `half_width + 0.5` cannot affect
+  coverage, so a band holding everything within `pad` of its slab renders
+  identically to one holding all of them.
+- **Bands tile, so nothing is shaded twice.** The join behaviour
+  `a_join_does_not_darken_where_segments_meet` pins is untouched, because within
+  a band it is still a minimum over every relevant segment.
+
+`banding_does_not_change_the_picture` renders the same straight line as 2
+segments and as 400 — one below the banding threshold, one well above — and
+requires the frames to agree to within a level.
+
+### What the tests had to be, and one that lied
+
+The pixel tests do **not** catch dropped along-axis padding: on a dense path a
+neighbouring segment in the same band is always nearly as close, so the picture
+barely moves. It matters where a path *ends* near a boundary, because then the
+band on the far side is empty and the cap gets clipped. So the fixture for the
+invariant test is a **dashed** line — two hundred short strokes, four hundred
+ends — and the test asserts directly that every band holds every segment within
+`pad` of its slab, with a counter proving at least one segment actually
+straddled a boundary.
+
+Verified by mutation: dropping the along-axis padding fails only that test,
+dropping the cross-axis padding fails only the two pixel tests, and making bands
+overlap fails the tiling test. Each of the three rules has exactly one test that
+notices.
+
+Worth flagging how that was found. A first pass at this looked like it had
+passed a mutation check, and had not — the backup being restored between
+mutations predated the unit tests, so every restore silently deleted them and
+`cargo test` was reporting zero tests as success. The lesson is the same one
+this file already records twice: a test that has not been seen to fail has not
+been shown to test anything.
+
+### Tuning left alone
+
+`BAND_TARGET` is 32 segments per band. 8 was tried; it was better at 128
+segments and worse at 4096, both within the run-to-run noise on this machine, so
+the value stands on the grounds that fewer bands mean fewer instances and less
+boundary duplication. A machine quiet enough to separate them would be needed to
+do better, and the difference does not matter at 0.3 ms.
+
 ## Recommendation
 
 Both papers stay deferred — but for a different and better-supported reason
 than §2.5 gave. Their shared purpose is to turn a stroke into a fill. If
 strokes stay distance-based and get banded, we never need that conversion.
 
-1. **Draw waveform-shaped data as columns, not paths, via a `Paint::Columns`
-   that flatten expands.** The existing rect pipeline draws the columns
-   instanced and antialiased with no new machinery, 53x cheaper on the GPU and
-   near-flat in count. Making them one node rather than 4096 removes the 92%
-   that taffy costs, and — because expansion happens after layout — lets the
-   count be decimated to the resolved pixel width, which is the only place that
-   decision can be made.
-2. **Band the existing stroke shader.** Contained: build per-path band lists on
-   the CPU at flatten time, upload them beside the segments, have `stroke_fs`
-   loop its own band. No new pipeline, no new primitive, and the cull is exact,
-   so `a_join_does_not_darken_where_segments_meet` and the round-cap behaviour
-   are untouched. This is what makes EQ curves and envelopes cheap — the cases
-   that are genuinely smooth and genuinely want a stroke.
+1. **Draw waveform-shaped data as columns, not paths** — `Cmd::Columns`,
+   **done**. The rect pipeline draws them instanced and antialiased with no new
+   machinery, the display list holds one command whatever the buffer length,
+   and expanding in the renderer lets the count follow device pixels.
+2. **Band the stroke shader** — **done**. Per-path band lists built in
+   `build_strokes`, one instance per band; `stroke_fs` is unchanged. Linear
+   became flat, 41x at 4096 points.
 3. **Fill remains a separate, real feature.** `sample_list.slint` fills its
    thumbnails, and a shaded envelope wants it. Slug's winding test plus bands
    is the right basis, and unlike the stroke it is priced by the worse axis, so
@@ -396,22 +461,19 @@ strokes stay distance-based and get banded, we never need that conversion.
 
 ## What is still open
 
-- **Band construction cost on the CPU.** The rebuild-per-frame budget is 199 µs
-  for the whole compressor; bucketing a few thousand segments per frame is
-  linear and should disappear, but it has not been measured, and it lands in
-  the hot path rather than the GPU.
-- **Divergence.** The band counts above are per fragment. Fragments in a
-  wavefront can straddle a band boundary, so the realised cost sits between
-  mean and worst. The two are nearly equal for the waveform (17 and 17) and
-  differ for the Lissajous (11.6 and 40), so the control shape is where this
-  would show up.
-- **Band count as a function of what.** 256 bands is right for a 4096-point
-  waveform and absurd for a 2-segment knob pointer. Lengyel scales band count
-  with curve count and caps it; the same rule probably applies, with a
-  different cap.
+- **Band construction cost.** It runs per frame in `build_strokes`, which is
+  GPU-side upload rather than the layout hot path, and it did not show up
+  against the noise. It has not been isolated, though, and it allocates three
+  small vectors per path per frame that a reused scratch buffer would avoid.
+- **Divergence** is not a concern for the stroke after all: the band is baked
+  into the draw, so every fragment in a quad loops the same list. It would
+  return for a Slug-style fill, which selects its band per fragment.
+- **`BAND_TARGET`** is 32 on weak evidence; see above.
 - **Whether columns antialias acceptably at sub-pixel column widths**, which is
   what 4096 columns in an 800 px viewport means. The measurement says it is
   fast; nobody has looked at it.
+- **Fill** is now the only unbuilt item on this list, and the only one the
+  browser's thumbnails actually need.
 
 ## Reproducing
 

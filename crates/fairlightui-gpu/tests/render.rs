@@ -857,3 +857,50 @@ fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
         assert_eq!(pixel(&at_2x, 3, 8)[3], 0, "2x did not resolve the alternation");
     });
 }
+
+/// The same straight line, drawn as `n` collinear points.
+///
+/// Below the banding threshold this is one quad over every segment; above it,
+/// many quads over slices. The picture must not be able to tell.
+fn line_of(n: usize) -> DisplayList {
+    let mut cmds = vec![PathCmd::MoveTo(0.06, 0.5)];
+    for i in 1..n {
+        let t = i as f32 / (n - 1) as f32;
+        cmds.push(PathCmd::LineTo(0.06 + t * 0.88, 0.5));
+    }
+    one_path(&cmds, 2.0, Color::WHITE)
+}
+
+#[test]
+fn banding_does_not_change_the_picture() {
+    // The correctness claim for bands, made falsifiable. Culling by distance is
+    // exact -- a segment further than half the width plus the falloff cannot
+    // affect a fragment -- so slicing the path into per-band draws must be
+    // invisible. Any seam, gap or double-blend at a boundary shows up here.
+    gpu_test!(r, {
+        let plain = shot(&mut r, &line_of(2), OutputTransform::Sdr);
+        let banded = shot(&mut r, &line_of(400), OutputTransform::Sdr);
+        let worst = (0..W * H)
+            .map(|i| {
+                let (x, y) = (i % W, i / W);
+                diff(pixel(&plain, x, y), pixel(&banded, x, y))
+            })
+            .max()
+            .unwrap();
+        assert!(worst <= 1, "banded render differs by {worst} levels");
+    });
+}
+
+#[test]
+fn a_banded_stroke_has_no_seams() {
+    // Read along the line rather than comparing frames, so a defect that
+    // happened to affect both renders equally still fails.
+    gpu_test!(r, {
+        let img = shot(&mut r, &line_of(400), OutputTransform::Sdr);
+        let alphas: Vec<u8> = (6..W - 6).map(|x| pixel(&img, x, H / 2)[3]).collect();
+        let lo = *alphas.iter().min().unwrap();
+        let hi = *alphas.iter().max().unwrap();
+        assert!(lo > 200, "a column of the line is missing or thin: {lo}");
+        assert_eq!(lo, hi, "coverage varies along a straight line: {lo}..{hi}");
+    });
+}
