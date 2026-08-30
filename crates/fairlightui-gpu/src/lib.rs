@@ -1612,11 +1612,22 @@ impl Renderer {
                             store: wgpu::StoreOp::Store,
                         },
                     }),
-                    // Zero is the right clear here: no grain.
                     Some(wgpu::RenderPassColorAttachment {
                         view: &aniso,
                         resolve_target: None,
-                        ops: clear,
+                        // No grain, and a surface that returns all of what
+                        // falls on it. Clearing the lens factor to zero would
+                        // put the same dark rim it exists to prevent around
+                        // every shape that meets the cleared background.
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 1.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
                     }),
                 ],
                 ..Default::default()

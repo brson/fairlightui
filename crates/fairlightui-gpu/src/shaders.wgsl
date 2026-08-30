@@ -138,7 +138,11 @@ struct RectTargets {
     // error. Its spare channels then took the two material terms that would not
     // fit alongside roughness.
     @location(2) dim: vec4<f32>,
-    // RG the grain vector, B unused, A coverage. See `grain_vector`.
+    // RG the grain vector, B the lens factor, A coverage.
+    //
+    // `dim` grew the same way: a target added for one thing has spare channels,
+    // and what goes in them is whatever else must be *blended* rather than
+    // decided. See `grain_vector` and `lens_reflectance`.
     @location(3) aniso: vec4<f32>,
 };
 
@@ -173,6 +177,27 @@ fn grain_vector(grain: vec4<f32>, screen: vec2<f32>) -> vec2<f32> {
         vec2<f32>(offset.y * offset.y - offset.x * offset.x, -2.0 * offset.x * offset.y);
     // Dead centre the grain has no direction, which is true of a turned cap.
     return select(vec2<f32>(0.0), turned / r2 * strength, r2 > 1e-6);
+}
+
+// How much of the light falling on this surface it returns diffusely.
+//
+// An indicator is a dark tinted window: the colour authored for it is the light
+// it *emits*, and the lens gives back only a fraction of what arrives, which is
+// what stops a cyan LED reading as a cyan sticker when idle.
+//
+// **Decided here, where `emissive` is still the instance's own**, and written
+// as a factor for the blender to average. The deferred pass used to decide it
+// instead, from the emission channel *after* blending -- and a test of the form
+// `g.g > 0.0` is true for any pixel an emitter so much as clips, so every
+// antialiased edge had the whole fragment's diffuse crushed to 15%, including
+// the share belonging to the panel behind it. That is a dark rim around every
+// emitter, measured at 34 against a background of 66 on the showcase's
+// waveform. A fraction blends; a threshold does not.
+//
+// Must match `LENS_REFLECTANCE` in `fairlightui-core::lighting`, which
+// `shade_flat` uses.
+fn lens_reflectance(emissive: f32) -> f32 {
+    return select(1.0, LENS_REFLECTANCE, emissive > 0.0);
 }
 
 @fragment
@@ -244,7 +269,8 @@ fn rect_fs(in: RectOut) -> RectTargets {
     out.albedo = vec4<f32>(color.rgb, a);
     out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, a);
     out.dim = vec4<f32>(in.misc.y, in.misc.z, in.misc.w, a);
-    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, a);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), a);
     return out;
 }
 
@@ -438,7 +464,8 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // taking the sign from sin 2t. `sign` is wrong for that last part, since a
     // grain straight up the screen has sin 2t of zero and `sign` would return a
     // zero-length tangent.
-    let grain = textureSample(aniso_tex, tex_sampler, in.uv).xy;
+    let aniso_g = textureSample(aniso_tex, tex_sampler, in.uv);
+    let grain = aniso_g.xy;
     let anisotropy = clamp(length(grain), 0.0, 1.0);
     let unit = grain / max(anisotropy, 1e-6);
     let cos2t = select(1.0, unit.x, anisotropy > 1e-4);
@@ -467,16 +494,12 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // Energy conservation: light that reflects specularly is not also
     // available to scatter diffusely, and a metal has no diffuse path at all.
     let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
-    // An indicator is a dark tinted window. The colour authored for it is the
-    // light it *emits*, and its lens returns only a fraction of what falls on
-    // it -- which is what lets a barely-driven lamp still have somewhere to go,
-    // and what stops a cyan LED reading as a cyan sticker when idle.
-    //
-    // Must match `LENS_REFLECTANCE` in `fairlightui-core::lighting`, which
-    // `shade_flat` uses. Nothing links the two constants; what keeps them
-    // together is `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and
-    // before that test existed they had already drifted apart.
-    let reflect = select(1.0, LENS_REFLECTANCE, g.g > 0.0);
+    // The lens factor, resolved per instance and averaged by the blender. See
+    // `lens_reflectance`, and note that nothing links its constant to the
+    // model's copy: what keeps them together is
+    // `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and before that test
+    // existed they had already drifted apart.
+    let reflect = aniso_g.z;
 
     let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
     let diffuse = albedo.rgb * kd * irradiance * reflect;
@@ -793,7 +816,8 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
-    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
     return out;
 }
 
@@ -944,7 +968,8 @@ fn fill_fs(in: StrokeOut) -> RectTargets {
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
-    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
     return out;
 }
 
@@ -977,6 +1002,7 @@ fn stroke_fs(in: StrokeOut) -> RectTargets {
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
     out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
-    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
     return out;
 }

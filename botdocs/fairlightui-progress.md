@@ -1610,6 +1610,75 @@ visible a fixed 1.7 ms/MP that all five targets have always been paying.
 Caching them across frames, keyed by size, is the fix and would pay for this
 several times over. `examples/target_cost.rs` is the harness.
 
+## The lens factor was a threshold on a blended channel
+
+Third instance of the same defect, found by putting a glow on the showcase's
+waveform and getting something worse than no glow.
+
+An indicator is a dark tinted window: the colour authored for it is the light
+it *emits*, and the lens gives back only `LENS_REFLECTANCE` of what falls on
+it, which is what keeps an idle LED from reading as a cyan sticker. The
+deferred pass decided that with
+
+```wgsl
+let reflect = select(1.0, LENS_REFLECTANCE, g.g > 0.0);
+```
+
+and `g.g` is the emission channel *after blending*, so the test is true of any
+pixel an emitter so much as clips. A fragment one fifth covered had the whole
+of its diffuse crushed to 15%, four fifths of which belonged to the panel
+behind it. **Every emitter wore a dark rim**, measured on the waveform at 34
+against a background of 66 -- half the panel's brightness, immediately outside
+a line that was supposed to be glowing.
+
+The fix is the one this file has now written three times: decide it in the
+forward pass where `emissive` is still the instance's own, and write the
+resulting *fraction* for the blender to average. A fifth-covered edge then gets
+`0.2 * 0.15 + 0.8 * 1.0`, which is what coverage weighting means. It went in
+the fourth target's spare channel, which anisotropy had left free -- `dim` grew
+the same way.
+
+**The clear value matters and no existing test could see it.** That channel
+clears to 1, since a surface nothing drew returns all of what falls on it;
+clearing it to 0 puts the same rim on the *outside* of every shape meeting the
+uncovered background. Every test scene has a full-bleed backdrop, so the clear
+never survives to be blended with, and it was the one mutation of three to
+survive. `a_shape_over_nothing_keeps_its_colour_as_coverage_falls` covers it by
+drawing over an empty root and dividing the premultiplied colour back out by
+alpha -- which has to be constant, and halves at each step when the clear is
+wrong. That test needed one correction of its own: the target is
+`Rgba8UnormSrgb` and the hardware encodes on write whichever transform ran, so
+the bytes had to be decoded before the division meant anything.
+
+## Yes, paths can be emissive -- and what a thin one does to bloom
+
+They always could: a stroke writes emission to the channel a rect does, and
+bloom reads the lit result, which has no idea what drew it.
+`every_primitive_writes_the_gbuffer_straight_not_premultiplied` has covered
+strokes and fills at the G-buffer since the premultiplication fix, and
+`a_stroked_path_blooms_like_any_other_emitter` now covers the rest of the
+chain.
+
+What is *not* primitive-independent is how much glow a given emission buys.
+Bloom is a mip chain -- halve the frame five or six times, then walk back up --
+and **a 1.5px stroke is gone after two halvings**, so almost none of its light
+reaches the tight levels and what glow there is comes from the broad ones.
+Measured on the showcase's waveform, at the emission the column series next
+door uses:
+
+| emission | panel at 12px | at 48px |
+| --- | --- | --- |
+| 1.2 (what the columns use) | 66, unchanged | 66, unchanged |
+| 2.5 | 96 | 91 |
+| 4.0 | 127 | 121 |
+| 6.0 | 158 | 151 |
+
+The columns glow at 1.2 because they are bulk; the stroke needs 2.5 for a
+comparable halo and turns into a wash past about 4. The extra costs no
+brightness on an SDR panel -- emission above 1.3 is refused as intensity and
+spent on area, which is exactly what bloom is for -- so it is the same line
+with a wider halo, not a brighter one.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

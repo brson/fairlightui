@@ -1261,6 +1261,94 @@ fn emissive_shape(alpha: f32, surface: Surface, stroked: bool) -> DisplayList {
 }
 
 #[test]
+fn a_shape_over_nothing_keeps_its_colour_as_coverage_falls() {
+    // What the fourth target is *cleared* to, which no scene with a full-bleed
+    // backdrop can notice, because the clear never survives to be blended with.
+    // A shape meeting the uncovered background is where it shows -- under
+    // letterboxing, or any root that does not fill the viewport.
+    //
+    // The lens channel has to clear to 1: a surface nothing drew returns all of
+    // what falls on it. Clearing it to 0 instead multiplies a partly covered
+    // edge by its own coverage a second time, which is the same dark rim the
+    // channel exists to prevent, moved to the outside of every shape.
+    //
+    // The output is premultiplied, so dividing the colour back out by alpha
+    // should give the same colour at every coverage. Decoded first: the target
+    // is `Rgba8UnormSrgb` and the hardware encodes on write whichever transform
+    // ran, so the bytes are not the light.
+    gpu_test!(r, {
+        let decode = |v: u8| {
+            let c = v as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let mut unpremultiplied = Vec::new();
+        for alpha in [1.0f32, 0.5, 0.25] {
+            let mut c = Color::hex(0x9898a8);
+            c.a = alpha;
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(Node::fill(Style::inset_fill(0.0), c));
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Linear);
+            let p = img.pixel(W / 2, H / 2);
+            unpremultiplied.push(decode(p[1]) / alpha);
+        }
+        let (lo, hi) = unpremultiplied.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| {
+            (l.min(v), h.max(v))
+        });
+        assert!(
+            hi - lo < 0.02,
+            "the colour moved with coverage over an empty background: {unpremultiplied:?}"
+        );
+    });
+}
+
+#[test]
+fn an_emitter_does_not_darken_the_pixels_it_only_partly_covers() {
+    // The lens factor is what an emitter's window gives back of the light
+    // falling on it -- 15%, which is what keeps an idle indicator from reading
+    // as a sticker. It used to be *decided* in the deferred pass from the
+    // blended emission channel, and `g.g > 0.0` is true of any pixel an emitter
+    // so much as clips. So a fragment one fifth covered had the whole of its
+    // diffuse crushed, four fifths of which belonged to the panel behind it,
+    // and every emitter wore a dark rim: measured on the showcase's waveform at
+    // 34 against a background of 66.
+    //
+    // Coverage stands in for an antialiased edge here, which is the same thing
+    // to the blender and lets the fraction be dialled exactly. Brightness must
+    // rise with it: the emitter is the brighter of the two surfaces, so there
+    // is no coverage at which mixing in more of it makes the pixel darker.
+    gpu_test!(r, {
+        let panel = Color::hex(0x9898a8);
+        let mut light = Vec::new();
+        for cover in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0] {
+            let mut c = Color::hex(0x8ad8ff);
+            c.a = cover;
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), panel), |b| {
+                b.leaf(
+                    Node::fill(Style::inset_fill(0.0), c)
+                        .surface(Surface::FLAT.with_emissive(1.0)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            light.push(centre_light(&mut r, &display::flatten(tree, &l)));
+        }
+        assert!(
+            light.windows(2).all(|w| w[1] >= w[0] - 1e-3),
+            "an emitter darkened what it partly covered: {light:?}"
+        );
+        // And it is the lens factor being measured, not a flat scene: a fully
+        // covered emitter has to be brighter than bare panel by a wide margin,
+        // or the monotonicity above would hold trivially.
+        assert!(light[5] > light[0] * 1.5, "the emitter barely registered: {light:?}");
+    });
+}
+
+#[test]
 fn every_primitive_writes_the_gbuffer_straight_not_premultiplied() {
     // Four shaders share this line and all four had it wrong. A test that only
     // covered rects would have left three latent.
