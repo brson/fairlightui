@@ -1526,3 +1526,123 @@ fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
         );
     });
 }
+
+/// How much occlusion darkens a probe under `rig`, isolated by rendering the
+/// same scene with it off. Changing the rig moves the absolute brightness, so
+/// only the difference is comparable between rigs.
+fn darkening(r: &mut Renderer, list: &DisplayList, rig: Lighting, x: u32, y: u32) -> i32 {
+    let off = shot_lit(r, list, Lighting { ao_strength: 0.0, ..rig });
+    let on = shot_lit(r, list, rig);
+    lum(&off, x, y) - lum(&on, x, y)
+}
+
+#[test]
+fn a_higher_key_casts_a_shorter_shadow() {
+    // The sun's altitude decides how far a step throws its shadow: a point is
+    // shadowed when the horizon rises above the light. Measured against a
+    // constant instead -- which is what this did first -- and the elevation
+    // slider moves the shading on a surface but never its shadows.
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let at = |el: f32, r: &mut Renderer| {
+            let rig = Lighting { key_elevation_deg: el, ..Lighting::STUDIO };
+            darkening(r, &slab, rig, 32, 45)
+        };
+        let low = at(20.0, &mut r);
+        let high = at(75.0, &mut r);
+        assert!(low > 4, "a low sun cast no shadow at all: {low}");
+        assert!(
+            high * 2 < low,
+            "raising the key from 20 to 75 degrees barely shortened the shadow: {low} then {high}"
+        );
+    });
+}
+
+/// A step running top to bottom, so occlusion depends on the *x* component of
+/// a march direction — which is what tells a fixed axis set apart from one that
+/// rotates with the key.
+fn upright_step() -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
+        b.leaf(
+            Node::fill(Style::stack().at(32.0, 0.0).size(32.0, 64.0), Color::hex(0x343434))
+                .surface(Surface::raised(5.0)),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn the_crease_darkening_does_not_move_with_the_key() {
+    // Ambient occlusion is the sky being blocked, not the sun. With the key
+    // killed the frame must be identical whatever azimuth it is nominally at;
+    // deriving the sample directions from the key rotated the whole set with
+    // it.
+    gpu_test!(r, {
+        // Three things this test has to get right, each of which made an
+        // earlier version pass against a version that *did* rotate:
+        //
+        // - Azimuths not 90 degrees apart. Four directions at 90-degree spacing
+        //   are invariant under a quarter turn, so 7 and 97 agree either way.
+        // - A step running the other way, so the x component of a direction
+        //   decides whether it reaches. A full-width horizontal step is found
+        //   by anything with a y component at all.
+        // - A reach that lands the probe *between* what an aligned axis can see
+        //   and what one at 45 degrees can. Saturated occlusion clamps to 1
+        //   whichever direction found it, and then nothing can differ.
+        let step = upright_step();
+        let ambient_only = |az: f32| Lighting {
+            key_intensity: 0.0,
+            key_azimuth_deg: az,
+            ao_radius: 4.0,
+            ..Lighting::STUDIO
+        };
+        let first = shot_lit(&mut r, &step, ambient_only(7.0));
+        for az in [22.0f32, 37.0, 52.0] {
+            let other = shot_lit(&mut r, &step, ambient_only(az));
+            for (x, y) in [(29u32, 32u32), (30, 10), (35, 50)] {
+                assert_eq!(
+                    pixel(&first, x, y),
+                    pixel(&other, x, y),
+                    "the crease darkening moved with the key: azimuth {az} at ({x}, {y})"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn a_shadow_needs_the_key_to_point_along_it() {
+    // A step running left to right hides nothing from a light coming from the
+    // side. The rig's default azimuth is 7 degrees -- almost straight down the
+    // screen -- so a test using it cannot tell the real direction from a
+    // hardcoded "upwards".
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let from = |az: f32, r: &mut Renderer| {
+            let rig = Lighting { key_azimuth_deg: az, ..Lighting::STUDIO };
+            darkening(r, &slab, rig, 32, 42)
+        };
+        let above = from(0.0, &mut r);
+        let side = from(90.0, &mut r);
+        assert!(above > 8, "a key from directly above cast no shadow: {above}");
+        assert!(
+            side < above / 4,
+            "a key from the side still shadowed a left-to-right step: {side} against {above}"
+        );
+    });
+}
+
+#[test]
+fn a_head_on_key_still_darkens_a_crease() {
+    // At 90 degrees the key has no direction to cast along, so there is no
+    // shadow -- but the sky is still blocked in a crease. Guarding both halves
+    // on the same condition turned ambient occlusion off entirely.
+    gpu_test!(r, {
+        let rig = Lighting { key_elevation_deg: 90.0, ..Lighting::STUDIO };
+        let d = darkening(&mut r, &raised_slab(), rig, 32, 41);
+        assert!(d > 4, "a head-on key left the crease undarkened: {d}");
+    });
+}

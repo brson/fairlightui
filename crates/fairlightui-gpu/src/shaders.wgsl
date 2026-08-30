@@ -279,40 +279,46 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let metallic = clamp(m.y, 0.0, 1.0);
     let specular = clamp(m.z, 0.0, 1.0);
 
-    // Occlusion from the same elevation field the normal came from. The key is
-    // shadowed along its own direction -- four steps, because a cast shadow
-    // reaches -- and the ambient term is darkened from three others at reduced
-    // reach, which is the omnidirectional half that darkens a crease the key
-    // does not point into.
+    // Occlusion from the same elevation field the normal came from.
     //
-    // A key that is head-on has no direction to shadow along, and normalizing
-    // its zero-length projection would be a NaN, so it simply does not cast.
+    // Two separate things, and they depend on the rig differently. The crease
+    // darkening is the *sky* being blocked, so it does not care where the key
+    // is. The cast shadow is the *key* being blocked, so it cares about both of
+    // the key's angles.
     var key_vis = 1.0;
     var amb_vis = 1.0;
     if (globals.ao_strength > 0.0) {
+        // Four fixed screen axes at reduced reach. Deriving these from the key
+        // azimuth, as this first did, rotated the whole sample set as the light
+        // moved -- so a fixed piece of geometry changed its crease darkening
+        // when only the sun moved, which is not a thing that happens.
+        var amb = 0.0;
+        for (var d = 0; d <= 3; d = d + 1) {
+            let a = f32(d) * 1.5707963;
+            amb = max(
+                amb,
+                horizon(in.uv, g.r, vec2<f32>(cos(a), sin(a)), 2, globals.ao_radius * 0.4),
+            );
+        }
+        amb_vis = 1.0 - clamp(amb, 0.0, 1.0) * globals.ao_strength;
+
+        // A point is in shadow when the horizon rises above the light, so the
+        // horizon slope is measured against `tan(elevation)` -- not against 1,
+        // which is what this did first and which is tan(45 degrees). The key's
+        // altitude was being normalized out of the direction and never coming
+        // back, so raising the sun overhead did not shorten its shadows.
+        //
+        // A key that is exactly head-on has no direction to cast along, and
+        // normalizing its zero-length projection would be a NaN. Only the
+        // shadow is skipped: the sky is still blocked in a crease whatever the
+        // sun is doing.
         let flat_len = length(globals.key_dir.xy);
         if (flat_len > 1e-4) {
             let kd = globals.key_dir.xy / flat_len;
-            key_vis = 1.0
-                - clamp(horizon(in.uv, g.r, kd, 4, globals.ao_radius), 0.0, 1.0)
-                * globals.ao_strength;
-            // Four directions at reduced reach, *including* the key's own.
-            // Ambient light arrives from everywhere, so a step that only
-            // occludes from the direction the key happens to sit in still
-            // blocks the sky from that direction. Starting this loop at 1 --
-            // which is what the Slint shader's structure implied, since it
-            // recovered the missing direction by taking `max(keyOcc, ambOcc)`
-            // rather than keeping the two separate -- leaves a blind spot
-            // exactly along the key, and a crease under a step gets no ambient
-            // occlusion at all.
-            var amb = 0.0;
-            let base = atan2(kd.y, kd.x);
-            for (var d = 0; d <= 3; d = d + 1) {
-                let a = base + f32(d) * 1.5707963;
-                let dir = vec2<f32>(cos(a), sin(a));
-                amb = max(amb, horizon(in.uv, g.r, dir, 2, globals.ao_radius * 0.4));
-            }
-            amb_vis = 1.0 - clamp(amb, 0.0, 1.0) * globals.ao_strength;
+            let tan_elevation = globals.key_dir.z / flat_len;
+            let occ = horizon(in.uv, g.r, kd, 4, globals.ao_radius)
+                / max(tan_elevation, 1e-4);
+            key_vis = 1.0 - clamp(occ, 0.0, 1.0) * globals.ao_strength;
         }
     }
 

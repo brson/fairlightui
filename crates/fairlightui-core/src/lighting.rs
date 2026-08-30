@@ -92,6 +92,9 @@ pub struct Lighting {
     /// How high the key sits above the UI plane, in degrees. 90 is head-on and
     /// flattens every bevel; low angles rake across them and are what makes
     /// relief read.
+    ///
+    /// Also sets how far a step throws its shadow, since a point is occluded
+    /// when the horizon rises above the light: see [`Lighting::ao_strength`].
     pub key_elevation_deg: f32,
     /// Irradiance from the key at a surface facing it squarely.
     pub key_intensity: f32,
@@ -109,8 +112,20 @@ pub struct Lighting {
     /// the key is shadowed along its own direction and the ambient term is
     /// darkened omnidirectionally, and emission is left alone, because a lamp
     /// in a crease is still a lamp.
+    ///
+    /// The two halves depend on the rig differently, which is the whole reason
+    /// they are separate. **Azimuth points the shadow, elevation sets how far
+    /// it reaches** — a point is occluded when the horizon rises above the
+    /// light, so a key overhead casts almost nothing and a raking one throws
+    /// long shadows. **The crease darkening ignores both**, because ambient
+    /// light is the sky rather than the sun, and it keeps working with the key
+    /// exactly head-on.
     pub ao_strength: f32,
     /// How far, in logical pixels, a crease reaches to darken its surroundings.
+    ///
+    /// The cast shadow marches this far; the omnidirectional half marches 0.4
+    /// of it, because a crease darkens its immediate surroundings and a shadow
+    /// reaches.
     pub ao_radius: f32,
 }
 

@@ -1100,6 +1100,30 @@ normalization — flat front-facing surface returns its albedo — survives
 untouched. That is asserted rather than assumed, because an AO that leaked a
 constant would shift every colour in the theme.
 
+### The rig's two angles, and which half of AO each one drives
+
+Asked directly — does it occlude in the direction the sun suggests? — the first
+version answered *yes for azimuth, no for elevation*, and had two further
+couplings backwards. All three are fixed:
+
+- **Elevation now sets shadow length.** A point is shadowed when the horizon
+  rises above the light, so the horizon slope is measured against
+  `tan(elevation)`. It was measured against 1, which is tan(45 degrees): the
+  key's altitude was normalized out of the direction and never came back, so
+  raising the sun overhead shaded surfaces differently but never shortened
+  their shadows. At the rig's 55 degrees it was over-shadowing by about 30%.
+- **The crease darkening no longer moves with the key.** The four ambient
+  directions were `base + k*90` degrees, so the whole sample set rotated as the
+  light moved and a fixed piece of geometry changed its own occlusion when only
+  the sun did. Ambient light is the sky, not the sun; the directions are fixed
+  screen axes now.
+- **A head-on key no longer turns occlusion off.** The `flat_len > 1e-4` guard
+  is real — a key at 90 degrees has no direction to cast along — but it wrapped
+  both halves, so at that elevation creases stopped darkening too.
+
+The short version of the model: **azimuth points the shadow, elevation sets how
+far it reaches, and the crease darkening ignores both.**
+
 ### A mutation found a modelling bug, not a test gap
 
 Multiplying emission by the ambient visibility should have failed a test and
@@ -1114,10 +1138,27 @@ Fixed by marching four directions including the key's own. The test that now
 guards it probes *both* sides of a step, because a version with the blind spot
 still darkens the top and looks entirely correct.
 
-Eight mutations are confirmed to fail: dropping either half of the attenuation,
-occluding emission, marching away from the light instead of toward it, dropping
-the distance divide, ignoring the strength parameter in either term, and
-reinstating the blind spot.
+Mutations confirmed to fail, eleven of them: dropping either half of the
+attenuation, occluding emission, marching away from the light instead of toward
+it, dropping the distance divide, ignoring the strength parameter in either
+term, reinstating the blind spot, ignoring the elevation, rotating the ambient
+axes with the key, hardcoding the shadow direction, and guarding both halves on
+the head-on test.
+
+Three of those needed the *test* rebuilt rather than added to, and each failure
+was a fixture that could not tell the difference:
+
+- A full-width horizontal step is found by any direction with a y component at
+  all, so it cannot distinguish the real shadow direction from "upwards". The
+  rig's azimuth is 7 degrees, which is nearly upwards, so the default made it
+  worse. Fixed by lighting the same step from the side and asserting it casts
+  almost nothing.
+- Four directions at 90-degree spacing are invariant under a quarter turn, so
+  comparing azimuth 7 against 97 agrees whether or not the set rotates.
+- And occlusion that clamps to 1 is the same however it got there, so a
+  5-pixel step saturates and hides any difference in reach. The invariance test
+  needed an upright step, a wider radius, and a probe placed between what an
+  aligned axis can see and what one at 45 degrees can.
 
 ## What stands between this and a plugin
 
