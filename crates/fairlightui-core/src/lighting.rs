@@ -171,7 +171,7 @@ impl Lighting {
         exposure: 1.0,
         ao_strength: 0.7,
         ao_radius: 2.3,
-        bloom_strength: 0.55,
+        bloom_strength: 0.11,
         bloom_threshold: 1.0,
         bloom_radius: 16.0,
     };

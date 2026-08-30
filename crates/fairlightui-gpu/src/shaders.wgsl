@@ -462,43 +462,48 @@ fn bloom_cut_fs(in: FsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(excess * globals.bloom_strength, 1.0);
 }
 
-// A nine-tap Gaussian, separable, at the source's own texel size -- read from
-// the texture rather than from `globals.viewport`, because these passes run at
-// a quarter of it.
-/// The symmetric pair at one offset, which is what makes the kernel separable
-/// and the weights above a half-kernel.
-fn tap(uv: vec2<f32>, offset: vec2<f32>) -> vec3<f32> {
-    return textureSample(lit_tex, tex_sampler, uv + offset).rgb
-        + textureSample(lit_tex, tex_sampler, uv - offset).rgb;
-}
-
-fn blur(uv: vec2<f32>, axis: vec2<f32>) -> vec3<f32> {
-    // Spaced to span `bloom_radius` device pixels over four taps, in the *full*
-    // frame's units rather than this pass's -- a radius fixed in quarter-res
-    // texels would reach half as far in scene terms at 2x zoom, and a zoomed
-    // render has to be the same picture.
-    let texel = axis * (globals.bloom_radius * 0.25) / globals.viewport;
-    // Nine taps, unrolled. Weights sum to 1 so a flat field is unchanged, and
-    // they are written out rather than indexed from an array: a `let` array
-    // read at a runtime index is not addressable in WGSL, and the driver took
-    // the resulting shader badly enough to crash the process rather than
-    // report it.
-    var sum = textureSample(lit_tex, tex_sampler, uv).rgb * 0.2270270;
-    sum = sum + tap(uv, texel * 1.0) * 0.1945946;
-    sum = sum + tap(uv, texel * 2.0) * 0.1216216;
-    sum = sum + tap(uv, texel * 3.0) * 0.0540541;
-    sum = sum + tap(uv, texel * 4.0) * 0.0162162;
-    return sum;
-}
-
+// One level down the chain.
+//
+// A single bilinear tap, which for a halving is already the correct filter: the
+// sample sits at the centre of a 2x2 source block and bilinear averages exactly
+// those four. This was a four-tap box for a while, on the belief that one tap
+// "misses three quarters of the pixels" -- it does not, at 2x -- and measuring
+// it found no difference at all in the glow it produced. The wider taps in the
+// literature are there for fireflies at high dynamic range, which the threshold
+// here has already dealt with.
 @fragment
-fn bloom_blur_h_fs(in: FsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(blur(in.uv, vec2<f32>(1.0, 0.0)), 1.0);
+fn bloom_down_fs(in: FsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSample(lit_tex, tex_sampler, in.uv).rgb, 1.0);
 }
 
+// One level back up: a 3x3 tent, added into the larger level with an additive
+// blend. Summing the whole chain this way is what makes the falloff smooth --
+// it is a sum of blurs at doubling widths, which approximates the power law a
+// real lens scatters by, where one blur of any single width gives a blurred
+// *box* with a hard edge where its support ends.
+//
+// The offset is in source texels scaled by `bloom_radius`, and the source
+// halves at every level, so the reach doubles as the chain descends.
+//
+// It is *not* what keeps the glow steady under zoom, which an earlier comment
+// here claimed: the chain gains a whole level whenever the frame doubles, and
+// measuring found that ignoring the radius entirely still passed the zoom test.
+// What the radius buys is control over the spread, and smoothing over the step
+// between one level count and the next.
 @fragment
-fn bloom_blur_v_fs(in: FsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(blur(in.uv, vec2<f32>(0.0, 1.0)), 1.0);
+fn bloom_up_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let o = (1.0 / vec2<f32>(textureDimensions(lit_tex))) * (globals.bloom_radius / 16.0);
+    let c = textureSample(lit_tex, tex_sampler, in.uv).rgb * 4.0;
+    let edges = (textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(-o.x, 0.0)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(o.x, 0.0)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(0.0, -o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(0.0, o.y)).rgb)
+        * 2.0;
+    let corners = textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(-o.x, -o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(o.x, -o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(-o.x, o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(o.x, o.y)).rgb;
+    return vec4<f32>((c + edges + corners) / 16.0, 0.0);
 }
 
 /// Added into `lit` with an additive blend, so `output_fs` needs no changes and

@@ -1788,3 +1788,222 @@ fn bloom_separates_two_emitters_an_sdr_panel_cannot() {
         assert!(bloomed > flat + 4, "bloom did not separate them: {flat} then {bloomed}");
     });
 }
+
+#[test]
+fn a_glow_falls_off_smoothly_and_has_no_edge() {
+    // What a single blur at one width gets wrong. Convolving a lit shape with a
+    // finite kernel gives a blurred *box*: it stops dead where the kernel's
+    // support ends, which on a tall meter reads as a vertical streak with a
+    // hard side. Measured on the version this replaced, a 16px emitter fell
+    // 217 -> 108 -> 47 (background) across four pixels and then nothing.
+    //
+    // Summing blurs at doubling widths has no such edge, and that is the whole
+    // reason for the mip chain.
+    //
+    // Rendered at 256 rather than the 64 the other tests use, because the chain
+    // stops halving at 8 px: a 64 px frame gets three levels and a tail too
+    // short to say anything about. The reach *is* proportional to the frame,
+    // which is the same property that keeps it steady under zoom.
+    gpu_test!(r, {
+        const S: u32 = 256;
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+            b.leaf(
+                Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(S as f32, S as f32), &mut m);
+        let list = display::flatten(tree, &l);
+
+        let mats = materials();
+        let empty = Default::default();
+        let img = r.render_to_image(
+            &Frame {
+                display: &list,
+                materials: &mats,
+                lighting: Lighting { bloom_strength: 2.0, ..Lighting::STUDIO },
+                transform: OutputTransform::Sdr,
+                glyphs: &empty,
+            },
+            S,
+            S,
+        );
+        let bg = lum(&img, 4, 4);
+
+        // Along a row out from the emitter's edge, in steps of eight pixels.
+        let excess: Vec<i32> = (0..8).map(|i| lum(&img, 136 + i * 8, 128) - bg).collect();
+        assert!(excess[0] > 60, "no glow at all beside the emitter: {excess:?}");
+
+        // Monotone, and never losing more than half of what is left in one
+        // step. A hard-edged kernel drops the whole remainder at its support.
+        for w in excess.windows(2) {
+            assert!(w[1] <= w[0], "the falloff is not monotone: {excess:?}");
+            assert!(
+                w[1] * 2 >= w[0],
+                "the glow lost more than half its remaining brightness in eight pixels: {excess:?}"
+            );
+        }
+        // And it still reaches, well past where one blur's support would end.
+        assert!(*excess.last().unwrap() > 8, "the glow has a visible edge: {excess:?}");
+        // But it is still a glow and not a wash: the near field has to be much
+        // brighter than the far one. Summing the chain is what gives that --
+        // the shallow levels carry the tight core. Clearing each level instead
+        // of adding into it leaves only the deepest, which is smooth, wide, and
+        // uniformly dim.
+        assert!(
+            excess[0] > excess.last().unwrap() * 3,
+            "the glow is flat rather than peaked: {excess:?}"
+        );
+    });
+}
+
+/// Total ink in the frame, as a rough measure of how much glow there is.
+fn total_light(img: &Image) -> i64 {
+    img.pixels.chunks_exact(4).map(|p| p[0] as i64 + p[1] as i64 + p[2] as i64).sum()
+}
+
+/// A comb of one-pixel emissive lines, offset by `phase` pixels.
+fn comb(size: u32, phase: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+        let mut x = 40.0 + phase;
+        while x < size as f32 - 40.0 {
+            b.leaf(
+                Node::fill(Style::stack().at(x, 40.0).size(1.0, size as f32 - 80.0), Color::hex(0x9898a8))
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+            );
+            x += 4.0;
+        }
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(size as f32, size as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+fn shot_at(r: &mut Renderer, list: &DisplayList, size: u32, rig: Lighting) -> Image {
+    let mats = materials();
+    let empty = Default::default();
+    r.render_to_image(
+        &Frame {
+            display: list,
+            materials: &mats,
+            lighting: rig,
+            transform: OutputTransform::Sdr,
+            glyphs: &empty,
+        },
+        size,
+        size,
+    )
+}
+
+#[test]
+fn thin_features_do_not_alias_into_the_glow() {
+    // A comb of one-pixel lines must glow the same wherever the lines fall. If
+    // any stage of the chain sampled without averaging what it skipped, the
+    // answer would depend on the phase and a thin bright feature would flicker
+    // in and out as it moved.
+    //
+    // It passes, and passed even against a deliberately naive downsample --
+    // which is how the four-tap box that used to be in `bloom_down_fs` was
+    // found to be doing nothing. A halving is exactly a bilinear tap's
+    // footprint.
+    gpu_test!(r, {
+        const S: u32 = 256;
+        let rig = Lighting { bloom_strength: 2.0, ..Lighting::STUDIO };
+        let a = total_light(&shot_at(&mut r, &comb(S, 0.0), S, rig));
+        let b = total_light(&shot_at(&mut r, &comb(S, 2.0), S, rig));
+        let spread = (a - b).abs() as f64 / a.max(b) as f64;
+        assert!(a > 0 && b > 0);
+        assert!(
+            spread < 0.02,
+            "moving the comb two pixels changed the glow by {:.1}%: {a} then {b}",
+            spread * 100.0
+        );
+    });
+}
+
+#[test]
+fn a_larger_window_does_not_glow_harder() {
+    // The chain gets a level for every halving, so a 256px window gets five and
+    // a 128px one four, and the glow must not depend on how many the frame
+    // happened to afford.
+    //
+    // This test was written to justify dividing the strength by the level
+    // count, and measuring said the opposite: unnormalised comes out at 1.006
+    // across the two sizes and dividing takes it to 0.911. The deepest levels
+    // are blurred far enough that they add almost nothing to the total, so
+    // there was nothing to normalise and the division was over-correcting. The
+    // test stayed; the division did not.
+    gpu_test!(r, {
+        let rig = Lighting { bloom_strength: 2.0, ..Lighting::STUDIO };
+        // The same scene at two sizes: an emitter a quarter of the way in,
+        // an eighth of the frame across.
+        let scene = |s: u32| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+                let e = s as f32 / 8.0;
+                b.leaf(
+                    Node::fill(
+                        Style::stack().at(s as f32 / 2.0 - e / 2.0, s as f32 / 2.0 - e / 2.0).size(e, e),
+                        Color::hex(0x9898a8),
+                    )
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(s as f32, s as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        // Sampled at the same *fraction* of the frame, a quarter out from the
+        // centre, so the falloff is at the same point on its curve.
+        let at = |s: u32, r: &mut Renderer| {
+            let img = shot_at(r, &scene(s), s, rig);
+            let bg = lum(&img, 4, 4) as i64;
+            // Total glow, not a point sample: energy is what dividing by the
+            // level count preserves.
+            (total_light(&img) - bg * (s * s) as i64) as f64 / (s * s) as f64
+        };
+        let small = at(128, &mut r);
+        let large = at(256, &mut r);
+        assert!(small > 8.0, "no glow to compare at 128px: {small}");
+        let ratio = large / small;
+        assert!(
+            (0.85..1.18).contains(&ratio),
+            "the larger window glowed {ratio:.2}x as hard: {small} then {large}"
+        );
+    });
+}
+
+#[test]
+fn a_wider_radius_spreads_the_glow_further() {
+    // `bloom_radius` sets the tent's reach at every level. Note what it is
+    // *not*: the thing that keeps the glow steady under zoom. The chain gains a
+    // level whenever the frame doubles, and that alone very nearly does it --
+    // measured, ignoring the radius entirely still passed the zoom test. What
+    // the radius buys is control over the spread, and smoothing over the steps
+    // between one level count and the next.
+    gpu_test!(r, {
+        const S: u32 = 256;
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+            b.leaf(
+                Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(S as f32, S as f32), &mut m);
+        let list = display::flatten(tree, &l);
+
+        let far = |radius: f32, r: &mut Renderer| {
+            let rig = Lighting { bloom_strength: 2.0, bloom_radius: radius, ..Lighting::STUDIO };
+            let img = shot_at(r, &list, S, rig);
+            lum(&img, 210, 128) - lum(&img, 4, 4)
+        };
+        let tight = far(8.0, &mut r);
+        let wide = far(32.0, &mut r);
+        assert!(wide > tight + 6, "a wider radius did not reach further: {tight} then {wide}");
+    });
+}

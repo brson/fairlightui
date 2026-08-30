@@ -156,6 +156,20 @@ fn shader_source() -> String {
     )
 }
 
+/// How many levels the bloom chain gets at this size.
+///
+/// Each level halves, and the chain stops before a level is small enough that
+/// its tent filter reads most of the frame. Six is the cap.
+fn bloom_levels(width: u32, height: u32) -> u32 {
+    let (mut n, mut w, mut h) = (0, width, height);
+    while n < 6 && w > 8 && h > 8 {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+        n += 1;
+    }
+    n
+}
+
 fn profile_kind(p: Profile) -> (f32, f32) {
     match p {
         Profile::Flat => (0.0, 0.0),
@@ -615,8 +629,8 @@ pub struct Renderer {
     empty_bind: wgpu::BindGroup,
     deferred_pipeline: wgpu::RenderPipeline,
     bloom_cut_pipeline: wgpu::RenderPipeline,
-    bloom_blur_h_pipeline: wgpu::RenderPipeline,
-    bloom_blur_v_pipeline: wgpu::RenderPipeline,
+    bloom_down_pipeline: wgpu::RenderPipeline,
+    bloom_up_pipeline: wgpu::RenderPipeline,
     bloom_add_pipeline: wgpu::RenderPipeline,
     output_pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
     shader: wgpu::ShaderModule,
@@ -866,8 +880,8 @@ impl Renderer {
             cache: None,
         });
 
-        let bloom_blur_h_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("bloom blur h"),
+        let bloom_down_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom down"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -877,7 +891,7 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("bloom_blur_h_fs"),
+                entry_point: Some("bloom_down_fs"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: HDR_FORMAT,
@@ -892,8 +906,8 @@ impl Renderer {
             cache: None,
         });
 
-        let bloom_blur_v_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("bloom blur v"),
+        let bloom_up_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom up"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -903,11 +917,22 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("bloom_blur_v_fs"),
+                entry_point: Some("bloom_up_fs"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: HDR_FORMAT,
-                    blend: None,
+                    blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                            alpha: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::Zero,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                        }),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -1177,8 +1202,8 @@ impl Renderer {
             empty_bind,
             deferred_pipeline,
             bloom_cut_pipeline,
-            bloom_blur_h_pipeline,
-            bloom_blur_v_pipeline,
+            bloom_down_pipeline,
+            bloom_up_pipeline,
             bloom_add_pipeline,
             output_pipelines: Vec::new(),
             shader,
@@ -1418,35 +1443,44 @@ impl Renderer {
         let dim = make("dim", &self.device);
         let lit = make("lit", &self.device);
 
-        // Bloom works at a quarter of the frame, which is what makes a wide
-        // blur affordable: the spread is in source texels, so a nine-tap kernel
-        // here reaches four times as far as one at full resolution would.
+        // Bloom is a mip chain: halve the frame five or so times, then walk
+        // back up adding each level into the one above with a tent filter.
         //
-        // Allocated only when used, on principle rather than on evidence:
-        // measured, it saves nothing against the noise on this machine. The
-        // four passes cost about 0.12ms of a 16.7ms frame at 800x200.
-        //
-        // Worth knowing while reading this: the renderer allocates *all* of its
-        // render targets per frame, bloom's included. That is a structural cost
-        // nothing has measured, and it is a better target than this.
+        // The first version was one blur at a single width, which is what a
+        // glow is *not*: convolving a lit shape with a finite kernel gives a
+        // blurred box that stops dead where the kernel's support ends -- a
+        // 16x16 emitter came out as a rounded square whose falloff went 217,
+        // 108, 47 over four pixels and then nothing. Summing blurs at doubling
+        // widths approximates the power law a real lens scatters by, and has no
+        // edge to see.
         let bloom = (frame.lighting.bloom_strength > 0.0).then(|| {
-            let (bw, bh) = ((width / 4).max(1), (height / 4).max(1));
-            let small = |label| {
-                self.device
-                    .create_texture(&wgpu::TextureDescriptor {
-                        label: Some(label),
-                        size: wgpu::Extent3d { width: bw, height: bh, depth_or_array_layers: 1 },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: HDR_FORMAT,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
-                    })
-                    .create_view(&Default::default())
-            };
-            (small("bloom a"), small("bloom b"))
+            let mut levels = Vec::new();
+            let (mut lw, mut lh) = (width, height);
+            let want = bloom_levels(width, height) as usize;
+            while levels.len() < want {
+                lw = (lw / 2).max(1);
+                lh = (lh / 2).max(1);
+                levels.push(
+                    self.device
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: Some("bloom level"),
+                            size: wgpu::Extent3d {
+                                width: lw,
+                                height: lh,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: HDR_FORMAT,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        })
+                        .create_view(&Default::default()),
+                );
+            }
+            levels
         });
 
         let bind = |label, slot3: &wgpu::TextureView, device: &wgpu::Device, layout, sampler| {
@@ -1581,15 +1615,25 @@ impl Renderer {
             pass.draw(0..3, 0..1);
         }
 
-        if let Some((bloom_a, bloom_b)) = &bloom {
-            // cut -> blur h -> blur v -> add back into `lit`.
-            let steps: [(&wgpu::RenderPipeline, &wgpu::TextureView, &wgpu::TextureView); 4] = [
-                (&self.bloom_cut_pipeline, &lit, bloom_a),
-                (&self.bloom_blur_h_pipeline, bloom_a, bloom_b),
-                (&self.bloom_blur_v_pipeline, bloom_b, bloom_a),
-                (&self.bloom_add_pipeline, bloom_a, &lit),
-            ];
-            for (i, (pipeline, source, target)) in steps.into_iter().enumerate() {
+        if let Some(levels) = &bloom
+            && !levels.is_empty()
+        {
+            // A pass is always "read one view, write another", so they are
+            // built as a list and run identically. Only the last one loads
+            // rather than clears, because it adds into what is already there.
+            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, &wgpu::TextureView, bool)> =
+                Vec::with_capacity(levels.len() * 2);
+            steps.push((&self.bloom_cut_pipeline, &lit, &levels[0], false));
+            for i in 0..levels.len() - 1 {
+                steps.push((&self.bloom_down_pipeline, &levels[i], &levels[i + 1], false));
+            }
+            // Back up, adding into the larger level each time.
+            for i in (0..levels.len() - 1).rev() {
+                steps.push((&self.bloom_up_pipeline, &levels[i + 1], &levels[i], true));
+            }
+            steps.push((&self.bloom_add_pipeline, &levels[0], &lit, true));
+
+            for (pipeline, source, target, additive) in steps {
                 let group = bind("bloom", source, &self.device, &self.tex_layout, &self.sampler);
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom"),
@@ -1597,9 +1641,7 @@ impl Renderer {
                         view: target,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            // The last step adds into `lit`, so it must load
-                            // what the deferred pass wrote rather than clear it.
-                            load: if i == 3 {
+                            load: if additive {
                                 wgpu::LoadOp::Load
                             } else {
                                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)

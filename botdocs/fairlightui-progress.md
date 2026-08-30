@@ -1249,8 +1249,9 @@ up the steps.
 
 ## Bloom
 
-Four quarter-resolution passes after the deferred one — cut, blur, blur, add —
-costing about **0.12 ms** of a 16.7 ms frame at 800x200 on an integrated GPU.
+A mip chain: halve the frame five or six times, then walk back up adding each
+level into the one above with a tent filter. About **0.24 ms** of a 16.7 ms
+frame at 800x200 on an integrated GPU.
 
 Two things are different from the Slint pipeline it replaces, and both matter:
 
@@ -1263,6 +1264,39 @@ Two things are different from the Slint pipeline it replaces, and both matter:
   Glow is light, so it should be tone mapped with everything else: a panel with
   headroom then shows it as intensity and one without rolls it off, which is
   the rule the rest of the renderer already follows.
+
+### One blur is not a glow
+
+The first version was a single separable blur at one width, and it looked
+**blocky, with vertical streaks**. Convolving a lit shape with a finite kernel
+gives a blurred *box* that stops dead where the kernel's support ends: a 16 px
+emitter measured 217, 108, 47 (background) across four pixels and then nothing.
+On a tall meter that hard-edged halo reads as a streak down each side.
+
+Summing blurs at doubling widths has no edge — it approximates the power law a
+real lens scatters by. The same emitter now falls off smoothly over seventy-odd
+pixels. `a_glow_falls_off_smoothly_and_has_no_edge` pins monotonicity, a
+falloff that never loses half its remaining brightness in one step, a tail that
+reaches, and a near field that is still peaked rather than washed.
+
+**Three things in the first mip version were wrong, and measuring found all
+three.** Each had a confident comment attached:
+
+- **A four-tap box downsample**, on the belief that one bilinear tap "misses
+  three quarters of the source". It does not: at a halving, a tap at the centre
+  of a 2x2 block averages exactly those four. Measured against a deliberately
+  naive version, the glow was *identical to the digit*. Now one tap.
+- **Dividing the strength by the level count**, so a small window with fewer
+  levels would not glow less. Measured across 128 px and 256 px frames,
+  unnormalised comes out at **1.006** and dividing takes it to **0.911** — the
+  deepest levels are blurred far enough to add almost nothing, so there was
+  nothing to normalise and the division over-corrected. The test written to
+  justify it stayed; the division did not.
+- **`bloom_radius` keeps the glow steady under zoom.** It does not: the chain
+  gains a whole level whenever the frame doubles, and that alone very nearly
+  does it — ignoring the radius entirely still passed the zoom test. What the
+  radius actually buys is control over the spread, and smoothing over the step
+  between one level count and the next.
 
 ### The grant was in the wrong place, and bloom is what proved it
 
