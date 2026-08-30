@@ -720,9 +720,8 @@ session that a test needed mutation to prove it was testing anything.
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.
 A user-facing format for describing a GUI sits **above** it, where `.slint`
-files are today. Design is in `fairlightui-language.md`, now at revision 2
-after the viewer became a library and `dim`, anisotropy and two more demos
-landed.
+files are today. The design is in `fairlightui-language.md`, which now carries
+a full surface syntax and two complete example documents.
 
 The findings worth carrying even if the design changes:
 
@@ -733,13 +732,14 @@ The findings worth carrying even if the design changes:
   is 14 of 187 microseconds of frame CPU (`examples/stages.rs`), so an
   interpreter ten times slower than the Rust build stage still costs 2% of a
   60 Hz budget.
-- **A `.fui` file can be *nearly* self-sufficient.** Since intents address
-  controls by id, a generic `model[slot] = v` apply makes every knob and slider
-  in a document work with no Rust at all. Rev 1 claimed this covered buttons
-  too, and it does not — the compressor's own tab row needs `tab = i`, not
-  `= 1.0`, so a document has to declare what an activation writes.
+- **A `.fui` file can be self-sufficient.** Since intents address controls by
+  id, one rule covers the whole data model: `bind:` names the slot a control
+  reads for its display and writes when the user acts, and nothing else in a
+  document writes anything. A button needs a `value:` alongside it, because
+  "activate" carries none — the compressor's tab row is three buttons bound to
+  one slot, each writing its own index.
 - **The parser is not the cost.** The widget registry and the typed property
-  bag are about three quarters of it. Rev 1 sized the project by its grammar.
+  bag are about three quarters of it; the parser is a fifth.
 - **There is a slice worth building on its own** — a document carrying only
   `lighting`, `materials` and literal-valued nodes, with no expressions and no
   model. It discharges M1d's exit criterion (a palette or rig change visible
