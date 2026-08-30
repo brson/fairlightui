@@ -41,7 +41,6 @@ struct Globals {
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 // One vec4 per material: roughness, metallic, specular, unused.
-@group(0) @binding(1) var<uniform> materials: array<vec4<f32>, 256>;
 
 // ---------------------------------------------------------------------------
 // Pass 1: rects
@@ -126,12 +125,15 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>) -> f32 {
 
 struct RectTargets {
     @location(0) albedo: vec4<f32>,
-    // R elevation, G emissive, B material id, A coverage.
+    // R elevation, G emissive, B roughness, A coverage.
     @location(1) gbuffer: vec4<f32>,
-    // R radiance multiplier, A coverage. A third target rather than a channel
-    // of the second, because the second has none free and dimming has to reach
-    // the *lit* result -- scaling the albedo instead leaves the specular sheen
-    // undimmed, which on dark panels is a 49% error.
+    // R radiance multiplier, G metallic, B specular, A coverage.
+    //
+    // A third target rather than channels of the second, because the second had
+    // none free and dimming has to reach the *lit* result -- scaling the albedo
+    // instead leaves the specular sheen undimmed, which on dark panels is a 49%
+    // error. Its spare channels then took the two material terms that would not
+    // fit alongside roughness.
     @location(2) dim: vec4<f32>,
 };
 
@@ -203,7 +205,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
     var out: RectTargets;
     out.albedo = vec4<f32>(color.rgb, a);
     out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, a);
-    out.dim = vec4<f32>(in.misc.y, 0.0, 0.0, a);
+    out.dim = vec4<f32>(in.misc.y, in.misc.z, in.misc.w, a);
     return out;
 }
 
@@ -303,10 +305,20 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // and the frame shades as if it were painted flat.
     let n = normalize(vec3<f32>((hl - hr) * globals.relief, (hu - hd) * globals.relief, 2.0));
 
-    let m = materials[u32(clamp(g.b, 0.0, 255.0) + 0.5)];
-    let roughness = clamp(m.x, 0.02, 1.0);
-    let metallic = clamp(m.y, 0.0, 1.0);
-    let specular = clamp(m.z, 0.0, 1.0);
+    // The material's three numbers, carried per fragment rather than looked up
+    // from a table by an index.
+    //
+    // An index cannot be blended: the G-buffer is alpha-blended like any other
+    // target, so a partly covered edge between two materials used to be shaded
+    // with the id *between* them, and there is no material between rubber and
+    // glass. It picked whatever happened to sit at that number -- a metal, in
+    // the case that made it visible, which has no diffuse term and turned the
+    // rim of every rubber dome near black. These three interpolate, so an edge
+    // is now a surface part way between the two rather than a third one.
+    let dim_g = textureSample(dim_tex, tex_sampler, in.uv);
+    let roughness = clamp(g.b, 0.02, 1.0);
+    let metallic = clamp(dim_g.g, 0.0, 1.0);
+    let specular = clamp(dim_g.b, 0.0, 1.0);
 
     // Occlusion from the same elevation field the normal came from.
     //
@@ -406,8 +418,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // sheen at full strength -- a few percent of the key whatever the surface
     // is made of -- which on a dark panel is a 49% error and reads as barely
     // dimmed. See `Surface::dim`.
-    let dim = textureSample(dim_tex, tex_sampler, in.uv).r;
-    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure * dim;
+    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure * dim_g.r;
     return vec4<f32>(lit, albedo.a);
 }
 
@@ -553,8 +564,9 @@ struct GlyphInstance {
     @location(1) origin: vec4<f32>,    // pen x, baseline y, font size px, _
     @location(2) range: vec4<f32>,     // first curve, curve count, _, _
     @location(3) color: vec4<f32>,
-    @location(4) surface: vec4<f32>,   // elevation, emissive, material, profile kind
+    @location(4) surface: vec4<f32>,   // elevation, emissive, roughness, dim
     @location(5) clip: vec4<f32>,
+    @location(6) material: vec4<f32>,  // metallic, specular, _, _
 };
 
 struct GlyphOut {
@@ -565,6 +577,7 @@ struct GlyphOut {
     @location(3) color: vec4<f32>,
     @location(4) surface: vec4<f32>,
     @location(5) clip: vec4<f32>,
+    @location(6) material: vec4<f32>,
 };
 
 @group(2) @binding(0) var curve_tex: texture_2d<f32>;
@@ -584,6 +597,7 @@ fn glyph_vs(@builtin(vertex_index) vi: u32, inst: GlyphInstance) -> GlyphOut {
     out.color = inst.color;
     out.surface = inst.surface;
     out.clip = inst.clip;
+    out.material = inst.material;
     return out;
 }
 
@@ -691,7 +705,7 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.dim = vec4<f32>(in.surface.w, 0.0, 0.0, alpha);
+    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
     return out;
 }
 
@@ -715,8 +729,9 @@ struct StrokeInstance {
     @location(0) rect: vec4<f32>,    // screen quad: x, y, w, h
     @location(1) range: vec4<f32>,   // first segment, segment count, half width, _
     @location(2) color: vec4<f32>,
-    @location(3) surface: vec4<f32>, // elevation, emissive, material, profile kind
+    @location(3) surface: vec4<f32>, // elevation, emissive, roughness, dim
     @location(4) clip: vec4<f32>,
+    @location(5) material: vec4<f32>, // metallic, specular, _, _
 };
 
 struct StrokeOut {
@@ -726,6 +741,7 @@ struct StrokeOut {
     @location(2) color: vec4<f32>,
     @location(3) surface: vec4<f32>,
     @location(4) clip: vec4<f32>,
+    @location(5) material: vec4<f32>,
 };
 
 @vertex
@@ -742,6 +758,7 @@ fn stroke_vs(@builtin(vertex_index) vi: u32, inst: StrokeInstance) -> StrokeOut 
     out.color = inst.color;
     out.surface = inst.surface;
     out.clip = inst.clip;
+    out.material = inst.material;
     return out;
 }
 
@@ -835,7 +852,7 @@ fn fill_fs(in: StrokeOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.dim = vec4<f32>(in.surface.w, 0.0, 0.0, alpha);
+    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
     return out;
 }
 
@@ -867,6 +884,6 @@ fn stroke_fs(in: StrokeOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.dim = vec4<f32>(in.surface.w, 0.0, 0.0, alpha);
+    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
     return out;
 }

@@ -95,8 +95,11 @@ struct GlyphInst {
     origin: [f32; 4],
     range: [f32; 4],
     color: [f32; 4],
+    /// elevation, emissive, roughness, dim
     surface: [f32; 4],
     clip: [f32; 4],
+    /// metallic, specular, and two spare
+    material: [f32; 4],
 }
 
 /// One stroked path. `range` is (first segment, segment count, half width, _).
@@ -106,8 +109,11 @@ struct StrokeInst {
     rect: [f32; 4],
     range: [f32; 4],
     color: [f32; 4],
+    /// elevation, emissive, roughness, dim
     surface: [f32; 4],
     clip: [f32; 4],
+    /// metallic, specular, and two spare
+    material: [f32; 4],
 }
 
 #[repr(C)]
@@ -185,12 +191,30 @@ fn rgba(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
 
+/// A material's three numbers, resolved here rather than in the shader.
+///
+/// The G-buffer used to carry the `MaterialId` and the shader looked it up.
+/// **An index cannot survive being blended**, and the G-buffer is
+/// alpha-blended like any other target, so a partly covered edge between two
+/// materials was shaded with whatever happened to sit at the id between them --
+/// a metal, in the case that made it visible, which turned the rim of a rubber
+/// dome near black. These three interpolate, so an edge is now a surface part
+/// way between its neighbours rather than a third, unrelated one.
+///
+/// It also retires the 256-entry material uniform and its binding. The table's
+/// own cap survives, because a `MaterialId` is still one byte -- but nothing
+/// downstream of here reads that byte.
+fn material_of(t: &MaterialTable, id: fairlightui_core::surface::MaterialId) -> (f32, f32, f32) {
+    let m = t.get(id);
+    (m.roughness, m.metallic, m.specular)
+}
+
 /// Turn a display list into instances, dropping what this pass cannot draw.
 ///
 /// Clip regions are honoured by intersecting rectangles rather than by a
 /// scissor stack: a rect is the only primitive here, so the cheap thing is
 /// also the correct thing. Text and paths are skipped until M2.
-fn build_instances(list: &DisplayList) -> Vec<Instance> {
+fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
     let mut out = Vec::with_capacity(list.cmds.len());
     let mut clip: Vec<Rect> = Vec::new();
     let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
@@ -209,7 +233,7 @@ fn build_instances(list: &DisplayList) -> Vec<Instance> {
                 if region.intersect(rect).is_empty() {
                     continue;
                 }
-                out.push(rect_instance(*rect, *radius, brush, *border, physical, region));
+                out.push(rect_instance(*rect, *radius, brush, *border, physical, region, mats));
             }
             Cmd::Columns { rect, values, brush, physical, .. } => {
                 // Expanded here, not at flatten, because the count depends on
@@ -224,7 +248,7 @@ fn build_instances(list: &DisplayList) -> Vec<Instance> {
                     if region.intersect(&r).is_empty() {
                         continue;
                     }
-                    out.push(rect_instance(r, Corners::ZERO, brush, None, physical, region));
+                    out.push(rect_instance(r, Corners::ZERO, brush, None, physical, region, mats));
                 }
             }
             Cmd::Text { .. } | Cmd::Path { .. } => {}
@@ -242,8 +266,10 @@ fn rect_instance(
     border: Option<Border>,
     physical: &Physical,
     region: Rect,
+    mats: &MaterialTable,
 ) -> Instance {
     let (kind, param) = profile_kind(physical.profile);
+    let (roughness, metallic, specular) = material_of(mats, physical.material);
     let (color_a, color_b, grad_dir, is_grad) = match brush {
         Brush::Solid(c) => (rgba(*c), rgba(*c), [0.0, 0.0], 0.0),
         Brush::Linear { angle_deg, from, to } => {
@@ -269,17 +295,17 @@ fn rect_instance(
         color_b,
         grad: [grad_dir[0], grad_dir[1], is_grad, bw],
         border_color: bc,
-        surface: [physical.elevation, physical.emissive, physical.material.0 as f32, kind],
-        misc: [param, physical.dim, 0.0, 0.0],
+        surface: [physical.elevation, physical.emissive, roughness, kind],
+        misc: [param, physical.dim, metallic, specular],
         clip: [region.x, region.y, region.w, region.h],
     }
 }
 
-/// Clip, colour and surface for one text command.
-type TextPaint = (Rect, [f32; 4], [f32; 4]);
+/// Clip, colour, surface and material for one text command.
+type TextPaint = (Rect, [f32; 4], [f32; 4], [f32; 4]);
 
 /// Glyph instances, resolved against the clip in force for each text command.
-fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas) -> Vec<GlyphInst> {
+fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) -> Vec<GlyphInst> {
     // Clip and paint per text command, walked the same way as the rects.
     let mut per_cmd: Vec<Option<TextPaint>> = vec![None; list.cmds.len()];
     let mut clip: Vec<Rect> = Vec::new();
@@ -296,18 +322,15 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas) -> Vec<GlyphInst> {
             }
             Cmd::Text { color, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
+                let (roughness, metallic, specular) = material_of(mats, physical.material);
                 per_cmd[i] = Some((
                     region,
                     rgba(*color),
-                    [
-                        physical.elevation,
-                        physical.emissive,
-                        physical.material.0 as f32,
-                        // `w` carried `profile_kind` and no glyph, stroke or
-                        // fill shader ever read it. It carries the dim factor
-                        // now, which they do.
-                        physical.dim,
-                    ],
+                    // `w` carried `profile_kind` and no glyph, stroke or fill
+                    // shader ever read it. It carries the dim factor now,
+                    // which they do.
+                    [physical.elevation, physical.emissive, roughness, physical.dim],
+                    [metallic, specular, 0.0, 0.0],
                 ));
             }
             _ => {}
@@ -316,7 +339,8 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas) -> Vec<GlyphInst> {
 
     let mut out = Vec::with_capacity(atlas.placements.len());
     for g in &atlas.placements {
-        let Some(Some((region, color, surface))) = per_cmd.get(g.cmd as usize).copied() else {
+        let Some(Some((region, color, surface, material))) = per_cmd.get(g.cmd as usize).copied()
+        else {
             continue;
         };
         if g.curve_count == 0 {
@@ -342,6 +366,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas) -> Vec<GlyphInst> {
             color,
             surface,
             clip: [region.x, region.y, region.w, region.h],
+            material,
         });
     }
     out
@@ -355,6 +380,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas) -> Vec<GlyphInst> {
 fn build_strokes(
     list: &DisplayList,
     seg_base: usize,
+    mats: &MaterialTable,
 ) -> (Vec<StrokeInst>, Vec<StrokeInst>, Vec<[f32; 4]>) {
     let mut out = Vec::new();
     let mut fills = Vec::new();
@@ -376,12 +402,10 @@ fn build_strokes(
                 let region = clip.last().copied().unwrap_or(unbounded);
                 let polys = path::flatten(cmds, *rect, path::TOLERANCE);
                 // `w` is the dim factor; see the note in `build_glyphs`.
-                let surface = [
-                    physical.elevation,
-                    physical.emissive,
-                    physical.material.0 as f32,
-                    physical.dim,
-                ];
+                let (roughness, metallic, specular) = material_of(mats, physical.material);
+                let surface =
+                    [physical.elevation, physical.emissive, roughness, physical.dim];
+                let material = [metallic, specular, 0.0, 0.0];
 
                 if let Some(brush) = fill {
                     // Filled first: a shape is filled and then stroked, and the
@@ -404,6 +428,7 @@ fn build_strokes(
                             },
                             surface,
                             clip: [region.x, region.y, region.w, region.h],
+                            material,
                         });
                         segs.extend(closed);
                     }
@@ -435,6 +460,7 @@ fn build_strokes(
                         color,
                         surface,
                         clip: [region.x, region.y, region.w, region.h],
+                        material,
                     });
                 }
             }
@@ -597,20 +623,11 @@ fn radius_array(c: Corners) -> [f32; 4] {
     [c.tl, c.tr, c.br, c.bl]
 }
 
-fn material_array(t: &MaterialTable) -> Vec<[f32; 4]> {
-    let mut v = vec![[0.6, 0.0, 0.5, 0.0]; 256];
-    for (i, m) in t.iter().enumerate().take(256) {
-        v[i] = [m.roughness, m.metallic, m.specular, 0.0];
-    }
-    v
-}
-
 /// A GPU device plus the pipelines, reusable across frames and targets.
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     globals: wgpu::Buffer,
-    materials: wgpu::Buffer,
     instances: wgpu::Buffer,
     instance_capacity: u64,
     globals_layout: wgpu::BindGroupLayout,
@@ -688,29 +705,12 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let materials = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("materials"),
-            size: (256 * 16) as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -725,7 +725,6 @@ impl Renderer {
             layout: &globals_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: materials.as_entire_binding() },
             ],
         });
 
@@ -1017,14 +1016,14 @@ impl Renderer {
             bind_group_layouts: &[&globals_layout, &empty_layout, &curve_layout],
             push_constant_ranges: &[],
         });
-        let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..6)
+        let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..7)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
                 shader_location: i as u32,
             })
             .collect();
-        let stroke_attrs: Vec<wgpu::VertexAttribute> = (0..5)
+        let stroke_attrs: Vec<wgpu::VertexAttribute> = (0..6)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
@@ -1185,7 +1184,6 @@ impl Renderer {
             device,
             queue,
             globals,
-            materials,
             instances,
             instance_capacity,
             globals_layout,
@@ -1276,10 +1274,7 @@ impl Renderer {
             _pad1: [0.0; 1],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
-        self.queue
-            .write_buffer(&self.materials, 0, bytemuck::cast_slice(&material_array(frame.materials)));
-
-        let instances = build_instances(frame.display);
+        let instances = build_instances(frame.display, frame.materials);
         // The grant used to happen here. It does not any more: capping the
         // emission before it reaches the G-buffer destroys the difference
         // between a 6x indicator and a 12x alarm on an SDR panel -- both arrive
@@ -1311,13 +1306,13 @@ impl Renderer {
     /// costs an unused texel per segment and saves a second upload path that
     /// would have drifted from this one.
     fn upload_geometry(&mut self, frame: &Frame<'_>) -> (u32, u32, u32, Option<wgpu::BindGroup>) {
-        let glyphs = build_glyphs(frame.display, frame.glyphs);
+        let glyphs = build_glyphs(frame.display, frame.glyphs, frame.materials);
         let have_glyphs = !glyphs.is_empty() && !frame.glyphs.curves.is_empty();
         let glyph_curves = if have_glyphs { frame.glyphs.curves.len() } else { 0 };
         // Segments are numbered from the end of the glyph curves, so one range
         // scheme addresses both.
         let (strokes, fills, segments) =
-            build_strokes(frame.display, glyph_curves);
+            build_strokes(frame.display, glyph_curves, frame.materials);
         if !have_glyphs && strokes.is_empty() && fills.is_empty() {
             return (0, 0, 0, None);
         }
@@ -1905,5 +1900,61 @@ mod tests {
         band_stroke(&these, quad, pad, &mut segs, &mut bands);
         assert!(bands.iter().all(|&(_, first, _)| first >= 7), "a band indexed into another path");
         assert_eq!(&segs[..7], &[[9.0; 4]; 7], "the earlier path's segments moved");
+    }
+
+    fn one_rect(material: fairlightui_core::surface::MaterialId) -> DisplayList {
+        let mut list =
+            DisplayList { viewport: fairlightui_core::geom::Size::new(64.0, 64.0), ..Default::default() };
+        list.cmds.push(Cmd::Rect {
+            rect: Rect::new(0.0, 0.0, 64.0, 64.0),
+            radius: Corners::ZERO,
+            brush: Brush::Solid(Color::linear(0.5, 0.5, 0.5, 1.0)),
+            border: None,
+            physical: Physical { material, ..Default::default() },
+            id: None,
+        });
+        list
+    }
+
+    /// Shading follows a material's numbers, never its position in the table.
+    ///
+    /// This is the invariant that the id in the G-buffer could not hold. Two
+    /// tables that describe the same material at different ids must produce
+    /// byte-identical instances; if an id leaks back into the buffer, the two
+    /// differ by exactly that id.
+    #[test]
+    fn an_instance_carries_a_materials_numbers_and_not_its_id() {
+        use fairlightui_core::surface::Material;
+        use fairlightui_core::text::Str;
+        let brushed = || Material {
+            name: Str::Static("brushed"),
+            roughness: 0.31,
+            metallic: 1.0,
+            specular: 0.7,
+        };
+        let filler = || Material { name: Str::Static("filler"), ..Default::default() };
+
+        let mut early = MaterialTable::new();
+        let id_early = early.push(brushed());
+
+        let mut late = MaterialTable::new();
+        for _ in 0..40 {
+            late.push(filler());
+        }
+        let id_late = late.push(brushed());
+        assert_ne!(id_early, id_late, "the two tables must disagree about the id");
+
+        let a = build_instances(&one_rect(id_early), &early);
+        let b = build_instances(&one_rect(id_late), &late);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&a),
+            bytemuck::cast_slice::<_, u8>(&b),
+            "the instance changed when only the material's id did"
+        );
+
+        let m = brushed();
+        assert_eq!(a[0].surface[2], m.roughness);
+        assert_eq!(a[0].misc[2], m.metallic);
+        assert_eq!(a[0].misc[3], m.specular);
     }
 }

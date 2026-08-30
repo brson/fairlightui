@@ -206,8 +206,10 @@ pub struct MaterialTable {
 }
 
 impl MaterialTable {
-    /// The maximum number of materials, set by the eight bits the G-buffer
-    /// reserves for the id.
+    /// The maximum number of materials, set by the width of [`MaterialId`].
+    ///
+    /// The G-buffer used to set it, and no longer does: it carries a material's
+    /// numbers rather than its id.
     pub const CAPACITY: usize = 256;
 
     pub fn new() -> Self {
@@ -222,7 +224,7 @@ impl MaterialTable {
     pub fn push(&mut self, m: Material) -> MaterialId {
         assert!(
             self.entries.len() < Self::CAPACITY,
-            "material table is limited to {} entries by the G-buffer id width",
+            "material table is limited to {} entries by the width of a MaterialId",
             Self::CAPACITY
         );
         self.entries.push(m);

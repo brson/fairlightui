@@ -474,6 +474,10 @@ One instanced pass writes both color and material. MRT with two attachments:
 | RT0 | RGBA8 | color |
 | RT1 | RGBA16F | R = elevation, G = material id, BA = reserved |
 
+> As built: three `Rgba16Float` targets, and RT1 carries no id. See
+> "The G-buffer carries a material's numbers, not its id" in
+> `botdocs/fairlightui-progress.md`.
+
 53 of ~140 elements are rounded rects and every gradient is a vertical
 two-stop, so a single instanced shader over
 `(rect, radius, border, color_a, color_b, elevation, profile, material)` draws
@@ -483,9 +487,10 @@ runs are long.
 
 Then the deferred pass — a rewrite of `postfx.rs`, including its ambient
 occlusion, which is horizon marching over the same elevation field — reconstructs normals from
-RT1, looks up per-pixel roughness/metallic/emissive from the material LUT
-(a UBO indexed by RT1.G), and applies GGX specular, AO, fresnel, bloom,
-vignette, grain and dither. The existing `PostFxConfig` uniforms survive as
+RT1, reads per-pixel roughness/metallic/specular straight out of the G-buffer
+(the planned LUT-indexed-by-RT1.G was built and then removed: an index cannot
+be alpha-blended), and applies GGX specular, AO, fresnel, bloom, vignette,
+grain and dither. The existing `PostFxConfig` uniforms survive as
 the *lighting rig*; what moves into the G-buffer is the *surface description*.
 
 ### 3.4 Interaction

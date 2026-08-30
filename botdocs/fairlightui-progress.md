@@ -1450,12 +1450,49 @@ genuinely in between** — every dielectric before every metal, roughest to
 smoothest within each group, pinned by `dielectrics_come_before_metals`. That is
 the best an index can do and it removes the visible artifact.
 
-**The real fix is to stop storing an index.** Carrying roughness, metallic and
-specular directly would interpolate meaningfully, and the channels exist: the
-G-buffer's `(elevation, emissive, material, alpha)` and the dim target's
-`(dim, unused, unused, alpha)` hold exactly the six needed. It would also delete
-the material uniform buffer, its binding, and the table lookup in the shader.
-Not done here because it reaches into all three instance builders.
+**The real fix is to stop storing an index**, and that is the next section.
+
+## The G-buffer carries a material's numbers, not its id
+
+An index cannot be blended. Ordering the table bought a frame free of the
+artifact but not a rule, because the next material anyone inserts can put a
+metal back between two dielectrics. Roughness, metallic and specular each
+interpolate to something true, so the buffer now carries those three and the
+`MaterialId` stops at the instance builder.
+
+The channels were already there, and the fit is exact:
+
+| target | before | after |
+| --- | --- | --- |
+| gbuffer | elevation, emissive, **material id**, alpha | elevation, emissive, **roughness**, alpha |
+| dim | dim, unused, unused, alpha | dim, **metallic**, **specular**, alpha |
+
+`material_of` resolves the id in `build_instances`, `build_glyphs` and
+`build_strokes`; the shader reads the three numbers where it used to index a
+uniform. That retires the 256-entry material UBO, its bind-group entry, the
+layout entry, and a `write_buffer` every frame. `MaterialTable::CAPACITY`
+survives, because a `MaterialId` is still one byte -- but nothing downstream of
+the instance builders reads that byte, so the doc that blamed the G-buffer for
+the cap was corrected.
+
+The glyph and stroke instances each grew a `material` attribute to carry
+metallic and specular. Glyphs had two spare floats in `range.zw` but a varying
+is clearer than a reused slot, so both got their own `vec4`.
+
+**What it looks like.** Every metal dome in the showcase's second row had a
+bright-and-dark dashed ring around its rim; all five are clean. The whole frame
+moves a little (max channel delta 10 out of 255) for two reasons worth
+separating: thin strokes and glyph edges are mostly *edge* fragments, so their
+shading was the most wrong and gained the most; and a fragment no primitive
+covers now has `specular 0` rather than default-material `0.5`, so the bare
+backdrop stopped returning a faint sheen it had no surface to return.
+
+**What pins it.** `an_instance_carries_a_materials_numbers_and_not_its_id`
+builds the same material at two different ids -- once at 1, once at 41 -- and
+asserts the instances are byte-identical. If an id leaks back into the buffer
+the two differ by exactly that id. Four mutations were each killed: the id
+restored to the roughness slot, metallic zeroed, specular pinned at 0.5, and
+metallic and specular swapped.
 
 ## What stands between this and a plugin
 
