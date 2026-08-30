@@ -537,8 +537,13 @@ fn shapes(b: Build<'_>, t: f32) {
                     })
                     .collect();
                 b.leaf(
+                    // A series is not its own primitive by the time it reaches
+                    // the GPU: it expands into one rect instance per column,
+                    // each carrying this surface. So it emits and blooms
+                    // exactly as a rect does, which
+                    // `a_column_series_emits_and_blooms_like_a_rect` pins.
                     Node::columns(Style::stack().grow(1.0), values, theme::ACCENT_INPUT.chroma)
-                        .surface(theme::emissive(1.2, 0.0, Profile::Flat)),
+                        .surface(theme::emissive(1.8, 0.0, Profile::Flat)),
                 );
                 label(b, "the engine picks the count from the width it is given", 7.0);
             });
@@ -554,14 +559,22 @@ fn shapes(b: Build<'_>, t: f32) {
                 // channel a rect's does, and bloom reads the lit result, which
                 // has no idea what drew it.
                 //
-                // 2.5 where the column series next door glows at 1.2, and the
-                // difference is the mip chain rather than taste. Bloom halves
-                // the frame five or six times and a 1.5px stroke is gone after
-                // two, so almost none of its light survives to the tight levels
-                // and the glow has to come from the broad ones. At 1.2 this
-                // lifted the panel 12px away by nothing at all, where the
-                // columns -- which are bulk -- lift it by 30 at 64px. Past
-                // about 4 it stops being a glow and becomes a wash.
+                // 2.5 where the column series next door needs only 1.8 for a
+                // matching halo, and the difference is the mip chain rather
+                // than taste. Bloom halves the frame five or six times and a
+                // 1.5px stroke is gone after two, so almost none of its light
+                // survives to the tight levels and the glow has to come from
+                // the broad ones. At 1.2 this lifted the panel 12px away by
+                // nothing measurable at all. Past about 4 it stops being a glow
+                // and becomes a wash.
+                //
+                // The two halos are the same size and a different *shape*, and
+                // that is the same fact seen twice: measured 8px and 48px above
+                // each waveform the series falls off 108 to 65 while the stroke
+                // barely falls at all, 91 to 75. A comb of bulk still has light
+                // in the tight levels to make a halo that hugs it; a hairline
+                // has only the broad ones, so what it gets is closer to a wash
+                // that happens to be centred on the line.
                 //
                 // The extra costs no brightness on an SDR panel: emission above
                 // 1.3 is refused as intensity and spent on area instead, which

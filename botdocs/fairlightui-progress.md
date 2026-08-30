@@ -1673,11 +1673,35 @@ door uses:
 | 4.0 | 127 | 121 |
 | 6.0 | 158 | 151 |
 
-The columns glow at 1.2 because they are bulk; the stroke needs 2.5 for a
-comparable halo and turns into a wash past about 4. The extra costs no
-brightness on an SDR panel -- emission above 1.3 is refused as intensity and
-spent on area, which is exactly what bloom is for -- so it is the same line
-with a wider halo, not a brighter one.
+The stroke needs 2.5 where the column series beside it needs 1.8 for a matching
+halo, and turns into a wash past about 4. The extra costs no brightness on an
+SDR panel -- emission above 1.3 is refused as intensity and spent on area,
+which is exactly what bloom is for -- so it is the same line with a wider halo,
+not a brighter one.
+
+### And yes, a column series emits too
+
+Asked because the primitive was missing from the list above, and it was: there
+was no test for it. A series stops being its own thing the moment it reaches
+the GPU -- `Cmd::Columns` expands into one rect instance per column, each
+carrying the series' `Physical` -- so emission, material, grain, elevation and
+dimming all come along by construction.
+
+But *by construction* is what the material index and the lens factor both
+looked like, so `a_column_series_emits_and_blooms_like_a_rect` now covers it,
+and dropping the series' `Physical` in that expansion kills it.
+
+The showcase's series was already emissive at 1.2, which is why the answer was
+yes; it was also why the answer was hard to see, since at 1.2 the halo is
+confined to the blue channel of a blue emitter. It runs at 1.8 now, which
+matches the stroke's halo next door.
+
+**The two halos are the same size and a different shape**, which is the mip
+chain seen from the other side. Measured 8px and 48px above each waveform, the
+series falls off 108 to 65 while the stroke barely falls at all, 91 to 75. A
+comb of bulk still has light in the tight mip levels and gets a halo that hugs
+it; a hairline has only the broad ones, so what it gets is closer to a wash
+that happens to be centred on the line.
 
 ## What stands between this and a plugin
 

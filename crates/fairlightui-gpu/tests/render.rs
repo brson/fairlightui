@@ -915,14 +915,75 @@ fn a_thick_bar_is_unaffected_by_the_second_axis() {
 
 /// A scene with one column series filling the viewport.
 fn one_series(values: &[Column]) -> DisplayList {
+    series_on(values, Surface::FLAT, Color::WHITE)
+}
+
+fn series_on(values: &[Column], surface: Surface, colour: Color) -> DisplayList {
     let owned: Vec<Column> = values.to_vec();
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
-        b.leaf(Node::columns(Style::inset_fill(0.0), owned, Color::WHITE));
+        b.leaf(Node::columns(Style::inset_fill(0.0), owned, colour).surface(surface));
     });
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
     display::flatten(tree, &l)
+}
+
+#[test]
+fn a_column_series_emits_and_blooms_like_a_rect() {
+    // A series is not a primitive of its own once it reaches the GPU: it
+    // expands into one rect instance per column, each carrying the series'
+    // `Physical`. So emission, and everything else a surface has, comes along
+    // by construction -- but "by construction" is what the material index and
+    // the lens factor both looked like too.
+    //
+    // The series sits in the lower half of a panel, so the upper half is
+    // backdrop for it to glow onto. `series_on` fills the viewport over
+    // nothing, and bloom onto nothing is not visible in the composite.
+    gpu_test!(r, {
+        let values: Vec<Column> = (0..40).map(|_| Column::new(0.5, 1.0)).collect();
+        let lamp = |strength: f32| {
+            let owned = values.clone();
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+                b.leaf(
+                    Node::columns(
+                        Style::stack().at(0.0, (H / 2) as f32).size(W as f32, (H / 2) as f32),
+                        owned,
+                        Color::hex(0x8ad8ff),
+                    )
+                    .surface(Surface::FLAT.with_emissive(strength)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let plain = shot_lit(&mut r, &lamp(0.0), Lighting::STUDIO);
+        let lit = shot_lit(&mut r, &lamp(8.0), Lighting::STUDIO);
+        // On the columns themselves.
+        assert!(
+            lum(&lit, W / 2, 56) > lum(&plain, W / 2, 56) + 30,
+            "the series did not emit: {} then {}",
+            lum(&plain, W / 2, 56),
+            lum(&lit, W / 2, 56)
+        );
+        // And onto the backdrop above them, which is bloom rather than emission.
+        // Eight pixels clear of the columns, the same distance the rect lamp is
+        // measured at. The halo reaches about eighteen: a series is a comb
+        // rather than a solid block, so it carries less light into the broad
+        // mip levels than a filled lamp of the same extent would.
+        let dark =
+            shot_lit(&mut r, &lamp(8.0), Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
+        let top = H / 2 + H / 4;
+        assert!(
+            lum(&lit, W / 2, top - 8) > lum(&dark, W / 2, top - 8) + 8,
+            "no halo above the series: {} then {}",
+            lum(&dark, W / 2, top - 8),
+            lum(&lit, W / 2, top - 8)
+        );
+        assert_eq!(lum(&lit, 2, 2), lum(&dark, 2, 2), "the glow reached the whole frame");
+    });
 }
 
 #[test]
