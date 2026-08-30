@@ -216,13 +216,14 @@ pub fn run_with(args: Args, app: impl App + 'static) {
         let (w, h) = args.target(natural);
         // Fit before building the atlas: glyph outlines are placed at the size
         // they will be drawn, which is what keeps text sharp under zoom.
-        let display = scene.display.fitted(Fit::contain(natural, Size::new(w as f32, h as f32)));
+        let fit = Fit::contain(natural, Size::new(w as f32, h as f32));
+        let display = scene.display.fitted(fit);
         let atlas = text::atlas_for(&display);
         let mut r = pollster::block_on(Renderer::new()).expect("no graphics adapter");
         let frame = Frame {
             display: &display,
             materials: &scene.materials,
-            lighting: scene.lighting,
+            lighting: scene.lighting.scaled(fit.scale),
             // A file is not a display, so there is no headroom to spend.
             transform: OutputTransform::Sdr,
             glyphs: &atlas,
@@ -536,7 +537,7 @@ mod window {
                     let frame = Frame {
                         display: &display,
                         materials: &scene.materials,
-                        lighting: scene.lighting,
+                        lighting: scene.lighting.scaled(fit.scale),
                         transform: OutputTransform::Sdr,
                         glyphs: &atlas,
                     };

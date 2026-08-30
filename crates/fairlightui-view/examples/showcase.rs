@@ -418,14 +418,15 @@ fn surface(b: Build<'_>, t: f32) {
             });
 
             cell(b, "EMISSION — HDR", 270.0, |b| {
-                // One hue, four strengths, chosen to *straddle* diffuse white
-                // rather than to sit above it. The named constants are 0.5, 6
-                // and 12, and on an SDR panel the top two land in the same
-                // place -- four identical swatches demonstrate nothing, so the
-                // ramp is drawn where it is still a ramp and the flattening is
-                // said instead.
+                // The *named* strengths, which is what an author writes. On an
+                // SDR panel the tone curve flattens everything past 1.0, so
+                // these three used to arrive as the same swatch and this cell
+                // had to be drawn at 0.2/0.5/1/2 to show a ramp at all. Bloom
+                // is what gives them back: the light the display refuses to pay
+                // as intensity it spends on area, so the alarm has a wider halo
+                // than the indicator.
                 row(b, 6.0, |b| {
-                    for strength in [0.2f32, 0.5, 1.0, 2.0] {
+                    for strength in [Emission::DIM, 2.0, Emission::INDICATOR, Emission::ALARM] {
                         b.leaf(
                             Node::rounded(
                                 Style::stack().size(38.0, 30.0),
@@ -436,7 +437,7 @@ fn surface(b: Build<'_>, t: f32) {
                         );
                     }
                 });
-                label(b, "0.2, 0.5, 1, 2 x diffuse white", 7.0);
+                label(b, "dim, 2x, indicator, alarm — 0.5, 2, 6, 12", 7.0);
                 // Driven from the clock, which is what a meter fill does.
                 b.leaf(
                     Node::rounded(
@@ -444,9 +445,9 @@ fn surface(b: Build<'_>, t: f32) {
                         theme::ACCENT_OUTPUT,
                         3.0,
                     )
-                    .surface(theme::emissive(0.2 + pulse * 1.3, 0.0, Profile::Flat)),
+                    .surface(theme::emissive(0.3 + pulse * 8.0, 0.0, Profile::Flat)),
                 );
-                label(b, "driven from the clock; past 1 an SDR panel flattens it", 7.0);
+                label(b, "driven from the clock; the halo carries the top half", 7.0);
             });
         });
 

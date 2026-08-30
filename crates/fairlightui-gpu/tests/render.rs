@@ -1680,10 +1680,21 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
                 // raw 6.0 against a granted one measures the grant rather than
                 // the shading.
                 let granted = t.grant_emission(strength);
-                let cpu = t
-                    .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &Lighting::STUDIO))
-                    .to_srgb8();
-                let img = shot(&mut r, &one_rect(a, Surface::FLAT.with_emissive(strength)), t);
+                // Bloom off on both sides. `shade_flat` is a reference for the
+                // *shading*, and bloom is a neighbourhood operation that a
+                // per-colour function cannot represent at all -- on a large
+                // emitter it lifts the interior as well as haloing the edge,
+                // which is the whole mechanism by which it distinguishes a 6x
+                // indicator from a 12x one on a panel that flattens both.
+                let rig = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+                let cpu =
+                    t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig)).to_srgb8();
+                let img = shot_lit_as(
+                    &mut r,
+                    &one_rect(a, Surface::FLAT.with_emissive(strength)),
+                    rig,
+                    t,
+                );
                 let gpu = img.pixel(W / 2, H / 2);
                 assert!(
                     diff(cpu, gpu) <= 2,
@@ -1695,5 +1706,85 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
                 );
             }
         }
+    });
+}
+
+/// A small hot bar on a dark ground, with room around it to look for a halo.
+fn lamp(strength: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+        b.leaf(
+            Node::fill(Style::stack().at(24.0, 28.0).size(16.0, 8.0), Color::hex(0x4fc3f7))
+                .surface(Surface::FLAT.with_material(MaterialId(1)).with_emissive(strength)),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn bloom_spreads_an_emitter_onto_what_is_around_it() {
+    // The thing the earlier measurement found missing: an emitter used to
+    // change the pixel beside it by exactly zero, however hard it was driven.
+    gpu_test!(r, {
+        let dark = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        let off = shot_lit(&mut r, &lamp(8.0), dark);
+        let on = shot_lit(&mut r, &lamp(8.0), Lighting::STUDIO);
+        // Eight pixels clear of the lamp, on the backdrop.
+        let (x, y) = (32u32, 46u32);
+        assert!(
+            lum(&on, x, y) > lum(&off, x, y) + 8,
+            "no halo beside the lamp: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+        // And the far corner is untouched, so it is a halo and not a haze.
+        assert_eq!(lum(&on, 2, 2), lum(&off, 2, 2), "the glow reached the whole frame");
+    });
+}
+
+#[test]
+fn only_what_is_brighter_than_diffuse_white_blooms() {
+    // The threshold is 1.0 because `Albedo` cannot exceed 0.9, so no ordinary
+    // surface reaches it. A pale panel must not glow.
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+            // The brightest albedo the type system allows, and not an emitter.
+            b.leaf(Node::fill(
+                Style::stack().at(24.0, 28.0).size(16.0, 8.0),
+                Color::hex(0xe5e5e5),
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let list = display::flatten(tree, &l);
+
+        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &list, Lighting::STUDIO);
+        assert_eq!(
+            lum(&on, 32, 46),
+            lum(&off, 32, 46),
+            "a surface below diffuse white glowed"
+        );
+    });
+}
+
+#[test]
+fn bloom_separates_two_emitters_an_sdr_panel_cannot() {
+    // The argument for having it at all. Emission is unbounded and the SDR
+    // curve flattens everything past 1.0, so 6x and 12x arrive at the same
+    // pixel value; spreading the excess over area is how the display still
+    // says which is brighter.
+    gpu_test!(r, {
+        let centre = |s: f32, rig: Lighting, r: &mut Renderer| {
+            lum(&shot_lit(r, &lamp(s), rig), 32, 32)
+        };
+        let dark = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        let flat = centre(12.0, dark, &mut r) - centre(6.0, dark, &mut r);
+        let bloomed = centre(12.0, Lighting::STUDIO, &mut r) - centre(6.0, Lighting::STUDIO, &mut r);
+        assert!(flat <= 2, "the premise is wrong: SDR already separates them by {flat}");
+        assert!(bloomed > flat + 4, "bloom did not separate them: {flat} then {bloomed}");
     });
 }

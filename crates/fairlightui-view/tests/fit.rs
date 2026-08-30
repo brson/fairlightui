@@ -35,7 +35,8 @@ fn renderer() -> Option<Renderer> {
 /// Render the demo fitted into `w` by `h`, as the viewer does.
 fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
     let scene = demo::scene(&demo::Model::default(), 0.0);
-    let display = scene.display.fitted(Fit::contain(natural(), Size::new(w as f32, h as f32)));
+    let fit = Fit::contain(natural(), Size::new(w as f32, h as f32));
+    let display = scene.display.fitted(fit);
     let built = fairlightui_text::atlas::build(&display, &bundled::shaper());
     let atlas = fairlightui_gpu::GlyphAtlas {
         curves: built.curves,
@@ -56,7 +57,10 @@ fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
         &Frame {
             display: &display,
             materials: &scene.materials,
-            lighting: scene.lighting,
+            // Scaled with the fit, exactly as the host does: `ao_radius` and
+            // `bloom_radius` are lengths in logical pixels and travel outside
+            // the display list, so nothing else would scale them.
+            lighting: scene.lighting.scaled(fit.scale),
             transform: OutputTransform::Sdr,
             glyphs: &atlas,
         },

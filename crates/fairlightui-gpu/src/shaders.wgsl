@@ -32,6 +32,9 @@ struct Globals {
     headroom: f32,
     ao_strength: f32,
     ao_radius: f32,
+    bloom_strength: f32,
+    bloom_threshold: f32,
+    bloom_radius: f32,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -244,6 +247,22 @@ fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
     return gv * gl;
 }
 
+// How much of an emitter's requested drive this display can actually give.
+//
+// Applied here rather than on the CPU, because capping it before the G-buffer
+// throws away what bloom exists to spend: on an SDR panel every request above
+// 1.3 arrives as 1.3, so a 6x indicator and a 12x alarm become the same pixel
+// and nothing downstream can tell them apart again. Mirrors
+// `OutputTransform::grant_emission`.
+fn grant_emission(strength: f32) -> f32 {
+    let over = strength - 1.0;
+    if (over <= 0.0) {
+        return strength;
+    }
+    let budget = (globals.headroom - 1.0) + SDR_EMISSION_ALLOWANCE;
+    return 1.0 + min(over, budget);
+}
+
 // The largest horizon angle found marching the elevation field in one
 // direction, as a slope: `rise / run`, both in logical pixels.
 //
@@ -375,7 +394,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // the occlusion with it. A lamp in a crease is still a lamp; the Slint
     // pipeline this replaces multiplied the finished pixel and dimmed its own
     // indicators in their recesses.
-    let emission = albedo.rgb * g.g;
+    let emission = albedo.rgb * grant_emission(g.g);
 
     // Dimming multiplies the *radiance*, so diffuse, specular and emission all
     // go down together. Scaling the albedo instead would leave the specular
@@ -412,6 +431,83 @@ fn hdr_rolloff(c: vec3<f32>, headroom: f32) -> vec3<f32> {
 }
 
 @group(1) @binding(3) var lit_tex: texture_2d<f32>;
+
+// --- bloom -----------------------------------------------------------------
+//
+// Three passes over `lit`, all at quarter resolution: keep what is brighter
+// than diffuse white, blur it separably, and add it back. Added *before* the
+// output transform rather than screen-blended after it, which is the difference
+// from the Slint pipeline this replaces: glow is light, so it should be tone
+// mapped with everything else. A panel with headroom then shows it as intensity
+// and one without rolls it off, which is the same rule the rest of the renderer
+// follows.
+
+@fragment
+fn bloom_cut_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(lit_tex, tex_sampler, in.uv).rgb;
+    // Only the part above the threshold spreads; what is below is an ordinary
+    // surface and an ordinary surface does not glow.
+    var excess = max(c - vec3<f32>(globals.bloom_threshold), vec3<f32>(0.0));
+
+    // Plus the light the display refused to pay as intensity. `grant_emission`
+    // caps an emitter at what the panel can show, and on SDR that cap is 1.3
+    // however hard the thing was driven -- so without this term a 6x indicator
+    // and a 12x alarm bloom identically, which is the one case bloom is here
+    // for. Spending the remainder on area is how a panel with no headroom still
+    // says which is brighter.
+    let albedo = textureSample(albedo_tex, tex_sampler, in.uv);
+    let asked = textureSample(gbuffer_tex, tex_sampler, in.uv).g;
+    excess = excess + albedo.rgb * max(asked - grant_emission(asked), 0.0);
+
+    return vec4<f32>(excess * globals.bloom_strength, 1.0);
+}
+
+// A nine-tap Gaussian, separable, at the source's own texel size -- read from
+// the texture rather than from `globals.viewport`, because these passes run at
+// a quarter of it.
+/// The symmetric pair at one offset, which is what makes the kernel separable
+/// and the weights above a half-kernel.
+fn tap(uv: vec2<f32>, offset: vec2<f32>) -> vec3<f32> {
+    return textureSample(lit_tex, tex_sampler, uv + offset).rgb
+        + textureSample(lit_tex, tex_sampler, uv - offset).rgb;
+}
+
+fn blur(uv: vec2<f32>, axis: vec2<f32>) -> vec3<f32> {
+    // Spaced to span `bloom_radius` device pixels over four taps, in the *full*
+    // frame's units rather than this pass's -- a radius fixed in quarter-res
+    // texels would reach half as far in scene terms at 2x zoom, and a zoomed
+    // render has to be the same picture.
+    let texel = axis * (globals.bloom_radius * 0.25) / globals.viewport;
+    // Nine taps, unrolled. Weights sum to 1 so a flat field is unchanged, and
+    // they are written out rather than indexed from an array: a `let` array
+    // read at a runtime index is not addressable in WGSL, and the driver took
+    // the resulting shader badly enough to crash the process rather than
+    // report it.
+    var sum = textureSample(lit_tex, tex_sampler, uv).rgb * 0.2270270;
+    sum = sum + tap(uv, texel * 1.0) * 0.1945946;
+    sum = sum + tap(uv, texel * 2.0) * 0.1216216;
+    sum = sum + tap(uv, texel * 3.0) * 0.0540541;
+    sum = sum + tap(uv, texel * 4.0) * 0.0162162;
+    return sum;
+}
+
+@fragment
+fn bloom_blur_h_fs(in: FsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(blur(in.uv, vec2<f32>(1.0, 0.0)), 1.0);
+}
+
+@fragment
+fn bloom_blur_v_fs(in: FsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(blur(in.uv, vec2<f32>(0.0, 1.0)), 1.0);
+}
+
+/// Added into `lit` with an additive blend, so `output_fs` needs no changes and
+/// no extra binding. Alpha is left alone: it carries coverage, and a glow does
+/// not make an uncovered pixel covered.
+@fragment
+fn bloom_add_fs(in: FsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSample(lit_tex, tex_sampler, in.uv).rgb, 0.0);
+}
 
 @fragment
 fn output_fs(in: FsOut) -> @location(0) vec4<f32> {

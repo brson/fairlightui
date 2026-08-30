@@ -121,6 +121,26 @@ pub struct Lighting {
     /// light is the sky rather than the sun, and it keeps working with the key
     /// exactly head-on.
     pub ao_strength: f32,
+    /// How much of the light above [`Lighting::bloom_threshold`] spreads into
+    /// its surroundings. 0 turns bloom off.
+    ///
+    /// Not a stylistic afterthought in this pipeline: emission is unbounded and
+    /// an SDR panel flattens everything past diffuse white, so a 6x indicator
+    /// and a 12x alarm otherwise arrive as the same pixel. Spreading the excess
+    /// over *area* is how a display without the headroom to spend on intensity
+    /// still says which one is brighter.
+    pub bloom_strength: f32,
+    /// Radiance above which a surface starts to glow, in multiples of diffuse
+    /// white.
+    ///
+    /// 1.0, and that is a consequence of the model rather than a tuned number:
+    /// [`Albedo`](crate::paint_kind::Albedo) cannot exceed 0.9, so no ordinary
+    /// surface reaches it and only emitters and specular glints bloom. The
+    /// Slint pipeline this replaces thresholded at 0.45 of a 0-to-1 luminance,
+    /// which had no such meaning and caught pale paint as well.
+    pub bloom_threshold: f32,
+    /// How far, in logical pixels, a glow spreads from what emits it.
+    pub bloom_radius: f32,
     /// How far, in logical pixels, a crease reaches to darken its surroundings.
     ///
     /// The cast shadow marches this far; the omnidirectional half marches 0.4
@@ -151,6 +171,9 @@ impl Lighting {
         exposure: 1.0,
         ao_strength: 0.7,
         ao_radius: 2.3,
+        bloom_strength: 0.55,
+        bloom_threshold: 1.0,
+        bloom_radius: 16.0,
     };
 
     /// Irradiance reaching a flat surface in the UI plane.
@@ -167,6 +190,19 @@ impl Lighting {
         let az = self.key_azimuth_deg.to_radians();
         let el = self.key_elevation_deg.to_radians();
         [az.sin() * el.cos(), -az.cos() * el.cos(), el.sin()]
+    }
+
+    /// Scale the lengths in this rig by `k`.
+    ///
+    /// `ao_radius` and `bloom_radius` are in logical pixels, exactly like the
+    /// lengths in a display list, so a host that presents a scene at another
+    /// size has to scale them too or the picture changes with the zoom. This is
+    /// the [`DisplayList::fitted`](crate::display::DisplayList) rule applied to
+    /// the half of a frame that does not travel in the display list.
+    ///
+    /// Intensities, angles and the exposure are not lengths and do not scale.
+    pub fn scaled(self, k: f32) -> Lighting {
+        Lighting { ao_radius: self.ao_radius * k, bloom_radius: self.bloom_radius * k, ..self }
     }
 
     /// Rebalance so [`Lighting::flat_irradiance`] is exactly 1.0, keeping the

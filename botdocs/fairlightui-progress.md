@@ -1238,24 +1238,66 @@ Two separate absences hide behind that one question:
   ever done it. Not a regression, and a real feature if wanted: inject emissive
   pixels into a low-resolution irradiance buffer and add it to the ambient term,
   which is the same place occlusion already attenuates.
-- **Bloom — a regression, and one this file missed.** `postfx.rs` thresholds at
-  0.45, blurs at quarter resolution through a ping-pong pair in
-  `compositor.rs`, and screen-blends the result. Screen-blending is what makes a
-  halo bleed onto dark surroundings and fade on bright ones, so it reads as
-  glow rather than as haze. Nothing of it was ported.
+- **Bloom — a regression this file missed, now ported.** See below.
 
-  It is also the effect with the strongest argument in this pipeline
-  specifically. Emission is unbounded here and an SDR panel flattens everything
-  past 1.0, so a 6x indicator and a 12x alarm land in the same place. Bloom is
-  how a display without the headroom still says "that one is brighter" —
-  spreading the excess over area when it cannot spend it on intensity.
-
-The full list of what `postfx.rs` does and this does not: **bloom**, vignette,
-film grain, fresnel rim lighting, and output dither. Occlusion and specular are
+The full list of what `postfx.rs` does and this does not, bloom now excepted:
+vignette, film grain, fresnel rim lighting, and output dither. Occlusion and specular are
 ported and improved on. Of the rest, dither is the one with a correctness
 argument — an 8-bit target banding a dark gradient is visible, and this
 renderer composites in `Rgba16Float` and then quantises with nothing to break
 up the steps.
+
+## Bloom
+
+Four quarter-resolution passes after the deferred one — cut, blur, blur, add —
+costing about **0.12 ms** of a 16.7 ms frame at 800x200 on an integrated GPU.
+
+Two things are different from the Slint pipeline it replaces, and both matter:
+
+- **It thresholds at diffuse white, and that is a consequence of the model
+  rather than a tuned number.** `Albedo` cannot exceed 0.9, so no ordinary
+  surface reaches 1.0 and only emitters and specular glints bloom. `postfx.rs`
+  thresholded at 0.45 of a 0-to-1 luminance, which had no such meaning and
+  caught pale paint.
+- **It is added before the output transform, not screen-blended after it.**
+  Glow is light, so it should be tone mapped with everything else: a panel with
+  headroom then shows it as intensity and one without rolls it off, which is
+  the rule the rest of the renderer already follows.
+
+### The grant was in the wrong place, and bloom is what proved it
+
+The stated reason for building it — an SDR panel flattens everything past 1.0,
+so bloom is how it still says which of a 6x indicator and a 12x alarm is
+brighter — **did not work**, and a test written to assert it failed flat: `0`
+separation with bloom, `0` without.
+
+`OutputTransform::grant_emission` caps an emitter at what the display can pay,
+and it was being applied **on the CPU, before the G-buffer**. On SDR that cap is
+1.3 however hard a thing is driven, so 6x and 12x were already the same number
+by the time anything could see them. The difference was destroyed upstream of
+the effect that exists to preserve it.
+
+The grant now happens in `deferred_fs`, so the G-buffer carries what was
+*asked* for, and `bloom_cut_fs` adds `albedo * (asked - granted)` — the light
+the display refused to pay as intensity, spent on area instead. That is the
+whole mechanism, and the separation test passes on it.
+
+It also let the showcase's emission cell go back to the strengths an author
+actually writes. It had to be drawn at 0.2/0.5/1/2 because `DIM`, `INDICATOR`
+and `ALARM` arrived as three identical swatches; now the interiors still clip
+and the *halo* carries the ramp.
+
+### Rig lengths have to scale with the fit
+
+`a_zoomed_render_is_the_same_picture_at_higher_resolution` caught this
+immediately: a blur radius fixed in device pixels reaches half as far in scene
+terms at 2x zoom, so the zoomed render stopped being the same picture — 3.3% of
+pixels disagreeing against a 0.3% budget.
+
+`ao_radius` had the same latent flaw and nothing had noticed, because its effect
+is small. Both are lengths in logical pixels that travel *outside* the display
+list, so `DisplayList::fitted` never saw them. `Lighting::scaled(k)` is the
+rule made explicit, and the host applies it beside `fitted`.
 
 ## What stands between this and a plugin
 
