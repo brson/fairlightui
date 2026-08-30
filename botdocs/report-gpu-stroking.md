@@ -223,18 +223,70 @@ the straightforward loop is affordable." Paths are the regime Lengyel says
 bands pay for. The 16-band cap is a glyph-sized choice, not a property of the
 technique. `outline.rs` already says where they go.
 
+## The GPU was only half the frame
+
+Columns win on the GPU by 53x. They lose most of that back on the CPU, and the
+first version of this report did not measure it. A path of any length is **one
+node**; a column chart is **one node per column**, and rebuild-per-frame prices
+every one of them.
+
+| points | as a path | as columns |
+| --- | --- | --- |
+| 128 | 2 µs | 33 µs |
+| 800 | 8 µs | 212 µs |
+| 2048 | 20 µs | 549 µs |
+| 4096 | 40 µs | 3179 µs |
+
+Full-frame, at 4096 points: the path is 0.04 ms CPU + 11.9 ms GPU ≈ **11.9 ms**;
+columns are 3.2 ms CPU + 0.21 ms GPU ≈ **3.4 ms**. Columns still win by 3.5x,
+but "53x cheaper" was a GPU-only number and it is not the number that matters.
+
+Where the column time goes, for 4096 columns:
+
+| stage | time | share |
+| --- | --- | --- |
+| build | 170 µs | 6% |
+| **layout** | **2824 µs** | **92%** |
+| flatten | 62 µs | 2% |
+
+The same profile §2.2a records for 512 sliders — layout 94%, build 4%,
+flatten 2%. Taffy is solving a flexbox problem for 4096 absolutely positioned,
+fixed-size, out-of-flow boxes whose coordinates were already arithmetic before
+they were handed over. About 0.7 µs per node of pure overhead for a node that
+needs no solving at all.
+
+**So the column approach needs no new renderer — it needs the layout engine to
+stop working on boxes that are already determined.** Three ways, cheapest
+first:
+
+1. **A fast path in `layout.rs` for fully-determined absolute leaves.** A node
+   that is out of flow with a fixed position and size cannot affect its
+   siblings or its parent's content size, so it can be resolved directly
+   instead of being handed to taffy. No new primitive, no display-list change,
+   and it pays off everywhere this pattern appears — detent dots, tick marks,
+   meter fills, scope points, columns. Unmeasured, and the most promising.
+2. **A `Paint` variant that flatten expands** — one node, one layout box, N
+   commands. Captures the same 92% because flatten is only 2% of the cost, and
+   the display-list boundary is untouched.
+3. **A `Cmd` variant the renderer expands.** Additionally keeps the display
+   list at one command rather than 4096, which buys snapshot readability, a
+   compact scene file, and hit-testing and semantics that see one control
+   instead of 4096. Costs a new variant at the boundary every consumer reads,
+   so it is a design decision rather than an optimisation.
+
 ## Recommendation
 
 Both papers stay deferred — but for a different and better-supported reason
 than §2.5 gave. Their shared purpose is to turn a stroke into a fill. If
 strokes stay distance-based and get banded, we never need that conversion.
 
-1. **Draw waveform-shaped data as columns, not paths.** Min/max per column is a
-   column chart; the existing rect pipeline draws it instanced, antialiased,
-   with no new machinery. Measured **53x cheaper** than the same data as a path
-   at 4096 points (0.22 ms against 11.85 ms), and near-flat in count rather
-   than linear. This settles the highest-volume case — the wavetable editor,
-   the browser's thumbnails, the scopes — with no rendering work at all.
+1. **Draw waveform-shaped data as columns, not paths** — but fix layout first.
+   The existing rect pipeline draws the columns instanced and antialiased with
+   no new machinery, 53x cheaper on the GPU and near-flat in count. The cost
+   moves to taffy, which is 92% of a 3.2 ms CPU frame at 4096 columns, so the
+   work is a layout fast path (above), not a renderer. Full-frame this is 3.5x
+   better than the path today and should be far more once layout stops
+   solving boxes that are already determined.
 2. **Band the existing stroke shader.** Contained: build per-path band lists on
    the CPU at flatten time, upload them beside the segments, have `stroke_fs`
    loop its own band. No new pipeline, no new primitive, and the cull is exact,

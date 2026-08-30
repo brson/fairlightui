@@ -238,6 +238,71 @@ fn main() {
         );
     }
 
+    // The GPU is only half the frame. A path of any length is one node; a
+    // column chart is one node per column, and rebuild-per-frame prices every
+    // one of them through the arena, taffy and flatten.
+    println!("\nCPU: build + layout + flatten, per frame");
+    println!("  points   as a path   as columns");
+    println!("  ------   ---------   ----------");
+    for n in [128usize, 512, 800, 2048, 4096] {
+        let cpu = |f: &dyn Fn(usize) -> DisplayList| {
+            for _ in 0..5 {
+                std::hint::black_box(f(n));
+            }
+            let reps = 40;
+            let t0 = std::time::Instant::now();
+            for _ in 0..reps {
+                std::hint::black_box(f(n));
+            }
+            t0.elapsed().as_secs_f64() * 1e6 / reps as f64
+        };
+        println!("  {n:6}   {:7.0}us   {:8.0}us", cpu(&as_path), cpu(&as_columns));
+    }
+
+    // Which stage a column chart's CPU cost lands in decides what a primitive
+    // would have to replace: taffy solving a flexbox problem for boxes whose
+    // positions are pure arithmetic, or flatten writing the commands.
+    println!("\nwhere a 4096-column frame's CPU time goes");
+    let stage = |f: &dyn Fn()| {
+        for _ in 0..5 {
+            f();
+        }
+        let t0 = std::time::Instant::now();
+        for _ in 0..40 {
+            f();
+        }
+        t0.elapsed().as_secs_f64() * 1e6 / 40.0
+    };
+    let cols = |b: &mut Builder| {
+        let cw = W as f32 / 4096.0;
+        for i in 0..4096usize {
+            let a = sample(i, 4096);
+            let (lo, hi) = (a.min(1.0 - a), a.max(1.0 - a));
+            b.leaf(Node::fill(
+                Style::stack()
+                    .at(i as f32 * cw, lo * H as f32)
+                    .size(cw, ((hi - lo) * H as f32).max(1.0)),
+                Color::WHITE,
+            ));
+        }
+    };
+    let build_only = stage(&|| {
+        let mut b = Builder::new();
+        std::hint::black_box(b.build(Node::new(Style::stack().fill()), cols));
+    });
+    let with_layout = stage(&|| {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), cols);
+        let mut m = FixedMetrics::default();
+        std::hint::black_box(layout::solve(tree, Size::new(W as f32, H as f32), &mut m));
+    });
+    let all = stage(&|| {
+        std::hint::black_box(as_columns(4096));
+    });
+    println!("    build            {build_only:7.0}us");
+    println!("    + layout         {with_layout:7.0}us   (layout alone: {:.0}us)", with_layout - build_only);
+    println!("    + flatten        {all:7.0}us   (flatten alone: {:.0}us)", all - with_layout);
+
     // Bands are perpendicular to the ray and the shader casts along both axes,
     // so what a banded fill would cost is set by the worse direction.
     for (name, list) in [
