@@ -19,15 +19,15 @@ design document; the reasoning is recorded there in §2.
 | Kilgard & Bolz, *GPU-accelerated Path Rendering*, ACM TOG 31(6), 2012 | "Stencil, then Cover" — the `NV_path_rendering` model. |
 | Ganacim, Lima, de Figueiredo & Nehab, *Massively-Parallel Vector Graphics*, SIGGRAPH Asia 2014 | Shortcut-tree acceleration structure with parallel construction. |
 | Li, Hou & Zhou, *Efficient GPU Path Rendering Using Scanline Rasterization*, SIGGRAPH Asia 2016 | Work-efficient scanline rasterization on GPU. |
-| Levien & Uguray, *GPU-friendly Stroke Expansion*, arXiv:2405.00127 | The Vello/piet-gpu stroking algorithm; Euler-spiral parallel curves. **[design — considered, deferred]** |
-| Kilgard, *Polar Stroking: New Theory and Methods for Stroking Paths*, arXiv:2007.00308 | **[design — considered, deferred]** |
+| Levien & Uguray, *GPU-friendly Stroke Expansion*, arXiv:2405.00127 | The Vello/piet-gpu stroking algorithm; Euler-spiral parallel curves, output as line or arc segments for a nonzero-winding fill. Read in full and **not adopted**: its parallel form solves expansion, which at our scale is free, and a banded distance-based stroke never needs the stroke-to-fill conversion it exists to perform. **[report — read, measured, not adopted; `report-gpu-stroking.md`]** |
+| Kilgard, *Polar Stroking: New Theory and Methods for Stroking Paths*, arXiv:2007.00308 | Stroke as a quad tessellation with a non-recursive facet-angle bound. Read in full and **not adopted**: the quads bow-tie, and the paper's own remedy is proper quad rasterization via geometry shaders, which WebGPU does not have. **[report — read, not adopted; `report-gpu-stroking.md`]** |
 | Wörister, Steinlechner, Maierhofer & Tobler, *Lazy Incremental Computation for Efficient Scene Graph Rendering* (draft), VRVis Research Center, Vienna, 2013 | Dependency graph synthesized from a scene graph enables in-place incremental render-cache updates. Documents that WPF and Open Inventor must rebuild a whole cache on any change. **[design]** |
 
 ## Text rendering
 
 | Citation | Notes |
 |---|---|
-| Lengyel, *GPU-Centered Font Rendering Directly from Glyph Outlines*, JCGT 6(2), 31–47, 2017 — <http://jcgt.org/published/0006/02/02/> (CC BY-ND 3.0) | The Slug algorithm. Atlas-free, resolution-independent antialiased glyph rendering from Bézier outlines. **[design — adopted; see §2.1 and Appendix A]** |
+| Lengyel, *GPU-Centered Font Rendering Directly from Glyph Outlines*, JCGT 6(2), 31–47, 2017 — <http://jcgt.org/published/0006/02/02/> (CC BY-ND 3.0) | The Slug algorithm. Atlas-free, resolution-independent antialiased glyph rendering from Bézier outlines. Adopted for text, and its winding test later reused for **filled paths** — the line-segment case, where the eight-class table collapses to a straddle test and what survives is the fractional coverage. **[design — adopted; see §2.1 and Appendix A]** |
 | Lengyel, I3D 2018 presentation slides for the above | |
 | Lengyel, *GPU Font Rendering: Current State of the Art* — <https://terathon.com/font_rendering_sota_lengyel.pdf> | Survey; useful comparison of atlas / SDF / MSDF / direct-outline approaches. |
 

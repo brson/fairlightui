@@ -140,3 +140,7 @@ that is not a Rust binary, or to inspect a dump. `cargo run -p fairlightui-io
 - `fairlightui_view::SceneFile::open(path)` -- an `App` that is a file.
 - `fairlightui_view::Args` -- the parsed flags; `FLAGS` is the help text.
 - `fairlightui_view::demo` -- the compressor demo, hosted by the bare viewer.
+
+What to draw *inside* the scene, and which primitive to reach for, is
+`botdocs/fairlightui-authoring.md` §7. The one non-obvious rule: a waveform is
+a `Node::columns` series, not a path.

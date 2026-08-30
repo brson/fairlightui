@@ -40,6 +40,13 @@ Three claims, each measured rather than assumed:
    14 of the 24 colors in its theme exist only to sustain that forgery. They
    cannot respond to the light-angle slider, because they are painted.
 
+Claim 2's count — "four stroke-only paths, one image" — was taken across the
+whole workspace and is the reason the path renderer was built for two-segment
+knob pointers. It is also the count that expired: the *other* UIs want waveforms,
+EQ curves and envelopes, which are many-point paths, and reading them is what
+produced `report-gpu-stroking.md`. A surface measurement is only as durable as
+the set of UIs it was taken over.
+
 ---
 
 ## 2. What the papers changed
@@ -775,17 +782,22 @@ Small, single-purpose, permissive. No integrated vendor stack.
 | Layer | Crate | License | Why |
 | --- | --- | --- | --- |
 | Layout | **taffy** 0.10 | MIT | Already in our `Cargo.lock` (Slint pulls it in). Covers flex row/column, gap, padding, align, grow, %, and `position: absolute` with 4-sided inset — which is exactly the `x: inset; width: parent.width - inset*2` idiom throughout the knob and panel rims. Text measured via `compute_layout_with_measure`. |
-| Text shaping/layout/editing | **parley** | Apache-2.0/MIT | Shaping, line breaking, bidi, and `parley::editing` (`Cursor`, `Selection`, `PlainEditor`, IME). Removes the largest single effort item. |
+| Text shaping/layout/editing | **parley**, deferred | Apache-2.0/MIT | Shaping, line breaking, bidi, and `parley::editing`. Not yet a dependency: M2 ships one-line layout over skrifa advances, and `Shaper` is the seam parley slots into. Needed for text input. |
 | Glyph outlines | **skrifa** | Apache-2.0/MIT | Outline extraction for Slug's curve/band textures. |
 | Glyph rasterization | **Slug**, ported to WGSL | patent public domain 2026-03-17; MIT reference shaders | §2.1. `sluggrs` is an existing WGSL/wgpu port. |
-| Path tessellation | **lyon** | MIT/Apache-2.0 | Four stroke-only polylines. |
+| Path tessellation | ~~**lyon**~~ **none** | — | Never used. `fairlightui-core/src/path.rs` flattens curves in about 300 lines; the shader does the rest, by distance for a stroke and by winding for a fill. See `report-gpu-stroking.md`. |
 | GPU | **wgpu** | MIT/Apache-2.0 | Not glow: OpenGL has no HDR swapchain on any of our targets. See §3A.3. |
 
 **Not femtovg.** The earlier report proposed it as a bootstrap. With Slug for
-text and lyon for four paths, femtovg's remaining job is nothing, and pulling
-it in would re-introduce a canvas abstraction between us and the G-buffer that
-we would then have to fight — which is the exact shape of the problem we are
-leaving. Instanced rects are a day of shader work.
+text and the shader doing paths directly, femtovg's remaining job is nothing,
+and pulling it in would re-introduce a canvas abstraction between us and the
+G-buffer that we would then have to fight — which is the exact shape of the
+problem we are leaving. Instanced rects are a day of shader work.
+
+**And not lyon either, in the end.** It was in this table for "four stroke-only
+polylines" and was never added. Flattening is ~300 lines in `path.rs`, and both
+the stroke and the fill are fragment-shader work over the flattened segments, so
+there was nothing left for a tessellator to do.
 
 **Not vello, yet.** The right long-term rasterizer and permissively licensed,
 but as of 2026 `vello_hybrid` is `0.0.x` with no API stability guarantees and
@@ -884,6 +896,14 @@ Scrolling, virtualized lists, images, text input, focus and keyboard routing,
 an AccessKit backend, animations, multi-window and popups. All are post-MVP
 and all are needed before `synth4-wt-app` can move.
 
+Three things ended up in scope that this list did not anticipate, all from
+reading the other UIs in the repo rather than from the compressor: **filled
+paths**, **bands on the stroke shader**, and a **column series primitive**. The
+first is a capability the MVP genuinely did not need; the other two are what
+make many-point paths affordable, and were built once measurement showed the
+stroke shader cost `area x segments`. Recorded in
+`botdocs/report-gpu-stroking.md` and not charged to the MVP schedule.
+
 (An earlier revision of this list also said "wgpu", from when the backend was
 meant to be glow. §3A.3 reversed that: wgpu *is* the backend, because OpenGL
 cannot deliver HDR output on any target we care about.)
@@ -907,14 +927,23 @@ cannot deliver HDR output on any target we care about.)
 | M0 | Core data model, taffy, display-list flattening, snapshot harness. No GPU. | 2 wk | **Done.** Compressor layout reproduced as a snapshot, checked by hand against the source arithmetic. |
 | M1a | Scene file: display list, materials, rig. | 0.5 wk | **Done.** Byte-identical render after a round trip. |
 | M1b | Viewer: window, PNG output, scene dump. | 0.5 wk | **Done.** Window confirmed on hardware; the PNG path needs no display. |
-| M1c | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms. | 2 wk | **Done for rects.** Verified by offscreen render and pixel assertions. |
+| M1c | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms. | 2 wk | **Done.** Rects, glyphs, stroked and filled paths, column series. Verified by offscreen render and pixel assertions. |
 | M1d | Viewer as a tool: file watch and hot reload, rig controls, G-buffer inspector. | 0.5 wk | A palette or rig change is visible without a rebuild. |
 | M2 | Text: glyph outlines, Slug shader in WGSL. | 2-3 wk | **Done.** Labels render at arbitrary fractional scale from outlines, no atlas; verified at 12.0/23.7/47.3 px and by a counter staying hollow. |
 | M3 | Interactions, hit-test, intents, CLAP gestures, paths. | 1-2 wk | **Input and paths done**, CLAP adapter outstanding. Knob, sliders and tabs are live, the knob has its pointer, and the whole input loop is tested with no window and no GPU. |
+| M4a | Get a wgpu surface out of the baseview window the plugin already parents to its host. | ? | **The one open unknown.** baseview is pinned to `raw-window-handle` 0.5 and wgpu 24 wants 0.6; see the progress file. |
 | M4 | Widget set, port the compressor, delete the list above, ship. | 1-2 wk | Plugin runs on fairlightui; Slint removed from `synth4-effects`. |
 
-**9-12 weeks to MVP.** M0 through M1c, M2, and M3's input half are done. The line counts are modest;
-the schedule is dominated by pixel alignment, drag feel and text quality.
+**9-12 weeks to MVP.** M0 through M1c, M2, and M3's input half are done, and
+the renderer has since gone beyond its M1c exit criterion — banded strokes,
+filled paths and a column series, none of which the MVP asked for, all of which
+came out of reading the other UIs in the repo. See
+`botdocs/report-gpu-stroking.md`.
+
+What is *not* done is shipping any of it. `synth4-effects` still depends on
+Slint. The schedule was expected to be dominated by pixel alignment, drag feel
+and text quality; the remaining risk has turned out to be narrower than that and
+sits almost entirely in M4a.
 
 Parity with Slint was dropped as a goal partway through, so M0's original exit
 criterion — matching Slint's geometry within a pixel — was retired in favour of

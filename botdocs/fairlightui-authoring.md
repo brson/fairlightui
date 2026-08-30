@@ -232,7 +232,38 @@ cat crates/fairlightui-widgets/tests/snapshots/compressor_main.txt
 
 ---
 
-## 7. Rules of thumb
+## 7. What you can draw
+
+Colour is most of this guide because it is where the toolkit is unusual. The
+shape vocabulary is small and worth listing, mostly so the last row is not
+rediscovered the hard way.
+
+| | for | note |
+| --- | --- | --- |
+| `Node::fill` / `Node::rounded` | panels, tracks, meter fills, knobs | a radius of half the size is a circle |
+| `Node::text` | every label | `Overflow::Elide` truncates with an ellipsis; pair it with `.shrink(1.0)` |
+| `Node::path` | a knob pointer, an EQ curve, an envelope | normalized 0-to-1 viewbox mapped onto the node's rect |
+| `Node::filled_path` | a shaded region, a thumbnail | `.stroked(..)` adds an outline to the same path |
+| `Node::columns` | **waveforms, scopes, spectra** | see below |
+
+**Do not draw a waveform as a path.** It is the one place the obvious choice is
+the expensive one. A `Node::columns` series takes min/max pairs and the engine
+decides how many columns to draw from the width it ends up with, so the cost is
+flat in sample count and a longer buffer is free. The same data as a stroked
+polyline is linear in points and a 4096-sample frame costs most of a 60 Hz
+budget. Numbers in `botdocs/report-gpu-stroking.md`.
+
+Paths are for curves that are genuinely curves — an EQ response, an ADSR
+envelope, an indicator line. Those are tens to hundreds of segments and cheap.
+
+**Relief applies to all of them.** A path and a column series carry a `Surface`
+like anything else, so a filled shape can be engraved or a waveform can sit
+proud of its inset. That is the point of the toolkit and it is easy to forget
+for anything that is not a rectangle.
+
+---
+
+## 8. Rules of thumb
 
 - Author albedo by eye. There is no scaling to compensate for.
 - If `Albedo::hex` will not compile, the thing glows. Use `Emission`.
@@ -242,3 +273,7 @@ cat crates/fairlightui-widgets/tests/snapshots/compressor_main.txt
   almost never is.
 - Darken the room, not the paint.
 - Check the swatch sheet before arguing with a colour.
+- A waveform is a column series, not a path.
+- Ask the engine for geometry rather than recomputing it. Anything that
+  hardcodes a font metric or a resolved size will agree with the tests, which
+  use fixed metrics, and be wrong on screen.

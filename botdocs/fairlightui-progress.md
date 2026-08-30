@@ -6,17 +6,25 @@ Status against the milestones in `botdocs/fairlightui-design.md`.
 
 **Done.** No GPU, no window, no font, no synth4 dependency.
 
+M0's own contents are below. The table is kept current for the whole toolkit,
+because it is the cheapest answer to "how big is this thing".
+
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 4900 | geometry, colour, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
-| `fairlightui-widgets` | 1725 | theme, materials, knob, meters, sliders, panel, button, plus the compressor port |
-| `fairlightui-gpu` | 1294 | wgpu renderer and shaders |
-| `fairlightui-view` | 989 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
-| `fairlightui-test` | 392 | snapshot harness, UX audit |
-| `fairlightui-io` | 311 | the scene file format |
+| `fairlightui-core` | 6930 | geometry, colour, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
+| `fairlightui-gpu` | 2230 | wgpu renderer and shaders |
+| `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
+| `fairlightui-widgets` | 1020 | theme, materials, knob, meters, sliders, panel, button |
+| `fairlightui-view` | 990 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
+| `fairlightui-test` | 390 | snapshot harness, UX audit |
+| `fairlightui-io` | 360 | the scene file format |
 
-186 tests plus two ignored window tests, clippy clean. `fairlightui-core`'s
-entire default dependency tree is one crate: taffy.
+**351 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
+entire default dependency tree is still one crate: taffy.
+
+The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
+a shipping UI. Nothing in the repo runs on fairlightui yet; see
+"What stands between this and a plugin" at the end.
 
 ### Exit criterion
 
@@ -81,10 +89,20 @@ fairlightui semantics, documented where they are defined.
    or warn, or leave it, is now a design choice rather than a fidelity
    question — and the redesign may simply give the panel more room.
 
-3. **Text metrics are a stub.** `FixedMetrics` gives a deterministic advance
-   of half the font size, which is what makes snapshots hermetic. Every
-   text-driven dimension is therefore self-consistent but not typographically
-   real. Parley lands in M2 and the snapshots move with it.
+3. **Snapshots are measured with `FixedMetrics`, not with the shipping font.**
+   This started as "text metrics are a stub, parley lands in M2 and the
+   snapshots move with it". M2 landed, parley was deferred, and real metrics
+   arrived through `Shaper` — but the snapshots still use `FixedMetrics`
+   deliberately, because hermetic geometry is worth more than typographic
+   realism in a diff.
+
+   The residual hazard is real and has bitten once. `scale_mark` computed a
+   label's height as `font.size * 1.2`, which is exactly the `FixedMetrics`
+   line-height ratio and not Roboto's ~1.17, so it agreed with every snapshot
+   and disagreed with the only build that ships. Anything that hardcodes a
+   metric will pass its tests and be wrong on screen. The defence is to ask the
+   engine rather than to reproduce it — which is what `Place` now does for that
+   case.
 
 ## HDR
 
@@ -517,7 +535,13 @@ Two benches guard the rebuild-per-frame bet. Numbers and analysis live in
 cargo run --release -p fairlightui-view --example bench   # one scene
 cargo run --release -p fairlightui-view --example scale   # cost vs node count
 cargo run --release -p fairlightui-view --example stages  # which stage
+cargo run --release -p fairlightui-gpu  --example stroke_cost  # the GPU side
 ```
+
+The fourth is newer and measures the renderer rather than the rebuild: what a
+many-segment path costs stroked, filled, and as a column series, plus the band
+occupancy behind the stroke shader. It prints its adapter, because the absolute
+milliseconds mean nothing without one.
 
 - The compressor: **199 us, 90 commands, 1.2% of a 60 Hz frame.**
 - The wall: **~2.8 us per command, roughly linear, budget gone near 2000-2500
@@ -532,6 +556,12 @@ the frame.
 An earlier claim in the design doc that rebuild would sit "two orders of
 magnitude" below Chrome's incremental layout was optimistic by a factor of ten.
 Corrected in place rather than left to mislead.
+
+**The 2000-2500 command wall is real and has been hit once**, by the obvious
+way to draw a waveform: one node per column costs ~0.7 us each in taffy, so
+4096 columns is 3 ms before anything is drawn. `Cmd::Columns` is the answer,
+and the general lesson is the one §2.2 states — bound what the layout engine
+sees rather than making it cleverer.
 
 ## M3: input, done
 
@@ -620,6 +650,12 @@ side and cheaply, `a_slider_declares_its_track_rather_than_its_thumb`.
 `fairlightui-core/src/path.rs` flattens; `stroke_vs`/`stroke_fs` in the shader
 draw. The knob has its pointer line.
 
+Two later sections extend this one: **bands on the stroke shader**, which turned
+the cost below from linear in segment count to flat, and **filled paths**, which
+added the winding half. The claim in the next paragraph that "a fill is a
+winding test, cheap and exact per curve" is what the fill was eventually built
+on, so it held.
+
 **Flattened, not analytic, and that is not a compromise.** Fair to ask why,
 given glyphs are rasterized from their Beziers directly. Filling and stroking
 are different problems: a fill is a winding test, cheap and exact per curve,
@@ -664,7 +700,8 @@ session that a test needed mutation to prove it was testing anything.
   already there).
 - `LineCap` is carried through but not honoured: min-distance gives round caps
   unconditionally. `Butt` and `Square` need per-segment end handling. Nothing in
-  the ported UIs asks for them.
+  the ported UIs asks for them, and banding did not change this — a band still
+  takes a minimum over its own segments, so the caps stay round.
 
 ## The UI description format: sketched, not built
 
@@ -768,22 +805,28 @@ columns" cleanly, and every column in `sample_list.slint` is a fixed width or a
 stretch — nothing there needs track sizing at all. Revisit when a genuinely
 content-sized column appears.
 
-### Shapes, still outstanding
+### Shapes, read off the same sources
 
-Read off the same sources, and none of it is built:
+All three of the shape gaps this section originally listed have since been
+built, each with its own section below: **`Cmd::Columns`**, **bands on the
+stroke shader**, and **filled paths**. The costs are in
+`botdocs/report-gpu-stroking.md`.
 
-- **Paths do not scale.** `stroke_fs` loops over every segment of a path for
-  every fragment in the path's bounding box, and `stroke_vs` emits one quad
-  over the whole node rect. Two segments for a knob pointer is free; an
-  2048-point wavetable frame in an 800x200 box costs **35% of a 60 Hz budget,
-  measured**, and 4096 points costs 71%. Every audio-shaped display in this
-  repo — waveform, EQ curve, envelope, scope — is a many-point path, so this is
-  the wall between drawing a device panel and drawing audio.
-  Both deferred stroking papers have been read against our pipeline and the
-  costs measured: **`botdocs/report-gpu-stroking.md`**. Neither is needed.
-  Waveform-shaped data does not want a path at all and `Cmd::Columns` now draws
-  it; the stroke shader has been banded and went from linear in segment count
-  to flat; and paths can now be filled.
+What is still missing, and still read off the same UIs:
+
+- **No image primitive**, which `waveform.slint` uses today by rendering on the
+  CPU. `Paint::Image` is in the design's data model and not in the code. Worth
+  re-checking whether `Cmd::Columns` has retired the need before building it —
+  the wavetable display is exactly the case columns were added for.
+- **No subtree dimming.** `layer_panel.slint` dims disabled and muted rows with
+  `opacity`. Alpha-compositing an already-lit subtree fights the deferred pass;
+  the physically honest version is an irradiance multiplier. Worth settling
+  before the easy wrong version gets added.
+- **No scroll container.** `Role::ScrollArea` and `Actions::SCROLL` are
+  declared and unused. Per §2.2 this is one feature with virtualization rather
+  than two — a scroll offset alone invites a 10k-row tree that
+  rebuild-per-frame cannot afford. This is the largest single piece left, and
+  it is what unblocks `synth4-wt-app` and the browser rather than the plugin.
 
 ## Filled paths
 
@@ -919,19 +962,46 @@ Decimation reduces by min and max rather than averaging, because a waveform
 exists to show its peaks; a zero-width span still draws a centre line, because
 silence should read as silence rather than as nothing.
 
-## Not started
+## What stands between this and a plugin
 
-M1d (viewer as a tool: file watch and hot reload, rig controls, G-buffer
-inspector), M3 (input routing, CLAP gestures, lyon paths), M4 (ship the
-plugin).
+The toolkit's capability is now ahead of its deployment. `synth4-effects` still
+depends on Slint; nothing in the repo runs on fairlightui, and the compressor
+"port" is a test fixture plus a demo scene. That inverts the priority — the
+risk of adding more capability is finding out late that something structural
+does not work inside a host.
 
-Known gaps in what renders today:
+Three things, and only the first is an unknown.
 
-- **Paths are not drawn**, so the knob's pointer line is missing. That is M3.
-- **Ambient occlusion is not ported** from the old `postfx.rs`. It is the one
-  real regression against the Slint pipeline.
-- The demo's emission swatch strip overlaps the meter labels. A demo layout
-  problem, not a renderer one.
+**1. The window.** `synth4-clap/src/gui.rs` already parents a baseview window to
+the DAW and hands it to Slint. Swapping in a fairlightui `Renderer` means
+creating a wgpu surface from baseview's handle, and the versions do not line up:
 
-The config and FX views of the compressor are also unported; they are further
-grids of `config_slider`, which is covered by its own snapshot.
+```
+raw-window-handle v0.5.2   <- baseview, pinned at rev 237d323c
+raw-window-handle v0.6.2   <- wgpu 24 -> fairlightui-gpu
+```
+
+Both are in `Cargo.lock` today, and the traits are incompatible, so baseview's
+handle cannot be handed to wgpu as it stands. This is exactly the deferred
+baseview upgrade §3A.3 records, left over from dropping OpenGL for wgpu. Either
+bump baseview to a rev on 0.6, or translate the handle by hand — small, but
+unsafe, and worth knowing which is needed. **Spike this before anything else:
+it is the one remaining thing that could change the plan.**
+
+**2. The CLAP adapter**, carried over from M3. `Begin`/`End` map to
+`begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot record
+automation from the UI. Fully specified, small.
+
+**3. Ambient occlusion**, which lives in `synth4-gui/src/postfx.rs` and was
+never ported. The one recorded visual regression against the Slint pipeline.
+
+The compressor's config and FX views are also unported. They are further grids
+of `config_slider`, covered by its own snapshot, and mechanical.
+
+## Post-MVP, in rough order of what unblocks most
+
+Scroll and virtualization (one feature, §2.2) unblocks `synth4-wt-app` and the
+browser. Then subtree dimming, an image primitive if columns has not retired the
+need, animation, and text input. M1d — the viewer as a tool, with file watch and
+hot reload, rig controls and a G-buffer inspector — remains unbuilt and would
+pay for itself during the pixel work.
