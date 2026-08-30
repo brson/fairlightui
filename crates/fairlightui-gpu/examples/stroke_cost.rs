@@ -84,6 +84,21 @@ fn as_columns(n: usize) -> DisplayList {
     })
 }
 
+/// The same waveform as a `Paint::Columns` series: one node, expanded against
+/// the resolved rect at flatten time. What `as_columns` costs without paying
+/// taffy for boxes that are not laying anything out.
+fn as_series(n: usize) -> DisplayList {
+    solve(|b| {
+        let values: Vec<Column> = (0..n)
+            .map(|i| {
+                let a = sample(i, n);
+                Column::new(a.min(1.0 - a), a.max(1.0 - a))
+            })
+            .collect();
+        b.leaf(Node::columns(Style::inset_fill(0.0), values, Color::WHITE));
+    })
+}
+
 /// Just the backdrop: everything the frame costs that is not the waveform.
 fn baseline() -> DisplayList {
     solve(|_| {})
@@ -236,7 +251,9 @@ fn main() {
         let path_list = as_path(n);
         let segs = segments_of(&path_list);
         let p = time_ms(&mut r, &path_list, iters);
-        let c = time_ms(&mut r, &as_columns(n), iters);
+        // The series, not the node-per-column version: it is what would ship,
+        // and past the viewport width it draws fewer rects for the same data.
+        let c = time_ms(&mut r, &as_series(n), iters);
         println!(
             "  {n:6}   {segs:8}   {p:7.3}   {:8.3}   {:6.1}%   {c:10.3}   {:8.3}",
             p - base,
@@ -249,8 +266,8 @@ fn main() {
     // column chart is one node per column, and rebuild-per-frame prices every
     // one of them through the arena, taffy and flatten.
     println!("\nCPU: build + layout + flatten, per frame");
-    println!("  points   as a path   as columns");
-    println!("  ------   ---------   ----------");
+    println!("  points   as a path   columns as nodes   Paint::Columns   commands");
+    println!("  ------   ---------   ----------------   --------------   --------");
     for n in [128usize, 512, 800, 2048, 4096] {
         let cpu = |f: &dyn Fn(usize) -> DisplayList| {
             for _ in 0..5 {
@@ -263,7 +280,13 @@ fn main() {
             }
             t0.elapsed().as_secs_f64() * 1e6 / reps as f64
         };
-        println!("  {n:6}   {:7.0}us   {:8.0}us", cpu(&as_path), cpu(&as_columns));
+        println!(
+            "  {n:6}   {:7.0}us   {:14.0}us   {:12.0}us   {:8}",
+            cpu(&as_path),
+            cpu(&as_columns),
+            cpu(&as_series),
+            as_series(n).len()
+        );
     }
 
     // Which stage a column chart's CPU cost lands in decides what a primitive

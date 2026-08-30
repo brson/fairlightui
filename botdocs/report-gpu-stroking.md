@@ -301,12 +301,55 @@ Two consequences, and the second is the stronger argument:
   do. Unmeasured, but it would make the cost independent of sample count
   entirely.
 
-Whether the expansion stops at `Paint` (flatten emits N `Cmd::Rect`s, boundary
-untouched, and flatten is only 2% of the cost) or goes further to a `Cmd`
-variant the renderer expands (display list stays one command, so snapshots stay
-readable, the scene file stays compact, and hit-testing and semantics see one
-control rather than 4096) is a separate call — a design decision about the
-boundary every consumer reads, not an optimisation.
+### Built, and measured
+
+`Paint::Columns` is implemented: `node.rs` carries the variant, `emit_columns`
+in `display.rs` expands it against `layout.rect(id)`, and decimation reduces by
+min and max to one column per pixel of resolved width.
+
+| points | as a path | columns as nodes | `Paint::Columns` | commands |
+| --- | --- | --- | --- | --- |
+| 128 | 3 µs | 42 µs | 5 µs | 129 |
+| 512 | 8 µs | 355 µs | 12 µs | 513 |
+| 800 | 8 µs | 186 µs | 18 µs | 801 |
+| 2048 | 20 µs | 1445 µs | 32 µs | 801 |
+| 4096 | 41 µs | 3013 µs | 48 µs | 801 |
+
+**61x faster than one node per column at 4096 points, and flat in sample
+count** — 2048 and 4096 both produce 801 commands because the viewport is 800
+wide, so a longer buffer costs nothing to display. Full-frame at 4096 points,
+against 11.9 ms for the same data as a path:
+
+    0.05 ms CPU + 0.21 ms GPU = 0.26 ms, about 1.6% of a 60 Hz frame
+
+Verified visually as well as numerically: 4096 samples decimated to 516 columns
+in a box the widget never chose — `grow(1.0)` beside a fixed sidebar — renders
+as a correct envelope.
+
+### The one thing it gives up
+
+Expanding at flatten means the column count is chosen against the **logical**
+width. Every other primitive is resolution independent under `Fit`: glyph
+outlines are placed after the fit, and `path.rs` flattens after it so zooming
+subdivides further. A column series has already been reduced to rects by then,
+so `fitted` can only make the columns wider — on a 2x display, half the detail
+the panel could show.
+
+That is the concrete argument for escalating to a **`Cmd::Columns` the renderer
+expands**, which this report previously listed only for display-list size and
+snapshot readability. Those still apply — one command instead of 801, and a
+scene file carrying data rather than geometry — but resolution independence is
+the one that is a correctness claim rather than a convenience.
+
+The escalation is not large. `values` are normalized, so `fitted` only scales
+the rect; `hit.rs` reads semantics and does not change; the serde derive is
+automatic and the scene file shrinks; `snapshot()` gets *better*, one line
+instead of 801. The real work is `upload` in `fairlightui-gpu` expanding to
+rect instances, which is the loop `emit_columns` already is.
+
+Pinned meanwhile by
+`a_zoomed_series_keeps_its_columns_rather_than_gaining_detail`, so changing it
+is a visible decision rather than a silent one.
 
 ## Recommendation
 

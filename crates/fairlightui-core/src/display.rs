@@ -35,7 +35,7 @@ use std::sync::Arc;
 use crate::color::{Brush, Color};
 use crate::geom::{Corners, Rect, Size};
 use crate::layout::Layout;
-use crate::node::{Border, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree};
+use crate::node::{Border, Column, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::surface::{MaterialId, Profile, Surface};
 use crate::text::TextSpec;
@@ -423,6 +423,66 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                 });
             }
         }
+        Paint::Columns { values, brush } => {
+            emit_columns(values, *brush, rect, physical, node.id, out);
+        }
+    }
+}
+
+/// The thinnest a column is drawn, in logical pixels.
+///
+/// A span of zero is silence, and silence should read as a centre line rather
+/// than as nothing at all.
+const MIN_COLUMN_SPAN: f32 = 1.0;
+
+/// Expand a column series against the box layout arrived at.
+///
+/// **How many columns to draw is decided here**, and it has to be: the right
+/// number is one per pixel of the resolved width, which nothing before layout
+/// knows. A 4096-sample waveform in a 200px box draws 200 columns, each
+/// reducing its group by min and max — twenty columns to a pixel would be
+/// wasted work that also aliases, and averaging instead of min/max would flatten
+/// exactly the peaks a waveform exists to show.
+///
+/// Consequently the command count is bounded by the width, not by the length of
+/// the data, so a longer buffer costs nothing to display.
+fn emit_columns(
+    values: &[Column],
+    brush: Brush,
+    rect: Rect,
+    physical: Physical,
+    id: Option<Id>,
+    out: &mut DisplayList,
+) {
+    if values.is_empty() || rect.w <= 0.0 || brush.is_invisible() {
+        return;
+    }
+    let n = values.len().min(rect.w.ceil() as usize).max(1);
+    let cw = rect.w / n as f32;
+
+    for i in 0..n {
+        // Since `n <= values.len()`, consecutive bounds differ by at least
+        // `values.len() / n >= 1`, so no group is ever empty.
+        let (start, end) = (i * values.len() / n, (i + 1) * values.len() / n);
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for v in &values[start..end] {
+            lo = lo.min(v.lo);
+            hi = hi.max(v.hi);
+        }
+
+        let (mut y, mut h) = (rect.y + lo * rect.h, (hi - lo) * rect.h);
+        if h < MIN_COLUMN_SPAN {
+            y -= (MIN_COLUMN_SPAN - h) / 2.0;
+            h = MIN_COLUMN_SPAN;
+        }
+        out.cmds.push(Cmd::Rect {
+            rect: Rect::new(rect.x + i as f32 * cw, y, cw, h),
+            radius: Corners::ZERO,
+            brush,
+            border: None,
+            physical,
+            id,
+        });
     }
 }
 
@@ -638,6 +698,174 @@ mod tests {
         );
         assert!(lit.is_over_white(), "the lit reading should exceed white: {lit:?}");
         assert!(lit.luminance() > flat.luminance());
+    }
+
+    fn cols(values: &[Column], w: f32, h: f32) -> Vec<Rect> {
+        let vals: Vec<Column> = values.to_vec();
+        let dl = run(
+            move |b| {
+                b.leaf(Node::columns(Style::inset_fill(0.0), vals, Color::WHITE));
+            },
+            Node::new(Style::stack().fill()),
+            w,
+            h,
+        );
+        dl.cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Rect { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_column_series_tiles_its_box_exactly() {
+        let v: Vec<Column> = (0..4).map(|_| Column::new(0.25, 0.75)).collect();
+        let r = cols(&v, 100.0, 40.0);
+        assert_eq!(r.len(), 4);
+        for (i, c) in r.iter().enumerate() {
+            assert_eq!(c.x, i as f32 * 25.0);
+            assert_eq!(c.w, 25.0);
+            assert_eq!((c.y, c.h), (10.0, 20.0));
+        }
+        // No gap and no overlap: the last column ends exactly at the edge.
+        assert_eq!(r[3].x + r[3].w, 100.0);
+    }
+
+    #[test]
+    fn columns_are_normalized_to_whatever_box_layout_gave_them() {
+        // The whole reason this is a paint and not a pile of nodes: the widget
+        // does not know its width, so the same data has to work at any size.
+        let v = vec![Column::new(0.0, 1.0), Column::new(0.5, 0.5)];
+        for (w, h) in [(20.0, 10.0), (200.0, 100.0), (37.0, 63.0)] {
+            let r = cols(&v, w, h);
+            assert_eq!(r.len(), 2);
+            assert_eq!(r[0].h, h, "a full-span column should fill the height at {w}x{h}");
+            assert_eq!(r[0].w, w / 2.0);
+        }
+    }
+
+    #[test]
+    fn more_data_than_pixels_decimates_to_the_width() {
+        // 4096 samples in a 200px box is 200 columns, not twenty to a pixel.
+        // Only flatten can know this, which is the argument for the primitive.
+        let v: Vec<Column> = (0..4096).map(|i| Column::new(i as f32 / 8192.0, 1.0)).collect();
+        assert_eq!(cols(&v, 200.0, 50.0).len(), 200);
+        assert_eq!(cols(&v, 40.0, 50.0).len(), 40);
+        // Cost is bounded by the box, so a longer buffer displays for free.
+        let longer: Vec<Column> = (0..40_000).map(|_| Column::new(0.4, 0.6)).collect();
+        assert_eq!(cols(&longer, 200.0, 50.0).len(), 200);
+    }
+
+    #[test]
+    fn decimation_reduces_by_extremes_rather_than_averaging() {
+        // A waveform exists to show its peaks. Four samples into two columns:
+        // the second group holds the outlier and must keep it.
+        let v = vec![
+            Column::new(0.4, 0.6),
+            Column::new(0.45, 0.55),
+            Column::new(0.0, 1.0),
+            Column::new(0.49, 0.51),
+        ];
+        let r = cols(&v, 2.0, 100.0);
+        assert_eq!(r.len(), 2);
+        assert!((r[0].y - 40.0).abs() < 0.01 && (r[0].h - 20.0).abs() < 0.01, "{:?}", r[0]);
+        assert_eq!((r[1].y, r[1].h), (0.0, 100.0), "the peak was averaged away");
+    }
+
+    #[test]
+    fn fewer_columns_than_pixels_are_not_upsampled() {
+        let v = vec![Column::new(0.0, 1.0); 3];
+        let r = cols(&v, 90.0, 10.0);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].w, 30.0);
+    }
+
+    #[test]
+    fn silence_draws_a_line_rather_than_nothing() {
+        let v = vec![Column::new(0.5, 0.5); 2];
+        let r = cols(&v, 10.0, 100.0);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].h, MIN_COLUMN_SPAN);
+        // Centred on where the span was, not hanging off it.
+        assert_eq!(r[0].y + r[0].h / 2.0, 50.0);
+    }
+
+    #[test]
+    fn an_empty_or_invisible_series_draws_nothing() {
+        assert!(cols(&[], 100.0, 20.0).is_empty());
+        let dl = run(
+            |b| {
+                b.leaf(Node::columns(
+                    Style::inset_fill(0.0),
+                    vec![Column::new(0.0, 1.0)],
+                    Color::TRANSPARENT,
+                ));
+            },
+            Node::new(Style::stack().fill()),
+            50.0,
+            50.0,
+        );
+        assert!(dl.is_empty());
+    }
+
+    #[test]
+    fn a_zoomed_series_keeps_its_columns_rather_than_gaining_detail() {
+        // Pins a real limitation of expanding at flatten rather than at the
+        // Cmd level. Every other primitive is resolution independent under the
+        // fit -- glyphs come from outlines placed after it, paths are flattened
+        // after it and subdivide further -- but a column series has already
+        // been reduced to rects by then, so `fitted` can only make the columns
+        // wider. On a 2x display that is half the detail the panel could show.
+        //
+        // The fix is a `Cmd::Columns` the renderer expands, which would let the
+        // count be chosen against device pixels. Until then this is the
+        // behaviour, and it is here so that changing it is a visible decision.
+        let v: Vec<Column> = (0..400).map(|i| Column::new(i as f32 / 800.0, 1.0)).collect();
+
+        let at_100 = cols(&v, 100.0, 20.0);
+        let at_200 = cols(&v, 200.0, 20.0);
+        assert_eq!((at_100.len(), at_200.len()), (100, 200));
+
+        let zoomed = {
+            let vals = v.clone();
+            let dl = run(
+                move |b| {
+                    b.leaf(Node::columns(Style::inset_fill(0.0), vals, Color::WHITE));
+                },
+                Node::new(Style::stack().fill()),
+                100.0,
+                20.0,
+            );
+            dl.fitted(crate::fit::Fit::contain(Size::new(100.0, 20.0), Size::new(200.0, 40.0)))
+        };
+        let n = zoomed.cmds.iter().filter(|c| matches!(c, Cmd::Rect { .. })).count();
+        assert_eq!(n, 100, "zooming should not change the column count today");
+        assert!(n < at_200.len(), "and that is strictly less detail than solving at 200");
+    }
+
+    #[test]
+    fn columns_carry_the_nodes_surface_and_id() {
+        // They are the node, so relief and identity have to survive expansion.
+        let dl = run(
+            |b| {
+                b.leaf(
+                    Node::columns(Style::inset_fill(0.0), vec![Column::new(0.2, 0.8); 2], Color::WHITE)
+                        .id(Id::new("wave"))
+                        .elevation(3.0),
+                );
+            },
+            Node::new(Style::stack().fill()),
+            20.0,
+            20.0,
+        );
+        assert_eq!(dl.cmds.len(), 2);
+        for c in &dl.cmds {
+            let Cmd::Rect { physical, id, .. } = c else { panic!("expected rects") };
+            assert_eq!(physical.elevation, 3.0);
+            assert_eq!(*id, Some(Id::new("wave")));
+        }
     }
 
     #[test]

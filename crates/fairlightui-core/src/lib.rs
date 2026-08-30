@@ -65,8 +65,8 @@ pub mod prelude {
     pub use crate::paint_kind::{Albedo, Emission};
     pub use crate::output::{DisplayInfo, OutputTransform};
     pub use crate::node::{
-        Align, Anchor, Border, Dim, Edges, Id, Justify, Layout, LineCap, Node, NodeId, PathCmd,
-        Place, Position, Stroke, Style, Tree,
+        Align, Anchor, Border, Column, Dim, Edges, Id, Justify, Layout, LineCap, Node, NodeId,
+        PathCmd, Place, Position, Stroke, Style, Tree,
     };
     pub use crate::semantics::{Actions, Role, Semantics};
     pub use crate::surface::{Material, MaterialId, MaterialTable, Profile, Surface};

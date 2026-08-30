@@ -451,6 +451,41 @@ pub enum Paint {
     Fill { brush: Brush, radius: Corners, border: Option<Border> },
     Text { spec: TextSpec, color: Color },
     Path { cmds: Arc<[PathCmd]>, stroke: Stroke },
+    /// A column series: one rectangle per column, from normalized data.
+    ///
+    /// The geometry is a pure function of the node's resolved rect and the
+    /// data, so it is derived at flatten time rather than built as nodes — the
+    /// same arrangement [`Paint::Path`] uses for its viewbox.
+    ///
+    /// This exists because a waveform is *one* layout box. Building a node per
+    /// column instead costs about 0.7us each in taffy, solving a flex problem
+    /// for boxes that are not laying anything out; at 4096 columns that is
+    /// 2.8ms of a 16.7ms frame. See `botdocs/report-gpu-stroking.md`.
+    ///
+    /// **Known limitation.** Expanding at flatten means the column count is
+    /// chosen against the logical width, so a series does not gain detail under
+    /// [`Fit`](crate::fit::Fit) the way glyphs and paths do — on a 2x display
+    /// the columns are twice as wide rather than twice as many. Pinned by
+    /// `a_zoomed_series_keeps_its_columns_rather_than_gaining_detail`; the fix
+    /// is a `Cmd::Columns` the renderer expands after the fit.
+    Columns { values: Arc<[Column]>, brush: Brush },
+}
+
+/// One column of a [`Paint::Columns`] series: the low and high edge of a span,
+/// normalized to the node's box with 0 at the top, as [`PathCmd`]'s viewbox is.
+///
+/// A min/max waveform envelope uses both; a series that grows from a baseline
+/// passes the baseline as one of them.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Column {
+    pub lo: f32,
+    pub hi: f32,
+}
+
+impl Column {
+    pub const fn new(lo: f32, hi: f32) -> Self {
+        Column { lo, hi }
+    }
 }
 
 /// A single scene node.
@@ -496,6 +531,18 @@ impl Node {
 
     pub fn path(style: Style, cmds: impl Into<Arc<[PathCmd]>>, stroke: Stroke) -> Self {
         Node { style, paint: Paint::Path { cmds: cmds.into(), stroke }, ..Default::default() }
+    }
+
+    /// A column series filling this node's box. See [`Paint::Columns`].
+    ///
+    /// Pass every column the data has; how many are actually drawn is decided
+    /// against the resolved width, which only the engine knows.
+    pub fn columns(style: Style, values: impl Into<Arc<[Column]>>, brush: impl Into<Brush>) -> Self {
+        Node {
+            style,
+            paint: Paint::Columns { values: values.into(), brush: brush.into() },
+            ..Default::default()
+        }
     }
 
     pub fn id(mut self, id: Id) -> Self {
