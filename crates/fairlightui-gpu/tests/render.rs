@@ -1953,6 +1953,30 @@ fn bloom_spreads_an_emitter_onto_what_is_around_it() {
 }
 
 #[test]
+fn a_stroked_path_blooms_like_any_other_emitter() {
+    // Every bloom test above drives a rect, and the showcase's waveform is a
+    // stroke. Nothing in the chain is primitive-aware -- a stroke writes
+    // emission to the channel a rect does, and bloom reads the lit result,
+    // which has no idea what drew it -- but "nothing should differ" is worth
+    // one test rather than an argument.
+    //
+    // `emissive_shape` lays a 30px stroke across the middle of a 64px canvas,
+    // so row 58 is clear of it and of its antialiasing.
+    gpu_test!(r, {
+        let list = emissive_shape(1.0, Surface::FLAT.with_emissive(8.0), true);
+        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &list, Lighting::STUDIO);
+        let (x, y) = (W / 2, 58);
+        assert!(
+            lum(&on, x, y) > lum(&off, x, y) + 8,
+            "no halo beside the stroke: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+    });
+}
+
+#[test]
 fn only_what_is_brighter_than_diffuse_white_blooms() {
     // The threshold is 1.0 because `Albedo` cannot exceed 0.9, so no ordinary
     // surface reaches it. A pale panel must not glow.

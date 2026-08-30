@@ -550,11 +550,30 @@ fn shapes(b: Build<'_>, t: f32) {
                 for i in 1..n {
                     cmds.push(PathCmd::LineTo(i as f32 / (n - 1) as f32, sample(i, n, t)));
                 }
-                b.leaf(Node::path(
-                    Style::stack().grow(1.0),
-                    Arc::from(cmds),
-                    Stroke::new(theme::ACCENT_OUTPUT.chroma, 1.5),
-                ));
+                // A stroke is a surface like any other: emission goes to the
+                // channel a rect's does, and bloom reads the lit result, which
+                // has no idea what drew it.
+                //
+                // 2.5 where the column series next door glows at 1.2, and the
+                // difference is the mip chain rather than taste. Bloom halves
+                // the frame five or six times and a 1.5px stroke is gone after
+                // two, so almost none of its light survives to the tight levels
+                // and the glow has to come from the broad ones. At 1.2 this
+                // lifted the panel 12px away by nothing at all, where the
+                // columns -- which are bulk -- lift it by 30 at 64px. Past
+                // about 4 it stops being a glow and becomes a wash.
+                //
+                // The extra costs no brightness on an SDR panel: emission above
+                // 1.3 is refused as intensity and spent on area instead, which
+                // is the whole point of bloom here. Same line, wider halo.
+                b.leaf(
+                    Node::path(
+                        Style::stack().grow(1.0),
+                        Arc::from(cmds),
+                        Stroke::new(theme::ACCENT_OUTPUT.chroma, 1.5),
+                    )
+                    .surface(theme::emissive(2.5, 0.0, Profile::Flat)),
+                );
                 label(b, "right for a curve, wrong for a waveform", 7.0);
             });
         });
