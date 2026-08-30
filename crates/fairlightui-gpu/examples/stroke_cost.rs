@@ -84,6 +84,21 @@ fn as_columns(n: usize) -> DisplayList {
     })
 }
 
+/// The waveform closed into a filled region. Fills are *not* banded: a winding
+/// ray runs to infinity, so proximity culling is invalid and the band would
+/// have to be perpendicular and full-length. This is what that costs.
+fn as_fill(n: usize) -> DisplayList {
+    solve(|b| {
+        let mut cmds = Vec::with_capacity(n + 2);
+        cmds.push(PathCmd::MoveTo(0.0, 0.5));
+        for i in 0..n {
+            cmds.push(PathCmd::LineTo(i as f32 / (n - 1) as f32, sample(i, n)));
+        }
+        cmds.push(PathCmd::LineTo(1.0, 0.5));
+        b.leaf(Node::filled_path(Style::inset_fill(0.0), Arc::from(cmds), Color::WHITE));
+    })
+}
+
 /// The same waveform as a `Paint::Columns` series: one node, expanded against
 /// the resolved rect at flatten time. What `as_columns` costs without paying
 /// taffy for boxes that are not laying anything out.
@@ -245,8 +260,8 @@ fn main() {
     let base = time_ms(&mut r, &baseline(), iters);
     println!("backdrop only: {base:.3} ms  (subtracted below as fixed frame cost)\n");
 
-    println!("  points   segments   path ms   marginal   % frame   columns ms   marginal");
-    println!("  ------   --------   -------   --------   -------   ----------   --------");
+    println!("  points   segments   path ms   marginal   % frame   fill ms   marginal   columns marginal");
+    println!("  ------   --------   -------   --------   -------   -------   --------   ----------------");
     for n in [2usize, 32, 128, 256, 512, 800, 1600, 2048, 4096] {
         let path_list = as_path(n);
         let segs = segments_of(&path_list);
@@ -254,10 +269,12 @@ fn main() {
         // The series, not the node-per-column version: it is what would ship,
         // and past the viewport width it draws fewer rects for the same data.
         let c = time_ms(&mut r, &as_series(n), iters);
+        let fl = time_ms(&mut r, &as_fill(n), iters);
         println!(
-            "  {n:6}   {segs:8}   {p:7.3}   {:8.3}   {:6.1}%   {c:10.3}   {:8.3}",
+            "  {n:6}   {segs:8}   {p:7.3}   {:8.3}   {:6.1}%   {fl:7.3}   {:8.3}   {:16.3}",
             p - base,
             (p - base) / 16.7 * 100.0,
+            fl - base,
             c - base
         );
     }

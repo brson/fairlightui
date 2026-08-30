@@ -904,3 +904,147 @@ fn a_banded_stroke_has_no_seams() {
         assert_eq!(lo, hi, "coverage varies along a straight line: {lo}..{hi}");
     });
 }
+
+/// A scene with one filled path over the whole viewbox.
+fn one_fill(cmds: &[PathCmd], color: Color) -> DisplayList {
+    let owned: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(cmds);
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::filled_path(Style::inset_fill(0.0), owned.clone(), color));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// A square occupying the middle half of the viewbox, wound either way.
+fn square(clockwise: bool) -> Vec<PathCmd> {
+    let (a, b) = (0.25f32, 0.75f32);
+    let pts = if clockwise {
+        [(a, a), (b, a), (b, b), (a, b)]
+    } else {
+        [(a, a), (a, b), (b, b), (b, a)]
+    };
+    let mut cmds = vec![PathCmd::MoveTo(pts[0].0, pts[0].1)];
+    for p in &pts[1..] {
+        cmds.push(PathCmd::LineTo(p.0, p.1));
+    }
+    cmds.push(PathCmd::Close);
+    cmds
+}
+
+#[test]
+fn a_fill_is_solid_inside_and_empty_outside() {
+    gpu_test!(r, {
+        let img = shot(&mut r, &one_fill(&square(false), Color::WHITE), OutputTransform::Sdr);
+        // Middle of the square, and each corner of the frame.
+        assert!(pixel(&img, 32, 32)[3] > 250, "the interior did not fill");
+        for (x, y) in [(4u32, 4u32), (60, 4), (4, 60), (60, 60), (32, 4), (4, 32)] {
+            assert_eq!(pixel(&img, x, y)[3], 0, "ink outside the shape at ({x}, {y})");
+        }
+    });
+}
+
+#[test]
+fn a_fill_does_not_depend_on_which_way_the_contour_was_wound() {
+    // Authoring a shape backwards is easy and the result should not be an
+    // invisible element.
+    gpu_test!(r, {
+        let ccw = shot(&mut r, &one_fill(&square(false), Color::WHITE), OutputTransform::Sdr);
+        let cw = shot(&mut r, &one_fill(&square(true), Color::WHITE), OutputTransform::Sdr);
+        let worst = (0..W * H)
+            .map(|i| diff(pixel(&ccw, i % W, i / W), pixel(&cw, i % W, i / W)))
+            .max()
+            .unwrap();
+        assert!(worst <= 1, "winding direction changed the fill by {worst} levels");
+    });
+}
+
+#[test]
+fn an_unclosed_contour_still_fills() {
+    // A fill has no open contours: SVG closes one implicitly, and the waveform
+    // thumbnails in `sample_list.slint` put a single `Z` at the very end.
+    gpu_test!(r, {
+        let mut open = square(false);
+        open.pop();
+        assert!(!matches!(open.last(), Some(PathCmd::Close)));
+        let img = shot(&mut r, &one_fill(&open, Color::WHITE), OutputTransform::Sdr);
+        assert!(pixel(&img, 32, 32)[3] > 250, "an unclosed contour leaked");
+        assert_eq!(pixel(&img, 4, 32)[3], 0);
+    });
+}
+
+#[test]
+fn a_fill_is_antialiased_at_an_angle() {
+    // A diagonal edge is the case a winding count without fractional coverage
+    // gets wrong: it would come out as a staircase of fully on or fully off.
+    gpu_test!(r, {
+        let tri = [
+            PathCmd::MoveTo(0.1, 0.1),
+            PathCmd::LineTo(0.9, 0.5),
+            PathCmd::LineTo(0.1, 0.9),
+            PathCmd::Close,
+        ];
+        let img = shot(&mut r, &one_fill(&tri, Color::WHITE), OutputTransform::Sdr);
+        let partial =
+            (0..W * H).filter(|i| (1..=254).contains(&pixel(&img, i % W, i / W)[3])).count();
+        assert!(partial > 20, "only {partial} partly covered pixels; the edge is hard");
+    });
+}
+
+#[test]
+fn a_fill_and_a_stroke_can_share_one_path() {
+    gpu_test!(r, {
+        let owned: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(square(false).as_slice());
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(
+                Node::filled_path(Style::inset_fill(0.0), owned.clone(), Color::hex(0x3f3f3f))
+                    .stroked(Stroke::new(Color::WHITE, 3.0)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+
+        let lum = |x, y| {
+            let p = pixel(&img, x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        // The border is the stroke, the middle is the fill, and the stroke is
+        // the brighter of the two.
+        assert!(lum(32, 16) > lum(32, 32), "the stroke is not on top of the fill");
+        assert!(pixel(&img, 32, 32)[3] > 250, "the fill is missing");
+        assert_eq!(pixel(&img, 4, 4)[3], 0);
+    });
+}
+
+#[test]
+fn a_sub_pixel_filled_bar_never_disappears_whatever_its_position() {
+    // Why a fill casts along both axes, and the same trap `fairlightui-text`
+    // fell into: a horizontal ray crossing a thin *horizontal* bar only ever
+    // meets its two short vertical edges, so whether the bar is hit at all is
+    // decided by the binary straddle test and the answer flickers with the
+    // sub-pixel offset. The vertical ray crosses the long edges and measures
+    // the thickness properly. A filled waveform thumbnail is fourteen pixels
+    // tall, so this is the regime the browser actually draws in.
+    gpu_test!(r, {
+        let thickness = 0.4f32 / H as f32;
+        let mut worst = f32::MAX;
+        for step in 0..8 {
+            let top = 0.5 + step as f32 / 8.0 / H as f32;
+            let cmds = [
+                PathCmd::MoveTo(0.1, top),
+                PathCmd::LineTo(0.9, top),
+                PathCmd::LineTo(0.9, top + thickness),
+                PathCmd::LineTo(0.1, top + thickness),
+                PathCmd::Close,
+            ];
+            let img = shot(&mut r, &one_fill(&cmds, Color::WHITE), OutputTransform::Sdr);
+            worst = worst.min(total_alpha(&img));
+        }
+        // An 0.8-of-the-width bar 0.4px thick is about 20 pixels' worth of ink.
+        // Half of that is a generous floor; zero is the failure being guarded.
+        assert!(worst > 5.0, "the bar vanished at some offset: {worst} ink at worst");
+    });
+}

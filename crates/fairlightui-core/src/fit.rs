@@ -135,7 +135,9 @@ impl DisplayList {
                     // Scaling them here too sent a knob's pointer off the knob
                     // -- invisible for as long as nothing rendered paths.
                     *rect = fit.rect(*rect);
-                    stroke.width *= s;
+                    if let Some(st) = stroke {
+                        st.width *= s;
+                    }
                     scale_physical(physical, s);
                 }
                 Cmd::Columns { rect, physical, .. } => {
@@ -363,7 +365,7 @@ mod tests {
         let path_of = |d: &DisplayList| {
             d.cmds.iter().find_map(|c| match c {
                 Cmd::Path { rect, cmds, stroke, .. } => {
-                    Some((*rect, cmds.to_vec(), stroke.width))
+                    Some((*rect, cmds.to_vec(), stroke.unwrap().width))
                 }
                 _ => None,
             })

@@ -296,8 +296,9 @@ fn build_strokes(
     list: &DisplayList,
     t: OutputTransform,
     seg_base: usize,
-) -> (Vec<StrokeInst>, Vec<[f32; 4]>) {
+) -> (Vec<StrokeInst>, Vec<StrokeInst>, Vec<[f32; 4]>) {
     let mut out = Vec::new();
+    let mut fills = Vec::new();
     let mut segs: Vec<[f32; 4]> = Vec::new();
     let mut bands: Vec<Band> = Vec::new();
     let mut clip: Vec<Rect> = Vec::new();
@@ -312,33 +313,50 @@ fn build_strokes(
             Cmd::PopClip => {
                 clip.pop();
             }
-            Cmd::Path { rect, cmds, stroke, physical, .. } => {
+            Cmd::Path { rect, cmds, fill, stroke, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 let polys = path::flatten(cmds, *rect, path::TOLERANCE);
+                let surface = [
+                    physical.elevation,
+                    t.grant_emission(physical.emissive),
+                    physical.material.0 as f32,
+                    profile_kind(physical.profile).0,
+                ];
+
+                if let Some(brush) = fill {
+                    // Filled first: a shape is filled and then stroked, and the
+                    // stroke pass runs after this one.
+                    let closed = path::fill_segments(&polys);
+                    if let Some(quad) = segment_bounds(&closed, 1.0)
+                        && !region.intersect(&quad).is_empty()
+                    {
+                        fills.push(StrokeInst {
+                            rect: [quad.x, quad.y, quad.w, quad.h],
+                            range: [
+                                (seg_base + segs.len()) as f32,
+                                closed.len() as f32,
+                                0.0,
+                                0.0,
+                            ],
+                            color: match brush {
+                                Brush::Solid(c) => rgba(*c),
+                                Brush::Linear { from, .. } => rgba(*from),
+                            },
+                            surface,
+                            clip: [region.x, region.y, region.w, region.h],
+                        });
+                        segs.extend(closed);
+                    }
+                }
+
+                let Some(stroke) = stroke else { continue };
                 let these = path::segments(&polys);
                 if these.is_empty() {
                     continue;
                 }
                 let half = (stroke.width * 0.5).max(0.5);
-                // Bounds from the segments themselves rather than the node's
-                // rect: a path need not fill its viewbox, and a fat stroke can
-                // spill past it.
-                let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-                for s in &these {
-                    for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
-                        b[0] = b[0].min(x);
-                        b[1] = b[1].min(y);
-                        b[2] = b[2].max(x);
-                        b[3] = b[3].max(y);
-                    }
-                }
                 let pad = half + 1.0;
-                let quad = Rect::new(
-                    b[0] - pad,
-                    b[1] - pad,
-                    (b[2] - b[0]) + pad * 2.0,
-                    (b[3] - b[1]) + pad * 2.0,
-                );
+                let Some(quad) = segment_bounds(&these, pad) else { continue };
                 if region.intersect(&quad).is_empty() {
                     continue;
                 }
@@ -346,12 +364,6 @@ fn build_strokes(
                     Brush::Solid(c) => rgba(c),
                     Brush::Linear { from, .. } => rgba(from),
                 };
-                let surface = [
-                    physical.elevation,
-                    t.grant_emission(physical.emissive),
-                    physical.material.0 as f32,
-                    profile_kind(physical.profile).0,
-                ];
                 band_stroke(&these, quad, pad, &mut segs, &mut bands);
                 for &(rect, first, count) in &bands {
                     if region.intersect(&rect).is_empty() {
@@ -369,7 +381,28 @@ fn build_strokes(
             _ => {}
         }
     }
-    (out, segs)
+    (out, fills, segs)
+}
+
+/// The box a set of segments occupies, grown by `pad` for the antialiasing
+/// falloff. `None` when there are no segments to bound.
+///
+/// Taken from the segments rather than the node's rect because a path need not
+/// fill its viewbox, and a fat stroke can spill past it.
+fn segment_bounds(these: &[[f32; 4]], pad: f32) -> Option<Rect> {
+    if these.is_empty() {
+        return None;
+    }
+    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for s in these {
+        for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
+            b[0] = b[0].min(x);
+            b[1] = b[1].min(y);
+            b[2] = b[2].max(x);
+            b[3] = b[3].max(y);
+        }
+    }
+    Some(Rect::new(b[0] - pad, b[1] - pad, (b[2] - b[0]) + pad * 2.0, (b[3] - b[1]) + pad * 2.0))
 }
 
 /// Segments a band aims to hold.
@@ -529,6 +562,9 @@ pub struct Renderer {
     glyph_instances: wgpu::Buffer,
     glyph_capacity: u64,
     stroke_pipeline: wgpu::RenderPipeline,
+    /// Same vertex stage and instance layout as the stroke pipeline; only the
+    /// fragment stage differs, winding instead of distance.
+    fill_pipeline: wgpu::RenderPipeline,
     stroke_instances: wgpu::Buffer,
     stroke_capacity: u64,
     curve_layout: wgpu::BindGroupLayout,
@@ -837,6 +873,43 @@ impl Renderer {
             cache: None,
         });
 
+        let fill_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fills"),
+            layout: Some(&glyph_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("stroke_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<StrokeInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &stroke_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fill_fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let glyph_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("glyphs"),
             layout: Some(&glyph_layout),
@@ -912,6 +985,7 @@ impl Renderer {
             glyph_instances,
             glyph_capacity,
             stroke_pipeline,
+            fill_pipeline,
             stroke_instances,
             stroke_capacity,
             curve_layout,
@@ -1010,15 +1084,16 @@ impl Renderer {
     /// is two, but both fit in the same two-texel slot, so sharing the resource
     /// costs an unused texel per segment and saves a second upload path that
     /// would have drifted from this one.
-    fn upload_geometry(&mut self, frame: &Frame<'_>) -> (u32, u32, Option<wgpu::BindGroup>) {
+    fn upload_geometry(&mut self, frame: &Frame<'_>) -> (u32, u32, u32, Option<wgpu::BindGroup>) {
         let glyphs = build_glyphs(frame.display, frame.glyphs, frame.transform);
         let have_glyphs = !glyphs.is_empty() && !frame.glyphs.curves.is_empty();
         let glyph_curves = if have_glyphs { frame.glyphs.curves.len() } else { 0 };
         // Segments are numbered from the end of the glyph curves, so one range
         // scheme addresses both.
-        let (strokes, segments) = build_strokes(frame.display, frame.transform, glyph_curves);
-        if !have_glyphs && strokes.is_empty() {
-            return (0, 0, None);
+        let (strokes, fills, segments) =
+            build_strokes(frame.display, frame.transform, glyph_curves);
+        if !have_glyphs && strokes.is_empty() && fills.is_empty() {
+            return (0, 0, 0, None);
         }
 
         // Two RGBA32F texels per entry: a curve is (p0, p1) then (p2, unused);
@@ -1080,8 +1155,12 @@ impl Renderer {
             }],
         });
 
-        if !strokes.is_empty() {
-            let needed = strokes.len() as u64;
+        // Fills first, then strokes, in one buffer: the vertex layout is the
+        // same for both and only the fragment stage differs, so two draws over
+        // two instance ranges is the whole difference between them.
+        let both: Vec<StrokeInst> = fills.iter().chain(strokes.iter()).copied().collect();
+        if !both.is_empty() {
+            let needed = both.len() as u64;
             if needed > self.stroke_capacity {
                 self.stroke_capacity = needed.next_power_of_two();
                 self.stroke_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1091,7 +1170,7 @@ impl Renderer {
                     mapped_at_creation: false,
                 });
             }
-            self.queue.write_buffer(&self.stroke_instances, 0, bytemuck::cast_slice(&strokes));
+            self.queue.write_buffer(&self.stroke_instances, 0, bytemuck::cast_slice(&both));
         }
 
         let needed = glyphs.len().max(1) as u64;
@@ -1107,7 +1186,7 @@ impl Renderer {
         if !glyphs.is_empty() {
             self.queue.write_buffer(&self.glyph_instances, 0, bytemuck::cast_slice(&glyphs));
         }
-        (glyphs.len() as u32, strokes.len() as u32, Some(bind))
+        (glyphs.len() as u32, strokes.len() as u32, fills.len() as u32, Some(bind))
     }
 
     /// Run all three passes into `target`.
@@ -1120,7 +1199,7 @@ impl Renderer {
         height: u32,
     ) {
         let count = self.upload(frame, width, height);
-        let (glyph_count, stroke_count, curve_bind) = self.upload_geometry(frame);
+        let (glyph_count, stroke_count, fill_count, curve_bind) = self.upload_geometry(frame);
 
         let make = |label, device: &wgpu::Device| {
             device
@@ -1199,6 +1278,17 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..count);
             }
+            // Fills after rects and before text: a filled shape sits on the
+            // surface it decorates and under any label sharing the box.
+            if fill_count > 0 && let Some(bind) = &curve_bind {
+                pass.set_pipeline(&self.fill_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, bind, &[]);
+                pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
+                pass.draw(0..6, 0..fill_count);
+            }
+
             // Glyphs after rects, so text sits on the surfaces beneath it.
             if let Some(curves) = curve_bind.as_ref()
                 && glyph_count > 0
@@ -1220,7 +1310,7 @@ impl Renderer {
                 pass.set_bind_group(1, &self.empty_bind, &[]);
                 pass.set_bind_group(2, geometry, &[]);
                 pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
-                pass.draw(0..6, 0..stroke_count);
+                pass.draw(0..6, fill_count..fill_count + stroke_count);
             }
         }
 

@@ -779,15 +779,53 @@ Read off the same sources, and none of it is built:
   measured**, and 4096 points costs 71%. Every audio-shaped display in this
   repo — waveform, EQ curve, envelope, scope — is a many-point path, so this is
   the wall between drawing a device panel and drawing audio.
-- **No filled paths.** `Paint::Path` carries only a `Stroke`.
-  `sample_list.slint` fills its waveform thumbnails.
-
   Both deferred stroking papers have been read against our pipeline and the
   costs measured: **`botdocs/report-gpu-stroking.md`**. Neither is needed.
   Waveform-shaped data does not want a path at all and `Cmd::Columns` now draws
-  it; the stroke shader has been banded and its cost went from linear in
-  segment count to flat. **Fill is the only piece of this still unbuilt**, and
-  the only one the browser's thumbnails need.
+  it; the stroke shader has been banded and went from linear in segment count
+  to flat; and paths can now be filled.
+
+## Filled paths
+
+`Paint::Path` carries `fill: Option<Brush>` and `stroke: Option<Stroke>`, both
+independent as in SVG, and `fill_fs` is the **line-segment case of Slug's
+A.3**. Next to the glyph version it collapses almost to nothing: a segment is a
+degenerate quadratic, so the eight-class sign table becomes "do the endpoints
+straddle the ray" and the crossing is a lerp rather than a quadratic root. What
+survives from the paper is the part that matters -- fractional coverage from the
+crossing distance rather than an integer winding number, which is what
+antialiases the edge.
+
+It reuses `stroke_vs` and the `StrokeInst` layout unchanged; fills and strokes
+share one instance buffer and differ only in fragment stage and instance range.
+Pass order is rects, fills, glyphs, strokes: a shape is filled, then labelled,
+then stroked.
+
+Three rules, each with a test that fails without it, all confirmed by mutation:
+
+- **Fractional coverage** rather than integer winding, or a diagonal edge comes
+  out a staircase.
+- **Both axes**, or a thin horizontal bar flickers with its sub-pixel offset --
+  the same trap `fairlightui-text` fell into, and a filled thumbnail is
+  fourteen pixels tall. This one needed a test written specially: the obvious
+  shapes are too big to notice, and the first three fill tests all survived
+  dropping the second axis.
+- **Magnitude per axis**, so contour direction does not matter and a shape
+  authored clockwise is not an invisible element. That is the non-zero rule for
+  simple contours and departs from it for self-intersecting ones, which nothing
+  here draws.
+
+Checked against the real target: the `hit` thumbnail from `sample_list.slint`,
+path taken verbatim, renders correctly at 1x, 2x and 4x.
+
+**Fills are not banded**, so a fill sits exactly where the stroke did before
+banding -- linear in segment count, 1.4ms at 127 segments and 27ms at 4095.
+Fine for what fills are for; the thumbnails are eighteen segments in a 60x14
+box, and anything waveform-shaped wants `Cmd::Columns` anyway. Banding a fill
+is a different construction, not a mechanical extension: a distance query is
+local so a stroke prunes along its own axis, but a winding ray runs to infinity
+and the two axes want perpendicular band sets that one quad cannot carry. A 2D
+tile grid is the way out, at roughly 100 segments per tile against 4095.
 
 ## Bands on the stroke shader
 

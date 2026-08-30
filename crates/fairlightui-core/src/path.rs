@@ -116,6 +116,29 @@ pub fn flatten(cmds: &[PathCmd], rect: Rect, tolerance: f32) -> Vec<Polyline> {
 }
 
 /// Every segment of every polyline, as `[x0, y0, x1, y1]`.
+/// Segments for *filling*, which closes every subpath whether it said so or not.
+///
+/// A fill has no notion of an open contour: SVG closes one implicitly, and so
+/// does the waveform thumbnail in `sample_list.slint`, whose `Z` is the last
+/// thing in the command list rather than something every subpath repeats. The
+/// winding test needs the closing edge or the contour leaks.
+pub fn fill_segments(polylines: &[Polyline]) -> Vec<[f32; 4]> {
+    let mut out = Vec::new();
+    for p in polylines {
+        if p.points.len() < 2 {
+            continue;
+        }
+        for w in p.points.windows(2) {
+            out.push([w[0].x, w[0].y, w[1].x, w[1].y]);
+        }
+        let (a, b) = (p.points[p.points.len() - 1], p.points[0]);
+        if a != b {
+            out.push([a.x, a.y, b.x, b.y]);
+        }
+    }
+    out
+}
+
 pub fn segments(polylines: &[Polyline]) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
     for p in polylines {

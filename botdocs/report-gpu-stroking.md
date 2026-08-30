@@ -432,6 +432,62 @@ the value stands on the grounds that fewer bands mean fewer instances and less
 boundary duplication. A machine quiet enough to separate them would be needed to
 do better, and the difference does not matter at 0.3 ms.
 
+## Fills: built, and priced
+
+`Paint::Path` carries `fill: Option<Brush>` and `stroke: Option<Stroke>`, both
+independent as in SVG. `fill_fs` is the **line-segment case of Slug's A.3**,
+which collapses almost to nothing next to the glyph version: a segment is a
+degenerate quadratic, so the eight-class sign table becomes "do the endpoints
+straddle the ray" and the crossing is a lerp rather than a quadratic root. What
+survives from the paper is the part that matters — accumulating *fractional*
+coverage from the crossing distance instead of an integer winding number, which
+is what antialiases the edge.
+
+It reuses `stroke_vs` and the `StrokeInst` layout unchanged; fills and strokes
+share one instance buffer and differ only by fragment stage and instance range.
+Pass order is rects, fills, glyphs, strokes — a shape is filled, then labelled,
+then stroked.
+
+Three properties, each with a test that fails without it:
+
+- **Fractional coverage**, not integer winding, or a diagonal edge is a
+  staircase.
+- **Both axes**, or a thin horizontal bar flickers with its sub-pixel offset —
+  the same trap `fairlightui-text` fell into, and a filled thumbnail is
+  fourteen pixels tall.
+- **Magnitude per axis**, so contour direction does not matter and a shape
+  authored clockwise is not an invisible element. That is the non-zero rule for
+  simple contours and departs from it for self-intersecting ones, which nothing
+  here draws.
+
+Verified against the real target: the `hit` waveform thumbnail from
+`sample_list.slint`, its path taken verbatim, renders correctly at 1x, 2x and
+4x.
+
+### Fills are not banded, and it shows
+
+| segments | stroke (banded) | fill (unbanded) |
+| --- | --- | --- |
+| 127 | 0.4 ms | 1.4 ms |
+| 511 | 0.2 ms | 4.6 ms |
+| 2047 | 0.4 ms | 14.6 ms |
+| 4095 | 0.5 ms | 27.3 ms |
+
+**A fill is exactly where the stroke was before banding** — linear in segment
+count. For what fills are actually for this is fine: the browser's thumbnails
+are eighteen segments in a 60x14 box. For a large shaded region it is not, and
+anything waveform-shaped should be `Cmd::Columns` regardless.
+
+Banding a fill is **not** the same construction and is why it was not done here.
+A distance query is local, so a stroke's band can prune along its own axis. A
+winding ray runs to infinity, so pruning along the ray is invalid: the band must
+be perpendicular and full-length. Worse, the two axes want *different* bands —
+horizontal ones for the +x ray, vertical for the +y — and a single quad cannot
+carry two segment lists. The way out is a 2D tile grid holding the union of each
+tile's row and column, which the measured occupancy puts at roughly 100 segments
+per tile for a 4096-point waveform against 4095 unbanded. Worth doing when
+something needs it; it is a design step rather than a mechanical one.
+
 ## Recommendation
 
 Both papers stay deferred — but for a different and better-supported reason
@@ -445,11 +501,9 @@ strokes stay distance-based and get banded, we never need that conversion.
 2. **Band the stroke shader** — **done**. Per-path band lists built in
    `build_strokes`, one instance per band; `stroke_fs` is unchanged. Linear
    became flat, 41x at 4096 points.
-3. **Fill remains a separate, real feature.** `sample_list.slint` fills its
-   thumbnails, and a shaded envelope wants it. Slug's winding test plus bands
-   is the right basis, and unlike the stroke it is priced by the worse axis, so
-   expect roughly 4x the per-fragment work of a banded stroke on the same
-   geometry. Still cheap; just not free.
+3. **Fill** — **done**, on Slug's winding test, unbanded. Right for the
+   thumbnails it exists for; see the pricing above before using it on a large
+   many-segment region.
 4. **Do not adopt polar stroking.** Its overlap artifact is intrinsic to its
    output and the paper's own remedy is proper quad rasterization via geometry
    shaders, which WebGPU does not have.
@@ -472,8 +526,8 @@ strokes stay distance-based and get banded, we never need that conversion.
 - **Whether columns antialias acceptably at sub-pixel column widths**, which is
   what 4096 columns in an 800 px viewport means. The measurement says it is
   fast; nobody has looked at it.
-- **Fill** is now the only unbuilt item on this list, and the only one the
-  browser's thumbnails actually need.
+- **Banding a fill**, which needs a 2D tile grid rather than the stroke's
+  one-dimensional slabs, for the reason above.
 
 ## Reproducing
 

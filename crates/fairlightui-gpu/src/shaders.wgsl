@@ -545,6 +545,79 @@ fn dist_to_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(w - v * t);
 }
 
+// Coverage from rays cast along one axis, for a polygon fill.
+//
+// This is the line-segment case of Slug's A.3 (see the design document's
+// appendix), and it collapses almost to nothing: a segment is a degenerate
+// quadratic, so the eight-class sign table is just "do the endpoints straddle
+// the ray", and the crossing is a linear interpolation rather than a quadratic
+// root. What survives from the paper is the part that matters -- accumulating
+// *fractional* coverage from the crossing distance instead of an integer
+// winding number, which is what antialiases the edge.
+//
+// The comparison is half-open, so a vertex sitting exactly on the ray is
+// counted by one of its two segments rather than by both or neither.
+//
+// No `size` factor here, unlike the glyph case: the geometry is already in
+// device pixels, so the half-pixel ramp is in the units it is written in.
+fn fill_axis(p: vec2<f32>, first: u32, count: u32, vertical: bool) -> f32 {
+    var coverage = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let s = fetch_segment(first + k);
+        var a = s.xy - p;
+        var b = s.zw - p;
+        if (vertical) {
+            a = a.yx;
+            b = b.yx;
+        }
+        let up = a.y <= 0.0 && b.y > 0.0;
+        let down = b.y <= 0.0 && a.y > 0.0;
+        if (!up && !down) {
+            continue;
+        }
+        let t = a.y / (a.y - b.y);
+        let x = a.x + t * (b.x - a.x);
+        let c = clamp(x + 0.5, 0.0, 1.0);
+        if (up) {
+            coverage = coverage + c;
+        } else {
+            coverage = coverage - c;
+        }
+    }
+    return coverage;
+}
+
+@fragment
+fn fill_fs(in: StrokeOut) -> RectTargets {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let first = u32(in.range.x + 0.5);
+    let count = u32(in.range.y + 0.5);
+
+    // Both axes, averaged, for the same reason glyphs need it: one axis alone
+    // is blind to features parallel to it, and a filled thumbnail is fourteen
+    // pixels tall.
+    //
+    // Taking each magnitude rather than summing makes the fill insensitive to
+    // contour direction, so a clockwise path fills like a counter-clockwise
+    // one. That is the non-zero rule for simple contours and departs from it
+    // for self-intersecting ones, which nothing here draws.
+    let horizontal = abs(fill_axis(in.screen, first, count, false));
+    let vertical = abs(fill_axis(in.screen, first, count, true));
+    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * in.color.a;
+    if (alpha <= 0.0) {
+        discard;
+    }
+
+    var out: RectTargets;
+    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha) * alpha;
+    return out;
+}
+
 @fragment
 fn stroke_fs(in: StrokeOut) -> RectTargets {
     if (in.screen.x < in.clip.x || in.screen.y < in.clip.y

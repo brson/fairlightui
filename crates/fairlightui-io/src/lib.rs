@@ -152,6 +152,20 @@ mod tests {
                 [PathCmd::MoveTo(0.0, 0.0), PathCmd::LineTo(1.0, 1.0)].as_slice(),
                 Stroke::new(Color::WHITE, 1.5).cap(LineCap::Round),
             ));
+            b.leaf(
+                Node::filled_path(
+                    Style::stack().at(62.0, 4.0).size(10.0, 10.0),
+                    [
+                        PathCmd::MoveTo(0.0, 1.0),
+                        PathCmd::LineTo(0.5, 0.0),
+                        PathCmd::LineTo(1.0, 1.0),
+                        PathCmd::Close,
+                    ]
+                    .as_slice(),
+                    Color::hex(0x9898a8),
+                )
+                .stroked(Stroke::new(Color::WHITE, 1.0)),
+            );
             // More columns than the box is wide, so the file has to carry the
             // series rather than the geometry: a decoder that resolved it early
             // would lose the samples the display might have been able to show.
@@ -245,7 +259,7 @@ mod tests {
         });
         let (cmds, stroke) = path.expect("the path vanished");
         assert_eq!(cmds.len(), 2);
-        assert_eq!(stroke.cap, LineCap::Round);
+        assert_eq!(stroke.expect("the stroke vanished").cap, LineCap::Round);
     }
 
     #[test]
@@ -260,6 +274,20 @@ mod tests {
         assert_eq!(values.len(), 64);
         assert_eq!(values[0], Column::new(0.0, 1.0));
         assert_eq!(rect.w, 20.0);
+    }
+
+    #[test]
+    fn a_fill_and_its_stroke_both_survive() {
+        let b = from_bytes(&to_bytes(&sample()).unwrap()).unwrap();
+        let both = b.display.cmds.iter().find_map(|c| match c {
+            Cmd::Path { fill: Some(f), stroke: Some(s), .. } => Some((*f, *s)),
+            _ => None,
+        });
+        let (fill, stroke) = both.expect("the filled path vanished");
+        assert_eq!(fill, Brush::Solid(Color::hex(0x9898a8)));
+        assert_eq!(stroke.width, 1.0);
+        // And a stroke-only path is still stroke-only rather than gaining one.
+        assert!(b.display.cmds.iter().any(|c| matches!(c, Cmd::Path { fill: None, .. })));
     }
 
     #[test]

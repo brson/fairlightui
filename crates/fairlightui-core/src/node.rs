@@ -450,7 +450,12 @@ pub enum Paint {
     None,
     Fill { brush: Brush, radius: Corners, border: Option<Border> },
     Text { spec: TextSpec, color: Color },
-    Path { cmds: Arc<[PathCmd]>, stroke: Stroke },
+    /// A path, filled and/or stroked.
+    ///
+    /// Both are optional and independent, as in SVG and in the `.slint`
+    /// sources: `sample_list.slint` fills its waveform thumbnails without a
+    /// stroke, and the knob's pointer strokes without a fill.
+    Path { cmds: Arc<[PathCmd]>, fill: Option<Brush>, stroke: Option<Stroke> },
     /// A column series: one rectangle per column, from normalized data.
     ///
     /// The geometry is a pure function of the node's resolved rect and the
@@ -532,7 +537,34 @@ impl Node {
     }
 
     pub fn path(style: Style, cmds: impl Into<Arc<[PathCmd]>>, stroke: Stroke) -> Self {
-        Node { style, paint: Paint::Path { cmds: cmds.into(), stroke }, ..Default::default() }
+        Node {
+            style,
+            paint: Paint::Path { cmds: cmds.into(), fill: None, stroke: Some(stroke) },
+            ..Default::default()
+        }
+    }
+
+    /// A filled path. Every subpath is closed for the purpose of filling,
+    /// whether or not it says so, which is what SVG does and what the waveform
+    /// thumbnails in `sample_list.slint` rely on.
+    pub fn filled_path(
+        style: Style,
+        cmds: impl Into<Arc<[PathCmd]>>,
+        fill: impl Into<Brush>,
+    ) -> Self {
+        Node {
+            style,
+            paint: Paint::Path { cmds: cmds.into(), fill: Some(fill.into()), stroke: None },
+            ..Default::default()
+        }
+    }
+
+    /// Add a stroke to a path that already has a fill, or replace its stroke.
+    pub fn stroked(mut self, s: Stroke) -> Self {
+        if let Paint::Path { stroke, .. } = &mut self.paint {
+            *stroke = Some(s);
+        }
+        self
     }
 
     /// A column series filling this node's box. See [`Paint::Columns`].

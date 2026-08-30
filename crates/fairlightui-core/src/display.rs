@@ -102,7 +102,8 @@ pub enum Cmd {
     Path {
         rect: Rect,
         cmds: Arc<[PathCmd]>,
-        stroke: Stroke,
+        fill: Option<Brush>,
+        stroke: Option<Stroke>,
         physical: Physical,
         id: Option<Id>,
     },
@@ -310,17 +311,15 @@ impl DisplayList {
                         id_str(id)
                     );
                 }
-                Cmd::Path { rect, cmds, stroke, physical, id } => {
-                    let _ = writeln!(
-                        s,
-                        "{pad}path {} segs={} stroke={}/{}{}{}",
-                        rect_str(rect),
-                        cmds.len(),
-                        f(stroke.width),
-                        brush_str(&stroke.brush),
-                        phys_str(physical),
-                        id_str(id)
-                    );
+                Cmd::Path { rect, cmds, fill, stroke, physical, id } => {
+                    let _ = write!(s, "{pad}path {} segs={}", rect_str(rect), cmds.len());
+                    if let Some(b) = fill {
+                        let _ = write!(s, " fill={}", brush_str(b));
+                    }
+                    if let Some(st) = stroke {
+                        let _ = write!(s, " stroke={}/{}", f(st.width), brush_str(&st.brush));
+                    }
+                    let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
                 }
             }
         }
@@ -496,12 +495,15 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                 });
             }
         }
-        Paint::Path { cmds, stroke } => {
-            if !cmds.is_empty() && !stroke.brush.is_invisible() {
+        Paint::Path { cmds, fill, stroke } => {
+            let fill = fill.filter(|b| !b.is_invisible());
+            let stroke = stroke.filter(|s| !s.brush.is_invisible());
+            if !cmds.is_empty() && (fill.is_some() || stroke.is_some()) {
                 out.cmds.push(Cmd::Path {
                     rect,
                     cmds: cmds.clone(),
-                    stroke: *stroke,
+                    fill,
+                    stroke,
                     physical,
                     id: node.id,
                 });
