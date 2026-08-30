@@ -1187,3 +1187,86 @@ fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
         );
     });
 }
+
+/// A backdrop with a panel over it, the panel dimmed by `d`, and a child of the
+/// panel that asks for no dimming of its own.
+fn dimmed_panel(d: f32, child_dim: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+        b.child(
+            Node::fill(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x9898a8))
+                .surface(Surface::FLAT.dimmed(d)),
+            |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(8.0, 8.0).size(16.0, 16.0), Color::hex(0x9898a8))
+                        .surface(Surface::FLAT.dimmed(child_dim)),
+                );
+            },
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn dimming_scales_the_light_a_surface_returns() {
+    gpu_test!(r, {
+        let at = |d: f32, x: u32, y: u32, r: &mut Renderer| {
+            let decode = |v: u8| {
+                let c = v as f32 / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            let p = pixel(&shot(r, &dimmed_panel(d, 1.0), OutputTransform::Linear), x, y);
+            decode(p[0]) + decode(p[1]) + decode(p[2])
+        };
+        // Away from the child, on the panel itself.
+        let full = at(1.0, 44, 44, &mut r);
+        for d in [0.25f32, 0.5, 0.75] {
+            let got = at(d, 44, 44, &mut r);
+            let ratio = got / full;
+            assert!(
+                (ratio - d).abs() < 0.03,
+                "dim {d} gave {ratio:.3} of full brightness"
+            );
+        }
+    });
+}
+
+#[test]
+fn dimming_reaches_the_whole_subtree() {
+    // The point of the feature: a row is dimmed, not each control in it.
+    gpu_test!(r, {
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = pixel(img, x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        let plain = shot(&mut r, &dimmed_panel(1.0, 1.0), OutputTransform::Sdr);
+        let dimmed = shot(&mut r, &dimmed_panel(0.4, 1.0), OutputTransform::Sdr);
+        // (20, 20) is inside the child, which never asked to be dimmed.
+        assert!(
+            lum(&dimmed, 20, 20) < lum(&plain, 20, 20) - 30,
+            "the child ignored its parent's dimming"
+        );
+        // And the backdrop outside the panel is untouched.
+        assert_eq!(lum(&dimmed, 2, 2), lum(&plain, 2, 2), "dimming leaked outside the subtree");
+    });
+}
+
+#[test]
+fn nested_dimming_multiplies() {
+    gpu_test!(r, {
+        let lum = |d: f32, cd: f32, r: &mut Renderer| {
+            let p = pixel(&shot(r, &dimmed_panel(d, cd), OutputTransform::Linear), 20, 20);
+            let decode = |v: u8| {
+                let c = v as f32 / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            decode(p[0]) + decode(p[1]) + decode(p[2])
+        };
+        let full = lum(1.0, 1.0, &mut r);
+        let both = lum(0.5, 0.5, &mut r);
+        let ratio = both / full;
+        assert!((ratio - 0.25).abs() < 0.03, "0.5 inside 0.5 gave {ratio:.3}, not 0.25");
+    });
+}

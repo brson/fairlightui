@@ -831,10 +831,6 @@ What is still missing, and still read off the same UIs:
   CPU. `Paint::Image` is in the design's data model and not in the code. Worth
   re-checking whether `Cmd::Columns` has retired the need before building it —
   the wavetable display is exactly the case columns were added for.
-- **No subtree dimming.** `layer_panel.slint` dims disabled and muted rows with
-  `opacity`. Alpha-compositing an already-lit subtree fights the deferred pass;
-  the physically honest version is an irradiance multiplier. Worth settling
-  before the easy wrong version gets added.
 - **No scroll container.** `Role::ScrollArea` and `Actions::SCROLL` are
   declared and unused. Per §2.2 this is one feature with virtualization rather
   than two — a scroll offset alone invites a 10k-row tree that
@@ -933,10 +929,6 @@ before it meant anything.
 
 - **No image primitive**, which `waveform.slint` uses today by rendering on the
   CPU. `Paint::Image` is in the design's data model and not in the code.
-- **No subtree dimming.** `layer_panel.slint` dims disabled and muted rows with
-  `opacity`. Alpha-compositing an already-lit subtree fights the deferred pass;
-  the physically honest version is an irradiance multiplier. Worth settling
-  before the easy wrong version gets added.
 - **No scroll container.** `Role::ScrollArea` and `Actions::SCROLL` are
   declared and unused. Per §2.2 this is one feature with virtualization rather
   than two — a scroll offset alone invites a 10k-row tree that
@@ -1031,6 +1023,54 @@ Four shaders had the identical line; a test that drew a rect caught one of
 them. Reverting the fix in the glyph, stroke and fill shaders left the suite
 green. There is a second test over a filled path and a stroke, and both
 mutations are confirmed to fail it.
+
+## Subtree dimming
+
+`layer_panel.slint` greys out disabled and muted rows with `opacity`. This file
+previously carried that as an open design question — "alpha-compositing an
+already-lit subtree fights the deferred pass; the physically honest version is
+an irradiance multiplier" — and it is now built as `Surface::dim`, a **radiance
+multiplier**: diffuse, specular and emission all scale together, so a muted
+row's indicator goes out with it. It multiplies down the tree, so a control
+inside a dimmed row is dimmed without knowing it.
+
+### Why not just scale the colour
+
+Because it is measurably wrong, and wrong in the direction that defeats the
+point. A dielectric reflects a few percent of the key specularly whatever its
+albedo, so that sheen does not scale with the paint and becomes a larger share
+as the surface darkens. Lit-then-dimmed against dimmed-paint-then-lit, on this
+theme:
+
+| colour | d | scale the paint | dim the light | error |
+| --- | --- | --- | --- | --- |
+| `#27272d` backdrop | 0.4 | `#232326` | `#1c1c1f` | **+49%** |
+| `#343434` chassis | 0.4 | `#292929` | `#232323` | **+33%** |
+| `#3f3f3f` panel | 0.4 | `#2f2f2f` | `#2a2a2a` | +25% |
+| `#9898a8` legend | 0.4 | `#65656f` | `#63636d` | +4.5% |
+
+Six or seven sRGB levels on exactly the dark panel colours a plugin is made of,
+all of them *under*-dimmed. It is nearly right on light surfaces, and exactly
+right on metals — for a metal the albedo *is* the specular reflectance, so
+scaling it scales both terms.
+
+### It needed a third render target
+
+All four G-buffer channels were taken: elevation, emission, material id, and
+the blend alpha. Dimming has to reach the **lit** result, and the lit result is
+`diffuse + spec + ambient_spec + emission` where the two specular terms come
+from the material table rather than from anything per-fragment — so there was no
+way to fold it into what was already written.
+
+So: a third attachment, `Rgba16Float` like the others, carrying the factor in
+`r` and the coverage in `a` so it blends the same way. Cleared to **1.0, not
+0.0** — a pixel nothing drew is undimmed, not blacked out. `deferred_fs`
+samples it and multiplies once.
+
+The plumbing found a free slot rather than needing one: `surface.w` in the
+glyph, stroke and fill instances carried `profile_kind`, which none of those
+three shaders has ever read. It carries the dim factor now. Rects use the spare
+`misc.y`.
 
 ## What stands between this and a plugin
 

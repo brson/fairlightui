@@ -126,7 +126,7 @@ pub fn label_font(size: f32) -> Font {
 
 /// A reflective surface: what it is made of and how it is shaped.
 pub fn reflective(mat: MaterialId, elevation: f32, profile: Profile) -> Surface {
-    Surface { elevation, profile, material: mat, emissive: 0.0 }
+    Surface { elevation, profile, material: mat, ..Surface::FLAT }
 }
 
 /// An indicator, driven at `strength` multiples of diffuse white.
@@ -134,7 +134,7 @@ pub fn reflective(mat: MaterialId, elevation: f32, profile: Profile) -> Surface 
 /// The colour emitted is the node's own; a lens reflects only a fraction of
 /// its hue when idle, so an indicator reads as a dark window until it lights.
 pub fn emissive(strength: f32, elevation: f32, profile: Profile) -> Surface {
-    Surface { elevation, profile, material: material::LENS, emissive: strength }
+    Surface { elevation, profile, material: material::LENS, emissive: strength, ..Surface::FLAT }
 }
 
 #[cfg(test)]

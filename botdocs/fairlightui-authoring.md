@@ -15,6 +15,7 @@ Three things per element:
 | **colour** | `Albedo` if it is a surface, `Emission` if it glows | `Albedo::hex(0x3f3f3f)` |
 | **material** | one const — how it responds to light | `material::ANODISED` |
 | **relief** | how proud it sits, and the shape of that | `elevation::KNOB`, `Profile::Dome` |
+| **dim** | how far it and everything under it is turned down | `.dimmed(0.4)`, default 1.0 |
 
 ```rust
 Node::rounded(style, theme::KNOB_SURFACE, size / 2.0)
@@ -273,6 +274,11 @@ for anything that is not a rectangle.
   almost never is.
 - Darken the room, not the paint.
 - Check the swatch sheet before arguing with a colour.
+- To grey something out, dim the subtree; do not fade the paint. `.dimmed(d)`
+  multiplies the light a surface returns, so diffuse, specular and emission go
+  down together and relief survives. Scaling the colour instead leaves the
+  specular sheen at full strength, which on the dark end of this palette is a
+  49% error and reads as barely dimmed.
 - A waveform is a column series, not a path.
 - Ask the engine for geometry rather than recomputing it. Anything that
   hardcodes a font metric or a resolved size will agree with the tests, which

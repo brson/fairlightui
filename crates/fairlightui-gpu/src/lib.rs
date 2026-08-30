@@ -213,7 +213,7 @@ fn rect_instance(
         grad: [grad_dir[0], grad_dir[1], is_grad, bw],
         border_color: bc,
         surface: [physical.elevation, physical.emissive, physical.material.0 as f32, kind],
-        misc: [param, 0.0, 0.0, 0.0],
+        misc: [param, physical.dim, 0.0, 0.0],
         clip: [region.x, region.y, region.w, region.h],
     }
 }
@@ -246,7 +246,10 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, t: OutputTransform) -> V
                         physical.elevation,
                         t.grant_emission(physical.emissive),
                         physical.material.0 as f32,
-                        profile_kind(physical.profile).0,
+                        // `w` carried `profile_kind` and no glyph, stroke or
+                        // fill shader ever read it. It carries the dim factor
+                        // now, which they do.
+                        physical.dim,
                     ],
                 ));
             }
@@ -316,11 +319,12 @@ fn build_strokes(
             Cmd::Path { rect, cmds, fill, stroke, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 let polys = path::flatten(cmds, *rect, path::TOLERANCE);
+                // `w` is the dim factor; see the note in `build_glyphs`.
                 let surface = [
                     physical.elevation,
                     t.grant_emission(physical.emissive),
                     physical.material.0 as f32,
-                    profile_kind(physical.profile).0,
+                    physical.dim,
                 ];
 
                 if let Some(brush) = fill {
@@ -687,6 +691,7 @@ impl Renderer {
                     count: None,
                 },
                 tex_entry(3),
+                tex_entry(4),
             ],
         });
 
@@ -741,6 +746,11 @@ impl Renderer {
                 entry_point: Some("rect_fs"),
                 compilation_options: Default::default(),
                 targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                     Some(wgpu::ColorTargetState {
                         format: HDR_FORMAT,
                         blend,
@@ -864,6 +874,11 @@ impl Renderer {
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                 ],
             }),
             primitive: wgpu::PrimitiveState::default(),
@@ -901,6 +916,11 @@ impl Renderer {
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                 ],
             }),
             primitive: wgpu::PrimitiveState::default(),
@@ -928,6 +948,11 @@ impl Renderer {
                 entry_point: Some("glyph_fs"),
                 compilation_options: Default::default(),
                 targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                     Some(wgpu::ColorTargetState {
                         format: HDR_FORMAT,
                         blend,
@@ -1218,6 +1243,7 @@ impl Renderer {
         };
         let albedo = make("albedo", &self.device);
         let gbuffer = make("gbuffer", &self.device);
+        let dim = make("dim", &self.device);
         let lit = make("lit", &self.device);
 
         let bind = |label, slot3: &wgpu::TextureView, device: &wgpu::Device, layout, sampler| {
@@ -1240,6 +1266,10 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: wgpu::BindingResource::TextureView(slot3),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&dim),
                     },
                 ],
             })
@@ -1268,6 +1298,21 @@ impl Renderer {
                         view: &gbuffer,
                         resolve_target: None,
                         ops: clear,
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &dim,
+                        resolve_target: None,
+                        // Cleared to full brightness, not to zero: a pixel
+                        // nothing drew is undimmed, not blacked out.
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 1.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
                     }),
                 ],
                 ..Default::default()

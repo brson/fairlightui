@@ -115,6 +115,11 @@ struct RectTargets {
     @location(0) albedo: vec4<f32>,
     // R elevation, G emissive, B material id, A coverage.
     @location(1) gbuffer: vec4<f32>,
+    // R radiance multiplier, A coverage. A third target rather than a channel
+    // of the second, because the second has none free and dimming has to reach
+    // the *lit* result -- scaling the albedo instead leaves the specular sheen
+    // undimmed, which on dark panels is a 49% error.
+    @location(2) dim: vec4<f32>,
 };
 
 @fragment
@@ -185,6 +190,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
     var out: RectTargets;
     out.albedo = vec4<f32>(color.rgb, a);
     out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, a);
+    out.dim = vec4<f32>(in.misc.y, 0.0, 0.0, a);
     return out;
 }
 
@@ -211,6 +217,7 @@ fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
 @group(1) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_tex: texture_2d<f32>;
 @group(1) @binding(2) var tex_sampler: sampler;
+@group(1) @binding(4) var dim_tex: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -283,7 +290,13 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // Emission is light the surface makes, so it ignores the lighting.
     let emission = albedo.rgb * g.g;
 
-    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure;
+    // Dimming multiplies the *radiance*, so diffuse, specular and emission all
+    // go down together. Scaling the albedo instead would leave the specular
+    // sheen at full strength -- a few percent of the key whatever the surface
+    // is made of -- which on a dark panel is a 49% error and reads as barely
+    // dimmed. See `Surface::dim`.
+    let dim = textureSample(dim_tex, tex_sampler, in.uv).r;
+    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure * dim;
     return vec4<f32>(lit, albedo.a);
 }
 
@@ -485,6 +498,7 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.dim = vec4<f32>(in.surface.w, 0.0, 0.0, alpha);
     return out;
 }
 
@@ -628,6 +642,7 @@ fn fill_fs(in: StrokeOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.dim = vec4<f32>(in.surface.w, 0.0, 0.0, alpha);
     return out;
 }
 
@@ -659,5 +674,6 @@ fn stroke_fs(in: StrokeOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.dim = vec4<f32>(in.surface.w, 0.0, 0.0, alpha);
     return out;
 }

@@ -60,6 +60,14 @@ pub struct Physical {
     /// actually pay, typically through
     /// [`OutputTransform::grant_emission`](crate::output::OutputTransform::grant_emission).
     pub emissive: f32,
+    /// Accumulated radiance multiplier, 1.0 for full brightness. See
+    /// [`Surface::dim`].
+    ///
+    /// Absolute here, like `elevation`, but composed by *multiplying* rather
+    /// than adding: two nested dims of 0.5 give 0.25, and a renderer that
+    /// ignores this field draws everything at full brightness rather than
+    /// wrongly.
+    pub dim: f32,
 }
 
 impl Default for Physical {
@@ -72,6 +80,7 @@ impl Default for Physical {
             profile: Profile::Flat,
             material: MaterialId::DEFAULT,
             emissive: 0.0,
+            dim: 1.0,
         }
     }
 }
@@ -390,6 +399,9 @@ fn phys_str(p: &Physical) -> String {
             let _ = write!(s, " groove={}", f(w));
         }
     }
+    if p.dim != 1.0 {
+        let _ = write!(s, " dim={}", f(p.dim));
+    }
     if p.material != MaterialId::DEFAULT {
         let _ = write!(s, " mat={}", p.material.0);
         if p.emissive != 1.0 {
@@ -411,7 +423,7 @@ pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
     let mut out = DisplayList { viewport: layout.viewport(), ..Default::default() };
     if let Some(root) = tree.root() {
         let clip = Rect::from_size(layout.viewport());
-        emit(tree, layout, root, Surface::FLAT.elevation, clip, &mut out);
+        emit(tree, layout, root, Surface::FLAT.elevation, Surface::FLAT.dim, clip, &mut out);
     }
     out
 }
@@ -421,6 +433,7 @@ fn emit(
     layout: &Layout,
     id: NodeId,
     parent_elevation: f32,
+    parent_dim: f32,
     clip: Rect,
     out: &mut DisplayList,
 ) {
@@ -437,6 +450,7 @@ fn emit(
         profile: node.surface.profile,
         material: node.surface.material,
         emissive: node.surface.emissive,
+        dim: parent_dim * node.surface.dim,
     };
 
     if !clip.intersect(&rect).is_empty() || rect.is_empty() {
@@ -460,7 +474,7 @@ fn emit(
     };
 
     for child in tree.children(id) {
-        emit(tree, layout, child, physical.elevation, child_clip, out);
+        emit(tree, layout, child, physical.elevation, physical.dim, child_clip, out);
     }
 
     if node.style.clip {

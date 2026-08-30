@@ -62,6 +62,25 @@ pub struct Surface {
     /// cyan; [`LENS_REFLECTANCE`](crate::lighting::LENS_REFLECTANCE) keeps it
     /// dark when undriven.
     pub emissive: f32,
+    /// How far this surface and everything under it is turned down, 1.0 for
+    /// full brightness.
+    ///
+    /// **A multiplier on radiance, not on paint.** Dimming by scaling the
+    /// colour is the obvious thing and it is wrong here: a dielectric's
+    /// specular sheen is a few percent of the key whatever its albedo, so it
+    /// does not scale with the paint and becomes a larger share as the surface
+    /// darkens. Measured on this theme, `#27272d` dimmed to 0.4 that way comes
+    /// out 49% too bright — dark rows read as barely dimmed, which is the one
+    /// direction that defeats the purpose.
+    ///
+    /// It is also not alpha. Compositing an already-lit subtree against
+    /// whatever is behind it is a different operation from turning it down, and
+    /// this pipeline lights *after* the primitives are drawn.
+    ///
+    /// Multiplies down the tree, so a dimmed control inside a dimmed row is
+    /// dimmed once by each. Diffuse, specular and emission all scale together —
+    /// a muted row's indicator should go out with it.
+    pub dim: f32,
 }
 
 impl Default for Surface {
@@ -76,6 +95,7 @@ impl Surface {
         profile: Profile::Flat,
         material: MaterialId::DEFAULT,
         emissive: 0.0,
+        dim: 1.0,
     };
 
     pub fn raised(elevation: f32) -> Self {
@@ -89,6 +109,11 @@ impl Surface {
     /// Drive this surface's emission, in multiples of diffuse white.
     pub fn with_emissive(self, emissive: f32) -> Self {
         Surface { emissive, ..self }
+    }
+
+    /// Turn this surface and everything under it down to `dim` of full.
+    pub fn dimmed(self, dim: f32) -> Self {
+        Surface { dim, ..self }
     }
 
     pub fn with_material(self, material: MaterialId) -> Self {

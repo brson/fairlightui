@@ -368,6 +368,7 @@ pub struct Surface {
     pub profile:   Profile,    // how elevation varies across the shape
     pub material:  MaterialId, // index into the material LUT
     pub emissive:  f32,        // light produced, 0 for an ordinary surface
+    pub dim:       f32,        // radiance multiplier, 1.0 for full brightness
 }
 
 pub enum Profile { Flat, Dome, Bevel(f32), Groove(f32) }
