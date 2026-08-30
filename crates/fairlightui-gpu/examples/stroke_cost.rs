@@ -1,0 +1,257 @@
+//! What a many-segment path costs today, and what the alternatives cost.
+//!
+//!     cargo run --release -p fairlightui-gpu --example stroke_cost
+//!
+//! `botdocs/report-gpu-stroking.md` predicts that the current stroke shader
+//! costs `area x segments`, because `stroke_vs` emits one quad over the node's
+//! whole rect and `stroke_fs` loops over every segment for every fragment
+//! inside it. That prediction is arithmetic. This measures it, and measures the
+//! two candidate replacements against it:
+//!
+//! - **columns**: a waveform reduced to min/max per column is a column chart,
+//!   which the existing rect pipeline draws with correct antialiasing and no
+//!   new machinery. If this is fast enough it settles the highest-volume case
+//!   without any stroking work at all.
+//! - **banding**: the segments-per-band count a Slug-style banded fill would
+//!   see, which is the term that decides whether expansion-plus-fill actually
+//!   helps. Reported on the CPU, since it is a property of the geometry.
+
+use std::sync::Arc;
+
+use fairlightui_core::path;
+use fairlightui_core::prelude::*;
+use fairlightui_core::surface::MaterialTable;
+use fairlightui_gpu::{Frame, Renderer};
+
+/// A waveform-sized viewport: the wavetable editor's display is about this.
+const W: u32 = 800;
+const H: u32 = 200;
+
+/// Deterministic stand-in for a signal. Incommensurate partials, so the shape
+/// has real zero crossings and real high-frequency detail rather than being a
+/// smooth curve that flattens into far fewer segments than it should.
+fn sample(i: usize, n: usize) -> f32 {
+    let t = i as f32 / n as f32;
+    let v = (t * 37.0).sin() * 0.5 + (t * 113.0).sin() * 0.3 + (t * 211.0).sin() * 0.2;
+    0.5 + v * 0.45
+}
+
+fn solve(build: impl FnOnce(&mut Builder)) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), build);
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// The waveform as one stroked polyline of `n` points.
+fn as_path(n: usize) -> DisplayList {
+    solve(|b| {
+        let mut cmds = Vec::with_capacity(n);
+        cmds.push(PathCmd::MoveTo(0.0, sample(0, n)));
+        for i in 1..n {
+            cmds.push(PathCmd::LineTo(i as f32 / (n - 1) as f32, sample(i, n)));
+        }
+        b.leaf(Node::path(
+            Style::inset_fill(0.0),
+            Arc::from(cmds),
+            Stroke::new(Color::WHITE, 1.5),
+        ));
+    })
+}
+
+/// The same waveform as `n` min/max columns, drawn by the rect pipeline.
+fn as_columns(n: usize) -> DisplayList {
+    solve(|b| {
+        let cw = W as f32 / n as f32;
+        for i in 0..n {
+            let a = sample(i, n);
+            let (lo, hi) = (a.min(1.0 - a), a.max(1.0 - a));
+            b.leaf(Node::fill(
+                Style::stack()
+                    .at(i as f32 * cw, lo * H as f32)
+                    .size(cw, ((hi - lo) * H as f32).max(1.0)),
+                Color::WHITE,
+            ));
+        }
+    })
+}
+
+/// Just the backdrop: everything the frame costs that is not the waveform.
+fn baseline() -> DisplayList {
+    solve(|_| {})
+}
+
+/// Absolute milliseconds mean nothing without saying what ran them, so the
+/// adapter is part of the result.
+fn renderer() -> Option<(Renderer, String)> {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+            })
+            .await?;
+        let info = adapter.get_info();
+        let name = format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend);
+        Renderer::with_adapter(&adapter).await.ok().map(|r| (r, name))
+    })
+}
+
+/// Milliseconds per frame, rendering offscreen with no readback.
+///
+/// `render` submits, so waiting on the queue is what makes this a GPU
+/// measurement rather than a measurement of how fast we can enqueue.
+fn time_ms(r: &mut Renderer, list: &DisplayList, iters: usize) -> f64 {
+    let mats = MaterialTable::new();
+    let empty = Default::default();
+    let frame = Frame {
+        display: list,
+        materials: &mats,
+        lighting: Lighting::STUDIO,
+        transform: OutputTransform::Sdr,
+        glyphs: &empty,
+    };
+
+    let target = r
+        .device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("bench target"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+
+    for _ in 0..3 {
+        r.render(&frame, &target, wgpu::TextureFormat::Rgba8UnormSrgb, W, H);
+    }
+    r.device.poll(wgpu::Maintain::Wait);
+
+    let t0 = std::time::Instant::now();
+    for _ in 0..iters {
+        r.render(&frame, &target, wgpu::TextureFormat::Rgba8UnormSrgb, W, H);
+        r.device.poll(wgpu::Maintain::Wait);
+    }
+    t0.elapsed().as_secs_f64() * 1e3 / iters as f64
+}
+
+fn flattened(list: &DisplayList) -> (Rect, Vec<path::Polyline>) {
+    let Some(Cmd::Path { rect, cmds, .. }) = list.cmds.iter().find(|c| matches!(c, Cmd::Path { .. }))
+    else {
+        panic!("no path in the list");
+    };
+    (*rect, path::flatten(cmds, *rect, path::TOLERANCE))
+}
+
+fn segments_of(list: &DisplayList) -> usize {
+    flattened(list).1.iter().map(|p| p.segments()).sum()
+}
+
+/// Segments per band, which is what a banded shader would loop over per
+/// fragment. Both axes are reported, because which one matters depends on the
+/// query:
+///
+/// - **A distance query** — what `stroke_fs` already does — is *local*. A
+///   segment further away than `half_width + 0.5` cannot affect coverage, so
+///   culling by either axis alone is exact rather than approximate, and the
+///   better axis is the one that counts.
+/// - **A winding query** — what a Slug-style fill does — casts a ray to
+///   infinity, so its bands must be perpendicular to the ray (Appendix A.4).
+///   The shader casts along both axes and averages, which `fairlightui-text`
+///   learnt the hard way when one axis dropped the bottom bar of an L, so a
+///   fill is priced by the *worse* of the two columns.
+///
+/// A band holds every segment whose extent overlaps it, so a segment spanning
+/// several bands is counted in each. That is the work the shader does.
+fn band_occupancy(list: &DisplayList, bands: usize, horizontal: bool) -> (f64, usize) {
+    let (rect, polys) = flattened(list);
+
+    let mut counts = vec![0usize; bands];
+    let span = if horizontal { rect.h } else { rect.w };
+    let origin = if horizontal { rect.y } else { rect.x };
+    let bw = span / bands as f32;
+    for p in &polys {
+        for w in p.points.windows(2) {
+            let (a, b) = if horizontal {
+                (w[0].y - origin, w[1].y - origin)
+            } else {
+                (w[0].x - origin, w[1].x - origin)
+            };
+            let lo = ((a.min(b) / bw).floor().max(0.0) as usize).min(bands - 1);
+            let hi = ((a.max(b) / bw).floor().max(0.0) as usize).min(bands - 1);
+            for c in counts.iter_mut().take(hi + 1).skip(lo) {
+                *c += 1;
+            }
+        }
+    }
+    let total: usize = counts.iter().sum();
+    (total as f64 / bands as f64, counts.into_iter().max().unwrap_or(0))
+}
+
+/// A control shape that is not x-monotone: a Lissajous figure doubles back on
+/// both axes, so neither band direction can be flattered by the geometry.
+/// An EQ curve is monotone like a waveform; a knob arc and any closed outline
+/// are not.
+fn as_lissajous(n: usize) -> DisplayList {
+    solve(|b| {
+        let mut cmds = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = i as f32 / (n - 1) as f32 * std::f32::consts::TAU;
+            let (x, y) = (0.5 + 0.45 * (3.0 * t).sin(), 0.5 + 0.45 * (2.0 * t).cos());
+            cmds.push(if i == 0 { PathCmd::MoveTo(x, y) } else { PathCmd::LineTo(x, y) });
+        }
+        b.leaf(Node::path(Style::inset_fill(0.0), Arc::from(cmds), Stroke::new(Color::WHITE, 1.5)));
+    })
+}
+
+fn main() {
+    let Some((mut r, adapter)) = renderer() else {
+        eprintln!("no graphics adapter; nothing to measure");
+        return;
+    };
+    println!("adapter: {adapter}");
+    println!("viewport {W}x{H}, one frame = offscreen render, queue drained\n");
+
+    let iters = 40;
+    let base = time_ms(&mut r, &baseline(), iters);
+    println!("backdrop only: {base:.3} ms  (subtracted below as fixed frame cost)\n");
+
+    println!("  points   segments   path ms   marginal   % frame   columns ms   marginal");
+    println!("  ------   --------   -------   --------   -------   ----------   --------");
+    for n in [2usize, 32, 128, 256, 512, 800, 1600, 2048, 4096] {
+        let path_list = as_path(n);
+        let segs = segments_of(&path_list);
+        let p = time_ms(&mut r, &path_list, iters);
+        let c = time_ms(&mut r, &as_columns(n), iters);
+        println!(
+            "  {n:6}   {segs:8}   {p:7.3}   {:8.3}   {:6.1}%   {c:10.3}   {:8.3}",
+            p - base,
+            (p - base) / 16.7 * 100.0,
+            c - base
+        );
+    }
+
+    // Bands are perpendicular to the ray and the shader casts along both axes,
+    // so what a banded fill would cost is set by the worse direction.
+    for (name, list) in [
+        ("800-point waveform", as_path(800)),
+        ("4096-point waveform", as_path(4096)),
+        ("Lissajous, not monotone", as_lissajous(800)),
+    ] {
+        println!("\nsegments a banded fill would loop over -- {name}:");
+        println!("    bands   vert mean   vert worst   horiz mean   horiz worst");
+        println!("    -----   ---------   ----------   ----------   -----------");
+        for bands in [1usize, 16, 64, 128, 256] {
+            let (vm, vw) = band_occupancy(&list, bands, false);
+            let (hm, hw) = band_occupancy(&list, bands, true);
+            println!("    {bands:5}   {vm:9.1}   {vw:10}   {hm:10.1}   {hw:11}");
+        }
+    }
+}

@@ -29,16 +29,35 @@ Two smaller discrepancies surfaced while checking:
   per-fragment loop: a constant-factor win, with the cost still
   `area × primitives`.
 
-## The failure mode, precisely
+## The failure mode, measured
 
 `stroke_vs` emits one quad covering the node's whole rect. `stroke_fs` loops
 over every segment of the path for every fragment inside it, taking the
-minimum distance. Cost is **`area × segments`**, and for the displays we want
-both factors grow together.
+minimum distance. Predicted cost is **`area × segments`**, and for the displays
+we want both factors grow together.
 
-A knob pointer is 2 segments over a 100x100 box: 20k evaluations, free. An
-800-px waveform in an 800x200 box is 160k fragments x ~800 segments =
-**~128M distance evaluations per frame.** Not viable.
+`cargo run --release -p fairlightui-gpu --example stroke_cost` measures it.
+800x200 viewport, offscreen, queue drained each frame, marginal over a
+backdrop-only baseline of 0.35 ms:
+
+| points | segments | marginal | % of 16.7 ms | same data as columns |
+| --- | --- | --- | --- | --- |
+| 2 (knob pointer) | 1 | 0.1 ms | 0.6% | 0.05 ms |
+| 128 (an EQ curve) | 127 | 1.2 ms | 7.2% | 0.03 ms |
+| 800 | 799 | 2.3 ms | 14% | 0.05 ms |
+| 2048 (a wavetable frame) | 2047 | 5.8 ms | 35% | 0.16 ms |
+| 4096 | 4095 | 11.9 ms | 71% | 0.21 ms |
+
+**Linear in segment count at about 2.9 µs per segment**, exactly as the model
+says. The current renderer is not broken — at 1 segment it costs 0.4% of a
+frame, which is correct for the knob pointer it was built for. It simply does
+not extend.
+
+One correction to the first draft of this report, which predicted "not viable"
+at 800 points: 14.8% of a frame is bad but survivable. **The break is at
+wavetable resolution**, 2048 points and up, where a single display eats a third
+to three quarters of the budget. The mechanism was right; the consequence was
+overstated by reasoning from an evaluation count instead of measuring.
 
 The min-distance formulation was chosen deliberately — it gives round joins and
 caps for free and never double-blends where segments meet, which
@@ -148,55 +167,124 @@ lives:
 | today | 1 quad over the node rect | O(segments) | none, by construction | yes |
 | polar stroking | ~1 quad per tangent step | O(1) | bow-tie quads overlap | fix needs geometry shaders |
 | expansion + Slug fill | 1 quad over the outline's bbox | O(outline segments) | none, watertight winding | yes |
-| expansion + banded Slug fill | 1 quad over the bbox | O(segments per band) | none | yes |
+| **banded min-distance** | 1 quad over the node rect | O(segments per band) | none, unchanged | yes |
 
-Expansion followed by an unbanded Slug fill **does not solve the problem**: it
-trades 800 segments for 1600 in the same per-fragment loop. That is worth
-stating plainly, because "convert stroke to fill, we already have a fill" is
-the tempting conclusion and on its own it is wrong.
+Expansion followed by an *unbanded* Slug fill **does not solve the problem**: it
+trades 800 segments for 1600 in the same per-fragment loop. Worth stating
+plainly, because "convert the stroke to a fill, we already have a fill" is the
+tempting conclusion and on its own it is wrong.
 
-Slug's band acceleration (Appendix A.4) is what closes it. The progress doc
-records bands as deliberately skipped, and that decision is explicitly scoped:
-"UI text is 6-14 px, where a glyph has tens of curves and the straightforward
-loop is affordable." A waveform outline is hundreds of curves over a large
-area, which is the regime where Lengyel says bands pay. The 16-band cap is a
-glyph-sized choice, not a property of the technique. A waveform outline is also
-near-monotone in x, so banding is close to ideal for it: 128 bands over 1600
-segments is ~12 per band, ~2M evaluations rather than ~256M.
+So banding is the load-bearing part, not expansion — and once that is clear,
+the question becomes what we are banding. **Banding applies to the existing
+min-distance shader directly, with no expansion at all.**
 
-`outline.rs` already says where bands go.
+### Why a distance query bands better than a winding query
+
+This is the measurement that changed the recommendation, and it turns on a
+distinction easy to miss.
+
+A **winding** query casts a ray to infinity, so its bands must be perpendicular
+to the ray (Slug, Appendix A.4), and the shader casts along *both* axes and
+averages — `fairlightui-text` learnt the hard way that one axis is not enough,
+when a horizontal ray dropped the bottom bar of an L at 6 px. A fill is
+therefore priced by the *worse* of the two directions.
+
+A **distance** query is local. A segment further away than `half_width + 0.5`
+cannot affect coverage at all, so culling by proximity is **exact rather than
+approximate**, and one banding direction is enough. A stroke is priced by the
+*better* direction.
+
+That gap is large, and it is structural rather than a tuning artifact.
+Segments a fragment would loop over, for a 4096-point waveform:
+
+| bands | vertical (a distance query uses this) | horizontal (a fill pays this too) |
+| --- | --- | --- |
+| 1 | 4095 | 4095 |
+| 16 | 257 | 476 |
+| 64 | 65 | 168 |
+| 128 | 33 | 110 |
+| 256 | **17** | 77 |
+
+The horizontal column **plateaus**: 16 to 256 bands moves it only 476 to 77,
+because a horizontal strip through an oscillating waveform is crossed many
+times however thin the strip gets. The vertical column keeps halving.
+
+A Lissajous figure, included as a control because it is monotone on neither
+axis, comes out near-isotropic — 40 and 39 worst-case at 128 bands. So banding
+is not a trick that only works on waveforms, and ~40 per band is a reasonable
+planning number for arbitrary curve content.
+
+At 256 bands the 4096-point waveform goes from 4095 segments per fragment to
+17: a **241x reduction**, putting the 11.85 ms case at roughly 0.05 ms.
+
+The progress doc records bands as deliberately skipped, and that decision is
+explicitly scoped — "UI text is 6-14 px, where a glyph has tens of curves and
+the straightforward loop is affordable." Paths are the regime Lengyel says
+bands pay for. The 16-band cap is a glyph-sized choice, not a property of the
+technique. `outline.rs` already says where they go.
 
 ## Recommendation
 
-1. **Adopt Levien & Uguray's expansion, on the CPU.** It is the correctness
-   story we need — parallel curves, evolutes, cusps, watertight winding — and
-   its parallel form solves a problem we do not have. Emit arcs rather than
-   lines if the fill can consume them; otherwise lines.
-2. **Rasterize with the Slug winding test we already have**, extended with
-   bands. This makes `Paint::Path` fill and scalable stroke *the same feature*,
-   which they are not currently planned as, and reuses a tested shader.
-3. **Do not adopt polar stroking**, despite it being the cheaper rasterization
-   in principle. Its overlap artifact is intrinsic to the output and its
-   remedy needs a shader stage WebGPU does not have. Revisit only if the
-   banded fill measures badly.
-4. **Check first whether the highest-volume case needs a path at all.** A
-   waveform reduced to min/max per column is a column chart: one instanced rect
-   per column, drawn by the pipeline that already exists, antialiased
-   correctly, no new machinery. That likely covers the wavetable editor, the
-   browser's thumbnails and the scopes. It does *not* cover EQ curves or
-   envelopes, which are genuinely smooth and genuinely need a stroke.
+Both papers stay deferred — but for a different and better-supported reason
+than §2.5 gave. Their shared purpose is to turn a stroke into a fill. If
+strokes stay distance-based and get banded, we never need that conversion.
 
-## What to measure before writing any of it
+1. **Draw waveform-shaped data as columns, not paths.** Min/max per column is a
+   column chart; the existing rect pipeline draws it instanced, antialiased,
+   with no new machinery. Measured **53x cheaper** than the same data as a path
+   at 4096 points (0.22 ms against 11.85 ms), and near-flat in count rather
+   than linear. This settles the highest-volume case — the wavetable editor,
+   the browser's thumbnails, the scopes — with no rendering work at all.
+2. **Band the existing stroke shader.** Contained: build per-path band lists on
+   the CPU at flatten time, upload them beside the segments, have `stroke_fs`
+   loop its own band. No new pipeline, no new primitive, and the cull is exact,
+   so `a_join_does_not_darken_where_segments_meet` and the round-cap behaviour
+   are untouched. This is what makes EQ curves and envelopes cheap — the cases
+   that are genuinely smooth and genuinely want a stroke.
+3. **Fill remains a separate, real feature.** `sample_list.slint` fills its
+   thumbnails, and a shaded envelope wants it. Slug's winding test plus bands
+   is the right basis, and unlike the stroke it is priced by the worse axis, so
+   expect roughly 4x the per-fragment work of a banded stroke on the same
+   geometry. Still cheap; just not free.
+4. **Do not adopt polar stroking.** Its overlap artifact is intrinsic to its
+   output and the paper's own remedy is proper quad rasterization via geometry
+   shaders, which WebGPU does not have.
+5. **Do not adopt stroke expansion** unless something later needs a genuine
+   stroke-to-fill conversion — dashing along a curve, or stroking with a
+   translucent brush where the min-distance formulation's guarantees stop
+   mattering. If that day comes, Levien & Uguray on the CPU is the answer, and
+   the reasoning above still holds.
 
-Numbers above marked as estimates are arithmetic, not measurements.
+## What is still open
 
-- The actual frame cost of a realistic waveform through the **current**
-  renderer, to confirm `area × segments` bites where predicted rather than
-  being absorbed. If it does not, this whole report is premature.
-- Segments per band for a real waveform outline at a realistic band count, to
-  confirm banding gets us where the arithmetic says.
-- Whether the rect pipeline drawing 800 column instances is cheaper than any
-  path approach, which would settle recommendation 4 empirically.
+- **Band construction cost on the CPU.** The rebuild-per-frame budget is 199 µs
+  for the whole compressor; bucketing a few thousand segments per frame is
+  linear and should disappear, but it has not been measured, and it lands in
+  the hot path rather than the GPU.
+- **Divergence.** The band counts above are per fragment. Fragments in a
+  wavefront can straddle a band boundary, so the realised cost sits between
+  mean and worst. The two are nearly equal for the waveform (17 and 17) and
+  differ for the Lissajous (11.6 and 40), so the control shape is where this
+  would show up.
+- **Band count as a function of what.** 256 bands is right for a 4096-point
+  waveform and absurd for a 2-segment knob pointer. Lengyel scales band count
+  with curve count and caps it; the same rule probably applies, with a
+  different cap.
+- **Whether columns antialias acceptably at sub-pixel column widths**, which is
+  what 4096 columns in an 800 px viewport means. The measurement says it is
+  fast; nobody has looked at it.
+
+## Reproducing
+
+```sh
+cargo run --release -p fairlightui-gpu --example stroke_cost
+```
+
+Measured on **AMD Radeon 780M (RADV PHOENIX), integrated, Vulkan** — the
+conservative case, and the one a laptop DAW user actually has. Run-to-run
+spread is around ±10%, so the table is rounded; the ratios are the result, not
+the absolute milliseconds. The example prints its adapter for exactly this
+reason.
 
 ## Sources
 
