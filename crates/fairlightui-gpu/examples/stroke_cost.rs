@@ -61,6 +61,13 @@ fn as_path(n: usize) -> DisplayList {
 }
 
 /// The same waveform as `n` min/max columns, drawn by the rect pipeline.
+///
+/// Note what this is *not* evidence for. Positioning each column at an absolute
+/// pixel offset is only possible because the benchmark knows its own viewport.
+/// A real waveform view takes whatever rect layout gives it and cannot know its
+/// width at build time, so a widget cannot write this. What the numbers below
+/// price is the cost of one node per column, which is the same either way; see
+/// the false start recorded in `botdocs/report-gpu-stroking.md`.
 fn as_columns(n: usize) -> DisplayList {
     solve(|b| {
         let cw = W as f32 / n as f32;

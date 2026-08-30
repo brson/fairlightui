@@ -255,24 +255,58 @@ fixed-size, out-of-flow boxes whose coordinates were already arithmetic before
 they were handed over. About 0.7 µs per node of pure overhead for a node that
 needs no solving at all.
 
-**So the column approach needs no new renderer — it needs the layout engine to
-stop working on boxes that are already determined.** Three ways, cheapest
-first:
+**So the column approach needs no new renderer — it needs the columns to stop
+being nodes.**
 
-1. **A fast path in `layout.rs` for fully-determined absolute leaves.** A node
-   that is out of flow with a fixed position and size cannot affect its
-   siblings or its parent's content size, so it can be resolved directly
-   instead of being handed to taffy. No new primitive, no display-list change,
-   and it pays off everywhere this pattern appears — detent dots, tick marks,
-   meter fills, scope points, columns. Unmeasured, and the most promising.
-2. **A `Paint` variant that flatten expands** — one node, one layout box, N
-   commands. Captures the same 92% because flatten is only 2% of the cost, and
-   the display-list boundary is untouched.
-3. **A `Cmd` variant the renderer expands.** Additionally keeps the display
-   list at one command rather than 4096, which buys snapshot readability, a
-   compact scene file, and hit-testing and semantics that see one control
-   instead of 4096. Costs a new variant at the boundary every consumer reads,
-   so it is a design decision rather than an optimisation.
+### A false start worth recording
+
+The first version of this section proposed a fast path in `layout.rs` for
+"fully-determined absolute leaves": a node out of flow with a fixed position
+and size cannot affect its siblings or its parent, so resolve it directly and
+skip taffy.
+
+**That does not apply to a waveform, and the benchmark is what misled.**
+`as_columns` positions each column at an absolute pixel offset computed from a
+hardcoded 800x200, because the benchmark knows its own viewport. A real
+waveform view does not: it takes whatever rect the layout gives it —
+`grow(1.0)` in a column, a split pane, a resized window — and cannot know its
+own width at build time. That is the same post-layout problem `Place` solved
+for tick labels, and it is the normal case, not the exception. Only a
+fixed-size plugin panel looks like the benchmark.
+
+Expressing the columns as percentages instead would fix the correctness but not
+the cost: 4096 percentage-positioned nodes are still 4096 taffy nodes.
+
+### What the geometry actually is
+
+A waveform is **one layout box whose contents are a pure function of that box
+and an array of data.** The columns are not layout participants and should
+never have been nodes.
+
+`Paint::Path` already works exactly this way: `PathCmd` lives in a normalized
+0-to-1 viewbox that flatten maps onto the resolved rect, so one node gets
+whatever size layout gives it and the geometry follows. A column series is the
+same idiom with different geometry — `Paint::Columns { values }` in normalized
+space, expanded in `emit_paint` where `layout.rect(id)` is already in hand.
+
+Two consequences, and the second is the stronger argument:
+
+- **Taffy sees one node.** That is the 92%, and it holds however the box was
+  sized, which the fast-path idea did not.
+- **The right number of columns is a function of the resolved width, and only
+  flatten knows it.** A 4096-sample waveform in a 200 px box wants 200 columns,
+  not 4096 — twenty columns per pixel is wasted work that also aliases.
+  Decimating at expansion time caps the command count at the pixel width no
+  matter how long the data is, which no amount of build-time cleverness can
+  do. Unmeasured, but it would make the cost independent of sample count
+  entirely.
+
+Whether the expansion stops at `Paint` (flatten emits N `Cmd::Rect`s, boundary
+untouched, and flatten is only 2% of the cost) or goes further to a `Cmd`
+variant the renderer expands (display list stays one command, so snapshots stay
+readable, the scene file stays compact, and hit-testing and semantics see one
+control rather than 4096) is a separate call — a design decision about the
+boundary every consumer reads, not an optimisation.
 
 ## Recommendation
 
@@ -280,13 +314,13 @@ Both papers stay deferred — but for a different and better-supported reason
 than §2.5 gave. Their shared purpose is to turn a stroke into a fill. If
 strokes stay distance-based and get banded, we never need that conversion.
 
-1. **Draw waveform-shaped data as columns, not paths** — but fix layout first.
-   The existing rect pipeline draws the columns instanced and antialiased with
-   no new machinery, 53x cheaper on the GPU and near-flat in count. The cost
-   moves to taffy, which is 92% of a 3.2 ms CPU frame at 4096 columns, so the
-   work is a layout fast path (above), not a renderer. Full-frame this is 3.5x
-   better than the path today and should be far more once layout stops
-   solving boxes that are already determined.
+1. **Draw waveform-shaped data as columns, not paths, via a `Paint::Columns`
+   that flatten expands.** The existing rect pipeline draws the columns
+   instanced and antialiased with no new machinery, 53x cheaper on the GPU and
+   near-flat in count. Making them one node rather than 4096 removes the 92%
+   that taffy costs, and — because expansion happens after layout — lets the
+   count be decimated to the resolved pixel width, which is the only place that
+   decision can be made.
 2. **Band the existing stroke shader.** Contained: build per-path band lists on
    the CPU at flatten time, upload them beside the segments, have `stroke_fs`
    loop its own band. No new pipeline, no new primitive, and the cull is exact,
