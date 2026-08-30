@@ -987,6 +987,47 @@ fn a_column_series_emits_and_blooms_like_a_rect() {
 }
 
 #[test]
+fn a_solid_series_has_no_seams_between_its_columns() {
+    // Every column is antialiased, which is exactly the problem: two columns
+    // sharing an edge each cover part of the pixel it falls in, and
+    // compositing two half-covered edges gives three quarters. So the *inside*
+    // of a solid block came out full of holes -- 191 of 255 between columns
+    // 2.5px wide, a comb at 1.6px, and a slow fade from 253 to 191 across a
+    // series whose columns were a hair under a pixel.
+    //
+    // Column tops are a different matter and are genuinely antialiased; it is
+    // only the shared boundaries that had to be snapped.
+    gpu_test!(r, {
+        for (label, count, width) in [
+            ("exactly a pixel each", 64usize, 64.0f32),
+            ("a hair under a pixel", 64, 63.4),
+            ("wider than a pixel", 40, 64.0),
+            ("wider still, fractional", 25, 62.5),
+            ("fractional box origin", 40, 61.7),
+        ] {
+            let values: Vec<Column> = (0..count).map(|_| Column::new(0.0, 1.0)).collect();
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(Node::columns(
+                    Style::stack().at(0.0, 0.0).size(width, H as f32),
+                    values,
+                    Color::WHITE,
+                ));
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+            // Everything but the last pixel column, which holds the box's own
+            // antialiased outer edge and is meant to be partly covered.
+            let interior: Vec<u8> =
+                (0..width.floor() as u32 - 1).map(|x| pixel(&img, x, 32)[3]).collect();
+            let worst = *interior.iter().min().unwrap();
+            assert_eq!(worst, 255, "{label}: a seam at alpha {worst} in {interior:?}");
+        }
+    });
+}
+
+#[test]
 fn a_column_series_actually_draws() {
     gpu_test!(r, {
         // A band across the middle third, so what is drawn and what is not are

@@ -179,13 +179,37 @@ pub const MIN_COLUMN_SPAN: f32 = 1.0;
 /// also aliases, and averaging instead of min/max would flatten exactly the
 /// peaks a waveform exists to show. So the drawn count is bounded by the width
 /// and a longer buffer costs nothing to display.
+///
+/// # Interior boundaries land on whole pixels
+///
+/// Every column is antialiased, and that is exactly the problem: two columns
+/// sharing an edge each cover part of the pixel it falls in, and compositing
+/// two half-covered edges gives three quarters, not one. So the *inside* of a
+/// solid series came out full of holes -- measured at alpha 191 of 255 between
+/// columns 2.5px wide, and a slow fade from 253 down to 191 across a series
+/// whose columns were a hair under a pixel, as the boundaries drifted through
+/// the pixel grid.
+///
+/// Snapping the shared boundaries removes it at the source: adjacent columns
+/// meet on a pixel edge, so each covers whole pixels and there is nothing to
+/// blend. The count is `floor` of the width rather than `ceil` so that a
+/// column is never asked to be narrower than the pixel it must fill.
+///
+/// The two *outer* edges are left exactly where the box is, because nothing
+/// abuts them -- there the antialiasing is the whole point, and the series
+/// still tiles its box exactly.
 pub fn column_rects(rect: Rect, values: &[Column]) -> impl Iterator<Item = Rect> + '_ {
     let n = if values.is_empty() || rect.w <= 0.0 || rect.h < 0.0 {
         0
     } else {
-        values.len().min(rect.w.ceil() as usize).max(1)
+        values.len().min((rect.w.floor() as usize).max(1)).max(1)
     };
     let cw = rect.w / n.max(1) as f32;
+    let edge = move |i: usize| match i {
+        0 => rect.x,
+        i if i == n => rect.x + rect.w,
+        i => (rect.x + i as f32 * cw).round(),
+    };
 
     (0..n).map(move |i| {
         // Since `n <= values.len()`, consecutive bounds differ by at least
@@ -202,7 +226,12 @@ pub fn column_rects(rect: Rect, values: &[Column]) -> impl Iterator<Item = Rect>
             y -= (MIN_COLUMN_SPAN - h) / 2.0;
             h = MIN_COLUMN_SPAN;
         }
-        Rect::new(rect.x + i as f32 * cw, y, cw, h)
+        // No clamp on the width: with `floor` above, `cw` is at least a pixel,
+        // so a rounded interior boundary always advances and every column comes
+        // out positive. Clamping instead would push the last column past the
+        // box it is supposed to tile.
+        let (left, right) = (edge(i), edge(i + 1));
+        Rect::new(left, y, right - left, h)
     })
 }
 
@@ -798,7 +827,69 @@ mod tests {
             let r = cols(&v, w, h);
             assert_eq!(r.len(), 2);
             assert_eq!(r[0].h, h, "a full-span column should fill the height at {w}x{h}");
-            assert_eq!(r[0].w, w / 2.0);
+            // Within half a pixel of an even split rather than exactly one:
+            // the shared boundary is snapped to the pixel grid, so at 37 wide
+            // the two come out 19 and 18. They still tile the box.
+            assert!((r[0].w - w / 2.0).abs() <= 0.5, "{w}x{h} split as {}", r[0].w);
+            assert_eq!(r[0].x + r[0].w, r[1].x, "a gap opened between the columns");
+            assert_eq!(r[1].x + r[1].w, w, "the series did not reach the edge");
+        }
+    }
+
+    #[test]
+    fn columns_tile_the_box_at_any_width_without_gap_or_overlap() {
+        // The property the snapped boundaries have to preserve. Fractional box
+        // widths are the point: at whole numbers the snapping does nothing, so
+        // a test that only uses those cannot see it go wrong.
+        for w in [1.5f32, 7.0, 20.3, 37.0, 63.4, 100.0, 200.7, 512.9] {
+            for count in [1usize, 2, 25, 40, 64, 500] {
+                let v: Vec<Column> = (0..count).map(|_| Column::new(0.0, 1.0)).collect();
+                let r = cols(&v, w, 40.0);
+                assert!(!r.is_empty(), "{w} x {count} drew nothing");
+                assert_eq!(r[0].x, 0.0, "{w} x {count} did not start at the edge");
+                let last = r.last().unwrap();
+                assert_eq!(last.x + last.w, w, "{w} x {count} did not reach the edge");
+                for (i, c) in r.iter().enumerate() {
+                    assert!(c.w > 0.0, "{w} x {count}: column {i} has width {}", c.w);
+                    if i + 1 < r.len() {
+                        assert_eq!(
+                            c.x + c.w,
+                            r[i + 1].x,
+                            "{w} x {count}: a gap or overlap after column {i}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_at_a_fractional_offset_still_starts_exactly_where_it_is() {
+        // The outer edges belong to the box, not to the pixel grid. Snapping
+        // the first one moves the whole series by up to half a pixel and puts
+        // a gap or an overlap where it meets whatever is drawn beside it --
+        // and every other test here starts at zero, where rounding is a no-op
+        // and could not tell.
+        let v: Vec<Column> = (0..16).map(|_| Column::new(0.0, 1.0)).collect();
+        for x in [0.3f32, 0.5, 7.8] {
+            let r: Vec<Rect> = column_rects(Rect::new(x, 0.0, 40.0, 20.0), &v).collect();
+            assert_eq!(r[0].x, x, "the series moved off its box at x = {x}");
+            let last = r.last().unwrap();
+            assert_eq!(last.x + last.w, x + 40.0, "the series did not reach the far edge");
+        }
+    }
+
+    #[test]
+    fn every_shared_boundary_lands_on_a_whole_pixel() {
+        // Which is what stops two antialiased edges compositing to three
+        // quarters of a pixel's coverage. Only the shared ones: the outer two
+        // stay where the box is, so the series still tiles it exactly.
+        for w in [20.3f32, 63.4, 200.7] {
+            let v: Vec<Column> = (0..40).map(|_| Column::new(0.0, 1.0)).collect();
+            let r = cols(&v, w, 40.0);
+            for c in r.iter().skip(1) {
+                assert_eq!(c.x, c.x.round(), "a shared boundary sat at {} in a {w} box", c.x);
+            }
         }
     }
 

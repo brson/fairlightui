@@ -1703,6 +1703,56 @@ comb of bulk still has light in the tight mip levels and gets a halo that hugs
 it; a hairline has only the broad ones, so what it gets is closer to a wash
 that happens to be centred on the line.
 
+## The column series was antialiased, and that was the problem
+
+Asked whether the series could be antialiased. It already was -- `rect_fs`
+computes `coverage = clamp(0.5 - d, 0, 1)` from the same SDF every rect uses,
+and a column's top edge lands at a genuine fractional coverage, measured at 112
+and 224 of 255 on tops half a pixel apart.
+
+**Antialiasing each column independently is what broke it.** Two columns share
+a vertical edge; each covers part of the pixel that edge falls in; and
+compositing two half-covered edges gives three quarters, not one. So the
+*inside* of a solid series was full of holes:
+
+| column width | interior alpha |
+| --- | --- |
+| exactly 1.0px | 255 throughout |
+| a hair under a pixel | a slow fade, 253 250 248 246 ... down to **191** |
+| 1.6px | a comb: 255 194 255 214 214 255 194 ... |
+| 2.5px | a hole every third pixel, **191** |
+
+The fade is the clearest tell. Nothing about a solid block varies across it;
+what varies is the *phase* of the column boundaries against the pixel grid, and
+the coverage lost at each seam tracks that phase.
+
+The fix is not more antialiasing but less of it in the one place it was wrong:
+**the shared boundaries snap to whole pixels**, so adjacent columns meet on a
+pixel edge and each covers whole pixels with nothing to blend. The count is
+`floor` of the width rather than `ceil`, so a column is never asked to be
+narrower than the pixel it has to fill -- with `ceil` a boundary can round onto
+its neighbour, and clamping the width to a pixel then makes columns overlap and
+hide one another.
+
+**The two outer edges stay exactly where the box is.** Nothing abuts them, so
+there the antialiasing is the whole point, and the series still tiles its box.
+That distinction is worth a test each: `a_box_at_a_fractional_offset_still_
+starts_exactly_where_it_is` and `columns_tile_the_box_at_any_width_without_gap_
+or_overlap`, both of which take fractional widths and origins, because every
+test here previously used round numbers and at round numbers the snapping is a
+no-op.
+
+Which is also why nobody had noticed: **the showcase at its default size
+re-renders byte-identical**, its series landing on `cw` of exactly 1.0. Resize
+the window to 1373x854 and the seams appear as dark streaks through the body of
+the waveform. On the row where every column is covered by construction, the
+darkest pixel goes from 242 to 249; where columns differ in height the streaks
+are much plainer than that number suggests.
+
+Two things this costs, both small: a column's width now varies by a pixel when
+`cw` is fractional, which a waveform hides completely and a coarse bar meter
+might not; and a fractional box draws one fewer column.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
