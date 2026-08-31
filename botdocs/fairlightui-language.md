@@ -220,12 +220,56 @@ which is what keeps the language from inventing a second model of anything:
 
 **Surface** — `material` `elevation` `profile` `dim`
 
-**Semantics** — `role` `label`, for a control assembled by hand rather than
-taken from the registry.
+**Semantics** — `role` `label` `travel` `wheel`, for a control assembled by hand
+rather than taken from the registry.
 
 A property with no value is `true`, so `clip`, `square`, `wrap` and `top_down`
 read as flags. Edge quantities take one, two or four numbers:
 `padding:6`, `padding:(8, 4)`, `pin:(6, 6, 6, 0)`.
+
+`role` is the `Role` enum spelled in snake case — `knob`, `slider`, `button`,
+`meter`, `label`, `group`, and the post-MVP `checkbox`, `text_field`,
+`scroll_area`, `list`, `list_item` that no widget builds yet. It is the
+accessibility vocabulary and nothing more: what a screen reader would announce,
+deciding nothing about how the control behaves. (Nothing consumes it that way
+yet — see the design doc's accessibility risk — but the audit harness already
+reads it to pick a minimum size.)
+
+`travel` and `wheel` are what do, and together they are the `Control` a node
+declares. `travel` takes an axis and a distance, in the same call form
+`profile` uses:
+
+```
+travel:vertical(200px)     // value rises as the pointer moves up, over 200px
+travel:horizontal(own)     // ... moves right, over this node's own width
+wheel:0.05                 // one notch, as a fraction of the range
+```
+
+Vertical rises upward and horizontal rises rightward; there is no inverted
+form, because nothing has wanted one and a control that reads backwards is
+more likely a mistake than a request.
+
+`own` is the case a document cannot compute: the travel is this node's resolved
+length along that axis, which only the layout knows. It is what makes a track's
+thumb follow the pointer, and it is why the property is a rule rather than a
+number.
+
+**A hand-assembled control is now a real thing, not a role impersonation.**
+Before, sensitivity was inferred from `role`, so a `stack` that wanted a knob's
+feel had to *say* it was a knob and a control with a novel feel could not exist
+at all. `role` and `travel` are independent, so this is a rotary control that
+announces itself correctly and sweeps over 120 px because it said so:
+
+```
+stack size:(40, 40) radius:20px albedo:theme.knob_surface
+      material:anodised elevation:4px profile:dome
+      id:cutoff bind:model.cutoff
+      role:knob travel:vertical(120px) wheel:0.02
+```
+
+Omitting `travel` is meaningful rather than an oversight: the value is still
+readable, still settable by a host and still announced, but the pointer will not
+drag it. That is what a numeric readout is.
 
 `profile` is `flat`, `dome`, `bevel(2px)` or `groove(1px)`. Sign lives on
 `elevation`, not on the profile: a bevel with a negative elevation is a recess.
@@ -322,6 +366,13 @@ toggles both fall out, and neither needs a callback.
 no `Actions::SET_VALUE` in its semantics, so the router will not grab it. A
 read-only knob showing a computed value is not a special widget; it is a knob
 that was not bound.
+
+For a registry widget that is the whole story, since a `knob` carries its own
+`Control` and a `slider` carries its own. A control assembled by hand needs
+both halves — `bind:` for what it writes, `travel:` for how a gesture reaches
+it — and they are genuinely separate questions. A bound node with no travel is
+settable by the host and by the keyboard but not by dragging, which is the
+right description of a numeric field and used to be inexpressible.
 
 **`id:` is identity, `bind:` is storage,** and they are separate on purpose. The
 id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the
@@ -684,8 +735,8 @@ wavetable editor could eventually use.
 
 `Props` is the other half, and it is where most of the work is: typed extraction
 with a span on every failure — `props.f32("value")`, `props.emission("accent")`,
-`props.id("id")`, `props.range("range")` — each returning a diagnostic that
-names the property and points at it.
+`props.id("id")`, `props.range("range")`, `props.control("travel", "wheel")` —
+each returning a diagnostic that names the property and points at it.
 
 ### 8.3 Errors
 
@@ -796,8 +847,16 @@ tests become usable by someone who does not build the toolkit.
 
 ## 11. What has to change in the existing code first
 
-A document turns call-site conventions into published contracts. Three of them
-should not be published as they stand.
+A document turns call-site conventions into published contracts. Four of them
+should not have been published as they stood; one is now fixed.
+
+**~~Sensitivity is inferred from `role`.~~ Done.** The router used to switch on
+the role enum to decide how far a drag had to travel, so a document could only
+have asked for a feel by claiming a role — and a control wanting a feel the enum
+did not name could not have existed. `Semantics` carries a `Control` now, `role`
+is descriptive, and §3.3's `travel` and `wheel` map onto it directly. This was
+the one item on the list that would have been baked into the *language* rather
+than into a widget signature, so it was the expensive one to leave.
 
 **Labels are `&'static str`.** `Knob::label`, `ConfigSlider::label` and `unit`,
 `StereoMeter::label` and its `marks: &[(&'static str, f32)]` all require a
