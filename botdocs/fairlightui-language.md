@@ -249,7 +249,7 @@ Greying out is `dim:0.4`, never a paler colour.
 
 ```
 lighting {
-    key_azimuth:   7deg      // 0 lights from above, 90 from the right
+    key_azimuth:   -25deg    // 0 lights from above, 90 from the right
     key_elevation: 55deg     // 90 is head-on and flattens every bevel
     key_intensity: 1.05
     ambient:       0.14
@@ -357,7 +357,7 @@ document. It is the whole front panel, and everything in it is live.
 // compressor.fui
 
 lighting {
-    key_azimuth:   7deg
+    key_azimuth:   -25deg
     key_elevation: 55deg
     key_intensity: 1.05
     ambient:       0.14
@@ -476,7 +476,7 @@ the L0 slice of §12 — and it is enough to tune a theme.
 // swatches.fui
 
 lighting {
-    key_azimuth:   7deg
+    key_azimuth:   -25deg
     key_elevation: 55deg
     key_intensity: 1.05
     ambient:       0.14

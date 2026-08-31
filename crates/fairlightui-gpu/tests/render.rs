@@ -1935,9 +1935,9 @@ fn the_crease_darkening_does_not_move_with_the_key() {
 #[test]
 fn a_shadow_needs_the_key_to_point_along_it() {
     // A step running left to right hides nothing from a light coming from the
-    // side. The rig's default azimuth is 7 degrees -- almost straight down the
-    // screen -- so a test using it cannot tell the real direction from a
-    // hardcoded "upwards".
+    // side. The azimuths here are set explicitly rather than taken from the
+    // rig, because a default anywhere near straight down the screen cannot tell
+    // the real direction from a hardcoded "upwards".
     gpu_test!(r, {
         let slab = raised_slab();
         let from = |az: f32, r: &mut Renderer| {

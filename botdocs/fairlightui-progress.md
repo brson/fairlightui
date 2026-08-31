@@ -1171,8 +1171,8 @@ was a fixture that could not tell the difference:
 
 - A full-width horizontal step is found by any direction with a y component at
   all, so it cannot distinguish the real shadow direction from "upwards". The
-  rig's azimuth is 7 degrees, which is nearly upwards, so the default made it
-  worse. Fixed by lighting the same step from the side and asserting it casts
+  rig's azimuth was 7 degrees then, which is nearly upwards, so the default made
+  it worse. Fixed by lighting the same step from the side and asserting it casts
   almost nothing.
 - Four directions at 90-degree spacing are invariant under a quarter turn, so
   comparing azimuth 7 against 97 agrees whether or not the set rotates.

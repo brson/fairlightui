@@ -87,7 +87,8 @@ pub mod metal_f0 {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Lighting {
     /// Direction the key light comes from, in degrees clockwise from the top
-    /// of the screen. 0 lights from above, 90 from the right.
+    /// of the screen. 0 lights from above, 90 from the right, -90 from the
+    /// left.
     pub key_azimuth_deg: f32,
     /// How high the key sits above the UI plane, in degrees. 90 is head-on and
     /// flattens every bevel; low angles rake across them and are what makes
@@ -179,8 +180,13 @@ impl Lighting {
     /// renders at 0.35, so albedo can be picked by eye in the usual way, and
     /// relief and material response are then departures from it rather than
     /// the whole story.
+    ///
+    /// The key sits up and to the left rather than overhead. An azimuth near
+    /// zero throws every shadow straight down the screen, which reads as a
+    /// uniform darkening under each edge rather than as relief; off-axis, the
+    /// two sides of a bevel differ and the shape is legible.
     pub const STUDIO: Lighting = Lighting {
-        key_azimuth_deg: 7.0,
+        key_azimuth_deg: -25.0,
         key_elevation_deg: 55.0,
         key_intensity: 1.0509038,
         ambient: 0.14,
