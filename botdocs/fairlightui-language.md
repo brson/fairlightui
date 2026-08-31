@@ -1,10 +1,24 @@
 # fairlightui — a declarative UI language
 
-A proposal for `.fui`: a text format that describes a fairlightui interface,
-loaded and reloaded by the viewer without a Rust compile.
+`.fui`: a text format that describes a fairlightui interface, loaded and
+reloaded by the viewer without a Rust compile.
 
-Not built. This is the design, written down so it can be argued with before any
-of it is code.
+**Built, L0 through L5.** `crates/fairlightui-lang`, about 2600 lines with
+tests. Both worked examples in this document are checked in at
+`crates/fairlightui-lang/examples/` and are exercised end to end by
+`tests/documents.rs` — parsed, evaluated, laid out, and driven with synthetic
+gestures. `fairlightui-view` opens a `.fui` path directly.
+
+```sh
+fairlightui-view compressor.fui
+fairlightui-view compressor.fui --png out.png      # no display needed
+fairlightui-view compressor.fui --dump out.flui
+```
+
+Where the built language departs from what is described below, the text says
+so at the point of departure. Three places: property values are a single
+expression (§3.3), bare flags come from a closed list (§3.3), and `travel`
+joined the vocabulary after `Control` did (§3.3).
 
 ---
 
@@ -170,8 +184,8 @@ compressor.fui:34:21: error: albedo is brighter than any real material
 ```
 
 Functions, and this list is closed: `lerp`, `clamp`, `min`, `max`, `abs`,
-`floor`, `round`, `sin`, `cos`, `format`. `t`, the time in seconds since the
-host started, is in scope everywhere.
+`floor`, `round`, `sin`, `cos`, `sqrt`, `format`. `t`, the time in seconds since
+the host started, is in scope everywhere.
 
 ### 3.3 Elements and properties
 
@@ -184,7 +198,7 @@ row       column       stack       scene
 Any of them can paint, so a "panel" and a "layout box" are the same thing:
 
 ```
-stack w:200 h:40 albedo:#3f3f3f radius:4px border:1px #4a4a4a
+stack w:200 h:40 albedo:#3f3f3f radius:4px border:(1px, #4a4a4a)
       material:matte-plastic elevation:1px profile:bevel(2px)
 ```
 
@@ -192,7 +206,7 @@ Three drawing leaves, covering the rest of the paint vocabulary:
 
 ```
 text "RESPONSE" size:9px weight:700 tracking:1.0 albedo:theme.text_label
-path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:1.5px #ffffff cap:round
+path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #ffffff) cap:round
 columns data:model.waveform albedo:theme.text_label
 ```
 
@@ -226,6 +240,24 @@ rather than taken from the registry.
 A property with no value is `true`, so `clip`, `square`, `wrap` and `top_down`
 read as flags. Edge quantities take one, two or four numbers:
 `padding:6`, `padding:(8, 4)`, `pin:(6, 6, 6, 0)`.
+
+> **As built, two corrections.**
+>
+> **Flags come from a closed list** — `clip`, `square`, `wrap`, `top_down`,
+> `normalize`, `inset` — and adding one means adding it to the parser. Inside
+> an element's property run a bare identifier is otherwise ambiguous with the
+> start of a sibling: in `stack profile:dome` followed by `text m`, the `text`
+> begins a sibling; in `row clip gap:4`, the `clip` is a flag. Nothing tells
+> them apart but knowing which names are flags. The alternative is making
+> newlines significant, which is worse.
+>
+> **A property value is one expression**, so the multi-value forms are written
+> as tuples: `border:(1px, #4a4a4a)` and `stroke:(1.5px, theme.accent_output)`,
+> matching the `size:(40, 40)` and `padding:(8, 4)` this document already used.
+> The juxtaposed spellings shown below and in §6 contradict §3.1's own grammar,
+> which says `prop := IDENT (':' expr)?`, and they are genuinely ambiguous:
+> after `profile:dome`, a following `text` is either a second value or the next
+> element, and only a tuple settles it.
 
 `role` is the `Role` enum spelled in snake case — `knob`, `slider`, `button`,
 `meter`, `label`, `group`, and the post-MVP `checkbox`, `text_field`,
@@ -614,11 +646,11 @@ rect. Fill and stroke are independent, as in SVG:
 
 ```
 path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
-     stroke:1.5px theme.accent_output cap:round
+     stroke:(1.5px, theme.accent_output) cap:round
      h:80
 
 path d:"M 0,1 L 0.5,0 L 1,1 Z"
-     fill:theme.text_label stroke:1px #ffffff
+     fill:theme.text_label stroke:(1px, #ffffff)
      size:(10, 10)
 ```
 
@@ -888,6 +920,9 @@ compressor; not fine as a published vocabulary.
 ---
 
 ## 12. Milestones
+
+All six milestones are done; the exit criteria are the tests named beside them
+in `crates/fairlightui-lang/tests/documents.rs`.
 
 | # | content | exit criterion |
 | --- | --- | --- |

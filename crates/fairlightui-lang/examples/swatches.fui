@@ -1,0 +1,75 @@
+// The materials and lighting sheet, from fairlightui-language.md §5.
+//
+// No model, no controls and no bindings: this is the L0 slice, and it is
+// enough to tune a theme without a Rust rebuild.
+
+lighting {
+    key_azimuth:   -25deg
+    key_elevation: 55deg
+    key_intensity: 1.05
+    ambient:       0.14
+    exposure:      1.0
+    normalize
+}
+
+materials {
+    machined { roughness: 0.35 metallic: 1.0 anisotropy: 0.6 grain: radial }
+    rubbery  { roughness: 0.92 specular: 0.35 }
+}
+
+let finishes = ["matte-plastic" "satin-paint" "anodised-aluminium"
+                "gloss-lacquer" "machined" "rubbery"]
+
+let profiles = [
+    { name: "flat"   p: flat }
+    { name: "dome"   p: dome }
+    { name: "bevel"  p: bevel(3px) }
+    { name: "groove" p: groove(2px) }
+]
+
+scene 560 x 260 albedo:theme.bg_backdrop {
+    column pin:16 gap:14 {
+
+        text "FINISH" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        row gap:8 {
+            for m in finishes {
+                column gap:4 align:center {
+                    stack size:(40, 40) radius:20px albedo:theme.knob_surface
+                          material:m elevation:4px profile:dome
+                    text m size:6px albedo:theme.text_label
+                }
+            }
+        }
+
+        text "RELIEF" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        row gap:8 {
+            for r in profiles {
+                column gap:4 align:center {
+                    stack size:(40, 40) radius:6px albedo:theme.bg_panel
+                          material:matte-plastic elevation:3px profile:r.p
+                    text r.name size:6px albedo:theme.text_label
+                }
+            }
+        }
+
+        // Multiples of diffuse white, straddling what SDR can pay for.
+        text "EMISSION 0.25x - 2x" size:7px weight:700 tracking:1.0
+             albedo:theme.text_label
+        row gap:3 {
+            for i in 0 .. 8 {
+                stack size:(22, 22) radius:4px
+                      emission:theme.accent_input * ((i + 1) / 4)
+                      elevation:1px profile:bevel(2px)
+            }
+        }
+
+        // The same row, dimmed, which is what greying out is.
+        row gap:3 dim:0.4 {
+            for i in 0 .. 8 {
+                stack size:(22, 22) radius:4px
+                      emission:theme.accent_input * ((i + 1) / 4)
+                      elevation:1px profile:bevel(2px)
+            }
+        }
+    }
+}

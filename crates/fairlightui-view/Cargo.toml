@@ -10,6 +10,7 @@ description = "Viewer for fairlightui scenes: a window, or a PNG"
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-gpu = { path = "../fairlightui-gpu" }
 fairlightui-io = { path = "../fairlightui-io" }
+fairlightui-lang = { path = "../fairlightui-lang" }
 fairlightui-text = { path = "../fairlightui-text" }
 fairlightui-widgets = { path = "../fairlightui-widgets" }
 png = "0.17"

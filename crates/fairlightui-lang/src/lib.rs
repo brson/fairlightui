@@ -1,0 +1,18 @@
+//! The `.fui` document language.
+//!
+//! A text format describing a fairlightui interface, loaded and reloaded
+//! without a Rust compile. See `botdocs/fairlightui-language.md`.
+
+pub mod ast;
+pub mod build;
+pub mod diag;
+pub mod doc;
+pub mod env;
+pub mod lex;
+pub mod parse;
+pub mod props;
+pub mod value;
+
+pub use doc::{Document, Hosted};
+pub use env::Model;
+pub use value::Value;

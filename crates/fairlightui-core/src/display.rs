@@ -158,6 +158,19 @@ impl Cmd {
             Cmd::PushClip(_) | Cmd::PopClip => None,
         }
     }
+
+    /// The surface description this command carries, or `None` for clip
+    /// markers. The companion to [`Cmd::rect`] and [`Cmd::id`], for consumers
+    /// that want the physical plane without matching on the kind.
+    pub fn physical(&self) -> Option<Physical> {
+        match self {
+            Cmd::Rect { physical, .. }
+            | Cmd::Text { physical, .. }
+            | Cmd::Path { physical, .. }
+            | Cmd::Columns { physical, .. } => Some(*physical),
+            Cmd::PushClip(_) | Cmd::PopClip => None,
+        }
+    }
 }
 
 /// The thinnest a column is drawn, in the units `rect` is in.

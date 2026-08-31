@@ -35,6 +35,7 @@
 //! too.
 
 pub mod demo;
+pub mod document;
 mod text;
 
 use fairlightui_core::fit::Fit;

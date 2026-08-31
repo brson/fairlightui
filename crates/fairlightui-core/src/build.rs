@@ -38,6 +38,15 @@ impl Builder {
         &self.tree
     }
 
+    /// The same tree, for a pass that edits nodes after they are built.
+    ///
+    /// Depth-first construction cannot see a whole frame, so anything decided
+    /// over the finished tree -- which ids turned out to be bound, say -- needs
+    /// a second look. Building remains the only way to *add* a node.
+    pub fn tree_mut(&mut self) -> &mut Tree {
+        &mut self.tree
+    }
+
     /// Append a node with no children.
     pub fn leaf(&mut self, node: Node) -> NodeId {
         let id = self.alloc(node);
