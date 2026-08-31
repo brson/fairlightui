@@ -32,7 +32,10 @@ use rmx::serde::{Deserialize, Serialize};
 pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 
 /// Bumped whenever the encoding of any type in a scene changes.
-pub const VERSION: u16 = 1;
+///
+/// 2: `Semantics` gained a `Control`, so a control declares how it is driven
+/// rather than having it inferred from its `Role`.
+pub const VERSION: u16 = 2;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

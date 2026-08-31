@@ -106,7 +106,8 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                             Semantics::new(Role::Knob)
                                 .label(k.label)
                                 .value(k.value, readout_of(k.db()))
-                                .actions(Actions::ADJUSTABLE),
+                                .actions(Actions::ADJUSTABLE)
+                                .control(Control::KNOB),
                         ),
                     |b| {
                         b.leaf(Node::path(
@@ -353,7 +354,8 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                         semantics: Semantics::new(Role::Slider)
                             .label("RESPONSE")
                             .value(r.value, format!("{:.2}", r.value))
-                            .actions(Actions::ADJUSTABLE),
+                            .actions(Actions::ADJUSTABLE)
+                            .control(Control::SLIDER),
                     },
                 );
             });
@@ -404,11 +406,11 @@ struct ThumbSpec {
 fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
     // The id and semantics go on the travel box, not on the thumb.
     //
-    // Two reasons, and the first is a correctness one. Input infers a slider's
-    // sensitivity from the width of the rect that declared it, and this box is
-    // *exactly* the distance the thumb's centre moves. Declaring on the thumb
-    // instead made a 10 px dot the travel, so ten pixels of mouse swept the
-    // whole parameter.
+    // Two reasons, and the first is a correctness one. A slider declares
+    // `Extent::Own`, so its sensitivity is the width of the rect that declared
+    // it, and this box is *exactly* the distance the thumb's centre moves.
+    // Declaring on the thumb instead made a 10 px dot the travel, so ten pixels
+    // of mouse swept the whole parameter.
     //
     // The second is that grabbing anywhere on the track should work, which is
     // what every slider does and what a 10 px target does not.
@@ -489,7 +491,8 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
                     semantics: Semantics::new(Role::Slider)
                         .label(c.label)
                         .value(frac, readout.clone())
-                        .actions(Actions::ADJUSTABLE),
+                        .actions(Actions::ADJUSTABLE)
+                        .control(Control::SLIDER),
                 },
             );
         });

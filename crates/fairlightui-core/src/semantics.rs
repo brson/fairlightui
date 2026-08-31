@@ -11,6 +11,11 @@ use crate::text::Str;
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// What a node is, for consumers that need meaning rather than pixels.
+///
+/// Purely descriptive. Nothing routes input by role: what a node accepts is
+/// [`Actions`] and how it is driven is [`Control`], both declared. This enum is
+/// meant to stay small and closed so it can map onto a screen reader's
+/// vocabulary, which it cannot do if a new control shape means a new variant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Role {
     /// Decorative or structural; carries no meaning on its own.
@@ -71,6 +76,88 @@ impl core::ops::BitOr for Actions {
     }
 }
 
+/// Pixels of travel for a knob's full range.
+///
+/// The audio convention: a fixed distance rather than the control's own size,
+/// because a knob's rect is small and its range is not.
+pub const KNOB_TRAVEL: f32 = 200.0;
+
+/// Value change for one wheel notch.
+pub const WHEEL_STEP: f32 = 0.01;
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// How far the pointer must travel to sweep a control's whole range.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Travel {
+    /// Not draggable. A button, or a read-only display.
+    #[default]
+    None,
+    /// Value rises as the pointer moves up, over this distance.
+    Vertical(Extent),
+    /// Value rises as the pointer moves right, over this distance.
+    Horizontal(Extent),
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A distance a control can name before it knows how big it is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Extent {
+    /// A fixed distance in logical pixels.
+    Px(f32),
+    /// The control's own rectangle along the travel axis, which is what a
+    /// slider wants: the thumb follows the pointer across the track. Only the
+    /// layout knows that length, so this is the way to ask for it.
+    Own,
+}
+
+impl Extent {
+    /// Resolve against the control's own length along the travel axis.
+    pub fn px(self, own: f32) -> f32 {
+        match self {
+            Extent::Px(v) => v,
+            Extent::Own => own,
+        }
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// How a control is driven.
+///
+/// Declared by the widget, never inferred. The router used to switch on
+/// [`Role`] to decide sensitivity, which made the role enum do two jobs at
+/// once: describe a node for accessibility *and* index a table of behaviour. A
+/// control that dragged differently had nowhere to say so, and one that wanted
+/// a novel feel had to pick the role whose feel it wanted rather than the role
+/// it was.
+///
+/// This is the same argument [`Semantics`] rests on. A consumer should not have
+/// to reconstruct intent; the component declares it.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Control {
+    pub travel: Travel,
+    /// Value change for one wheel notch, or zero for no wheel response.
+    pub wheel: f32,
+}
+
+impl Control {
+    /// Not driveable by the pointer.
+    pub const NONE: Control = Control { travel: Travel::None, wheel: 0.0 };
+
+    /// A rotary control: a fixed vertical travel regardless of its size.
+    pub const KNOB: Control =
+        Control { travel: Travel::Vertical(Extent::Px(KNOB_TRAVEL)), wheel: WHEEL_STEP };
+
+    /// A horizontal track whose thumb follows the pointer.
+    ///
+    /// A vertical one is `Travel::Vertical(Extent::Own)`; there is no constant
+    /// for it because nothing here is one yet.
+    pub const SLIDER: Control =
+        Control { travel: Travel::Horizontal(Extent::Own), wheel: WHEEL_STEP };
+}
+
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// A node's current value, for controls that have one.
@@ -91,11 +178,18 @@ pub struct Semantics {
     pub label: Option<Str>,
     pub value: Option<Value>,
     pub actions: Actions,
+    /// How a gesture drives this node. See [`Control`].
+    pub control: Control,
 }
 
 impl Semantics {
-    pub const NONE: Semantics =
-        Semantics { role: Role::None, label: None, value: None, actions: Actions::NONE };
+    pub const NONE: Semantics = Semantics {
+        role: Role::None,
+        label: None,
+        value: None,
+        actions: Actions::NONE,
+        control: Control::NONE,
+    };
 
     pub fn new(role: Role) -> Self {
         Semantics { role, ..Default::default() }
@@ -113,6 +207,11 @@ impl Semantics {
 
     pub fn actions(mut self, actions: Actions) -> Self {
         self.actions = actions;
+        self
+    }
+
+    pub fn control(mut self, control: Control) -> Self {
+        self.control = control;
         self
     }
 
@@ -145,5 +244,21 @@ mod tests {
     fn decorative_nodes_do_not_take_input() {
         assert!(!Semantics::default().accepts_pointer());
         assert!(Semantics::new(Role::Button).actions(Actions::ACTIVATE).accepts_pointer());
+    }
+
+    #[test]
+    fn a_node_is_undriveable_until_it_says_otherwise() {
+        // The default has to be inert. When the router inferred travel from the
+        // role, anything adjustable fell through to a knob's feel whether or not
+        // it was a knob; silence now means silence.
+        assert_eq!(Semantics::default().control, Control::NONE);
+        assert_eq!(Control::default().travel, Travel::None);
+    }
+
+    #[test]
+    fn a_slider_sizes_its_travel_from_itself_and_a_knob_does_not() {
+        // The distinction the role enum used to carry.
+        assert_eq!(Control::SLIDER.travel, Travel::Horizontal(Extent::Own));
+        assert_eq!(Control::KNOB.travel, Travel::Vertical(Extent::Px(KNOB_TRAVEL)));
     }
 }

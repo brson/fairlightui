@@ -11,7 +11,8 @@
 
 use fairlightui_core::geom::Point;
 use fairlightui_core::interact::{Event, Modifiers};
-use fairlightui_core::ui::{Action, Ui, FINE_RATIO, KNOB_TRAVEL};
+use fairlightui_core::semantics::KNOB_TRAVEL;
+use fairlightui_core::ui::{Action, Ui, FINE_RATIO};
 
 use fairlightui_view::demo;
 

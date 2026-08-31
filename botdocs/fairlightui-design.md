@@ -387,8 +387,16 @@ pub struct Semantics {
     pub label:   Option<Str>,
     pub value:   Option<Value>, // normalized + display string
     pub actions: Actions,       // bitset: Activate, SetValue, Increment, ...
+    pub control: Control,       // how a gesture drives it
 }
+
+// Declared, never inferred. `Extent::Own` is the length only the layout knows.
+pub struct Control { pub travel: Travel, pub wheel: f32 }
+pub enum Travel { None, Vertical(Extent), Horizontal(Extent) }
+pub enum Extent { Px(f32), Own }
 ```
+
+`Role` is descriptive and nothing routes by it — see the last paragraph of §3.5.
 
 `Profile` is what collapses the knob. `heightmap.rs` already has a dome
 shader for ellipses; generalizing it to a per-node profile is what lets six
@@ -594,15 +602,32 @@ nothing borrowed. `Clone + PartialEq + Debug`, ideally serializable. The moment
 one wants a `&mut` inside it, the model has broken and it is a callback with
 extra steps.
 
-**The one real gap: pixels to normalized.** Nothing declares how a drag delta
-becomes a value delta. Inferred from `Role` plus the entry's rect, which covers
-the current widget set: `Slider` travels along its rect's long axis, `Knob`
-drags vertically against a fixed ~200 px travel (a knob's rect is small but its
-range is not). Shift is fine mode. Drag is **grab-relative** — capture the
-origin from `Value.normalized` at `Start`, then `origin + delta * sensitivity`
-— because absolute would make the knob jump to the cursor on grab. This is a
-convention, not a derivation; if a control needs different sensitivity the fix
-is a field on `Semantics`, not a callback.
+**Pixels to normalized, and why it is declared.** A widget says how it is driven
+in `Semantics::control`: `Control::KNOB` is a fixed 200 px of vertical travel (a
+knob's rect is small but its range is not), `Control::SLIDER` is
+`Travel::Horizontal(Extent::Own)`, meaning the rect's own width — the thumb
+follows the pointer, which is what a track's appearance promises. Shift is fine
+mode. Drag is **grab-relative** — capture the origin from `Value.normalized` at
+`Start`, then `origin + delta * sensitivity` — because absolute would make the
+knob jump to the cursor on grab.
+
+`Extent::Own` is the whole reason this is a declaration rather than a constant:
+a control cannot name its own travel while building, because only the layout
+knows it. So the widget declares the *rule* and the router resolves it against
+the rect at the press.
+
+**This was inferred from `Role` until it wasn't.** The router used to switch on
+the role enum — `Slider` took its long axis, everything else fell through to a
+knob's 200 px. That made a closed accessibility vocabulary double as the table
+of every feel a control could have, with three consequences: a control that
+dragged differently had nowhere to say so, an unrecognised role silently
+inherited a knob, and the two jobs pulled the enum in opposite directions (a11y
+wants it small and stable; behaviour wants a variant per feel). Splitting them
+is what lets a component declare a novel feel while still announcing itself as a
+knob. **Nothing reads `Role` for behaviour now** — only the audit reads it, to
+pick a size threshold, which is a genuine description. Note `Travel::None` with
+`SET_VALUE` is meaningful rather than a bug: settable by automation or keyboard,
+not by dragging.
 
 **Coordinates.** `Ui` holds the `Fit` and takes events in *window* space,
 unpointing internally. Requiring callers to unpoint first is one line and

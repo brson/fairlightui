@@ -14,10 +14,16 @@
 //!
 //! The design once sketched `ui.bind(id, interaction, closure)`. That turned
 //! out to be unnecessary: the display list already declares everything needed.
-//! `Semantics` carries the [`Role`], the [`Actions`] it accepts, and its
-//! current [`Value`](crate::semantics::Value). So this reads the list and
-//! emits generic actions, which means a `.flui` file is interactive with no
-//! application code at all.
+//! `Semantics` carries the [`Actions`] a node accepts, its current
+//! [`Value`](crate::semantics::Value), and the
+//! [`Control`](crate::semantics::Control) describing how it is driven. So this
+//! reads the list and emits generic actions, which means a `.flui` file is
+//! interactive with no application code at all.
+//!
+//! Note what is *not* consulted: [`Role`](crate::semantics::Role). Sensitivity
+//! used to be inferred from it, which quietly made a closed accessibility
+//! vocabulary into the table of every feel a control could have. A widget now
+//! says how it is driven, and the router does no guessing.
 //!
 //! # Everything here is testable without a window
 //!
@@ -30,7 +36,7 @@ use crate::geom::{Point, Rect};
 use crate::hit::hit_test;
 use crate::interact::{Button, Click, Event, EventKind, Interaction, Modifiers, Phase};
 use crate::node::Id;
-use crate::semantics::{Actions, Role};
+use crate::semantics::{Actions, Travel};
 
 /// What the user asked for.
 ///
@@ -51,38 +57,31 @@ pub enum Action {
     Activate { id: Id },
 }
 
-/// How far the pointer must travel to sweep a control's whole range.
+/// Divisor applied while shift is held.
+pub const FINE_RATIO: f32 = 8.0;
+
+/// A [`Travel`] resolved against the rectangle that declared it.
 ///
-/// A knob's rectangle is small but its range is not, so it uses a fixed
-/// distance rather than its own size -- the audio convention. A slider sweeps
-/// along its own long axis, which is what its appearance promises.
+/// The declaration cannot name its own length -- only the layout knows it --
+/// so [`Extent::Own`] is turned into pixels here, at the press, where the rect
+/// is finally in hand.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Travel {
+enum Sweep {
     /// Value rises as the pointer moves up, over this many pixels.
     Vertical(f32),
     /// Value rises as the pointer moves right, over this many pixels.
     Horizontal(f32),
 }
 
-/// Pixels of vertical travel for a knob's full range.
-pub const KNOB_TRAVEL: f32 = 200.0;
-
-/// Divisor applied while shift is held.
-pub const FINE_RATIO: f32 = 8.0;
-
-impl Travel {
-    /// Inferred from role and shape.
-    ///
-    /// A convention, not a derivation. A control needing different sensitivity
-    /// has nowhere to say so today; the fix would be a field on `Semantics`,
-    /// not a callback.
-    fn infer(role: Role, rect: Rect) -> Travel {
-        match role {
-            Role::Slider if rect.h > rect.w => Travel::Vertical(rect.h.max(1.0)),
-            Role::Slider => Travel::Horizontal(rect.w.max(1.0)),
-            // Knob, and anything else that declared itself adjustable without
-            // being a slider.
-            _ => Travel::Vertical(KNOB_TRAVEL),
+impl Sweep {
+    fn resolve(travel: Travel, rect: Rect) -> Option<Sweep> {
+        // A degenerate rect is a layout state rather than a bug -- a control in
+        // a collapsed row has no length yet -- so `Own` floors at a pixel. A
+        // declared `Px` is left as the widget wrote it.
+        match travel {
+            Travel::None => None,
+            Travel::Vertical(e) => Some(Sweep::Vertical(e.px(rect.h.max(1.0)))),
+            Travel::Horizontal(e) => Some(Sweep::Horizontal(e.px(rect.w.max(1.0)))),
         }
     }
 
@@ -90,8 +89,8 @@ impl Travel {
     fn apply(self, dx: f32, dy: f32, mods: Modifiers) -> f32 {
         let raw = match self {
             // Screen y grows downward, so up is a rise.
-            Travel::Vertical(px) => -dy / px,
-            Travel::Horizontal(px) => dx / px,
+            Sweep::Vertical(px) => -dy / px,
+            Sweep::Horizontal(px) => dx / px,
         };
         if mods.shift { raw / FINE_RATIO } else { raw }
     }
@@ -106,7 +105,7 @@ struct Grab {
     /// The control's value when the press landed. A drag is relative to this,
     /// so grabbing a control never makes it jump to the cursor.
     origin: f32,
-    travel: Travel,
+    sweep: Sweep,
 }
 
 /// Routes events to controls and emits intents.
@@ -170,17 +169,18 @@ impl Ui {
         };
         let sem = &hit.entry.semantics;
 
-        if sem.actions.contains(Actions::SET_VALUE) {
+        // Settable and draggable are separate declarations, and the second is
+        // what a pointer needs. A control can be settable by automation or by
+        // the keyboard and still refuse the drag, so a missing travel falls
+        // through to the activate check rather than swallowing the press.
+        if sem.actions.contains(Actions::SET_VALUE)
+            && let Some(sweep) = Sweep::resolve(sem.control.travel, hit.entry.rect)
+        {
             let Some(value) = sem.value.as_ref() else {
                 debug_assert!(false, "{:?} declares SET_VALUE with no value", sem.role);
                 return Vec::new();
             };
-            self.grab = Some(Grab {
-                id: hit.id,
-                start: ev.pos,
-                origin: value.normalized,
-                travel: Travel::infer(sem.role, hit.entry.rect),
-            });
+            self.grab = Some(Grab { id: hit.id, start: ev.pos, origin: value.normalized, sweep });
             self.press = Some(hit.id);
             // Begin only. The value has not changed yet, and a press that
             // never moves should not write one.
@@ -202,7 +202,7 @@ impl Ui {
             let dy = ev.pos.y - g.start.y;
             // Measured from the press, not the previous event, so the drag is
             // idempotent under dropped moves.
-            let v = (g.origin + g.travel.apply(dx, dy, ev.mods)).clamp(0.0, 1.0);
+            let v = (g.origin + g.sweep.apply(dx, dy, ev.mods)).clamp(0.0, 1.0);
             return vec![Action::SetValue { id: g.id, normalized: v }];
         }
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
@@ -257,7 +257,10 @@ impl Ui {
             return Vec::new();
         }
         let Some(value) = sem.value.as_ref() else { return Vec::new() };
-        let step = if ev.mods.shift { 0.01 / FINE_RATIO } else { 0.01 };
+        // Declared, like the travel: a stepped parameter wants a coarser notch
+        // than a continuous one, and zero means the control ignores the wheel.
+        let notch = sem.control.wheel;
+        let step = if ev.mods.shift { notch / FINE_RATIO } else { notch };
         let v = (value.normalized + dy.signum() * step).clamp(0.0, 1.0);
         if v == value.normalized {
             return Vec::new();
@@ -274,7 +277,7 @@ impl Ui {
 mod tests {
     use super::*;
     use crate::prelude::*;
-    use crate::semantics::Semantics;
+    use crate::semantics::{Control, Role, Semantics};
 
     const KNOB: Id = Id::new("knob");
     const SLIDER: Id = Id::new("slider");
@@ -290,7 +293,8 @@ mod tests {
                     .semantics(
                         Semantics::new(Role::Knob)
                             .value(knob_value, "")
-                            .actions(Actions::ADJUSTABLE),
+                            .actions(Actions::ADJUSTABLE)
+                            .control(Control::KNOB),
                     ),
             );
             b.leaf(
@@ -299,7 +303,8 @@ mod tests {
                     .semantics(
                         Semantics::new(Role::Slider)
                             .value(0.5, "")
-                            .actions(Actions::ADJUSTABLE),
+                            .actions(Actions::ADJUSTABLE)
+                            .control(Control::SLIDER),
                     ),
             );
             b.leaf(
@@ -538,6 +543,63 @@ mod tests {
         let mut ui = Ui::new();
         assert_eq!(ui.event(Event::scroll(Point::new(20.0, 110.0), 0.0, 1.0, 0.0), &l), vec![]);
         assert_eq!(ui.event(Event::scroll(Point::new(380.0, 190.0), 0.0, 1.0, 0.0), &l), vec![]);
+    }
+
+    /// A list holding one control with whatever semantics the test wants.
+    fn one(sem: Semantics) -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(
+                Node::new(Style::stack().at(0.0, 0.0).size(200.0, 20.0)).id(SLIDER).semantics(sem),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(400.0, 200.0), &mut m);
+        display::flatten(tree, &l)
+    }
+
+    #[test]
+    fn the_role_does_not_decide_how_a_control_is_driven() {
+        // The property this whole arrangement exists for. Two controls with the
+        // *same* rect and *opposite* roles, each driven by what it declared
+        // rather than by what it is called.
+        let feels_like_a_knob = one(Semantics::new(Role::Slider)
+            .value(0.5, "")
+            .actions(Actions::ADJUSTABLE)
+            .control(Control::KNOB));
+        let feels_like_a_slider = one(Semantics::new(Role::Knob)
+            .value(0.5, "")
+            .actions(Actions::ADJUSTABLE)
+            .control(Control::SLIDER));
+
+        let p = Point::new(10.0, 10.0);
+        let mut ui = Ui::new();
+        // 20px up against a 200px fixed travel is a tenth.
+        let out = drag(&mut ui, &feels_like_a_knob, p, Point::new(10.0, -10.0));
+        assert_eq!(value_of(&out), Some(0.6));
+
+        let mut ui = Ui::new();
+        // 100px right across a 200px-wide rect is half.
+        let out = drag(&mut ui, &feels_like_a_slider, p, Point::new(110.0, 10.0));
+        assert_eq!(value_of(&out), Some(1.0));
+    }
+
+    #[test]
+    fn an_adjustable_control_that_declares_no_travel_is_not_grabbed() {
+        // Rather than falling through to a knob's feel, which is what the role
+        // table's catch-all arm used to do to anything it did not recognise.
+        let l = one(Semantics::new(Role::Meter).value(0.5, "").actions(Actions::ADJUSTABLE));
+        let mut ui = Ui::new();
+        let out = ui.event(Event::down(Point::new(10.0, 10.0), 0.0), &l);
+        assert_eq!(out, vec![]);
+        assert!(ui.active().is_none());
+    }
+
+    #[test]
+    fn a_control_that_declares_no_notch_ignores_the_wheel() {
+        let l = one(Semantics::new(Role::Slider).value(0.5, "").actions(Actions::ADJUSTABLE));
+        let mut ui = Ui::new();
+        assert_eq!(ui.event(Event::scroll(Point::new(10.0, 10.0), 0.0, 1.0, 0.0), &l), vec![]);
     }
 
     #[test]

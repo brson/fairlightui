@@ -68,7 +68,9 @@ pub mod prelude {
         Align, Anchor, Border, Column, Dim, Edges, Id, Justify, Layout, LineCap, Node, NodeId,
         PathCmd, Place, Position, Stroke, Style, Tree,
     };
-    pub use crate::semantics::{Actions, Role, Semantics};
+    pub use crate::semantics::{
+        Actions, Control, Extent, Role, Semantics, Travel, KNOB_TRAVEL, WHEEL_STEP,
+    };
     pub use crate::surface::{Material, MaterialId, MaterialTable, Profile, Surface};
     pub use crate::text::{FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign};
     pub use crate::{display, layout};
