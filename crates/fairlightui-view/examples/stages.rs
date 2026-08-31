@@ -24,7 +24,7 @@ fn build(n: usize) -> Builder {
                         let i = r * cols + c;
                         if i >= n { break }
                         fairlightui_widgets::config_slider(b, ConfigSlider {
-                            id: Id::new("s").indexed(i), label: "ATK", unit: "ms",
+                            id: Id::new("s").indexed(i), label: "ATK".into(), unit: "ms".into(),
                             value: (i % 100) as f32, min: 0.0, max: 100.0, scale: 1.0 });
                     }
                 });

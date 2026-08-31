@@ -67,19 +67,19 @@ fn view(state: &State, viewport: Size) -> (Builder, f32) {
     let dev_w = REF_W * s;
     let dev_h = REF_H * s;
 
-    let in_marks: Vec<(&'static str, f32)> = vec![
-        ("+20", 1.0 - norm(20.0, -60.0, 20.0)),
-        ("0", 1.0 - norm(0.0, -60.0, 20.0)),
-        ("-20", 1.0 - norm(-20.0, -60.0, 20.0)),
-        ("-40", 1.0 - norm(-40.0, -60.0, 20.0)),
-        ("-60", 1.0 - norm(-60.0, -60.0, 20.0)),
+    let in_marks: Vec<(Str, f32)> = vec![
+        ("+20".into(), 1.0 - norm(20.0, -60.0, 20.0)),
+        ("0".into(), 1.0 - norm(0.0, -60.0, 20.0)),
+        ("-20".into(), 1.0 - norm(-20.0, -60.0, 20.0)),
+        ("-40".into(), 1.0 - norm(-40.0, -60.0, 20.0)),
+        ("-60".into(), 1.0 - norm(-60.0, -60.0, 20.0)),
     ];
-    let gr_marks: Vec<(&'static str, f32)> = vec![
-        ("0", 1.0 - norm(0.0, -20.0, 0.0)),
-        ("-5", 1.0 - norm(-5.0, -20.0, 0.0)),
-        ("-10", 1.0 - norm(-10.0, -20.0, 0.0)),
-        ("-15", 1.0 - norm(-15.0, -20.0, 0.0)),
-        ("-20", 1.0 - norm(-20.0, -20.0, 0.0)),
+    let gr_marks: Vec<(Str, f32)> = vec![
+        ("0".into(), 1.0 - norm(0.0, -20.0, 0.0)),
+        ("-5".into(), 1.0 - norm(-5.0, -20.0, 0.0)),
+        ("-10".into(), 1.0 - norm(-10.0, -20.0, 0.0)),
+        ("-15".into(), 1.0 - norm(-15.0, -20.0, 0.0)),
+        ("-20".into(), 1.0 - norm(-20.0, -20.0, 0.0)),
     ];
 
     let mut b = Builder::new();
@@ -130,8 +130,8 @@ fn main_view(
     b: &mut Builder,
     state: &State,
     s: f32,
-    in_marks: &[(&'static str, f32)],
-    gr_marks: &[(&'static str, f32)],
+    in_marks: &[(Str, f32)],
+    gr_marks: &[(Str, f32)],
 ) {
     // Knobs and meters.
     b.child(Node::new(Style::row().gap(1.0 * s).grow(4.0)), |b| {
@@ -142,7 +142,7 @@ fn main_view(
                         b,
                         Knob {
                             id: INPUT_KNOB,
-                            label: "INPUT",
+                            label: "INPUT".into(),
                             accent: theme::ACCENT_INPUT,
                             value: state.input_gain,
                             size: KNOB_SIZE * s,
@@ -173,34 +173,34 @@ fn main_view(
                         stereo_meter(
                             b,
                             StereoMeter {
-                                label: "IN",
+                                label: "IN".into(),
                                 accent: theme::ACCENT_INPUT,
                                 left: norm(state.in_db.0, -60.0, 20.0),
                                 right: norm(state.in_db.1, -60.0, 20.0),
                                 top_down: false,
-                                marks: in_marks,
+                                marks: in_marks.to_vec(),
                                 scale: s,                            },
                         );
                         stereo_meter(
                             b,
                             StereoMeter {
-                                label: "GR",
+                                label: "GR".into(),
                                 accent: theme::ACCENT_GR,
                                 left: 1.0 - norm(state.gr_db.0, -20.0, 0.0),
                                 right: 1.0 - norm(state.gr_db.1, -20.0, 0.0),
                                 top_down: true,
-                                marks: gr_marks,
+                                marks: gr_marks.to_vec(),
                                 scale: s,                            },
                         );
                         stereo_meter(
                             b,
                             StereoMeter {
-                                label: "OUT",
+                                label: "OUT".into(),
                                 accent: theme::ACCENT_OUTPUT,
                                 left: norm(state.out_db.0, -60.0, 20.0),
                                 right: norm(state.out_db.1, -60.0, 20.0),
                                 top_down: false,
-                                marks: in_marks,
+                                marks: in_marks.to_vec(),
                                 scale: s,                            },
                         );
                     },
@@ -215,7 +215,7 @@ fn main_view(
                         b,
                         Knob {
                             id: OUTPUT_KNOB,
-                            label: "OUTPUT",
+                            label: "OUTPUT".into(),
                             accent: theme::ACCENT_OUTPUT,
                             value: state.makeup,
                             size: KNOB_SIZE * s,
@@ -445,11 +445,14 @@ fn the_display_list_is_deterministic() {
 fn config_sliders_lay_out_in_a_column() {
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::column().fill().gap(1.0)), |b| {
+        // `value` is normalized for every control; min and max only label the
+        // readout. The display values these stand for are the ones the old
+        // display-units signature passed directly: 5ms, 250ms, 6dB, 4:1.
         for (i, (label, unit, v, min, max)) in [
-            ("ATK", "ms", 5.0f32, 0.01f32, 200.0f32),
-            ("REL", "ms", 250.0, 10.0, 2000.0),
-            ("KNEE", "dB", 6.0, 0.0, 30.0),
-            ("RATIO", ":1", 4.0, 1.0, 40.0),
+            ("ATK", "ms", norm(5.0, 0.01, 200.0), 0.01f32, 200.0f32),
+            ("REL", "ms", norm(250.0, 10.0, 2000.0), 10.0, 2000.0),
+            ("KNEE", "dB", norm(6.0, 0.0, 30.0), 0.0, 30.0),
+            ("RATIO", ":1", norm(4.0, 1.0, 40.0), 1.0, 40.0),
         ]
         .into_iter()
         .enumerate()
@@ -458,8 +461,8 @@ fn config_sliders_lay_out_in_a_column() {
                 b,
                 ConfigSlider {
                     id: Id::new("cfg").indexed(i),
-                    label,
-                    unit,
+                    label: label.into(),
+                    unit: unit.into(),
                     value: v,
                     min,
                     max,

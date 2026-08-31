@@ -35,6 +35,14 @@ use crate::lighting::{ALBEDO_CEILING, ALBEDO_FLOOR};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Albedo(Color);
 
+/// Shared by [`Albedo::hex`] and [`Albedo::checked_hex`] so the compile error
+/// and the interpreter's diagnostic cannot drift apart.
+const TOO_DARK: &str = "albedo is darker than any real material (below 0.02 linear, about coal); \
+     a surface cannot be this dark, so either light it less or use Emission";
+const TOO_BRIGHT: &str =
+    "albedo is brighter than any real material (above 0.9 linear, about fresh snow); \
+     this element wants Emission, not paint";
+
 impl Albedo {
     /// Build from a `0xRRGGBB` sRGB literal.
     ///
@@ -49,6 +57,9 @@ impl Albedo {
     pub const fn hex(v: u32) -> Self {
         let c = Color::hex(v);
         let max = max3(c.r, c.g, c.b);
+        // The wording is duplicated from TOO_DARK and TOO_BRIGHT because
+        // `assert!` in a `const fn` takes a literal and nothing else.
+        // `the_two_range_checks_say_the_same_thing` is what keeps them equal.
         assert!(
             max >= ALBEDO_FLOOR,
             "albedo is darker than any real material (below 0.02 linear, about coal); \
@@ -60,6 +71,25 @@ impl Albedo {
              this element wants Emission, not paint"
         );
         Albedo(c)
+    }
+
+    /// The same check, reported rather than raised.
+    ///
+    /// [`Albedo::hex`] is `const fn`, so its range check is a compile error in
+    /// Rust and a runtime panic anywhere else — and an interpreter reading a
+    /// hex literal out of a document must not panic on it. Both paths share
+    /// the message, so the diagnostic a `.fui` author sees is word for word
+    /// the one a Rust author gets.
+    pub fn checked_hex(v: u32) -> Result<Albedo, &'static str> {
+        let c = Color::hex(v);
+        let max = max3(c.r, c.g, c.b);
+        if max < ALBEDO_FLOOR {
+            return Err(TOO_DARK);
+        }
+        if max > ALBEDO_CEILING {
+            return Err(TOO_BRIGHT);
+        }
+        Ok(Albedo(c))
     }
 
     /// Build without the range check, for values computed at runtime.
@@ -234,6 +264,31 @@ mod tests {
     fn a_dimmed_emitter_is_proportional() {
         let e = Emission::hex(0x4fc3f7);
         assert_eq!(e.scaled(0.5).strength, e.strength * 0.5);
+    }
+
+    #[test]
+    fn checked_hex_accepts_exactly_what_hex_accepts() {
+        assert_eq!(Albedo::checked_hex(0x3f3f3f), Ok(Albedo::hex(0x3f3f3f)));
+        // A saturated indicator is not paint, and neither call pretends it is.
+        assert!(Albedo::checked_hex(0xff8a65).is_err());
+        assert!(Albedo::checked_hex(0x000000).is_err());
+    }
+
+    #[test]
+    fn the_two_range_checks_say_the_same_thing() {
+        // `assert!` in a `const fn` takes a literal, so the wording is written
+        // twice. A `.fui` author and a Rust author must get the same sentence,
+        // and nothing but this test enforces that.
+        for v in [0x000000u32, 0xffffff] {
+            let reported = Albedo::checked_hex(v).unwrap_err();
+            let raised = std::panic::catch_unwind(|| Albedo::hex(v)).unwrap_err();
+            let raised = raised
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| raised.downcast_ref::<&str>().copied())
+                .expect("a panic message");
+            assert_eq!(reported, raised, "the two range checks have drifted");
+        }
     }
 
     #[test]

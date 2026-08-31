@@ -48,7 +48,7 @@ pub fn panel_with(
 /// Everything a [`knob`] needs.
 pub struct Knob {
     pub id: Id,
-    pub label: &'static str,
+    pub label: Str,
     pub accent: Emission,
     /// Position in range, 0 to 1.
     pub value: f32,
@@ -104,7 +104,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                         })
                         .semantics(
                             Semantics::new(Role::Knob)
-                                .label(k.label)
+                                .label(k.label.clone())
                                 .value(k.value, readout_of(k.db()))
                                 .actions(Actions::ADJUSTABLE)
                                 .control(Control::KNOB),
@@ -122,7 +122,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
             b.leaf(Node::text(
                 Style::stack(),
                 TextSpec {
-                    text: k.label.into(),
+                    text: k.label.clone(),
                     font: theme::label_font(size * 0.12).weight(700).tracking(size * 0.02),
                     align: TextAlign::Center,
                     ..Default::default()
@@ -209,7 +209,7 @@ pub fn meter_bar(
 /// to hand-compute a resolved height — Slint's `area-height: marks.height` —
 /// and it was also computing the label's own height from a line-height ratio
 /// that only happened to match the test metrics.
-pub fn scale_mark(b: Build<'_>, text: &'static str, pos: f32, scale: f32) {
+pub fn scale_mark(b: Build<'_>, text: impl Into<Str>, pos: f32, scale: f32) {
     let font = theme::label_font(8.0 * scale);
     let mut style = Style::stack().at(0.0, 0.0).place_y(Anchor::at(pos).clamped());
     style.width = Dim::Pct(1.0);
@@ -221,17 +221,17 @@ pub fn scale_mark(b: Build<'_>, text: &'static str, pos: f32, scale: f32) {
 }
 
 /// A stereo pair of meters with a tick scale between them.
-pub struct StereoMeter<'a> {
-    pub label: &'static str,
+pub struct StereoMeter {
+    pub label: Str,
     pub accent: Emission,
     pub left: f32,
     pub right: f32,
     pub top_down: bool,
-    pub marks: &'a [(&'static str, f32)],
+    pub marks: Vec<(Str, f32)>,
     pub scale: f32,
 }
 
-pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
+pub fn stereo_meter(b: Build<'_>, m: StereoMeter) -> NodeId {
     let s = m.scale;
     b.child(
         Node::new(
@@ -245,8 +245,8 @@ pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
                 |b| {
                     meter_bar(b, m.accent, m.left, m.top_down, 24.0 * s);
                     b.child(Node::new(Style::stack().w(28.0 * s)), |b| {
-                        for (text, pos) in m.marks {
-                            scale_mark(b, text, *pos, s);
+                        for (text, pos) in &m.marks {
+                            scale_mark(b, text.clone(), *pos, s);
                         }
                     });
                     meter_bar(b, m.accent, m.right, m.top_down, 24.0 * s);
@@ -255,7 +255,7 @@ pub fn stereo_meter(b: Build<'_>, m: StereoMeter<'_>) -> NodeId {
             b.leaf(Node::text(
                 Style::stack(),
                 TextSpec {
-                    text: m.label.into(),
+                    text: m.label.clone(),
                     font: theme::label_font(8.0 * s).weight(700).tracking(1.0 * s),
                     align: TextAlign::Center,
                     ..Default::default()
@@ -435,8 +435,10 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
 /// A labelled horizontal parameter slider with a value readout.
 pub struct ConfigSlider {
     pub id: Id,
-    pub label: &'static str,
-    pub unit: &'static str,
+    pub label: Str,
+    pub unit: Str,
+    /// Position in range, 0 to 1, as every control's `value` is. `min` and
+    /// `max` label it for the readout and nothing more.
     pub value: f32,
     pub min: f32,
     pub max: f32,
@@ -448,14 +450,15 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
     let row_h = 18.0 * s;
     let track_h = 3.0 * s;
     let thumb = 10.0 * s;
-    let frac = ((c.value - c.min) / (c.max - c.min)).clamp(0.0, 1.0);
-    let readout = format!("{}{}", (c.value * 10.0).round() / 10.0, c.unit);
+    let frac = c.value.clamp(0.0, 1.0);
+    let shown = c.min + frac * (c.max - c.min);
+    let readout = format!("{}{}", (shown * 10.0).round() / 10.0, c.unit);
 
     b.child(Node::new(Style::row().h(row_h).gap(4.0 * s).align(Align::Center)), |b| {
         b.leaf(Node::text(
             Style::stack().w(30.0 * s),
             TextSpec {
-                text: c.label.into(),
+                text: c.label.clone(),
                 font: theme::label_font(7.0 * s),
                 valign: TextValign::Center,
                 ..Default::default()
@@ -489,7 +492,7 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
                     row_h,
                     color: theme::ACCENT_INPUT,
                     semantics: Semantics::new(Role::Slider)
-                        .label(c.label)
+                        .label(c.label.clone())
                         .value(frac, readout.clone())
                         .actions(Actions::ADJUSTABLE)
                         .control(Control::SLIDER),
@@ -515,10 +518,11 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
 pub fn toolbar_button(
     b: Build<'_>,
     id: Id,
-    text: &'static str,
+    text: impl Into<Str>,
     active: bool,
     scale: f32,
 ) -> NodeId {
+    let text: Str = text.into();
     let s = scale;
     let bg: Brush = if active { theme::ACCENT_INPUT.into() } else { theme::BG_INSET.into() };
     let fg = if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL };
@@ -530,12 +534,12 @@ pub fn toolbar_button(
             } else {
                 theme::reflective(material::PLASTIC, elevation::BUTTON, Profile::Bevel(1.5))
             })
-            .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
+            .semantics(Semantics::new(Role::Button).label(text.clone()).actions(Actions::ACTIVATE)),
         |b| {
             b.leaf(Node::text(
                 Style::inset_fill(0.0),
                 TextSpec {
-                    text: text.into(),
+                    text: text.clone(),
                     font: theme::label_font(8.0 * s).weight(700).tracking(0.5 * s),
                     align: TextAlign::Center,
                     valign: TextValign::Center,
@@ -548,7 +552,7 @@ pub fn toolbar_button(
 }
 
 /// A centered section heading.
-pub fn heading(b: Build<'_>, text: &'static str, size: f32, color: impl Into<Color>, tracking: f32) {
+pub fn heading(b: Build<'_>, text: impl Into<Str>, size: f32, color: impl Into<Color>, tracking: f32) {
     b.leaf(Node::text(
         Style::stack(),
         TextSpec {
@@ -582,7 +586,7 @@ mod tests {
                 b,
                 Knob {
                     id: Id::new("k"),
-                    label: "INPUT",
+                    label: "INPUT".into(),
                     accent: theme::ACCENT_INPUT,
                     value: 0.5,
                     size: 100.0,
@@ -609,7 +613,7 @@ mod tests {
                     b,
                     Knob {
                         id: Id::new("k"),
-                        label: "INPUT",
+                        label: "INPUT".into(),
                         accent: theme::ACCENT_INPUT,
                         value: 0.0,
                         size: 100.0,

@@ -135,7 +135,7 @@ fn strip(b: &mut Builder, m: &Mixer, i: usize, t: f32) {
                         b,
                         Knob {
                             id: ID_GAIN.indexed(i),
-                            label: "GAIN",
+                            label: "GAIN".into(),
                             accent: ACCENTS[i],
                             value: m.gain[i],
                             size: 64.0,
@@ -159,8 +159,8 @@ fn strip(b: &mut Builder, m: &Mixer, i: usize, t: f32) {
                     b,
                     ConfigSlider {
                         id: ID_PAN.indexed(i),
-                        label: "PAN",
-                        unit: "",
+                        label: "PAN".into(),
+                        unit: "".into(),
                         // A pan law would belong here in a real mixer; the
                         // point of the readout is that it is the model's
                         // value in the model's units, not the widget's.
@@ -202,17 +202,17 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                 fairlightui_widgets::heading(b, "MASTER", 8.0, theme::TEXT_LABEL, 1.0);
 
                 b.child(Node::new(Style::row().h(180.0)), |b| {
-                    let marks: Vec<(&'static str, f32)> =
-                        vec![("0", 0.0), ("-12", 0.35), ("-24", 0.6), ("-48", 1.0)];
+                    let marks: Vec<(Str, f32)> =
+                        vec![("0".into(), 0.0), ("-12".into(), 0.35), ("-24".into(), 0.6), ("-48".into(), 1.0)];
                     fairlightui_widgets::stereo_meter(
                         b,
                         StereoMeter {
-                            label: "BUS",
+                            label: "BUS".into(),
                             accent: theme::ACCENT_OUTPUT,
                             left,
                             right,
                             top_down: false,
-                            marks: &marks,
+                            marks: marks.clone(),
                             scale: 1.0,
                         },
                     );
@@ -241,7 +241,7 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                         b,
                         Knob {
                             id: ID_MASTER,
-                            label: "OUT",
+                            label: "OUT".into(),
                             accent: theme::ACCENT_OUTPUT,
                             value: m.master,
                             size: 64.0,

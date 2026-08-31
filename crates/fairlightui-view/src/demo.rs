@@ -132,11 +132,6 @@ impl crate::App for Model {
     }
 }
 
-/// Map a normalized value onto a display range.
-fn to_range(n: f32, lo: f32, hi: f32) -> f32 {
-    lo + n.clamp(0.0, 1.0) * (hi - lo)
-}
-
 /// Build the demo display list at its natural size.
 ///
 /// There is no size parameter: the scene has one size it is designed for, and
@@ -166,7 +161,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                     b,
                                     Knob {
                                         id: ID_INPUT,
-                                        label: "INPUT",
+                                        label: "INPUT".into(),
                                         accent: theme::ACCENT_INPUT,
                                         value: m.input,
                                         size: 100.0,
@@ -192,8 +187,13 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                 Style::row().pin(0.0).gap(8.0).padding(Edges::all(6.0)).justify(Justify::Center),
                             ),
                             |b| {
-                                let marks: Vec<(&'static str, f32)> =
-                                    vec![("+20", 0.0), ("0", 0.25), ("-20", 0.5), ("-40", 0.75), ("-60", 1.0)];
+                                let marks: Vec<(Str, f32)> = vec![
+                                    ("+20".into(), 0.0),
+                                    ("0".into(), 0.25),
+                                    ("-20".into(), 0.5),
+                                    ("-40".into(), 0.75),
+                                    ("-60".into(), 1.0),
+                                ];
                                 for (label, accent, level) in [
                                     ("IN", theme::ACCENT_INPUT, level),
                                     ("GR", theme::ACCENT_GR, 1.0 - level * 0.6),
@@ -202,12 +202,12 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                     fairlightui_widgets::stereo_meter(
                                         b,
                                         StereoMeter {
-                                            label,
+                                            label: label.into(),
                                             accent,
                                             left: level,
                                             right: (level * 0.92).clamp(0.0, 1.0),
                                             top_down: label == "GR",
-                                            marks: &marks,
+                                            marks: marks.clone(),
                                             scale: 1.0,
                                         },
                                     );
@@ -244,9 +244,9 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                     b,
                                     ConfigSlider {
                                         id: ID_CFG.indexed(i),
-                                        label,
-                                        unit,
-                                        value: to_range(n, lo, hi),
+                                        label: label.into(),
+                                        unit: unit.into(),
+                                        value: n,
                                         min: lo,
                                         max: hi,
                                         scale: 1.0,

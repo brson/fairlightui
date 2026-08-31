@@ -226,7 +226,7 @@ fn tab_bar(b: Build<'_>, page: usize) {
             Node::new(Style::row().pin(5.0).gap(5.0).align(Align::Stretch)),
             |b| {
                 for (i, name) in PAGES.iter().enumerate() {
-                    fairlightui_widgets::toolbar_button(b, page_id(i), name, i == page, 1.0);
+                    fairlightui_widgets::toolbar_button(b, page_id(i), *name, i == page, 1.0);
                 }
             },
         );
@@ -997,7 +997,7 @@ fn controls(b: Build<'_>, s: &Showcase, t: f32) {
                     b,
                     Knob {
                         id: Id::new("gain"),
-                        label: "INPUT",
+                        label: "INPUT".into(),
                         accent: theme::ACCENT_INPUT,
                         value: s.gain,
                         size: 96.0,
@@ -1020,8 +1020,8 @@ fn controls(b: Build<'_>, s: &Showcase, t: f32) {
                         b,
                         ConfigSlider {
                             id: slider_id(i),
-                            label: name,
-                            unit,
+                            label: name.into(),
+                            unit: unit.into(),
                             value: s.sliders[i] * max,
                             min: 0.0,
                             max,
@@ -1049,7 +1049,8 @@ fn controls(b: Build<'_>, s: &Showcase, t: f32) {
 
         cell_flex(b, "METERS — DRIVEN, NOT PAINTED", |b| {
             b.child(Node::new(Style::row().grow(1.0).gap(4.0)), |b| {
-                let marks: &[(&'static str, f32)] = &[("+20", 0.0), ("-20", 0.5), ("-60", 1.0)];
+                let marks: Vec<(Str, f32)> =
+                    vec![("+20".into(), 0.0), ("-20".into(), 0.5), ("-60".into(), 1.0)];
                 for (label_text, accent, phase, top_down) in [
                     ("IN", theme::ACCENT_INPUT, 0.0, false),
                     ("GR", theme::ACCENT_GR, 2.1, true),
@@ -1058,12 +1059,12 @@ fn controls(b: Build<'_>, s: &Showcase, t: f32) {
                     fairlightui_widgets::stereo_meter(
                         b,
                         StereoMeter {
-                            label: label_text,
+                            label: label_text.into(),
                             accent,
                             left: level(phase),
                             right: level(phase + 0.4),
                             top_down,
-                            marks,
+                            marks: marks.clone(),
                             scale: 1.0,
                         },
                     );
