@@ -31,7 +31,7 @@ fn the_swatch_sheet_renders() {
     let doc = open("swatches.fui");
     let s = scene(&doc, 0.0);
     assert_eq!(s.display.viewport.w, 560.0);
-    assert_eq!(s.display.viewport.h, 260.0);
+    assert_eq!(s.display.viewport.h, 300.0);
     // Three headings, six finishes and four profiles with a label each, and
     // two rows of eight emission swatches.
     assert_eq!(s.display.len(), 3 + 6 * 2 + 4 * 2 + 8 + 8 + 1);
@@ -435,4 +435,88 @@ fn a_palette_entry_declared_as_paint_but_written_as_light_is_refused() {
     let e = error("palette { oops: albedo #ff8a65 }\nscene 10 x 10 { }");
     assert!(e.contains("brighter than any real material"), "{e}");
     assert!(e.contains("declare it `emission`"), "{e}");
+}
+
+#[test]
+fn size_on_text_is_the_type_not_the_box() {
+    // `size` is genuinely overloaded: §3.3 lists it under Layout and then uses
+    // it for type in every `text` example. Reading it as a box gave every
+    // label a square the size of its font, so they all overflowed and the
+    // swatch sheet's finish names ran into each other.
+    let doc = Document::parse(
+        "t.fui",
+        r#"scene 400 x 100 { text "anodised-aluminium" size:6px }"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+    let r = s.display.cmds.iter().find_map(|c| match c {
+        fairlightui_core::display::Cmd::Text { rect, .. } => Some(*rect),
+        _ => None,
+    })
+    .expect("the label");
+    assert!(r.w > 40.0, "the label was laid out {}px wide, so it was never measured", r.w);
+    assert!(r.h < 10.0, "the box took the font size for a height: {}", r.h);
+}
+
+#[test]
+fn a_column_of_swatches_is_as_wide_as_its_widest_label() {
+    // What the overloading broke, at the level it broke it: every label sits
+    // inside its own column and none of them overlap a neighbour.
+    let doc = open("swatches.fui");
+    let s = scene(&doc, 0.0);
+    // Grouped by row: the finish names and the relief names sit at different
+    // heights and are allowed to share an x.
+    let labels: Vec<(f32, f32, f32, String)> = s
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Text { rect, spec, .. } if spec.font.size == 6.0 => {
+                Some((rect.y, rect.x, rect.x + rect.w, spec.text.as_str().to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(labels.len() >= 10, "only {} labels", labels.len());
+
+    let rows: Vec<f32> = {
+        let mut ys: Vec<f32> = labels.iter().map(|l| l.0).collect();
+        ys.sort_by(f32::total_cmp);
+        ys.dedup();
+        ys
+    };
+    assert_eq!(rows.len(), 2, "the sheet has a finish row and a relief row");
+
+    for y in rows {
+        let mut row: Vec<&(f32, f32, f32, String)> =
+            labels.iter().filter(|l| l.0 == y).collect();
+        row.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for pair in row.windows(2) {
+            let (_, _, end, a) = pair[0];
+            let (_, start, _, b) = pair[1];
+            assert!(end <= start, "`{a}` runs into `{b}`: {end} > {start}");
+        }
+    }
+}
+
+#[test]
+fn the_checked_in_documents_fit_the_size_they_declare() {
+    // A scene's declared viewport is the size it was designed for, and the
+    // host opens it at exactly that. Content past the edge is simply lost, so
+    // it is worth a guard: `swatches.fui` declared 260 before it had ever been
+    // laid out, and its last row hung 12px off the bottom.
+    for name in ["swatches.fui", "compressor.fui"] {
+        let doc = open(name);
+        let s = scene(&doc, 0.0);
+        // Skip the backdrop, which is the viewport by construction.
+        let reach = s
+            .display
+            .cmds
+            .iter()
+            .skip(1)
+            .filter_map(|c| c.rect())
+            .fold((0.0f32, 0.0f32), |(w, h), r| (w.max(r.x + r.w), h.max(r.y + r.h)));
+        assert!(reach.0 <= s.display.viewport.w, "{name} overflows to the right: {reach:?}");
+        assert!(reach.1 <= s.display.viewport.h, "{name} overflows the bottom: {reach:?}");
+    }
 }

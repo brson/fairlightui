@@ -27,7 +27,7 @@ let profiles = [
     { name: "groove" p: groove(2px) }
 ]
 
-scene 560 x 260 albedo:theme.bg_backdrop {
+scene 560 x 300 albedo:theme.bg_backdrop {
     column pin:16 gap:14 {
 
         text "FINISH" size:7px weight:700 tracking:1.0 albedo:theme.text_label

@@ -95,9 +95,25 @@ const COMMON: &[&str] = &[
 ];
 
 pub fn style_of(p: &Props, layout: Layout) -> Result<Style, Diag> {
+    style_inner(p, layout, true)
+}
+
+/// The same, for an element where `size` means the font rather than the box.
+///
+/// `text "RESPONSE" size:9px` is nine-point type, not a nine-pixel box. The
+/// property is genuinely overloaded -- §3.3 lists `size` under Layout and then
+/// uses it for type in every example -- and this is where the two readings are
+/// separated. A `text` that wants a box says `w:` and `h:`.
+pub fn style_of_typeset(p: &Props, layout: Layout) -> Result<Style, Diag> {
+    style_inner(p, layout, false)
+}
+
+fn style_inner(p: &Props, layout: Layout, size_is_box: bool) -> Result<Style, Diag> {
     let mut s = Style::new(layout);
 
-    if let Some((w, h)) = p.opt_pair("size")? {
+    if size_is_box
+        && let Some((w, h)) = p.opt_pair("size")?
+    {
         s.width = w;
         s.height = h;
     }
@@ -312,7 +328,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         valign: p.opt_valign("valign")?.unwrap_or_default(),
         ..Default::default()
     };
-    let mut node = Node::text(style_of(p, Layout::Stack)?, spec, color);
+    let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, color);
     node.surface = surface_of(p, emissive)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {

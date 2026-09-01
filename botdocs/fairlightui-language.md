@@ -582,7 +582,7 @@ let profiles = [
     { name: "groove" p: groove(2px) }
 ]
 
-scene 560 x 260 albedo:theme.bg_backdrop {
+scene 560 x 300 albedo:theme.bg_backdrop {
     column pin:16 gap:14 {
 
         text "FINISH" size:7px weight:700 tracking:1.0 albedo:theme.text_label
@@ -633,6 +633,15 @@ scene 560 x 260 albedo:theme.bg_backdrop {
 Save the file; the window updates. A material name that is not in the table, or
 an albedo outside the physical range, is a message in the window and the last
 good scene stays on screen.
+
+> **As built.** This sheet said `560 x 260` until it was first laid out, and
+> its last row hung twelve pixels off the bottom. A declared viewport is the
+> size the host opens at, so content past the edge is simply lost; the
+> checked-in examples are now guarded by
+> `the_checked_in_documents_fit_the_size_they_declare`. Note also that `size`
+> on a `text` is the *type* size and never the box -- §3.3 lists `size` under
+> Layout and then uses it for type in every example, and reading it as a box
+> gave each label a square the size of its own font.
 
 ---
 
