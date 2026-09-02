@@ -1,0 +1,2041 @@
+//! wgpu renderer: G-buffer, deferred lighting, output transform.
+//!
+//! Three passes, and the split is the architecture rather than an
+//! optimisation. The rect pass knows shapes and nothing about light. The
+//! deferred pass knows light and nothing about shapes. The output pass knows
+//! the display and nothing about either — which is why a scene file carries no
+//! display capability, and why the same scene can be shown on an SDR panel and
+//! one with headroom without being re-authored.
+//!
+//! Everything composites in `Rgba16Float` linear light. Encoding happens once,
+//! at the very end.
+//!
+//! Text and paths are not drawn yet; those are M2. What exists is the rect
+//! path, which is 53 of the roughly 140 elements in the UIs being ported.
+
+use bytemuck::{Pod, Zeroable};
+use fairlightui_core::color::{Brush, Color};
+use fairlightui_core::display::{column_rects, Cmd, DisplayList, Physical};
+use fairlightui_core::path;
+use fairlightui_core::geom::{Corners, Rect};
+use fairlightui_core::node::Border;
+use fairlightui_core::lighting::Lighting;
+use fairlightui_core::output::OutputTransform;
+use fairlightui_core::surface::{Grain, Material, MaterialTable, Profile};
+
+/// Colour and G-buffer are both float so nothing clamps before the output
+/// transform.
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// Glyph outlines the renderer can draw, uploaded once and indexed per glyph.
+///
+/// Produced by `fairlightui-text`. Kept as a plain slice of quadratics so this
+/// crate needs no font dependency: the GPU half of Slug does not care where
+/// the curves came from.
+#[derive(Clone, Debug, Default)]
+pub struct GlyphAtlas {
+    /// Flattened quadratics: p0, p1, p2 per curve, in em space.
+    pub curves: Vec<[f32; 6]>,
+    /// Per placed glyph, resolved by the caller: which curves and where.
+    pub placements: Vec<GlyphPlacement>,
+}
+
+/// One glyph to draw.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct GlyphPlacement {
+    /// Index of the `Cmd::Text` this glyph belongs to.
+    pub cmd: u32,
+    /// Pen origin in logical pixels; y is the baseline.
+    pub origin: [f32; 2],
+    pub font_size: f32,
+    /// Bounding box in em space: min x, min y, max x, max y.
+    pub bounds: [f32; 4],
+    pub first_curve: u32,
+    pub curve_count: u32,
+}
+
+/// Everything the renderer needs that is not the display list.
+#[derive(Clone, Debug)]
+pub struct Frame<'a> {
+    pub display: &'a DisplayList,
+    pub materials: &'a MaterialTable,
+    pub lighting: Lighting,
+    pub transform: OutputTransform,
+    /// Glyphs to draw. Empty renders no text, which is what happens when no
+    /// font is available.
+    pub glyphs: &'a GlyphAtlas,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Globals {
+    viewport: [f32; 2],
+    _pad0: [f32; 2],
+    key_dir: [f32; 3],
+    key_intensity: f32,
+    ambient: f32,
+    exposure: f32,
+    output_mode: u32,
+    headroom: f32,
+    ao_strength: f32,
+    ao_radius: f32,
+    bloom_strength: f32,
+    bloom_threshold: f32,
+    bloom_radius: f32,
+    specular: f32,
+    relief: f32,
+    // A uniform buffer's size must be a multiple of 16.
+    _pad1: [f32; 1],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct GlyphInst {
+    rect: [f32; 4],
+    origin: [f32; 4],
+    range: [f32; 4],
+    color: [f32; 4],
+    /// elevation, emissive, roughness, dim
+    surface: [f32; 4],
+    clip: [f32; 4],
+    /// metallic, specular, and two spare
+    material: [f32; 4],
+    grain: [f32; 4],
+}
+
+/// One stroked path. `range` is (first segment, segment count, half width, _).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct StrokeInst {
+    rect: [f32; 4],
+    range: [f32; 4],
+    color: [f32; 4],
+    /// elevation, emissive, roughness, dim
+    surface: [f32; 4],
+    clip: [f32; 4],
+    /// metallic, specular, and two spare
+    material: [f32; 4],
+    grain: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct Instance {
+    rect: [f32; 4],
+    radius: [f32; 4],
+    color_a: [f32; 4],
+    color_b: [f32; 4],
+    grad: [f32; 4],
+    border_color: [f32; 4],
+    surface: [f32; 4],
+    misc: [f32; 4],
+    clip: [f32; 4],
+    grain: [f32; 4],
+}
+
+/// The shader, with the constants it shares with the model prepended.
+///
+/// Four numbers have to be the same on both sides of this boundary or the CPU
+/// reference and the renderer disagree: the lens reflectance that makes an
+/// indicator a dark window, the dielectric F0 the specular term is built on,
+/// and the two that shape the SDR tone curve. They were written out twice, and
+/// the first one had already drifted — `LENS_REFLECTANCE` was in `shade_flat`
+/// and simply missing from the shader, so an emitter's diffuse swamped its
+/// emission and every strength above about 0.5 looked the same.
+///
+/// Generating them from the Rust definitions makes drift impossible rather than
+/// merely tested. The cost is that `shaders.wgsl` no longer compiles on its own
+/// — a standalone `naga` run wants this preamble in front of it — which is said
+/// at the top of that file.
+fn shader_source() -> String {
+    use fairlightui_core::lighting::LENS_REFLECTANCE;
+    use fairlightui_core::output::{DESATURATION, START_COMPRESSION};
+    use fairlightui_core::surface::DIELECTRIC_F0;
+
+    // `{:?}` on an f32 prints a literal that reads back to the same bits, which
+    // is the whole point: an abbreviated decimal would reintroduce the drift.
+    use fairlightui_core::output::SDR_EMISSION_ALLOWANCE;
+    format!(
+        "// Generated by `shader_source()` from fairlightui-core. Do not edit.\n\
+         const SDR_EMISSION_ALLOWANCE: f32 = {SDR_EMISSION_ALLOWANCE:?};\n\
+         const LENS_REFLECTANCE: f32 = {LENS_REFLECTANCE:?};\n\
+         const DIELECTRIC_F0: f32 = {DIELECTRIC_F0:?};\n\
+         const TONE_START_COMPRESSION: f32 = {START_COMPRESSION:?};\n\
+         const TONE_DESATURATION: f32 = {DESATURATION:?};\n\
+         {}",
+        include_str!("shaders.wgsl")
+    )
+}
+
+/// How many levels the bloom chain gets at this size.
+///
+/// Each level halves, and the chain stops before a level is small enough that
+/// its tent filter reads most of the frame. Six is the cap.
+fn bloom_levels(width: u32, height: u32) -> u32 {
+    let (mut n, mut w, mut h) = (0, width, height);
+    while n < 6 && w > 8 && h > 8 {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+        n += 1;
+    }
+    n
+}
+
+fn profile_kind(p: Profile) -> (f32, f32) {
+    match p {
+        Profile::Flat => (0.0, 0.0),
+        Profile::Dome => (1.0, 0.0),
+        Profile::Bevel(w) => (2.0, w),
+        Profile::Groove(w) => (3.0, w),
+    }
+}
+
+fn rgba(c: Color) -> [f32; 4] {
+    [c.r, c.g, c.b, c.a]
+}
+
+/// A material's three numbers, resolved here rather than in the shader.
+///
+/// The G-buffer used to carry the `MaterialId` and the shader looked it up.
+/// **An index cannot survive being blended**, and the G-buffer is
+/// alpha-blended like any other target, so a partly covered edge between two
+/// materials was shaded with whatever happened to sit at the id between them --
+/// a metal, in the case that made it visible, which turned the rim of a rubber
+/// dome near black. These three interpolate, so an edge is now a surface part
+/// way between its neighbours rather than a third, unrelated one.
+///
+/// It also retires the 256-entry material uniform and its binding. The table's
+/// own cap survives, because a `MaterialId` is still one byte -- but nothing
+/// downstream of here reads that byte.
+fn material_of(t: &MaterialTable, id: fairlightui_core::surface::MaterialId) -> (f32, f32, f32) {
+    let m = t.get(id);
+    (m.roughness, m.metallic, m.specular)
+}
+
+/// A material's grain packed for the shader's `grain_vector`.
+///
+/// `(strength, angle, centre x, centre y)`, and **the sign of the strength
+/// selects the mode**: positive is a fixed direction at `angle`, negative is
+/// radial about the centre. One attribute rather than two, and the sign is the
+/// one bit that distinguishes them, so nothing has to be packed into a channel
+/// that also carries a magnitude.
+///
+/// The centre is in screen space and comes from the primitive's *own* rect, not
+/// from whatever quad the instance happens to cover. That matters for strokes:
+/// a stroked path is split into bands, and resolving a radial grain about each
+/// band's quad would restart the pattern at every band boundary.
+fn grain_of(m: &Material, centre: (f32, f32)) -> [f32; 4] {
+    let strength = m.anisotropy.clamp(0.0, 1.0);
+    match m.grain {
+        Grain::Linear(angle) => [strength, angle, 0.0, 0.0],
+        Grain::Radial => [-strength, 0.0, centre.0, centre.1],
+    }
+}
+
+/// The centre of a rect, which is where a radial grain turns about.
+fn centre_of(r: Rect) -> (f32, f32) {
+    (r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+/// Turn a display list into instances, dropping what this pass cannot draw.
+///
+/// Clip regions are honoured by intersecting rectangles rather than by a
+/// scissor stack: a rect is the only primitive here, so the cheap thing is
+/// also the correct thing. Text and paths are skipped until M2.
+fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
+    let mut out = Vec::with_capacity(list.cmds.len());
+    let mut clip: Vec<Rect> = Vec::new();
+    let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
+
+    for cmd in &list.cmds {
+        match cmd {
+            Cmd::PushClip(r) => {
+                let next = clip.last().map_or(*r, |c| c.intersect(r));
+                clip.push(next);
+            }
+            Cmd::PopClip => {
+                clip.pop();
+            }
+            Cmd::Rect { rect, radius, brush, border, physical, .. } => {
+                let region = clip.last().copied().unwrap_or(unbounded);
+                if region.intersect(rect).is_empty() {
+                    continue;
+                }
+                out.push(rect_instance(*rect, *radius, brush, *border, physical, region, mats));
+            }
+            Cmd::Columns { rect, values, brush, physical, .. } => {
+                // Expanded here, not at flatten, because the count depends on
+                // device pixels and the fit has already been applied. A zoomed
+                // series therefore gains columns rather than widening them,
+                // exactly as a zoomed path gains segments.
+                let region = clip.last().copied().unwrap_or(unbounded);
+                if region.intersect(rect).is_empty() {
+                    continue;
+                }
+                for r in column_rects(*rect, values) {
+                    if region.intersect(&r).is_empty() {
+                        continue;
+                    }
+                    out.push(rect_instance(r, Corners::ZERO, brush, None, physical, region, mats));
+                }
+            }
+            Cmd::Text { .. } | Cmd::Path { .. } => {}
+        }
+    }
+    out
+}
+
+/// One rounded-rect instance. Shared so a column series produces exactly what
+/// an ordinary rect does rather than a near-copy that can drift from it.
+fn rect_instance(
+    rect: Rect,
+    radius: Corners,
+    brush: &Brush,
+    border: Option<Border>,
+    physical: &Physical,
+    region: Rect,
+    mats: &MaterialTable,
+) -> Instance {
+    let (kind, param) = profile_kind(physical.profile);
+    let (roughness, metallic, specular) = material_of(mats, physical.material);
+    let grain = grain_of(mats.get(physical.material), centre_of(rect));
+    let (color_a, color_b, grad_dir, is_grad) = match brush {
+        Brush::Solid(c) => (rgba(*c), rgba(*c), [0.0, 0.0], 0.0),
+        Brush::Linear { angle_deg, from, to } => {
+            // CSS convention: 0 points up, 90 right.
+            let a = angle_deg.to_radians();
+            (rgba(*from), rgba(*to), [a.sin(), -a.cos()], 1.0)
+        }
+    };
+    let (bw, bc) = match border {
+        Some(b) => (
+            b.width,
+            match b.brush {
+                Brush::Solid(c) => rgba(c),
+                Brush::Linear { from, .. } => rgba(from),
+            },
+        ),
+        None => (0.0, [0.0; 4]),
+    };
+    Instance {
+        rect: [rect.x, rect.y, rect.w, rect.h],
+        radius: radius_array(radius),
+        color_a,
+        color_b,
+        grad: [grad_dir[0], grad_dir[1], is_grad, bw],
+        border_color: bc,
+        surface: [physical.elevation, physical.emissive, roughness, kind],
+        misc: [param, physical.dim, metallic, specular],
+        grain,
+        clip: [region.x, region.y, region.w, region.h],
+    }
+}
+
+/// Clip, colour, surface, material and grain for one text command.
+type TextPaint = (Rect, [f32; 4], [f32; 4], [f32; 4], [f32; 4]);
+
+/// Glyph instances, resolved against the clip in force for each text command.
+fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) -> Vec<GlyphInst> {
+    // Clip and paint per text command, walked the same way as the rects.
+    let mut per_cmd: Vec<Option<TextPaint>> = vec![None; list.cmds.len()];
+    let mut clip: Vec<Rect> = Vec::new();
+    let unbounded =
+        Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
+    for (i, cmd) in list.cmds.iter().enumerate() {
+        match cmd {
+            Cmd::PushClip(r) => {
+                let next = clip.last().map_or(*r, |c| c.intersect(r));
+                clip.push(next);
+            }
+            Cmd::PopClip => {
+                clip.pop();
+            }
+            Cmd::Text { rect, color, physical, .. } => {
+                let region = clip.last().copied().unwrap_or(unbounded);
+                let (roughness, metallic, specular) = material_of(mats, physical.material);
+                per_cmd[i] = Some((
+                    region,
+                    rgba(*color),
+                    // `w` carried `profile_kind` and no glyph, stroke or fill
+                    // shader ever read it. It carries the dim factor now,
+                    // which they do.
+                    [physical.elevation, physical.emissive, roughness, physical.dim],
+                    [metallic, specular, 0.0, 0.0],
+                    grain_of(mats.get(physical.material), centre_of(*rect)),
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::with_capacity(atlas.placements.len());
+    for g in &atlas.placements {
+        let Some(Some((region, color, surface, material, grain))) =
+            per_cmd.get(g.cmd as usize).copied()
+        else {
+            continue;
+        };
+        if g.curve_count == 0 {
+            continue;
+        }
+        // The glyph's em-space bounds, in screen pixels, padded by a pixel so
+        // antialiasing at the outline has somewhere to fall off.
+        let s = g.font_size;
+        let pad = 1.0;
+        let x0 = g.origin[0] + g.bounds[0] * s - pad;
+        let x1 = g.origin[0] + g.bounds[2] * s + pad;
+        // Font y grows up, screen y grows down.
+        let y0 = g.origin[1] - g.bounds[3] * s - pad;
+        let y1 = g.origin[1] - g.bounds[1] * s + pad;
+        let rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
+        if region.intersect(&rect).is_empty() {
+            continue;
+        }
+        out.push(GlyphInst {
+            rect: [rect.x, rect.y, rect.w, rect.h],
+            origin: [g.origin[0], g.origin[1], s, 0.0],
+            range: [g.first_curve as f32, g.curve_count as f32, 0.0, 0.0],
+            color,
+            surface,
+            clip: [region.x, region.y, region.w, region.h],
+            material,
+            grain,
+        });
+    }
+    out
+}
+
+/// Stroke instances, plus the flattened segments they index into.
+///
+/// Flattening happens here rather than in the display list because the
+/// tolerance is in device pixels, and by this point the fit has been applied --
+/// so a zoomed path is subdivided further instead of being magnified.
+fn build_strokes(
+    list: &DisplayList,
+    seg_base: usize,
+    mats: &MaterialTable,
+) -> (Vec<StrokeInst>, Vec<StrokeInst>, Vec<[f32; 4]>) {
+    let mut out = Vec::new();
+    let mut fills = Vec::new();
+    let mut segs: Vec<[f32; 4]> = Vec::new();
+    let mut bands: Vec<Band> = Vec::new();
+    let mut clip: Vec<Rect> = Vec::new();
+    let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
+
+    for cmd in &list.cmds {
+        match cmd {
+            Cmd::PushClip(r) => {
+                let next = clip.last().map_or(*r, |c| c.intersect(r));
+                clip.push(next);
+            }
+            Cmd::PopClip => {
+                clip.pop();
+            }
+            Cmd::Path { rect, cmds, fill, stroke, physical, .. } => {
+                let region = clip.last().copied().unwrap_or(unbounded);
+                let polys = path::flatten(cmds, *rect, path::TOLERANCE);
+                // `w` is the dim factor; see the note in `build_glyphs`.
+                let (roughness, metallic, specular) = material_of(mats, physical.material);
+                let surface =
+                    [physical.elevation, physical.emissive, roughness, physical.dim];
+                let material = [metallic, specular, 0.0, 0.0];
+                let grain = grain_of(mats.get(physical.material), centre_of(*rect));
+
+                if let Some(brush) = fill {
+                    // Filled first: a shape is filled and then stroked, and the
+                    // stroke pass runs after this one.
+                    let closed = path::fill_segments(&polys);
+                    if let Some(quad) = segment_bounds(&closed, 1.0)
+                        && !region.intersect(&quad).is_empty()
+                    {
+                        fills.push(StrokeInst {
+                            rect: [quad.x, quad.y, quad.w, quad.h],
+                            range: [
+                                (seg_base + segs.len()) as f32,
+                                closed.len() as f32,
+                                0.0,
+                                0.0,
+                            ],
+                            color: match brush {
+                                Brush::Solid(c) => rgba(*c),
+                                Brush::Linear { from, .. } => rgba(*from),
+                            },
+                            surface,
+                            clip: [region.x, region.y, region.w, region.h],
+                            material,
+                            grain,
+                        });
+                        segs.extend(closed);
+                    }
+                }
+
+                let Some(stroke) = stroke else { continue };
+                let these = path::segments(&polys);
+                if these.is_empty() {
+                    continue;
+                }
+                let half = (stroke.width * 0.5).max(0.5);
+                let pad = half + 1.0;
+                let Some(quad) = segment_bounds(&these, pad) else { continue };
+                if region.intersect(&quad).is_empty() {
+                    continue;
+                }
+                let color = match stroke.brush {
+                    Brush::Solid(c) => rgba(c),
+                    Brush::Linear { from, .. } => rgba(from),
+                };
+                band_stroke(&these, quad, pad, &mut segs, &mut bands);
+                for &(rect, first, count) in &bands {
+                    if region.intersect(&rect).is_empty() {
+                        continue;
+                    }
+                    out.push(StrokeInst {
+                        rect: [rect.x, rect.y, rect.w, rect.h],
+                        range: [(seg_base + first) as f32, count as f32, half, 0.0],
+                        color,
+                        surface,
+                        clip: [region.x, region.y, region.w, region.h],
+                        material,
+                        grain,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    (out, fills, segs)
+}
+
+/// The box a set of segments occupies, grown by `pad` for the antialiasing
+/// falloff. `None` when there are no segments to bound.
+///
+/// Taken from the segments rather than the node's rect because a path need not
+/// fill its viewbox, and a fat stroke can spill past it.
+fn segment_bounds(these: &[[f32; 4]], pad: f32) -> Option<Rect> {
+    if these.is_empty() {
+        return None;
+    }
+    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for s in these {
+        for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
+            b[0] = b[0].min(x);
+            b[1] = b[1].min(y);
+            b[2] = b[2].max(x);
+            b[3] = b[3].max(y);
+        }
+    }
+    Some(Rect::new(b[0] - pad, b[1] - pad, (b[2] - b[0]) + pad * 2.0, (b[3] - b[1]) + pad * 2.0))
+}
+
+/// Segments a band aims to hold.
+///
+/// From the occupancy measured in `botdocs/report-gpu-stroking.md`: past
+/// roughly this the per-fragment loop stops dominating, and finer bands start
+/// duplicating boundary segments faster than they remove interior ones.
+const BAND_TARGET: usize = 32;
+
+/// Below this a path is one band. A knob pointer is two segments, and the
+/// bookkeeping would cost more than the loop it saves.
+const BAND_MIN_SEGMENTS: usize = 64;
+
+const MAX_BANDS: usize = 256;
+
+/// Split a stroke into bands, each drawn as its own quad over its own segments.
+///
+/// `stroke_fs` is unchanged by this: it still loops the range it is given. What
+/// changes is that the range is a slice of the path rather than all of it, and
+/// the quad is a slice of the bounding box rather than all of it. So the win is
+/// on both terms of `area x segments` at once, and there is no band lookup in
+/// the shader and no divergence — every fragment in a quad loops the same list.
+///
+/// **The cull is exact, not approximate.** A distance query is local: a segment
+/// further than `pad` cannot affect coverage, so a band that holds every segment
+/// within `pad` of it produces the same picture as one holding all of them.
+/// That is what separates this from Slug's bands, which serve a winding query
+/// whose ray runs to infinity and so must be perpendicular to it.
+///
+/// Bands tile the quad exactly, so no fragment is shaded twice and the
+/// no-double-blend property that `a_join_does_not_darken_where_segments_meet`
+/// pins is untouched.
+/// A band: the quad to draw, and the slice of the segment buffer it loops.
+type Band = (Rect, usize, usize);
+
+fn band_stroke(
+    these: &[[f32; 4]],
+    quad: Rect,
+    pad: f32,
+    segs: &mut Vec<[f32; 4]>,
+    out: &mut Vec<Band>,
+) {
+    out.clear();
+
+    // Band along the longer axis. A waveform, an EQ curve and an envelope are
+    // all wide and short, and splitting the long axis is what separates their
+    // segments; a shape monotone on neither axis measures near-isotropic, so a
+    // shape heuristic is enough and trying both would cost more than it saves.
+    let axis = usize::from(quad.h > quad.w);
+    let (origin, span) = if axis == 0 { (quad.x, quad.w) } else { (quad.y, quad.h) };
+
+    // A band narrower than a few stroke widths stops paying, because every
+    // segment near a boundary lands in both neighbours.
+    let by_width = (span / (4.0 * pad).max(1.0)) as usize;
+    let n = (these.len() / BAND_TARGET).min(by_width).clamp(1, MAX_BANDS);
+
+    if n == 1 || these.len() < BAND_MIN_SEGMENTS {
+        let first = segs.len();
+        segs.extend_from_slice(these);
+        out.push((quad, first, these.len()));
+        return;
+    }
+
+    // Edges computed from the fraction so the last one lands exactly on the far
+    // side: bands that did not quite meet would leave unshaded seams.
+    let edge = |k: usize| origin + span * (k as f32 / n as f32);
+    let band_of = |v: f32| {
+        (((v - origin) / span * n as f32).floor().max(0.0) as usize).min(n - 1)
+    };
+    let range_of = |s: &[f32; 4]| {
+        let (a, b) = (s[axis], s[axis + 2]);
+        (band_of(a.min(b) - pad), band_of(a.max(b) + pad))
+    };
+
+    // Counting sort: one pass to size the bands, one to fill them. Visiting
+    // every band for every segment would be O(bands x segments), which at 256
+    // bands and 4096 segments is a million tests in the frame budget.
+    let mut counts = vec![0usize; n + 1];
+    for s in these {
+        let (lo, hi) = range_of(s);
+        for c in counts.iter_mut().take(hi + 1).skip(lo) {
+            *c += 1;
+        }
+    }
+    let base = segs.len();
+    let mut offset = base;
+    let mut starts = Vec::with_capacity(n + 1);
+    for c in counts.iter().take(n) {
+        starts.push(offset);
+        offset += c;
+    }
+    starts.push(offset);
+    segs.resize(offset, [0.0; 4]);
+
+    // Cross-axis extent per band, so a band's quad is only as tall as the part
+    // of the stroke it holds. For a curve that is a function of x this is most
+    // of the win: the covered area collapses to the ribbon itself.
+    let mut lo_c = vec![f32::MAX; n];
+    let mut hi_c = vec![f32::MIN; n];
+    let mut cursor: Vec<usize> = starts[..n].to_vec();
+    let cross = axis ^ 1;
+    for s in these {
+        let (lo, hi) = range_of(s);
+        let (c0, c1) = (s[cross].min(s[cross + 2]), s[cross].max(s[cross + 2]));
+        for b in lo..=hi {
+            segs[cursor[b]] = *s;
+            cursor[b] += 1;
+            lo_c[b] = lo_c[b].min(c0);
+            hi_c[b] = hi_c[b].max(c1);
+        }
+    }
+
+    for b in 0..n {
+        let count = starts[b + 1] - starts[b];
+        if count == 0 {
+            // A gap in the path costs nothing at all, which the single-quad
+            // form could not express.
+            continue;
+        }
+        let (a0, a1) = (edge(b), edge(b + 1));
+        let (c0, c1) = (lo_c[b] - pad, hi_c[b] + pad);
+        let rect = if axis == 0 {
+            Rect::new(a0, c0, a1 - a0, c1 - c0)
+        } else {
+            Rect::new(c0, a0, c1 - c0, a1 - a0)
+        };
+        out.push((rect, starts[b], count));
+    }
+}
+
+fn radius_array(c: Corners) -> [f32; 4] {
+    [c.tl, c.tr, c.br, c.bl]
+}
+
+/// A GPU device plus the pipelines, reusable across frames and targets.
+pub struct Renderer {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    globals: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    instance_capacity: u64,
+    globals_layout: wgpu::BindGroupLayout,
+    tex_layout: wgpu::BindGroupLayout,
+    globals_bind: wgpu::BindGroup,
+    sampler: wgpu::Sampler,
+    rect_pipeline: wgpu::RenderPipeline,
+    glyph_pipeline: wgpu::RenderPipeline,
+    glyph_instances: wgpu::Buffer,
+    glyph_capacity: u64,
+    stroke_pipeline: wgpu::RenderPipeline,
+    /// Same vertex stage and instance layout as the stroke pipeline; only the
+    /// fragment stage differs, winding instead of distance.
+    fill_pipeline: wgpu::RenderPipeline,
+    stroke_instances: wgpu::Buffer,
+    stroke_capacity: u64,
+    curve_layout: wgpu::BindGroupLayout,
+    empty_bind: wgpu::BindGroup,
+    deferred_pipeline: wgpu::RenderPipeline,
+    bloom_cut_pipeline: wgpu::RenderPipeline,
+    bloom_down_pipeline: wgpu::RenderPipeline,
+    bloom_up_pipeline: wgpu::RenderPipeline,
+    bloom_add_pipeline: wgpu::RenderPipeline,
+    output_pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    shader: wgpu::ShaderModule,
+}
+
+impl Renderer {
+    /// Pick an adapter and build the pipelines.
+    pub async fn new() -> Result<Self, wgpu::RequestDeviceError> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+            })
+            .await
+            .expect("no graphics adapter available");
+        Self::with_adapter(&adapter).await
+    }
+
+    pub async fn with_adapter(adapter: &wgpu::Adapter) -> Result<Self, wgpu::RequestDeviceError> {
+        let (device, queue) = adapter
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: Some("fairlightui"),
+                    required_features: wgpu::Features::empty(),
+                    // Downlevel feature limits, but the adapter's real
+                    // resolution limits. The downlevel baseline caps textures
+                    // at 2048, which is not a feature question but a size one:
+                    // it would refuse to render a window merely for being
+                    // wider than 2048 px, and a maximised window on any modern
+                    // display is. `using_resolution` raises exactly the
+                    // dimension limits and leaves the rest downlevel.
+                    required_limits: wgpu::Limits::downlevel_defaults()
+                        .using_resolution(adapter.limits()),
+                    memory_hints: wgpu::MemoryHints::default(),
+                },
+                None,
+            )
+            .await?;
+        Ok(Self::build(device, queue))
+    }
+
+    fn build(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fairlightui"),
+            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
+        });
+
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let globals_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &globals_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+            ],
+        });
+
+        let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("textures"),
+            entries: &[
+                tex_entry(0),
+                tex_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(3),
+                tex_entry(4),
+                tex_entry(5),
+            ],
+        });
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("linear-clamp"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        // The rect pass writes the albedo and G-buffer targets, so it must not
+        // also bind them: a texture cannot be sampled and written in one pass.
+        let rect_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("rects"),
+            bind_group_layouts: &[&globals_layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fullscreen"),
+            bind_group_layouts: &[&globals_layout, &tex_layout],
+            push_constant_ranges: &[],
+        });
+
+        // Instance layout mirrors `Instance`, eight vec4s.
+        let attrs: Vec<wgpu::VertexAttribute> = (0..10)
+            .map(|i| wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: (i * 16) as u64,
+                shader_location: i as u32,
+            })
+            .collect();
+
+        let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
+        let rect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("rects"),
+            layout: Some(&rect_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("rect_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Instance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("rect_fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let deferred_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("deferred"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("deferred_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let bloom_cut_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom cut"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("bloom_cut_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let bloom_down_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom down"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("bloom_down_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let bloom_up_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom up"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("bloom_up_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                            alpha: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::Zero,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                        }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let bloom_add_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom add"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("bloom_add_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                            // Coverage is not the glow's business.
+                            alpha: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::Zero,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                        }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // Curves live in a texture rather than a storage buffer so the
+        // downlevel limits stay reachable; fragment-stage storage buffers are
+        // not available everywhere.
+        let curve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("curves"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        // Group 1 is empty on purpose. The glyph pass writes the albedo and
+        // G-buffer targets, so it must not bind them, but the curve texture
+        // sits at group 2 in the shared shader module and bind group layouts
+        // have to be contiguous.
+        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("empty"),
+            entries: &[],
+        });
+        let empty_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("empty"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let glyph_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("glyphs"),
+            bind_group_layouts: &[&globals_layout, &empty_layout, &curve_layout],
+            push_constant_ranges: &[],
+        });
+        let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..8)
+            .map(|i| wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: (i * 16) as u64,
+                shader_location: i as u32,
+            })
+            .collect();
+        let stroke_attrs: Vec<wgpu::VertexAttribute> = (0..7)
+            .map(|i| wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: (i * 16) as u64,
+                shader_location: i as u32,
+            })
+            .collect();
+        let stroke_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("strokes"),
+            // The same layout as glyphs: strokes read the shared geometry
+            // texture at group 2 and must not bind the targets they write.
+            layout: Some(&glyph_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("stroke_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<StrokeInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &stroke_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("stroke_fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let fill_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fills"),
+            layout: Some(&glyph_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("stroke_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<StrokeInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &stroke_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fill_fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let glyph_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("glyphs"),
+            layout: Some(&glyph_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("glyph_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GlyphInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &glyph_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("glyph_fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let stroke_capacity = 64;
+        let stroke_instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("stroke instances"),
+            size: stroke_capacity * std::mem::size_of::<StrokeInst>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let glyph_capacity = 256;
+        let glyph_instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("glyph instances"),
+            size: glyph_capacity * std::mem::size_of::<GlyphInst>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let instance_capacity = 256;
+        let instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instances"),
+            size: instance_capacity * std::mem::size_of::<Instance>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        Renderer {
+            device,
+            queue,
+            globals,
+            instances,
+            instance_capacity,
+            globals_layout,
+            tex_layout,
+            globals_bind,
+            sampler,
+            rect_pipeline,
+            glyph_pipeline,
+            glyph_instances,
+            glyph_capacity,
+            stroke_pipeline,
+            fill_pipeline,
+            stroke_instances,
+            stroke_capacity,
+            curve_layout,
+            empty_bind,
+            deferred_pipeline,
+            bloom_cut_pipeline,
+            bloom_down_pipeline,
+            bloom_up_pipeline,
+            bloom_add_pipeline,
+            output_pipelines: Vec::new(),
+            shader,
+        }
+    }
+
+    /// The output pass writes straight to the surface, whose format varies, so
+    /// its pipeline is built per format and cached.
+    fn output_pipeline(&mut self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
+        if let Some(i) = self.output_pipelines.iter().position(|(f, _)| *f == format) {
+            return &self.output_pipelines[i].1;
+        }
+        let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("output"),
+            bind_group_layouts: &[&self.globals_layout, &self.tex_layout],
+            push_constant_ranges: &[],
+        });
+        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("output"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some("output_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        self.output_pipelines.push((format, p));
+        &self.output_pipelines.last().unwrap().1
+    }
+
+    fn upload(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> u32 {
+        let g = Globals {
+            viewport: [width as f32, height as f32],
+            _pad0: [0.0; 2],
+            key_dir: frame.lighting.key_direction(),
+            key_intensity: frame.lighting.key_intensity,
+            ambient: frame.lighting.ambient,
+            exposure: frame.lighting.exposure,
+            output_mode: match frame.transform {
+                OutputTransform::Sdr => 0,
+                OutputTransform::Hdr { .. } => 1,
+                OutputTransform::Linear => 2,
+            },
+            headroom: frame.transform.headroom(),
+            ao_strength: frame.lighting.ao_strength,
+            ao_radius: frame.lighting.ao_radius,
+            bloom_strength: frame.lighting.bloom_strength,
+            bloom_threshold: frame.lighting.bloom_threshold,
+            bloom_radius: frame.lighting.bloom_radius,
+            specular: frame.lighting.specular,
+            relief: frame.lighting.relief,
+            _pad1: [0.0; 1],
+        };
+        self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
+        let instances = build_instances(frame.display, frame.materials);
+        // The grant used to happen here. It does not any more: capping the
+        // emission before it reaches the G-buffer destroys the difference
+        // between a 6x indicator and a 12x alarm on an SDR panel -- both arrive
+        // as 1.3 -- and destroys it *before* bloom, whose whole job is to spend
+        // that refused light on area instead. `deferred_fs` grants it now, and
+        // `bloom_cut_fs` gets what was refused.
+        if instances.is_empty() {
+            return 0;
+        }
+        let needed = instances.len() as u64;
+        if needed > self.instance_capacity {
+            self.instance_capacity = needed.next_power_of_two();
+            self.instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("instances"),
+                size: self.instance_capacity * std::mem::size_of::<Instance>() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
+        instances.len() as u32
+    }
+
+    /// Upload glyph instances and the curve texture they index into.
+    /// Upload glyph curves and path segments, and the instances indexing them.
+    ///
+    /// One texture for both. A glyph curve is three points and a path segment
+    /// is two, but both fit in the same two-texel slot, so sharing the resource
+    /// costs an unused texel per segment and saves a second upload path that
+    /// would have drifted from this one.
+    fn upload_geometry(&mut self, frame: &Frame<'_>) -> (u32, u32, u32, Option<wgpu::BindGroup>) {
+        let glyphs = build_glyphs(frame.display, frame.glyphs, frame.materials);
+        let have_glyphs = !glyphs.is_empty() && !frame.glyphs.curves.is_empty();
+        let glyph_curves = if have_glyphs { frame.glyphs.curves.len() } else { 0 };
+        // Segments are numbered from the end of the glyph curves, so one range
+        // scheme addresses both.
+        let (strokes, fills, segments) =
+            build_strokes(frame.display, glyph_curves, frame.materials);
+        if !have_glyphs && strokes.is_empty() && fills.is_empty() {
+            return (0, 0, 0, None);
+        }
+
+        // Two RGBA32F texels per entry: a curve is (p0, p1) then (p2, unused);
+        // a segment is (p0, p1) then unused.
+        const W: u32 = 1024;
+        let entries = glyph_curves + segments.len();
+        let texels = entries * 2;
+        let rows = (texels as u32).div_ceil(W).max(1);
+        let mut data = vec![0f32; (W * rows * 4) as usize];
+        if have_glyphs {
+            for (i, c) in frame.glyphs.curves.iter().enumerate() {
+                let a = i * 8;
+                data[a] = c[0];
+                data[a + 1] = c[1];
+                data[a + 2] = c[2];
+                data[a + 3] = c[3];
+                data[a + 4] = c[4];
+                data[a + 5] = c[5];
+            }
+        }
+        for (i, seg) in segments.iter().enumerate() {
+            let a = (glyph_curves + i) * 8;
+            data[a] = seg[0];
+            data[a + 1] = seg[1];
+            data[a + 2] = seg[2];
+            data[a + 3] = seg[3];
+        }
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("curves"),
+            size: wgpu::Extent3d { width: W, height: rows, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&data),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(W * 16),
+                rows_per_image: Some(rows),
+            },
+            wgpu::Extent3d { width: W, height: rows, depth_or_array_layers: 1 },
+        );
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("curves"),
+            layout: &self.curve_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())),
+            }],
+        });
+
+        // Fills first, then strokes, in one buffer: the vertex layout is the
+        // same for both and only the fragment stage differs, so two draws over
+        // two instance ranges is the whole difference between them.
+        let both: Vec<StrokeInst> = fills.iter().chain(strokes.iter()).copied().collect();
+        if !both.is_empty() {
+            let needed = both.len() as u64;
+            if needed > self.stroke_capacity {
+                self.stroke_capacity = needed.next_power_of_two();
+                self.stroke_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("stroke instances"),
+                    size: self.stroke_capacity * std::mem::size_of::<StrokeInst>() as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            }
+            self.queue.write_buffer(&self.stroke_instances, 0, bytemuck::cast_slice(&both));
+        }
+
+        let needed = glyphs.len().max(1) as u64;
+        if needed > self.glyph_capacity {
+            self.glyph_capacity = needed.next_power_of_two();
+            self.glyph_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("glyph instances"),
+                size: self.glyph_capacity * std::mem::size_of::<GlyphInst>() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !glyphs.is_empty() {
+            self.queue.write_buffer(&self.glyph_instances, 0, bytemuck::cast_slice(&glyphs));
+        }
+        (glyphs.len() as u32, strokes.len() as u32, fills.len() as u32, Some(bind))
+    }
+
+    /// Run all three passes into `target`.
+    pub fn render(
+        &mut self,
+        frame: &Frame<'_>,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) {
+        let count = self.upload(frame, width, height);
+        let (glyph_count, stroke_count, fill_count, curve_bind) = self.upload_geometry(frame);
+
+        let make = |label, device: &wgpu::Device| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: HDR_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let albedo = make("albedo", &self.device);
+        let gbuffer = make("gbuffer", &self.device);
+        let dim = make("dim", &self.device);
+        let aniso = make("aniso", &self.device);
+        let lit = make("lit", &self.device);
+
+        // Bloom is a mip chain: halve the frame five or so times, then walk
+        // back up adding each level into the one above with a tent filter.
+        //
+        // The first version was one blur at a single width, which is what a
+        // glow is *not*: convolving a lit shape with a finite kernel gives a
+        // blurred box that stops dead where the kernel's support ends -- a
+        // 16x16 emitter came out as a rounded square whose falloff went 217,
+        // 108, 47 over four pixels and then nothing. Summing blurs at doubling
+        // widths approximates the power law a real lens scatters by, and has no
+        // edge to see.
+        let bloom = (frame.lighting.bloom_strength > 0.0).then(|| {
+            let mut levels = Vec::new();
+            let (mut lw, mut lh) = (width, height);
+            let want = bloom_levels(width, height) as usize;
+            while levels.len() < want {
+                lw = (lw / 2).max(1);
+                lh = (lh / 2).max(1);
+                levels.push(
+                    self.device
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: Some("bloom level"),
+                            size: wgpu::Extent3d {
+                                width: lw,
+                                height: lh,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: HDR_FORMAT,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        })
+                        .create_view(&Default::default()),
+                );
+            }
+            levels
+        });
+
+        let bind = |label, slot3: &wgpu::TextureView, device: &wgpu::Device, layout, sampler| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&albedo),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&gbuffer),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(slot3),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&dim),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&aniso),
+                    },
+                ],
+            })
+        };
+        // The deferred pass writes `lit`, so it binds `albedo` in that slot and
+        // never samples it; the output pass reads `lit` and writes elsewhere.
+        let deferred_bind = bind("deferred", &albedo, &self.device, &self.tex_layout, &self.sampler);
+        let output_bind = bind("output", &lit, &self.device, &self.tex_layout, &self.sampler);
+
+        let mut enc = self.device.create_command_encoder(&Default::default());
+
+        {
+            let clear = wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("rects"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &albedo,
+                        resolve_target: None,
+                        ops: clear,
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &gbuffer,
+                        resolve_target: None,
+                        ops: clear,
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &dim,
+                        resolve_target: None,
+                        // Cleared to full brightness, not to zero: a pixel
+                        // nothing drew is undimmed, not blacked out.
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 1.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &aniso,
+                        resolve_target: None,
+                        // No grain, and a surface that returns all of what
+                        // falls on it. Clearing the lens factor to zero would
+                        // put the same dark rim it exists to prevent around
+                        // every shape that meets the cleared background.
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 1.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
+                ..Default::default()
+            });
+            if count > 0 {
+                pass.set_pipeline(&self.rect_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.draw(0..6, 0..count);
+            }
+            // Fills after rects and before text: a filled shape sits on the
+            // surface it decorates and under any label sharing the box.
+            if fill_count > 0 && let Some(bind) = &curve_bind {
+                pass.set_pipeline(&self.fill_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, bind, &[]);
+                pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
+                pass.draw(0..6, 0..fill_count);
+            }
+
+            // Glyphs after rects, so text sits on the surfaces beneath it.
+            if let Some(curves) = curve_bind.as_ref()
+                && glyph_count > 0
+            {
+                pass.set_pipeline(&self.glyph_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, curves, &[]);
+                pass.set_vertex_buffer(0, self.glyph_instances.slice(..));
+                pass.draw(0..6, 0..glyph_count);
+            }
+            // Strokes last: an indicator line sits on top of the control it
+            // points at, and of any label sharing the same box.
+            if let Some(geometry) = curve_bind.as_ref()
+                && stroke_count > 0
+            {
+                pass.set_pipeline(&self.stroke_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, geometry, &[]);
+                pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
+                pass.draw(0..6, fill_count..fill_count + stroke_count);
+            }
+        }
+
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("deferred"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &lit,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.deferred_pipeline);
+            pass.set_bind_group(0, &self.globals_bind, &[]);
+            pass.set_bind_group(1, &deferred_bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        if let Some(levels) = &bloom
+            && !levels.is_empty()
+        {
+            // A pass is always "read one view, write another", so they are
+            // built as a list and run identically. Only the last one loads
+            // rather than clears, because it adds into what is already there.
+            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, &wgpu::TextureView, bool)> =
+                Vec::with_capacity(levels.len() * 2);
+            steps.push((&self.bloom_cut_pipeline, &lit, &levels[0], false));
+            for i in 0..levels.len() - 1 {
+                steps.push((&self.bloom_down_pipeline, &levels[i], &levels[i + 1], false));
+            }
+            // Back up, adding into the larger level each time.
+            for i in (0..levels.len() - 1).rev() {
+                steps.push((&self.bloom_up_pipeline, &levels[i + 1], &levels[i], true));
+            }
+            steps.push((&self.bloom_add_pipeline, &levels[0], &lit, true));
+
+            for (pipeline, source, target, additive) in steps {
+                let group = bind("bloom", source, &self.device, &self.tex_layout, &self.sampler);
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: if additive {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            },
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+
+        {
+            let pipeline = self.output_pipeline(format) as *const wgpu::RenderPipeline;
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("output"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            // Safe: `output_pipeline` only appends to a Vec that is not touched
+            // again before the pass ends, and the borrow checker cannot see that.
+            pass.set_pipeline(unsafe { &*pipeline });
+            pass.set_bind_group(0, &self.globals_bind, &[]);
+            pass.set_bind_group(1, &output_bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        self.queue.submit(Some(enc.finish()));
+    }
+
+    /// Render to an offscreen texture and read it back as 8-bit sRGB.
+    ///
+    /// This is how the renderer is tested: no window, no display, and an
+    /// assertion about a pixel rather than an opinion about a screenshot.
+    pub fn render_to_image(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> Image {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("readback"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        self.render(frame, &view, format, width, height);
+
+        // Copy rows must be 256-byte aligned.
+        let unpadded = width * 4;
+        let padded = unpadded.div_ceil(256) * 256;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        self.queue.submit(Some(enc.finish()));
+
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv().expect("map").expect("map");
+
+        let data = slice.get_mapped_range();
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for row in 0..height {
+            let start = (row * padded) as usize;
+            pixels.extend_from_slice(&data[start..start + unpadded as usize]);
+        }
+        drop(data);
+        buffer.unmap();
+        Image { width, height, pixels }
+    }
+}
+
+/// An 8-bit sRGB image read back from the GPU.
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Image {
+    /// The pixel at `(x, y)` as `[r, g, b, a]`.
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * self.width + x) * 4) as usize;
+        [self.pixels[i], self.pixels[i + 1], self.pixels[i + 2], self.pixels[i + 3]]
+    }
+
+    pub fn hex(&self, x: u32, y: u32) -> String {
+        let [r, g, b, _] = self.pixel(x, y);
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    /// Write a PPM, which needs no image crate and every viewer opens.
+    pub fn write_ppm(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+        let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
+        for p in self.pixels.chunks_exact(4) {
+            out.extend_from_slice(&p[..3]);
+        }
+        std::fs::write(path, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dashed line: many short strokes, so the path has many *ends*. Band
+    /// boundaries near an end are where the padding earns its keep, and a
+    /// continuous path hides that because a neighbouring segment is always
+    /// nearly as close.
+    fn dashes(n: usize) -> Vec<[f32; 4]> {
+        (0..n)
+            .map(|i| {
+                let x = 10.0 + i as f32 * 3.0;
+                [x, 40.0, x + 1.7, 40.0]
+            })
+            .collect()
+    }
+
+    fn quad_of(these: &[[f32; 4]], pad: f32) -> Rect {
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for s in these {
+            for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
+                b[0] = b[0].min(x);
+                b[1] = b[1].min(y);
+                b[2] = b[2].max(x);
+                b[3] = b[3].max(y);
+            }
+        }
+        Rect::new(b[0] - pad, b[1] - pad, (b[2] - b[0]) + pad * 2.0, (b[3] - b[1]) + pad * 2.0)
+    }
+
+    fn banded(these: &[[f32; 4]], pad: f32) -> (Vec<[f32; 4]>, Vec<Band>) {
+        let (mut segs, mut bands) = (Vec::new(), Vec::new());
+        band_stroke(these, quad_of(these, pad), pad, &mut segs, &mut bands);
+        (segs, bands)
+    }
+
+    #[test]
+    fn a_band_holds_every_segment_that_can_reach_it() {
+        // The whole correctness claim. Culling by distance is exact only if a
+        // band keeps everything within `pad` of its slab. Dropping that is
+        // invisible on a dense path -- a neighbouring segment is always nearly
+        // as close -- and clips the cap wherever a path ends near a boundary,
+        // which is why the fixture is dashed rather than continuous.
+        let pad = 2.0;
+        let these = dashes(200);
+        let (segs, bands) = banded(&these, pad);
+        assert!(bands.len() > 4, "the fixture should band, got {}", bands.len());
+
+        let mut checked = 0;
+        for &(rect, first, count) in &bands {
+            let held = &segs[first..first + count];
+            for s in &these {
+                let (x0, x1) = (s[0].min(s[2]), s[0].max(s[2]));
+                // Outside the slab, but close enough to shade a fragment in it.
+                if x1 + pad >= rect.x && x0 - pad <= rect.x + rect.w {
+                    if x1 < rect.x || x0 > rect.x + rect.w {
+                        checked += 1;
+                    }
+                    assert!(
+                        held.contains(s),
+                        "band at x={} lost a segment at {x0}..{x1} that reaches it",
+                        rect.x
+                    );
+                }
+            }
+        }
+        assert!(checked > 0, "no segment straddled a boundary, so nothing was proved");
+    }
+
+    #[test]
+    fn bands_never_overlap() {
+        // Two quads covering one fragment would blend the stroke over itself,
+        // which is the artifact `a_join_does_not_darken_where_segments_meet`
+        // exists to prevent.
+        let (_, bands) = banded(&dashes(200), 2.0);
+        for w in bands.windows(2) {
+            let (a, b) = (w[0].0, w[1].0);
+            assert!(a.x + a.w <= b.x + 1e-3, "bands overlap: {a:?} then {b:?}");
+        }
+    }
+
+    #[test]
+    fn every_segment_survives_banding() {
+        let these = dashes(200);
+        let (segs, _) = banded(&these, 2.0);
+        for s in &these {
+            assert!(segs.contains(s), "a segment was dropped entirely");
+        }
+    }
+
+    #[test]
+    fn a_short_path_is_drawn_as_one_band() {
+        // A knob pointer is two segments; the bookkeeping would cost more than
+        // the loop it saves.
+        let these = dashes(4);
+        let quad = quad_of(&these, 1.0);
+        let (_, bands) = banded(&these, 1.0);
+        assert_eq!(bands.len(), 1);
+        assert_eq!(bands[0], (quad, 0, 4));
+    }
+
+    #[test]
+    fn banding_shrinks_the_loop_a_fragment_runs() {
+        // The point of the exercise, stated as a number rather than a hope.
+        let these = dashes(400);
+        let (_, bands) = banded(&these, 2.0);
+        let worst = bands.iter().map(|&(_, _, n)| n).max().unwrap();
+        assert!(worst * 4 < these.len(), "worst band holds {worst} of {}", these.len());
+    }
+
+    #[test]
+    fn banding_appends_to_the_shared_buffer_rather_than_assuming_it_starts_empty() {
+        // Segments are numbered across every path in the frame, so a second
+        // path's bands must index past the first path's.
+        let pad = 2.0;
+        let these = dashes(200);
+        let quad = quad_of(&these, pad);
+        let (mut segs, mut bands) = (vec![[9.0; 4]; 7], Vec::new());
+        band_stroke(&these, quad, pad, &mut segs, &mut bands);
+        assert!(bands.iter().all(|&(_, first, _)| first >= 7), "a band indexed into another path");
+        assert_eq!(&segs[..7], &[[9.0; 4]; 7], "the earlier path's segments moved");
+    }
+
+    fn one_rect(material: fairlightui_core::surface::MaterialId) -> DisplayList {
+        let mut list =
+            DisplayList { viewport: fairlightui_core::geom::Size::new(64.0, 64.0), ..Default::default() };
+        list.cmds.push(Cmd::Rect {
+            rect: Rect::new(0.0, 0.0, 64.0, 64.0),
+            radius: Corners::ZERO,
+            brush: Brush::Solid(Color::linear(0.5, 0.5, 0.5, 1.0)),
+            border: None,
+            physical: Physical { material, ..Default::default() },
+            id: None,
+        });
+        list
+    }
+
+    /// Shading follows a material's numbers, never its position in the table.
+    ///
+    /// This is the invariant that the id in the G-buffer could not hold. Two
+    /// tables that describe the same material at different ids must produce
+    /// byte-identical instances; if an id leaks back into the buffer, the two
+    /// differ by exactly that id.
+    #[test]
+    fn an_instance_carries_a_materials_numbers_and_not_its_id() {
+        use fairlightui_core::surface::Material;
+        use fairlightui_core::text::Str;
+        let brushed = || Material {
+            name: Str::Static("brushed"),
+            roughness: 0.31,
+            metallic: 1.0,
+            specular: 0.7,
+            anisotropy: 0.6,
+            grain: Grain::Linear(0.4),
+        };
+        let filler = || Material { name: Str::Static("filler"), ..Default::default() };
+
+        let mut early = MaterialTable::new();
+        let id_early = early.push(brushed());
+
+        let mut late = MaterialTable::new();
+        for _ in 0..40 {
+            late.push(filler());
+        }
+        let id_late = late.push(brushed());
+        assert_ne!(id_early, id_late, "the two tables must disagree about the id");
+
+        let a = build_instances(&one_rect(id_early), &early);
+        let b = build_instances(&one_rect(id_late), &late);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&a),
+            bytemuck::cast_slice::<_, u8>(&b),
+            "the instance changed when only the material's id did"
+        );
+
+        let m = brushed();
+        assert_eq!(a[0].surface[2], m.roughness);
+        assert_eq!(a[0].misc[2], m.metallic);
+        assert_eq!(a[0].misc[3], m.specular);
+    }
+}

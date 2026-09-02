@@ -1,0 +1,361 @@
+//! The fairlightui scene file format.
+//!
+//! A [`Scene`] is everything a renderer needs and nothing it does not: the
+//! display list, the material table it indexes, the lighting rig, and the
+//! viewport. Producing one and rendering one are separate programs, which is
+//! what lets the viewer exist, what lets the renderer be developed without a
+//! UI in front of it, and what makes hot reload a file watch rather than a
+//! plugin system.
+//!
+//! # What is deliberately not in here
+//!
+//! No display capability and no output transform. Those are properties of the
+//! machine showing the scene, not of the scene, and baking them in would mean
+//! a file recorded on an HDR laptop looked wrong on an SDR desktop. The
+//! renderer picks them from the surface it is drawing to.
+//!
+//! # Stability
+//!
+//! Versioned and checked. This is a debugging and tooling format between two
+//! builds of the same code, not an archival one: a version bump is a hard
+//! error rather than a migration, because a silently misread scene is worse
+//! than a refusal.
+
+use fairlightui_core::display::DisplayList;
+use fairlightui_core::geom::Size;
+use fairlightui_core::lighting::Lighting;
+use fairlightui_core::surface::MaterialTable;
+use rmx::serde::{Deserialize, Serialize};
+
+/// File magic: "FLUI" and a byte that is not valid UTF-8 continuation, so a
+/// scene file is never mistaken for text.
+pub const MAGIC: [u8; 5] = *b"FLUI\x00";
+
+/// Bumped whenever the encoding of any type in a scene changes.
+///
+/// 2: `Semantics` gained a `Control`, so a control declares how it is driven
+/// rather than having it inferred from its `Role`.
+pub const VERSION: u16 = 2;
+
+/// Everything needed to render one frame.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(crate = "rmx::serde")]
+pub struct Scene {
+    pub viewport: Size,
+    pub lighting: Lighting,
+    pub materials: MaterialTable,
+    pub display: DisplayList,
+}
+
+impl Scene {
+    pub fn new(display: DisplayList, materials: MaterialTable, lighting: Lighting) -> Self {
+        Scene { viewport: display.viewport, lighting, materials, display }
+    }
+}
+
+/// Why a scene could not be read or written.
+#[derive(Debug)]
+pub enum Error {
+    /// The bytes do not begin with [`MAGIC`].
+    NotAScene,
+    /// Written by a different version of the format.
+    Version { found: u16, expected: u16 },
+    /// The header is present but the body is truncated or malformed.
+    Malformed(postcard::Error),
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NotAScene => write!(f, "not a fairlightui scene file"),
+            Error::Version { found, expected } => write!(
+                f,
+                "scene is format version {found}, this build reads {expected}; \
+                 regenerate it rather than trusting a misread"
+            ),
+            Error::Malformed(e) => write!(f, "malformed scene: {e}"),
+            Error::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+/// Encode a scene, header and all.
+pub fn to_bytes(scene: &Scene) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::with_capacity(4096);
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    let body = postcard::to_allocvec(scene).map_err(Error::Malformed)?;
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+/// Decode a scene, checking the header first.
+pub fn from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
+    const HEADER: usize = MAGIC.len() + 2;
+    if bytes.len() < HEADER || bytes[..MAGIC.len()] != MAGIC {
+        return Err(Error::NotAScene);
+    }
+    let found = u16::from_le_bytes([bytes[MAGIC.len()], bytes[MAGIC.len() + 1]]);
+    if found != VERSION {
+        return Err(Error::Version { found, expected: VERSION });
+    }
+    postcard::from_bytes(&bytes[HEADER..]).map_err(Error::Malformed)
+}
+
+/// Write a scene to a file.
+pub fn write(path: impl AsRef<std::path::Path>, scene: &Scene) -> Result<(), Error> {
+    std::fs::write(path, to_bytes(scene)?)?;
+    Ok(())
+}
+
+/// Read a scene from a file.
+pub fn read(path: impl AsRef<std::path::Path>) -> Result<Scene, Error> {
+    from_bytes(&std::fs::read(path)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::color::Color;
+    use fairlightui_core::display::Cmd;
+    use fairlightui_core::prelude::*;
+    use fairlightui_core::surface::Material;
+
+    fn sample() -> Scene {
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+            b.child(
+                Node::rounded(Style::stack().at(4.0, 4.0).size(40.0, 20.0), Color::hex(0x3f3f3f), 3.0)
+                    .surface(Surface::raised(1.0).with_profile(Profile::Bevel(2.0)))
+                    .id(Id::new("panel"))
+                    .semantics(Semantics::new(Role::Button).label("MAIN").actions(Actions::ACTIVATE)),
+                |b| {
+                    b.leaf(Node::text(
+                        Style::inset_fill(0.0),
+                        TextSpec::new("MAIN".to_string(), Font::new(8.0).weight(700)),
+                        Color::hex(0x9898a8),
+                    ));
+                },
+            );
+            b.leaf(
+                Node::fill(Style::stack().at(4.0, 30.0).size(20.0, 6.0), Color::hex(0x4fc3f7))
+                    .surface(Surface::FLAT.with_emissive(6.0)),
+            );
+            b.leaf(Node::path(
+                Style::stack().at(50.0, 4.0).size(10.0, 10.0),
+                [PathCmd::MoveTo(0.0, 0.0), PathCmd::LineTo(1.0, 1.0)].as_slice(),
+                Stroke::new(Color::WHITE, 1.5).cap(LineCap::Round),
+            ));
+            b.leaf(
+                Node::filled_path(
+                    Style::stack().at(62.0, 4.0).size(10.0, 10.0),
+                    [
+                        PathCmd::MoveTo(0.0, 1.0),
+                        PathCmd::LineTo(0.5, 0.0),
+                        PathCmd::LineTo(1.0, 1.0),
+                        PathCmd::Close,
+                    ]
+                    .as_slice(),
+                    Color::hex(0x9898a8),
+                )
+                .stroked(Stroke::new(Color::WHITE, 1.0)),
+            );
+            // More columns than the box is wide, so the file has to carry the
+            // series rather than the geometry: a decoder that resolved it early
+            // would lose the samples the display might have been able to show.
+            b.leaf(Node::columns(
+                Style::stack().at(4.0, 20.0).size(20.0, 8.0),
+                (0..64).map(|i| Column::new(i as f32 / 128.0, 1.0)).collect::<Vec<_>>(),
+                Color::hex(0x9898a8),
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(80.0, 40.0), &mut m);
+        let dl = display::flatten(tree, &l);
+
+        let mut mats = MaterialTable::new();
+        mats.push(Material { name: "lens".into(), roughness: 0.15, ..Default::default() });
+        Scene::new(dl, mats, Lighting::STUDIO)
+    }
+
+    #[test]
+    fn a_scene_survives_a_round_trip() {
+        let a = sample();
+        let bytes = to_bytes(&a).unwrap();
+        let b = from_bytes(&bytes).unwrap();
+
+        // The display list is the payload, so compare it exactly.
+        assert_eq!(a.display.cmds.len(), b.display.cmds.len());
+        assert_eq!(a.display.cmds, b.display.cmds);
+        assert_eq!(a.display.semantics, b.display.semantics);
+        assert_eq!(a.viewport, b.viewport);
+        assert_eq!(a.lighting, b.lighting);
+        assert_eq!(a.materials.len(), b.materials.len());
+    }
+
+    #[test]
+    fn the_snapshot_of_a_decoded_scene_is_identical() {
+        // The strongest statement available without a renderer: whatever the
+        // encoding does to the bits, the scene reads the same afterwards.
+        let a = sample();
+        let b = from_bytes(&to_bytes(&a).unwrap()).unwrap();
+        assert_eq!(a.display.snapshot(), b.display.snapshot());
+    }
+
+    #[test]
+    fn physical_metadata_survives() {
+        let b = from_bytes(&to_bytes(&sample()).unwrap()).unwrap();
+        let elevations: Vec<f32> = b
+            .display
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Rect { physical, .. } => Some(physical.elevation),
+                _ => None,
+            })
+            .collect();
+        assert!(elevations.contains(&1.0), "the raised panel lost its elevation: {elevations:?}");
+
+        let emissive: Vec<f32> = b
+            .display
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Rect { physical, .. } => Some(physical.emissive),
+                _ => None,
+            })
+            .collect();
+        assert!(emissive.contains(&6.0), "the indicator lost its drive: {emissive:?}");
+
+        assert!(
+            b.display.cmds.iter().any(|c| matches!(
+                c,
+                Cmd::Rect { physical, .. } if matches!(physical.profile, Profile::Bevel(_))
+            )),
+            "a profile was lost"
+        );
+    }
+
+    #[test]
+    fn text_and_paths_survive() {
+        let b = from_bytes(&to_bytes(&sample()).unwrap()).unwrap();
+        let text = b.display.cmds.iter().find_map(|c| match c {
+            Cmd::Text { spec, .. } => Some(spec.clone()),
+            _ => None,
+        });
+        let spec = text.expect("the label vanished");
+        assert_eq!(spec.text.as_str(), "MAIN");
+        assert_eq!(spec.font.weight, 700);
+
+        let path = b.display.cmds.iter().find_map(|c| match c {
+            Cmd::Path { cmds, stroke, .. } => Some((cmds.clone(), *stroke)),
+            _ => None,
+        });
+        let (cmds, stroke) = path.expect("the path vanished");
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(stroke.expect("the stroke vanished").cap, LineCap::Round);
+    }
+
+    #[test]
+    fn a_column_series_survives_as_data_not_as_rectangles() {
+        let b = from_bytes(&to_bytes(&sample()).unwrap()).unwrap();
+        let series = b.display.cmds.iter().find_map(|c| match c {
+            Cmd::Columns { values, rect, .. } => Some((values.clone(), *rect)),
+            _ => None,
+        });
+        let (values, rect) = series.expect("the series vanished");
+        // All 64 samples, not the 20 the box could draw at this size.
+        assert_eq!(values.len(), 64);
+        assert_eq!(values[0], Column::new(0.0, 1.0));
+        assert_eq!(rect.w, 20.0);
+    }
+
+    #[test]
+    fn a_fill_and_its_stroke_both_survive() {
+        let b = from_bytes(&to_bytes(&sample()).unwrap()).unwrap();
+        let both = b.display.cmds.iter().find_map(|c| match c {
+            Cmd::Path { fill: Some(f), stroke: Some(s), .. } => Some((*f, *s)),
+            _ => None,
+        });
+        let (fill, stroke) = both.expect("the filled path vanished");
+        assert_eq!(fill, Brush::Solid(Color::hex(0x9898a8)));
+        assert_eq!(stroke.width, 1.0);
+        // And a stroke-only path is still stroke-only rather than gaining one.
+        assert!(b.display.cmds.iter().any(|c| matches!(c, Cmd::Path { fill: None, .. })));
+    }
+
+    #[test]
+    fn material_names_survive_so_a_viewer_can_name_them() {
+        let b = from_bytes(&to_bytes(&sample()).unwrap()).unwrap();
+        assert_eq!(b.materials.find("lens").map(|i| i.0), Some(1));
+    }
+
+    #[test]
+    fn emissive_colours_above_white_survive() {
+        // The one place a lossy encoding would quietly ruin the point of the
+        // whole pipeline.
+        let mut s = sample();
+        s.display.cmds.push(Cmd::Rect {
+            rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+            radius: Corners::ZERO,
+            brush: Brush::Solid(Color::linear(6.0, 3.0, 0.5, 1.0)),
+            border: None,
+            physical: Physical::default(),
+            id: None,
+        });
+        let b = from_bytes(&to_bytes(&s).unwrap()).unwrap();
+        match b.display.cmds.last().unwrap() {
+            Cmd::Rect { brush: Brush::Solid(c), .. } => {
+                assert_eq!((c.r, c.g, c.b), (6.0, 3.0, 0.5));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_non_scene_is_refused() {
+        assert!(matches!(from_bytes(b"not a scene at all"), Err(Error::NotAScene)));
+        assert!(matches!(from_bytes(b""), Err(Error::NotAScene)));
+    }
+
+    #[test]
+    fn a_future_version_is_refused_rather_than_misread() {
+        let mut bytes = to_bytes(&sample()).unwrap();
+        bytes[MAGIC.len()] = 99;
+        match from_bytes(&bytes) {
+            Err(Error::Version { found, expected }) => {
+                assert_eq!(found, 99);
+                assert_eq!(expected, VERSION);
+            }
+            other => panic!("expected a version error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_truncated_body_is_an_error_not_a_panic() {
+        let bytes = to_bytes(&sample()).unwrap();
+        let cut = &bytes[..bytes.len() / 2];
+        assert!(matches!(from_bytes(cut), Err(Error::Malformed(_))));
+    }
+
+    #[test]
+    fn a_file_round_trips() {
+        let dir = std::env::temp_dir().join("fairlightui-io-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.flui");
+        let a = sample();
+        write(&path, &a).unwrap();
+        let b = read(&path).unwrap();
+        assert_eq!(a.display.snapshot(), b.display.snapshot());
+        let _ = std::fs::remove_file(&path);
+    }
+}

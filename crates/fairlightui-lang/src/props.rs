@@ -1,0 +1,582 @@
+//! Typed extraction with a span on every failure.
+//!
+//! Each getter names the property it could not read and points at the value
+//! that defeated it. Reading a property marks it used, so anything left over
+//! at the end is a name the element does not have -- which is the error a
+//! document author makes most often.
+
+use std::cell::RefCell;
+
+use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
+use fairlightui_core::paint_kind::{Albedo, Emission};
+use fairlightui_core::surface::{MaterialId, MaterialTable, Profile};
+use fairlightui_core::semantics::{Control, Extent, Role, Travel};
+use fairlightui_core::text::{Str, TextAlign, TextValign};
+
+use crate::diag::{Diag, Span};
+use crate::lex::Unit;
+use crate::value::{Value, format_num};
+
+/// One evaluated property.
+pub struct Entry {
+    pub name: String,
+    pub value: Value,
+    /// The property's name, for "no such property".
+    pub name_span: Span,
+    /// The value, for "that is not a number".
+    pub span: Span,
+}
+
+pub struct Props {
+    pub entries: Vec<Entry>,
+    pub args: Vec<(Value, Span)>,
+    /// The element's own name and span, for errors about the element itself.
+    pub element: String,
+    pub span: Span,
+    used: RefCell<Vec<bool>>,
+    materials: MaterialTable,
+}
+
+impl Props {
+    pub fn new(
+        element: impl Into<String>,
+        span: Span,
+        entries: Vec<Entry>,
+        args: Vec<(Value, Span)>,
+        materials: MaterialTable,
+    ) -> Self {
+        let used = RefCell::new(vec![false; entries.len()]);
+        Props { entries, args, element: element.into(), span, used, materials }
+    }
+
+    fn find(&self, name: &str) -> Option<&Entry> {
+        let i = self.entries.iter().position(|e| e.name == name)?;
+        self.used.borrow_mut()[i] = true;
+        Some(&self.entries[i])
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.entries.iter().any(|e| e.name == name)
+    }
+
+    /// Mark a property read without interpreting it, for ones handled outside
+    /// the element itself -- `bind` and `value` belong to the document.
+    pub fn claim(&self, name: &str) {
+        let _ = self.find(name);
+    }
+
+    pub fn raw(&self, name: &str) -> Option<&Value> {
+        self.find(name).map(|e| &e.value)
+    }
+
+    pub fn span_of(&self, name: &str) -> Option<Span> {
+        self.entries.iter().find(|e| e.name == name).map(|e| e.span)
+    }
+
+    /// Every property that was never read, which is every one this element
+    /// does not have.
+    pub fn unused(&self, available: &[&str]) -> Option<Diag> {
+        let used = self.used.borrow();
+        let (i, e) = self.entries.iter().enumerate().find(|(i, _)| !used[*i])?;
+        let _ = i;
+        Some(
+            Diag::new(e.name_span, format!("`{}` has no property `{}`", self.element, e.name))
+                .did_you_mean(&e.name, available.iter().map(|s| s.to_string()))
+                .note(format!("available: {}", available.join(" "))),
+        )
+    }
+
+    fn wrong(&self, e: &Entry, want: &str) -> Diag {
+        Diag::new(e.span, format!("`{}` expects {want}, found {}", e.name, e.value.kind()))
+    }
+
+    fn missing(&self, name: &str, want: &str) -> Diag {
+        Diag::new(self.span, format!("`{}` needs {want} `{name}`", self.element))
+    }
+
+    // -- scalars ----------------------------------------------------------
+
+    pub fn opt_f32(&self, name: &str) -> Result<Option<f32>, Diag> {
+        match self.find(name) {
+            None => Ok(None),
+            Some(e) => e.value.as_num().map(Some).ok_or_else(|| self.wrong(e, "a number")),
+        }
+    }
+
+    pub fn f32_or(&self, name: &str, default: f32) -> Result<f32, Diag> {
+        Ok(self.opt_f32(name)?.unwrap_or(default))
+    }
+
+    pub fn req_f32(&self, name: &str) -> Result<f32, Diag> {
+        self.opt_f32(name)?.ok_or_else(|| self.missing(name, "a number"))
+    }
+
+    pub fn bool_or(&self, name: &str, default: bool) -> Result<bool, Diag> {
+        match self.find(name) {
+            None => Ok(default),
+            Some(e) => e.value.as_bool().ok_or_else(|| self.wrong(e, "true or false")),
+        }
+    }
+
+    pub fn opt_str(&self, name: &str) -> Result<Option<Str>, Diag> {
+        match self.find(name) {
+            None => Ok(None),
+            Some(e) => match &e.value {
+                Value::Str(s) => Ok(Some(s.clone())),
+                // A bare name reads as its own text, so `text:MAIN` works and
+                // a `for` over a list of names needs no quoting.
+                Value::Name(n) => Ok(Some(Str::from(n.to_string()))),
+                Value::Num(v, _) => Ok(Some(Str::from(format_num(*v)))),
+                _ => Err(self.wrong(e, "a string")),
+            },
+        }
+    }
+
+    pub fn str_or_default(&self, name: &str) -> Result<Str, Diag> {
+        Ok(self.opt_str(name)?.unwrap_or_default())
+    }
+
+    /// The element's single positional argument, if it has one.
+    pub fn arg_str(&self) -> Option<Str> {
+        match self.args.first() {
+            Some((Value::Str(s), _)) => Some(s.clone()),
+            Some((Value::Name(n), _)) => Some(Str::from(n.to_string())),
+            Some((Value::Num(v, _), _)) => Some(Str::from(format_num(*v))),
+            _ => None,
+        }
+    }
+
+    // -- lengths ----------------------------------------------------------
+
+    /// A length, where a bare number means logical pixels and `%` is a
+    /// fraction of the parent's inner box.
+    pub fn opt_dim(&self, name: &str) -> Result<Option<Dim>, Diag> {
+        match self.find(name) {
+            None => Ok(None),
+            Some(e) => dim_of(&e.value).map(Some).ok_or_else(|| self.wrong(e, "a length")),
+        }
+    }
+
+    /// One, two or four edge lengths: `padding:6`, `padding:(8, 4)`,
+    /// `pin:(6, 6, 6, 0)`.
+    pub fn opt_edges(&self, name: &str) -> Result<Option<Edges>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let n: Vec<f32> = match &e.value {
+            Value::Num(v, _) => vec![*v],
+            Value::List(xs) => {
+                let mut out = Vec::with_capacity(xs.len());
+                for x in xs.iter() {
+                    out.push(x.as_num().ok_or_else(|| self.wrong(e, "edge lengths"))?);
+                }
+                out
+            }
+            _ => return Err(self.wrong(e, "one, two or four edge lengths")),
+        };
+        Ok(Some(match n.len() {
+            1 => Edges::all(n[0]),
+            2 => Edges::xy(n[0], n[1]),
+            4 => Edges { left: n[0], top: n[1], right: n[2], bottom: n[3] },
+            k => {
+                return Err(Diag::new(
+                    e.span,
+                    format!("`{name}` takes one, two or four lengths, given {k}"),
+                ));
+            }
+        }))
+    }
+
+    /// A pair, for `size:(40, 40)`.
+    pub fn opt_pair(&self, name: &str) -> Result<Option<(Dim, Dim)>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        match &e.value {
+            Value::List(xs) if xs.len() == 2 => {
+                let a = dim_of(&xs[0]).ok_or_else(|| self.wrong(e, "two lengths"))?;
+                let b = dim_of(&xs[1]).ok_or_else(|| self.wrong(e, "two lengths"))?;
+                Ok(Some((a, b)))
+            }
+            // `size:40` is a square, which is what every knob call site means.
+            Value::Num(..) => {
+                let d = dim_of(&e.value).expect("a number is a length");
+                Ok(Some((d, d)))
+            }
+            _ => Err(self.wrong(e, "two lengths")),
+        }
+    }
+
+    pub fn opt_range(&self, name: &str) -> Result<Option<(f32, f32)>, Diag> {
+        match self.find(name) {
+            None => Ok(None),
+            Some(e) => match &e.value {
+                Value::Range(a, b) => Ok(Some((*a, *b))),
+                _ => Err(self.wrong(e, "a range like `0 .. 1`")),
+            },
+        }
+    }
+
+    // -- colour -----------------------------------------------------------
+
+    /// Reflectance, with the physical range enforced.
+    ///
+    /// This is the one place the language must refuse to be convenient: a
+    /// document that quietly accepted `#ff8a65` as paint would fork the model.
+    pub fn opt_albedo(&self, name: &str) -> Result<Option<Albedo>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        match &e.value {
+            Value::Albedo(a) => Ok(Some(*a)),
+            Value::Hex(v) => Albedo::checked_hex(*v).map(Some).map_err(|why| {
+                Diag::new(e.span, why).note(
+                    "`albedo:` is reflectance; something this bright or this saturated \
+                     is an emitter, so write `emission:`",
+                )
+            }),
+            Value::Emission(_) => Err(Diag::new(
+                e.span,
+                format!("`{name}` is reflectance, and this is an emitter"),
+            )
+            .note("an emitter goes on `emission:`, which is a different property")),
+            _ => Err(self.wrong(e, "a colour")),
+        }
+    }
+
+    pub fn opt_emission(&self, name: &str) -> Result<Option<Emission>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        match &e.value {
+            Value::Emission(m) => Ok(Some(*m)),
+            // A hex literal in an emission position defaults to the indicator
+            // strength, per the language doc's `emission:#4fc3f7`.
+            Value::Hex(v) => Ok(Some(Emission::hex(*v))),
+            Value::Albedo(a) => Ok(Some(Emission {
+                chroma: a.color(),
+                strength: Emission::INDICATOR,
+            })),
+            _ => Err(self.wrong(e, "a colour")),
+        }
+    }
+
+    // -- surface ----------------------------------------------------------
+
+    pub fn opt_material(&self, name: &str) -> Result<Option<MaterialId>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let text = match &e.value {
+            Value::Name(n) => n.to_string(),
+            Value::Str(s) => s.as_str().to_string(),
+            _ => return Err(self.wrong(e, "a material name")),
+        };
+        self.materials.find(&text).map(Some).ok_or_else(|| {
+            Diag::new(e.span, format!("no material named `{text}`"))
+                .did_you_mean(&text, self.materials.iter().map(|m| m.name.to_string()))
+                .note(format!(
+                    "available: {}",
+                    self.materials.iter().map(|m| m.name.to_string()).collect::<Vec<_>>().join(" ")
+                ))
+        })
+    }
+
+    /// `flat`, `dome`, `bevel(2px)` or `groove(1px)`.
+    ///
+    /// Sign lives on `elevation`, not here: a bevel with a negative elevation
+    /// is a recess.
+    pub fn opt_profile(&self, name: &str) -> Result<Option<Profile>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let bad = || {
+            Diag::new(e.span, format!("`{name}` is flat, dome, bevel(w) or groove(w)"))
+                .note("the sign lives on `elevation`: a bevel with a negative elevation is a recess")
+        };
+        match &e.value {
+            Value::Name(n) => match &**n {
+                "flat" => Ok(Some(Profile::Flat)),
+                "dome" => Ok(Some(Profile::Dome)),
+                _ => Err(bad()),
+            },
+            Value::Call(n, args) => {
+                let w = args.first().and_then(Value::as_num).ok_or_else(bad)?;
+                match &**n {
+                    "bevel" => Ok(Some(Profile::Bevel(w))),
+                    "groove" => Ok(Some(Profile::Groove(w))),
+                    _ => Err(bad()),
+                }
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    // -- semantics --------------------------------------------------------
+
+    pub fn opt_id(&self, name: &str) -> Result<Option<Id>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        match &e.value {
+            Value::Name(n) => Ok(Some(Id::new(n))),
+            Value::Str(s) => Ok(Some(Id::new(s.as_str()))),
+            Value::Indexed(n, i) => Ok(Some(Id::new(n).indexed(*i))),
+            _ => Err(self.wrong(e, "a name")),
+        }
+    }
+
+    pub fn opt_role(&self, name: &str) -> Result<Option<Role>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let text = match &e.value {
+            Value::Name(n) => n.to_string(),
+            _ => return Err(self.wrong(e, "a role")),
+        };
+        const ROLES: &[(&str, Role)] = &[
+            ("none", Role::None),
+            ("group", Role::Group),
+            ("label", Role::Label),
+            ("button", Role::Button),
+            ("knob", Role::Knob),
+            ("slider", Role::Slider),
+            ("meter", Role::Meter),
+            ("checkbox", Role::Checkbox),
+            ("text_field", Role::TextField),
+            ("scroll_area", Role::ScrollArea),
+            ("list", Role::List),
+            ("list_item", Role::ListItem),
+        ];
+        ROLES.iter().find(|(n, _)| *n == text).map(|(_, r)| Some(*r)).ok_or_else(|| {
+            Diag::new(e.span, format!("`{text}` is not a role"))
+                .did_you_mean(&text, ROLES.iter().map(|(n, _)| n.to_string()))
+                .note(format!(
+                    "available: {}",
+                    ROLES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
+                ))
+        })
+    }
+
+    /// `travel:vertical(200px)` / `travel:horizontal(own)`, plus `wheel:`.
+    ///
+    /// Declared rather than inferred from the role, which is what lets a
+    /// hand-assembled control announce itself correctly and still have a feel
+    /// of its own.
+    pub fn control(&self) -> Result<Control, Diag> {
+        let travel = match self.find("travel") {
+            None => Travel::None,
+            Some(e) => {
+                let bad = || {
+                    Diag::new(
+                        e.span,
+                        "`travel` is vertical(distance) or horizontal(distance)".to_string(),
+                    )
+                    .note("the distance is a length, or `own` for the control's own size")
+                };
+                let Value::Call(axis, args) = &e.value else { return Err(bad()) };
+                let extent = match args.first() {
+                    Some(Value::Name(n)) if &**n == "own" => Extent::Own,
+                    Some(Value::Num(v, _)) => Extent::Px(*v),
+                    _ => return Err(bad()),
+                };
+                match &**axis {
+                    "vertical" => Travel::Vertical(extent),
+                    "horizontal" => Travel::Horizontal(extent),
+                    _ => return Err(bad()),
+                }
+            }
+        };
+        Ok(Control { travel, wheel: self.f32_or("wheel", 0.0)? })
+    }
+
+    // -- enumerations -----------------------------------------------------
+
+    pub fn opt_align(&self, name: &str) -> Result<Option<Align>, Diag> {
+        self.enumerated(name, &[
+            ("stretch", Align::Stretch),
+            ("start", Align::Start),
+            ("center", Align::Center),
+            ("end", Align::End),
+        ])
+    }
+
+    pub fn opt_justify(&self, name: &str) -> Result<Option<Justify>, Diag> {
+        self.enumerated(name, &[
+            ("start", Justify::Start),
+            ("center", Justify::Center),
+            ("end", Justify::End),
+            ("space_between", Justify::SpaceBetween),
+        ])
+    }
+
+    pub fn opt_text_align(&self, name: &str) -> Result<Option<TextAlign>, Diag> {
+        self.enumerated(name, &[
+            ("left", TextAlign::Left),
+            ("center", TextAlign::Center),
+            ("right", TextAlign::Right),
+        ])
+    }
+
+    pub fn opt_valign(&self, name: &str) -> Result<Option<TextValign>, Diag> {
+        self.enumerated(name, &[
+            ("top", TextValign::Top),
+            ("center", TextValign::Center),
+            ("bottom", TextValign::Bottom),
+        ])
+    }
+
+    pub fn opt_cap(&self, name: &str) -> Result<Option<LineCap>, Diag> {
+        self.enumerated(name, &[
+            ("butt", LineCap::Butt),
+            ("round", LineCap::Round),
+            ("square", LineCap::Square),
+        ])
+    }
+
+    fn enumerated<T: Copy>(&self, name: &str, table: &[(&str, T)]) -> Result<Option<T>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let text = match &e.value {
+            Value::Name(n) => n.to_string(),
+            Value::Str(s) => s.as_str().to_string(),
+            _ => return Err(self.wrong(e, "a name")),
+        };
+        table.iter().find(|(n, _)| *n == text).map(|(_, v)| Some(*v)).ok_or_else(|| {
+            Diag::new(e.span, format!("`{name}` has no setting `{text}`"))
+                .did_you_mean(&text, table.iter().map(|(n, _)| n.to_string()))
+                .note(format!(
+                    "available: {}",
+                    table.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
+                ))
+        })
+    }
+
+    pub fn opt_list(&self, name: &str) -> Result<Option<Vec<Value>>, Diag> {
+        match self.find(name) {
+            None => Ok(None),
+            Some(e) => match &e.value {
+                Value::List(xs) => Ok(Some(xs.to_vec())),
+                _ => Err(self.wrong(e, "a list")),
+            },
+        }
+    }
+}
+
+fn dim_of(v: &Value) -> Option<Dim> {
+    match v {
+        Value::Num(x, Unit::Pct) => Some(Dim::Pct(x / 100.0)),
+        Value::Num(x, _) => Some(Dim::Px(*x)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_widgets::theme::standard_materials;
+
+    fn props(entries: Vec<(&str, Value)>) -> Props {
+        let entries = entries
+            .into_iter()
+            .map(|(n, v)| Entry {
+                name: n.to_string(),
+                value: v,
+                name_span: Span::default(),
+                span: Span::default(),
+            })
+            .collect();
+        Props::new("stack", Span::default(), entries, Vec::new(), standard_materials())
+    }
+
+    #[test]
+    fn a_percentage_is_a_fraction_of_the_parent() {
+        let p = props(vec![("w", Value::Num(50.0, Unit::Pct)), ("h", Value::Num(40.0, Unit::Px))]);
+        assert_eq!(p.opt_dim("w").unwrap(), Some(Dim::Pct(0.5)));
+        assert_eq!(p.opt_dim("h").unwrap(), Some(Dim::Px(40.0)));
+    }
+
+    #[test]
+    fn a_bare_number_in_a_length_position_is_pixels() {
+        let p = props(vec![("w", Value::num(200.0))]);
+        assert_eq!(p.opt_dim("w").unwrap(), Some(Dim::Px(200.0)));
+    }
+
+    #[test]
+    fn edges_take_one_two_or_four() {
+        let one = props(vec![("padding", Value::num(6.0))]);
+        assert_eq!(one.opt_edges("padding").unwrap(), Some(Edges::all(6.0)));
+        let two = props(vec![(
+            "padding",
+            Value::List(std::sync::Arc::from(vec![Value::num(8.0), Value::num(4.0)])),
+        )]);
+        assert_eq!(two.opt_edges("padding").unwrap(), Some(Edges::xy(8.0, 4.0)));
+        let three = props(vec![(
+            "pin",
+            Value::List(std::sync::Arc::from(vec![Value::num(1.0), Value::num(2.0), Value::num(3.0)])),
+        )]);
+        assert!(three.opt_edges("pin").is_err());
+    }
+
+    #[test]
+    fn albedo_refuses_a_colour_that_is_not_paint() {
+        // The whole point of the two-kind colour model, and the one place the
+        // language must not be convenient.
+        let p = props(vec![("albedo", Value::Hex(0xff8a65))]);
+        let d = p.opt_albedo("albedo").unwrap_err();
+        assert!(d.message.contains("brighter than any real material"), "{}", d.message);
+        assert!(d.notes.iter().any(|n| n.contains("emission")), "{:?}", d.notes);
+
+        let ok = props(vec![("albedo", Value::Hex(0x3f3f3f))]);
+        assert!(ok.opt_albedo("albedo").unwrap().is_some());
+    }
+
+    #[test]
+    fn an_emitter_in_an_albedo_position_says_which_property_it_wants() {
+        let p = props(vec![("albedo", Value::Emission(Emission::hex(0x4fc3f7)))]);
+        let d = p.opt_albedo("albedo").unwrap_err();
+        assert!(d.notes.iter().any(|n| n.contains("`emission:`")), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn profiles_and_their_widths() {
+        let p = props(vec![
+            ("a", Value::Name("dome".into())),
+            ("b", Value::Call("bevel".into(), std::sync::Arc::from(vec![Value::num(2.0)]))),
+            ("c", Value::Call("groove".into(), std::sync::Arc::from(vec![Value::num(1.0)]))),
+            ("d", Value::Name("domed".into())),
+        ]);
+        assert_eq!(p.opt_profile("a").unwrap(), Some(Profile::Dome));
+        assert_eq!(p.opt_profile("b").unwrap(), Some(Profile::Bevel(2.0)));
+        assert_eq!(p.opt_profile("c").unwrap(), Some(Profile::Groove(1.0)));
+        assert!(p.opt_profile("d").is_err());
+    }
+
+    #[test]
+    fn travel_is_declared_with_an_axis_and_a_distance() {
+        let p = props(vec![
+            ("travel", Value::Call("vertical".into(), std::sync::Arc::from(vec![Value::Num(120.0, Unit::Px)]))),
+            ("wheel", Value::num(0.02)),
+        ]);
+        let c = p.control().unwrap();
+        assert_eq!(c.travel, Travel::Vertical(Extent::Px(120.0)));
+        assert_eq!(c.wheel, 0.02);
+
+        let own = props(vec![(
+            "travel",
+            Value::Call("horizontal".into(), std::sync::Arc::from(vec![Value::Name("own".into())])),
+        )]);
+        assert_eq!(own.control().unwrap().travel, Travel::Horizontal(Extent::Own));
+    }
+
+    #[test]
+    fn a_control_with_no_travel_is_not_driveable() {
+        assert_eq!(props(vec![]).control().unwrap(), Control::NONE);
+    }
+
+    #[test]
+    fn an_unknown_material_lists_the_real_ones() {
+        let p = props(vec![("material", Value::Name("mat-plastic".into()))]);
+        let d = p.opt_material("material").unwrap_err();
+        assert!(d.notes.iter().any(|n| n.contains("matte-plastic")), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn a_leftover_property_is_the_error_a_document_makes_most_often() {
+        let p = props(vec![("w", Value::num(4.0)), ("unit", Value::Str("ms".into()))]);
+        let _ = p.opt_dim("w");
+        let d = p.unused(&["w", "h", "size", "label"]).expect("a leftover");
+        assert!(d.message.contains("`stack` has no property `unit`"), "{}", d.message);
+        assert!(d.notes.iter().any(|n| n.starts_with("available:")), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn everything_read_leaves_nothing_over() {
+        let p = props(vec![("w", Value::num(4.0))]);
+        let _ = p.opt_dim("w");
+        assert!(p.unused(&["w"]).is_none());
+    }
+}

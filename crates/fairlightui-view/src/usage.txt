@@ -1,0 +1,17 @@
+fairlightui-view -- look at a fairlightui scene
+
+  fairlightui-view                     open a window on the demo scene
+  fairlightui-view scene.flui          open a window on a scene file
+
+A scene declares the size it was designed for and the window opens at
+exactly that. Resizing scales the whole scene uniformly and centres it:
+proportions are preserved and the leftover is a black border, never a
+reflow. Glyphs come from outlines rather than an atlas, so --zoom adds
+detail instead of magnifying pixels.
+
+A scene file is re-read every frame, so rewriting it while the viewer is
+open is a working hot reload. It is a picture and not a program: nothing
+in it responds to a click, because there is no model behind it.
+
+The PNG path needs no display server, so it works over ssh and in CI.
+Escape or closing the window exits.

@@ -1,0 +1,1052 @@
+//! The display list: the boundary everything downstream consumes.
+//!
+//! Flattening turns a laid-out tree into an ordered, absolute-coordinate list
+//! of drawing commands. The color pass, the material pass, hit-testing, the
+//! semantics walk and the snapshot tests are all consumers of this one
+//! structure, which is why it is data and not a trait.
+//!
+//! # What the display list commits to, and what it does not
+//!
+//! A command is a brush and a [`Physical`], and that is all. Nothing here
+//! names a tone curve, a headroom, a nit, a colour space or a transfer
+//! function, and this module depends on neither [`crate::lighting`] nor
+//! [`crate::output`]. A renderer is free to light in HDR and tone map, to
+//! light in low dynamic range and clamp, or to ignore [`Physical`] entirely
+//! and blit flat colours — see `two_renderers_can_read_the_same_list`.
+//!
+//! Two commitments are real, and neither is about HDR:
+//!
+//! 1. **Colour is unbounded linear light**, not an encoded value. Any renderer
+//!    doing arithmetic on colour wants this anyway.
+//! 2. **Colour is albedo, so lighting is expected to happen.** A renderer that
+//!    does not multiply by irradiance will produce a flat, contrastless image
+//!    in which the intended near-blacks sit at mid grey, because the darkness
+//!    is meant to come from dim light rather than dark paint. `emissive` has
+//!    the same character: multiples of diffuse white presuppose a reference
+//!    white to be a multiple of.
+//!
+//! So the model is dynamic-range agnostic but not lighting agnostic. That is
+//! the deliberate line: how bright a display goes is a property of the
+//! display, and whether surfaces are lit is a property of the design.
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use crate::color::{Brush, Color};
+use crate::geom::{Corners, Rect, Size};
+use crate::layout::Layout;
+use crate::node::{Border, Column, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree};
+use crate::semantics::Semantics;
+use crate::surface::{MaterialId, Profile, Surface};
+use crate::text::TextSpec;
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A primitive's resolved physical description.
+///
+/// `elevation` is absolute here, accumulated from every ancestor, whereas the
+/// [`Surface`] on a node holds a delta. Material does not inherit: elevation is
+/// a displacement and composes, a material is a property of one surface and
+/// does not.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Physical {
+    pub elevation: f32,
+    pub profile: Profile,
+    pub material: MaterialId,
+    /// Light this primitive produces, in multiples of diffuse white. Zero for
+    /// an ordinary surface.
+    ///
+    /// A request, not a promise: a renderer decides what its display can
+    /// actually pay, typically through
+    /// [`OutputTransform::grant_emission`](crate::output::OutputTransform::grant_emission).
+    pub emissive: f32,
+    /// Accumulated radiance multiplier, 1.0 for full brightness. See
+    /// [`Surface::dim`].
+    ///
+    /// Absolute here, like `elevation`, but composed by *multiplying* rather
+    /// than adding: two nested dims of 0.5 give 0.25, and a renderer that
+    /// ignores this field draws everything at full brightness rather than
+    /// wrongly.
+    pub dim: f32,
+}
+
+impl Default for Physical {
+    fn default() -> Self {
+        // Zero, matching `Surface::FLAT`: an ordinary surface makes no light.
+        // This read 1.0 while emission was a multiplier on a material term,
+        // which would now mean a default primitive glows at diffuse white.
+        Physical {
+            elevation: 0.0,
+            profile: Profile::Flat,
+            material: MaterialId::DEFAULT,
+            emissive: 0.0,
+            dim: 1.0,
+        }
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// One drawing command in absolute coordinates.
+///
+/// `Text` carries an unshaped [`TextSpec`]. In M2 it is replaced by positioned
+/// glyph runs, at which point the renderer stops seeing strings.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Cmd {
+    Rect {
+        rect: Rect,
+        radius: Corners,
+        brush: Brush,
+        border: Option<Border>,
+        physical: Physical,
+        id: Option<Id>,
+    },
+    Text {
+        rect: Rect,
+        spec: TextSpec,
+        color: Color,
+        physical: Physical,
+        id: Option<Id>,
+    },
+    Path {
+        rect: Rect,
+        cmds: Arc<[PathCmd]>,
+        fill: Option<Brush>,
+        stroke: Option<Stroke>,
+        physical: Physical,
+        id: Option<Id>,
+    },
+    /// A column series, still as data.
+    ///
+    /// It stays unexpanded all the way to the renderer for the same reason a
+    /// path keeps its viewbox and a glyph keeps its outline: how finely to
+    /// resolve it depends on the device pixels it lands on, and
+    /// [`Fit`](crate::fit::Fit) is applied to this list *after* it is built.
+    /// Expanding earlier would fix the column count to the logical width and
+    /// throw away half the detail on a 2x display.
+    ///
+    /// Call [`column_rects`] to draw it.
+    Columns {
+        rect: Rect,
+        values: Arc<[Column]>,
+        brush: Brush,
+        physical: Physical,
+        id: Option<Id>,
+    },
+    PushClip(Rect),
+    PopClip,
+}
+
+impl Cmd {
+    /// The rectangle this command occupies, or `None` for clip markers.
+    pub fn rect(&self) -> Option<Rect> {
+        match self {
+            Cmd::Rect { rect, .. }
+            | Cmd::Text { rect, .. }
+            | Cmd::Path { rect, .. }
+            | Cmd::Columns { rect, .. } => Some(*rect),
+            Cmd::PushClip(_) | Cmd::PopClip => None,
+        }
+    }
+
+    pub fn id(&self) -> Option<Id> {
+        match self {
+            Cmd::Rect { id, .. }
+            | Cmd::Text { id, .. }
+            | Cmd::Path { id, .. }
+            | Cmd::Columns { id, .. } => *id,
+            Cmd::PushClip(_) | Cmd::PopClip => None,
+        }
+    }
+
+    /// The surface description this command carries, or `None` for clip
+    /// markers. The companion to [`Cmd::rect`] and [`Cmd::id`], for consumers
+    /// that want the physical plane without matching on the kind.
+    pub fn physical(&self) -> Option<Physical> {
+        match self {
+            Cmd::Rect { physical, .. }
+            | Cmd::Text { physical, .. }
+            | Cmd::Path { physical, .. }
+            | Cmd::Columns { physical, .. } => Some(*physical),
+            Cmd::PushClip(_) | Cmd::PopClip => None,
+        }
+    }
+}
+
+/// The thinnest a column is drawn, in the units `rect` is in.
+///
+/// A span of zero is silence, and silence should read as a centre line rather
+/// than as nothing at all.
+pub const MIN_COLUMN_SPAN: f32 = 1.0;
+
+/// The rectangles a [`Cmd::Columns`] draws as, in `rect`'s coordinate space.
+///
+/// **How many columns to draw is decided here**, and it has to be this late:
+/// the right number is one per *device* pixel of the width, and a display list
+/// is scaled by [`Fit`](crate::fit::Fit) after it is built. Deciding at flatten
+/// time instead fixes the count to the logical width, so a 2x display gets
+/// columns twice as wide rather than twice as many.
+///
+/// A 4096-sample waveform in a 200px box draws 200 columns, each reducing its
+/// group by min and max. Twenty columns to a pixel would be wasted work that
+/// also aliases, and averaging instead of min/max would flatten exactly the
+/// peaks a waveform exists to show. So the drawn count is bounded by the width
+/// and a longer buffer costs nothing to display.
+///
+/// # Interior boundaries land on whole pixels
+///
+/// Every column is antialiased, and that is exactly the problem: two columns
+/// sharing an edge each cover part of the pixel it falls in, and compositing
+/// two half-covered edges gives three quarters, not one. So the *inside* of a
+/// solid series came out full of holes -- measured at alpha 191 of 255 between
+/// columns 2.5px wide, and a slow fade from 253 down to 191 across a series
+/// whose columns were a hair under a pixel, as the boundaries drifted through
+/// the pixel grid.
+///
+/// Snapping the shared boundaries removes it at the source: adjacent columns
+/// meet on a pixel edge, so each covers whole pixels and there is nothing to
+/// blend. The count is `floor` of the width rather than `ceil` so that a
+/// column is never asked to be narrower than the pixel it must fill.
+///
+/// The two *outer* edges are left exactly where the box is, because nothing
+/// abuts them -- there the antialiasing is the whole point, and the series
+/// still tiles its box exactly.
+pub fn column_rects(rect: Rect, values: &[Column]) -> impl Iterator<Item = Rect> + '_ {
+    let n = if values.is_empty() || rect.w <= 0.0 || rect.h < 0.0 {
+        0
+    } else {
+        values.len().min((rect.w.floor() as usize).max(1)).max(1)
+    };
+    let cw = rect.w / n.max(1) as f32;
+    let edge = move |i: usize| match i {
+        0 => rect.x,
+        i if i == n => rect.x + rect.w,
+        i => (rect.x + i as f32 * cw).round(),
+    };
+
+    (0..n).map(move |i| {
+        // Since `n <= values.len()`, consecutive bounds differ by at least
+        // `values.len() / n >= 1`, so no group is ever empty.
+        let (start, end) = (i * values.len() / n, (i + 1) * values.len() / n);
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for v in &values[start..end] {
+            lo = lo.min(v.lo);
+            hi = hi.max(v.hi);
+        }
+
+        let (mut y, mut h) = (rect.y + lo * rect.h, (hi - lo) * rect.h);
+        if h < MIN_COLUMN_SPAN {
+            y -= (MIN_COLUMN_SPAN - h) / 2.0;
+            h = MIN_COLUMN_SPAN;
+        }
+        // No clamp on the width: with `floor` above, `cw` is at least a pixel,
+        // so a rounded interior boundary always advances and every column comes
+        // out positive. Clamping instead would push the last column past the
+        // box it is supposed to tile.
+        let (left, right) = (edge(i), edge(i + 1));
+        Rect::new(left, y, right - left, h)
+    })
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// An entry in the parallel semantics list.
+///
+/// Kept out of [`Cmd`] because accessibility, hit-testing and the audit
+/// harness want one entry per meaningful control, not one per rectangle drawn.
+/// Entries are in back-to-front order, so a reverse scan visits the topmost
+/// control first.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SemanticEntry {
+    pub rect: Rect,
+    /// The clip in force where this entry was emitted. Carrying it here is
+    /// what lets hit-testing be a single reverse scan with no clip stack.
+    pub clip: Rect,
+    pub id: Option<Id>,
+    pub semantics: Semantics,
+}
+
+impl SemanticEntry {
+    /// The visible part of this entry, which is what can be clicked.
+    pub fn visible_rect(&self) -> Rect {
+        self.rect.intersect(&self.clip)
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A frame's drawing commands, in back-to-front order.
+#[derive(Clone, Debug, Default)]
+pub struct DisplayList {
+    pub cmds: Vec<Cmd>,
+    pub semantics: Vec<SemanticEntry>,
+    pub viewport: Size,
+}
+
+impl DisplayList {
+    pub fn len(&self) -> usize {
+        self.cmds.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cmds.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.cmds.clear();
+        self.semantics.clear();
+    }
+
+    /// The union of every command's rectangle.
+    pub fn bounds(&self) -> Rect {
+        self.cmds.iter().filter_map(|c| c.rect()).fold(Rect::ZERO, |a, b| a.union(&b))
+    }
+
+    /// A stable text rendering, for snapshot tests and debugging.
+    ///
+    /// Coordinates print to two decimals, which is finer than a pixel and
+    /// coarse enough that the last bit of float noise does not churn
+    /// snapshots.
+    pub fn snapshot(&self) -> String {
+        let mut s = String::new();
+        let _ = writeln!(s, "viewport {}x{}", f(self.viewport.w), f(self.viewport.h));
+        let mut depth = 0usize;
+        for cmd in &self.cmds {
+            if matches!(cmd, Cmd::PopClip) {
+                depth = depth.saturating_sub(1);
+            }
+            let pad = "  ".repeat(depth);
+            match cmd {
+                Cmd::PushClip(r) => {
+                    let _ = writeln!(s, "{pad}clip {}", rect_str(r));
+                    depth += 1;
+                }
+                Cmd::PopClip => {
+                    let _ = writeln!(s, "{pad}end-clip");
+                }
+                Cmd::Rect { rect, radius, brush, border, physical, id } => {
+                    let _ = write!(s, "{pad}rect {} {}", rect_str(rect), brush_str(brush));
+                    if !radius.is_zero() {
+                        let _ = write!(s, " r={}", corners_str(radius));
+                    }
+                    if let Some(b) = border {
+                        let _ = write!(s, " border={}/{}", f(b.width), brush_str(&b.brush));
+                    }
+                    let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
+                }
+                Cmd::Text { rect, spec, color, physical, id } => {
+                    let _ = writeln!(
+                        s,
+                        "{pad}text {} {:?} size={} w={}{}{}{}",
+                        rect_str(rect),
+                        spec.text.as_str(),
+                        f(spec.font.size),
+                        spec.font.weight,
+                        color_str(color),
+                        phys_str(physical),
+                        id_str(id)
+                    );
+                }
+                Cmd::Columns { rect, values, brush, physical, id } => {
+                    // The series as data, plus how many it resolves to here.
+                    // Printing the expanded rects instead would bury a frame's
+                    // real content under 800 near-identical lines.
+                    let _ = writeln!(
+                        s,
+                        "{pad}columns {} n={} drawn={} {}{}{}",
+                        rect_str(rect),
+                        values.len(),
+                        column_rects(*rect, values).count(),
+                        brush_str(brush),
+                        phys_str(physical),
+                        id_str(id)
+                    );
+                }
+                Cmd::Path { rect, cmds, fill, stroke, physical, id } => {
+                    let _ = write!(s, "{pad}path {} segs={}", rect_str(rect), cmds.len());
+                    if let Some(b) = fill {
+                        let _ = write!(s, " fill={}", brush_str(b));
+                    }
+                    if let Some(st) = stroke {
+                        let _ = write!(s, " stroke={}/{}", f(st.width), brush_str(&st.brush));
+                    }
+                    let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
+                }
+            }
+        }
+        s
+    }
+}
+
+fn f(v: f32) -> String {
+    // Normalize negative zero so it cannot flip a snapshot.
+    let v = if v == 0.0 { 0.0 } else { v };
+    let s = format!("{v:.2}");
+    if s == "-0.00" { "0.00".to_string() } else { s }
+}
+
+fn rect_str(r: &Rect) -> String {
+    format!("({}, {}) {}x{}", f(r.x), f(r.y), f(r.w), f(r.h))
+}
+
+fn corners_str(c: &Corners) -> String {
+    if c.tl == c.tr && c.tr == c.br && c.br == c.bl {
+        f(c.tl)
+    } else {
+        format!("{}/{}/{}/{}", f(c.tl), f(c.tr), f(c.br), f(c.bl))
+    }
+}
+
+fn color_str(c: &Color) -> String {
+    // Print the sRGB hue and, separately, how far past diffuse white it goes.
+    // An HDR value would otherwise be indistinguishable from a clamped one in
+    // a snapshot, which is exactly the mistake worth catching.
+    let k = c.over_white_factor();
+    let [r, g, b, a] = if k > 1.0 { c.scale(1.0 / k).to_srgb8() } else { c.to_srgb8() };
+    let mut s = if a == 255 {
+        format!(" #{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!(" #{r:02x}{g:02x}{b:02x}{a:02x}")
+    };
+    if k > 1.0 {
+        let _ = write!(s, " x{k:.2}");
+    }
+    s
+}
+
+fn brush_str(b: &Brush) -> String {
+    match b {
+        Brush::Solid(c) => color_str(c).trim_start().to_string(),
+        Brush::Linear { angle_deg, from, to } => format!(
+            "linear({}deg,{},{})",
+            f(*angle_deg),
+            color_str(from).trim_start(),
+            color_str(to).trim_start()
+        ),
+    }
+}
+
+fn phys_str(p: &Physical) -> String {
+    let mut s = String::new();
+    if p.elevation != 0.0 {
+        let _ = write!(s, " elev={}", f(p.elevation));
+    }
+    match p.profile {
+        Profile::Flat => {}
+        Profile::Dome => s.push_str(" dome"),
+        Profile::Bevel(w) => {
+            let _ = write!(s, " bevel={}", f(w));
+        }
+        Profile::Groove(w) => {
+            let _ = write!(s, " groove={}", f(w));
+        }
+    }
+    if p.dim != 1.0 {
+        let _ = write!(s, " dim={}", f(p.dim));
+    }
+    if p.material != MaterialId::DEFAULT {
+        let _ = write!(s, " mat={}", p.material.0);
+        if p.emissive != 1.0 {
+            let _ = write!(s, " emit={}", f(p.emissive));
+        }
+    }
+    s
+}
+
+fn id_str(id: &Option<Id>) -> String {
+    match id {
+        Some(_) => " #id".to_string(),
+        None => String::new(),
+    }
+}
+
+/// Flatten a laid-out tree into a display list.
+pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
+    let mut out = DisplayList { viewport: layout.viewport(), ..Default::default() };
+    if let Some(root) = tree.root() {
+        let clip = Rect::from_size(layout.viewport());
+        emit(tree, layout, root, Surface::FLAT.elevation, Surface::FLAT.dim, clip, &mut out);
+    }
+    out
+}
+
+fn emit(
+    tree: &Tree,
+    layout: &Layout,
+    id: NodeId,
+    parent_elevation: f32,
+    parent_dim: f32,
+    clip: Rect,
+    out: &mut DisplayList,
+) {
+    let node = tree.node(id);
+    if !node.style.visible {
+        // Hidden subtrees are laid out but never drawn, which is how the
+        // compressor UI keeps element ids in scope across mode switches.
+        return;
+    }
+
+    let rect = layout.rect(id);
+    let physical = Physical {
+        elevation: parent_elevation + node.surface.elevation,
+        profile: node.surface.profile,
+        material: node.surface.material,
+        emissive: node.surface.emissive,
+        dim: parent_dim * node.surface.dim,
+    };
+
+    if !clip.intersect(&rect).is_empty() || rect.is_empty() {
+        emit_paint(node, rect, physical, out);
+    }
+
+    if node.semantics != Semantics::NONE {
+        out.semantics.push(SemanticEntry {
+            rect,
+            clip,
+            id: node.id,
+            semantics: node.semantics.clone(),
+        });
+    }
+
+    let child_clip = if node.style.clip {
+        out.cmds.push(Cmd::PushClip(rect));
+        clip.intersect(&rect)
+    } else {
+        clip
+    };
+
+    for child in tree.children(id) {
+        emit(tree, layout, child, physical.elevation, physical.dim, child_clip, out);
+    }
+
+    if node.style.clip {
+        out.cmds.push(Cmd::PopClip);
+    }
+}
+
+fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList) {
+    match &node.paint {
+        Paint::None => {}
+        Paint::Fill { brush, radius, border } => {
+            let invisible = brush.is_invisible() && border.is_none();
+            if !invisible {
+                out.cmds.push(Cmd::Rect {
+                    rect,
+                    radius: radius.clamped_to(rect.size()),
+                    brush: *brush,
+                    border: *border,
+                    physical,
+                    id: node.id,
+                });
+            }
+        }
+        Paint::Text { spec, color } => {
+            if !spec.text.is_empty() && color.a > 0.0 {
+                out.cmds.push(Cmd::Text {
+                    rect,
+                    spec: spec.clone(),
+                    color: *color,
+                    physical,
+                    id: node.id,
+                });
+            }
+        }
+        Paint::Path { cmds, fill, stroke } => {
+            let fill = fill.filter(|b| !b.is_invisible());
+            let stroke = stroke.filter(|s| !s.brush.is_invisible());
+            if !cmds.is_empty() && (fill.is_some() || stroke.is_some()) {
+                out.cmds.push(Cmd::Path {
+                    rect,
+                    cmds: cmds.clone(),
+                    fill,
+                    stroke,
+                    physical,
+                    id: node.id,
+                });
+            }
+        }
+        Paint::Columns { values, brush } => {
+            if !values.is_empty() && !brush.is_invisible() {
+                out.cmds.push(Cmd::Columns {
+                    rect,
+                    values: values.clone(),
+                    brush: *brush,
+                    physical,
+                    id: node.id,
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::Builder;
+    use crate::layout::solve;
+    use crate::node::{Layout as L, Style};
+    use crate::semantics::{Actions, Role};
+    use crate::text::{FixedMetrics, Font};
+
+    fn run(build: impl FnOnce(&mut Builder), root: Node, w: f32, h: f32) -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(root, build);
+        let mut m = FixedMetrics::default();
+        let l = solve(tree, Size::new(w, h), &mut m);
+        flatten(tree, &l)
+    }
+
+    #[test]
+    fn elevation_accumulates_down_the_tree() {
+        let dl = run(
+            |b| {
+                b.child(
+                    Node::fill(Style::inset_fill(0.0), Color::WHITE).elevation(0.4),
+                    |b| {
+                        b.leaf(Node::fill(Style::inset_fill(0.0), Color::BLACK).elevation(0.2));
+                    },
+                );
+            },
+            Node::fill(Style::new(L::Stack).fill(), Color::BLACK).elevation(0.1),
+            50.0,
+            50.0,
+        );
+        let elevs: Vec<f32> = dl
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Rect { physical, .. } => Some(physical.elevation),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(elevs, vec![0.1, 0.5, 0.7]);
+    }
+
+    #[test]
+    fn material_does_not_inherit() {
+        let mut table = crate::surface::MaterialTable::new();
+        let metal = table.push(crate::surface::Material { name: "metal".into(), ..Default::default() });
+        let dl = run(
+            |b| {
+                b.leaf(Node::fill(Style::inset_fill(0.0), Color::WHITE));
+            },
+            Node::fill(Style::stack().fill(), Color::BLACK)
+                .surface(Surface::FLAT.with_material(metal)),
+            50.0,
+            50.0,
+        );
+        let mats: Vec<MaterialId> = dl
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Rect { physical, .. } => Some(physical.material),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(mats, vec![metal, MaterialId::DEFAULT]);
+    }
+
+    #[test]
+    fn hidden_subtrees_produce_no_commands() {
+        let dl = run(
+            |b| {
+                b.child(Node::fill(Style::inset_fill(0.0).hidden(), Color::WHITE), |b| {
+                    b.leaf(Node::fill(Style::inset_fill(0.0), Color::BLACK));
+                });
+                b.leaf(Node::fill(Style::inset_fill(0.0), Color::WHITE));
+            },
+            Node::new(Style::stack().fill()),
+            50.0,
+            50.0,
+        );
+        assert_eq!(dl.len(), 1);
+    }
+
+    #[test]
+    fn clip_brackets_the_children() {
+        let dl = run(
+            |b| {
+                b.child(Node::fill(Style::inset_fill(0.0).clip(), Color::WHITE), |b| {
+                    b.leaf(Node::fill(Style::inset_fill(0.0), Color::BLACK));
+                });
+            },
+            Node::new(Style::stack().fill()),
+            50.0,
+            50.0,
+        );
+        assert!(matches!(dl.cmds[0], Cmd::Rect { .. }));
+        assert!(matches!(dl.cmds[1], Cmd::PushClip(_)));
+        assert!(matches!(dl.cmds[2], Cmd::Rect { .. }));
+        assert!(matches!(dl.cmds[3], Cmd::PopClip));
+    }
+
+    #[test]
+    fn fully_transparent_fills_are_dropped() {
+        let dl = run(
+            |b| {
+                b.leaf(Node::fill(Style::inset_fill(0.0), Color::TRANSPARENT));
+            },
+            Node::new(Style::stack().fill()),
+            50.0,
+            50.0,
+        );
+        assert!(dl.is_empty());
+    }
+
+    #[test]
+    fn empty_text_is_dropped() {
+        let dl = run(
+            |b| {
+                b.leaf(Node::text(Style::stack(), TextSpec::new("", Font::new(10.0)), Color::WHITE));
+            },
+            Node::new(Style::column().fill()),
+            50.0,
+            50.0,
+        );
+        assert!(dl.is_empty());
+    }
+
+    #[test]
+    fn semantics_are_collected_separately_from_paint() {
+        let dl = run(
+            |b| {
+                b.leaf(
+                    Node::fill(Style::inset_fill(0.0), Color::WHITE)
+                        .id(Id::new("btn"))
+                        .semantics(
+                            Semantics::new(Role::Button).label("MAIN").actions(Actions::ACTIVATE),
+                        ),
+                );
+            },
+            Node::new(Style::stack().fill()),
+            50.0,
+            50.0,
+        );
+        assert_eq!(dl.cmds.len(), 1);
+        assert_eq!(dl.semantics.len(), 1);
+        assert_eq!(dl.semantics[0].semantics.role, Role::Button);
+        assert_eq!(dl.semantics[0].id, Some(Id::new("btn")));
+    }
+
+    #[test]
+    fn radius_is_clamped_into_a_circle() {
+        let dl = run(
+            |b| {
+                b.leaf(Node::rounded(Style::inset_fill(0.0), Color::WHITE, 999.0));
+            },
+            Node::new(Style::stack().fill()),
+            40.0,
+            40.0,
+        );
+        match &dl.cmds[0] {
+            Cmd::Rect { radius, .. } => assert_eq!(*radius, Corners::uniform(20.0)),
+            other => panic!("expected rect, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_default_primitive_makes_no_light() {
+        assert_eq!(Physical::default().emissive, 0.0);
+        assert_eq!(Physical::default().emissive, Surface::FLAT.emissive);
+    }
+
+    #[test]
+    fn two_renderers_can_read_the_same_list() {
+        // The layering claim, made executable. One consumer ignores `Physical`
+        // completely and treats a brush as a finished colour; the other lights
+        // it. Both compile and both work, which is what "the model does not
+        // care how you render it" has to mean.
+        let dl = run(
+            |b| {
+                b.leaf(
+                    Node::fill(Style::inset_fill(0.0), Color::hex(0x4fc3f7))
+                        .surface(Surface::FLAT.with_emissive(6.0)),
+                );
+            },
+            Node::new(Style::stack().fill()),
+            10.0,
+            10.0,
+        );
+
+        let brush_of = |c: &Cmd| match c {
+            Cmd::Rect { brush: Brush::Solid(col), .. } => *col,
+            _ => panic!("expected a solid rect"),
+        };
+        let physical_of = |c: &Cmd| match c {
+            Cmd::Rect { physical, .. } => *physical,
+            _ => panic!("expected a rect"),
+        };
+
+        // Consumer A: no lighting, no tone curve, no notion of dynamic range.
+        let flat = brush_of(&dl.cmds[0]);
+        assert!(!flat.is_over_white());
+
+        // Consumer B: the same command, lit.
+        let p = physical_of(&dl.cmds[0]);
+        let lit = crate::lighting::shade_flat(
+            flat,
+            &crate::surface::Material::default(),
+            p.emissive,
+            &crate::lighting::Lighting::STUDIO,
+        );
+        assert!(lit.is_over_white(), "the lit reading should exceed white: {lit:?}");
+        assert!(lit.luminance() > flat.luminance());
+    }
+
+    fn series(values: &[Column], w: f32, h: f32) -> DisplayList {
+        let vals: Vec<Column> = values.to_vec();
+        run(
+            move |b| {
+                b.leaf(Node::columns(Style::inset_fill(0.0), vals, Color::WHITE));
+            },
+            Node::new(Style::stack().fill()),
+            w,
+            h,
+        )
+    }
+
+    /// The rects a series draws as, which is what a consumer sees.
+    fn cols(values: &[Column], w: f32, h: f32) -> Vec<Rect> {
+        let dl = series(values, w, h);
+        dl.cmds
+            .iter()
+            .flat_map(|c| match c {
+                Cmd::Columns { rect, values, .. } => column_rects(*rect, values).collect(),
+                _ => vec![],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_column_series_tiles_its_box_exactly() {
+        let v: Vec<Column> = (0..4).map(|_| Column::new(0.25, 0.75)).collect();
+        let r = cols(&v, 100.0, 40.0);
+        assert_eq!(r.len(), 4);
+        for (i, c) in r.iter().enumerate() {
+            assert_eq!(c.x, i as f32 * 25.0);
+            assert_eq!(c.w, 25.0);
+            assert_eq!((c.y, c.h), (10.0, 20.0));
+        }
+        // No gap and no overlap: the last column ends exactly at the edge.
+        assert_eq!(r[3].x + r[3].w, 100.0);
+    }
+
+    #[test]
+    fn columns_are_normalized_to_whatever_box_layout_gave_them() {
+        // The whole reason this is a paint and not a pile of nodes: the widget
+        // does not know its width, so the same data has to work at any size.
+        let v = vec![Column::new(0.0, 1.0), Column::new(0.5, 0.5)];
+        for (w, h) in [(20.0, 10.0), (200.0, 100.0), (37.0, 63.0)] {
+            let r = cols(&v, w, h);
+            assert_eq!(r.len(), 2);
+            assert_eq!(r[0].h, h, "a full-span column should fill the height at {w}x{h}");
+            // Within half a pixel of an even split rather than exactly one:
+            // the shared boundary is snapped to the pixel grid, so at 37 wide
+            // the two come out 19 and 18. They still tile the box.
+            assert!((r[0].w - w / 2.0).abs() <= 0.5, "{w}x{h} split as {}", r[0].w);
+            assert_eq!(r[0].x + r[0].w, r[1].x, "a gap opened between the columns");
+            assert_eq!(r[1].x + r[1].w, w, "the series did not reach the edge");
+        }
+    }
+
+    #[test]
+    fn columns_tile_the_box_at_any_width_without_gap_or_overlap() {
+        // The property the snapped boundaries have to preserve. Fractional box
+        // widths are the point: at whole numbers the snapping does nothing, so
+        // a test that only uses those cannot see it go wrong.
+        for w in [1.5f32, 7.0, 20.3, 37.0, 63.4, 100.0, 200.7, 512.9] {
+            for count in [1usize, 2, 25, 40, 64, 500] {
+                let v: Vec<Column> = (0..count).map(|_| Column::new(0.0, 1.0)).collect();
+                let r = cols(&v, w, 40.0);
+                assert!(!r.is_empty(), "{w} x {count} drew nothing");
+                assert_eq!(r[0].x, 0.0, "{w} x {count} did not start at the edge");
+                let last = r.last().unwrap();
+                assert_eq!(last.x + last.w, w, "{w} x {count} did not reach the edge");
+                for (i, c) in r.iter().enumerate() {
+                    assert!(c.w > 0.0, "{w} x {count}: column {i} has width {}", c.w);
+                    if i + 1 < r.len() {
+                        assert_eq!(
+                            c.x + c.w,
+                            r[i + 1].x,
+                            "{w} x {count}: a gap or overlap after column {i}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_at_a_fractional_offset_still_starts_exactly_where_it_is() {
+        // The outer edges belong to the box, not to the pixel grid. Snapping
+        // the first one moves the whole series by up to half a pixel and puts
+        // a gap or an overlap where it meets whatever is drawn beside it --
+        // and every other test here starts at zero, where rounding is a no-op
+        // and could not tell.
+        let v: Vec<Column> = (0..16).map(|_| Column::new(0.0, 1.0)).collect();
+        for x in [0.3f32, 0.5, 7.8] {
+            let r: Vec<Rect> = column_rects(Rect::new(x, 0.0, 40.0, 20.0), &v).collect();
+            assert_eq!(r[0].x, x, "the series moved off its box at x = {x}");
+            let last = r.last().unwrap();
+            assert_eq!(last.x + last.w, x + 40.0, "the series did not reach the far edge");
+        }
+    }
+
+    #[test]
+    fn every_shared_boundary_lands_on_a_whole_pixel() {
+        // Which is what stops two antialiased edges compositing to three
+        // quarters of a pixel's coverage. Only the shared ones: the outer two
+        // stay where the box is, so the series still tiles it exactly.
+        for w in [20.3f32, 63.4, 200.7] {
+            let v: Vec<Column> = (0..40).map(|_| Column::new(0.0, 1.0)).collect();
+            let r = cols(&v, w, 40.0);
+            for c in r.iter().skip(1) {
+                assert_eq!(c.x, c.x.round(), "a shared boundary sat at {} in a {w} box", c.x);
+            }
+        }
+    }
+
+    #[test]
+    fn more_data_than_pixels_decimates_to_the_width() {
+        // 4096 samples in a 200px box is 200 columns, not twenty to a pixel.
+        // Only flatten can know this, which is the argument for the primitive.
+        let v: Vec<Column> = (0..4096).map(|i| Column::new(i as f32 / 8192.0, 1.0)).collect();
+        assert_eq!(cols(&v, 200.0, 50.0).len(), 200);
+        assert_eq!(cols(&v, 40.0, 50.0).len(), 40);
+        // Cost is bounded by the box, so a longer buffer displays for free.
+        let longer: Vec<Column> = (0..40_000).map(|_| Column::new(0.4, 0.6)).collect();
+        assert_eq!(cols(&longer, 200.0, 50.0).len(), 200);
+    }
+
+    #[test]
+    fn decimation_reduces_by_extremes_rather_than_averaging() {
+        // A waveform exists to show its peaks. Four samples into two columns:
+        // the second group holds the outlier and must keep it.
+        let v = vec![
+            Column::new(0.4, 0.6),
+            Column::new(0.45, 0.55),
+            Column::new(0.0, 1.0),
+            Column::new(0.49, 0.51),
+        ];
+        let r = cols(&v, 2.0, 100.0);
+        assert_eq!(r.len(), 2);
+        assert!((r[0].y - 40.0).abs() < 0.01 && (r[0].h - 20.0).abs() < 0.01, "{:?}", r[0]);
+        assert_eq!((r[1].y, r[1].h), (0.0, 100.0), "the peak was averaged away");
+    }
+
+    #[test]
+    fn fewer_columns_than_pixels_are_not_upsampled() {
+        let v = vec![Column::new(0.0, 1.0); 3];
+        let r = cols(&v, 90.0, 10.0);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].w, 30.0);
+    }
+
+    #[test]
+    fn silence_draws_a_line_rather_than_nothing() {
+        let v = vec![Column::new(0.5, 0.5); 2];
+        let r = cols(&v, 10.0, 100.0);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].h, MIN_COLUMN_SPAN);
+        // Centred on where the span was, not hanging off it.
+        assert_eq!(r[0].y + r[0].h / 2.0, 50.0);
+    }
+
+    #[test]
+    fn an_empty_or_invisible_series_draws_nothing() {
+        assert!(cols(&[], 100.0, 20.0).is_empty());
+        let dl = run(
+            |b| {
+                b.leaf(Node::columns(
+                    Style::inset_fill(0.0),
+                    vec![Column::new(0.0, 1.0)],
+                    Color::TRANSPARENT,
+                ));
+            },
+            Node::new(Style::stack().fill()),
+            50.0,
+            50.0,
+        );
+        assert!(dl.is_empty());
+    }
+
+    #[test]
+    fn a_zoomed_series_gains_columns_rather_than_widening_them() {
+        // The reason the series stays a command instead of being expanded at
+        // flatten time. Every other primitive is resolution independent under
+        // the fit -- glyph outlines are placed after it, paths are flattened
+        // after it and subdivide further -- and a series has to be too, or a 2x
+        // display shows half the detail the panel could.
+        let v: Vec<Column> = (0..400).map(|i| Column::new(i as f32 / 800.0, 1.0)).collect();
+        assert_eq!(cols(&v, 100.0, 20.0).len(), 100);
+
+        let zoomed = series(&v, 100.0, 20.0)
+            .fitted(crate::fit::Fit::contain(Size::new(100.0, 20.0), Size::new(200.0, 40.0)));
+        let drawn: Vec<Rect> = zoomed
+            .cmds
+            .iter()
+            .flat_map(|c| match c {
+                Cmd::Columns { rect, values, .. } => column_rects(*rect, values).collect(),
+                _ => vec![],
+            })
+            .collect();
+
+        assert_eq!(drawn.len(), 200, "twice the pixels should buy twice the columns");
+        // And they are still one device pixel wide, not two.
+        assert!((drawn[0].w - 1.0).abs() < 0.01, "{:?}", drawn[0]);
+        assert!((drawn.last().unwrap().x + drawn.last().unwrap().w - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_series_snapshots_as_data_rather_than_as_eight_hundred_rectangles() {
+        // The other reason it stays a command. A frame's real content must not
+        // be buried under near-identical lines, and a scene file should carry
+        // the series rather than its geometry.
+        let v: Vec<Column> = (0..4096).map(|_| Column::new(0.25, 0.75)).collect();
+        let snap = series(&v, 200.0, 20.0).snapshot();
+        assert_eq!(snap.lines().count(), 2, "{snap}");
+        assert!(snap.contains("n=4096 drawn=200"), "{snap}");
+    }
+
+    #[test]
+    fn a_series_carries_the_nodes_surface_and_id() {
+        let dl = run(
+            |b| {
+                b.leaf(
+                    Node::columns(Style::inset_fill(0.0), vec![Column::new(0.2, 0.8); 2], Color::WHITE)
+                        .id(Id::new("wave"))
+                        .elevation(3.0),
+                );
+            },
+            Node::new(Style::stack().fill()),
+            20.0,
+            20.0,
+        );
+        assert_eq!(dl.cmds.len(), 1, "a series is one command whatever its length");
+        let Cmd::Columns { physical, id, rect, .. } = &dl.cmds[0] else { panic!("expected a series") };
+        assert_eq!(physical.elevation, 3.0);
+        assert_eq!(*id, Some(Id::new("wave")));
+        // The rect is the box, so bounds and hit-testing see one control.
+        assert_eq!(*rect, Rect::new(0.0, 0.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn snapshot_is_stable_and_readable() {
+        let dl = run(
+            |b| {
+                b.leaf(Node::rounded(Style::stack().at(4.0, 4.0).size(12.0, 8.0), Color::hex(0x4fc3f7), 2.0));
+            },
+            Node::fill(Style::stack().fill(), Color::hex(0x101014)),
+            20.0,
+            20.0,
+        );
+        let snap = dl.snapshot();
+        assert_eq!(snap, dl.snapshot(), "snapshot must be deterministic");
+        assert_eq!(
+            snap,
+            "viewport 20.00x20.00\n\
+             rect (0.00, 0.00) 20.00x20.00 #101014\n\
+             rect (4.00, 4.00) 12.00x8.00 #4fc3f7 r=2.00\n"
+        );
+    }
+}

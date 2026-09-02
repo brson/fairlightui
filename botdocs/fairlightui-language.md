@@ -1,0 +1,977 @@
+# fairlightui — a declarative UI language
+
+`.fui`: a text format that describes a fairlightui interface, loaded and
+reloaded by the viewer without a Rust compile.
+
+**Built, L0 through L5.** `crates/fairlightui-lang`, about 2600 lines with
+tests. Both worked examples in this document are checked in at
+`crates/fairlightui-lang/examples/` and are exercised end to end by
+`tests/documents.rs` — parsed, evaluated, laid out, and driven with synthetic
+gestures. `fairlightui-view` opens a `.fui` path directly.
+
+```sh
+fairlightui-view compressor.fui
+fairlightui-view compressor.fui --png out.png      # no display needed
+fairlightui-view compressor.fui --dump out.flui
+```
+
+Where the built language departs from what is described below, the text says
+so at the point of departure. Three places: property values are a single
+expression (§3.3), bare flags come from a closed list (§3.3), and `travel`
+joined the vocabulary after `Control` did (§3.3).
+
+---
+
+## 1. What it is, and why it can be small
+
+`.fui` sits where `.slint` files sit today: above the widget layer, describing a
+UI. It is not `.flui`, which is the binary transport for an already-rendered
+scene and sits *below* the widgets. One is what you write; the other is what the
+renderer eats.
+
+```
+compressor.fui --parse--> AST --eval(model, t)--> Tree
+                                                   |
+                                          layout::solve
+                                                   v
+                                          display::flatten
+                                                   v
+                                               Scene ----> renderer
+                                                    \----> .flui   (--dump)
+                                                    \----> .png    (--png)
+```
+
+Three properties the toolkit already has make this a small language rather than
+a compiler:
+
+**No callbacks.** A control declares an `id`; the router turns gestures into
+`Action` values; the application decides what they mean. Nothing in a document
+ever holds a closure, which is the same property that keeps a display list
+serializable. Slint needs callback declarations, argument types and generated
+Rust traits; there is nothing here for those to be.
+
+**No reactivity.** `App::scene` takes `&self` and is called every frame, so a
+document is simply re-evaluated every frame. There is no property dependency
+graph, no change tracking and no invalidation, because there is nothing to
+invalidate. This is affordable, and it is measured rather than assumed —
+`cargo run --release -p fairlightui-view --example stages`:
+
+```
+ sliders   build us  layout us flatten us       cmds
+      32         14        166          7        129
+     128         59        592         25        513
+     512        258       2883         97       2049
+```
+
+At 129 commands, already busier than the compressor front panel, building the
+tree is 14 of 187 microseconds of frame CPU. An interpreter ten times slower
+than the hand-written Rust builder takes a frame from 187us to 327us, which is
+2% of a 60 Hz budget. Layout dominates, and layout is unchanged.
+
+**No two-way binding.** The model is the single writer, and it is written by
+exactly one mechanism: an `Action` produced by a gesture. Everything in a
+document that looks like data flow is a read.
+
+What is left is a tree, some expressions, and a table of widgets.
+
+---
+
+## 2. The smallest complete document
+
+This is a whole program. There is no Rust.
+
+```
+// mine.fui
+
+model { gain: 0.5 }
+
+scene 200 x 200 albedo:theme.bg {
+    column pin:0 justify:center align:center {
+        knob id:gain bind:model.gain label:"GAIN"
+             accent:theme.accent_input size:100px range:-36db .. 36db
+    }
+}
+```
+
+```sh
+fairlightui-view mine.fui
+fairlightui-view mine.fui --zoom 3
+fairlightui-view mine.fui --png mine.png     # no display needed
+fairlightui-view mine.fui --dump mine.flui
+```
+
+The knob drags, the readout follows, and the value survives in `model.gain`.
+Compare the Rust it replaces, which is the example in
+`botdocs/fairlightui-demos.md` §1: a struct, an `impl App` with a `scene` that
+builds, solves and flattens, an `apply` that matches on `Action`, and a `main`.
+Roughly thirty lines and a crate.
+
+---
+
+## 3. Surface syntax
+
+### 3.1 Grammar
+
+```
+document   := toplevel*
+toplevel   := lighting | materials | palette | model | let | scene
+
+lighting   := 'lighting'  '{' prop* '}'
+materials  := 'materials' '{' (IDENT '{' prop* '}')* '}'
+palette    := 'palette'   '{' (IDENT ':' expr)* '}'
+model      := 'model'     '{' (IDENT ':' literal)* '}'
+let        := 'let' IDENT '=' expr
+scene      := 'scene' expr 'x' expr prop* block
+
+item       := element | control | let
+element    := IDENT arg* prop* block?
+arg        := expr
+prop       := IDENT (':' expr)?          // a bare name is `: true`
+block      := '{' item* '}'
+
+control    := 'if' expr block ('else' (block | control))?
+            | 'for' pattern 'in' expr block
+pattern    := IDENT | '(' IDENT ',' IDENT ')'
+
+expr       := literal | path | call | list | record | range
+            | unary | binary | '(' expr ')'
+path       := IDENT ('.' IDENT | '[' expr ']')*
+call       := IDENT '(' (expr (',' expr)*)? ')'
+list       := '[' expr* ']'              // commas optional
+record     := '{' (IDENT ':' expr)* '}'
+range      := expr '..' expr
+literal    := number | dimension | string | bool | color
+dimension  := number ('px' | '%' | 'db' | 'deg')
+color      := '#' hex6
+```
+
+Recursive descent, hand written, no parser dependency. Every node carries a
+span, because the whole point of a bespoke grammar rather than KDL or RON is
+that an error in an expression points at a character in the file the author just
+typed, rather than at an offset in a re-parsed string.
+
+Comments are `//` to end of line and `/* */`.
+
+### 3.2 Values
+
+| kind | written | notes |
+| --- | --- | --- |
+| number | `4`, `0.85`, `-1` | |
+| length | `200`, `200px`, `50%` | a bare number in a length position is logical pixels; `%` is a fraction of the parent's inner box |
+| decibels | `-36db` | for ranges that are labelled in dB |
+| angle | `55deg` | lighting only |
+| string | `"ATK"`, `"{db} dB"` | `{}` interpolates an expression |
+| bool | `true`, `false` | |
+| colour | `#3f3f3f` | what it *means* is decided by the property that takes it |
+| range | `0.01 .. 200`, `-36db .. 36db` | a value, so it can sit in a table |
+| list | `[1 2 3]`, `["MAIN" "CONFIG"]` | commas optional |
+| record | `{ label: "ATK" unit: "ms" }` | fields by name |
+| name | `input`, `cfg[i]` | an identifier in an `id:` position |
+
+**A colour literal is not a colour.** `albedo:` interprets it as reflectance and
+enforces the physical range; `emission:` interprets it as the chromaticity of
+something that glows and does not. This is the one place the language must
+refuse to be convenient: `Albedo::hex` is a compile error in Rust outside
+0.02–0.9 linear, and a document that quietly accepted `#ff8a65` as paint would
+fork the model. It is a diagnostic, with the same wording:
+
+```
+compressor.fui:34:21: error: albedo is brighter than any real material
+    (above 0.9 linear, about fresh snow); this element wants Emission, not paint
+
+   34 |         albedo: #ff8a65
+      |                 ^^^^^^^
+```
+
+Functions, and this list is closed: `lerp`, `clamp`, `min`, `max`, `abs`,
+`floor`, `round`, `sin`, `cos`, `sqrt`, `format`. `t`, the time in seconds since
+the host started, is in scope everywhere.
+
+### 3.3 Elements and properties
+
+Four structural elements, which are the layout modes plus a synonym:
+
+```
+row       column       stack       scene
+```
+
+Any of them can paint, so a "panel" and a "layout box" are the same thing:
+
+```
+stack w:200 h:40 albedo:#3f3f3f radius:4px border:(1px, #4a4a4a)
+      material:matte-plastic elevation:1px profile:bevel(2px)
+```
+
+Three drawing leaves, covering the rest of the paint vocabulary:
+
+```
+text "RESPONSE" size:9px weight:700 tracking:1.0 albedo:theme.text_label
+path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #ffffff) cap:round
+columns data:model.waveform albedo:theme.text_label
+```
+
+And the widget registry, which is the whole of `fairlightui-widgets` today:
+
+| in a document | in Rust |
+| --- | --- |
+| `panel` | `panel_with` |
+| `knob` | `knob` |
+| `slider` | `config_slider` |
+| `response_slider` | `response_slider` |
+| `meter` | `meter_bar` |
+| `stereo_meter` | `stereo_meter` |
+| `button` | `toolbar_button` |
+| `heading` | `heading` |
+
+The property vocabulary maps one-to-one onto `Style`, `Paint` and `Surface`,
+which is what keeps the language from inventing a second model of anything:
+
+**Layout** — `w` `h` `size` `min_w` `min_h` `max_w` `max_h` `at` `pin` `pin_x`
+`margin` `padding` `gap` `align` `justify` `grow` `shrink` `wrap` `aspect`
+`square` `place_x` `place_y` `clip` `visible`
+
+**Paint** — `albedo` `emission` `radius` `border`
+
+**Surface** — `material` `elevation` `profile` `dim`
+
+**Semantics** — `role` `label` `travel` `wheel`, for a control assembled by hand
+rather than taken from the registry.
+
+A property with no value is `true`, so `clip`, `square`, `wrap` and `top_down`
+read as flags. Edge quantities take one, two or four numbers:
+`padding:6`, `padding:(8, 4)`, `pin:(6, 6, 6, 0)`.
+
+> **As built, two corrections.**
+>
+> **Flags come from a closed list** — `clip`, `square`, `wrap`, `top_down`,
+> `normalize`, `inset` — and adding one means adding it to the parser. Inside
+> an element's property run a bare identifier is otherwise ambiguous with the
+> start of a sibling: in `stack profile:dome` followed by `text m`, the `text`
+> begins a sibling; in `row clip gap:4`, the `clip` is a flag. Nothing tells
+> them apart but knowing which names are flags. The alternative is making
+> newlines significant, which is worse.
+>
+> **A property value is one expression**, so the multi-value forms are written
+> as tuples: `border:(1px, #4a4a4a)` and `stroke:(1.5px, theme.accent_output)`,
+> matching the `size:(40, 40)` and `padding:(8, 4)` this document already used.
+> The juxtaposed spellings shown below and in §6 contradict §3.1's own grammar,
+> which says `prop := IDENT (':' expr)?`, and they are genuinely ambiguous:
+> after `profile:dome`, a following `text` is either a second value or the next
+> element, and only a tuple settles it.
+
+`role` is the `Role` enum spelled in snake case — `knob`, `slider`, `button`,
+`meter`, `label`, `group`, and the post-MVP `checkbox`, `text_field`,
+`scroll_area`, `list`, `list_item` that no widget builds yet. It is the
+accessibility vocabulary and nothing more: what a screen reader would announce,
+deciding nothing about how the control behaves. (Nothing consumes it that way
+yet — see the design doc's accessibility risk — but the audit harness already
+reads it to pick a minimum size.)
+
+`travel` and `wheel` are what do, and together they are the `Control` a node
+declares. `travel` takes an axis and a distance, in the same call form
+`profile` uses:
+
+```
+travel:vertical(200px)     // value rises as the pointer moves up, over 200px
+travel:horizontal(own)     // ... moves right, over this node's own width
+wheel:0.05                 // one notch, as a fraction of the range
+```
+
+Vertical rises upward and horizontal rises rightward; there is no inverted
+form, because nothing has wanted one and a control that reads backwards is
+more likely a mistake than a request.
+
+`own` is the case a document cannot compute: the travel is this node's resolved
+length along that axis, which only the layout knows. It is what makes a track's
+thumb follow the pointer, and it is why the property is a rule rather than a
+number.
+
+**A hand-assembled control is now a real thing, not a role impersonation.**
+Before, sensitivity was inferred from `role`, so a `stack` that wanted a knob's
+feel had to *say* it was a knob and a control with a novel feel could not exist
+at all. `role` and `travel` are independent, so this is a rotary control that
+announces itself correctly and sweeps over 120 px because it said so:
+
+```
+stack size:(40, 40) radius:20px albedo:theme.knob_surface
+      material:anodised elevation:4px profile:dome
+      id:cutoff bind:model.cutoff
+      role:knob travel:vertical(120px) wheel:0.02
+```
+
+Omitting `travel` is meaningful rather than an oversight: the value is still
+readable, still settable by a host and still announced, but the pointer will not
+drag it. That is what a numeric readout is.
+
+`profile` is `flat`, `dome`, `bevel(2px)` or `groove(1px)`. Sign lives on
+`elevation`, not on the profile: a bevel with a negative elevation is a recess.
+
+`emission` carries chroma and drive together, and `*` scales the drive, which is
+`Emission::scaled`:
+
+```
+emission:theme.accent_input            // lit, 6x diffuse white
+emission:theme.accent_input * 0.35     // the same lamp, turned down
+emission:#4fc3f7                       // a hex literal defaults to 6x
+```
+
+`dim` turns a whole subtree down — diffuse, specular and emission together — so
+that a muted channel's indicator goes out with it. It multiplies down the tree.
+Greying out is `dim:0.4`, never a paler colour.
+
+### 3.4 The four top-level blocks
+
+**`lighting`** sets the rig once, globally.
+
+```
+lighting {
+    key_azimuth:   -25deg    // 0 lights from above, 90 from the right
+    key_elevation: 55deg     // 90 is head-on and flattens every bevel
+    key_intensity: 1.05
+    ambient:       0.14
+    exposure:      1.0
+    normalize                // keep flat irradiance at exactly 1.0
+}
+```
+
+**`materials`** adds to the standard table. Names from `theme` are already in
+scope; these are extra.
+
+```
+materials {
+    machined   { roughness: 0.35  metallic: 1.0  anisotropy: 0.6  grain: radial }
+    soft_touch { roughness: 0.88  specular: 0.4 }
+}
+```
+
+**`palette`** names colours, so a document does not repeat hex literals. The
+value's kind is declared, because that is the distinction the toolkit is built
+on:
+
+```
+palette {
+    chassis:  albedo #343434
+    recess:   albedo #2b2b31
+    warning:  emission #ff8a65
+}
+```
+
+**`model`** declares the state the document owns and its initial values. The
+type comes from the literal.
+
+```
+model {
+    input:   0.5
+    attack:  0.12
+    tab:     0
+    bypass:  false
+}
+```
+
+A document with a `model` block is self-contained: the viewer loads it and
+gestures work with no Rust. A document without one is a picture — still laid
+out, still hit-tested, but nothing to write to. An application that supplies its
+own model omits the block and binds against that instead (§8.1).
+
+### 3.5 Binding: the one rule about data
+
+> **`bind:` names the model slot a control reads for its display and writes when
+> the user acts. Nothing else in a document writes anything.**
+
+That is the whole data model. Three consequences worth stating:
+
+```
+knob   id:input  bind:model.input                  // reads and writes model.input
+slider id:cfg[i] bind:model[p.slot]                // the slot can be computed
+button id:btn[i] bind:model.tab value:i            // activation writes `i` to model.tab
+button id:byp    bind:model.bypass value:not model.bypass    // a toggle
+meter  level:model.meters.in                       // no bind, so read-only
+knob   value:(model.a * model.b)                   // displays; cannot be dragged
+```
+
+**A button needs `value:` as well**, because "activate" does not carry one. This
+is what makes a tab row work: three buttons bound to the same slot, each writing
+its own index, and each lighting when the slot equals it. Radio groups and
+toggles both fall out, and neither needs a callback.
+
+**Interactivity follows from bindability.** A control with no `bind:` declares
+no `Actions::SET_VALUE` in its semantics, so the router will not grab it. A
+read-only knob showing a computed value is not a special widget; it is a knob
+that was not bound.
+
+For a registry widget that is the whole story, since a `knob` carries its own
+`Control` and a `slider` carries its own. A control assembled by hand needs
+both halves — `bind:` for what it writes, `travel:` for how a gesture reaches
+it — and they are genuinely separate questions. A bound node with no travel is
+settable by the host and by the keyboard but not by dragging, which is the
+right description of a numeric field and used to be inexpressible.
+
+**`id:` is identity, `bind:` is storage,** and they are separate on purpose. The
+id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the
+slot is where the value lives. `cfg[i]` is `Id::new("cfg").indexed(i)`.
+
+### 3.6 `for`, `if` and `let`
+
+```
+for name in list { ... }
+for (i, name) in list { ... }      // index and item
+for i in 0 .. 8 { ... }            // a range is iterable
+
+if model.tab == 0 { ... } else if model.tab == 1 { ... } else { ... }
+
+let level = sin(t * 0.6) * 0.5 + 0.5
+```
+
+`let` binds a name to an expression at document or block scope. It is not a
+variable: there is no assignment, and the binding is re-evaluated every frame
+like everything else, which is why `let level` above animates.
+
+Lists of records are how a document carries a table, and a table plus a `for` is
+what user-defined components would otherwise be needed for (§7).
+
+---
+
+## 4. A complete document: the compressor
+
+This is `crates/fairlightui-view/src/demo.rs` — 350 lines of Rust — as a
+document. It is the whole front panel, and everything in it is live.
+
+```
+// compressor.fui
+
+lighting {
+    key_azimuth:   -25deg
+    key_elevation: 55deg
+    key_intensity: 1.05
+    ambient:       0.14
+    exposure:      1.0
+    normalize
+}
+
+model {
+    input:    0.5
+    attack:   0.12
+    release:  0.12
+    knee:     0.2
+    ratio:    0.08
+    response: 0.5
+    tab:      0
+}
+
+let db_scale = [
+    { text: "+20" at: 0.0  }
+    { text: "0"   at: 0.25 }
+    { text: "-20" at: 0.5  }
+    { text: "-40" at: 0.75 }
+    { text: "-60" at: 1.0  }
+]
+
+let params = [
+    { slot: "attack"  label: "ATK"   unit: "ms" range: 0.01 .. 200  }
+    { slot: "release" label: "REL"   unit: "ms" range: 10   .. 2000 }
+    { slot: "knee"    label: "KNEE"  unit: "dB" range: 0    .. 30   }
+    { slot: "ratio"   label: "RATIO" unit: ":1" range: 1    .. 40   }
+]
+
+// Meters are outputs, not controls, so they run off the clock until something
+// drives them. A plugin replaces this with a read from its own model.
+let level = sin(t * 0.6) * 0.5 + 0.5
+
+let meters = [
+    { label: "IN"  accent: theme.accent_input  level: level              down: false }
+    { label: "GR"  accent: theme.accent_gr     level: 1 - level * 0.6    down: true  }
+    { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false }
+]
+
+scene 840 x 340 albedo:theme.bg_backdrop {
+
+    row w:840 h:340 gap:1 clip albedo:theme.bg {
+
+        // Left: a knob on a panel.
+        panel w:200 {
+            column pin:0 justify:center {
+                row justify:center {
+                    knob {
+                        id:     input
+                        bind:   model.input
+                        label:  "INPUT"
+                        accent: theme.accent_input
+                        size:   100px
+                        range:  -36db .. 36db
+                    }
+                }
+            }
+        }
+
+        // Middle: meters in a recess. The recess is a negative elevation and a
+        // groove, not a darker colour.
+        stack grow:1 albedo:theme.bg_inset elevation:-1px profile:groove(2px) {
+            row pin:0 gap:8 padding:6 justify:center {
+                for m in meters {
+                    stereo_meter label:m.label accent:m.accent
+                                 left:m.level right:m.level * 0.92
+                                 top_down:m.down marks:db_scale
+                }
+            }
+        }
+
+        // Right: a panel of response controls.
+        panel w:200 {
+            column pin:0 padding:8 gap:4 justify:center {
+                heading "RESPONSE" size:9px tracking:1.0
+
+                for (i, p) in params {
+                    slider id:cfg[i] bind:model[p.slot]
+                           label:p.label unit:p.unit range:p.range
+                }
+
+                response_slider id:resp bind:model.response
+            }
+        }
+    }
+
+    // A row of mode buttons, one lit. Three buttons, one slot, one index each.
+    row at:(6, 300) gap:4 {
+        for (i, name) in ["MAIN" "CONFIG" "FX"] {
+            button id:btn[i] bind:model.tab value:i text:name
+        }
+    }
+}
+```
+
+Note what is absent: no `callback`, no `<=>`, no property declarations, no
+component signature, and no `apply` anywhere. `bind:model.tab value:i` is the
+entire mechanism by which a tab row switches tabs and looks pressed.
+
+The unported CONFIG and FX views are `if model.tab == 1 { ... }` around another
+column of sliders, which is the case `if` exists for.
+
+---
+
+## 5. A complete document: materials and lighting
+
+The other thing a document is for, and the one that pays for itself soonest.
+Palette and relief work is an edit-look loop, and today every iteration is a
+Rust rebuild. This document has no model, no controls and no bindings — it is
+the L0 slice of §12 — and it is enough to tune a theme.
+
+```
+// swatches.fui
+
+lighting {
+    key_azimuth:   -25deg
+    key_elevation: 55deg
+    key_intensity: 1.05
+    ambient:       0.14
+    exposure:      1.0
+    normalize
+}
+
+materials {
+    machined { roughness: 0.35 metallic: 1.0 anisotropy: 0.6 grain: radial }
+    rubbery  { roughness: 0.92 specular: 0.35 }
+}
+
+let finishes = ["matte-plastic" "satin-paint" "anodised-aluminium"
+                "gloss-lacquer" "machined" "rubbery"]
+
+let profiles = [
+    { name: "flat"   p: flat }
+    { name: "dome"   p: dome }
+    { name: "bevel"  p: bevel(3px) }
+    { name: "groove" p: groove(2px) }
+]
+
+scene 560 x 300 albedo:theme.bg_backdrop {
+    column pin:16 gap:14 {
+
+        text "FINISH" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        row gap:8 {
+            for m in finishes {
+                column gap:4 align:center {
+                    stack size:(40, 40) radius:20px albedo:theme.knob_surface
+                          material:m elevation:4px profile:dome
+                    text m size:6px albedo:theme.text_label
+                }
+            }
+        }
+
+        text "RELIEF" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        row gap:8 {
+            for r in profiles {
+                column gap:4 align:center {
+                    stack size:(40, 40) radius:6px albedo:theme.bg_panel
+                          material:matte-plastic elevation:3px profile:r.p
+                    text r.name size:6px albedo:theme.text_label
+                }
+            }
+        }
+
+        // Multiples of diffuse white, straddling what SDR can pay for.
+        text "EMISSION 0.25x - 2x" size:7px weight:700 tracking:1.0
+             albedo:theme.text_label
+        row gap:3 {
+            for i in 0 .. 8 {
+                stack size:(22, 22) radius:4px
+                      emission:theme.accent_input * ((i + 1) / 4)
+                      elevation:1px profile:bevel(2px)
+            }
+        }
+
+        // The same row, dimmed, which is what greying out is.
+        row gap:3 dim:0.4 {
+            for i in 0 .. 8 {
+                stack size:(22, 22) radius:4px
+                      emission:theme.accent_input * ((i + 1) / 4)
+                      elevation:1px profile:bevel(2px)
+            }
+        }
+    }
+}
+```
+
+Save the file; the window updates. A material name that is not in the table, or
+an albedo outside the physical range, is a message in the window and the last
+good scene stays on screen.
+
+> **As built.** This sheet said `560 x 260` until it was first laid out, and
+> its last row hung twelve pixels off the bottom. A declared viewport is the
+> size the host opens at, so content past the edge is simply lost; the
+> checked-in examples are now guarded by
+> `the_checked_in_documents_fit_the_size_they_declare`. Note also that `size`
+> on a `text` is the *type* size and never the box -- §3.3 lists `size` under
+> Layout and then uses it for type in every example, and reading it as a box
+> gave each label a square the size of its own font.
+
+---
+
+## 6. Paths, series and the rest of the drawing vocabulary
+
+Two leaves need more than a property list.
+
+**`path`** takes an SVG-ish `d` in a normalized 0-to-1 viewbox, which is the
+convention `PathCmd` already uses and which is mapped onto the node's resolved
+rect. Fill and stroke are independent, as in SVG:
+
+```
+path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
+     stroke:(1.5px, theme.accent_output) cap:round
+     h:80
+
+path d:"M 0,1 L 0.5,0 L 1,1 Z"
+     fill:theme.text_label stroke:(1px, #ffffff)
+     size:(10, 10)
+```
+
+Supported commands are `M`, `L`, `Q`, `C` and `Z`, matching `PathCmd`.
+
+**`columns`** is a min/max series, and it is the one place where the obvious
+choice is the expensive one:
+
+```
+columns data:model.waveform albedo:theme.text_label h:80 elevation:1px
+```
+
+`data` is a flat list of numbers, taken as a baseline series, or a list of
+`{ lo hi }` records for an envelope. The engine decides how many columns to draw
+from the width it ends up with, so the cost is flat in sample count. The same
+data as a stroked path is linear in points and a 4096-sample frame costs most of
+a 60 Hz budget. **A waveform is a column series, not a path**; paths are for
+curves that are genuinely curves.
+
+Relief applies to both, and to text. A filled path can be engraved and a
+waveform can sit proud of its inset, which is easy to forget for anything that
+is not a rectangle.
+
+---
+
+## 7. What is deliberately not in the language
+
+**User-defined components.** Slint has them and this will eventually want them.
+Not first, because they turn a document format into a language with scoping,
+parameters, defaults and instantiation semantics. `row`/`column`/`stack` plus
+`for` over a table covers the compressor completely, and covers the mixer's four
+channel strips — its master strip is a *different* strip and would be written
+out. The case a `for` cannot express is the same subtree appearing in two
+unrelated places. When a document has that, this is the first thing to add.
+
+**User-defined functions, loops other than `for`, and mutation.** This is where
+a UI description becomes a programming language if it is not watched. Anything
+wanting more belongs in Rust, computed into the model before the document sees
+it.
+
+**Logic.** The `Model` type and `apply` for real applications, DSP, parameter
+mapping, unit formatting, custom widgets. A document is a *view*, and it should
+be hard to put anything else in it.
+
+**Imports.** Not until there is a second screen.
+
+**Animation beyond `t`.** `sin` and `cos` over the clock are there so a meter
+can move and a demo can look alive. Easing curves, transitions and state
+machines are not, and if they are ever wanted they are a property of the model.
+
+---
+
+## 8. The interpreter
+
+### 8.1 Where it sits
+
+A new crate, `fairlightui-lang`, depending on `fairlightui-core` and
+`fairlightui-widgets`; `fairlightui-view` depends on it. No cycles.
+
+It carries **no parser dependency**. `fairlightui-core` has exactly one
+dependency today and the toolkit is meant to move to its own repository, so a
+KDL or RON crate in that graph is a real cost — and the deciding argument is
+anyway that expressions are the core of this language and every general-purpose
+format makes them second-class strings with error offsets that must be mapped
+back through the host format.
+
+Hosting is one line, and a document is an `App` like any other:
+
+```rust
+fn main() {
+    fairlightui_view::run(fairlightui_lang::Document::open("compressor.fui"))
+}
+```
+
+An application that owns its own state binds the document against that instead
+of the `model` block, which is the path a plugin takes:
+
+```rust
+impl App for Plugin {
+    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
+        self.doc.eval(&self.params, t, metrics)
+    }
+    fn apply(&mut self, action: Action) {
+        // `slot` is the `bind:` path the document declared for this control.
+        if let Some(slot) = self.doc.slot_of(action.id()) {
+            self.params.write(slot, action);   // begin/end bracket the host gesture
+        }
+    }
+}
+```
+
+The document changes not at all between those two, which is the point of §3.5.
+
+### 8.2 The widget registry
+
+Names resolve through a registry, and it is extensible from the start:
+
+```rust
+pub type Ctor = fn(&mut Builder, &Props) -> Result<NodeId, Diagnostic>;
+
+pub struct Registry { by_name: HashMap<&'static str, Ctor> }
+
+impl Registry {
+    pub fn standard() -> Registry;                        // the eight in §3.3
+    pub fn insert(&mut self, name: &'static str, c: Ctor);
+}
+```
+
+A `HashMap` and a function pointer. What makes it work is that a widget
+constructor is already `fn(Build, Spec) -> NodeId` with no state of its own, so
+there is nothing to lift. An application registers its own widgets and still
+authors in `.fui`, which is the difference between a demo toy and something the
+wavetable editor could eventually use.
+
+`Props` is the other half, and it is where most of the work is: typed extraction
+with a span on every failure — `props.f32("value")`, `props.emission("accent")`,
+`props.id("id")`, `props.range("range")`, `props.control("travel", "wheel")` —
+each returning a diagnostic that names the property and points at it.
+
+### 8.3 Errors
+
+Two shapes, both of which must point at source:
+
+```
+compressor.fui:52:13: error: `knob` has no property `unit`
+   52 |             unit: "ms"
+      |             ^^^^
+      = note: a knob renders its readout in dB; `range` sets the labelled range
+      = note: available: id bind label accent value size range
+
+compressor.fui:61:24: error: no model slot named `attak`
+   61 |         slider bind:model.attak
+      |                            ^^^^^ did you mean `attack`?
+```
+
+---
+
+## 9. Hotloading
+
+### The retained thing is the AST
+
+```rust
+pub struct Document {
+    path: PathBuf,
+    /// Reparsed when the file's mtime moves, not per frame.
+    ast: RefCell<Ast>,
+    mtime: Cell<SystemTime>,
+    /// The last scene that evaluated cleanly, so a broken file can be
+    /// reported over the UI the user was looking at.
+    last: RefCell<Scene>,
+    error: RefCell<Option<Diagnostic>>,
+    model: RefCell<Model>,
+}
+```
+
+`scene()` stats the file, reparses only if it moved, then evaluates. Parsing a
+few kilobytes per frame would not actually hurt; parsing on change is the honest
+split, and it keeps a diagnostic stable across frames rather than recomputed.
+`RefCell` inside `scene(&self, ..)` is the pattern `SceneFile` already uses, so
+this is not a new shape.
+
+**Poll the mtime; do not add a watcher.** The host already runs an unthrottled
+redraw loop, a `stat` is microseconds, and `notify` costs a dependency, a thread
+and the editor-writes-the-file-twice problem. If polling ever shows up in
+`stages.rs`, revisit.
+
+### A broken file is a normal state
+
+Two failure modes, handled the same way:
+
+- **Parse or evaluation failed.** Keep the previous AST and the previous scene,
+  draw the diagnostic over it, and keep hit-testing the previous display list so
+  the UI stays live while the file is broken. In an edit-look loop a syntax
+  error is not an exception, and a viewer that dies on a typo is unusable.
+- **The file was caught half-written.** The same, and `SceneFile` already
+  demonstrates it for `.flui`: a torn read shows the last good scene for one
+  frame rather than a flicker.
+
+The overlay is cheap because the primitives exist. `DisplayList` is
+`{ cmds: Vec<Cmd>, semantics, viewport }` with public fields and `cmds` is in
+painter's order, so it is: flatten a small tree of one panel plus a `text` per
+line, append its `cmds` to the last good list, and leave `semantics` alone so
+the controls underneath still route. About thirty lines and no renderer work.
+
+The overlay's own panel obeys the language's rules — a dark red like `#3a2020`,
+not `#200000`, because that is not a possible surface. The error reporter being
+subject to the thing it reports on is a good sign.
+
+### One wrinkle to fix in the host
+
+`run_with` computes the window's natural size **once** and `Host` holds it for
+the process lifetime:
+
+```rust
+let natural = app.scene(0.0, &mut metrics).display.viewport;   // view/src/lib.rs:239
+...
+let fit = Fit::contain(self.natural, target);                  // view/src/lib.rs:532
+```
+
+Edit `scene 840 x 340` to another size and the window will not resize: the new
+viewport is letterboxed into the old one and everything silently shrinks.
+`Host` needs to re-read `scene.display.viewport` each frame and update `natural`
+when it changes. Small, belongs in `fairlightui-view` rather than in the
+language, and obvious exactly once.
+
+---
+
+## 10. What a document gets for free
+
+Everything downstream of `Scene` already exists and already has a harness, so a
+document inherits all of it the moment it can produce one:
+
+| | |
+| --- | --- |
+| `--png` | golden images in CI, no display server |
+| `--dump` | a document compiles to `.flui` |
+| `--zoom`, `--size`, `--frames` | the flags every fairlightui host answers |
+| `display.snapshot()` | layout regression tests over a document, in microseconds |
+| `fairlightui_test::Audit` | touch targets and legend sizes checked on a UI nobody compiled |
+| `Ui::event` over a `Vec<Event>` | gestures against a document, headless |
+
+The last two are the interesting ones: the UX-audit harness and the interaction
+tests become usable by someone who does not build the toolkit.
+
+---
+
+## 11. What has to change in the existing code first
+
+A document turns call-site conventions into published contracts. Four of them
+should not have been published as they stood; one is now fixed.
+
+**~~Sensitivity is inferred from `role`.~~ Done.** The router used to switch on
+the role enum to decide how far a drag had to travel, so a document could only
+have asked for a feel by claiming a role — and a control wanting a feel the enum
+did not name could not have existed. `Semantics` carries a `Control` now, `role`
+is descriptive, and §3.3's `travel` and `wheel` map onto it directly. This was
+the one item on the list that would have been baked into the *language* rather
+than into a widget signature, so it was the expensive one to leave.
+
+**Labels are `&'static str`.** `Knob::label`, `ConfigSlider::label` and `unit`,
+`StereoMeter::label` and its `marks: &[(&'static str, f32)]` all require a
+literal that outlives the program, and a document's strings are read at runtime.
+`Str` exists for exactly this and already avoids allocating for literals; the
+change is `&'static str` to `impl Into<Str>` across the widget structs plus an
+owned `marks`. Mechanical, and a hard prerequisite.
+
+**`value` means two different things.** `Knob::value` is normalized 0..1 with
+`min_db`/`max_db` only labelling it; `ConfigSlider::value` is in *display* units
+with `min`/`max` as the range — which is why `demo.rs` calls `to_range` at the
+slider call sites and passes `m.input` raw to the knob. In Rust that is a
+two-line inconsistency. In a document it is a rule to memorise per widget.
+Every control should take a normalized value plus a display range, which is the
+mapping the widgets already do internally. §3.5 assumes this.
+
+**`Albedo::hex` panics rather than reporting.** It is `const fn`, so its range
+check is a compile error in Rust and a runtime panic otherwise, which is exactly
+what an interpreter must not do. `ALBEDO_FLOOR` and `ALBEDO_CEILING` are public
+so the check is reproducible, but the two message strings live inside `hex`.
+Add a `pub fn albedo_from_hex(u32) -> Result<Albedo, _>` that both paths share,
+or duplicate the wording and pin the agreement with a test — either is fine,
+drifting wording is not.
+
+One smaller thing: `knob` formats its readout with `readout_of(db)` and has no
+`unit`, so nothing but a dB control can be a knob. Fine while the only UI is a
+compressor; not fine as a published vocabulary.
+
+---
+
+## 12. Milestones
+
+All six milestones are done; the exit criteria are the tests named beside them
+in `crates/fairlightui-lang/tests/documents.rs`.
+
+| # | content | exit criterion |
+| --- | --- | --- |
+| **L0** | Parser, `lighting`/`materials`/`palette`, structural elements and drawing leaves, literal values only. No expressions, no model, no widgets. | **Discharges M1d** — "a palette or rig change is visible without a rebuild". §5's document renders and reloads. Two or three days, and it needs only the `Str` fix from §11. |
+| L1 | The widget registry and the property bag. | The compressor renders from a `.fui` with every value a literal. |
+| L2 | Expressions, `let`, `t`, the `model` block and `bind:` reads. | Values track the model and the meters move. |
+| L3 | `for` and `if`. | The four config sliders are a loop; the tab row is a loop; CONFIG and FX are an `if`. |
+| L4 | Writes: `SetValue` into the bound slot, `Activate` with `value:`. | §4's document is fully interactive with no Rust at all. |
+| L5 | mtime reload, error overlay, viewport tracking. | Save the file and see the change; a typo shows a message rather than a crash or a blank window. |
+
+Rough size, in lines: lexer and parser with spans ~600, values and evaluation
+~400, the property bag ~300, widget adapters ~400, the style vocabulary ~200,
+model and writes ~150, viewer integration ~200. About 2000 lines, one to two
+weeks, and **the parser is a fifth of it** — the registry and the property bag
+are where the work actually is.
+
+**This should not be next.** The one open unknown in the project is M4a —
+baseview pinned to `raw-window-handle` 0.5 against wgpu 24's 0.6 — and nothing
+ships until that is answered; after it, M4 is what the toolkit exists for. The
+sequencing that makes sense is: spike M4a, ship M4, build L0 during the pixel
+and palette work where it pays for itself immediately, and L1–L5 after the
+plugin is out. The §11 fixes are worth doing earlier regardless, since two of
+the three improve the Rust API on their own merits.
+
+---
+
+## 13. Open questions
+
+- **Is the model dynamic or typed?** Dynamic — a `Value` tree — keeps the loop
+  fast and needs no codegen, and is what §3.4 assumes. A typed binding to a Rust
+  struct could come later as a derive, checked at load rather than at compile
+  time. Leaning dynamic; nothing yet forces the question.
+- **Should an edit resize a live window, or only re-fit it?** §9 requires the
+  viewport to be re-read per frame either way. Whether growing `scene 840 x 340`
+  should grow the window is a judgement nobody has had to make.
+- **How does a document reach a real signal?** §4's meters run off `t`. A
+  plugin's meters come from the audio thread, so a document needs read-only
+  values pushed into its environment by the host. `model` is the obvious place,
+  written by the application rather than by an intent, but that quietly gives
+  the model a second writer and the wording of §3.5 would need care.
+- **Does `palette` belong in the document or beside it?** A shared palette
+  across several documents is the first thing that would want `import`, which
+  §7 defers.

@@ -1,0 +1,1815 @@
+# fairlightui — Progress
+
+Status against the milestones in `botdocs/fairlightui-design.md`.
+
+## M0 — core, layout, display list, harnesses
+
+**Done.** No GPU, no window, no font, no synth4 dependency.
+
+M0's own contents are below. The table is kept current for the whole toolkit,
+because it is the cheapest answer to "how big is this thing".
+
+| Crate | Lines | Contents |
+| --- | --- | --- |
+| `fairlightui-core` | 6930 | geometry, colour, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
+| `fairlightui-gpu` | 2230 | wgpu renderer and shaders |
+| `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
+| `fairlightui-widgets` | 1020 | theme, materials, knob, meters, sliders, panel, button |
+| `fairlightui-view` | 990 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
+| `fairlightui-test` | 390 | snapshot harness, UX audit |
+| `fairlightui-io` | 360 | the scene file format |
+
+**351 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
+entire default dependency tree is still one crate: taffy.
+
+The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
+a shipping UI. Nothing in the repo runs on fairlightui yet; see
+"What stands between this and a plugin" at the end.
+
+### Exit criterion
+
+The compressor UI's main view and toolbar are ported and snapshotted. At a
+840x340 viewport the scale resolves to exactly 1.0, so every number in
+`compressor_main.txt` is a reference number and can be checked by hand against
+`compressor.slint`. Spot-checked and matching:
+
+- Device 800x300 centered at (20, 20).
+- Input panel 200x203.20 — the 4:1 vertical stretch of 254px of usable height.
+- Knob body 100x100 at (70, 72.80) — 128px column centered in a 200px panel,
+  then the column's own content centered in 203.20.
+- Meter inset 398 wide — 800 less two 200px panels and two 1px gaps.
+- Meter bar fill 94.56 tall for -12 dB in a -60..20 range over a 157.60 track.
+- Tick labels clamped to the track ends at y=36 and y=184.
+- Knob body elevation 5.0 = panel 1.0 + knob 4.0, accumulated down the tree.
+
+### What the port removed
+
+- **Knob**: 8 nodes to 3. The body is one circle with `Profile::Dome` on a
+  brushed-aluminium material instead of six nested gradient rings.
+- **Panel**: 3 nodes to 1, `Profile::Bevel(2.0)` instead of two rim gradients
+  plus a surface.
+- **Theme**: 24 colors to 10. The 14 rim-gradient stops are gone; what a rim
+  looks like is now computed.
+- **`HeightEntry`**: gone entirely. Elevation is a field on every command.
+- **Detent dots**: were unaddressable in Slint, so their positions were
+  recomputed in Rust from six exported geometry properties. They are now nodes
+  with ids like anything else.
+
+### Bugs the harness caught
+
+Both found by reading snapshots rather than by a failing assertion, which is
+the argument for the format being readable:
+
+- Every `config_slider` thumb sat at the same x regardless of value, and both
+  track and thumb were vertically mispositioned. Fixed by adding percentage
+  insets to `Position::Absolute` and a travelling-thumb idiom (a box pinned
+  half a thumb in from each edge, plus a negative margin to center on the
+  fraction).
+- The response slider's thumb and detent dots were off by one to two pixels,
+  because the caller passed a computed track width that disagreed with the
+  resolved one. The travel box removed the caller-computed width entirely.
+
+## Open questions
+
+Parity with Slint is explicitly **not** a goal — the UIs are being redone —
+which retires two questions this file previously carried. Whether a panel
+overflows the same way Slint's does no longer matters, and neither does the
+`Stack` in-flow rule differing from a bare `Rectangle`'s. Both are now just
+fairlightui semantics, documented where they are defined.
+
+1. ~~**Post-layout geometry.**~~ **Settled; see "Placement the solver cannot
+   know" below.** The answer was neither a caller computation nor a second
+   layout pass: the two things a node cannot say before it is measured are
+   declared on the style and applied at read-back.
+
+2. **Overflow has no policy.** The RESPONSE heading lands 4.4px above its
+   panel because the column's content (59.6) exceeds the panel's inner height
+   (38.8) and `justify: center` overflows symmetrically. That is CSS
+   behaviour inherited from taffy. Whether fairlightui should clamp instead,
+   or warn, or leave it, is now a design choice rather than a fidelity
+   question — and the redesign may simply give the panel more room.
+
+3. **Snapshots are measured with `FixedMetrics`, not with the shipping font.**
+   This started as "text metrics are a stub, parley lands in M2 and the
+   snapshots move with it". M2 landed, parley was deferred, and real metrics
+   arrived through `Shaper` — but the snapshots still use `FixedMetrics`
+   deliberately, because hermetic geometry is worth more than typographic
+   realism in a diff.
+
+   The residual hazard is real and has bitten once. `scale_mark` computed a
+   label's height as `font.size * 1.2`, which is exactly the `FixedMetrics`
+   line-height ratio and not Roboto's ~1.17, so it agreed with every snapshot
+   and disagreed with the only build that ships. Anything that hardcodes a
+   metric will pass its tests and be wrong on screen. The defence is to ask the
+   engine rather than to reproduce it — which is what `Place` now does for that
+   case.
+
+## HDR
+
+Added as a hard requirement after M0; see §3A of the design document. The
+parts that reach into M0 are done:
+
+- `Color` is unbounded linear light. `Color::hex` converts sRGB literals
+  through a 256-entry const table, so themes stay constants and nothing
+  downstream sees an encoded value.
+- `darker`/`brighter` scale light rather than an HSV value, so `darker(1.0)`
+  is half.
+- `Material::emissive` is an unbounded multiple of diffuse white; the backlit
+  material sits at 6.0. `Surface::emissive` is a per-node multiplier, so one
+  material serves controls driven to different brightnesses.
+- Meter fills are backlit and driven by signal level, which is the showcase
+  case. A hot meter asks for roughly 6x diffuse white; a quiet one 1.5x.
+- Snapshots print an sRGB hue plus an explicit `x2.50` factor above white, so
+  an HDR value can never be mistaken for a clamped one in a diff.
+
+### Authoring model, materials and emission
+
+Moved to **`botdocs/fairlightui-authoring.md`**, which is the guide for
+building a UI on this rather than a status log. In brief, and all done:
+
+- Colours are typed by meaning. `Albedo` is range-checked at compile time;
+  `Emission` is a hue plus a strength in multiples of diffuse white.
+- A `Material` is three numbers — roughness, metallic, specular — and holds no
+  emission, because emission is light a surface makes rather than how it
+  responds to light.
+- `metallic` changes what the base colour means, so `is_plausible_pairing`
+  checks colour against material. It caught our knob being flagged as a metal
+  seventeen times too dark to exist; it is anodised, which is a dielectric.
+- Emission strength is intent. `grant_emission` gives out as much over-white as
+  the display has headroom for, because forcing an authored 6x through an SDR
+  tone curve costs saturation.
+- `tests/snapshots/swatches.txt` shows every authored value beside what SDR and
+  a 4x HDR display receive.
+
+### The palette is albedo now
+
+A node's color is **reflectance**, not the finished pixel:
+`radiance = albedo * irradiance + albedo * emission`. The rig
+(`Lighting::STUDIO`) is normalized so a flat front-facing surface returns its
+albedo unchanged, which keeps a palette pickable by eye.
+
+This came out of measuring the tone mapper. Khronos PBR Neutral subtracts an
+assumed ambient lift before compressing, and three of the original theme
+values were darker than any real material, so there was nothing to subtract
+and they crushed to near-black. Dropping the toe was the immediate fix;
+authoring albedo is the real one.
+
+Two of the accents were impossible as albedo — `#ff8a65` has a red channel of
+exactly 1.0, a surface returning every red photon that lands on it. They are
+indicators, and are now emissive, which is also what lets them exceed diffuse
+white.
+
+| | before | after | why |
+| --- | --- | --- | --- |
+| backdrop | `#101014` | `#27272d` | was 0.005 linear, below the 0.02 floor |
+| inset | `#141418` | `#2b2b31` | was 0.007 |
+| chassis | `#262626` | `#343434` | was 0.019, darker than coal |
+| panel | `#323232` | `#3f3f3f` | legal, moved to keep its spacing |
+| knob | `#393c3e` | `#424648` | legal, moved to keep its spacing |
+| legend | `#9898a8` | unchanged | already legal |
+| accents | unchanged | unchanged | now emission chromaticity, not paint |
+
+`is_plausible_albedo` is asserted over every reflective theme color, so a
+future palette cannot silently reintroduce an impossible surface. The values
+above are a starting point chosen to preserve the original ordering, not a
+finished design.
+
+The consequential finding is that **OpenGL cannot deliver HDR output on any
+target we care about**, so M1 moves to wgpu. That forces the baseview upgrade
+commit `2436a6d` deferred, and makes `sluggrs` directly relevant to M2.
+
+## M1 — re-planned around a scene file and a viewer
+
+The original M1 was "wgpu backend inside the plugin". A viewer is a better
+container for the same work: it is a winit app, so we own the surface and HDR
+is reachable without first doing the baseview raw-window-handle upgrade; it is
+the fastest path to seeing pixels; and it doubles as the hot-reload preview
+that M0 was supposed to include.
+
+| | | state |
+| --- | --- | --- |
+| **M1a** | Scene file format | **done** |
+| **M1c** | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms | **done for rects** |
+| **M1b** | Viewer app: winit window, PNG output, scene dump | **done** (window confirmed working on hardware) |
+| **M1d** | Viewer as a tool: file watch and hot reload, rig controls, G-buffer channel inspector | |
+
+`/dev/dri` and lavapipe are both present in the dev sandbox, so the renderer
+can be verified headless by rendering offscreen and asserting on pixels rather
+than by looking at it.
+
+### M1a — the scene file
+
+`fairlightui-io` carries a `Scene`: display list, material table, lighting
+rig, viewport. Magic, a version, then a postcard body. A version mismatch is a
+hard error rather than a migration, because a silently misread scene is worse
+than a refusal.
+
+Display capability and the output transform are deliberately **not** in the
+file. Those belong to the machine showing the scene, and baking them in would
+mean a scene recorded on an HDR laptop looked wrong on an SDR desktop.
+
+`serde` is a feature on `fairlightui-core`, off by default, so an application
+that only builds and renders scenes keeps its one-crate dependency tree.
+
+The compressor knob panel encodes to 726 bytes, and
+
+```sh
+cargo run -p fairlightui-view -- --dump /tmp/scene.flui
+cargo run -p fairlightui-io --example show -- /tmp/scene.flui
+```
+
+round-trips to a byte-identical snapshot with elevation, profile, material and
+emission intact.
+
+One model change fell out: `Material::name` was `&'static str`, which cannot
+come back from a decoder and forced every material to be a compile-time
+constant. It is a `Str` now, and `Material` is `Clone` rather than `Copy`.
+
+### M1c — the renderer
+
+`fairlightui-gpu`: three passes, and the split is the architecture rather than
+an optimisation. Rects know shapes and nothing about light; the deferred pass
+knows light and nothing about shapes; the output pass knows the display and
+nothing about either. Everything composites in `Rgba16Float`.
+
+Verified by rendering offscreen and asserting on pixels, on a real GPU, with
+no window: rounded corners are round, clips cut, gradients run the right way,
+a dome shades across its face where a flat disc does not, an emitter is
+brighter than the same colour unlit, and headroom buys a brighter emitter.
+
+**The renderer contradicted the documentation, and the documentation was
+wrong.** A dielectric reflects a few percent of the key specularly whatever
+its base colour, so an authored albedo arrives slightly *lighter*:
+
+    #c0c0c0 -> #bebebe    #3f3f3f -> #424242
+    #9898a8 -> #9797a7    #27272d -> #2d2d32
+
+The lift is additive, so it is a level or two on a light colour and six on the
+darkest in the theme. `shade_flat` had no specular term at all, which meant
+the swatch sheet was flattering the renderer. It has one now, and
+`the_cpu_preview_predicts_the_gpu` asserts the two agree to within one level.
+
+Not drawn yet: text and paths, which are M2.
+
+### Animation, and the frame loop
+
+There is no animation system. The demo takes wall-clock seconds since start,
+runs it through a sine, and derives every moving value — knob angle, meter
+levels, slider positions — from that one scalar. The whole tree is rebuilt
+from it each frame, laid out, flattened and uploaded. That is the
+rebuild-per-frame model doing exactly what §2.2 of the design says it should,
+and nothing else is involved.
+
+Measured at the demo's 90 commands: **about 100us per frame** for rebuild,
+layout and flatten, or 0.6% of a 16.7ms budget
+(`cargo run --release -p fairlightui-view --example bench`). For scale,
+Spineless Traversal measures Chrome taking 2.1ms to *incrementally* lay out
+2301 nodes with 23 dirty.
+
+**Shutdown was a segfault, and is fixed.** `State`'s field order is drop
+order, and it was wrong: `window` was declared before `surface`. The surface
+holds its own `Arc<Window>`, so dropping our handle first left the *surface*
+teardown to drop the last reference, destroying the window and its Wayland
+objects part-way through EGL's own shutdown. `eglTerminate` then marshalled
+onto a connection being dismantled underneath it and the process died inside
+libwayland-client. wgpu makes it reachable at all because its instance brings
+up every backend, so a GLES/EGL instance exists and must be terminated even
+when Vulkan is the adapter in use.
+
+Measured rather than assumed, after a first attempt got it wrong: original
+order fails 40 runs out of 40, corrected order 0 out of 20. Holding the
+instance alive was tried and does nothing (20/20 still fail). Winit's
+`exiting` hook is kept as belt and braces but is neither necessary nor
+sufficient on its own.
+
+`tests/shutdown.rs` spawns the real binary and insists on a zero exit status.
+It is `#[ignore]`d because it opens real windows -- `just test-window` runs
+it. A hidden window is not an alternative: an unmapped surface never reaches
+the faulting path, so a test using one passes whether or not the bug exists.
+
+**The loop is wrong for a plugin, though.** It calls `request_redraw` at the
+end of every frame under `ControlFlow::Poll`, so it redraws forever whether or
+not anything changed, paced only by vsync. That is fine for a demo whose whole
+point is to move, and wasteful in an editor sitting idle — the Slint pipeline
+it replaces had a `glFinish` throttle for this exact reason. Wanted: redraw on
+state change or while an animation is in flight, and `ControlFlow::Wait`
+otherwise. Display-list diffing would also give damage tracking, which the
+design calls for and nothing implements yet.
+
+### Running it
+
+```sh
+cargo run -p fairlightui-view                      # window on the demo scene
+cargo run -p fairlightui-view -- --png out.png     # render once, no display needed
+cargo run -p fairlightui-view -- --dump s.flui     # write the scene as a file
+cargo run -p fairlightui-view -- s.flui            # window on a scene file
+```
+
+**One definition of the demo scene**, in `crates/fairlightui-view/src/demo.rs`,
+used by every mode. An earlier build had a separate `dump` example in
+`fairlightui-widgets` carrying its own seven-command placeholder, so a dumped
+file rendered as a lone knob while the window showed the real thing. That
+example is deleted and `a_dumped_scene_renders_identically_to_the_original`
+pins the round trip: same command count, same snapshot, and a byte-identical
+render.
+
+### The host is a library
+
+`fairlightui-view` is a library with a thin binary on top. An application is a
+`fairlightui_view::App` -- state, `scene(&self, t, metrics)`, `apply(action)` -- and
+`run(app)` supplies the arguments, window, swapchain, fit, atlas, routing and
+teardown. `main.rs` is now nine lines: parse, then host either `demo::Model` or
+a `SceneFile`.
+
+The alternative was that a second demo copied the window module, which is 250
+lines including the drop-order constraint that segfaults when it is got wrong.
+A copy is a copy of that too. It also means every demo answers `--png` and
+`--frames`, so any of them runs in CI without a display server.
+
+`examples/mixer.rs` is the second application: four channel strips and a master
+bus, meters driven by the model rather than the clock, so a drag has a visible
+consequence somewhere other than the control being dragged. `tests/host.rs`
+covers the plumbing they all inherit -- opening at the natural size, zoom and
+its overrides, and a scene file that shows the last good scene when it catches
+a generator mid-write. How to write one: `botdocs/fairlightui-demos.md`.
+
+## M2: text, done
+
+`fairlightui-text` (skrifa) plus a Slug fragment shader in
+`fairlightui-gpu/src/shaders.wgsl`. Glyphs are rasterized on the GPU straight
+from Bezier outlines: **no atlas, no distance field, no per-size cache.**
+
+The demo now draws its real labels: "+0 dB", "INPUT", "MAIN"/"CONFIG"/"FX",
+the meter scale marks, "RESPONSE", "ATK"/"REL"/"KNEE"/"RATIO" with values, and
+"FAST"/"SLOW".
+
+### Why outlines rather than an atlas
+
+Two reasons specific to this project. Our UIs scale continuously, so font sizes
+are arbitrary, fractional and never repeat -- an atlas either blurs or thrashes.
+And the fragment shader computes *analytic coverage*, so the material pass gets
+exact per-glyph coverage and text can be engraved or embossed rather than
+sitting flat on the surface.
+
+Verified by `glyphs_scale_without_an_atlas` at 12.0 / 23.7 / 47.3 px, and by
+eye at 1x / 2x / 4x. A 7 px label looked clipped in the full render; rendering
+it at 4x showed it is not, so that was an artifact of viewing a 840x340 image
+and not a defect.
+
+### What was simplified, deliberately
+
+Both are recorded next to the code, not just here.
+
+- ~~**Horizontal rays only.**~~ **Reversed; it did need it.** "SLOW" rendered
+  as "SI OW" at 6 px: the bottom bar of an L is half a pixel tall, and a
+  horizontal ray antialiases *along* itself rather than across, so for a
+  horizontal edge it is binary -- the ray either lands inside the bar and
+  reports full coverage or misses and reports none. Measured across eight
+  sub-pixel offsets, a single axis gave `[8, 0, 0, 0, 3, 8, 8, 8]`: gone
+  entirely at three of eight positions.
+
+  Both axes are now cast and averaged, which is the paper's second pass. Note
+  what that does and does not buy: the same bar measures 2.01 to 5.99 against
+  an honest 4.0, because the vertical pass sees it correctly while the
+  horizontal one is still binary. So averaging **damps** the anisotropy rather
+  than removing it, and the floor is what matters -- it is well clear of zero.
+  Removing it again is caught by `a_sub_pixel_bar_never_disappears_whatever_-`
+  `its_position`.
+
+  Cost: the per-fragment curve loop runs twice. Not separately measured; glyph
+  fragments are a small share of a UI frame and correctness at 6 px is not
+  optional.
+- **No bands.** Bands are the paper's acceleration structure, and it notes the
+  split variant actively *hurts* at small sizes. UI text is 6-14 px, where a
+  glyph has tens of curves and the straightforward loop is affordable.
+  `outline.rs` says where they go if profiling disagrees.
+
+### parley is deferred, not rejected
+
+The design named parley. M2 ships one-line layout over skrifa advances instead.
+Text *input* is out of MVP scope, so parley's editor buys nothing yet, and the
+genuinely novel risk in this milestone was the shader rather than the layout.
+`Shaper` is the seam: real shaping means reimplementing one trait and changing
+nothing else. No shaping means no bidi, no ligatures, no complex scripts --
+fine for "ATK" and "-20", not fine for a text field.
+
+### Two things worth knowing
+
+- **The glyph pass binds an empty bind group at index 1.** It writes the
+  albedo/G-buffer targets that group 1 would otherwise bind, and wgpu requires
+  contiguous layouts. It is a real hole, not a placeholder for something
+  missing.
+- **Layout and rendering must share a font.** `demo::scene_with` takes the
+  metrics so measuring and drawing agree; measuring with one set of advances
+  and drawing with another puts text outside the box reserved for it.
+
+## The font ships with the toolkit
+
+`crates/fairlightui-text/fonts/Roboto-Regular.ttf`, 145 KB, Apache-2.0, the
+same face the Slint UIs already use. `bundled::sans()` is the default and it is
+infallible. `system::find_font()` still exists but is opt-in.
+
+The reason is not convenience. **Layout is computed from font metrics**, so a
+UI measured with whatever font a machine happens to have is a UI whose geometry
+changes per machine: snapshots would disagree between developers, and a plugin
+would lay out one way here and another inside a customer's DAW. A pixel
+measurement only means something if the metrics behind it ship with the code.
+`measuring_does_not_depend_on_the_machine` pins one such width as a constant of
+the source tree.
+
+The path list was also already wrong in a way that proves the point -- it had
+Debian's DejaVu directory but not Fedora's, so it would have found nothing on
+the machine this repo is developed on and text would have silently vanished.
+Both are in the list now, and nothing depends on it.
+
+Digits are the same width to within one unit at 2048 per em, checked by
+`digits_are_the_same_width`, so animated numeric readouts do not jitter. That
+matters here because applying OpenType `tnum` needs a shaper and there isn't
+one; the font has to come that way.
+
+Not subset. The full face ships including coverage nothing here uses; Latin-1
+would cut it by about three quarters, but that is a build step and 145 KB has
+not earned one.
+
+## Presenting a scene at a size other than its own
+
+A scene declares the size it was designed for -- `DisplayList::viewport` --
+and `Fit` maps it into a window of another shape: **uniform** scale plus a
+centring offset, so the leftover is a black border and never a reflow.
+
+```sh
+cargo run -p fairlightui-view              # opens at the declared size, 1:1
+cargo run -p fairlightui-view -- --zoom 4  # larger, for inspecting small parts
+cargo run -p fairlightui-view -- --size 1200x600
+```
+
+The window opens at 1:1 because a scene's declared viewport is the size it was
+designed for, and showing it at anything else first would be showing the design
+at a scale nobody chose.
+
+Deliberately not a re-layout. Re-solving at the window size would let panels
+grow and gaps stay put, which is right for an application window and wrong for
+judging a design: what is on screen would stop being what was authored.
+
+`DisplayList::fitted` scales every length, including the easy ones to forget:
+corner radii, border and stroke widths, bevel and groove widths, font size,
+letter spacing, and **elevation**. Elevation is a height in the same units as
+x and y, so leaving it be would flatten the relief in proportion to the zoom --
+a normal is made of the ratio between height and width, and only scaling both
+keeps it. `relief_keeps_its_shape_under_zoom` pins that. Colours, material ids,
+emission strength and gradient angles are not lengths and do not scale.
+
+Zoom costs no sharpness because glyphs come from outlines, and the atlas is
+built *after* the fit so glyphs are placed at the size they are drawn.
+
+`Fit::unpoint` inverts the mapping, which input routing will need in M3: the
+cursor arrives in window space and the display list is in its own, so without
+it every interaction would be off by the border.
+
+### Two real bugs this surfaced
+
+- **The device was capped at 2048 px textures.** `Limits::downlevel_defaults()`
+  was requested wholesale, but the resolution cap in it is not a feature
+  question -- it would have refused to render a maximised window on any modern
+  display. Now `.using_resolution(adapter.limits())` raises the dimension
+  limits and leaves the rest downlevel.
+- **The border was a hole, not a colour.** The renderer leaves alpha at zero
+  where nothing was drawn, which is correct and which tests rely on, so the
+  letterbox came out transparent and PNG viewers composited it against white.
+  Resolved in the viewer, where deciding what an uncovered pixel should look
+  like belongs: `composited` flattens onto black, and the window asks for an
+  opaque surface so the desktop cannot show through.
+
+### A test that had no teeth
+
+The pixel test first compared the *mean* difference between a 2x render
+downsampled and a 1x render. It passed with font scaling deliberately broken:
+text is about 1% of the frame and the flat panels around it match perfectly,
+so the mean moved 0.37 -> 0.67 and sailed under the threshold. Counting badly
+disagreeing pixels instead moves 390 -> 1569 and discriminates. Verified by
+mutation, both directions.
+
+## Text measurement: found by profiling, fixed
+
+Two separate wastes, both in the layout hot path.
+
+**The font was re-parsed per character.** `Font::glyph_for` and
+`Font::advance_em` each called `FontRef::new(&self.data)`, rebuilding the
+table directory and the charmap or glyph-metrics view -- twice per character,
+every frame. Introduced in M2. `Shaper::shape` now parses once per run and
+reuses the views. The public per-glyph accessors stay for callers that want
+one lookup; they are simply no longer on the hot path.
+
+**Layout asked 3072 times for 101 distinct answers.** taffy measures each node
+about twice while resolving flex, and labels like "ATK" and units like "ms"
+repeat on every row. `Shaper` now memoizes measurements.
+
+Together: text measurement went from ~2.9 ms of a 6.2 ms frame to ~150 us,
+which is within noise of doing no font work at all. The demo scene went from
+199 us to 160 us per frame, 0.96% of a 60 Hz frame.
+
+Cache design worth knowing:
+
+- Keys are **hashed (FNV-1a, as `Id` does) and the full key verified on hit**,
+  so a lookup allocates nothing and a hash collision costs a miss rather than
+  a wrong size. Verified by mutation: dropping `size` from both the hash and
+  the check fails three tests.
+- `available_width` is in the key even though nothing wraps yet, so adding
+  wrapping later cannot silently serve a size measured against a different
+  constraint.
+- The cache **clears wholesale past 512 entries** rather than evicting.
+  Animated readouts make endlessly new strings ("25ms", "26ms"), so it would
+  otherwise grow forever; nearly all the win is within a single frame, so
+  discarding across frames costs almost nothing.
+
+The lesson worth keeping: the guess was "8% of layout, not worth it", and
+counting the calls said 97% of them were duplicates. Two minutes of
+instrumentation changed the decision.
+
+## Performance profile
+
+Two benches guard the rebuild-per-frame bet. Numbers and analysis live in
+`fairlightui-design.md` SS2.2, 2.2a and 2.2b; the short version:
+
+```sh
+cargo run --release -p fairlightui-view --example bench   # one scene
+cargo run --release -p fairlightui-view --example scale   # cost vs node count
+cargo run --release -p fairlightui-view --example stages  # which stage
+cargo run --release -p fairlightui-gpu  --example stroke_cost  # the GPU side
+```
+
+The fourth is newer and measures the renderer rather than the rebuild: what a
+many-segment path costs stroked, filled, and as a column series, plus the band
+occupancy behind the stroke shader. It prints its adapter, because the absolute
+milliseconds mean nothing without one.
+
+- The compressor: **199 us, 90 commands, 1.2% of a 60 Hz frame.**
+- The wall: **~2.8 us per command, roughly linear, budget gone near 2000-2500
+  commands** rebuilt from scratch.
+- The split at 512 sliders: **layout 94%, build 4%, flatten 2%**, and about
+  half of layout is text measurement.
+
+That last line is why the benches are worth keeping: it contradicts the obvious
+guess, and the two stages that would parallelise trivially are together 6% of
+the frame.
+
+An earlier claim in the design doc that rebuild would sit "two orders of
+magnitude" below Chrome's incremental layout was optimistic by a factor of ten.
+Corrected in place rather than left to mislead.
+
+**The wall is further out than §2.2 used to say**, and has been approached
+once rather than hit. Re-measured, the 16.7 ms budget goes at about 2000
+config sliders / 3969 commands, not the 2000-2500 commands the design doc
+carried from before the text-measurement fix.
+
+The approach was the obvious way to draw a waveform: one node per column costs
+~0.7 us each in taffy, so 4096 columns is 3 ms — 18% of a frame for a single
+widget, which is unacceptable in a frame that has to draw everything else, but
+not the wall. Exhausting the budget with plain columns would take about 22,000
+of them.
+
+Two things worth keeping from that. **A command is not a fixed unit of cost**:
+a config slider's commands run ~1.65 us each because they include text, a bare
+absolutely-positioned rect ~0.7 us, so "commands" is a proxy whose exchange rate
+varies severalfold with what the commands are. And the general lesson is the one
+§2.2 states — bound what the layout engine sees rather than making it cleverer.
+`Cmd::Columns` does that for data-shaped displays; virtualization is the same
+move for long lists, and is not built.
+
+## M3: input, done
+
+`fairlightui-core/src/ui.rs` is the router; `Model` / `view` / `apply` live in
+the viewer. The knob, all four config sliders, the response slider and the tab
+buttons are live: drag, shift-drag for fine, wheel to nudge, click to select,
+and leave-the-window to cancel.
+
+Architecture is `fairlightui-design.md` SS3.5. What is worth recording here is
+what building it settled.
+
+**No per-control registration was needed.** The design sketched
+`ui.bind(id, interaction, closure)`. It turned out the display list already
+declares everything: `Semantics` carries `Role`, `Actions` and the current
+normalized `Value`, and `hit_test` returns them. So the router reads the list
+and emits generic actions -- which means a `.flui` file is interactive with no
+application code, and no closure ever enters the tree.
+
+**Drag geometry is inferred from `Role` plus the rect.** `Slider` sweeps along
+its own long axis, which is what its appearance promises; `Knob` uses a fixed
+200 px vertical travel, because a knob's rect is small but its range is not.
+Shift divides by 8. This is a convention and it is written down as one; a
+control needing different sensitivity has nowhere to say so, and the fix would
+be a field on `Semantics`, not a callback.
+
+**Drags are grab-relative**, anchored to the value at press, so grabbing never
+makes a control jump to the cursor. Verified by mutation: replacing the origin
+with a constant fails eight tests across both layers.
+
+**Deltas are measured from the press, not the previous event**, so a drag is
+idempotent under dropped moves.
+
+**The viewer keeps last frame's display list** and hit-tests against that --
+the list the user was actually looking at, not one rebuilt at event time.
+
+**`Ui` holds the `Fit`** and takes events in window space. A drag at 2x zoom
+moves by the scene distance, not the window one, so a zoomed UI is not twice
+as sensitive.
+
+### What the tests cover that unit tests could not
+
+`tests/input.rs` drives the whole loop headless -- no window, no GPU. It exists
+because every link in the chain is a different file and nothing else crosses
+them: that the ids the demo builds are the ids it applies, that the normalized
+value a widget *declares* is the one the model *holds* (disagree and every drag
+starts from the wrong origin), and that a gesture therefore changes what the
+next frame draws.
+
+One test asserts the meters still animate while the controls hold still.
+Conflating outputs with controls is how a knob ends up drifting on its own.
+
+## Slider sensitivity: the declared rect is the travel
+
+Reported as "the mouse velocity on the sliders is too fast". It was: **ten
+pixels of mouse swept the entire parameter.**
+
+`travelling_thumb` declared the id and semantics on the *thumb*, a 10 px dot,
+and `Travel::infer` takes a slider's sensitivity from the width of the rect
+that declared it. So travel was 10 px instead of the track's 96.
+
+Now declared on the travel box -- the container whose width is exactly the
+distance the thumb's centre moves. Config sliders went 10 -> 96 px, the
+response slider 16 -> 128, and the thumb now tracks the pointer 1:1, which is
+correct by construction rather than by a tuned constant.
+
+It also makes the whole track grabbable instead of a 10 px dot, which is what
+every slider does.
+
+**The UX audit had already caught this and nobody noticed.**
+`compressor_audit.txt` carried the line
+
+```
+Slider "RESPONSE" at (412, 245) 16x16: no dimension reaches the 28 inline-control minimum
+```
+
+as an accepted finding. It was reporting a real defect -- the control declared
+itself to be the size of its thumb -- and it had been snapshotted as known and
+tolerated. Worth remembering when reading that file: an accepted audit line is
+a deferred bug, not a false positive.
+
+Pinned by `a_sliders_thumb_tracks_the_pointer_one_to_one` and, from the other
+side and cheaply, `a_slider_declares_its_track_rather_than_its_thumb`.
+
+## Paths: stroked, and a bug they exposed
+
+`fairlightui-core/src/path.rs` flattens; `stroke_vs`/`stroke_fs` in the shader
+draw. The knob has its pointer line.
+
+Two later sections extend this one: **bands on the stroke shader**, which turned
+the cost below from linear in segment count to flat, and **filled paths**, which
+added the winding half. The claim in the next paragraph that "a fill is a
+winding test, cheap and exact per curve" is what the fill was eventually built
+on, so it held.
+
+**Flattened, not analytic, and that is not a compromise.** Fair to ask why,
+given glyphs are rasterized from their Beziers directly. Filling and stroking
+are different problems: a fill is a winding test, cheap and exact per curve,
+while a stroke is a *distance* query, and the distance from a point to a
+quadratic needs a cubic solved per curve per fragment. Against a polyline it is
+a dot product. And the tolerance is in device pixels with flattening happening
+**after** the fit, so zooming subdivides further rather than magnifying a
+polygon. `zooming_gets_more_segments_at_the_same_tolerance` pins that.
+
+**Minimum distance over all segments**, rather than a quad per segment. That
+gives round joins and caps for free and never double-blends where segments
+meet -- overlapping translucent quads leave a visible knot at every join.
+`a_join_does_not_darken_where_segments_meet` pins it.
+
+**Segments share the glyph curve texture**, numbered from the end of the glyph
+curves. A glyph curve is three points and a segment is two, so both fit the same
+two-texel slot; sharing costs an unused texel per segment and saves a second
+upload path that would have drifted.
+
+### The bug paths exposed
+
+`DisplayList::fitted` was scaling path coordinates as if they were absolute.
+They are a normalized 0-to-1 viewbox mapped onto `rect`, which the fit has
+already scaled, so at 2x zoom the knob's pointer would have flown off the knob.
+Latent since the fit landed and undetectable while nothing rendered paths.
+
+### A test that had no teeth, again
+
+`strokes_and_glyphs_share_the_geometry_texture_without_colliding` passed with
+the segment base deliberately zeroed, because its atlas had no *placements* --
+so no glyphs rendered, the base was zero anyway, and the mutation was a no-op.
+Fixed by giving it a stand-in glyph that actually rasterizes, and it now asserts
+the glyph drew before asserting the stroke did not move. Second time this
+session that a test needed mutation to prove it was testing anything.
+
+### Still outstanding in M3
+
+- **The CLAP adapter.** `Begin`/`End` map to `begin_gesture`/`end_gesture` but
+  nothing consumes them yet.
+- Keyboard focus and arrow-key increment (`Actions::FOCUS`/`INCREMENT` are
+  declared and unused), and double-click-to-default (`ClickData::count` is
+  already there).
+- `LineCap` is carried through but not honoured: min-distance gives round caps
+  unconditionally. `Butt` and `Square` need per-segment end handling. Nothing in
+  the ported UIs asks for them, and banding did not change this — a band still
+  takes a minimum over its own segments, so the caps stay round.
+
+## The UI description format: sketched, not built
+
+`fairlightui-io` is a *transport* for a rendered scene, below the widget code.
+A user-facing format for describing a GUI sits **above** it, where `.slint`
+files are today. The design is in `fairlightui-language.md`, which now carries
+a full surface syntax and two complete example documents.
+
+The findings worth carrying even if the design changes:
+
+- **It is far smaller than Slint's language**, because intents mean no
+  callbacks, rebuild-per-frame means no reactivity, and a single writer means
+  no two-way bindings. That is most of what makes a UI language a compiler.
+  This is now measured rather than asserted: at 129 commands, building the tree
+  is 14 of 187 microseconds of frame CPU (`examples/stages.rs`), so an
+  interpreter ten times slower than the Rust build stage still costs 2% of a
+  60 Hz budget.
+- **A `.fui` file can be self-sufficient.** Since intents address controls by
+  id, one rule covers the whole data model: `bind:` names the slot a control
+  reads for its display and writes when the user acts, and nothing else in a
+  document writes anything. A button needs a `value:` alongside it, because
+  "activate" carries none — the compressor's tab row is three buttons bound to
+  one slot, each writing its own index.
+- **The parser is not the cost.** The widget registry and the typed property
+  bag are about three quarters of it; the parser is a fifth.
+- **There is a slice worth building on its own** — a document carrying only
+  `lighting`, `materials` and literal-valued nodes, with no expressions and no
+  model. It discharges M1d's exit criterion (a palette or rig change visible
+  without a rebuild) in two or three days.
+
+Two things in the existing code would be frozen as user-facing contracts the
+moment a document names them, and should be fixed first: widget labels are
+`&'static str` and cannot take a string read from a file, and `value` means a
+normalized fraction on `Knob` but display units on `ConfigSlider`.
+
+Until it exists, the viewer is fed by `demo.rs`.
+
+## Layout fundamentals, read off the other UIs in the repo
+
+The compressor is ported and the gain-staging amplifier needs nothing the
+compressor did not. What the *other* `.slint` sources in this repo ask for —
+`ui-prototype/` (the mediadb browser) and `crates/synth4-wt-app/ui/` — was read
+off and the cheap half of it built. What is left is recorded under "Shapes,
+still outstanding" below.
+
+### Placement the solver cannot know
+
+`Style::place` carries a `Place { x, y }` of optional `Anchor`s, applied during
+read-back rather than fed to taffy. An anchor centres a node on a fraction of
+its parent and optionally clamps it wholly inside.
+
+Two things a node cannot express before layout runs, and both are the same
+shape: centring on a fraction needs half its own size, staying inside needs all
+of it. This is what `area-height: marks.height` was in Slint — a binding
+resolved after layout — and it was open question #1.
+
+It is a **placement correction and never a resize**, which is what makes it
+free: no second solve, nothing re-measures, and descendants follow because
+read-back passes the corrected rect down. `an_anchor_moves_a_node_without_`
+`resizing_it` pins that, because the moment it fed back into sizing this would
+need a fixed point.
+
+What it deleted: `StereoMeter::marks_height`, the nine-line `marks_height` in
+`tests/compressor.rs` re-deriving the tick column's height from a copy of the
+layout arithmetic, the three call sites threading it, and the test guarding the
+copy against drift. Both compressor snapshots are byte-identical afterwards, so
+the engine's clamp agrees exactly with what the hand arithmetic produced.
+
+It also fixed a latent bug nobody had noticed. `scale_mark` computed its own
+label height as `font.size * 1.2` — the `FixedMetrics` line-height ratio, not
+the real font's. Every snapshot is taken with `FixedMetrics`, so the two agreed
+in every test and disagreed in the shipping renderer, where Roboto's ratio is
+about 1.17. Centring and clamping were both off by a fraction of a pixel in the
+only build that matters. The engine uses the measured height, so the question
+cannot be asked wrong now.
+
+### Shrink is a field, not a constant
+
+`flex_shrink` was hardcoded to `0.0` with a comment explaining that Slint does
+not shrink. Parity with Slint was retired as a goal, and a table whose columns
+cannot shrink overflows a narrow window instead of eliding.
+
+The **default stays 0**, which is where this departs from CSS. A knob squeezed
+to 40% of its width is a bug, not a layout; a cell that should give way says
+so. That is the opposite of the CSS default and it is the reason CSS authors
+write `flex-shrink: 0` on everything that matters.
+
+### Elision is real now
+
+`Overflow::Elide` was declared in `text.rs` and read by nothing — the sample
+browser's name column and its track name both want it. It needed both halves:
+
+- **Layout**: a text that has declared it will elide gets a zero automatic
+  minimum width, because "I will elide" and "my full width is a floor" are a
+  contradiction and taffy resolves it in favour of the floor. CSS has the same
+  trap and makes every author write `min-width: 0` by hand. An explicit minimum
+  still wins.
+- **Rendering**: `Shaper::shape_elided` truncates the shaped run and appends
+  U+2026. It works on the shaped run rather than the string because how much
+  fits is a question about advances. That is also the note for later: a real
+  shaper can move cluster boundaries under a truncation, so parley will want to
+  re-shape rather than trim.
+
+Line metrics are deliberately untouched by elision — an elided cell must not
+sit at a different height from its neighbours.
+
+### Wrap and aspect ratio
+
+Both were already in taffy behind a hardcoded value. `Style::wrap()` is what
+`layer_panel.slint` hand-rolls, wrapping its add-button grid into rows of
+3/3/2. `Style::square()` / `.aspect(r)` is what every knob call site threads a
+single `size` into two dimensions for.
+
+### CSS Grid was considered and not taken
+
+taffy's grid is behind a feature flag that pulls in a second crate, which would
+end the property that `fairlightui-core`'s entire default dependency tree is
+one crate. Without subgrid it also does not express "row rectangle with shared
+columns" cleanly, and every column in `sample_list.slint` is a fixed width or a
+stretch — nothing there needs track sizing at all. Revisit when a genuinely
+content-sized column appears.
+
+### Shapes, read off the same sources
+
+All three of the shape gaps this section originally listed have since been
+built, each with its own section below: **`Cmd::Columns`**, **bands on the
+stroke shader**, and **filled paths**. The costs are in
+`botdocs/report-gpu-stroking.md`.
+
+What is still missing, and still read off the same UIs:
+
+- **No image primitive**, which `waveform.slint` uses today by rendering on the
+  CPU. `Paint::Image` is in the design's data model and not in the code. Worth
+  re-checking whether `Cmd::Columns` has retired the need before building it —
+  the wavetable display is exactly the case columns were added for.
+- **No scroll container.** `Role::ScrollArea` and `Actions::SCROLL` are
+  declared and unused. Per §2.2 this is one feature with virtualization rather
+  than two — a scroll offset alone invites a 10k-row tree that
+  rebuild-per-frame cannot afford. This is the largest single piece left, and
+  it is what unblocks `synth4-wt-app` and the browser rather than the plugin.
+
+## Filled paths
+
+`Paint::Path` carries `fill: Option<Brush>` and `stroke: Option<Stroke>`, both
+independent as in SVG, and `fill_fs` is the **line-segment case of Slug's
+A.3**. Next to the glyph version it collapses almost to nothing: a segment is a
+degenerate quadratic, so the eight-class sign table becomes "do the endpoints
+straddle the ray" and the crossing is a lerp rather than a quadratic root. What
+survives from the paper is the part that matters -- fractional coverage from the
+crossing distance rather than an integer winding number, which is what
+antialiases the edge.
+
+It reuses `stroke_vs` and the `StrokeInst` layout unchanged; fills and strokes
+share one instance buffer and differ only in fragment stage and instance range.
+Pass order is rects, fills, glyphs, strokes: a shape is filled, then labelled,
+then stroked.
+
+Three rules, each with a test that fails without it, all confirmed by mutation:
+
+- **Fractional coverage** rather than integer winding, or a diagonal edge comes
+  out a staircase.
+- **Both axes**, or a thin horizontal bar flickers with its sub-pixel offset --
+  the same trap `fairlightui-text` fell into, and a filled thumbnail is
+  fourteen pixels tall. This one needed a test written specially: the obvious
+  shapes are too big to notice, and the first three fill tests all survived
+  dropping the second axis.
+- **Magnitude per axis**, so contour direction does not matter and a shape
+  authored clockwise is not an invisible element. That is the non-zero rule for
+  simple contours and departs from it for self-intersecting ones, which nothing
+  here draws.
+
+Checked against the real target: the `hit` thumbnail from `sample_list.slint`,
+path taken verbatim, renders correctly at 1x, 2x and 4x.
+
+**Fills are not banded**, so a fill sits exactly where the stroke did before
+banding -- linear in segment count, 1.4ms at 127 segments and 27ms at 4095.
+Fine for what fills are for; the thumbnails are eighteen segments in a 60x14
+box, and anything waveform-shaped wants `Cmd::Columns` anyway. Banding a fill
+is a different construction, not a mechanical extension: a distance query is
+local so a stroke prunes along its own axis, but a winding ray runs to infinity
+and the two axes want perpendicular band sets that one quad cannot carry. A 2D
+tile grid is the way out, at roughly 100 segments per tile against 4095.
+
+## Bands on the stroke shader
+
+The shader was linear in segment count at ~2.9us/segment -- a 2048-point
+wavetable frame took 35% of a 60Hz budget and 4096 points took 71% -- because
+`stroke_vs` emitted one quad over the node's rect and `stroke_fs` looped every
+segment for every fragment inside it.
+
+`build_strokes` now emits **one instance per band**: a quad over a slice of the
+bounding box, over a slice of the segment buffer. **`stroke_fs` is unchanged**;
+it still loops the range it is handed. Cost went **linear to flat** -- 41x at
+4096 points, and past that the residual is smaller than the run-to-run noise.
+
+Both terms of `area x segments` fall at once. Band count scales with segment
+count, so the per-fragment loop stays near `BAND_TARGET`; and each band's quad
+is tightened to the cross-axis extent of its own segments, which for a curve
+that is a function of x collapses the covered area to the ribbon itself.
+
+**A distance query bands better than a winding query, and that is the whole
+reason this was cheap.** Slug's bands serve a ray that runs to infinity, so they
+must be perpendicular to it, and since the shader casts both axes a fill is
+priced by the worse one. A distance query is local: a segment further than
+`half_width + 0.5` cannot affect coverage, so culling is *exact* rather than
+approximate, one band direction suffices, and the better one can be picked.
+Bands tile the quad, so nothing is shaded twice and the no-double-blend property
+`a_join_does_not_darken_where_segments_meet` pins is untouched. Baking the band
+into the draw also means no band lookup in the shader and no divergence.
+
+### The pixel tests could not see the rule that mattered
+
+Dropping the along-axis padding -- which is what keeps a band correct near its
+boundary -- changes nothing visible on a dense path, because a neighbouring
+segment in the same band is always nearly as close. It matters where a path
+*ends* near a boundary: the band on the far side is empty and the cap is
+clipped. So the invariant is tested against a **dashed** fixture, two hundred
+short strokes with four hundred ends, asserting directly that every band holds
+every segment within `pad` of its slab -- with a counter proving at least one
+segment straddled a boundary, or the test proves nothing.
+
+Each of the three rules has exactly one test that notices it, confirmed by
+mutation: along-axis padding fails only the invariant test, cross-axis padding
+only the two pixel tests, overlapping bands only the tiling test.
+
+Worth recording how that was found. A first pass appeared to survive a mutation
+check and had not: the backup being restored between mutations predated the unit
+tests, so every restore silently deleted them and `cargo test` reported zero
+tests as success. Third time in this file that a test needed to be seen failing
+before it meant anything.
+
+- **No image primitive**, which `waveform.slint` uses today by rendering on the
+  CPU. `Paint::Image` is in the design's data model and not in the code.
+- **No scroll container.** `Role::ScrollArea` and `Actions::SCROLL` are
+  declared and unused. Per §2.2 this is one feature with virtualization rather
+  than two — a scroll offset alone invites a 10k-row tree that
+  rebuild-per-frame cannot afford.
+
+## Column series: `Cmd::Columns`
+
+A waveform is one layout box whose contents are a pure function of that box and
+an array. The columns were never layout participants, and building them as
+nodes cost ~0.7us each in taffy -- 3ms of a 16.7ms frame at 4096 columns --
+solving a flex problem for boxes that lay nothing out.
+
+`Paint::Columns` declares the series; flatten emits one `Cmd::Columns` carrying
+the rect and the normalized data; `column_rects` expands it in the renderer.
+Cost is **flat in sample count** -- two commands in the display list whatever
+the buffer length -- and about 0.05ms CPU plus 0.2ms GPU at 4096 points against
+11.9ms for the same data as a stroked path.
+
+**It expands in the renderer rather than at flatten, and that is the whole
+design.** How finely to resolve a series depends on the device pixels it lands
+on, and `Fit` is applied to the display list after it is built. Expanding
+earlier fixes the count to the logical width, so a 2x display gets columns
+twice as wide instead of twice as many -- half the detail the panel could show.
+Every other primitive already works this way: glyph outlines are placed after
+the fit, and paths are flattened after it so zooming subdivides further.
+
+Three things that read as convenience beforehand and turned out to matter:
+
+- The display list is one command per series, so snapshots stay readable --
+  `columns (x, y) wxh n=4096 drawn=200` rather than 800 near-identical rects.
+- The scene file carries the series rather than its geometry, so a file
+  recorded on a 1x machine still holds the samples a 2x machine can resolve.
+- Hit-testing and semantics see one control, which is what a waveform is.
+
+Decimation reduces by min and max rather than averaging, because a waveform
+exists to show its peaks; a zero-width span still draws a centre line, because
+silence should read as silence rather than as nothing.
+
+## The G-buffer was premultiplied and blended again
+
+Every fragment shader wrote its second target as
+
+```wgsl
+out.gbuffer = vec4<f32>(elevation, emissive, material, alpha) * alpha;
+```
+
+while both targets used `BlendState::ALPHA_BLENDING`, which computes
+`src * src.a + dst * (1 - src.a)`. So the alpha was applied **twice**: once in
+the shader and once by the blender.
+
+The G-buffer does not carry colour. It carries an **elevation in pixels**, an
+**emission strength** and a **material index**, and alpha-blending those is
+already the coverage-weighted average they want — provided they are written
+straight, exactly as the albedo target does. Premultiplying is the mistake, and
+it was in all four shaders: rects, glyphs, strokes and fills.
+
+Opaque primitives were unaffected, because `1 x 1 = 1`, which is why nothing
+looked obviously wrong. What was wrong was **every antialiased edge and
+anything with alpha below one**: at half alpha an emitter came out at a quarter
+strength, and edge pixels lost their relief and had their material index pulled
+toward zero — toward the default material — manufacturing a spurious normal
+gradient at every boundary in the frame.
+
+Fixed by dropping the `* alpha` and putting the alpha in `.w` so the blender
+does the one multiply it is there to do.
+
+### The measurement took three attempts, and the first two lied
+
+Worth recording, because each failure looked like a passing test.
+
+1. **A confounded baseline.** Comparing an emitter against a *plain* rect of a
+   different colour meant the albedo changed between the two, so the ratio
+   measured albedo and emission together. It reported a negative gain.
+2. **Reading sRGB bytes as if they were light.** The target is
+   `Rgba8UnormSrgb`, so the hardware encodes on write. Differencing the raw
+   bytes gave 0.44 — close enough to a half to pass a loose assertion, and not
+   a ratio of anything.
+3. **Clipping.** With the emission at 6.0, the indicator strength, the full
+   case saturated the 8-bit target while the half case did not, so the ratio
+   was between two differently-clamped numbers.
+
+Only with a matched backdrop colour, an sRGB decode on readback, and emission
+turned down to 1.0 did the number resolve: **0.258**, against the 0.25 that
+double multiplication predicts. After the fix, 0.499.
+
+A loose assertion band is what let attempts 2 and 3 pass. The band is 0.45-0.55
+now, which the broken renderer misses by a factor of two.
+
+### And the first test only covered a quarter of the bug
+
+Four shaders had the identical line; a test that drew a rect caught one of
+them. Reverting the fix in the glyph, stroke and fill shaders left the suite
+green. There is a second test over a filled path and a stroke, and both
+mutations are confirmed to fail it.
+
+## Subtree dimming
+
+`layer_panel.slint` greys out disabled and muted rows with `opacity`. This file
+previously carried that as an open design question — "alpha-compositing an
+already-lit subtree fights the deferred pass; the physically honest version is
+an irradiance multiplier" — and it is now built as `Surface::dim`, a **radiance
+multiplier**: diffuse, specular and emission all scale together, so a muted
+row's indicator goes out with it. It multiplies down the tree, so a control
+inside a dimmed row is dimmed without knowing it.
+
+### Why not just scale the colour
+
+Because it is measurably wrong, and wrong in the direction that defeats the
+point. A dielectric reflects a few percent of the key specularly whatever its
+albedo, so that sheen does not scale with the paint and becomes a larger share
+as the surface darkens. Lit-then-dimmed against dimmed-paint-then-lit, on this
+theme:
+
+| colour | d | scale the paint | dim the light | error |
+| --- | --- | --- | --- | --- |
+| `#27272d` backdrop | 0.4 | `#232326` | `#1c1c1f` | **+49%** |
+| `#343434` chassis | 0.4 | `#292929` | `#232323` | **+33%** |
+| `#3f3f3f` panel | 0.4 | `#2f2f2f` | `#2a2a2a` | +25% |
+| `#9898a8` legend | 0.4 | `#65656f` | `#63636d` | +4.5% |
+
+Six or seven sRGB levels on exactly the dark panel colours a plugin is made of,
+all of them *under*-dimmed. It is nearly right on light surfaces, and exactly
+right on metals — for a metal the albedo *is* the specular reflectance, so
+scaling it scales both terms.
+
+### It needed a third render target
+
+All four G-buffer channels were taken: elevation, emission, material id, and
+the blend alpha. Dimming has to reach the **lit** result, and the lit result is
+`diffuse + spec + ambient_spec + emission` where the two specular terms come
+from the material table rather than from anything per-fragment — so there was no
+way to fold it into what was already written.
+
+So: a third attachment, `Rgba16Float` like the others, carrying the factor in
+`r` and the coverage in `a` so it blends the same way. Cleared to **1.0, not
+0.0** — a pixel nothing drew is undimmed, not blacked out. `deferred_fs`
+samples it and multiplies once.
+
+The plumbing found a free slot rather than needing one: `surface.w` in the
+glyph, stroke and fill instances carried `profile_kind`, which none of those
+three shaders has ever read. It carries the dim factor now. Rects use the spare
+`misc.y`.
+
+## Ambient occlusion
+
+Ported from `synth4-gui/src/postfx.rs`. This file called it "the one real
+regression against the Slint pipeline", which was wrong — see "What the old
+post-chain still has that this does not", below. It was the most *important*
+one. It is horizon marching over the
+elevation field the deferred pass already samples for its normals, so it costs
+extra taps rather than a second geometry pass: four steps along the key for the
+cast shadow, and four directions at 0.4 of the reach for the omnidirectional
+half. `Lighting::ao_strength` and `ao_radius` control it, 0.7 and 2.3 px.
+
+Three things are different from the shader it replaces, and all three are
+improvements rather than translation:
+
+- **No magic gain.** The old shader multiplied the raw occlusion by seven,
+  because its heights were normalized and the ratio meant nothing. Elevation is
+  in logical pixels here and so is the step, so `(rise / run)` is the tangent of
+  the horizon angle and a 45-degree bank occludes at 1.0 by construction.
+- **Light is attenuated, not the pixel.** The old shader multiplied the finished
+  colour, which conflates a cast shadow with a crease. Here the key march
+  attenuates the key term and the short marches attenuate the ambient term,
+  separately.
+- **Emission is not occluded.** A lamp in a crease is still a lamp. The old
+  shader dimmed its own indicators wherever they sat in a recess.
+
+A flat surface has no horizon, so occlusion is exactly zero there and the rig's
+normalization — flat front-facing surface returns its albedo — survives
+untouched. That is asserted rather than assumed, because an AO that leaked a
+constant would shift every colour in the theme.
+
+### The rig's two angles, and which half of AO each one drives
+
+Asked directly — does it occlude in the direction the sun suggests? — the first
+version answered *yes for azimuth, no for elevation*, and had two further
+couplings backwards. All three are fixed:
+
+- **Elevation now sets shadow length.** A point is shadowed when the horizon
+  rises above the light, so the horizon slope is measured against
+  `tan(elevation)`. It was measured against 1, which is tan(45 degrees): the
+  key's altitude was normalized out of the direction and never came back, so
+  raising the sun overhead shaded surfaces differently but never shortened
+  their shadows. At the rig's 55 degrees it was over-shadowing by about 30%.
+- **The crease darkening no longer moves with the key.** The four ambient
+  directions were `base + k*90` degrees, so the whole sample set rotated as the
+  light moved and a fixed piece of geometry changed its own occlusion when only
+  the sun did. Ambient light is the sky, not the sun; the directions are fixed
+  screen axes now.
+- **A head-on key no longer turns occlusion off.** The `flat_len > 1e-4` guard
+  is real — a key at 90 degrees has no direction to cast along — but it wrapped
+  both halves, so at that elevation creases stopped darkening too.
+
+The short version of the model: **azimuth points the shadow, elevation sets how
+far it reaches, and the crease darkening ignores both.**
+
+### A mutation found a modelling bug, not a test gap
+
+Multiplying emission by the ambient visibility should have failed a test and
+did not, and the reason was not the test. The ambient directions were
+`base + 90/180/270` degrees — the structure the Slint shader implies — which
+has a blind spot **exactly along the key**. The old shader got away with it by
+recovering the missing direction through `max(keyOcc, ambOcc)`; splitting them
+apart, as the physical reading requires, exposes the hole. A crease directly
+under a step got no ambient occlusion at all.
+
+Fixed by marching four directions including the key's own. The test that now
+guards it probes *both* sides of a step, because a version with the blind spot
+still darkens the top and looks entirely correct.
+
+Mutations confirmed to fail, eleven of them: dropping either half of the
+attenuation, occluding emission, marching away from the light instead of toward
+it, dropping the distance divide, ignoring the strength parameter in either
+term, reinstating the blind spot, ignoring the elevation, rotating the ambient
+axes with the key, hardcoding the shadow direction, and guarding both halves on
+the head-on test.
+
+Three of those needed the *test* rebuilt rather than added to, and each failure
+was a fixture that could not tell the difference:
+
+- A full-width horizontal step is found by any direction with a y component at
+  all, so it cannot distinguish the real shadow direction from "upwards". The
+  rig's azimuth was 7 degrees then, which is nearly upwards, so the default made
+  it worse. Fixed by lighting the same step from the side and asserting it casts
+  almost nothing.
+- Four directions at 90-degree spacing are invariant under a quarter turn, so
+  comparing azimuth 7 against 97 agrees whether or not the set rotates.
+- And occlusion that clamps to 1 is the same however it got there, so a
+  5-pixel step saturates and hides any difference in reach. The invariance test
+  needed an upright step, a wider radius, and a probe placed between what an
+  aligned axis can see and what one at 45 degrees can.
+
+## The showcase, and the bug it found
+
+`fairlightui-view/examples/showcase.rs` puts every capability on four tabbed
+pages. It exists to be read as much as run, and it earned its place immediately
+by finding a divergence nothing else covered.
+
+**An emitter's lens was not dark on the GPU.** `LENS_REFLECTANCE` — an
+indicator returns 15% of what falls on it, which is what makes a cyan LED read
+as a dark window until it lights — was applied in `shade_flat`, the CPU
+reference, and **not in the shader**. `the_cpu_preview_predicts_the_gpu` walks
+ordinary surfaces only, so nothing noticed. At 0.2x the preview said `#357b9b`
+and the renderer said `#59d2ff`.
+
+It surfaced as a *design* problem rather than a numerical one: an emission ramp
+of 0.2, 0.5, 1 and 2 came out as four identical bright swatches, because the
+diffuse term was swamping the emission before it could vary. Fixing the shader
+made the ramp read, and made the compressor demo's own swatch strip ramp for
+the first time.
+
+**Three earlier tests broke, correctly.** They measured emission by
+differencing an emitter against plain paint, which is only valid while emission
+is purely additive. A lens changes the diffuse term too, so the unlit reference
+is now a *barely* lit lens rather than an ordinary surface.
+
+### The constants are generated now, not copied
+
+Asking whether the two 0.15s could be linked turned up that it was never one
+constant. Four numbers were written out on both sides of the CPU/GPU boundary:
+
+| | |
+| --- | --- |
+| `lighting::LENS_REFLECTANCE` | how much of the key an indicator's lens returns |
+| `surface::DIELECTRIC_F0` | reflectance a dielectric's specular term is built on |
+| `output::START_COMPRESSION` | where the SDR tone curve stops being the identity |
+| `output::DESATURATION` | how hard it pulls toward the peak channel above that |
+
+Two of them are 0.15 and unrelated, which is exactly the arrangement in which
+someone changes one and "fixes" the other.
+
+`shader_source()` now formats them from the Rust definitions and prepends the
+result to `shaders.wgsl`, so there is one definition and the shader reads it.
+Verified by changing each constant in Rust and watching the rendered pixels
+follow — and, with the preamble bypassed, watching the two sides diverge.
+
+The cost is that `shaders.wgsl` no longer compiles standalone: a bare `naga`
+run reports the four names undeclared. That is said at the top of the file, and
+it is the better trade — writing them out twice is what let the lens go missing
+from the shader in the first place.
+
+`{:?}` rather than `{}` for the f32 literals, so what reaches the shader reads
+back to the same bits. An abbreviated decimal would put the drift straight
+back.
+
+The other thing building it exposed was less interesting but worth saying: the
+first version of three pages was nearly invisible, because a panel-coloured
+block on a panel has no edge until something lights it. Giving the sample
+blocks relief fixed it — which is the argument for the whole toolkit, so it may
+as well be the first thing the page shows.
+
+## What the old post-chain still has that this does not
+
+Prompted by asking whether an emitter lights what is next to it. It does not,
+and measurably so: a lamp driven to 12x diffuse white — `Emission::ALARM` —
+changes the panel one pixel away by **exactly zero**, at every distance out to
+40 px. `emission` is `albedo.rgb * g.g` and `irradiance` comes only from the
+globals, so nothing in the deferred pass reads a neighbour's emission. It does
+read a neighbour's *elevation*, for normals and for occlusion, so the machinery
+for a neighbourhood gather is already there.
+
+Two separate absences hide behind that one question:
+
+- **Local illumination — never existed.** A lamp acting as a light source for
+  the geometry around it is one-bounce screen-space GI, and neither pipeline has
+  ever done it. Not a regression, and a real feature if wanted: inject emissive
+  pixels into a low-resolution irradiance buffer and add it to the ambient term,
+  which is the same place occlusion already attenuates.
+- **Bloom — a regression this file missed, now ported.** See below.
+
+The full list of what `postfx.rs` does and this does not, bloom now excepted:
+vignette, film grain, fresnel rim lighting, and output dither. Occlusion and specular are
+ported and improved on. Of the rest, dither is the one with a correctness
+argument — an 8-bit target banding a dark gradient is visible, and this
+renderer composites in `Rgba16Float` and then quantises with nothing to break
+up the steps.
+
+## Bloom
+
+A mip chain: halve the frame five or six times, then walk back up adding each
+level into the one above with a tent filter. About **0.24 ms** of a 16.7 ms
+frame at 800x200 on an integrated GPU.
+
+Two things are different from the Slint pipeline it replaces, and both matter:
+
+- **It thresholds at diffuse white, and that is a consequence of the model
+  rather than a tuned number.** `Albedo` cannot exceed 0.9, so no ordinary
+  surface reaches 1.0 and only emitters and specular glints bloom. `postfx.rs`
+  thresholded at 0.45 of a 0-to-1 luminance, which had no such meaning and
+  caught pale paint.
+- **It is added before the output transform, not screen-blended after it.**
+  Glow is light, so it should be tone mapped with everything else: a panel with
+  headroom then shows it as intensity and one without rolls it off, which is
+  the rule the rest of the renderer already follows.
+
+### One blur is not a glow
+
+The first version was a single separable blur at one width, and it looked
+**blocky, with vertical streaks**. Convolving a lit shape with a finite kernel
+gives a blurred *box* that stops dead where the kernel's support ends: a 16 px
+emitter measured 217, 108, 47 (background) across four pixels and then nothing.
+On a tall meter that hard-edged halo reads as a streak down each side.
+
+Summing blurs at doubling widths has no edge — it approximates the power law a
+real lens scatters by. The same emitter now falls off smoothly over seventy-odd
+pixels. `a_glow_falls_off_smoothly_and_has_no_edge` pins monotonicity, a
+falloff that never loses half its remaining brightness in one step, a tail that
+reaches, and a near field that is still peaked rather than washed.
+
+**Three things in the first mip version were wrong, and measuring found all
+three.** Each had a confident comment attached:
+
+- **A four-tap box downsample**, on the belief that one bilinear tap "misses
+  three quarters of the source". It does not: at a halving, a tap at the centre
+  of a 2x2 block averages exactly those four. Measured against a deliberately
+  naive version, the glow was *identical to the digit*. Now one tap.
+- **Dividing the strength by the level count**, so a small window with fewer
+  levels would not glow less. Measured across 128 px and 256 px frames,
+  unnormalised comes out at **1.006** and dividing takes it to **0.911** — the
+  deepest levels are blurred far enough to add almost nothing, so there was
+  nothing to normalise and the division over-corrected. The test written to
+  justify it stayed; the division did not.
+- **`bloom_radius` keeps the glow steady under zoom.** It does not: the chain
+  gains a whole level whenever the frame doubles, and that alone very nearly
+  does it — ignoring the radius entirely still passed the zoom test. What the
+  radius actually buys is control over the spread, and smoothing over the step
+  between one level count and the next.
+
+### The grant was in the wrong place, and bloom is what proved it
+
+The stated reason for building it — an SDR panel flattens everything past 1.0,
+so bloom is how it still says which of a 6x indicator and a 12x alarm is
+brighter — **did not work**, and a test written to assert it failed flat: `0`
+separation with bloom, `0` without.
+
+`OutputTransform::grant_emission` caps an emitter at what the display can pay,
+and it was being applied **on the CPU, before the G-buffer**. On SDR that cap is
+1.3 however hard a thing is driven, so 6x and 12x were already the same number
+by the time anything could see them. The difference was destroyed upstream of
+the effect that exists to preserve it.
+
+The grant now happens in `deferred_fs`, so the G-buffer carries what was
+*asked* for, and `bloom_cut_fs` adds `albedo * (asked - granted)` — the light
+the display refused to pay as intensity, spent on area instead. That is the
+whole mechanism, and the separation test passes on it.
+
+It also let the showcase's emission cell go back to the strengths an author
+actually writes. It had to be drawn at 0.2/0.5/1/2 because `DIM`, `INDICATOR`
+and `ALARM` arrived as three identical swatches; now the interiors still clip
+and the *halo* carries the ramp.
+
+### Rig lengths have to scale with the fit
+
+`a_zoomed_render_is_the_same_picture_at_higher_resolution` caught this
+immediately: a blur radius fixed in device pixels reaches half as far in scene
+terms at 2x zoom, so the zoomed render stopped being the same picture — 3.3% of
+pixels disagreeing against a 0.3% budget.
+
+`ao_radius` had the same latent flaw and nothing had noticed, because its effect
+is small. Both are lengths in logical pixels that travel *outside* the display
+list, so `DisplayList::fitted` never saw them. `Lighting::scaled(k)` is the
+rule made explicit, and the host applies it beside `fitted`.
+
+## Switching the shading chain off, a layer at a time
+
+The showcase's SHADING row turns each of key, ambient, specular, relief,
+occlusion and bloom off on its own. It is the first thing resembling M1d's "rig
+controls", and it needed almost nothing: four of the six were already
+magnitudes on `Lighting` that go to zero, and the two that were not are
+worth having anyway.
+
+- **`Lighting::specular`** multiplies both specular terms. The question "what is
+  the sheen doing to this palette" is one an author has when a theme looks
+  washed out, and `postfx.rs` had the same knob.
+- **`Lighting::relief`** scales the elevation field where normals are derived
+  from it, so 0 faces every normal front and the whole frame shades as if it
+  were painted. That is the toolkit's central claim made switchable, and it
+  reads immediately: the four profiles collapse into four flat rectangles and
+  the five material domes into five discs.
+
+  Deliberately independent of `ao_strength`, which reads the elevation field
+  directly rather than through a normal — so occlusion survives relief being
+  switched off, and the two can be told apart.
+
+All six off is **dark, not flat**: with no key and no ambient there is nothing
+to return and only emitters are left. The row goes dark with everything else,
+and stays clickable, because hit-testing reads the semantics plane and does not
+care how lit a control is.
+
+One thing the row itself taught: six lit accent buttons in a row is a great deal
+of glare once bloom exists, and the eye reads them as the subject rather than as
+chrome. The toggles use about a tenth of an indicator's drive. An indicator says
+"this is happening"; a switch says "this is on", and that wants far less light.
+
+## `Profile::Groove` is not an inverted bevel
+
+Reported from the showcase: the groove looked odd — inset by its occlusion but
+partly outset by its shading. It is, and the cause is the profile rather than
+the render.
+
+    bevel  +3:  edge  0.0 -> interior  3.0   ramp rises inward
+    groove -3:  edge -6.0 -> interior -3.0   ramp rises inward
+    bevel  -3:  edge -0.0 -> interior -3.0   ramp falls inward
+
+**A groove's ramp runs the same way a raised bevel's does.** `base * (2 - t)`
+puts the rim at twice the depth of the floor and rises inward from it, so the
+ramp turns away from the key and goes dark at the top edge — the signature of
+something *raised* — while the depth reads as recessed through occlusion. Two
+contradictory cues, which is exactly what was seen.
+
+**What the eye reads as a recess is a lit top edge**, and that needs the ramp to
+fall inward, which is a `Bevel` with a *negative* elevation. Rendered side by
+side, `Bevel(-3)` is unmistakably inset and `Groove(-3)` is not.
+
+So the doc was wrong: "inverted bevel" describes a shape it does not compute.
+Corrected to say what it is — a bevel sunk so its rim is twice as deep as its
+floor, an undercut recess — and to point at `Bevel` with a negative elevation
+for anything that should simply look inset.
+
+The showcase's PROFILE row now shows a bevel at both signs, because the sign is
+what decides raised or sunk and that is the more useful thing to demonstrate.
+
+**Not changed: the formula.** Every use of `Groove` is one logical pixel on a
+meter or slider track, where what shows is the dark line of the undercut and the
+ramp is far too small to read — so the shape is doing no harm where it is
+actually used. Making it a true two-walled channel, or deleting it in favour of
+a negative bevel, both change how the shipping compressor looks, and that is a
+call to make deliberately rather than in passing.
+
+## Materials: five more, and a bug the fifth uncovered
+
+The showcase's material row looked flat, and measurement said why. Four of the
+six standard materials were `metallic 0, specular 0.5` differing only in
+roughness — and for a dielectric, roughness modulates a specular lobe worth 4%
+of the key, so on a lit dome those four spanned 78 to 123 out of 255 and read as
+one material at four polishes.
+
+| material | rough | metal | spec | brightest | range |
+| --- | --- | --- | --- | --- | --- |
+| default | 0.6 | 0 | 0.5 | 86 | 61 |
+| anodised-aluminium | 0.4 | 0 | 0.5 | 123 | 98 |
+| matte-plastic | 0.75 | 0 | 0.5 | 78 | 54 |
+| satin-paint | 0.55 | 0 | 0.5 | 90 | 66 |
+| lens | 0.15 | 0 | 0.6 | **253** | 228 |
+| bare-aluminium | 0.25 | **1** | 0.5 | **255** | 221 |
+
+Only the two axes that actually move something — very low roughness, or
+metallic — produced a distinct surface. So five were added at the ends of those
+axes: `rubber` (0.92 rough, 0.35 specular, below the ordinary 4%, which is what
+makes it read as dead rather than merely rough), `gloss-lacquer` and `glass`
+(coatings, which `specular`'s own doc allows above 4%), and `cast-metal` and
+`polished-metal`.
+
+**Metal colour was the biggest thing going unused.** A metal's base colour *is*
+its specular reflectance, so gold, copper and chromium look nothing alike — and
+`lighting::metal_f0` has had all of them measured since M0 with only aluminium
+exposed. `GOLD_METAL`, `COPPER_METAL` and `STEEL_METAL` now sit beside
+`BARE_METAL`, and the material only says how polished a thing is.
+
+### The material id is interpolated, and it showed
+
+Adding those made a real defect visible: every rubber dome had a **dashed dark
+ring** around its antialiased rim.
+
+The G-buffer carries the material as an *index*, in a channel alpha-blended
+like every other, so a partly covered edge pixel gets an id **between** the two
+materials. There is no average of "rubber" and "glass". With the old table it
+never mattered — the dielectrics were 0 to 4 and the sole metal was 5, so no
+pair in use straddled anything. A rubber dome at id 6 on a plastic panel at id 2
+crossed **id 5, bare-aluminium**, and a metal has no diffuse term, so the dark
+rubber colour read as specular reflectance came out near black.
+
+Isolated by rendering the same dome at ids 2, 3 and 6 over the same panel: only
+the one four steps away, crossing the metal, had the ring.
+
+Fixed for now by **ordering the table so an in-between id is a material
+genuinely in between** — every dielectric before every metal, roughest to
+smoothest within each group, pinned by `dielectrics_come_before_metals`. That is
+the best an index can do and it removes the visible artifact.
+
+**The real fix is to stop storing an index**, and that is the next section.
+
+## The G-buffer carries a material's numbers, not its id
+
+An index cannot be blended. Ordering the table bought a frame free of the
+artifact but not a rule, because the next material anyone inserts can put a
+metal back between two dielectrics. Roughness, metallic and specular each
+interpolate to something true, so the buffer now carries those three and the
+`MaterialId` stops at the instance builder.
+
+The channels were already there, and the fit is exact:
+
+| target | before | after |
+| --- | --- | --- |
+| gbuffer | elevation, emissive, **material id**, alpha | elevation, emissive, **roughness**, alpha |
+| dim | dim, unused, unused, alpha | dim, **metallic**, **specular**, alpha |
+
+`material_of` resolves the id in `build_instances`, `build_glyphs` and
+`build_strokes`; the shader reads the three numbers where it used to index a
+uniform. That retires the 256-entry material UBO, its bind-group entry, the
+layout entry, and a `write_buffer` every frame. `MaterialTable::CAPACITY`
+survives, because a `MaterialId` is still one byte -- but nothing downstream of
+the instance builders reads that byte, so the doc that blamed the G-buffer for
+the cap was corrected.
+
+The glyph and stroke instances each grew a `material` attribute to carry
+metallic and specular. Glyphs had two spare floats in `range.zw` but a varying
+is clearer than a reused slot, so both got their own `vec4`.
+
+**What it looks like.** Every metal dome in the showcase's second row had a
+bright-and-dark dashed ring around its rim; all five are clean. The whole frame
+moves a little (max channel delta 10 out of 255) for two reasons worth
+separating: thin strokes and glyph edges are mostly *edge* fragments, so their
+shading was the most wrong and gained the most; and a fragment no primitive
+covers now has `specular 0` rather than default-material `0.5`, so the bare
+backdrop stopped returning a faint sheen it had no surface to return.
+
+**What pins it.** `an_instance_carries_a_materials_numbers_and_not_its_id`
+builds the same material at two different ids -- once at 1, once at 41 -- and
+asserts the instances are byte-identical. If an id leaks back into the buffer
+the two differ by exactly that id. Four mutations were each killed: the id
+restored to the roughness slot, metallic zeroed, specular pinned at 0.5, and
+metallic and specular swapped.
+
+## Anisotropy: brushed and turned metal
+
+A grain is the one material axis an audio panel actually wants that roughness
+cannot fake. `Material` gained `anisotropy`, a 0-to-1 strength, and `Grain`,
+which is either `Linear(radians)` or `Radial`.
+
+`anisotropy` **spends** the highlight's width rather than adding any. Burley's
+mapping splits the GGX alpha into `ax = a / aspect` and `ay = a * aspect` with
+`aspect = sqrt(1 - 0.9 * anisotropy)`, so `ax * ay` is invariant: a brushed
+surface stretches its highlight into a streak without becoming brighter.
+`a_grain_spends_the_lobes_width_rather_than_adding_to_it` pins the invariant,
+and it earned its keep immediately -- the first version clamped `ax` at 1.0,
+which moved the lobe's area by 11% at roughness 0.7 and the test caught it.
+
+The anisotropic distribution replaced the isotropic one outright rather than
+sitting behind a branch, because at `ax == ay` the two are the same function.
+Proving that took care: written the textbook way as
+`1 / (PI * ax * ay * d * d)` the guard clamps a different quantity than the
+isotropic form's, and at roughness 0.04 that alone moved the peak by a factor
+of 48000. Scaling through by `ax * ay` makes them agree term for term, guard
+included. `the_anisotropic_lobe_reduces_to_the_isotropic_one` pins it, and the
+showcase re-rendered afterwards differs by at most 1/255 on a handful of
+pixels -- float reassociation, nothing structural.
+
+The visibility term stays isotropic. That is a deliberate approximation, not an
+oversight: the distribution is what gives a brushed surface its streak, and
+Smith's anisotropic form would need the whole term rewritten away from the
+Schlick-k approximation this shares with the CPU preview.
+
+### A grain is an orientation, not a heading
+
+Which is why the buffer carries it at **double angle**. At plain angle a
+horizontal grain is 0 and its own equal is PI, so an antialiased edge between
+two identically brushed panels would average them to PI/2 -- perpendicular to
+both. Doubling makes the two coincide, and it gives the right answer where they
+genuinely differ: two grains at right angles average to zero length, which is
+no grain, which is what crossed brushing looks like. This is the same lesson as
+the material id, one level down -- what goes in a blended channel has to be a
+quantity whose average means something.
+
+The strength rides in the vector's length, so one 2-channel write carries both.
+The mode does not reach the buffer at all: the *instance* says radial or linear
+in the sign of its strength, and the forward pass resolves it, so what blends
+is only ever a resolved direction.
+
+**Radial is resolved per fragment about the primitive's own rect.** Not the
+instance's quad -- a stroked path is split into bands, and turning about each
+band's quad would restart the pattern at every band boundary. Doubling a
+vector's angle needs no trig (`cos 2a` is `(x^2-y^2)/r^2` and `sin 2a` is
+`2xy/r^2`), and the quarter turn that makes the grain run *around* the centre
+rather than out from it is a negation once doubled.
+
+### What pins it
+
+- `the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too` renders a flat
+  rect at three grain angles and matches each against `shade_flat` within a
+  level, then asserts the three do not render alike -- otherwise both sides
+  ignoring the grain would pass.
+- `a_turned_grain_is_the_same_surface_either_side_of_its_centre` is the double
+  angle end to end: opposite points of a turned cap are the *same* grain, so
+  they must render identically, and a quarter turn away must not. It also
+  checks the turned grain matches the *perpendicular* brushing rather than the
+  parallel one, which is the only thing that would notice the quarter turn
+  going missing -- without it a knob cap's ring becomes a starburst.
+- Seven mutations killed: the angle not doubled, the linear grain dropped, the
+  radial grain dropped, the radial half turn dropped, the two axes swapped,
+  `anisotropy_axes` ignoring its argument, and `sign()` in place of the select
+  that recovers the tangent -- `sign(0)` is 0, which for a grain straight up
+  the screen would give a zero-length tangent.
+
+Writing that first test cost a wrong assumption first: a pixel's centre sits at
+a half integer, so the pixel opposite `x` in a full-bleed rect is `W - 1 - x`
+and not `W - x`. Mirroring about `W / 2` leaves the pair one pixel apart, which
+on that surface is a couple of degrees of grain and seventeen levels of grey.
+
+### The CPU preview cannot answer for a radial grain, so it averages
+
+`flat_specular` describes a flat surface with no extent, and a radial grain has
+a different direction at every point of one. Measured across the grain angle at
+roughness 0.25 the response spans 0.246 to 0.974 -- so previewing along any one
+axis is wrong by up to 47%, and the first version of this did exactly that with
+a doc comment claiming it was within a few percent. The test disagreed.
+
+It reports the mean over 32 angles instead, which is the area average of a
+turned cap rather than a fudge: on a full annulus every angle occurs equally
+often. That mean tracks the isotropic response to within about 1% for light
+brushing and drifts to 17% at the strongest, because conserving the lobe's
+*area* does not conserve a nonlinear response to it.
+
+### It cost a fourth render target, and that turned out to be the story
+
+There was nowhere to put two more channels. The three targets were exactly full
+after the material refactor, and the alphas are not spare -- each is its own
+target's blend factor.
+
+The fourth target is priced, and the number is not small:
+
+| viewport | three targets | four | delta |
+| --- | --- | --- | --- |
+| 1800x1120 | 9.87 ms | 13.05 ms | +3.2 ms (+32%) |
+| 900x560 | 1.76 ms | 2.69 ms | +0.9 ms (+53%) |
+| 450x280 | 1.00 ms | 1.01 ms | none |
+
+**It tracks area, not primitives.** Going from one dome to a thousand is worth
+about 0.4 ms; doubling each side of the viewport is worth five times the whole
+frame. That is not the shading -- it is the per-frame render target allocation
+this file has flagged as unmeasured since M1c, now measured at roughly **1.7 ms
+per megapixel per frame per target**, far more traffic than writing and reading
+one can explain. There are five full-res `Rgba16Float` attachments plus the
+bloom chain, all created from scratch on every `render`.
+
+So the honest reading is that anisotropy did not cost 32% of a frame; it made
+visible a fixed 1.7 ms/MP that all five targets have always been paying.
+Caching them across frames, keyed by size, is the fix and would pay for this
+several times over. `examples/target_cost.rs` is the harness.
+
+## The lens factor was a threshold on a blended channel
+
+Third instance of the same defect, found by putting a glow on the showcase's
+waveform and getting something worse than no glow.
+
+An indicator is a dark tinted window: the colour authored for it is the light
+it *emits*, and the lens gives back only `LENS_REFLECTANCE` of what falls on
+it, which is what keeps an idle LED from reading as a cyan sticker. The
+deferred pass decided that with
+
+```wgsl
+let reflect = select(1.0, LENS_REFLECTANCE, g.g > 0.0);
+```
+
+and `g.g` is the emission channel *after blending*, so the test is true of any
+pixel an emitter so much as clips. A fragment one fifth covered had the whole
+of its diffuse crushed to 15%, four fifths of which belonged to the panel
+behind it. **Every emitter wore a dark rim**, measured on the waveform at 34
+against a background of 66 -- half the panel's brightness, immediately outside
+a line that was supposed to be glowing.
+
+The fix is the one this file has now written three times: decide it in the
+forward pass where `emissive` is still the instance's own, and write the
+resulting *fraction* for the blender to average. A fifth-covered edge then gets
+`0.2 * 0.15 + 0.8 * 1.0`, which is what coverage weighting means. It went in
+the fourth target's spare channel, which anisotropy had left free -- `dim` grew
+the same way.
+
+**The clear value matters and no existing test could see it.** That channel
+clears to 1, since a surface nothing drew returns all of what falls on it;
+clearing it to 0 puts the same rim on the *outside* of every shape meeting the
+uncovered background. Every test scene has a full-bleed backdrop, so the clear
+never survives to be blended with, and it was the one mutation of three to
+survive. `a_shape_over_nothing_keeps_its_colour_as_coverage_falls` covers it by
+drawing over an empty root and dividing the premultiplied colour back out by
+alpha -- which has to be constant, and halves at each step when the clear is
+wrong. That test needed one correction of its own: the target is
+`Rgba8UnormSrgb` and the hardware encodes on write whichever transform ran, so
+the bytes had to be decoded before the division meant anything.
+
+## Yes, paths can be emissive -- and what a thin one does to bloom
+
+They always could: a stroke writes emission to the channel a rect does, and
+bloom reads the lit result, which has no idea what drew it.
+`every_primitive_writes_the_gbuffer_straight_not_premultiplied` has covered
+strokes and fills at the G-buffer since the premultiplication fix, and
+`a_stroked_path_blooms_like_any_other_emitter` now covers the rest of the
+chain.
+
+What is *not* primitive-independent is how much glow a given emission buys.
+Bloom is a mip chain -- halve the frame five or six times, then walk back up --
+and **a 1.5px stroke is gone after two halvings**, so almost none of its light
+reaches the tight levels and what glow there is comes from the broad ones.
+Measured on the showcase's waveform, at the emission the column series next
+door uses:
+
+| emission | panel at 12px | at 48px |
+| --- | --- | --- |
+| 1.2 (what the columns use) | 66, unchanged | 66, unchanged |
+| 2.5 | 96 | 91 |
+| 4.0 | 127 | 121 |
+| 6.0 | 158 | 151 |
+
+The stroke needs 2.5 where the column series beside it needs 1.8 for a matching
+halo, and turns into a wash past about 4. The extra costs no brightness on an
+SDR panel -- emission above 1.3 is refused as intensity and spent on area,
+which is exactly what bloom is for -- so it is the same line with a wider halo,
+not a brighter one.
+
+### And yes, a column series emits too
+
+Asked because the primitive was missing from the list above, and it was: there
+was no test for it. A series stops being its own thing the moment it reaches
+the GPU -- `Cmd::Columns` expands into one rect instance per column, each
+carrying the series' `Physical` -- so emission, material, grain, elevation and
+dimming all come along by construction.
+
+But *by construction* is what the material index and the lens factor both
+looked like, so `a_column_series_emits_and_blooms_like_a_rect` now covers it,
+and dropping the series' `Physical` in that expansion kills it.
+
+The showcase's series was already emissive at 1.2, which is why the answer was
+yes; it was also why the answer was hard to see, since at 1.2 the halo is
+confined to the blue channel of a blue emitter. It runs at 1.8 now, which
+matches the stroke's halo next door.
+
+**The two halos are the same size and a different shape**, which is the mip
+chain seen from the other side. Measured 8px and 48px above each waveform, the
+series falls off 108 to 65 while the stroke barely falls at all, 91 to 75. A
+comb of bulk still has light in the tight mip levels and gets a halo that hugs
+it; a hairline has only the broad ones, so what it gets is closer to a wash
+that happens to be centred on the line.
+
+## The column series was antialiased, and that was the problem
+
+Asked whether the series could be antialiased. It already was -- `rect_fs`
+computes `coverage = clamp(0.5 - d, 0, 1)` from the same SDF every rect uses,
+and a column's top edge lands at a genuine fractional coverage, measured at 112
+and 224 of 255 on tops half a pixel apart.
+
+**Antialiasing each column independently is what broke it.** Two columns share
+a vertical edge; each covers part of the pixel that edge falls in; and
+compositing two half-covered edges gives three quarters, not one. So the
+*inside* of a solid series was full of holes:
+
+| column width | interior alpha |
+| --- | --- |
+| exactly 1.0px | 255 throughout |
+| a hair under a pixel | a slow fade, 253 250 248 246 ... down to **191** |
+| 1.6px | a comb: 255 194 255 214 214 255 194 ... |
+| 2.5px | a hole every third pixel, **191** |
+
+The fade is the clearest tell. Nothing about a solid block varies across it;
+what varies is the *phase* of the column boundaries against the pixel grid, and
+the coverage lost at each seam tracks that phase.
+
+The fix is not more antialiasing but less of it in the one place it was wrong:
+**the shared boundaries snap to whole pixels**, so adjacent columns meet on a
+pixel edge and each covers whole pixels with nothing to blend. The count is
+`floor` of the width rather than `ceil`, so a column is never asked to be
+narrower than the pixel it has to fill -- with `ceil` a boundary can round onto
+its neighbour, and clamping the width to a pixel then makes columns overlap and
+hide one another.
+
+**The two outer edges stay exactly where the box is.** Nothing abuts them, so
+there the antialiasing is the whole point, and the series still tiles its box.
+That distinction is worth a test each: `a_box_at_a_fractional_offset_still_
+starts_exactly_where_it_is` and `columns_tile_the_box_at_any_width_without_gap_
+or_overlap`, both of which take fractional widths and origins, because every
+test here previously used round numbers and at round numbers the snapping is a
+no-op.
+
+Which is also why nobody had noticed: **the showcase at its default size
+re-renders byte-identical**, its series landing on `cw` of exactly 1.0. Resize
+the window to 1373x854 and the seams appear as dark streaks through the body of
+the waveform. On the row where every column is covered by construction, the
+darkest pixel goes from 242 to 249; where columns differ in height the streaks
+are much plainer than that number suggests.
+
+Two things this costs, both small: a column's width now varies by a pixel when
+`cw` is fractional, which a waveform hides completely and a coarse bar meter
+might not; and a fractional box draws one fewer column.
+
+## What stands between this and a plugin
+
+The toolkit's capability is now ahead of its deployment. `synth4-effects` still
+depends on Slint; nothing in the repo runs on fairlightui, and the compressor
+"port" is a test fixture plus a demo scene. That inverts the priority — the
+risk of adding more capability is finding out late that something structural
+does not work inside a host.
+
+Two things, and only the first is an unknown. Ambient occlusion used to be a
+third and is now ported; see below.
+
+**1. The window.** `synth4-clap/src/gui.rs` already parents a baseview window to
+the DAW and hands it to Slint. Swapping in a fairlightui `Renderer` means
+creating a wgpu surface from baseview's handle, and the versions do not line up:
+
+```
+raw-window-handle v0.5.2   <- baseview, pinned at rev 237d323c
+raw-window-handle v0.6.2   <- wgpu 24 -> fairlightui-gpu
+```
+
+Both are in `Cargo.lock` today, and the traits are incompatible, so baseview's
+handle cannot be handed to wgpu as it stands. This is exactly the deferred
+baseview upgrade §3A.3 records, left over from dropping OpenGL for wgpu. Either
+bump baseview to a rev on 0.6, or translate the handle by hand — small, but
+unsafe, and worth knowing which is needed. **Spike this before anything else:
+it is the one remaining thing that could change the plan.**
+
+**2. The CLAP adapter**, carried over from M3. `Begin`/`End` map to
+`begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot record
+automation from the UI. Fully specified, small.
+
+The compressor's config and FX views are also unported. They are further grids
+of `config_slider`, covered by its own snapshot, and mechanical.
+
+## Post-MVP, in rough order of what unblocks most
+
+Scroll and virtualization (one feature, §2.2) unblocks `synth4-wt-app` and the
+browser. Then subtree dimming, an image primitive if columns has not retired the
+need, animation, and text input. M1d — the viewer as a tool, with file watch and
+hot reload, rig controls and a G-buffer inspector — remains unbuilt and would
+pay for itself during the pixel work.

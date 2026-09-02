@@ -1,0 +1,1008 @@
+// The fragment and vertex shaders. **Not standalone**: `shader_source()` in
+// `lib.rs` prepends the constants this shares with `fairlightui-core`, so a
+// bare `naga shaders.wgsl` will report `LENS_REFLECTANCE` and friends
+// undeclared. That is deliberate — writing them out twice is what let the lens
+// go missing from this file for as long as it did.
+
+// fairlightui rendering, in three passes.
+//
+//   1. rect      instanced rounded rects -> albedo + G-buffer (MRT)
+//   2. deferred  G-buffer -> lit HDR linear
+//   3. output    HDR linear -> whatever the display can show
+//
+// The split is the point: pass 1 knows shapes and nothing about light, pass 2
+// knows light and nothing about shapes, and pass 3 knows the display and
+// nothing about either.
+
+// ---------------------------------------------------------------------------
+// Shared
+// ---------------------------------------------------------------------------
+
+struct Globals {
+    // Viewport in physical pixels.
+    viewport: vec2<f32>,
+    // Unit vector toward the key light; z points out of the screen.
+    key_dir: vec3<f32>,
+    key_intensity: f32,
+    ambient: f32,
+    exposure: f32,
+    // 0 = SDR (PBR Neutral without its toe), 1 = HDR, 2 = linear passthrough.
+    output_mode: u32,
+    // Multiples of diffuse white the display can show.
+    headroom: f32,
+    ao_strength: f32,
+    ao_radius: f32,
+    bloom_strength: f32,
+    bloom_threshold: f32,
+    bloom_radius: f32,
+    specular: f32,
+    relief: f32,
+};
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+// One vec4 per material: roughness, metallic, specular, unused.
+
+// ---------------------------------------------------------------------------
+// Pass 1: rects
+// ---------------------------------------------------------------------------
+
+struct Instance {
+    @location(0) rect: vec4<f32>,          // x, y, w, h in logical px
+    @location(1) radius: vec4<f32>,        // tl, tr, br, bl
+    @location(2) color_a: vec4<f32>,       // linear; solid, or gradient start
+    @location(3) color_b: vec4<f32>,       // gradient end
+    @location(4) grad: vec4<f32>,          // dir.xy, is_gradient, border_width
+    @location(5) border_color: vec4<f32>,
+    @location(6) surface: vec4<f32>,       // elevation, emissive, roughness, profile kind
+    @location(7) misc: vec4<f32>,          // profile param, dim, metallic, specular
+    @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
+    @location(9) grain: vec4<f32>,         // see `grain_vector`
+};
+
+struct RectOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,         // position within the rect, in px
+    @location(1) size: vec2<f32>,
+    @location(2) radius: vec4<f32>,
+    @location(3) color_a: vec4<f32>,
+    @location(4) color_b: vec4<f32>,
+    @location(5) grad: vec4<f32>,
+    @location(6) border_color: vec4<f32>,
+    @location(7) surface: vec4<f32>,
+    @location(8) misc: vec4<f32>,
+    @location(9) clip: vec4<f32>,
+    @location(10) screen: vec2<f32>,
+    @location(11) grain: vec4<f32>,
+};
+
+// Unit quad, two triangles, expanded from the vertex index.
+fn quad_corner(i: u32) -> vec2<f32> {
+    let x = f32((i & 1u) ^ ((i >> 1u) & 1u) * 0u);
+    switch i {
+        case 0u: { return vec2<f32>(0.0, 0.0); }
+        case 1u: { return vec2<f32>(1.0, 0.0); }
+        case 2u: { return vec2<f32>(0.0, 1.0); }
+        case 3u: { return vec2<f32>(1.0, 0.0); }
+        case 4u: { return vec2<f32>(1.0, 1.0); }
+        default: { return vec2<f32>(0.0, 1.0); }
+    }
+}
+
+@vertex
+fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
+    let corner = quad_corner(vi);
+    // Grow the quad by a pixel so antialiasing has somewhere to fall off.
+    let pad = 1.0;
+    let local = corner * (inst.rect.zw + pad * 2.0) - pad;
+    let px = inst.rect.xy + local;
+
+    var out: RectOut;
+    var ndc = px / globals.viewport * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.local = local;
+    out.size = inst.rect.zw;
+    out.radius = inst.radius;
+    out.color_a = inst.color_a;
+    out.color_b = inst.color_b;
+    out.grad = inst.grad;
+    out.border_color = inst.border_color;
+    out.surface = inst.surface;
+    out.misc = inst.misc;
+    out.clip = inst.clip;
+    out.grain = inst.grain;
+    out.screen = px;
+    return out;
+}
+
+// Signed distance to a rounded rectangle. Negative inside.
+fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>) -> f32 {
+    // Pick the radius for the quadrant this point is in.
+    var r = select(radius.w, radius.z, p.x > 0.0);      // bottom: bl, br
+    let top = select(radius.x, radius.y, p.x > 0.0);    // top: tl, tr
+    r = select(top, r, p.y > 0.0);
+
+    let q = abs(p) - half + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
+}
+
+struct RectTargets {
+    @location(0) albedo: vec4<f32>,
+    // R elevation, G emissive, B roughness, A coverage.
+    @location(1) gbuffer: vec4<f32>,
+    // R radiance multiplier, G metallic, B specular, A coverage.
+    //
+    // A third target rather than channels of the second, because the second had
+    // none free and dimming has to reach the *lit* result -- scaling the albedo
+    // instead leaves the specular sheen undimmed, which on dark panels is a 49%
+    // error. Its spare channels then took the two material terms that would not
+    // fit alongside roughness.
+    @location(2) dim: vec4<f32>,
+    // RG the grain vector, B the lens factor, A coverage.
+    //
+    // `dim` grew the same way: a target added for one thing has spare channels,
+    // and what goes in them is whatever else must be *blended* rather than
+    // decided. See `grain_vector` and `lens_reflectance`.
+    @location(3) aniso: vec4<f32>,
+};
+
+// A surface's grain as a vector the blender can average: its direction at
+// double angle, scaled by how strong the grain is.
+//
+// **Double angle because a grain is an orientation, not a heading.** At plain
+// angle a horizontal grain is 0 and its own equal is PI, so an antialiased edge
+// between two identical brushed panels would average them to PI/2 -- a grain
+// perpendicular to both. Doubling makes the two coincide. It also gives the
+// right answer where they genuinely differ: two grains at right angles average
+// to zero length, which is no grain, which is what crossed brushing looks like.
+//
+// `grain.x` is the strength, and **its sign selects the mode**: positive means
+// a fixed direction at `grain.y` radians, negative means radial about the point
+// `grain.zw`, which is what a lathe leaves on a knob cap. Nothing downstream
+// sees the mode -- what reaches the target is the resolved vector -- so the
+// buffer holds no flag to be blended into nonsense.
+fn grain_vector(grain: vec4<f32>, screen: vec2<f32>) -> vec2<f32> {
+    let strength = abs(grain.x);
+    if (grain.x >= 0.0) {
+        let doubled = grain.y * 2.0;
+        return vec2<f32>(cos(doubled), sin(doubled)) * strength;
+    }
+    // The grain runs around the centre, so it is perpendicular to the offset --
+    // a quarter turn, which at double angle is a half turn. Doubling a vector's
+    // angle needs no trig: cos 2a is (x^2 - y^2) / r^2 and sin 2a is 2xy / r^2,
+    // and negating both is the half turn.
+    let offset = screen - grain.zw;
+    let r2 = dot(offset, offset);
+    let turned =
+        vec2<f32>(offset.y * offset.y - offset.x * offset.x, -2.0 * offset.x * offset.y);
+    // Dead centre the grain has no direction, which is true of a turned cap.
+    return select(vec2<f32>(0.0), turned / r2 * strength, r2 > 1e-6);
+}
+
+// How much of the light falling on this surface it returns diffusely.
+//
+// An indicator is a dark tinted window: the colour authored for it is the light
+// it *emits*, and the lens gives back only a fraction of what arrives, which is
+// what stops a cyan LED reading as a cyan sticker when idle.
+//
+// **Decided here, where `emissive` is still the instance's own**, and written
+// as a factor for the blender to average. The deferred pass used to decide it
+// instead, from the emission channel *after* blending -- and a test of the form
+// `g.g > 0.0` is true for any pixel an emitter so much as clips, so every
+// antialiased edge had the whole fragment's diffuse crushed to 15%, including
+// the share belonging to the panel behind it. That is a dark rim around every
+// emitter, measured at 34 against a background of 66 on the showcase's
+// waveform. A fraction blends; a threshold does not.
+//
+// Must match `LENS_REFLECTANCE` in `fairlightui-core::lighting`, which
+// `shade_flat` uses.
+fn lens_reflectance(emissive: f32) -> f32 {
+    return select(1.0, LENS_REFLECTANCE, emissive > 0.0);
+}
+
+@fragment
+fn rect_fs(in: RectOut) -> RectTargets {
+    // Outside the clip in force where this command was emitted.
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let half = in.size * 0.5;
+    let p = in.local - half;
+    let d = sd_round_rect(p, half, in.radius);
+
+    // One-pixel analytic antialiasing on the outline.
+    let coverage = clamp(0.5 - d, 0.0, 1.0);
+    if (coverage <= 0.0) {
+        discard;
+    }
+
+    // Fill: solid or a two-stop gradient along `grad.xy`.
+    var color = in.color_a;
+    if (in.grad.z > 0.5) {
+        let dir = in.grad.xy;
+        // Project onto the gradient axis and normalize to the rect's extent.
+        // The rect projects onto the gradient axis over `extent`, centred on
+        // the middle of the rect.
+        let extent = max(abs(dir.x) * in.size.x + abs(dir.y) * in.size.y, 1e-6);
+        let t = clamp(dot(in.local - half, dir) / extent + 0.5, 0.0, 1.0);
+        color = mix(in.color_a, in.color_b, t);
+    }
+
+    // Border, drawn inside the edge.
+    let border_w = in.grad.w;
+    if (border_w > 0.0 && d > -border_w) {
+        color = in.border_color;
+    }
+
+    // Distance inward from the edge, which is what every profile shapes on.
+    let inward = max(-d, 0.0);
+    let base = in.surface.x;
+    let kind = u32(in.surface.w + 0.5);
+    let param = max(in.misc.x, 1e-6);
+    var elevation = base;
+    if (kind == 1u) {
+        // Dome: a hemisphere over the inscribed extent.
+        let t = clamp(inward / max(min(half.x, half.y), 1e-6), 0.0, 1.0);
+        elevation = base * sqrt(max(t * (2.0 - t), 0.0));
+    } else if (kind == 2u) {
+        // Bevel: ramps up from the edge over `param` pixels.
+        elevation = base * clamp(inward / param, 0.0, 1.0);
+    } else if (kind == 3u) {
+        // Groove: an inverted bevel, deepest at the edge.
+        elevation = base * (2.0 - clamp(inward / param, 0.0, 1.0));
+    }
+
+    // The G-buffer carries *quantities* -- an elevation in pixels, an emission
+    // strength, a material index -- not colours, and it is alpha-blended like
+    // the albedo target. `ALPHA_BLENDING` computes `src * src.a + dst * (1-a)`,
+    // which is already the coverage-weighted average these channels want, so
+    // they are written **straight**. Premultiplying them here applied the alpha
+    // a second time: an emitter at half alpha came out at a quarter strength,
+    // and every antialiased edge lost its relief and its material id along with
+    // it. `a_partly_transparent_emitter_emits_in_proportion_to_its_alpha` pins
+    // it, and had to measure in linear light with a non-clipping emission --
+    // through the sRGB encode, or above 1.0, the ratio is not a ratio.
+    let a = color.a * coverage;
+    var out: RectTargets;
+    out.albedo = vec4<f32>(color.rgb, a);
+    out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, a);
+    out.dim = vec4<f32>(in.misc.y, in.misc.z, in.misc.w, a);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), a);
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Pass 2 and 3: fullscreen
+// ---------------------------------------------------------------------------
+
+struct FsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
+    // One oversized triangle; cheaper than a quad and has no diagonal seam.
+    let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
+    var out: FsOut;
+    out.uv = uv;
+    out.pos = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+    out.pos.y = -out.pos.y;
+    return out;
+}
+
+@group(1) @binding(0) var albedo_tex: texture_2d<f32>;
+@group(1) @binding(1) var gbuffer_tex: texture_2d<f32>;
+@group(1) @binding(2) var tex_sampler: sampler;
+@group(1) @binding(4) var dim_tex: texture_2d<f32>;
+@group(1) @binding(5) var aniso_tex: texture_2d<f32>;
+
+const PI: f32 = 3.14159265;
+
+// Split a GGX roughness into the two the grain runs along and across.
+//
+// Burley's mapping. The grain *spends* the lobe's width rather than adding any:
+// `ax * ay` is `a * a` whatever the strength, so a brushed surface stretches its
+// highlight without also becoming brighter. Must match `anisotropy_axes` in
+// `fairlightui-core::lighting`.
+fn anisotropy_axes(a: f32, anisotropy: f32) -> vec2<f32> {
+    let aspect = sqrt(1.0 - 0.9 * clamp(anisotropy, 0.0, 1.0));
+    return vec2<f32>(a / aspect, a * aspect);
+}
+
+// Anisotropic GGX, given the half vector resolved along the grain, across it,
+// and along the normal.
+//
+// An exact generalisation of the isotropic form, which is why this runs on
+// every fragment rather than behind a branch: at `ax == ay` it agrees term for
+// term, guard included. Scaling by `ax * ay` is what makes that true -- the
+// textbook `1 / (PI * ax * ay * d * d)` clamps a different quantity and at
+// roughness 0.04 that alone moves the peak by a factor of 48000.
+fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -> f32 {
+    let d = ax * ay * ((h_dot_t / ax) * (h_dot_t / ax)
+        + (h_dot_b / ay) * (h_dot_b / ay) + n_dot_h * n_dot_h);
+    return ax * ay / max(PI * d * d, 1e-6);
+}
+
+fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    let gv = n_dot_v / (n_dot_v * (1.0 - k) + k);
+    let gl = n_dot_l / (n_dot_l * (1.0 - k) + k);
+    return gv * gl;
+}
+
+// How much of an emitter's requested drive this display can actually give.
+//
+// Applied here rather than on the CPU, because capping it before the G-buffer
+// throws away what bloom exists to spend: on an SDR panel every request above
+// 1.3 arrives as 1.3, so a 6x indicator and a 12x alarm become the same pixel
+// and nothing downstream can tell them apart again. Mirrors
+// `OutputTransform::grant_emission`.
+fn grant_emission(strength: f32) -> f32 {
+    let over = strength - 1.0;
+    if (over <= 0.0) {
+        return strength;
+    }
+    let budget = (globals.headroom - 1.0) + SDR_EMISSION_ALLOWANCE;
+    return 1.0 + min(over, budget);
+}
+
+// The largest horizon angle found marching the elevation field in one
+// direction, as a slope: `rise / run`, both in logical pixels.
+//
+// The height-map AO in the Slint pipeline this replaces worked the same way but
+// had to multiply the result by seven, because its heights were normalized and
+// the ratio meant nothing. Elevation is in pixels here and so is the step, so
+// the ratio is the tangent of the horizon angle and needs no gain: a 45-degree
+// bank occludes at 1.0 by construction.
+fn horizon(uv: vec2<f32>, h: f32, dir: vec2<f32>, steps: i32, radius: f32) -> f32 {
+    let texel = 1.0 / globals.viewport;
+    var occ = 0.0;
+    for (var i = 1; i <= steps; i = i + 1) {
+        let d = radius * f32(i);
+        // `textureSampleLevel`, not `textureSample`: the implicit-derivative
+        // form may only be called from uniform control flow, and this is inside
+        // a loop inside a branch.
+        let s = textureSampleLevel(gbuffer_tex, tex_sampler, uv + dir * texel * d, 0.0).r;
+        occ = max(occ, (s - h) / d);
+    }
+    return occ;
+}
+
+@fragment
+fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let texel = 1.0 / globals.viewport;
+    let albedo = textureSample(albedo_tex, tex_sampler, in.uv);
+    let g = textureSample(gbuffer_tex, tex_sampler, in.uv);
+
+    // Normal from the elevation field. Screen y grows downward, so the y
+    // gradient is negated to keep the normal pointing out of the screen.
+    let hl = textureSample(gbuffer_tex, tex_sampler, in.uv - vec2<f32>(texel.x, 0.0)).r;
+    let hr = textureSample(gbuffer_tex, tex_sampler, in.uv + vec2<f32>(texel.x, 0.0)).r;
+    let hu = textureSample(gbuffer_tex, tex_sampler, in.uv - vec2<f32>(0.0, texel.y)).r;
+    let hd = textureSample(gbuffer_tex, tex_sampler, in.uv + vec2<f32>(0.0, texel.y)).r;
+    // `relief` scales the height differences, so 0 faces every normal front
+    // and the frame shades as if it were painted flat.
+    let n = normalize(vec3<f32>((hl - hr) * globals.relief, (hu - hd) * globals.relief, 2.0));
+
+    // The material's three numbers, carried per fragment rather than looked up
+    // from a table by an index.
+    //
+    // An index cannot be blended: the G-buffer is alpha-blended like any other
+    // target, so a partly covered edge between two materials used to be shaded
+    // with the id *between* them, and there is no material between rubber and
+    // glass. It picked whatever happened to sit at that number -- a metal, in
+    // the case that made it visible, which has no diffuse term and turned the
+    // rim of every rubber dome near black. These three interpolate, so an edge
+    // is now a surface part way between the two rather than a third one.
+    let dim_g = textureSample(dim_tex, tex_sampler, in.uv);
+    let roughness = clamp(g.b, 0.02, 1.0);
+    let metallic = clamp(dim_g.g, 0.0, 1.0);
+    let specular = clamp(dim_g.b, 0.0, 1.0);
+
+    // Occlusion from the same elevation field the normal came from.
+    //
+    // Two separate things, and they depend on the rig differently. The crease
+    // darkening is the *sky* being blocked, so it does not care where the key
+    // is. The cast shadow is the *key* being blocked, so it cares about both of
+    // the key's angles.
+    var key_vis = 1.0;
+    var amb_vis = 1.0;
+    if (globals.ao_strength > 0.0) {
+        // Four fixed screen axes at reduced reach. Deriving these from the key
+        // azimuth, as this first did, rotated the whole sample set as the light
+        // moved -- so a fixed piece of geometry changed its crease darkening
+        // when only the sun moved, which is not a thing that happens.
+        var amb = 0.0;
+        for (var d = 0; d <= 3; d = d + 1) {
+            let a = f32(d) * 1.5707963;
+            amb = max(
+                amb,
+                horizon(in.uv, g.r, vec2<f32>(cos(a), sin(a)), 2, globals.ao_radius * 0.4),
+            );
+        }
+        amb_vis = 1.0 - clamp(amb, 0.0, 1.0) * globals.ao_strength;
+
+        // A point is in shadow when the horizon rises above the light, so the
+        // horizon slope is measured against `tan(elevation)` -- not against 1,
+        // which is what this did first and which is tan(45 degrees). The key's
+        // altitude was being normalized out of the direction and never coming
+        // back, so raising the sun overhead did not shorten its shadows.
+        //
+        // A key that is exactly head-on has no direction to cast along, and
+        // normalizing its zero-length projection would be a NaN. Only the
+        // shadow is skipped: the sky is still blocked in a crease whatever the
+        // sun is doing.
+        let flat_len = length(globals.key_dir.xy);
+        if (flat_len > 1e-4) {
+            let kd = globals.key_dir.xy / flat_len;
+            let tan_elevation = globals.key_dir.z / flat_len;
+            let occ = horizon(in.uv, g.r, kd, 4, globals.ao_radius)
+                / max(tan_elevation, 1e-4);
+            key_vis = 1.0 - clamp(occ, 0.0, 1.0) * globals.ao_strength;
+        }
+    }
+
+    let l = normalize(globals.key_dir);
+    let v = vec3<f32>(0.0, 0.0, 1.0);
+    let h = normalize(l + v);
+    let n_dot_l = max(dot(n, l), 0.0);
+    let n_dot_v = max(dot(n, v), 1e-4);
+    let n_dot_h = max(dot(n, h), 0.0);
+
+    // A dielectric's colour is diffuse albedo and its reflectance is a few
+    // percent; a metal has no diffuse and its colour *is* the reflectance.
+    let f0 = mix(vec3<f32>(DIELECTRIC_F0 * specular), albedo.rgb, metallic);
+
+    // Recover the grain from the vector the forward pass wrote. Its length is
+    // the strength and its direction is the grain's, at double angle -- so
+    // halving is a square root rather than an `atan2`:
+    // cos t is sqrt((1 + cos 2t) / 2) and sin t is sqrt((1 - cos 2t) / 2),
+    // taking the sign from sin 2t. `sign` is wrong for that last part, since a
+    // grain straight up the screen has sin 2t of zero and `sign` would return a
+    // zero-length tangent.
+    let aniso_g = textureSample(aniso_tex, tex_sampler, in.uv);
+    let grain = aniso_g.xy;
+    let anisotropy = clamp(length(grain), 0.0, 1.0);
+    let unit = grain / max(anisotropy, 1e-6);
+    let cos2t = select(1.0, unit.x, anisotropy > 1e-4);
+    let sin2t = select(0.0, unit.y, anisotropy > 1e-4);
+    let flat_t = vec3<f32>(
+        sqrt(max(0.5 * (1.0 + cos2t), 0.0)),
+        select(1.0, -1.0, sin2t < 0.0) * sqrt(max(0.5 * (1.0 - cos2t), 0.0)),
+        0.0,
+    );
+    // Onto the relief's tangent plane, so a grain on a domed cap follows the
+    // dome rather than the screen.
+    let t = normalize(flat_t - n * dot(n, flat_t));
+    let b = cross(n, t);
+    let axes = anisotropy_axes(max(roughness * roughness, 1e-3), anisotropy);
+
+    let ndf = d_ggx_aniso(dot(h, t), dot(h, b), n_dot_h, axes.x, axes.y);
+    // The visibility term stays isotropic. It is the distribution that gives a
+    // brushed surface its stretched highlight; Smith's anisotropic form changes
+    // the shoulder by a few percent and would need the whole term rewritten
+    // from the Schlick-k approximation this shares with the CPU preview.
+    let vis = smith_g(n_dot_v, n_dot_l, roughness);
+    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    let spec = ndf * vis * fresnel / max(4.0 * n_dot_v * max(n_dot_l, 1e-4), 1e-4)
+        * globals.key_intensity * n_dot_l * key_vis * globals.specular;
+
+    // Energy conservation: light that reflects specularly is not also
+    // available to scatter diffusely, and a metal has no diffuse path at all.
+    let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+    // The lens factor, resolved per instance and averaged by the blender. See
+    // `lens_reflectance`, and note that nothing links its constant to the
+    // model's copy: what keeps them together is
+    // `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and before that test
+    // existed they had already drifted apart.
+    let reflect = aniso_g.z;
+
+    let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
+    let diffuse = albedo.rgb * kd * irradiance * reflect;
+
+    // Ambient specular, standing in for an environment. Without it a metal has
+    // no diffuse path and only a point key to reflect, so it renders black
+    // everywhere the highlight misses -- which is what a mirror in an empty
+    // room actually looks like, and not what a knob should.
+    // Weighted by metalness: a dielectric already gets its few percent from
+    // the key, and adding an environment term on top lifts a near-black panel
+    // far more than it deserves. A metal has nothing else, so it gets it all.
+    let ambient_spec =
+        f0 * globals.ambient * amb_vis * (2.0 - roughness) * metallic * globals.specular;
+
+    // Emission is light the surface makes, so it ignores the lighting -- and
+    // the occlusion with it. A lamp in a crease is still a lamp; the Slint
+    // pipeline this replaces multiplied the finished pixel and dimmed its own
+    // indicators in their recesses.
+    let emission = albedo.rgb * grant_emission(g.g);
+
+    // Dimming multiplies the *radiance*, so diffuse, specular and emission all
+    // go down together. Scaling the albedo instead would leave the specular
+    // sheen at full strength -- a few percent of the key whatever the surface
+    // is made of -- which on a dark panel is a 49% error and reads as barely
+    // dimmed. See `Surface::dim`.
+    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure * dim_g.r;
+    return vec4<f32>(lit, albedo.a);
+}
+
+// Khronos PBR Neutral without its black toe. Below the knee this is the exact
+// identity, which is what lets a palette be authored by eye.
+fn pbr_neutral(c: vec3<f32>) -> vec3<f32> {
+    let start = TONE_START_COMPRESSION;
+    let desat = TONE_DESATURATION;
+    let peak = max(c.r, max(c.g, c.b));
+    if (peak < start) {
+        return c;
+    }
+    let d = 1.0 - start;
+    let new_peak = 1.0 - d * d / (peak + d - start);
+    let scaled = c * (new_peak / peak);
+    let g = 1.0 - 1.0 / (desat * (peak - new_peak) + 1.0);
+    return mix(scaled, vec3<f32>(new_peak), g);
+}
+
+// Soft shoulder above diffuse white, asymptotic to the headroom.
+fn hdr_rolloff(c: vec3<f32>, headroom: f32) -> vec3<f32> {
+    let range = max(headroom - 1.0, 0.0);
+    let over = max(c - vec3<f32>(1.0), vec3<f32>(0.0));
+    let rolled = vec3<f32>(1.0) + range * (over / (over + vec3<f32>(max(range, 1e-6))));
+    return select(c, rolled, c > vec3<f32>(1.0));
+}
+
+@group(1) @binding(3) var lit_tex: texture_2d<f32>;
+
+// --- bloom -----------------------------------------------------------------
+//
+// Three passes over `lit`, all at quarter resolution: keep what is brighter
+// than diffuse white, blur it separably, and add it back. Added *before* the
+// output transform rather than screen-blended after it, which is the difference
+// from the Slint pipeline this replaces: glow is light, so it should be tone
+// mapped with everything else. A panel with headroom then shows it as intensity
+// and one without rolls it off, which is the same rule the rest of the renderer
+// follows.
+
+@fragment
+fn bloom_cut_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(lit_tex, tex_sampler, in.uv).rgb;
+    // Only the part above the threshold spreads; what is below is an ordinary
+    // surface and an ordinary surface does not glow.
+    var excess = max(c - vec3<f32>(globals.bloom_threshold), vec3<f32>(0.0));
+
+    // Plus the light the display refused to pay as intensity. `grant_emission`
+    // caps an emitter at what the panel can show, and on SDR that cap is 1.3
+    // however hard the thing was driven -- so without this term a 6x indicator
+    // and a 12x alarm bloom identically, which is the one case bloom is here
+    // for. Spending the remainder on area is how a panel with no headroom still
+    // says which is brighter.
+    let albedo = textureSample(albedo_tex, tex_sampler, in.uv);
+    let asked = textureSample(gbuffer_tex, tex_sampler, in.uv).g;
+    excess = excess + albedo.rgb * max(asked - grant_emission(asked), 0.0);
+
+    return vec4<f32>(excess * globals.bloom_strength, 1.0);
+}
+
+// One level down the chain.
+//
+// A single bilinear tap, which for a halving is already the correct filter: the
+// sample sits at the centre of a 2x2 source block and bilinear averages exactly
+// those four. This was a four-tap box for a while, on the belief that one tap
+// "misses three quarters of the pixels" -- it does not, at 2x -- and measuring
+// it found no difference at all in the glow it produced. The wider taps in the
+// literature are there for fireflies at high dynamic range, which the threshold
+// here has already dealt with.
+@fragment
+fn bloom_down_fs(in: FsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSample(lit_tex, tex_sampler, in.uv).rgb, 1.0);
+}
+
+// One level back up: a 3x3 tent, added into the larger level with an additive
+// blend. Summing the whole chain this way is what makes the falloff smooth --
+// it is a sum of blurs at doubling widths, which approximates the power law a
+// real lens scatters by, where one blur of any single width gives a blurred
+// *box* with a hard edge where its support ends.
+//
+// The offset is in source texels scaled by `bloom_radius`, and the source
+// halves at every level, so the reach doubles as the chain descends.
+//
+// It is *not* what keeps the glow steady under zoom, which an earlier comment
+// here claimed: the chain gains a whole level whenever the frame doubles, and
+// measuring found that ignoring the radius entirely still passed the zoom test.
+// What the radius buys is control over the spread, and smoothing over the step
+// between one level count and the next.
+@fragment
+fn bloom_up_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let o = (1.0 / vec2<f32>(textureDimensions(lit_tex))) * (globals.bloom_radius / 16.0);
+    let c = textureSample(lit_tex, tex_sampler, in.uv).rgb * 4.0;
+    let edges = (textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(-o.x, 0.0)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(o.x, 0.0)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(0.0, -o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(0.0, o.y)).rgb)
+        * 2.0;
+    let corners = textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(-o.x, -o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(o.x, -o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(-o.x, o.y)).rgb
+        + textureSample(lit_tex, tex_sampler, in.uv + vec2<f32>(o.x, o.y)).rgb;
+    return vec4<f32>((c + edges + corners) / 16.0, 0.0);
+}
+
+/// Added into `lit` with an additive blend, so `output_fs` needs no changes and
+/// no extra binding. Alpha is left alone: it carries coverage, and a glow does
+/// not make an uncovered pixel covered.
+@fragment
+fn bloom_add_fs(in: FsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSample(lit_tex, tex_sampler, in.uv).rgb, 0.0);
+}
+
+@fragment
+fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(lit_tex, tex_sampler, in.uv);
+    var mapped = c.rgb;
+    if (globals.output_mode == 0u) {
+        mapped = pbr_neutral(c.rgb);
+    } else if (globals.output_mode == 1u) {
+        mapped = hdr_rolloff(c.rgb, globals.headroom);
+    }
+    // Alpha carries coverage: zero where no geometry was drawn. That is real
+    // information -- tests use it to assert nothing rendered, and a plugin
+    // host may want to composite. Deciding what an uncovered pixel should
+    // *look* like is the presenter's job, not the renderer's.
+    return vec4<f32>(mapped, c.a);
+}
+
+// ---------------------------------------------------------------------------
+// Pass 1b: glyphs, by the Slug algorithm
+//
+// Coverage is computed analytically from the glyph's quadratic Beziers, in the
+// fragment shader, with no atlas and no distance field. See Appendix A of
+// botdocs/fairlightui-design.md; the magic constant below is from the paper
+// and encodes all eight equivalence classes of a quadratic's y-sign pattern.
+//
+// Only horizontal rays for now. The paper averages two axes for better
+// isotropy at a cost; one axis is the conservative starting point and the
+// place to look first if small text reads unevenly.
+// ---------------------------------------------------------------------------
+
+struct GlyphInstance {
+    @location(0) rect: vec4<f32>,      // screen quad: x, y, w, h
+    @location(1) origin: vec4<f32>,    // pen x, baseline y, font size px, _
+    @location(2) range: vec4<f32>,     // first curve, curve count, _, _
+    @location(3) color: vec4<f32>,
+    @location(4) surface: vec4<f32>,   // elevation, emissive, roughness, dim
+    @location(5) clip: vec4<f32>,
+    @location(6) material: vec4<f32>,  // metallic, specular, _, _
+    @location(7) grain: vec4<f32>,     // see `grain_vector`
+};
+
+struct GlyphOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) screen: vec2<f32>,
+    @location(1) origin: vec4<f32>,
+    @location(2) range: vec4<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) surface: vec4<f32>,
+    @location(5) clip: vec4<f32>,
+    @location(6) material: vec4<f32>,
+    @location(7) grain: vec4<f32>,
+};
+
+@group(2) @binding(0) var curve_tex: texture_2d<f32>;
+
+@vertex
+fn glyph_vs(@builtin(vertex_index) vi: u32, inst: GlyphInstance) -> GlyphOut {
+    let corner = quad_corner(vi);
+    let px = inst.rect.xy + corner * inst.rect.zw;
+    var ndc = px / globals.viewport * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+
+    var out: GlyphOut;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.screen = px;
+    out.origin = inst.origin;
+    out.range = inst.range;
+    out.color = inst.color;
+    out.surface = inst.surface;
+    out.clip = inst.clip;
+    out.material = inst.material;
+    out.grain = inst.grain;
+    return out;
+}
+
+// Two texels per curve: (p0, p1) then (p2, unused).
+fn fetch_curve(i: u32) -> array<vec2<f32>, 3> {
+    let w = u32(textureDimensions(curve_tex).x);
+    let a = i * 2u;
+    let b = a + 1u;
+    let t0 = textureLoad(curve_tex, vec2<i32>(i32(a % w), i32(a / w)), 0);
+    let t1 = textureLoad(curve_tex, vec2<i32>(i32(b % w), i32(b / w)), 0);
+    return array<vec2<f32>, 3>(t0.xy, t0.zw, t1.xy);
+}
+
+// Coverage from rays cast along one axis.
+//
+// `vertical` swaps x and y, which is the paper's second pass. A single axis
+// cannot resolve features parallel to it: the bottom bar of an L at 6 px is
+// thinner than a pixel, so a horizontal ray either lands inside it and reports
+// full coverage or misses and reports none. The bar flickers with sub-pixel
+// position and, at small sizes, mostly vanishes -- "SLOW" rendered as "SI OW".
+fn slug_axis(e: vec2<f32>, first: u32, count: u32, size: f32, vertical: bool) -> f32 {
+    var coverage = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let c = fetch_curve(first + k);
+        // Translate so the pixel being shaded is at the origin.
+        var q0 = c[0] - e;
+        var q1 = c[1] - e;
+        var q2 = c[2] - e;
+        if (vertical) {
+            q0 = q0.yx;
+            q1 = q1.yx;
+            q2 = q2.yx;
+        }
+
+        // Classify on the signs of the y coordinates alone. This is the
+        // paper's contribution: no range test on t, so no precision failure
+        // where a contour is tangent to the ray at a shared control point.
+        var code = 0u;
+        if (q0.y > 0.0) { code = code + 2u; }
+        if (q1.y > 0.0) { code = code + 4u; }
+        if (q2.y > 0.0) { code = code + 8u; }
+        let bits = 0x2E74u >> code;
+        if ((bits & 3u) == 0u) {
+            continue;
+        }
+
+        let a = q0.y - 2.0 * q1.y + q2.y;
+        let b = q0.y - q1.y;
+        let cc = q0.y;
+        var t0 = 0.0;
+        var t1 = 0.0;
+        if (abs(a) < 1e-6) {
+            // Nearly linear in y: one root.
+            let t = cc / (2.0 * b);
+            t0 = t;
+            t1 = t;
+        } else {
+            // Clamped so classes C and F, where the discriminant can go
+            // negative, collapse to a double root that cancels itself.
+            let d = sqrt(max(b * b - a * cc, 0.0));
+            t0 = (b - d) / a;
+            t1 = (b + d) / a;
+        }
+
+        let ax = q0.x - 2.0 * q1.x + q2.x;
+        let bx = q0.x - q1.x;
+        if ((bits & 1u) != 0u) {
+            coverage = coverage + clamp(size * (ax * t0 * t0 - 2.0 * bx * t0 + q0.x) + 0.5, 0.0, 1.0);
+        }
+        if ((bits & 2u) != 0u) {
+            coverage = coverage - clamp(size * (ax * t1 * t1 - 2.0 * bx * t1 + q0.x) + 0.5, 0.0, 1.0);
+        }
+    }
+    return coverage;
+}
+
+@fragment
+fn glyph_fs(in: GlyphOut) -> RectTargets {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let size = in.origin.z;
+    // Screen to em space, relative to the glyph's origin. Font y grows upward.
+    let e = vec2<f32>(
+        (in.screen.x - in.origin.x) / size,
+        -(in.screen.y - in.origin.y) / size,
+    );
+
+    let first = u32(in.range.x + 0.5);
+    let count = u32(in.range.y + 0.5);
+
+    // Both axes, averaged. Swapping x and y mirrors every contour, so the two
+    // windings come out with opposite sign -- take each magnitude rather than
+    // summing, or they cancel.
+    let horizontal = abs(slug_axis(e, first, count, size, false));
+    let vertical = abs(slug_axis(e, first, count, size, true));
+    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * in.color.a;
+    if (alpha <= 0.0) {
+        discard;
+    }
+
+    var out: RectTargets;
+    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    // Straight, not premultiplied: see the note in `rect_fs`.
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Pass 1c: stroked paths
+//
+// Strokes are a distance query, not a winding test, so this does not reuse the
+// Slug machinery above. The distance from a point to a quadratic Bezier needs
+// a cubic solved per curve per fragment; against a line segment it is a dot
+// product. So paths arrive already flattened -- see fairlightui-core's `path`
+// module for why that costs nothing: the tolerance is in device pixels and
+// flattening happens after the fit, so zooming subdivides further rather than
+// magnifying a polygon.
+//
+// Taking the minimum distance over every segment gives round joins and round
+// caps for free, and -- unlike drawing each segment as its own quad -- never
+// double-blends where segments meet.
+// ---------------------------------------------------------------------------
+
+struct StrokeInstance {
+    @location(0) rect: vec4<f32>,    // screen quad: x, y, w, h
+    @location(1) range: vec4<f32>,   // first segment, segment count, half width, _
+    @location(2) color: vec4<f32>,
+    @location(3) surface: vec4<f32>, // elevation, emissive, roughness, dim
+    @location(4) clip: vec4<f32>,
+    @location(5) material: vec4<f32>, // metallic, specular, _, _
+    @location(6) grain: vec4<f32>,    // see `grain_vector`
+};
+
+struct StrokeOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) screen: vec2<f32>,
+    @location(1) range: vec4<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) surface: vec4<f32>,
+    @location(4) clip: vec4<f32>,
+    @location(5) material: vec4<f32>,
+    @location(6) grain: vec4<f32>,
+};
+
+@vertex
+fn stroke_vs(@builtin(vertex_index) vi: u32, inst: StrokeInstance) -> StrokeOut {
+    let corner = quad_corner(vi);
+    let px = inst.rect.xy + corner * inst.rect.zw;
+    var ndc = px / globals.viewport * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+
+    var out: StrokeOut;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.screen = px;
+    out.range = inst.range;
+    out.color = inst.color;
+    out.surface = inst.surface;
+    out.clip = inst.clip;
+    out.material = inst.material;
+    out.grain = inst.grain;
+    return out;
+}
+
+// Segments share the curve texture: texel 0 holds (p0, p1), texel 1 is unused.
+// One resource and one upload path rather than two that would drift apart.
+fn fetch_segment(i: u32) -> vec4<f32> {
+    let w = u32(textureDimensions(curve_tex).x);
+    let a = i * 2u;
+    return textureLoad(curve_tex, vec2<i32>(i32(a % w), i32(a / w)), 0);
+}
+
+fn dist_to_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let v = b - a;
+    let w = p - a;
+    let len2 = dot(v, v);
+    var t = 0.0;
+    if (len2 > 0.0) {
+        t = clamp(dot(w, v) / len2, 0.0, 1.0);
+    }
+    return length(w - v * t);
+}
+
+// Coverage from rays cast along one axis, for a polygon fill.
+//
+// This is the line-segment case of Slug's A.3 (see the design document's
+// appendix), and it collapses almost to nothing: a segment is a degenerate
+// quadratic, so the eight-class sign table is just "do the endpoints straddle
+// the ray", and the crossing is a linear interpolation rather than a quadratic
+// root. What survives from the paper is the part that matters -- accumulating
+// *fractional* coverage from the crossing distance instead of an integer
+// winding number, which is what antialiases the edge.
+//
+// The comparison is half-open, so a vertex sitting exactly on the ray is
+// counted by one of its two segments rather than by both or neither.
+//
+// No `size` factor here, unlike the glyph case: the geometry is already in
+// device pixels, so the half-pixel ramp is in the units it is written in.
+fn fill_axis(p: vec2<f32>, first: u32, count: u32, vertical: bool) -> f32 {
+    var coverage = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let s = fetch_segment(first + k);
+        var a = s.xy - p;
+        var b = s.zw - p;
+        if (vertical) {
+            a = a.yx;
+            b = b.yx;
+        }
+        let up = a.y <= 0.0 && b.y > 0.0;
+        let down = b.y <= 0.0 && a.y > 0.0;
+        if (!up && !down) {
+            continue;
+        }
+        let t = a.y / (a.y - b.y);
+        let x = a.x + t * (b.x - a.x);
+        let c = clamp(x + 0.5, 0.0, 1.0);
+        if (up) {
+            coverage = coverage + c;
+        } else {
+            coverage = coverage - c;
+        }
+    }
+    return coverage;
+}
+
+@fragment
+fn fill_fs(in: StrokeOut) -> RectTargets {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let first = u32(in.range.x + 0.5);
+    let count = u32(in.range.y + 0.5);
+
+    // Both axes, averaged, for the same reason glyphs need it: one axis alone
+    // is blind to features parallel to it, and a filled thumbnail is fourteen
+    // pixels tall.
+    //
+    // Taking each magnitude rather than summing makes the fill insensitive to
+    // contour direction, so a clockwise path fills like a counter-clockwise
+    // one. That is the non-zero rule for simple contours and departs from it
+    // for self-intersecting ones, which nothing here draws.
+    let horizontal = abs(fill_axis(in.screen, first, count, false));
+    let vertical = abs(fill_axis(in.screen, first, count, true));
+    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * in.color.a;
+    if (alpha <= 0.0) {
+        discard;
+    }
+
+    var out: RectTargets;
+    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    // Straight, not premultiplied: see the note in `rect_fs`.
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
+    return out;
+}
+
+@fragment
+fn stroke_fs(in: StrokeOut) -> RectTargets {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+
+    let first = u32(in.range.x + 0.5);
+    let count = u32(in.range.y + 0.5);
+    let half_width = in.range.z;
+
+    var d = 1e30;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let s = fetch_segment(first + k);
+        d = min(d, dist_to_segment(in.screen, s.xy, s.zw));
+    }
+
+    // A pixel-wide falloff either side of the edge. The geometry is already in
+    // device pixels, so this needs no derivative.
+    let alpha = (1.0 - smoothstep(half_width - 0.5, half_width + 0.5, d)) * in.color.a;
+    if (alpha <= 0.0) {
+        discard;
+    }
+
+    var out: RectTargets;
+    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    // Straight, not premultiplied: see the note in `rect_fs`.
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
+    out.aniso =
+        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
+    return out;
+}

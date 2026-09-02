@@ -1,0 +1,1159 @@
+# fairlightui — Design and MVP
+
+A GPU-accelerated UI toolkit where every drawing primitive carries physical
+surface metadata (elevation, material, specularity) alongside its color, so
+that depth and lighting are computed by a deferred pass rather than
+hand-painted by an artist.
+
+Developed in-tree under `crates/fairlightui-*`, but **not synth4-scoped**: no
+dependency may point at a synth4 crate, and the tree moves to its own
+repository once the MVP lands.
+
+**Building a UI on this?** Read `botdocs/fairlightui-authoring.md` instead.
+This document is about why the toolkit is shaped the way it is.
+
+Companion documents: `botdocs/fairlightui-progress.md` (status against the
+milestones), `botdocs/fairlightui-bibliography.md` (the reading), and the two
+reports that led here — `botdocs/report-slint-material-metadata.md` (why
+extending Slint doesn't get us there) and `botdocs/report-custom-ui-toolkit.md`
+(the measured feature surface and the licensing case for owning the stack).
+
+---
+
+## 1. Thesis
+
+Three claims, each measured rather than assumed:
+
+1. **The scene should be data.** Slint's one genuinely valuable idea is that
+   renderers see primitives, not widgets. We keep that and make the boundary
+   a flat display list instead of a 22-method trait, so a single tree walk can
+   feed a color pass, a material pass, hit-testing, accessibility, and tests.
+
+2. **The surface we must own is small.** Across every `.slint` file in the
+   workspace — a CLAP plugin, a wavetable editor, and a sample browser, 3200
+   lines — there are **twelve** builtin element types, eleven gradients (all
+   `180deg`, all two-stop), four stroke-only paths, one image, and one text
+   input. This is the only reason writing a toolkit is defensible.
+
+3. **Physical metadata belongs on the primitive.** The compressor knob is six
+   nested inset circles faking rim light with baked `180deg` gradients, and
+   14 of the 24 colors in its theme exist only to sustain that forgery. They
+   cannot respond to the light-angle slider, because they are painted.
+
+Claim 2's count — "four stroke-only paths, one image" — was taken across the
+whole workspace and is the reason the path renderer was built for two-segment
+knob pointers. It is also the count that expired: the *other* UIs want waveforms,
+EQ curves and envelopes, which are many-point paths, and reading them is what
+produced `report-gpu-stroking.md`. A surface measurement is only as durable as
+the set of UIs it was taken over.
+
+---
+
+## 2. What the papers changed
+
+Four decisions came out of the reading. Recording which, because the rest of
+this document reads as arbitrary otherwise. Full citations are in
+`botdocs/fairlightui-bibliography.md`; the technical detail this design
+actually depends on is reproduced here and in Appendix A, so nothing needs
+refetching to start work.
+
+### 2.1 Slug — text with no atlas (decision reversed)
+
+Lengyel, *GPU-Centered Font Rendering Directly from Glyph Outlines*, JCGT
+6(2), 31–47, 2017 — <http://jcgt.org/published/0006/02/02/> (open access,
+CC BY-ND 3.0) — renders antialiased glyphs directly from quadratic Bézier
+outlines in a fragment shader, computing winding numbers analytically. No
+texture atlas, no SDF, no cache. The contribution over Loop-Blinn (SIGGRAPH
+2005) is a robust classification of the eight equivalence classes of a
+quadratic's y-coordinate signs, which eliminates the sparkle and streak
+artifacts that killed earlier direct-evaluation methods.
+
+I had planned a swash glyph atlas. Three things make Slug clearly better here:
+
+- **Our UI scales continuously.** `compressor.slint:944` computes
+  `scale = min(window/reference)` and every font size in the file is
+  `Npx * root.scale`. Font sizes are therefore arbitrary, fractional, and
+  never repeat between window sizes. An atlas either blurs (bilinear
+  magnification) or thrashes (re-rasterize per size). Slug is
+  resolution-independent by construction.
+- **Analytic coverage in the fragment shader** means the material pass gets
+  *exact per-glyph coverage* for free. Both prior reports concluded that text
+  would have to stay flat in the height buffer because femtovg's glyph
+  rendering is unreachable. Owning this removes the compromise: engraved and
+  embossed text become real.
+- The paper's §6 notes that inflating the pixel footprint and applying a
+  wider filter yields glow and drop shadows from the same machinery — which
+  is the machinery we already want.
+
+**Licensing, which is the whole point of this project:** Slug was patented
+(US 10,373,352) and commercially licensed by Terathon until Lengyel dedicated
+the patent to the public domain via a terminal disclaimer effective
+**2026-03-17**, with reference vertex/fragment shaders released under MIT. It
+is now unencumbered for any purpose. There is Rust prior art in
+[`sluggrs`](https://github.com/folknor/sluggrs) (MIT/Apache/Zlib), a WGSL and
+wgpu implementation over `skrifa` and `cosmic-text`. §3A.3 moves the backend
+to wgpu for unrelated reasons, which makes that port directly relevant rather
+than merely indicative.
+
+Storage is modest for Latin: the paper measures Arial (3223 glyphs, 894 KB
+`.ttf`) at a 4096×11 curve texture plus a 4096×55 band texture, 1549 KB of
+processed data. Times is 4096×16 / 4096×85. CJK is another matter — JhengHei
+(29,386 glyphs) needs 4096×507 / 4096×2350 and 52 MB.
+
+The algorithm's implementation essentials are reproduced in **Appendix A** so
+work can start without the paper in hand.
+
+### 2.2 Rebuild-per-frame is right, and virtualization is why
+
+Kirisame, Wang & Panchekha, *Spineless Traversal for Layout Invalidation*,
+PACMPL 9(PLDI) Article 219, June 2025 (doi:10.1145/3729322, arXiv:2411.10659)
+gives the number that settles this. A Chrome trace of YouTube:
+2301-node layout tree, **23 nodes actually dirty, 2.1 ms** — and that frame
+drops. Even highly-tuned incremental layout is expensive at web scale, and
+most of the cost is cache misses walking auxiliary nodes to *find* the dirty
+ones.
+
+Our trees are ~200 nodes of trivial flexbox. So: no incremental layout, no
+reactive property graph, no dirty bits.
+
+**Measured, replacing an earlier guess.** This section used to predict "two
+orders of magnitude below" Chrome's 2.1 ms. It is one, not two. The compressor
+rebuilds in **199 us for 90 commands — 1.2% of a 60 Hz frame** (`examples/`
+`bench.rs`). The decision stands comfortably; the margin was overstated, and a
+doc that overstates a margin is how a cliff gets walked off later.
+
+`examples/scale.rs` measures where the cliff is. **Re-measured after the
+text-measurement fix of §2.2a, which moved it out by about a factor of two;
+this section previously said 2.8 us per command and a budget gone near
+2000-2500 commands, and that is now too pessimistic.**
+
+| sliders | commands | us/frame | of 16.7 ms |
+| --- | --- | --- | --- |
+| 128 | 513 | 626 | 3.8% |
+| 512 | 2049 | 3384 | 20.3% |
+| 1024 | 2945 | 6563 | 39.3% |
+| 2048 | 3969 | 16778 | 100.5% |
+
+So a frame's budget goes at roughly **2000 config sliders**, and 2049 commands
+— the old cliff figure — is a fifth of a frame. Note the caveat in `scale.rs`:
+past 512 sliders the grid overflows the test viewport and clipped rows emit no
+commands, so the command count undercounts the work while layout still pays for
+every node. That is why us/cmd appears to climb from 1.2 to 4.2 rather than
+holding flat; it is the denominator, not superlinearity. **The honest
+independent variable is nodes, not commands.**
+
+That is a comfortable margin for a plugin UI and a real wall past it.
+
+The paper also marks that cliff. If a fairlightui screen ever reaches thousands
+of nodes — a sample browser with 10k rows — rebuild-per-frame stops being
+free. The answer is **bound the tree, don't incrementalize the traversal**:
+virtualize so only visible rows are built. That keeps one simple invariant
+forever instead of importing an incremental layout engine. Note that retention
+would not save us there either; every toolkit virtualizes long lists, retained
+or not.
+
+### 2.2a Where the time actually goes
+
+`examples/stages.rs`, at 512 sliders / 2049 commands, as first measured:
+
+| stage | cost | share |
+| --- | --- | --- |
+| build (view -> tree) | 262 us | 4% |
+| **layout (taffy + text)** | **6179 us** | **94%** |
+| flatten (tree -> display list) | 123 us | 2% |
+
+and re-running layout with metrics that do no font work gave 3268 us, so
+**about half of layout was text measurement**.
+
+This contradicts the obvious guess and is the reason to keep the benches. The
+two stages that would parallelise trivially are, together, 6% of the frame.
+
+**Since fixed** (see the ladder's item 1, now done): layout is about 3870 us
+and text measurement is ~150 us, within noise of doing no font work at all.
+The frame is now taffy plus a little. Note the machine is a shared container
+and run-to-run variance is +/-20%, so only *within-run* comparisons of
+`layout` against `nofont` are trustworthy.
+
+The optimisation ladder, cheapest first, none of which needs an architectural
+change:
+
+1. ~~**Cache font tables and text measurements.**~~ **Done.** Two separate
+   wins: parse the font once per run rather than twice per character, and
+   memoize measurements, since layout asks 3072 times for 101 distinct
+   answers. Together ~20x off text measurement.
+2. **Skip idle frames.** Most UIs are idle most of the time. Now the cheapest
+   remaining win, and the viewer still spins under `ControlFlow::Poll`.
+3. **Retain taffy's tree and `mark_dirty`.** taffy is built for this; we throw
+   its cached measurements away every frame.
+4. **Virtualize long lists.**
+5. Diff the display list and patch GPU buffers.
+6. Damage rectangles — the worst fit here, since deferred lighting means a rig
+   change touches every pixel. Probably never.
+
+**Incrementality beats parallelism when the delta is small**, which for a UI it
+almost always is. Memoising gets ~100x on a typical frame; parallelism gets Nx
+on every frame including the ones that should not have been computed. See
+§2.2b.
+
+### 2.2b Parallelism outlook
+
+Prospects are decent and it is the wrong next lever. Recorded so the question
+does not get re-litigated from scratch.
+
+What the architecture already gets right: intents rather than callbacks mean
+**no user code runs mid-traversal**, so a traversal is a pure map — a
+callback-based toolkit cannot safely parallelise traversal at all. Stages are
+pure, there is no shared mutable state, and ids are content-derived (FNV of a
+name, not a sequence counter) so parallel construction needs no coordination
+to establish identity.
+
+Where it would go, in order of payoff:
+
+- **Parallel text pre-measure** is the one clean win: measurement is keyed by
+  `(text, font, size)`, so it is an embarrassingly parallel map that can run
+  *before* layout, lifting shaping out of the critical traversal without
+  touching taffy.
+- **Parallel flatten** — segmented writes into pre-assigned ranges. Only worth
+  it above ~10k commands.
+- **Parallel layout** is the hard one. Measure is bottom-up, arrange is
+  top-down, and taffy is `&mut TaffyTree` today. Meyerovich & Bodik, *Fast and
+  Parallel Webpage Layout* (WWW 2010), got ~5x on 6 cores for CSS layout, but
+  Servo's experience is the cautionary half: parallel *style* (Stylo) shipped
+  into Firefox and won big, parallel *layout* was much harder to keep correct
+  with more situational wins.
+
+**Hard constraint: determinism.** This project's confidence is snapshot-based,
+so any parallel stage must be byte-identical regardless of scheduling.
+Segmented writes preserve that; unordered accumulation would break snapshots
+intermittently, which is the worst failure mode available.
+
+If we are ever wrong about that, the modern technique is Spineless Traversal's
+dirty-node priority queue with order maintenance — nodes carry timestamps, an
+order-maintenance structure keeps relative order as nodes come and go, and the
+queue jumps directly between dirty nodes. It beats the Double Dirty Bit scheme
+browsers use (summary bits that still require a root-down walk, touching
+"auxiliary" nodes and eating cache misses) on 83.0% of 2216 benchmarks, mean
+speedup 1.80×, concentrated in the latency-critical interactions. Noted for
+the future; not built.
+
+### 2.3 Interactions are objects, not callbacks
+
+Blouin & Jézéquel, *Interacto: A Modern User Interaction Processing Model*
+(arXiv:2105.13428) reifies *user interactions* as first-class FSMs, separate
+from *commands*, with bindings connecting them. Its motivating example — a
+drag-lock hand-assembled
+from `dblclick` + `mousemove` listeners with manual registration — is exactly
+what `compressor.slint` does three times over: `Knob` (`:209-243`),
+`ResponseSlider` (`:545-564`) and `ConfigSlider` (`:654-670`) each hand-roll
+"on down record anchor; on moved if pressed compute delta".
+
+Two payoffs beyond deduplication:
+
+- **Tests drive the FSM, not synthetic events.** No event synthesis, no
+  timing.
+- **CLAP parameter gestures.** `rg -n "gesture|begin_change|param_gesture"`
+  across `synth4-clap` and `synth4-effects` returns **nothing** — the plugin
+  never brackets parameter drags in `begin_gesture`/`end_gesture`, so hosts
+  record automation as unrelated point events. An interaction FSM has exactly
+  the right lifecycle: `Start` → `begin_gesture`, `Update` → `set_param`,
+  `End` → `end_gesture`. The architecture fixes a real bug rather than
+  restating one.
+
+### 2.4 Semantics as a declared plane, not a scraped tree
+
+Qiu et al., *CI4A: Semantic Component Interfaces for Agents* (arXiv:2601.14790)
+argues that consumers should not reconstruct intent from a raw element tree;
+the component library should *declare* semantic operations (`setValue`,
+`activate`) as first-class primitives. They instrument 23 Ant Design component
+categories this way, collapsing fragile multi-step DOM manipulation chains
+into single deterministic invocations. Zhang et al. (Apple), *Screen
+Recognition: Creating Accessibility Metadata for Mobile Applications from
+Pixels* (arXiv:2101.04893) is the inverse case — the heroic effort required
+when a framework declares nothing and the metadata must be recovered from
+rendered pixels.
+
+So every node carries **two parallel metadata planes**:
+
+- `Surface` — physical: elevation, profile, material.
+- `Semantics` — meaning: role, value, available actions.
+
+One tree walk; different consumers read different planes. The renderer and
+material pass read `Surface`; AccessKit, the UX-audit harness, and host
+automation read `Semantics`. Adding `Semantics` now costs a struct field.
+Retrofitting it costs a rewrite of every widget. It is in the MVP data model
+even though no MVP consumer reads it.
+
+### 2.5 Read but deliberately not adopted
+
+- **Czaplicki & Chong, *Asynchronous FRP for GUIs*, PLDI 2013** (the Elm
+  paper) — we take Elm's pure view function and its composable rectangular
+  `Element`s, where every element occupies a rectangle and composition is
+  `flow`/`container`. We drop the FRP signal graph. Elm's async cut-points
+  solve long computations blocking the UI, which a plugin editor with a
+  separate audio thread already solves differently.
+- ***Signal-First Architectures*, arXiv:2506.13815** — signals beat
+  observables and store diffing, but all the reported wins are at web-scale
+  dependency graphs. At 200 nodes the correct amount of reactivity is none.
+- **Wörister et al., *Lazy Incremental Computation for Efficient Scene Graph
+  Rendering*, VRVis 2013 (draft)** — validates the display list as the cache
+  unit, and documents that WPF's visual tree and Open Inventor both rebuild a
+  node's entire instruction cache on any change. Their in-place incremental
+  cache update via a synthesized dependency graph is the natural *later*
+  optimization: per-subtree display-list caches keyed by content hash. Not
+  MVP.
+- ~~**Levien & Uguray, *GPU-friendly Stroke Expansion*, arXiv:2405.00127** and
+  **Kilgard, *Polar Stroking*, arXiv:2007.00308** — the correct answer if
+  paths ever matter. We have four, all stroke-only polylines. lyon on the CPU
+  is sufficient indefinitely.~~ **The condition has fired; both papers have
+  been read against our pipeline in `botdocs/report-gpu-stroking.md`.** "We
+  have four" was true of the compressor and false of every other UI in this
+  repo. Two details of this entry were also wrong: lyon was never used — what
+  shipped is flattening plus min-distance in the fragment shader — and the
+  upgrade `path.rs` names for itself, the analytic stroke, does not fix the
+  `area × segments` cost that is the actual failure mode.
+- **Badros, Borning & Stuckey, *Cassowary*, ACM TOCHI 8(4), 2001** —
+  constraint layout is more expressive than flexbox and much harder to make
+  fast. Nothing in the measured surface needs it.
+
+---
+
+## 3. Architecture
+
+```
+  Widget functions              fn view(&State, &mut Builder)
+        |  build into arena, per frame
+        v
+  Node arena ............  Style + Paint + Surface + Semantics + Id
+        |  taffy  (text measured via parley)
+        v
+  Laid-out arena ........  absolute rects
+        |  flatten
+        v
+  Display list ..........  flat, ordered, absolute coords   <-- THE BOUNDARY
+        |         |          |          |           |
+        v         v          v          v           v
+    GL passes  hit-test  interaction  semantics   snapshot
+   (color+mat)            bindings    (a11y/audit)  tests
+```
+
+### 3.1 Core data model
+
+```rust
+pub struct Node {
+    pub style:     Style,             // taffy subset
+    pub paint:     Paint,
+    pub surface:   Surface,
+    pub semantics: Semantics,
+    pub id:        Option<Id>,
+}
+
+pub enum Paint {
+    None,
+    Fill  { brush: Brush, radius: Corners, border: Option<Border> },
+    Text  { run: TextRunId, color: Color },
+    Path  { path: PathId, stroke: Stroke },
+    Image { tex: TextureId },
+}
+
+pub enum Brush { Solid(Color), Linear { from: Color, to: Color, angle: f32 } }
+
+// A colour is reflectance or emission, never "just a colour". Both are sRGB
+// literals; the types record what the number means and reject impossible
+// values at compile time. See botdocs/fairlightui-authoring.md.
+pub struct Albedo(Color);                                  // 0.02 to 0.9
+pub struct Emission { chroma: Color, strength: f32 }        // multiples of white
+
+pub struct Surface {
+    pub elevation: f32,        // logical px, relative to the parent plane
+    pub profile:   Profile,    // how elevation varies across the shape
+    pub material:  MaterialId, // index into the material LUT
+    pub emissive:  f32,        // light produced, 0 for an ordinary surface
+    pub dim:       f32,        // radiance multiplier, 1.0 for full brightness
+}
+
+pub enum Profile { Flat, Dome, Bevel(f32), Groove(f32) }
+
+// How a surface *responds* to light. Emission is not here: that is light the
+// surface makes, and it belongs to the node.
+pub struct Material {
+    pub name:      &'static str,
+    pub roughness: f32,  // 0 mirror, 1 diffuse
+    pub metallic:  f32,  // 0 or 1; changes what the base colour means
+    pub specular:  f32,  // dielectric reflectance, 0.5 is the usual 4%
+}
+
+pub struct Semantics {
+    pub role:    Role,          // Knob, Slider, Button, Label, Meter, Group, None
+    pub label:   Option<Str>,
+    pub value:   Option<Value>, // normalized + display string
+    pub actions: Actions,       // bitset: Activate, SetValue, Increment, ...
+    pub control: Control,       // how a gesture drives it
+}
+
+// Declared, never inferred. `Extent::Own` is the length only the layout knows.
+pub struct Control { pub travel: Travel, pub wheel: f32 }
+pub enum Travel { None, Vertical(Extent), Horizontal(Extent) }
+pub enum Extent { Px(f32), Own }
+```
+
+`Role` is descriptive and nothing routes by it — see the last paragraph of §3.5.
+
+`Profile` is what collapses the knob. `heightmap.rs` already has a dome
+shader for ellipses; generalizing it to a per-node profile is what lets six
+nested gradient circles become one circle with `Profile::Dome`.
+
+**Colour is reflectance, not pixels.** A node's colour is albedo, and what
+reaches a display is `albedo * irradiance + albedo * emission`, encoded by the
+output transform. Authoring finished pixels instead would mean the deferred
+pass adds occlusion and specular on top of something already drawn as lit, the
+light-angle control cannot move a highlight that was painted in, and there is
+no principled difference between a surface that is pale and one that is
+glowing — which is the distinction the HDR requirement is about.
+
+The rig (`Lighting::STUDIO`) is normalized so a flat front-facing surface
+returns its albedo unchanged, so a palette is still picked by eye.
+
+**Arena, not `Vec<Node>` children.** The tree is
+`{ nodes: Vec<Node>, kids: Vec<NodeId> }` built through a `Builder` whose
+buffers are cleared and reused every frame. Rebuild-per-frame is only cheap if
+it is not also allocate-per-frame; this is the detail that makes §2.2 hold in
+practice.
+
+### 3.2 Display list
+
+The layering line, since it is easy to assume the wrong one. A command is a
+brush and a `Physical`, and nothing in the display list names a tone curve, a
+headroom, a nit, a colour space or a transfer function — `display.rs` depends
+on neither `lighting` nor `output`. A renderer may light in HDR and tone map,
+light in low dynamic range and clamp, or ignore `Physical` entirely and blit
+flat colours.
+
+Two commitments are real, and neither is about HDR. Colour is **unbounded
+linear light** rather than an encoded value, which any renderer doing
+arithmetic wants anyway. And colour is **albedo**, so lighting is expected to
+happen: a renderer that never multiplies by irradiance produces a flat,
+contrastless image whose intended near-blacks sit at mid grey, because the
+darkness is meant to come from dim light rather than dark paint. `emissive`
+has the same character — multiples of diffuse white presuppose a reference
+white.
+
+So the model is **dynamic-range agnostic but not lighting agnostic**. How
+bright a display goes is a property of the display; whether surfaces are lit
+is a property of the design.
+
+`lighting` and `output` live in this crate for testability rather than because
+they are part of the model: `shade_flat` is a reference implementation of the
+flat case so the whole chain from palette to encoded pixel can be tested with
+no GPU, and the real thing runs on normals in the deferred pass. Nothing the
+model emits references either module, so the layering holds; if the crate
+boundary ever needs to advertise that, they split out.
+
+
+```rust
+pub enum Cmd {
+    Rect   { rect: Rect, radius: Corners, brush: Brush,
+             border: Option<Border>, surface: Surface, id: Option<Id> },
+    Glyphs { origin: Point, run: TextRunId, color: Color,
+             surface: Surface, id: Option<Id> },
+    Path   { rect: Rect, path: PathId, stroke: Stroke,
+             surface: Surface, id: Option<Id> },
+    Image  { rect: Rect, tex: TextureId, surface: Surface, id: Option<Id> },
+    PushClip(Rect),
+    PopClip,
+}
+```
+
+Ordered back-to-front, absolute coordinates, no transforms to resolve. It is
+`Vec<Cmd>` and it is the API that everything downstream consumes.
+
+Consequences worth naming:
+
+- **Damage tracking is a diff.** Compare frames; the union of changed rects is
+  the damage region. Slint spends 33k lines (`partial_renderer.rs`) achieving
+  this against a live property graph.
+- **Snapshot tests are trivial and GPU-free.** See §6.
+
+### 3.3 GL passes
+
+One instanced pass writes both color and material. MRT with two attachments:
+
+| Target | Format | Contents |
+| --- | --- | --- |
+| RT0 | RGBA8 | color |
+| RT1 | RGBA16F | R = elevation, G = material id, BA = reserved |
+
+> As built: three `Rgba16Float` targets, and RT1 carries no id. See
+> "The G-buffer carries a material's numbers, not its id" in
+> `botdocs/fairlightui-progress.md`.
+
+53 of ~140 elements are rounded rects and every gradient is a vertical
+two-stop, so a single instanced shader over
+`(rect, radius, border, color_a, color_b, elevation, profile, material)` draws
+essentially the whole UI in one draw call, writing both attachments. Runs of
+consecutive same-kind commands batch; the display list is mostly rects, so the
+runs are long.
+
+Then the deferred pass — a rewrite of `postfx.rs`, including its ambient
+occlusion, which is horizon marching over the same elevation field — reconstructs normals from
+RT1, reads per-pixel roughness/metallic/specular straight out of the G-buffer
+(the planned LUT-indexed-by-RT1.G was built and then removed: an index cannot
+be alpha-blended), and applies GGX specular, AO, fresnel, bloom, vignette,
+grain and dither. The existing `PostFxConfig` uniforms survive as
+the *lighting rig*; what moves into the G-buffer is the *surface description*.
+
+### 3.4 Interaction
+
+```rust
+pub trait Interaction {
+    type Data;
+    fn step(&mut self, ev: &RawEvent) -> Phase<Self::Data>;
+}
+pub enum Phase<T> { Idle, Start(T), Update(T), End(T), Cancel }
+```
+
+Built-ins: `Press`, `Click`, `DoubleClick`, `Drag { anchor, delta, modifiers }`,
+`Scroll`, `Hover`. Bindings attach an interaction to an `Id` and map its data
+to a command:
+
+```rust
+ui.bind(KNOB_INPUT, Drag::vertical(),
+        |d| Cmd::SetParam(PARAM_INPUT_GAIN, clamp01(d.anchor - d.delta.y / 200.0)));
+```
+
+Commands are values, so they are undoable, loggable and testable. The plugin
+adapter maps `Phase::Start`/`End` onto `begin_gesture`/`end_gesture` — see
+§2.3.
+
+Hit-testing walks the display list front-to-back honoring the clip stack and
+returns the topmost `Id` whose `Semantics::actions` accepts pointer input.
+
+**Refinement.** The `ui.bind(id, interaction, closure)` sketch above asks the
+app to register a closure per control. That is workable but unnecessary: the
+display list *already declares* everything needed. `Semantics` carries `Role`
+(Knob/Slider/Button), `Actions` (`SET_VALUE`, `ACTIVATE`, ...) and
+`Value { normalized, display }`, and `hit_test` already returns them. So the
+router can emit generic actions with no per-control registration at all, and
+a `.flui` file becomes interactive with no app code — see §3.5.
+
+---
+
+### 3.5 Application state and the intent model
+
+The load-bearing decision for interaction. Three kinds of state get conflated
+and must not be:
+
+| | example | owner | lifetime |
+| --- | --- | --- | --- |
+| **Parameter state** | attack = 25 ms | the **app** (param store / host) | forever |
+| **Interaction state** | "drag on `cfg/0` began at y=112, value 0.31" | the **toolkit** | one gesture |
+| **View state** | hover, focus, active id | the **toolkit** | one frame or gesture |
+
+Selected tab is parameter state, not view state: it is app-meaningful and
+persists.
+
+```
+Model  --view(&Model, t)-->  Tree --layout--> DisplayList(+semantics)
+  ^                                                   |
+  |                                                   v
+apply(&mut Model, Action)  <--  Ui::event(ev) --------+
+```
+
+```rust
+pub enum Action {
+    Begin { id: Id },                        // CLAP begin_gesture
+    SetValue { id: Id, normalized: f32 },    // param change
+    End { id: Id },                          // CLAP end_gesture
+    Cancel { id: Id },                       // Esc or right-click mid-drag
+    Activate { id: Id },                     // button
+}
+```
+
+**The toolkit never mutates app state; it emits intents.** If the UI owned
+parameter values you would need two-way sync with the host, and automation
+would be a special case fighting the drag. Emitting intents means a host
+automation move and a user drag take the *identical* path: both change the
+model, and the next frame's `view()` reads it. Rebuild-per-frame is what makes
+that free.
+
+So the knob's drawn angle comes from the model, never from the drag FSM. A
+host that quantizes a stepped param shows the truth on the next frame with no
+reconciliation code.
+
+**Why Begin and End are separate intents rather than inferred.** "A gesture is
+in flight" is information a consumer needs and cannot reconstruct from a
+stream of `SetValue`. A host uses it to group a hundred automation points into
+one undoable edit, to suppress smoothing, to show a touch indicator, and to
+know when to resume automation. `Cancel` is likewise not `End`: "abandon and
+restore" is a different instruction from "finish here".
+
+**Values are normalized 0..1**, because the intent must be expressible by a
+widget that does not know the parameter's units or curve. A knob does not know
+what dB is. That is also what CLAP and VST use for automation, and what
+`Semantics::Value.normalized` already stores.
+
+**Stable ids are what make a rebuilt list support a multi-frame gesture.**
+`Id::new("cfg").indexed(i)` is an FNV hash of a name, stable by construction,
+so the toolkit can throw the display list away 60 times a second and a drag
+that began three frames ago still means something. `Ui` keys interaction state
+by `Id`, never by index or pointer.
+
+**Rules that keep an intent an intent:** no reference, no closure, no lifetime,
+nothing borrowed. `Clone + PartialEq + Debug`, ideally serializable. The moment
+one wants a `&mut` inside it, the model has broken and it is a callback with
+extra steps.
+
+**Pixels to normalized, and why it is declared.** A widget says how it is driven
+in `Semantics::control`: `Control::KNOB` is a fixed 200 px of vertical travel (a
+knob's rect is small but its range is not), `Control::SLIDER` is
+`Travel::Horizontal(Extent::Own)`, meaning the rect's own width — the thumb
+follows the pointer, which is what a track's appearance promises. Shift is fine
+mode. Drag is **grab-relative** — capture the origin from `Value.normalized` at
+`Start`, then `origin + delta * sensitivity` — because absolute would make the
+knob jump to the cursor on grab.
+
+`Extent::Own` is the whole reason this is a declaration rather than a constant:
+a control cannot name its own travel while building, because only the layout
+knows it. So the widget declares the *rule* and the router resolves it against
+the rect at the press.
+
+**This was inferred from `Role` until it wasn't.** The router used to switch on
+the role enum — `Slider` took its long axis, everything else fell through to a
+knob's 200 px. That made a closed accessibility vocabulary double as the table
+of every feel a control could have, with three consequences: a control that
+dragged differently had nowhere to say so, an unrecognised role silently
+inherited a knob, and the two jobs pulled the enum in opposite directions (a11y
+wants it small and stable; behaviour wants a variant per feel). Splitting them
+is what lets a component declare a novel feel while still announcing itself as a
+knob. **Nothing reads `Role` for behaviour now** — only the audit reads it, to
+pick a size threshold, which is a genuine description. Note `Travel::None` with
+`SET_VALUE` is meaningful rather than a bug: settable by automation or keyboard,
+not by dragging.
+
+**Coordinates.** `Ui` holds the `Fit` and takes events in *window* space,
+unpointing internally. Requiring callers to unpoint first is one line and
+forgettable, and an embedder who forgets gets input silently offset by the
+letterbox.
+
+**Testable headless.** The whole loop runs with no GPU and no window:
+synthesize events, assert the actions, apply them, assert the next display
+list's `Value.normalized` moved.
+
+#### How this compares
+
+Two axes get run together, and they are orthogonal:
+
+| | two-way binding / direct write | brackets to an external store |
+| --- | --- | --- |
+| **retained tree** | Qt/QML, Slint | JUCE + APVTS |
+| **rebuilt view** | Dear ImGui, egui | Elm, Iced, **fairlightui** |
+
+This is the Elm architecture with IMGUI's interaction core — `Action` is `Msg`,
+`apply` is `update`, and active/hover keyed by a hashed id is ImGui by way of
+egui. Neither half is unproven.
+
+Note what the big toolkits actually do: React, Flutter and SwiftUI all
+**rebuild a cheap declarative layer and retain the expensive one**. The
+question is never rebuild-vs-retain, it is where the retention boundary sits.
+Ours sits at zero because nothing has needed it yet; §2.2a is the ladder for
+moving it.
+
+**Be precise about what converges.** JUCE is retained *and* brackets its writes
+— but via callbacks and a mediator, not intents. `SliderAttachment` is a
+`Slider::Listener` calling `beginChangeGesture()` / `setValueNotifyingHost()` /
+`endChangeGesture()`, with `dontSendNotification` on the way back to break the
+feedback loop that two-way observer wiring creates. nih-plug's `ParamSetter` is
+likewise method calls. So what is proven across JUCE, nih-plug and CLAP is the
+**protocol**: gesture-bracketed writes to an external authority, normalized
+values, the store as source of truth. Representing them as *data* is our
+addition, validated by Elm and Iced in general UI but not by prior art in
+audio. Its justification here is local — serializable display lists, headless
+testing, and one mechanism shared with accessibility.
+
+There is a mechanical reason retained trees favour callbacks: intents-as-data
+need a moment where the UI hands something back to a caller, and a rebuild
+loop provides one every frame. A retained tree has no such moment, so the only
+way information gets out is if a widget *holds* something to call.
+
+**The cost, honestly.** Boilerplate — egui's
+`ui.add(Slider::new(&mut self.attack, ...))` is one line and does everything;
+ours needs an id, a read in `view`, and an arm in `apply`. And indirection: you
+cannot read a widget and see what it does. For a plugin toolkit that must
+coexist with a host writing the same values, that is worth paying. For a
+general desktop app toolkit it probably is not, and egui wins.
+
+The `apply` match growing per parameter is Elm's classic scaling complaint. The
+mitigation is what plugins already do: a plugin's model *is* a parameter table,
+so `apply` is `params.by_id(id).set(v)`, a lookup rather than a written match.
+
+---
+
+## 3A. HDR
+
+A hard requirement: emissive elements must genuinely exceed diffuse white, not
+merely be the palest thing that still fits in 8 bits. This has consequences at
+every layer, and one of them invalidates a backend choice made in §4.
+
+### 3A.1 Two separable things
+
+**An HDR pipeline** means compositing in unbounded linear light at floating
+point, running bloom before any tone curve, and applying an output transform
+last. This works on every backend and on every display, and it is most of the
+perceptual win: highlights bloom correctly instead of clipping per channel,
+and a hue does not skew as it brightens.
+
+**HDR output** means values above SDR white actually reach the panel. That is
+gated by the platform, the display, and — for a plugin — the host.
+
+Design accordingly: **the pipeline is always HDR; the output transform is a
+swappable last stage.** SDR is then one output transform among several rather
+than a different renderer.
+
+### 3A.2 Platform reality for output
+
+| Platform | Mechanism | Verdict for a plugin |
+| --- | --- | --- |
+| macOS | EDR, opted into **per `CAMetalLayer`**: `wantsExtendedDynamicRangeContent = true`, an extended-linear colorspace, and an `rgba16Float` pixel format. Detect via `NSScreen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1`. | **Workable.** A child view can set it on its own backing layer. Caveat: enabling it on any on-screen layer flips the whole screen's compositor into EDR, changing how the *host* and other apps composite. `currentEDRHeadroom` ramps over seconds and depends on brightness at layer creation, so re-evaluate on brightness and screen changes. |
+| Windows | DXGI **flip-model** swapchain is mandatory; bitblt goes through a redirection surface and loses the range. FP16 defaults to `RGB_FULL_G10_NONE_P709` (scRGB); `R10G10B10A2` needs an explicit `SetColorSpace1(G2084_P2020)`. | **Workable but conditional.** `CreateSwapChainForComposition` decouples from the parent's redirection surface and is the robust route for an embedded child. Output is clamped unless the *desktop* is in Advanced Color mode — the host's own SDR-ness matters less than the system state. WDDM 2.7+ / 3.0+. |
+| Linux/X11 | None, and none planned. | **Not available.** |
+| Linux/Wayland | `color-management-v1`, merged Feb 2025 in wayland-protocols 1.41, still formally in testing. Reaches applications through EGL and Vulkan. Needs a compositor that implements it plus Mesa 25.1+ or NVIDIA 595.58.03+. | **Emerging.** Treat as opportunistic. |
+
+### 3A.3 This kills OpenGL
+
+§4 chose glow and OpenGL because they were already in the tree. OpenGL has no
+standard HDR swapchain: it is deprecated on macOS where EDR lives in
+CoreAnimation and Metal, has no Advanced Color presentation path on Windows,
+and on Wayland the color-management work reaches applications through EGL and
+Vulkan rather than GL.
+
+**M1 targets wgpu instead.** wgpu now exposes exactly what is needed:
+`SurfaceConfiguration::color_space`, `SurfaceCapabilities` reporting supported
+spaces, `SurfaceColorSpace::{ExtendedSrgbLinear, ExtendedSrgb, Bt2100Pq}` with
+`is_hdr()`, and `Surface::display_hdr_info` returning peak nits, SDR-white
+nits, EDR headroom and primaries. `Bt2100Pq` works on Vulkan, DX12 and Metal;
+encoded extended sRGB on Vulkan, Metal and WebGPU but not DX12. There is a
+`03_hdr_surface` example that prints capabilities and draws a luminance ramp.
+
+Note the most common setup error, worth stating once: **`ExtendedSrgbLinear`
+is scRGB and takes linear values; `ExtendedSrgb` is the same range
+sRGB-encoded.** Our shaders write linear, so it is the former.
+
+Consequences of the switch:
+
+- **Slug becomes easier, not harder.** The port target is WGSL rather than
+  GLSL 130, and [`sluggrs`](https://github.com/folknor/sluggrs) is already a
+  WGSL/wgpu Slug implementation over `skrifa` and `cosmic-text`, triple
+  licensed MIT/Apache/Zlib. It goes from "proves the port is tractable" to
+  "possibly usable directly".
+- **baseview must move.** It is pinned at `237d323` with raw-window-handle
+  0.5; wgpu needs 0.6. Commit `2436a6d` deliberately deferred that upgrade
+  because it also renames `WindowHandle`, `WindowOpenOptions` and
+  `open_parented`, and replaces `WindowScalePolicy` with
+  `fallback_scale_factor`. HDR makes that upgrade a prerequisite rather than
+  a nicety. It is also the right moment to revisit the `ScaleFactor(1.0)` pin
+  forced by the Mesa viewport bug, since the GL path causing it is going away.
+- The FBO-redirect hack disappears either way, since we own the surface.
+
+### 3A.4 Working space and encoding
+
+- **Colors are unbounded linear.** `Color` stores linear light; `Color::hex`
+  converts sRGB literals on the way in through a 256-entry const table so
+  themes stay constants. Nothing downstream sees a non-linear value. Alpha is
+  coverage, so it stays in 0 to 1.
+- **Colours are typed by meaning.** `Albedo` is checked against the physical
+  range for a surface at compile time; `Emission` carries a hue and a strength
+  in multiples of diffuse white. `botdocs/fairlightui-authoring.md` is the
+  guide for using them.
+- **`darker`/`brighter` scale light**, so `darker(1.0)` really is half. This
+  is a deliberate break from Slint's HSV-value manipulation.
+- **Emission is a multiple of diffuse white**, and lives on the node rather
+  than the material: a material says how a surface responds to light, and
+  emission is light it makes. An emitter's lens reflects only a fraction of
+  its own hue, so an idle indicator is a dark tinted window.
+- **Strength is intent, not a promise.** `OutputTransform::grant_emission`
+  hands out as much over-white as the display has headroom for, plus a small
+  allowance so an SDR indicator still reads as lit. Forcing an authored 6x
+  through an SDR tone curve costs saturation — an accent arrives as a pale
+  wash — so the display is asked what it can pay.
+- **Render targets** are `Rgba16Float` for color, not `Rgba8`. The G-buffer
+  keeps its `Rgba16Float` second attachment for elevation and material id.
+- **Bloom moves before the tone curve** and thresholds in absolute terms
+  rather than on a 0-to-1 luminance. The current `postfx.rs` screen-blends
+  bloom onto encoded values, which is wrong twice over.
+- **Dither moves after the output transform**, at output bit depth, where it
+  is meaningful.
+
+### 3A.5 Output transforms
+
+Three, selected at runtime from surface capabilities:
+
+1. **HDR, scRGB or PQ.** Scale by the reference white level, no tone curve for
+   in-range content, a gentle rolloff approaching peak luminance. Emissives
+   exceed paper white because the display can show it.
+2. **SDR.** **Khronos PBR Neutral, without its black toe.** Our case is its
+   stated case: sRGB-authored colors that must land exactly, well-exposed,
+   grayscale-ish lighting. ACES and AgX both lose saturation, and because our
+   inputs are Rec.709-bounded, they make bright yellows, greens and blues
+   unreachable — a theme color would come out wrong. PBR Neutral does not
+   compensate for the Abney effect, so very bright reds go pink and blues
+   purple; AgX does compensate but over-rotates blue toward cyan even when
+   nothing is desaturating.
+
+   The published operator subtracts a black offset before compressing, which
+   is a filmic toe meant for captured content with a real black point.
+   Measured against a dark synthetic UI it is unusable: `#101014` becomes
+   `#010107` and `#262626` becomes `#080808`. The compression above the knee
+   is what the operator was chosen for and is kept; the toe is not, and
+   `pbr_neutral_toe_offset` carries the measurement. Note that diffuse white
+   maps to 0.88 rather than 1.0, deliberately: white is the brightest
+   *diffuse* surface, and a UI whose white already sits at the ceiling has
+   nowhere to put a glow.
+3. **Linear/none**, for tests and for the snapshot harness.
+
+Khronos' own guidance suggests splitting transforms per pass — neutral for
+surfaces, filmic for HDR effects — and the deferred pass is already a natural
+seam for that if the single-transform result disappoints.
+
+### 3A.6 What HDR does not change
+
+The display list, the layout engine, hit-testing, semantics and the snapshot
+harness are all unaffected: they carry colors, and colors got a wider range.
+The snapshot format prints an sRGB hue plus an explicit `x2.50` factor when a
+value exceeds white, so an HDR value can never be mistaken for a clamped one
+in a diff.
+
+
+---
+
+## 4. Dependencies
+
+Small, single-purpose, permissive. No integrated vendor stack.
+
+| Layer | Crate | License | Why |
+| --- | --- | --- | --- |
+| Layout | **taffy** 0.10 | MIT | Already in our `Cargo.lock` (Slint pulls it in). Covers flex row/column, gap, padding, align, grow, %, and `position: absolute` with 4-sided inset — which is exactly the `x: inset; width: parent.width - inset*2` idiom throughout the knob and panel rims. Text measured via `compute_layout_with_measure`. |
+| Text shaping/layout/editing | **parley**, deferred | Apache-2.0/MIT | Shaping, line breaking, bidi, and `parley::editing`. Not yet a dependency: M2 ships one-line layout over skrifa advances, and `Shaper` is the seam parley slots into. Needed for text input. |
+| Glyph outlines | **skrifa** | Apache-2.0/MIT | Outline extraction for Slug's curve/band textures. |
+| Glyph rasterization | **Slug**, ported to WGSL | patent public domain 2026-03-17; MIT reference shaders | §2.1. `sluggrs` is an existing WGSL/wgpu port. |
+| Path tessellation | ~~**lyon**~~ **none** | — | Never used. `fairlightui-core/src/path.rs` flattens curves in about 300 lines; the shader does the rest, by distance for a stroke and by winding for a fill. See `report-gpu-stroking.md`. |
+| GPU | **wgpu** | MIT/Apache-2.0 | Not glow: OpenGL has no HDR swapchain on any of our targets. See §3A.3. |
+
+**Not femtovg.** The earlier report proposed it as a bootstrap. With Slug for
+text and the shader doing paths directly, femtovg's remaining job is nothing,
+and pulling it in would re-introduce a canvas abstraction between us and the
+G-buffer that we would then have to fight — which is the exact shape of the
+problem we are leaving. Instanced rects are a day of shader work.
+
+**And not lyon either, in the end.** It was in this table for "four stroke-only
+polylines" and was never added. Flattening is ~300 lines in `path.rs`, and both
+the stroke and the fill are fragment-shader work over the flattened segments, so
+there was nothing left for a tessellator to do.
+
+**Not vello, yet.** The right long-term rasterizer and permissively licensed,
+but as of 2026 `vello_hybrid` is `0.0.x` with no API stability guarantees and
+the unified "Vello API" effort was abandoned. The display-list boundary lets
+it swap in later without touching anything above.
+
+**Not egui.** `epaint::Shape` is genuinely a display list, but egui's
+immediate-mode core fuses input, layout and paint, and there is no path to
+per-primitive material metadata without forking it.
+
+---
+
+## 5. Crate layout
+
+```
+crates/
+  fairlightui-core/      Node, Surface, Semantics, display list, taffy,
+                         hit-test, interactions, lighting, output transforms.
+                         No GPU, no windowing, no font.
+  fairlightui-io/        the scene file: display list, materials, rig.
+  fairlightui-gpu/       wgpu backend: instanced rects, MRT G-buffer,
+                         deferred lighting, output transforms, and offscreen
+                         readback so it can be tested without a display.
+  fairlightui-widgets/   knob, meter, sliders, panel, button, label.
+  fairlightui-test/      snapshot harness, UX audit.
+  fairlightui-view/      the application host: window, PNG output, scene
+                         dump, and the viewer binary on top of it.
+
+  fairlightui-text/      skrifa outlines, one-line layout, Slug curves,
+                         and the bundled font.
+  fairlightui-baseview/  plugin windowing.                             (M4)
+```
+
+Rules from day one, because they are cheap now and expensive later:
+
+- **No synth4 dependency, in any direction, ever.** This moves out.
+- **Third-party crates come in through `rmx`.** The workspace reaches rustmax's
+  re-exports rather than depending on the underlying crates directly, and
+  fairlightui follows that convention like everything else. Crates rustmax does
+  not re-export -- taffy, skrifa, wgpu, winit -- stay direct dependencies. Keep
+  the set small anyway: a reusable UI toolkit wants a modest dependency
+  footprint, and `rmx` is one crate but not a light one.
+- **Windowing stays outside the toolkit.** fairlightui consumes events and
+  produces a display list. It does not own a window, an event loop, or a GL
+  context.
+- `fairlightui-core` has no GPU dependency, which is what makes snapshot
+  testing trivial and keeps a wgpu backend possible later.
+
+---
+
+## 6. Testing
+
+The display list makes this better than what we have, not merely equivalent.
+
+- **Snapshot tests (primary).** Serialize `Vec<Cmd>` to text and diff against
+  a checked-in file. Deterministic, no GPU, no `Platform` impl, no
+  thread-local window, millisecond-fast. Catches every layout regression
+  precisely, and the diff names the element and the pixel delta rather than
+  showing a changed PNG.
+- **Golden images (secondary).** GL under Xvfb as today, for shading and text
+  quality — the things a display list cannot capture.
+- **UX audit.** Iterate the display list, read `Semantics`, check touch-target
+  and contrast thresholds from `botdocs/ux-design-checklist.md`. No
+  `ElementHandle` reflection.
+- **Interaction tests.** Drive FSMs directly and assert on emitted commands.
+  No synthetic event streams.
+
+---
+
+## 7. MVP
+
+**The compressor plugin, running on fairlightui, at visual parity, with the
+material pass live and the fake rims deleted.** Nothing else.
+
+### In scope
+
+- `fairlightui-core`: node arena, taffy, display list, hit-test, interactions,
+  lighting rig, output transforms
+- `fairlightui-io`: the scene file, so producing and rendering a scene are
+  separate programs
+- `fairlightui-gpu`: instanced rounded rects with MRT G-buffer, clip stack,
+  Slug text, stroked paths, deferred lighting, HDR and SDR output transforms
+- `fairlightui-view`: the application host and the viewer built on it, which
+  is also how the renderer gets looked at
+- `fairlightui-text`: parley layout, skrifa outlines, Slug data prep
+- `fairlightui-widgets`: knob, meter bar, stereo meter, response slider,
+  config slider, panel, button, label, path
+- `fairlightui-test`: snapshot harness, golden images, UX audit
+- `Semantics` in the data model (populated by widgets, no consumer yet)
+- CLAP parameter gestures via interaction lifecycle
+- Hot-reload preview binary
+
+### Explicitly out of scope
+
+Scrolling, virtualized lists, images, text input, focus and keyboard routing,
+an AccessKit backend, animations, multi-window and popups. All are post-MVP
+and all are needed before `synth4-wt-app` can move.
+
+Three things ended up in scope that this list did not anticipate, all from
+reading the other UIs in the repo rather than from the compressor: **filled
+paths**, **bands on the stroke shader**, and a **column series primitive**. The
+first is a capability the MVP genuinely did not need; the other two are what
+make many-point paths affordable, and were built once measurement showed the
+stroke shader cost `area x segments`. Recorded in
+`botdocs/report-gpu-stroking.md` and not charged to the MVP schedule.
+
+(An earlier revision of this list also said "wgpu", from when the backend was
+meant to be glow. §3A.3 reversed that: wgpu *is* the backend, because OpenGL
+cannot deliver HDR output on any target we care about.)
+
+### Deletions the MVP earns
+
+- `compositor.rs:29-84` — the `glBindFramebuffer` intercept, which exists only
+  because femtovg-under-Slint insists on drawing to framebuffer 0
+- `meters.rs` (176 lines) and the 14 `out property <float> *-bar-*` exports at
+  `compressor.slint:839-853`
+- `window_adapter.rs` (93 lines)
+- All `HeightEntry` plumbing: 52 lines of `compressor.slint` and
+  `compressor.rs:246-315`
+- The `visible:`-instead-of-`if` workaround at `compressor.slint:966-967`
+- ~14 of 24 `Theme` colors, once rims are computed rather than painted
+
+### Milestones
+
+| # | Content | Est. | Exit criterion |
+| --- | --- | --- | --- |
+| M0 | Core data model, taffy, display-list flattening, snapshot harness. No GPU. | 2 wk | **Done.** Compressor layout reproduced as a snapshot, checked by hand against the source arithmetic. |
+| M1a | Scene file: display list, materials, rig. | 0.5 wk | **Done.** Byte-identical render after a round trip. |
+| M1b | Viewer: window, PNG output, scene dump. | 0.5 wk | **Done.** Window confirmed on hardware; the PNG path needs no display. |
+| M1c | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms. | 2 wk | **Done.** Rects, glyphs, stroked and filled paths, column series. Verified by offscreen render and pixel assertions. |
+| M1d | Viewer as a tool: file watch and hot reload, rig controls, G-buffer inspector. | 0.5 wk | A palette or rig change is visible without a rebuild. |
+| M2 | Text: glyph outlines, Slug shader in WGSL. | 2-3 wk | **Done.** Labels render at arbitrary fractional scale from outlines, no atlas; verified at 12.0/23.7/47.3 px and by a counter staying hollow. |
+| M3 | Interactions, hit-test, intents, CLAP gestures, paths. | 1-2 wk | **Input and paths done**, CLAP adapter outstanding. Knob, sliders and tabs are live, the knob has its pointer, and the whole input loop is tested with no window and no GPU. |
+| M4a | Get a wgpu surface out of the baseview window the plugin already parents to its host. | ? | **The one open unknown.** baseview is pinned to `raw-window-handle` 0.5 and wgpu 24 wants 0.6; see the progress file. |
+| M4 | Widget set, port the compressor, delete the list above, ship. | 1-2 wk | Plugin runs on fairlightui; Slint removed from `synth4-effects`. |
+
+**9-12 weeks to MVP.** M0 through M1c, M2, and M3's input half are done, and
+the renderer has since gone beyond its M1c exit criterion — banded strokes,
+filled paths and a column series, none of which the MVP asked for, all of which
+came out of reading the other UIs in the repo. See
+`botdocs/report-gpu-stroking.md`.
+
+What is *not* done is shipping any of it. `synth4-effects` still depends on
+Slint. The schedule was expected to be dominated by pixel alignment, drag feel
+and text quality; the remaining risk has turned out to be narrower than that and
+sits almost entirely in M4a.
+
+Parity with Slint was dropped as a goal partway through, so M0's original exit
+criterion — matching Slint's geometry within a pixel — was retired in favour of
+checking the layout against the source arithmetic by hand.
+
+### Sequencing notes
+
+- **Build hot reload in M0**, not later. `view()` is pure and returns data, so
+  a `libloading` dylib reload is feasible. For the MVP the preview binary
+  drives a fixed set of scripted states rather than preserving live state
+  across reloads — that avoids the Rust ABI problem entirely and is enough for
+  the pixel work.
+- **M2 was the risk, and it landed.** Porting Slug's fragment shader to WGSL
+  was the one genuinely novel piece and it works; the atlas fallback was never
+  needed and is not built. Two simplifications were taken deliberately and are
+  recorded where they live. One has since been reversed: horizontal rays alone
+  dropped the bottom bar of an L at 6 px, so both axes are cast and averaged
+  after all. The other stands -- no bands, an acceleration structure whose
+  split variant the paper says hurts at small sizes.
+- **parley is deferred, not rejected.** M2 ships one-line layout over skrifa
+  advances. Text *input* is out of MVP scope, so parley's editor buys nothing
+  yet, and the novel risk was the shader rather than the layout. `Shaper` is
+  the seam it slots into: real shaping means reimplementing one trait.
+- **Do not port `synth4-wt-app` during the MVP.** It stays on Slint. Two
+  toolkits coexisting for one quarter is acceptable; scope creep into
+  `ScrollView`/`ListView`/`TextInput` before the plugin ships is not.
+
+---
+
+## 8. Risks
+
+- **Text quality.** parley handles shaping; Slug handles rasterization; the
+  gap between "glyphs appear" and "glyphs look right" is subpixel positioning,
+  gamma, and stem darkening. This is where home-grown toolkits look subtly
+  wrong. Get the golden contact sheet running in M0.
+- **Slug port.** See M2 mitigation. Note the paper answers one of the scoping
+  questions itself: the *band split* optimization (§A.4) "can have a negative
+  performance impact at small font sizes" because of pixel-shader divergence,
+  and Lengyel makes it opt-in for text known to be large. Our text is 6-14 px
+  before scale, so build the bands but skip the split.
+- **HiDPI.** The current pipeline is pinned to `ScaleFactor(1.0)` by the
+  Mesa/DRI3 viewport bug (`botdocs/gldebug.md`). Moving off GL removes the
+  cause, and the baseview upgrade §3A.3 forces replaces `WindowScalePolicy`
+  with `fallback_scale_factor`, which means something different. Handle scale
+  properly in M1 rather than inheriting the pin.
+- **HDR is conditional and must degrade silently.** X11 has no path at all,
+  Wayland's is new and compositor-dependent, Windows needs the desktop in
+  Advanced Color mode, and macOS EDR alters compositing for every app on the
+  screen. The SDR output transform is the common case and has to look right on
+  its own merits, not as a fallback that looks broken.
+- **We own the bugs.** That is the deal, and it is only a good deal because
+  §1.2 is bounded. Every menu, dialog, table and tooltip added later weakens
+  the argument. Revisit deliberately, not by drift.
+- **Accessibility.** `Semantics` is in the data model but no backend consumes
+  it in the MVP. Decide explicitly whether AccessKit is post-MVP scope or out
+  of scope; do not let it become "someday".
+
+---
+
+---
+
+## Appendix A — Slug implementation essentials
+
+Reproduced from Lengyel, JCGT 6(2), 31–47, 2017
+(<http://jcgt.org/published/0006/02/02/>, open access) so M2 can start without
+the paper in hand. Notation: a glyph contour is a sequence of quadratic Béziers
+`C(t) = (1−t)² p₁ + 2t(1−t) p₂ + t² p₃`, with control points translated so the
+pixel being shaded is at the origin.
+
+**A.1 Roots.** For a ray along +x, solve `Cy(t) = 0`:
+
+```
+a = y₁ − 2y₂ + y₃    b = y₁ − y₂    c = y₁
+t₁ = (b − √(b²−ac)) / a       t₂ = (b + √(b²−ac)) / a
+```
+
+If `a ≈ 0`, use `t₁,₂ = c / 2b`. When `b²−ac` has no real roots (possible in
+classes C and F), clamp it to zero so `t₁ = t₂ = b/a`; the two contributions
+then cancel exactly.
+
+**A.2 The robustness trick — this is the paper's contribution.** Do *not*
+range-check `t ∈ [0,1)`; that is where the precision failures live. Instead
+classify on the signs of the translated y-coordinates. The three bits form an
+index into a constant shift table:
+
+```
+code = ((y₁ > 0) ? 2 : 0) + ((y₂ > 0) ? 4 : 0) + ((y₃ > 0) ? 8 : 0)
+bits = 0x2E74 >> code
+if (bits & 1) and Cx(t₁) ≥ 0:  winding += 1
+if (bits & 2) and Cx(t₂) ≥ 0:  winding −= 1
+```
+
+The magic constant `0x2E74` encodes all eight equivalence classes. Classes A
+and H (all-negative, all-positive) contribute nothing. The historically hard
+case — a contour tangent to the ray at a control point shared by two curves —
+falls out correctly with no special handling: either it lands in class A, or
+two equal and opposite contributions cancel. No branching, so pixel-shader
+thread groups stay coherent.
+
+**A.3 Antialiasing.** Rather than an integer winding number, accumulate
+fractional coverage:
+
+```
+f = saturate(m · Cx(tᵢ) + ½)          // ray in +x
+f = saturate(½ − m · Cx(tᵢ))          // ray in −x (band-split case)
+```
+
+where `m` is pixels per em, i.e. the font size. Adding and subtracting these
+antialiases along the ray direction. Averaging coverage from rays along both
+axes gives acceptable isotropy; more directions cost more. Supersampling comes
+cheap because moving the ray origin perpendicular to the ray leaves `a` and
+`b` invariant, so root computation is shared across samples.
+
+**A.4 Band acceleration.** Divide each glyph into equal-width horizontal and
+vertical bands — count proportional to the glyph's curve count, capped at 16
+per direction. Per band, store the curves intersecting it, sorted descending
+by maximum coordinate along the band direction. When shading, find the band,
+loop its curves, and break as soon as `max{x₁,x₂,x₃} · m < −½`, since Eq. A.3
+yields zero from there on. Repeat for the vertical band with a +y ray.
+
+The *band split* — halving each band at the curve median so pixels on the far
+side fire rays in the negative direction, with the sort order and early-out
+inverted (`min{x₁,x₂,x₃} · m > ½`) — reduces work for pixels near the left and
+bottom edges, but introduces shader divergence. **Lengyel makes it opt-in for
+text known to be rendered large; at our sizes, skip it.**
+
+**A.5 Extensions relevant to us.** §6 notes that inflating the pixel footprint
+and applying a wider filter, with sample positions on a line perpendicular to
+the ray, yields glow and drop shadow from the same machinery. This is the same
+machinery the material pass wants for embossed text. Note the caveat: band
+widths must be expanded by half the largest pixel size (the reciprocal of the
+smallest font size) or the per-band curve lists become invalid for some sample
+positions.
+
+**A.6 Licensing.** US patent 10,373,352 was dedicated to the public domain by
+terminal disclaimer effective 2026-03-17; the paper is CC BY-ND 3.0; reference
+vertex/fragment shaders (a stated improvement on the paper's code, with
+dynamic dilation in the vertex shader) are MIT at
+<https://github.com/mightycow/Sluggish>.
+
+---
+
+## Sources
+
+Full bibliography: **`botdocs/fairlightui-bibliography.md`**. Papers cited
+directly by this design:
+
+- Lengyel, *GPU-Centered Font Rendering Directly from Glyph Outlines*, JCGT 6(2), 31–47, 2017 — <http://jcgt.org/published/0006/02/02/>
+- Kirisame, Wang & Panchekha, *Spineless Traversal for Layout Invalidation*, PACMPL 9(PLDI) Art. 219, 2025 — doi:10.1145/3729322, arXiv:2411.10659
+- Blouin & Jézéquel, *Interacto: A Modern User Interaction Processing Model* — arXiv:2105.13428
+- Qiu, Sun, Xia, Zheng & Peng, *CI4A: Semantic Component Interfaces for Agents* — arXiv:2601.14790
+- Zhang et al., *Screen Recognition: Creating Accessibility Metadata for Mobile Applications from Pixels* — arXiv:2101.04893
+- Wörister, Steinlechner, Maierhofer & Tobler, *Lazy Incremental Computation for Efficient Scene Graph Rendering* (draft), VRVis, 2013
+- Czaplicki & Chong, *Asynchronous Functional Reactive Programming for GUIs*, PLDI 2013
+- Levien & Uguray, *GPU-friendly Stroke Expansion* — arXiv:2405.00127
+- Badros, Borning & Stuckey, *The Cassowary Linear Arithmetic Constraint Solving Algorithm*, ACM TOCHI 8(4), 2001
+- *Signal-First Architectures: Rethinking Front-End Reactivity* — arXiv:2506.13815
+
+Non-paper:
+
+- [Slug patent US 10,373,352 dedicated to the public domain, 2026-03-17](https://terathon.com/blog/decade-slug.html) · [reference shaders, MIT](https://github.com/mightycow/Sluggish) · [`sluggrs`, Rust/WGSL](https://github.com/folknor/sluggrs)
+- [`parley::editing` docs](https://docs.rs/parley/latest/parley/editing/index.html)
+- [Vello status, Linebender 2026 Q1](https://linebender.org/blog/tmil-25/)
+- [slint-ui/slint PR #7106 — reducing the `ItemRenderer` API surface](https://github.com/slint-ui/slint/pull/7106) · [discussion #5222](https://github.com/slint-ui/slint/discussions/5222) · [#5315](https://github.com/slint-ui/slint/discussions/5315)

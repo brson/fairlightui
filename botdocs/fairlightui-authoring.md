@@ -1,0 +1,321 @@
+# fairlightui — Authoring Guide
+
+How to specify colour, material and relief when building a UI on fairlightui.
+The audience is someone writing a plugin front end, not someone working on the
+toolkit; for why it is built this way see `botdocs/fairlightui-design.md`.
+
+---
+
+## 1. The short version
+
+Three things per element:
+
+| | what it is | example |
+| --- | --- | --- |
+| **colour** | `Albedo` if it is a surface, `Emission` if it glows | `Albedo::hex(0x3f3f3f)` |
+| **material** | one const — how it responds to light | `material::ANODISED` |
+| **relief** | how proud it sits, and the shape of that | `elevation::KNOB`, `Profile::Dome` |
+| **dim** | how far it and everything under it is turned down | `.dimmed(0.4)`, default 1.0 |
+
+```rust
+Node::rounded(style, theme::KNOB_SURFACE, size / 2.0)
+    .surface(theme::reflective(material::ANODISED, elevation::KNOB, Profile::Dome))
+```
+
+Twice globally, once each: the lighting rig and the material table.
+
+**Almost no scaling to reason about.** The rig is normalized so a flat,
+front-facing, non-emissive surface's *diffuse* response is its albedo, and the
+SDR tone curve is the exact identity below its knee. On top of that a
+dielectric reflects a few percent of the key specularly whatever it is made
+of, so a swatch arrives slightly lighter than authored:
+
+| authored | rendered |
+| --- | --- |
+| `#c0c0c0` | `#bebebe` |
+| `#9898a8` | `#9797a7` |
+| `#3f3f3f` | `#424242` |
+| `#343434` | `#383838` |
+| `#27272d` | `#2d2d32` |
+
+The lift is **additive**, so its share is larger the darker the colour: a
+level or two at the top, six at the bottom. That is correct — a black plastic
+panel really does have a sheen — but it means you should pick colours by eye
+and then **check the swatch sheet** (§6) rather than assume a round trip.
+
+What else departs from the authored value is what should: relief catching the
+key light, occlusion in a crease, specular on metal, and emission. All of those
+need *relief* to happen — a flat surface has no horizon, so ambient occlusion is
+exactly zero on one and the swatch above holds.
+
+---
+
+## 2. Colour
+
+### Albedo — the colour of a surface
+
+Albedo is the fraction of incident light a surface returns. It is a ratio, not
+a brightness: it does not change when you dim the lights.
+
+```rust
+pub const BG_PANEL: Albedo = Albedo::hex(0x3f3f3f);
+```
+
+It is an ordinary sRGB literal. The type only records what the number *means*,
+and refuses to compile if it is not a possible surface:
+
+```
+error[E0080]: evaluation panicked: albedo is darker than any real material
+(below 0.02 linear, about coal); a surface cannot be this dark, so either
+light it less or use Emission
+```
+
+The range is physical. Nothing returns zero — coal and fresh asphalt are about
+0.04, "black" paint about 0.05. Nothing returns everything — fresh snow is
+about 0.81. For reference, in sRGB:
+
+```
+coal            0.04   #383838        desert sand     0.36   #a2a2a2
+fresh asphalt   0.05   #3f3f3f        new concrete    0.55   #c4c4c4
+worn asphalt    0.12   #616161        fresh snow      0.81   #e8e8e8
+green grass     0.21   #7e7e7e
+```
+
+If `Albedo::hex` rejects your value, the element almost certainly wants to be
+emissive. That is not a workaround: a saturated cyan indicator genuinely is
+not paint.
+
+### Emission — the colour of something that glows
+
+```rust
+pub const ACCENT_INPUT: Emission = Emission::hex(0x4fc3f7);
+```
+
+A hue plus a strength in multiples of diffuse white. `Emission::hex` uses
+`INDICATOR` (6.0); the named levels are:
+
+| | value | reads as |
+| --- | --- | --- |
+| `DIM` | 0.5 | tinted, idle. **This is an indicator's "off"**, not zero |
+| `INDICATOR` | 6.0 | lit |
+| `ALARM` | 12.0 | hard driven: clipping, peak hold |
+
+Drive it from a signal with `.scaled(k)` or set it outright with `.at(n)`.
+
+Two things worth knowing:
+
+- **An emitter's lens is dark when idle.** The colour you author is the light
+  it *emits*; the lens reflects only 15% of that hue. So `#4fc3f7` at `DIM`
+  reads as `#40a1cc`, a dark tinted window, and lighting it is a big visible
+  change. Zero emission means an ordinary surface, which is why "off" is `DIM`.
+- **Strength is intent, not a promise.** An SDR display cannot show 6× white,
+  and forcing it through the tone curve costs saturation — `#4fc3f7` at 6×
+  arrives as a pale `#b3e0fe`. So the display grants what it can pay: about
+  1.3× on SDR (arriving as `#64c7f7`, keeping its colour) and up to the
+  authored value where there is headroom. You write what the thing *is*; the
+  pipeline decides what that becomes.
+
+---
+
+## 3. Material
+
+Three numbers do the work, and a fourth for surfaces with a grain.
+
+```rust
+Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.5,
+           ..Default::default() }
+```
+
+- **`roughness`** — 0 is a mirror, 1 is fully diffuse. This is the dial that
+  does most of the visible work and the one worth tuning.
+- **`metallic`** — 0 or 1, and nothing in between for a real surface. **Not a
+  style knob**: it changes what the base colour means. See below.
+- **`specular`** — dielectric reflectance on the usual 0-to-1 remapping, where
+  0.5 gives the 4% that almost every non-metal has. Leave it at 0.5 unless
+  there is a reason. Ignored entirely for metals.
+- **`anisotropy` and `grain`** — brushed and turned metal. See below.
+
+Emission is *not* here. A material describes how a surface responds to light
+that arrives; emission is light it makes. That lives on the node.
+
+### Brushed and turned: the grain
+
+`roughness` says how big the highlight is; `anisotropy` says how much of that
+size is spent *along* the grain instead of across it. It moves light without
+adding any, so a brushed surface has a streak where a bead-blasted one has a
+blob, and neither is brighter than the other.
+
+```rust
+Material { name: "brushed-metal", roughness: 0.3, metallic: 1.0, specular: 0.5,
+           anisotropy: 0.85, grain: Grain::Linear(0.0) }
+```
+
+- **`anisotropy`** — 0 to 1. 0.85 reads as strongly brushed and is the practical
+  ceiling; the last of the range thins the streak to a line and the surface
+  stops reading as metal. A machined faceplate is nearer 0.6.
+- **`grain`** — `Linear(radians)` for a brush that went one way, `Radial` for
+  something turned on a lathe. Radial is resolved per fragment about the
+  primitive's centre, so the streak closes into the ring a knob cap has.
+
+`theme::material::BRUSHED_METAL` and `TURNED_METAL` are both there. Two things
+worth knowing before reaching for it:
+
+- **It is only visible where the normal sweeps.** On a flat plate every
+  fragment shares one normal, so a grain changes the whole surface's brightness
+  and nothing else. On a dome the highlight has somewhere to stretch to. Put it
+  on caps, domes and bevels rather than on a flat backdrop.
+- **Direction interacts with the key.** With the key overhead a dome's highlight
+  is already a band across the top, so a horizontal grain lengthens something
+  the eye has nothing to compare against, while one at right angles pulls the
+  highlight down the face and is unmistakable. The showcase's SURFACE page has
+  the whole axis side by side.
+
+### Metals are a different kind of thing
+
+A dielectric — plastic, paint, anodising, skin — returns light two ways. A few
+percent bounces straight off the surface as a colourless highlight. The rest
+*enters* the material, scatters, and comes back out carrying the colour. That
+second path is diffuse albedo.
+
+A metal's free electrons absorb transmitted light within a fraction of a
+wavelength. There is no second path: **metals have no diffuse reflection**, and
+the base colour is the *specular* reflectance instead.
+
+So metal base colours are bright. Aluminium is 0.913/0.922/0.925, silver
+0.972/0.960/0.915, gold 1.0 in red falling to 0.336 in blue. Reference values
+live in `lighting::metal_f0`.
+
+**A dark metal is not a material.** If you want a dark surface that reads as
+metal, it is anodised, painted or powder-coated — all dielectric coatings over
+the metal — so model it as a dielectric with a dark albedo. That is what the
+knob is. `is_plausible_pairing` checks a colour against its material and is
+asserted over the theme, so getting this wrong is a test failure rather than a
+slightly odd highlight.
+
+---
+
+## 4. Relief
+
+```rust
+theme::reflective(material::ANODISED, elevation::KNOB, Profile::Dome)
+theme::emissive(strength, elevation::TRACK, Profile::Groove(1.0))
+```
+
+- **`elevation`** — logical pixels above the parent's plane. It *accumulates*
+  down the tree, so a panel raises its whole group and a knob inside it raises
+  further. Negative recesses.
+- **`profile`** — how elevation varies across the shape: `Flat`, `Dome`,
+  `Bevel(w)`, `Groove(w)`.
+
+`Profile::Dome` is what collapses a knob from eight nodes to three: one circle
+with a dome replaces six nested gradient rings that were faking the same
+shading, and unlike them it moves when the light does.
+
+---
+
+## 5. The lighting rig
+
+Set once, globally.
+
+```rust
+Lighting {
+    key_azimuth_deg: -25.0,   // 0 lights from above, 90 from the right
+    key_elevation_deg: 55.0,  // 90 is head-on and flattens every bevel
+    key_intensity: 1.05,
+    ambient: 0.14,            // keeps surfaces facing away from the key off black
+    exposure: 1.0,
+}
+```
+
+`Lighting::STUDIO` is normalized so flat irradiance is exactly 1.0, which is
+what makes the palette pickable by eye. If you change the rig, call
+`.normalized()` to keep that property, or accept that every palette shifts.
+
+To make the whole UI darker, **dim the rig rather than darkening the paint**.
+Those are now different operations, which is the point of authoring albedo.
+
+---
+
+## 6. Seeing what you get
+
+```sh
+cargo test -p fairlightui-widgets --test swatches
+cat crates/fairlightui-widgets/tests/snapshots/swatches.txt
+```
+
+Every authored value beside what an SDR display and a 4× HDR display actually
+receive, generated with no GPU and no font. Regenerate after a palette or rig
+change with `UPDATE_SNAPSHOTS=1`.
+
+```
+name             authored  sdr       hdr(4x)   drive       material
+------------------------------------------------------------------
+  bg-panel         #3f3f3f   #3f3f3f   #3f3f3f   -           matte-plastic
+  knob-surface     #424648   #424648   #424648   -           anodised-aluminium
+  accent-input     #4fc3f7   #64c7f7   #9fffff   6.0 -> 4.3  lens
+```
+
+The `sdr` column is what a display actually receives, sheen included, and it
+is generated by the same code the renderer runs — `the_cpu_preview_predicts_-`
+`the_gpu` asserts the two agree to within one level on a real GPU. A preview
+that flattered the renderer would be worse than none.
+
+For layout rather than colour, the display-list snapshots do the same job:
+
+```sh
+cargo test -p fairlightui-widgets --test compressor
+cat crates/fairlightui-widgets/tests/snapshots/compressor_main.txt
+```
+
+---
+
+## 7. What you can draw
+
+Colour is most of this guide because it is where the toolkit is unusual. The
+shape vocabulary is small and worth listing, mostly so the last row is not
+rediscovered the hard way.
+
+| | for | note |
+| --- | --- | --- |
+| `Node::fill` / `Node::rounded` | panels, tracks, meter fills, knobs | a radius of half the size is a circle |
+| `Node::text` | every label | `Overflow::Elide` truncates with an ellipsis; pair it with `.shrink(1.0)` |
+| `Node::path` | a knob pointer, an EQ curve, an envelope | normalized 0-to-1 viewbox mapped onto the node's rect |
+| `Node::filled_path` | a shaded region, a thumbnail | `.stroked(..)` adds an outline to the same path |
+| `Node::columns` | **waveforms, scopes, spectra** | see below |
+
+**Do not draw a waveform as a path.** It is the one place the obvious choice is
+the expensive one. A `Node::columns` series takes min/max pairs and the engine
+decides how many columns to draw from the width it ends up with, so the cost is
+flat in sample count and a longer buffer is free. The same data as a stroked
+polyline is linear in points and a 4096-sample frame costs most of a 60 Hz
+budget. Numbers in `botdocs/report-gpu-stroking.md`.
+
+Paths are for curves that are genuinely curves — an EQ response, an ADSR
+envelope, an indicator line. Those are tens to hundreds of segments and cheap.
+
+**Relief applies to all of them.** A path and a column series carry a `Surface`
+like anything else, so a filled shape can be engraved or a waveform can sit
+proud of its inset. That is the point of the toolkit and it is easy to forget
+for anything that is not a rectangle.
+
+---
+
+## 8. Rules of thumb
+
+- Author albedo by eye. There is no scaling to compensate for.
+- If `Albedo::hex` will not compile, the thing glows. Use `Emission`.
+- An indicator's off state is `DIM`, not zero.
+- Leave `specular` at 0.5.
+- `metallic` is 0 unless the surface is bare metal, which in an audio UI it
+  almost never is.
+- Darken the room, not the paint.
+- Check the swatch sheet before arguing with a colour.
+- To grey something out, dim the subtree; do not fade the paint. `.dimmed(d)`
+  multiplies the light a surface returns, so diffuse, specular and emission go
+  down together and relief survives. Scaling the colour instead leaves the
+  specular sheen at full strength, which on the dark end of this palette is a
+  49% error and reads as barely dimmed.
+- A waveform is a column series, not a path.
+- Ask the engine for geometry rather than recomputing it. Anything that
+  hardcodes a font metric or a resolved size will agree with the tests, which
+  use fixed metrics, and be wrong on screen.

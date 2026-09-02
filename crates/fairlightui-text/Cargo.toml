@@ -1,0 +1,11 @@
+[package]
+name = "fairlightui-text"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "Font loading, layout and Slug outline data for fairlightui"
+
+[dependencies]
+fairlightui-core = { path = "../fairlightui-core" }
+skrifa = "0.46"

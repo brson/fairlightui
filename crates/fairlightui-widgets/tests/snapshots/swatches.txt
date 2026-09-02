@@ -1,0 +1,24 @@
+Lighting::STUDIO, flat irradiance 1.001
+
+name             authored  sdr       hdr(4x)   drive       material
+------------------------------------------------------------------------
+reflective
+  bg-backdrop      #27272d   #2d2d32   #2d2d32   -           matte-plastic
+  bg-inset         #2b2b31   #303036   #303036   -           matte-plastic
+  bg               #343434   #383838   #383838   -           matte-plastic
+  bg-panel         #3f3f3f   #424242   #424242   -           matte-plastic
+  knob-surface     #424648   #44484a   #44484a   -           anodised-aluminium
+  text-label       #9898a8   #9797a7   #9797a7   -           satin-paint
+  text-on-lit      #343434   #3a3a3a   #3a3a3a   -           satin-paint
+
+emissive, at their default drive
+  accent-input     #4fc3f7   #64c7f7   #9fffff   6.0 -> 4.3  lens
+  accent-gr        #ff8a65   #f89276   #ffffc8   6.0 -> 4.3  lens
+  accent-output    #aed581   #c5f094   #fffffc   6.0 -> 4.3  lens
+
+the input accent across its drive range
+  dim              #4fc3f7   #40a0cb   #40a0cb   -           lens
+  quarter          #4fc3f7   #64c7f7   #64f3ff   1.5 -> 1.5  lens
+  half             #4fc3f7   #64c7f7   #88ffff   3.0 -> 3.0  lens
+  indicator        #4fc3f7   #64c7f7   #9fffff   6.0 -> 4.3  lens
+  alarm            #4fc3f7   #64c7f7   #9fffff   12.0 -> 4.3 lens

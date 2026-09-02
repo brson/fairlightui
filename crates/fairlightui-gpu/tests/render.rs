@@ -1,0 +1,2343 @@
+//! Render offscreen and assert on pixels.
+//!
+//! This is what makes the renderer verifiable without anyone looking at it. If
+//! no adapter is available the tests skip rather than fail, so the suite still
+//! runs on a machine with no GPU at all.
+
+use fairlightui_core::prelude::*;
+use fairlightui_core::surface::{Grain, Material, MaterialId, MaterialTable};
+use fairlightui_gpu::{Frame, Image, Renderer};
+
+const W: u32 = 64;
+const H: u32 = 64;
+
+fn renderer() -> Option<Renderer> {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+            })
+            .await?;
+        Renderer::with_adapter(&adapter).await.ok()
+    })
+}
+
+macro_rules! gpu_test {
+    ($r:ident, $body:block) => {
+        let Some(mut $r) = renderer() else {
+            eprintln!("no graphics adapter; skipping");
+            return;
+        };
+        $body
+    };
+}
+
+/// A scene with a single full-viewport rect of the given colour and surface.
+fn one_rect(color: Color, surface: Surface) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::fill(Style::inset_fill(0.0), color).surface(surface));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// Ids 2, 3 and 4 are the same brushed metal at three grain angles.
+const BRUSHED: [MaterialId; 3] = [MaterialId(2), MaterialId(3), MaterialId(4)];
+/// The same metal turned about the centre instead.
+const TURNED: MaterialId = MaterialId(5);
+
+fn materials() -> MaterialTable {
+    let mut t = MaterialTable::new();
+    t.push(Material { name: "lens".into(), roughness: 0.15, ..Default::default() });
+    for (id, angle) in BRUSHED.iter().zip([0.0, std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_2])
+    {
+        assert_eq!(
+            t.push(Material {
+                name: "brushed".into(),
+                roughness: 0.3,
+                metallic: 1.0,
+                specular: 0.5,
+                anisotropy: 0.85,
+                grain: Grain::Linear(angle),
+            }),
+            *id
+        );
+    }
+    assert_eq!(t.push(Material { grain: Grain::Radial, ..t.get(BRUSHED[0]).clone() }), TURNED);
+    t
+}
+
+fn shot(r: &mut Renderer, list: &DisplayList, transform: OutputTransform) -> Image {
+    let mats = materials();
+    let empty = Default::default();
+    let frame = Frame {
+        display: list,
+        materials: &mats,
+        lighting: Lighting::STUDIO,
+        transform,
+        glyphs: &empty,
+    };
+    r.render_to_image(&frame, W, H)
+}
+
+/// How far apart two 8-bit channels are.
+fn diff(a: [u8; 4], b: [u8; 4]) -> i32 {
+    (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).max().unwrap()
+}
+
+#[test]
+fn the_cpu_preview_predicts_the_gpu() {
+    // The invariant that actually matters. The swatch sheet is generated on the
+    // CPU with `shade_flat`; if it disagreed with the renderer it would be a
+    // preview that lies, which is worse than having none.
+    gpu_test!(r, {
+        let mats = materials();
+        for hex in [0x27272du32, 0x343434, 0x3f3f3f, 0x424648, 0x9898a8, 0xc0c0c0] {
+            let a = Color::hex(hex);
+            let cpu = OutputTransform::Sdr
+                .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), 0.0, &Lighting::STUDIO))
+                .to_srgb8();
+            let img = shot(&mut r, &one_rect(a, Surface::FLAT), OutputTransform::Sdr);
+            let gpu = img.pixel(W / 2, H / 2);
+            assert!(
+                diff(cpu, gpu) <= 1,
+                "#{hex:06x}: preview says #{:02x}{:02x}{:02x}, renderer says {}",
+                cpu[0],
+                cpu[1],
+                cpu[2],
+                img.hex(W / 2, H / 2)
+            );
+        }
+    });
+}
+
+#[test]
+fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
+    // A flat rect is where the two models are directly comparable: every
+    // fragment shares one normal, so the renderer is solving exactly the
+    // problem `flat_specular` states. That makes this the one place the double
+    // angle round trip can be checked end to end -- the grain angle goes to the
+    // GPU as an angle, is written to the buffer doubled, and is halved again in
+    // the deferred pass, and a sign lost anywhere in that would land here.
+    gpu_test!(r, {
+        let mats = materials();
+        let colour = Color::hex(0xb8b8b8);
+        let mut seen = Vec::new();
+        for id in BRUSHED {
+            let m = mats.get(id);
+            let cpu =
+                OutputTransform::Sdr.apply(shade_flat(colour, m, 0.0, &Lighting::STUDIO)).to_srgb8();
+            let img = shot(
+                &mut r,
+                &one_rect(colour, Surface::FLAT.with_material(id)),
+                OutputTransform::Sdr,
+            );
+            let gpu = img.pixel(W / 2, H / 2);
+            assert!(
+                diff(cpu, gpu) <= 1,
+                "{:?}: preview says #{:02x}{:02x}{:02x}, renderer says {}",
+                m.grain,
+                cpu[0],
+                cpu[1],
+                cpu[2],
+                img.hex(W / 2, H / 2)
+            );
+            seen.push(gpu[0]);
+        }
+        // And the agreement has to be on something that moved. Three angles of
+        // the same brushing must not render alike, or the test above would pass
+        // just as well with the grain thrown away on both sides.
+        let (lo, hi) = (*seen.iter().min().unwrap(), *seen.iter().max().unwrap());
+        assert!(hi - lo > 8, "the grain angle changed nothing: {seen:?}");
+    });
+}
+
+#[test]
+fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
+    // A grain is an orientation, not a heading, so a lathe's grain at a point
+    // and at the point opposite it are the *same* grain -- and on a flat rect
+    // nothing else varies, so the two pixels have to come out identical. That
+    // is the property the double angle exists to give: at plain angle the two
+    // are half a turn apart and would shade differently.
+    //
+    // The second half is what stops it passing trivially. A quarter turn away
+    // the grain really is perpendicular, so those pixels must differ, or a
+    // renderer ignoring the grain entirely would satisfy the first assertion.
+    gpu_test!(r, {
+        let list = one_rect(Color::hex(0xb8b8b8), Surface::FLAT.with_material(TURNED));
+        let img = shot(&mut r, &list, OutputTransform::Sdr);
+        // A pixel's centre sits at a half integer, so the one diametrically
+        // opposite `(x, y)` in a full-bleed rect is `(W - 1 - x, H - 1 - y)`.
+        // Mirroring about `W / 2` instead leaves the pair a pixel apart, which
+        // on this surface is a few degrees of grain and seventeen levels of
+        // grey -- a real asymmetry, and not the one under test.
+        let opposite = |x: u32, y: u32| img.pixel(W - 1 - x, H - 1 - y);
+        let d = W.min(H) / 4;
+        for (x, y) in [(W / 2 + d, H / 2), (W / 2, H / 2 + d), (W / 2 + d, H / 2 + d)] {
+            assert_eq!(
+                img.pixel(x, y),
+                opposite(x, y),
+                "the grain differed across the centre at ({x}, {y})"
+            );
+        }
+        let (along, across) = (img.pixel(W / 2 + d, H / 2), img.pixel(W / 2, H / 2 + d));
+        assert!(
+            diff(along, across) > 8,
+            "a quarter turn of the grain changed nothing: {along:?} vs {across:?}"
+        );
+
+        // And it runs *around* the centre rather than out from it. Directly
+        // right of centre a turned grain points straight up the screen, so that
+        // pixel has to match the same metal brushed at a right angle and not
+        // the one brushed along x. Without the half turn the two swap, which
+        // turns a knob cap's ring into a starburst and nothing else notices.
+        let mut at = |id| {
+            let list = one_rect(Color::hex(0xb8b8b8), Surface::FLAT.with_material(id));
+            shot(&mut r, &list, OutputTransform::Sdr).pixel(W / 2 + d, H / 2)
+        };
+        let (perpendicular, parallel) = (at(BRUSHED[2]), at(BRUSHED[0]));
+        //
+        // Compared as *which of the two it is nearer*, not against a tolerance:
+        // the pixel's centre sits half a pixel off the axis, so the grain there
+        // is a degree or two past the right angle, and on this surface a degree
+        // is worth several levels of grey.
+        let turned = img.pixel(W / 2 + d, H / 2);
+        let (near, far) = (diff(turned, perpendicular), diff(turned, parallel));
+        assert!(
+            near * 4 < far,
+            "a turned grain read as {turned:?}: {near} from the perpendicular \
+             brushing {perpendicular:?} but {far} from the parallel one {parallel:?}"
+        );
+    });
+}
+
+#[test]
+fn an_albedo_arrives_close_to_itself_lifted_by_the_sheen() {
+    // Not exactly itself: a dielectric reflects a few percent specularly
+    // whatever it is made of, and that lift is additive, so it is a level or
+    // two on a light colour and up to eight on the darkest in the theme.
+    gpu_test!(r, {
+        for (hex, tolerance) in [(0x27272du32, 10), (0x3f3f3f, 6), (0x9898a8, 3), (0xc0c0c0, 3)] {
+            let img = shot(&mut r, &one_rect(Color::hex(hex), Surface::FLAT), OutputTransform::Sdr);
+            let got = img.pixel(W / 2, H / 2);
+            let want = [
+                ((hex >> 16) & 0xff) as u8,
+                ((hex >> 8) & 0xff) as u8,
+                (hex & 0xff) as u8,
+                0xff,
+            ];
+            assert!(
+                diff(got, want) <= tolerance,
+                "#{hex:06x} arrived as {}, further than {tolerance} levels",
+                img.hex(W / 2, H / 2)
+            );
+        }
+    });
+}
+
+#[test]
+fn an_emissive_surface_is_brighter_than_the_same_colour_unlit() {
+    gpu_test!(r, {
+        let c = Color::hex(0x9898a8);
+        let plain = shot(&mut r, &one_rect(c, Surface::FLAT), OutputTransform::Sdr);
+        let lit = shot(
+            &mut r,
+            &one_rect(c, Surface::FLAT.with_material(MaterialId(1)).with_emissive(6.0)),
+            OutputTransform::Sdr,
+        );
+        let a = plain.pixel(W / 2, H / 2);
+        let b = lit.pixel(W / 2, H / 2);
+        let lum = |p: [u8; 4]| p[0] as i32 + p[1] as i32 + p[2] as i32;
+        assert!(
+            lum(b) > lum(a),
+            "driving the emitter did nothing: {} then {}",
+            plain.hex(W / 2, H / 2),
+            lit.hex(W / 2, H / 2)
+        );
+    });
+}
+
+#[test]
+fn headroom_buys_a_brighter_emitter() {
+    // The same scene on two displays. The one with headroom must show more.
+    gpu_test!(r, {
+        let list = one_rect(
+            Color::hex(0x9898a8),
+            Surface::FLAT.with_material(MaterialId(1)).with_emissive(6.0),
+        );
+        let sdr = shot(&mut r, &list, OutputTransform::Sdr);
+        let hdr = shot(&mut r, &list, OutputTransform::Hdr { headroom: 4.0 });
+        let lum = |p: [u8; 4]| p[0] as i32 + p[1] as i32 + p[2] as i32;
+        assert!(
+            lum(hdr.pixel(W / 2, H / 2)) > lum(sdr.pixel(W / 2, H / 2)),
+            "sdr {} hdr {}",
+            sdr.hex(W / 2, H / 2),
+            hdr.hex(W / 2, H / 2)
+        );
+    });
+}
+
+#[test]
+fn a_dome_catches_the_light_unevenly() {
+    // The headline claim, made measurable: one circle with a dome profile
+    // produces shading across its face, which is what replaced six nested
+    // gradient rings. A flat disc of the same colour does not.
+    gpu_test!(r, {
+        let disc = |profile| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(
+                    Node::rounded(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x424648), 24.0)
+                        .surface(Surface { elevation: 6.0, profile, ..Surface::FLAT }),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+
+        let domed = shot(&mut r, &disc(Profile::Dome), OutputTransform::Sdr);
+        let flat = shot(&mut r, &disc(Profile::Flat), OutputTransform::Sdr);
+
+        // Sample near the top and bottom of the disc, along the key's axis.
+        let lum = |img: &Image, y: u32| {
+            let p = img.pixel(W / 2, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        let dome_spread = (lum(&domed, 14) - lum(&domed, 50)).abs();
+        let flat_spread = (lum(&flat, 14) - lum(&flat, 50)).abs();
+        assert!(
+            dome_spread > flat_spread + 6,
+            "a dome should shade across its face: dome spread {dome_spread}, flat {flat_spread}"
+        );
+    });
+}
+
+#[test]
+fn a_rounded_corner_is_actually_round() {
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::rounded(Style::inset_fill(0.0), Color::hex(0x9898a8), 24.0));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+
+        // The very corner is outside the shape; the centre is inside.
+        assert_eq!(img.pixel(1, 1)[3], 0, "corner should be cut away: {}", img.hex(1, 1));
+        assert!(img.pixel(W / 2, H / 2)[3] > 250, "centre should be opaque");
+    });
+}
+
+#[test]
+fn a_clip_removes_what_falls_outside_it() {
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.child(Node::new(Style::stack().at(0.0, 0.0).size(32.0, 64.0).clip()), |b| {
+                b.leaf(Node::fill(Style::stack().at(0.0, 0.0).size(64.0, 64.0), Color::hex(0x9898a8)));
+            });
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+
+        assert!(img.pixel(8, 32)[3] > 250, "inside the clip should be drawn");
+        assert_eq!(img.pixel(56, 32)[3], 0, "outside the clip should not: {}", img.hex(56, 32));
+    });
+}
+
+#[test]
+fn a_vertical_gradient_runs_the_right_way() {
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::new(Style::inset_fill(0.0)).paint_fill(Brush::Linear {
+                angle_deg: 180.0,
+                from: Color::hex(0x202020),
+                to: Color::hex(0xc0c0c0),
+            }));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+
+        let top = img.pixel(W / 2, 4)[0] as i32;
+        let bottom = img.pixel(W / 2, H - 5)[0] as i32;
+        assert!(
+            bottom > top + 30,
+            "180deg should run dark at the top to light at the bottom: {} then {}",
+            img.hex(W / 2, 4),
+            img.hex(W / 2, H - 5)
+        );
+    });
+}
+
+#[test]
+fn an_empty_scene_renders_nothing_without_crashing() {
+    gpu_test!(r, {
+        let list = DisplayList { viewport: Size::new(W as f32, H as f32), ..Default::default() };
+        let img = shot(&mut r, &list, OutputTransform::Sdr);
+        assert_eq!(img.pixel(W / 2, H / 2)[3], 0);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Text, by the Slug algorithm: outlines evaluated in the fragment shader.
+// ---------------------------------------------------------------------------
+
+const FONTS: &[&str] = &[
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+];
+
+/// A display list with one line of text, and the glyph atlas for it.
+fn text_scene(s: &str, size: f32) -> Option<(DisplayList, fairlightui_gpu::GlyphAtlas)> {
+    let font = fairlightui_text::Font::find_any(FONTS)?;
+    let shaper = fairlightui_text::Shaper::new(font);
+    let mut b = Builder::new();
+    let owned = s.to_string();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::text(
+            Style::inset_fill(0.0),
+            TextSpec {
+                text: owned.into(),
+                font: Font::new(size),
+                align: TextAlign::Center,
+                valign: TextValign::Center,
+                ..Default::default()
+            },
+            Color::hex(0xf0f0f0),
+        ));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    let list = display::flatten(tree, &l);
+    let atlas = fairlightui_text::atlas::build(&list, &shaper);
+    Some((
+        list,
+        fairlightui_gpu::GlyphAtlas {
+            curves: atlas.curves,
+            placements: atlas
+                .placements
+                .iter()
+                .map(|p| fairlightui_gpu::GlyphPlacement {
+                    cmd: p.cmd,
+                    origin: p.origin,
+                    font_size: p.font_size,
+                    bounds: p.bounds,
+                    first_curve: p.first_curve,
+                    curve_count: p.curve_count,
+                })
+                .collect(),
+        },
+    ))
+}
+
+fn shoot_text(r: &mut Renderer, s: &str, size: f32) -> Option<Image> {
+    let (list, atlas) = text_scene(s, size)?;
+    let mats = materials();
+    let frame = Frame {
+        display: &list,
+        materials: &mats,
+        lighting: Lighting::STUDIO,
+        transform: OutputTransform::Sdr,
+        glyphs: &atlas,
+    };
+    Some(r.render_to_image(&frame, W, H))
+}
+
+/// Fraction of pixels with any coverage.
+fn ink(img: &Image) -> f32 {
+    let n = (img.width * img.height) as f32;
+    let mut c = 0.0;
+    for y in 0..img.height {
+        for x in 0..img.width {
+            if img.pixel(x, y)[3] > 8 {
+                c += 1.0;
+            }
+        }
+    }
+    c / n
+}
+
+#[test]
+fn a_glyph_actually_rasterizes() {
+    gpu_test!(r, {
+        let Some(img) = shoot_text(&mut r, "H", 48.0) else {
+            eprintln!("no font; skipping");
+            return;
+        };
+        let covered = ink(&img);
+        assert!(covered > 0.02, "an H at 48px covered only {covered:.4} of the frame");
+        assert!(covered < 0.6, "coverage of {covered:.4} suggests fill leaked past the outline");
+    });
+}
+
+#[test]
+fn a_counter_stays_hollow() {
+    // The winding rule doing its job: the hole in an O must not be filled, and
+    // an unclosed contour or a sign error shows up here first.
+    gpu_test!(r, {
+        let Some(img) = shoot_text(&mut r, "O", 56.0) else { return };
+        let cx = W / 2;
+        let cy = H / 2;
+        assert_eq!(img.pixel(cx, cy)[3], 0, "the counter of an O was filled in");
+        // ...while the stroke either side of it is not empty.
+        let left = (0..cx).filter(|x| img.pixel(*x, cy)[3] > 8).count();
+        assert!(left > 0, "no ink on the left stroke of the O");
+    });
+}
+
+#[test]
+fn more_text_puts_down_more_ink() {
+    gpu_test!(r, {
+        let Some(a) = shoot_text(&mut r, "I", 40.0) else { return };
+        let b = shoot_text(&mut r, "MMM", 40.0).unwrap();
+        assert!(ink(&b) > ink(&a) * 2.0, "{} vs {}", ink(&a), ink(&b));
+    });
+}
+
+#[test]
+fn glyphs_scale_without_an_atlas() {
+    // The property that motivated Slug: arbitrary fractional sizes, no cache,
+    // no resampling. Coverage should grow roughly with the square of the size.
+    gpu_test!(r, {
+        let Some(small) = shoot_text(&mut r, "B", 12.0) else { return };
+        let mid = shoot_text(&mut r, "B", 23.7).unwrap();
+        let big = shoot_text(&mut r, "B", 47.3).unwrap();
+        assert!(ink(&small) > 0.0, "12px produced nothing");
+        assert!(ink(&mid) > ink(&small) * 2.0, "{} {}", ink(&small), ink(&mid));
+        assert!(ink(&big) > ink(&mid) * 2.0, "{} {}", ink(&mid), ink(&big));
+    });
+}
+
+#[test]
+fn a_glyph_is_antialiased_rather_than_hard_edged() {
+    gpu_test!(r, {
+        let Some(img) = shoot_text(&mut r, "O", 52.0) else { return };
+        let partial = (0..img.height)
+            .flat_map(|y| (0..img.width).map(move |x| (x, y)))
+            .filter(|(x, y)| {
+                let a = img.pixel(*x, *y)[3];
+                a > 8 && a < 247
+            })
+            .count();
+        assert!(partial > 40, "only {partial} partially covered pixels; edges look hard");
+    });
+}
+
+#[test]
+fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
+    gpu_test!(r, {
+        let Some((list, _)) = text_scene("HELLO", 32.0) else { return };
+        let mats = materials();
+        let empty = fairlightui_gpu::GlyphAtlas::default();
+        let frame = Frame {
+            display: &list,
+            materials: &mats,
+            lighting: Lighting::STUDIO,
+            transform: OutputTransform::Sdr,
+            glyphs: &empty,
+        };
+        let img = r.render_to_image(&frame, W, H);
+        assert_eq!(ink(&img), 0.0);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Stroked paths
+// ---------------------------------------------------------------------------
+
+/// A scene with one stroked path filling the viewport's viewbox.
+fn one_path(cmds: &[PathCmd], width: f32, color: Color) -> DisplayList {
+    let owned: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(cmds);
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::path(
+            Style::inset_fill(0.0),
+            owned.clone(),
+            Stroke { brush: Brush::Solid(color), width, cap: LineCap::Round },
+        ));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+fn pixel(img: &Image, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * img.width + x) * 4) as usize;
+    [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], img.pixels[i + 3]]
+}
+
+/// Count of pixels with any coverage, as distinct from the `ink` fraction
+/// above; strokes cover so little of the frame that a fraction rounds away.
+fn covered_px(img: &Image) -> usize {
+    img.pixels.chunks_exact(4).filter(|p| p[3] > 0).count()
+}
+
+#[test]
+fn a_path_actually_strokes() {
+    gpu_test!(r, {
+        let empty = shot(&mut r, &one_path(&[], 2.0, Color::WHITE), OutputTransform::Sdr);
+        let drawn = shot(
+            &mut r,
+            &one_path(
+                &[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)],
+                2.0,
+                Color::WHITE,
+            ),
+            OutputTransform::Sdr,
+        );
+        assert_eq!(covered_px(&empty), 0, "an empty path drew something");
+        assert!(covered_px(&drawn) > 40, "the stroke put down {} pixels", covered_px(&drawn));
+        // On the line, and clear of it.
+        assert!(pixel(&drawn, 32, 32)[3] > 200, "nothing on the line");
+        assert_eq!(pixel(&drawn, 32, 8)[3], 0, "ink far from the line");
+    });
+}
+
+#[test]
+fn a_thicker_stroke_covers_more() {
+    gpu_test!(r, {
+        let thin = covered_px(&shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)], 1.0, Color::WHITE),
+            OutputTransform::Sdr,
+        ));
+        let fat = covered_px(&shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)], 6.0, Color::WHITE),
+            OutputTransform::Sdr,
+        ));
+        assert!(fat > thin * 2, "thin {thin} fat {fat}");
+    });
+}
+
+#[test]
+fn a_stroke_is_antialiased_rather_than_hard_edged() {
+    // A diagonal, so the edge cannot land on the pixel grid.
+    gpu_test!(r, {
+        let img = shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.1), PathCmd::LineTo(0.9, 0.9)], 3.0, Color::WHITE),
+            OutputTransform::Sdr,
+        );
+        let partial =
+            img.pixels.chunks_exact(4).filter(|p| p[3] > 16 && p[3] < 239).count();
+        assert!(partial > 20, "only {partial} partially covered pixels; the edge is hard");
+    });
+}
+
+#[test]
+fn a_join_does_not_darken_where_segments_meet() {
+    // The reason strokes take a minimum distance over all segments rather than
+    // drawing each as its own quad: overlapping quads blend twice and leave a
+    // visible knot at every join.
+    gpu_test!(r, {
+        let img = shot(
+            &mut r,
+            &one_path(
+                &[PathCmd::MoveTo(0.2, 0.5), PathCmd::LineTo(0.5, 0.5), PathCmd::LineTo(0.8, 0.5)],
+                6.0,
+                Color { r: 0.5, g: 0.5, b: 0.5, a: 0.5 },
+            ),
+            OutputTransform::Sdr,
+        );
+        // Sample along the middle of the stroke, across the join at x = 32.
+        let mid: Vec<[u8; 4]> = (20..45).map(|x| pixel(&img, x, 32)).collect();
+        let lo = mid.iter().map(|p| p[0]).min().unwrap();
+        let hi = mid.iter().map(|p| p[0]).max().unwrap();
+        assert!(hi - lo <= 2, "the stroke varies from {lo} to {hi} across the join");
+    });
+}
+
+#[test]
+fn a_curve_strokes_smoothly() {
+    gpu_test!(r, {
+        let img = shot(
+            &mut r,
+            &one_path(
+                &[PathCmd::MoveTo(0.1, 0.8), PathCmd::QuadTo(0.5, 0.0, 0.9, 0.8)],
+                3.0,
+                Color::WHITE,
+            ),
+            OutputTransform::Sdr,
+        );
+        assert!(covered_px(&img) > 100, "the curve barely drew: {}", covered_px(&img));
+        // The apex of this quadratic sits at y = 0.4 of the box.
+        let col: Vec<u8> = (0..H).map(|y| pixel(&img, 32, y)[3]).collect();
+        let top = col.iter().position(|a| *a > 128).expect("nothing in the middle column");
+        assert!((20..32).contains(&(top as u32)), "apex at row {top}");
+    });
+}
+
+#[test]
+fn a_stroke_outside_its_clip_is_not_drawn() {
+    gpu_test!(r, {
+        let cmds: std::sync::Arc<[PathCmd]> =
+            std::sync::Arc::from([PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)].as_slice());
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            // A clipping box occupying the left half only.
+            b.child(Node::new(Style::stack().at(0.0, 0.0).size(20.0, H as f32).clip()), |b| {
+                b.leaf(Node::path(
+                    Style::stack().at(0.0, 0.0).size(W as f32, H as f32),
+                    cmds.clone(),
+                    Stroke { brush: Brush::Solid(Color::WHITE), width: 3.0, cap: LineCap::Round },
+                ));
+            });
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+        assert!(pixel(&img, 10, 32)[3] > 100, "nothing drawn inside the clip");
+        assert_eq!(pixel(&img, 50, 32)[3], 0, "the stroke escaped its clip");
+    });
+}
+
+#[test]
+fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
+    // Both index the same texture, and segments are numbered from the end of
+    // the glyph curves. Get that base wrong and the stroke reads glyph data as
+    // if it were segments. The glyphs here must actually render, or the base is
+    // zero and the test proves nothing -- which is exactly how a first version
+    // of it passed with the offset deliberately broken.
+    gpu_test!(r, {
+        let alone = shot(
+            &mut r,
+            &one_path(&[PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)], 2.0, Color::WHITE),
+            OutputTransform::Sdr,
+        );
+
+        let cmds: std::sync::Arc<[PathCmd]> =
+            std::sync::Arc::from([PathCmd::MoveTo(0.1, 0.5), PathCmd::LineTo(0.9, 0.5)].as_slice());
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::text(
+                Style::stack().at(0.0, 0.0).size(W as f32, 12.0),
+                TextSpec::new("A", fairlightui_core::text::Font::new(10.0)),
+                Color::WHITE,
+            ));
+            b.leaf(Node::path(
+                Style::stack().at(0.0, 0.0).size(W as f32, H as f32),
+                cmds.clone(),
+                Stroke { brush: Brush::Solid(Color::WHITE), width: 2.0, cap: LineCap::Round },
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let list = display::flatten(tree, &l);
+        let text_cmd = list
+            .cmds
+            .iter()
+            .position(|c| matches!(c, Cmd::Text { .. }))
+            .expect("the sample has text") as u32;
+
+        // A closed square in em space, as four straight quadratics. Enough to
+        // rasterize, and enough to make the segment base non-zero.
+        let line = |a: [f32; 2], b: [f32; 2]| {
+            [a[0], a[1], (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, b[0], b[1]]
+        };
+        let atlas = fairlightui_gpu::GlyphAtlas {
+            curves: vec![
+                line([0.1, 0.1], [0.6, 0.1]),
+                line([0.6, 0.1], [0.6, 0.6]),
+                line([0.6, 0.6], [0.1, 0.6]),
+                line([0.1, 0.6], [0.1, 0.1]),
+            ],
+            placements: vec![fairlightui_gpu::GlyphPlacement {
+                cmd: text_cmd,
+                origin: [4.0, 12.0],
+                font_size: 14.0,
+                bounds: [0.1, 0.1, 0.6, 0.6],
+                first_curve: 0,
+                curve_count: 4,
+            }],
+        };
+        let mats = materials();
+        let img = r.render_to_image(
+            &Frame {
+                display: &list,
+                materials: &mats,
+                lighting: Lighting::STUDIO,
+                transform: OutputTransform::Sdr,
+                glyphs: &atlas,
+            },
+            W,
+            H,
+        );
+        // The glyph really drew, so the base really is non-zero.
+        assert!(pixel(&img, 8, 6)[3] > 100, "the stand-in glyph did not rasterize");
+        // And the stroke is where it was without it.
+        for x in [16u32, 32, 48] {
+            assert_eq!(
+                pixel(&img, x, 32)[3] > 100,
+                pixel(&alone, x, 32)[3] > 100,
+                "the stroke moved at x={x} once glyph curves shared the texture"
+            );
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Sub-pixel features, which is why rays are cast along both axes
+// ---------------------------------------------------------------------------
+
+/// A closed rectangle in em space, as four straight quadratics.
+///
+/// Stands in for the bottom bar of an L without needing a font. Wound
+/// counter-clockwise in font space, where y grows upward.
+fn bar_glyph(y0: f32, y1: f32) -> Vec<[f32; 6]> {
+    let seg = |a: [f32; 2], b: [f32; 2]| {
+        [a[0], a[1], (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, b[0], b[1]]
+    };
+    vec![
+        seg([0.1, y0], [0.9, y0]),
+        seg([0.9, y0], [0.9, y1]),
+        seg([0.9, y1], [0.1, y1]),
+        seg([0.1, y1], [0.1, y0]),
+    ]
+}
+
+/// Render one glyph of `curves` at `size`, with its origin at `origin`.
+fn shoot_glyph(r: &mut Renderer, curves: Vec<[f32; 6]>, bounds: [f32; 4], size: f32, origin: [f32; 2]) -> Image {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::text(
+            Style::inset_fill(0.0),
+            TextSpec::new("x", fairlightui_core::text::Font::new(size)),
+            Color::WHITE,
+        ));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    let list = display::flatten(tree, &l);
+    let cmd = list.cmds.iter().position(|c| matches!(c, Cmd::Text { .. })).unwrap() as u32;
+    let count = curves.len() as u32;
+    let atlas = fairlightui_gpu::GlyphAtlas {
+        curves,
+        placements: vec![fairlightui_gpu::GlyphPlacement {
+            cmd,
+            origin,
+            font_size: size,
+            bounds,
+            first_curve: 0,
+            curve_count: count,
+        }],
+    };
+    let mats = materials();
+    r.render_to_image(
+        &Frame {
+            display: &list,
+            materials: &mats,
+            lighting: Lighting::STUDIO,
+            transform: OutputTransform::Sdr,
+            glyphs: &atlas,
+        },
+        W,
+        H,
+    )
+}
+
+/// Total coverage, as a stand-in for how much of the shape survived.
+fn total_alpha(img: &Image) -> f32 {
+    img.pixels.chunks_exact(4).map(|p| p[3] as f32 / 255.0).sum()
+}
+
+#[test]
+fn a_bar_thinner_than_a_pixel_still_draws() {
+    // Horizontal rays alone cannot see this: the ray either lands inside the
+    // bar and reports full coverage or misses entirely. At 10px this bar is
+    // half a pixel tall, and with one axis it vanished for most sub-pixel
+    // positions -- which is why "SLOW" rendered as "SI OW".
+    gpu_test!(r, {
+        let img = shoot_glyph(&mut r, bar_glyph(0.10, 0.15), [0.1, 0.10, 0.9, 0.15], 10.0, [10.0, 40.0]);
+        let a = total_alpha(&img);
+        assert!(a > 1.0, "a half-pixel bar produced {a} coverage; it dropped out");
+    });
+}
+
+#[test]
+fn a_sub_pixel_bar_never_disappears_whatever_its_position() {
+    // The defect was not only that the bar vanished at one offset but that it
+    // came and went with sub-pixel placement.
+    //
+    // Averaging two axes damps that; it does not remove it, and the numbers
+    // say why. The bar is 8 px wide and half a pixel tall, so the honest
+    // answer is 4.0. A horizontal ray antialiases *along* itself, not across,
+    // so for a horizontal edge it is binary: 0 or 8. The vertical pass sees
+    // the bar properly and returns 4. Averaged, that is 2 or 6 -- measured
+    // exactly, 2.01 to 5.99.
+    //
+    // So this asserts the property that matters, which is that the floor is
+    // well clear of zero. Going back to one axis puts it at zero.
+    gpu_test!(r, {
+        let mut seen = Vec::new();
+        for i in 0..8 {
+            let dy = i as f32 / 8.0;
+            let img = shoot_glyph(
+                &mut r,
+                bar_glyph(0.10, 0.15),
+                [0.1, 0.10, 0.9, 0.15],
+                10.0,
+                [10.0, 40.0 + dy],
+            );
+            seen.push(total_alpha(&img));
+        }
+        let lo = seen.iter().copied().fold(f32::MAX, f32::min);
+        let hi = seen.iter().copied().fold(0.0f32, f32::max);
+        assert!(lo > 1.5, "the bar disappeared at some offset: {seen:?}");
+        assert!(hi / lo < 3.5, "coverage swings {lo} to {hi}; worse than two-axis averaging");
+    });
+}
+
+#[test]
+fn a_thick_bar_is_unaffected_by_the_second_axis() {
+    // Averaging two axes must not thin down shapes that were already fine.
+    // A bar several pixels tall should come out essentially solid.
+    gpu_test!(r, {
+        let img = shoot_glyph(&mut r, bar_glyph(0.1, 0.6), [0.1, 0.1, 0.9, 0.6], 40.0, [8.0, 50.0]);
+        // 0.8 x 0.5 em at 40px is 32 x 20 px, so about 640 covered pixels.
+        let a = total_alpha(&img);
+        assert!(a > 500.0, "a solid bar only reached {a} coverage");
+        // And its interior is fully opaque, not half-covered by the averaging.
+        assert_eq!(pixel(&img, 24, 32)[3], 255, "the interior is not solid");
+    });
+}
+
+/// A scene with one column series filling the viewport.
+fn one_series(values: &[Column]) -> DisplayList {
+    series_on(values, Surface::FLAT, Color::WHITE)
+}
+
+fn series_on(values: &[Column], surface: Surface, colour: Color) -> DisplayList {
+    let owned: Vec<Column> = values.to_vec();
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::columns(Style::inset_fill(0.0), owned, colour).surface(surface));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn a_column_series_emits_and_blooms_like_a_rect() {
+    // A series is not a primitive of its own once it reaches the GPU: it
+    // expands into one rect instance per column, each carrying the series'
+    // `Physical`. So emission, and everything else a surface has, comes along
+    // by construction -- but "by construction" is what the material index and
+    // the lens factor both looked like too.
+    //
+    // The series sits in the lower half of a panel, so the upper half is
+    // backdrop for it to glow onto. `series_on` fills the viewport over
+    // nothing, and bloom onto nothing is not visible in the composite.
+    gpu_test!(r, {
+        let values: Vec<Column> = (0..40).map(|_| Column::new(0.5, 1.0)).collect();
+        let lamp = |strength: f32| {
+            let owned = values.clone();
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+                b.leaf(
+                    Node::columns(
+                        Style::stack().at(0.0, (H / 2) as f32).size(W as f32, (H / 2) as f32),
+                        owned,
+                        Color::hex(0x8ad8ff),
+                    )
+                    .surface(Surface::FLAT.with_emissive(strength)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let plain = shot_lit(&mut r, &lamp(0.0), Lighting::STUDIO);
+        let lit = shot_lit(&mut r, &lamp(8.0), Lighting::STUDIO);
+        // On the columns themselves.
+        assert!(
+            lum(&lit, W / 2, 56) > lum(&plain, W / 2, 56) + 30,
+            "the series did not emit: {} then {}",
+            lum(&plain, W / 2, 56),
+            lum(&lit, W / 2, 56)
+        );
+        // And onto the backdrop above them, which is bloom rather than emission.
+        // Eight pixels clear of the columns, the same distance the rect lamp is
+        // measured at. The halo reaches about eighteen: a series is a comb
+        // rather than a solid block, so it carries less light into the broad
+        // mip levels than a filled lamp of the same extent would.
+        let dark =
+            shot_lit(&mut r, &lamp(8.0), Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
+        let top = H / 2 + H / 4;
+        assert!(
+            lum(&lit, W / 2, top - 8) > lum(&dark, W / 2, top - 8) + 8,
+            "no halo above the series: {} then {}",
+            lum(&dark, W / 2, top - 8),
+            lum(&lit, W / 2, top - 8)
+        );
+        assert_eq!(lum(&lit, 2, 2), lum(&dark, 2, 2), "the glow reached the whole frame");
+    });
+}
+
+#[test]
+fn a_solid_series_has_no_seams_between_its_columns() {
+    // Every column is antialiased, which is exactly the problem: two columns
+    // sharing an edge each cover part of the pixel it falls in, and
+    // compositing two half-covered edges gives three quarters. So the *inside*
+    // of a solid block came out full of holes -- 191 of 255 between columns
+    // 2.5px wide, a comb at 1.6px, and a slow fade from 253 to 191 across a
+    // series whose columns were a hair under a pixel.
+    //
+    // Column tops are a different matter and are genuinely antialiased; it is
+    // only the shared boundaries that had to be snapped.
+    gpu_test!(r, {
+        for (label, count, width) in [
+            ("exactly a pixel each", 64usize, 64.0f32),
+            ("a hair under a pixel", 64, 63.4),
+            ("wider than a pixel", 40, 64.0),
+            ("wider still, fractional", 25, 62.5),
+            ("fractional box origin", 40, 61.7),
+        ] {
+            let values: Vec<Column> = (0..count).map(|_| Column::new(0.0, 1.0)).collect();
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(Node::columns(
+                    Style::stack().at(0.0, 0.0).size(width, H as f32),
+                    values,
+                    Color::WHITE,
+                ));
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+            // Everything but the last pixel column, which holds the box's own
+            // antialiased outer edge and is meant to be partly covered.
+            let interior: Vec<u8> =
+                (0..width.floor() as u32 - 1).map(|x| pixel(&img, x, 32)[3]).collect();
+            let worst = *interior.iter().min().unwrap();
+            assert_eq!(worst, 255, "{label}: a seam at alpha {worst} in {interior:?}");
+        }
+    });
+}
+
+#[test]
+fn a_column_series_actually_draws() {
+    gpu_test!(r, {
+        // A band across the middle third, so what is drawn and what is not are
+        // both checkable by position rather than by total coverage alone.
+        let v: Vec<Column> = (0..W as usize).map(|_| Column::new(0.33, 0.66)).collect();
+        let img = shot(&mut r, &one_series(&v), OutputTransform::Sdr);
+        assert!(pixel(&img, 32, 32)[3] > 200, "nothing in the band");
+        assert_eq!(pixel(&img, 32, 4)[3], 0, "ink above the band");
+        assert_eq!(pixel(&img, 32, 60)[3], 0, "ink below the band");
+        // A third of a 64x64 frame, give or take the edges.
+        let covered = covered_px(&img);
+        assert!((1000..1600).contains(&covered), "covered {covered} px");
+    });
+}
+
+#[test]
+fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
+    // The whole reason the series stays a command. Twice as many samples as
+    // logical pixels: at 1x each column merges a pair and the alternation is
+    // lost, at 2x each column is one sample and the alternation appears. Had
+    // the count been fixed at flatten time, 2x would only have widened the
+    // merged columns and the detail would have been gone for good.
+    gpu_test!(r, {
+        let v: Vec<Column> = (0..W as usize * 2)
+            .map(|i| if i % 2 == 0 { Column::new(0.0, 1.0) } else { Column::new(0.5, 0.5) })
+            .collect();
+        let natural = Size::new(W as f32, H as f32);
+        let list = one_series(&v);
+
+        let at_1x = shot(&mut r, &list, OutputTransform::Sdr);
+        assert!(pixel(&at_1x, 2, 8)[3] > 200, "1x should be solid");
+        assert!(pixel(&at_1x, 3, 8)[3] > 200, "1x merges the pairs, so no gaps");
+
+        let big = list.fitted(Fit::contain(natural, Size::new(W as f32 * 2.0, H as f32 * 2.0)));
+        let mats = materials();
+        let empty = Default::default();
+        let at_2x = r.render_to_image(
+            &Frame {
+                display: &big,
+                materials: &mats,
+                lighting: Lighting::STUDIO,
+                transform: OutputTransform::Sdr,
+                glyphs: &empty,
+            },
+            W * 2,
+            H * 2,
+        );
+        assert!(pixel(&at_2x, 2, 8)[3] > 200, "a full column went missing at 2x");
+        assert_eq!(pixel(&at_2x, 3, 8)[3], 0, "2x did not resolve the alternation");
+    });
+}
+
+/// The same straight line, drawn as `n` collinear points.
+///
+/// Below the banding threshold this is one quad over every segment; above it,
+/// many quads over slices. The picture must not be able to tell.
+fn line_of(n: usize) -> DisplayList {
+    let mut cmds = vec![PathCmd::MoveTo(0.06, 0.5)];
+    for i in 1..n {
+        let t = i as f32 / (n - 1) as f32;
+        cmds.push(PathCmd::LineTo(0.06 + t * 0.88, 0.5));
+    }
+    one_path(&cmds, 2.0, Color::WHITE)
+}
+
+#[test]
+fn banding_does_not_change_the_picture() {
+    // The correctness claim for bands, made falsifiable. Culling by distance is
+    // exact -- a segment further than half the width plus the falloff cannot
+    // affect a fragment -- so slicing the path into per-band draws must be
+    // invisible. Any seam, gap or double-blend at a boundary shows up here.
+    gpu_test!(r, {
+        let plain = shot(&mut r, &line_of(2), OutputTransform::Sdr);
+        let banded = shot(&mut r, &line_of(400), OutputTransform::Sdr);
+        let worst = (0..W * H)
+            .map(|i| {
+                let (x, y) = (i % W, i / W);
+                diff(pixel(&plain, x, y), pixel(&banded, x, y))
+            })
+            .max()
+            .unwrap();
+        assert!(worst <= 1, "banded render differs by {worst} levels");
+    });
+}
+
+#[test]
+fn a_banded_stroke_has_no_seams() {
+    // Read along the line rather than comparing frames, so a defect that
+    // happened to affect both renders equally still fails.
+    gpu_test!(r, {
+        let img = shot(&mut r, &line_of(400), OutputTransform::Sdr);
+        let alphas: Vec<u8> = (6..W - 6).map(|x| pixel(&img, x, H / 2)[3]).collect();
+        let lo = *alphas.iter().min().unwrap();
+        let hi = *alphas.iter().max().unwrap();
+        assert!(lo > 200, "a column of the line is missing or thin: {lo}");
+        assert_eq!(lo, hi, "coverage varies along a straight line: {lo}..{hi}");
+    });
+}
+
+/// A scene with one filled path over the whole viewbox.
+fn one_fill(cmds: &[PathCmd], color: Color) -> DisplayList {
+    let owned: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(cmds);
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::filled_path(Style::inset_fill(0.0), owned.clone(), color));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// A square occupying the middle half of the viewbox, wound either way.
+fn square(clockwise: bool) -> Vec<PathCmd> {
+    let (a, b) = (0.25f32, 0.75f32);
+    let pts = if clockwise {
+        [(a, a), (b, a), (b, b), (a, b)]
+    } else {
+        [(a, a), (a, b), (b, b), (b, a)]
+    };
+    let mut cmds = vec![PathCmd::MoveTo(pts[0].0, pts[0].1)];
+    for p in &pts[1..] {
+        cmds.push(PathCmd::LineTo(p.0, p.1));
+    }
+    cmds.push(PathCmd::Close);
+    cmds
+}
+
+#[test]
+fn a_fill_is_solid_inside_and_empty_outside() {
+    gpu_test!(r, {
+        let img = shot(&mut r, &one_fill(&square(false), Color::WHITE), OutputTransform::Sdr);
+        // Middle of the square, and each corner of the frame.
+        assert!(pixel(&img, 32, 32)[3] > 250, "the interior did not fill");
+        for (x, y) in [(4u32, 4u32), (60, 4), (4, 60), (60, 60), (32, 4), (4, 32)] {
+            assert_eq!(pixel(&img, x, y)[3], 0, "ink outside the shape at ({x}, {y})");
+        }
+    });
+}
+
+#[test]
+fn a_fill_does_not_depend_on_which_way_the_contour_was_wound() {
+    // Authoring a shape backwards is easy and the result should not be an
+    // invisible element.
+    gpu_test!(r, {
+        let ccw = shot(&mut r, &one_fill(&square(false), Color::WHITE), OutputTransform::Sdr);
+        let cw = shot(&mut r, &one_fill(&square(true), Color::WHITE), OutputTransform::Sdr);
+        let worst = (0..W * H)
+            .map(|i| diff(pixel(&ccw, i % W, i / W), pixel(&cw, i % W, i / W)))
+            .max()
+            .unwrap();
+        assert!(worst <= 1, "winding direction changed the fill by {worst} levels");
+    });
+}
+
+#[test]
+fn an_unclosed_contour_still_fills() {
+    // A fill has no open contours: SVG closes one implicitly, and the waveform
+    // thumbnails in `sample_list.slint` put a single `Z` at the very end.
+    gpu_test!(r, {
+        let mut open = square(false);
+        open.pop();
+        assert!(!matches!(open.last(), Some(PathCmd::Close)));
+        let img = shot(&mut r, &one_fill(&open, Color::WHITE), OutputTransform::Sdr);
+        assert!(pixel(&img, 32, 32)[3] > 250, "an unclosed contour leaked");
+        assert_eq!(pixel(&img, 4, 32)[3], 0);
+    });
+}
+
+#[test]
+fn a_fill_is_antialiased_at_an_angle() {
+    // A diagonal edge is the case a winding count without fractional coverage
+    // gets wrong: it would come out as a staircase of fully on or fully off.
+    gpu_test!(r, {
+        let tri = [
+            PathCmd::MoveTo(0.1, 0.1),
+            PathCmd::LineTo(0.9, 0.5),
+            PathCmd::LineTo(0.1, 0.9),
+            PathCmd::Close,
+        ];
+        let img = shot(&mut r, &one_fill(&tri, Color::WHITE), OutputTransform::Sdr);
+        let partial =
+            (0..W * H).filter(|i| (1..=254).contains(&pixel(&img, i % W, i / W)[3])).count();
+        assert!(partial > 20, "only {partial} partly covered pixels; the edge is hard");
+    });
+}
+
+#[test]
+fn a_fill_and_a_stroke_can_share_one_path() {
+    gpu_test!(r, {
+        let owned: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(square(false).as_slice());
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(
+                Node::filled_path(Style::inset_fill(0.0), owned.clone(), Color::hex(0x3f3f3f))
+                    .stroked(Stroke::new(Color::WHITE, 3.0)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+
+        let lum = |x, y| {
+            let p = pixel(&img, x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        // The border is the stroke, the middle is the fill, and the stroke is
+        // the brighter of the two.
+        assert!(lum(32, 16) > lum(32, 32), "the stroke is not on top of the fill");
+        assert!(pixel(&img, 32, 32)[3] > 250, "the fill is missing");
+        assert_eq!(pixel(&img, 4, 4)[3], 0);
+    });
+}
+
+#[test]
+fn a_sub_pixel_filled_bar_never_disappears_whatever_its_position() {
+    // Why a fill casts along both axes, and the same trap `fairlightui-text`
+    // fell into: a horizontal ray crossing a thin *horizontal* bar only ever
+    // meets its two short vertical edges, so whether the bar is hit at all is
+    // decided by the binary straddle test and the answer flickers with the
+    // sub-pixel offset. The vertical ray crosses the long edges and measures
+    // the thickness properly. A filled waveform thumbnail is fourteen pixels
+    // tall, so this is the regime the browser actually draws in.
+    gpu_test!(r, {
+        let thickness = 0.4f32 / H as f32;
+        let mut worst = f32::MAX;
+        for step in 0..8 {
+            let top = 0.5 + step as f32 / 8.0 / H as f32;
+            let cmds = [
+                PathCmd::MoveTo(0.1, top),
+                PathCmd::LineTo(0.9, top),
+                PathCmd::LineTo(0.9, top + thickness),
+                PathCmd::LineTo(0.1, top + thickness),
+                PathCmd::Close,
+            ];
+            let img = shot(&mut r, &one_fill(&cmds, Color::WHITE), OutputTransform::Sdr);
+            worst = worst.min(total_alpha(&img));
+        }
+        // An 0.8-of-the-width bar 0.4px thick is about 20 pixels' worth of ink.
+        // Half of that is a generous floor; zero is the failure being guarded.
+        assert!(worst > 5.0, "the bar vanished at some offset: {worst} ink at worst");
+    });
+}
+
+/// A backdrop, then a rect of the *same colour* over it at the given alpha.
+///
+/// Over an opaque backdrop rather than the cleared target, because that is the
+/// real case and because blending against nothing hides what blending does. The
+/// two colours match so that the blended albedo is the same whatever the alpha,
+/// which leaves the G-buffer as the only thing the alpha can change.
+fn over_backdrop(alpha: f32, surface: Surface) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x9898a8)), |b| {
+        let mut c = Color::hex(0x9898a8);
+        c.a = alpha;
+        b.leaf(Node::fill(Style::inset_fill(0.0), c).surface(surface));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// Linear light from the centre pixel. The target is `Rgba8UnormSrgb`, so the
+/// hardware encodes on write and a ratio taken over the raw bytes is not a
+/// ratio of light.
+fn centre_light(r: &mut Renderer, list: &DisplayList) -> f32 {
+    let decode = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let p = pixel(&shot(r, list, OutputTransform::Linear), W / 2, H / 2);
+    decode(p[0]) + decode(p[1]) + decode(p[2])
+}
+
+/// An emissive primitive at half alpha must emit half as much as at full.
+///
+/// Returns the ratio, which is 0.50 when the G-buffer is written straight and
+/// 0.25 when it is premultiplied and then blended again.
+fn emission_ratio(
+    r: &mut Renderer,
+    scene: impl Fn(f32, Surface) -> DisplayList,
+) -> f32 {
+    // Emission of 1.0, not the 6.0 an indicator uses: at 6x an 8-bit target
+    // clamps and the ratio being measured stops being a ratio.
+    // The unlit reference is a *barely* lit lens, not plain paint. An emitter's
+    // lens returns only 15% of what falls on it, so swapping emission in also
+    // swaps the diffuse term, and a difference against a non-emissive surface
+    // would measure both. Both members of each pair are lenses now.
+    let lit = Surface::FLAT.with_emissive(1.0);
+    let off = Surface::FLAT.with_emissive(0.01);
+    let full = centre_light(r, &scene(1.0, lit)) - centre_light(r, &scene(1.0, off));
+    let half = centre_light(r, &scene(0.5, lit)) - centre_light(r, &scene(0.5, off));
+    assert!(full > 0.5, "the emitter did nothing: {full}");
+    half / full
+}
+
+/// The same backdrop colour under a filled path and under a fat stroke, so the
+/// blended albedo does not move with the alpha and only the G-buffer can.
+fn emissive_shape(alpha: f32, surface: Surface, stroked: bool) -> DisplayList {
+    let mut c = Color::hex(0x9898a8);
+    c.a = alpha;
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x9898a8)), |b| {
+        if stroked {
+            b.leaf(
+                Node::path(
+                    Style::inset_fill(0.0),
+                    [PathCmd::MoveTo(0.0, 0.5), PathCmd::LineTo(1.0, 0.5)].as_slice(),
+                    Stroke::new(c, 30.0),
+                )
+                .surface(surface),
+            );
+        } else {
+            b.leaf(
+                Node::filled_path(
+                    Style::inset_fill(0.0),
+                    [
+                        PathCmd::MoveTo(0.1, 0.1),
+                        PathCmd::LineTo(0.9, 0.1),
+                        PathCmd::LineTo(0.9, 0.9),
+                        PathCmd::LineTo(0.1, 0.9),
+                        PathCmd::Close,
+                    ]
+                    .as_slice(),
+                    c,
+                )
+                .surface(surface),
+            );
+        }
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn a_shape_over_nothing_keeps_its_colour_as_coverage_falls() {
+    // What the fourth target is *cleared* to, which no scene with a full-bleed
+    // backdrop can notice, because the clear never survives to be blended with.
+    // A shape meeting the uncovered background is where it shows -- under
+    // letterboxing, or any root that does not fill the viewport.
+    //
+    // The lens channel has to clear to 1: a surface nothing drew returns all of
+    // what falls on it. Clearing it to 0 instead multiplies a partly covered
+    // edge by its own coverage a second time, which is the same dark rim the
+    // channel exists to prevent, moved to the outside of every shape.
+    //
+    // The output is premultiplied, so dividing the colour back out by alpha
+    // should give the same colour at every coverage. Decoded first: the target
+    // is `Rgba8UnormSrgb` and the hardware encodes on write whichever transform
+    // ran, so the bytes are not the light.
+    gpu_test!(r, {
+        let decode = |v: u8| {
+            let c = v as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let mut unpremultiplied = Vec::new();
+        for alpha in [1.0f32, 0.5, 0.25] {
+            let mut c = Color::hex(0x9898a8);
+            c.a = alpha;
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(Node::fill(Style::inset_fill(0.0), c));
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Linear);
+            let p = img.pixel(W / 2, H / 2);
+            unpremultiplied.push(decode(p[1]) / alpha);
+        }
+        let (lo, hi) = unpremultiplied.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| {
+            (l.min(v), h.max(v))
+        });
+        assert!(
+            hi - lo < 0.02,
+            "the colour moved with coverage over an empty background: {unpremultiplied:?}"
+        );
+    });
+}
+
+#[test]
+fn an_emitter_does_not_darken_the_pixels_it_only_partly_covers() {
+    // The lens factor is what an emitter's window gives back of the light
+    // falling on it -- 15%, which is what keeps an idle indicator from reading
+    // as a sticker. It used to be *decided* in the deferred pass from the
+    // blended emission channel, and `g.g > 0.0` is true of any pixel an emitter
+    // so much as clips. So a fragment one fifth covered had the whole of its
+    // diffuse crushed, four fifths of which belonged to the panel behind it,
+    // and every emitter wore a dark rim: measured on the showcase's waveform at
+    // 34 against a background of 66.
+    //
+    // Coverage stands in for an antialiased edge here, which is the same thing
+    // to the blender and lets the fraction be dialled exactly. Brightness must
+    // rise with it: the emitter is the brighter of the two surfaces, so there
+    // is no coverage at which mixing in more of it makes the pixel darker.
+    gpu_test!(r, {
+        let panel = Color::hex(0x9898a8);
+        let mut light = Vec::new();
+        for cover in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0] {
+            let mut c = Color::hex(0x8ad8ff);
+            c.a = cover;
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), panel), |b| {
+                b.leaf(
+                    Node::fill(Style::inset_fill(0.0), c)
+                        .surface(Surface::FLAT.with_emissive(1.0)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            light.push(centre_light(&mut r, &display::flatten(tree, &l)));
+        }
+        assert!(
+            light.windows(2).all(|w| w[1] >= w[0] - 1e-3),
+            "an emitter darkened what it partly covered: {light:?}"
+        );
+        // And it is the lens factor being measured, not a flat scene: a fully
+        // covered emitter has to be brighter than bare panel by a wide margin,
+        // or the monotonicity above would hold trivially.
+        assert!(light[5] > light[0] * 1.5, "the emitter barely registered: {light:?}");
+    });
+}
+
+#[test]
+fn every_primitive_writes_the_gbuffer_straight_not_premultiplied() {
+    // Four shaders share this line and all four had it wrong. A test that only
+    // covered rects would have left three latent.
+    gpu_test!(r, {
+        for (what, stroked) in [("a filled path", false), ("a stroke", true)] {
+            let ratio = emission_ratio(&mut r, |a, s| emissive_shape(a, s, stroked));
+            assert!(
+                (0.45..0.55).contains(&ratio),
+                "{what} at half alpha emitted {ratio:.3} of full, not half"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
+    // The G-buffer carries *quantities* -- an elevation in pixels, an emission
+    // strength, a material index -- not colours. Alpha-blending them is a
+    // coverage-weighted average, so they must be written straight and let the
+    // blender do the weighting. Writing them premultiplied makes the blender
+    // apply the alpha a second time, and emission is where that shows first
+    // because it is the term with the range to notice.
+    gpu_test!(r, {
+        // Emission of 1.0, not the 6.0 an indicator uses: at 6x an 8-bit
+        // target clamps and the ratio being measured stops being a ratio.
+        // Default material, so nothing but the emission channel differs.
+        let emitter = Surface::FLAT.with_emissive(1.0);
+        // A barely-lit lens rather than plain paint; see `emission_ratio`.
+        let idle = Surface::FLAT.with_emissive(0.01);
+        // Linear output transform *and* an sRGB decode on readback: the target
+        // is `Rgba8UnormSrgb`, so the hardware encodes on write and a ratio
+        // taken over the raw bytes is not a ratio of light.
+        let decode = |v: u8| {
+            let c = v as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let lum = |a: f32, s: Surface, r: &mut Renderer| {
+            let p = pixel(&shot(r, &over_backdrop(a, s), OutputTransform::Linear), W / 2, H / 2);
+            decode(p[0]) + decode(p[1]) + decode(p[2])
+        };
+        // Emitter against no emitter at the *same* alpha, so the albedo is
+        // identical within each pair and the difference is emission alone.
+        let full_gain = lum(1.0, emitter, &mut r) - lum(1.0, idle, &mut r);
+        let half_gain = lum(0.5, emitter, &mut r) - lum(0.5, idle, &mut r);
+        assert!(full_gain > 0.5, "the emitter did nothing: {full_gain}");
+        let ratio = half_gain / full_gain;
+        // Straight: 0.50. Premultiplied and blended again: 0.25.
+        assert!(
+            (0.45..0.55).contains(&ratio),
+            "half alpha emitted {ratio:.3} of full, not half"
+        );
+    });
+}
+
+/// A backdrop with a panel over it, the panel dimmed by `d`, and a child of the
+/// panel that asks for no dimming of its own.
+fn dimmed_panel(d: f32, child_dim: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+        b.child(
+            Node::fill(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x9898a8))
+                .surface(Surface::FLAT.dimmed(d)),
+            |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(8.0, 8.0).size(16.0, 16.0), Color::hex(0x9898a8))
+                        .surface(Surface::FLAT.dimmed(child_dim)),
+                );
+            },
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn dimming_scales_the_light_a_surface_returns() {
+    gpu_test!(r, {
+        let at = |d: f32, x: u32, y: u32, r: &mut Renderer| {
+            let decode = |v: u8| {
+                let c = v as f32 / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            let p = pixel(&shot(r, &dimmed_panel(d, 1.0), OutputTransform::Linear), x, y);
+            decode(p[0]) + decode(p[1]) + decode(p[2])
+        };
+        // Away from the child, on the panel itself.
+        let full = at(1.0, 44, 44, &mut r);
+        for d in [0.25f32, 0.5, 0.75] {
+            let got = at(d, 44, 44, &mut r);
+            let ratio = got / full;
+            assert!(
+                (ratio - d).abs() < 0.03,
+                "dim {d} gave {ratio:.3} of full brightness"
+            );
+        }
+    });
+}
+
+#[test]
+fn dimming_reaches_the_whole_subtree() {
+    // The point of the feature: a row is dimmed, not each control in it.
+    gpu_test!(r, {
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = pixel(img, x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        let plain = shot(&mut r, &dimmed_panel(1.0, 1.0), OutputTransform::Sdr);
+        let dimmed = shot(&mut r, &dimmed_panel(0.4, 1.0), OutputTransform::Sdr);
+        // (20, 20) is inside the child, which never asked to be dimmed.
+        assert!(
+            lum(&dimmed, 20, 20) < lum(&plain, 20, 20) - 30,
+            "the child ignored its parent's dimming"
+        );
+        // And the backdrop outside the panel is untouched.
+        assert_eq!(lum(&dimmed, 2, 2), lum(&plain, 2, 2), "dimming leaked outside the subtree");
+    });
+}
+
+#[test]
+fn nested_dimming_multiplies() {
+    gpu_test!(r, {
+        let lum = |d: f32, cd: f32, r: &mut Renderer| {
+            let p = pixel(&shot(r, &dimmed_panel(d, cd), OutputTransform::Linear), 20, 20);
+            let decode = |v: u8| {
+                let c = v as f32 / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            decode(p[0]) + decode(p[1]) + decode(p[2])
+        };
+        let full = lum(1.0, 1.0, &mut r);
+        let both = lum(0.5, 0.5, &mut r);
+        let ratio = both / full;
+        assert!((ratio - 0.25).abs() < 0.03, "0.5 inside 0.5 gave {ratio:.3}, not 0.25");
+    });
+}
+
+fn shot_lit(r: &mut Renderer, list: &DisplayList, lighting: Lighting) -> Image {
+    shot_lit_as(r, list, lighting, OutputTransform::Sdr)
+}
+
+fn shot_lit_as(
+    r: &mut Renderer,
+    list: &DisplayList,
+    lighting: Lighting,
+    transform: OutputTransform,
+) -> Image {
+    let mats = materials();
+    let empty = Default::default();
+    r.render_to_image(
+        &Frame { display: list, materials: &mats, lighting, transform, glyphs: &empty },
+        W,
+        H,
+    )
+}
+
+/// A flat backdrop with a raised slab across its middle.
+fn raised_slab() -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
+        b.leaf(
+            Node::fill(Style::stack().at(0.0, 24.0).size(64.0, 16.0), Color::hex(0x343434))
+                .surface(Surface::raised(5.0)),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+fn lum(img: &Image, x: u32, y: u32) -> i32 {
+    let p = pixel(img, x, y);
+    p[0] as i32 + p[1] as i32 + p[2] as i32
+}
+
+/// Light, not bytes. The target is `Rgba8UnormSrgb`, so a difference taken over
+/// the raw values is steeper at the dark end -- which turns "the same increment
+/// of emission" into two different numbers depending on how lit the surface
+/// under it was.
+fn lin_lum(img: &Image, x: u32, y: u32) -> f32 {
+    let d = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let p = pixel(img, x, y);
+    d(p[0]) + d(p[1]) + d(p[2])
+}
+
+#[test]
+fn ambient_occlusion_leaves_a_flat_surface_exactly_alone() {
+    // The invariant the whole palette rests on: the rig is normalized so a
+    // flat front-facing surface returns its albedo, and occlusion must not
+    // move that. A flat elevation field has no horizon, so this holds by
+    // construction -- and it is worth an assertion, because an AO that leaked
+    // a constant would shift every colour in the theme.
+    gpu_test!(r, {
+        let flat = one_rect(Color::hex(0x9898a8), Surface::raised(3.0));
+        let off = shot_lit(&mut r, &flat, Lighting { ao_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &flat, Lighting::STUDIO);
+        const { assert!(Lighting::STUDIO.ao_strength > 0.0, "the rig has AO off, so this proves nothing") };
+        for (x, y) in [(8u32, 8u32), (32, 32), (56, 56)] {
+            assert_eq!(
+                pixel(&off, x, y),
+                pixel(&on, x, y),
+                "occlusion changed a flat surface at ({x}, {y})"
+            );
+        }
+    });
+}
+
+#[test]
+fn ambient_occlusion_darkens_the_foot_of_a_step() {
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &slab, Lighting::STUDIO);
+        // Just below the slab's lower edge, on the backdrop.
+        let (x, y) = (32, 42);
+        assert!(
+            lum(&on, x, y) < lum(&off, x, y) - 8,
+            "no occlusion at the foot of the step: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+        // Far from it, the backdrop is untouched.
+        assert_eq!(lum(&on, 32, 60), lum(&off, 32, 60), "occlusion reached too far");
+    });
+}
+
+#[test]
+fn the_shadow_falls_on_the_side_away_from_the_key() {
+    // Occlusion is found by marching *toward* the light, so the darkened side
+    // is the one the slab stands between and the key. The rig lights from just
+    // off the top, so that is the underside.
+    gpu_test!(r, {
+        let on = shot_lit(&mut r, &raised_slab(), Lighting::STUDIO);
+        let above = lum(&on, 32, 21);
+        let below = lum(&on, 32, 42);
+        assert!(
+            below < above - 8,
+            "shadow on the wrong side: above {above}, below {below}"
+        );
+    });
+}
+
+#[test]
+fn the_key_term_is_occluded_and_not_only_the_ambient() {
+    // The mirror of the test below, isolated by killing the ambient instead.
+    // Without both, half the shading could stop being occluded and the
+    // remaining half would still darken the crease enough to look right.
+    gpu_test!(r, {
+        let key_only = Lighting { ambient: 0.0, ..Lighting::STUDIO };
+        let slab = raised_slab();
+        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..key_only });
+        let on = shot_lit(&mut r, &slab, key_only);
+        // A ratio, not a threshold: with the ambient killed, the key is nearly
+        // all the light, so occluding it has to remove most of the pixel. A
+        // margin of a few levels would also pass on the residual specular
+        // sheen alone, which is how a version with no key shadowing at all
+        // slipped through.
+        let (x, y) = (32, 42);
+        assert!(
+            (lum(&on, x, y) as f32) < lum(&off, x, y) as f32 * 0.7,
+            "the key term was not shadowed: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+    });
+}
+
+#[test]
+fn ao_strength_scales_the_darkening() {
+    // The parameter's contract. Without this, ignoring it entirely still passes
+    // every other test here, because they all ask only whether a crease got
+    // darker.
+    // Checked under each half of the rig on its own, because with both lit the
+    // key dominates and an ambient term that ignored the parameter would hide
+    // behind it.
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let rigs = [
+            ("key only", Lighting { ambient: 0.0, ..Lighting::STUDIO }),
+            ("ambient only", Lighting { key_intensity: 0.0, ..Lighting::STUDIO }),
+        ];
+        for (label, rig) in rigs {
+            let at = |k: f32, r: &mut Renderer| {
+                // One pixel off the step, which is inside the ambient marches'
+                // much shorter reach as well as the key's.
+                lum(&shot_lit(r, &slab, Lighting { ao_strength: k, ..rig }), 32, 41)
+            };
+            let off = at(0.0, &mut r) as f32;
+            let half = off - at(0.35, &mut r) as f32;
+            let full = off - at(0.7, &mut r) as f32;
+            assert!(full > 4.0, "{label}: no darkening to scale: {full}");
+            let ratio = half / full;
+            assert!(
+                (0.35..0.65).contains(&ratio),
+                "{label}: half strength darkened {ratio:.2} as much"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_shadow_fades_with_distance_from_what_casts_it() {
+    // Occlusion is a slope, `rise / run`, so a step of a given height occludes
+    // less the further away the sample is. Drop the divide and the shadow
+    // becomes a hard-edged block of the marching radius instead.
+    gpu_test!(r, {
+        let on = shot_lit(&mut r, &raised_slab(), Lighting::STUDIO);
+        let near = lum(&on, 32, 42);
+        let mid = lum(&on, 32, 46);
+        let far = lum(&on, 32, 58);
+        assert!(near < mid, "no falloff between 2px and 6px: {near} then {mid}");
+        assert!(mid < far, "no falloff between 6px and out of reach: {mid} then {far}");
+    });
+}
+
+#[test]
+fn the_ambient_term_is_occluded_and_not_only_the_key() {
+    // Isolated by killing the key: with ambient light alone, any darkening has
+    // to come from the omnidirectional half. The sample sits *above* the slab,
+    // where marching toward the key finds nothing and only the perpendicular
+    // marches reach it.
+    gpu_test!(r, {
+        let ambient_only = Lighting { key_intensity: 0.0, ..Lighting::STUDIO };
+        let slab = raised_slab();
+        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..ambient_only });
+        let on = shot_lit(&mut r, &slab, ambient_only);
+        // One pixel clear of the slab on each side: the ambient marches reach
+        // only 0.4 of the radius, so a probe three pixels away finds nothing.
+        //
+        // *Both* sides matter. The underside is the one the key direction
+        // points along, and an ambient set of base+90/180/270 has a blind spot
+        // exactly there -- so a version that skipped it would still darken the
+        // top of the step and look fine.
+        for (label, y) in [("above", 23u32), ("below", 41)] {
+            assert!(
+                lum(&on, 32, y) < lum(&off, 32, y) - 2,
+                "the ambient term was not occluded {label} the step: {} then {}",
+                lum(&off, 32, y),
+                lum(&on, 32, y)
+            );
+        }
+    });
+}
+
+#[test]
+fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
+    // Emission is light the surface makes, so it is not occluded. The Slint
+    // pipeline this replaces multiplied the finished pixel and dimmed its own
+    // indicators wherever they sat in a recess.
+    //
+    // Comparing the same emitter in the recess and in the open, rather than
+    // just checking it is visible: an occluded emitter is still bright, so
+    // "visible" passes whether or not the bug is there. Linear out and a modest
+    // strength, because at 6x both readings clamp and the difference vanishes.
+    gpu_test!(r, {
+        let scene = |strength: f32, y: f32| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(0.0, 24.0).size(64.0, 16.0), Color::hex(0x343434))
+                        .surface(Surface::raised(5.0)),
+                );
+                b.leaf(
+                    Node::fill(Style::stack().at(24.0, y).size(16.0, 5.0), Color::hex(0x9898a8))
+                        .surface(Surface::FLAT.with_emissive(strength)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let gain = |y: f32, py: u32, r: &mut Renderer| {
+            let at = |s: f32, r: &mut Renderer| {
+                let img = shot_lit_as(r, &scene(s, y), Lighting::STUDIO, OutputTransform::Linear);
+                lin_lum(&img, 32, py)
+            };
+            // 0.01 rather than 0: both readings are then lenses, and the
+            // difference is emission alone.
+            at(0.6, r) - at(0.01, r)
+        };
+        // Hard against the step, so both the key march and the much shorter
+        // ambient marches reach it, and well clear of it.
+        let recess = gain(40.0, 41, &mut r);
+        let open = gain(56.0, 58, &mut r);
+        assert!(open > 0.1, "the emitter did nothing in the open: {open}");
+        assert!(
+            (recess - open).abs() <= open * 0.1,
+            "the emitter dimmed in the recess: {recess:.4} against {open:.4} in the open"
+        );
+    });
+}
+
+/// How much occlusion darkens a probe under `rig`, isolated by rendering the
+/// same scene with it off. Changing the rig moves the absolute brightness, so
+/// only the difference is comparable between rigs.
+fn darkening(r: &mut Renderer, list: &DisplayList, rig: Lighting, x: u32, y: u32) -> i32 {
+    let off = shot_lit(r, list, Lighting { ao_strength: 0.0, ..rig });
+    let on = shot_lit(r, list, rig);
+    lum(&off, x, y) - lum(&on, x, y)
+}
+
+#[test]
+fn a_higher_key_casts_a_shorter_shadow() {
+    // The sun's altitude decides how far a step throws its shadow: a point is
+    // shadowed when the horizon rises above the light. Measured against a
+    // constant instead -- which is what this did first -- and the elevation
+    // slider moves the shading on a surface but never its shadows.
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let at = |el: f32, r: &mut Renderer| {
+            let rig = Lighting { key_elevation_deg: el, ..Lighting::STUDIO };
+            darkening(r, &slab, rig, 32, 45)
+        };
+        let low = at(20.0, &mut r);
+        let high = at(75.0, &mut r);
+        assert!(low > 4, "a low sun cast no shadow at all: {low}");
+        assert!(
+            high * 2 < low,
+            "raising the key from 20 to 75 degrees barely shortened the shadow: {low} then {high}"
+        );
+    });
+}
+
+/// A step running top to bottom, so occlusion depends on the *x* component of
+/// a march direction — which is what tells a fixed axis set apart from one that
+/// rotates with the key.
+fn upright_step() -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
+        b.leaf(
+            Node::fill(Style::stack().at(32.0, 0.0).size(32.0, 64.0), Color::hex(0x343434))
+                .surface(Surface::raised(5.0)),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn the_crease_darkening_does_not_move_with_the_key() {
+    // Ambient occlusion is the sky being blocked, not the sun. With the key
+    // killed the frame must be identical whatever azimuth it is nominally at;
+    // deriving the sample directions from the key rotated the whole set with
+    // it.
+    gpu_test!(r, {
+        // Three things this test has to get right, each of which made an
+        // earlier version pass against a version that *did* rotate:
+        //
+        // - Azimuths not 90 degrees apart. Four directions at 90-degree spacing
+        //   are invariant under a quarter turn, so 7 and 97 agree either way.
+        // - A step running the other way, so the x component of a direction
+        //   decides whether it reaches. A full-width horizontal step is found
+        //   by anything with a y component at all.
+        // - A reach that lands the probe *between* what an aligned axis can see
+        //   and what one at 45 degrees can. Saturated occlusion clamps to 1
+        //   whichever direction found it, and then nothing can differ.
+        let step = upright_step();
+        let ambient_only = |az: f32| Lighting {
+            key_intensity: 0.0,
+            key_azimuth_deg: az,
+            ao_radius: 4.0,
+            ..Lighting::STUDIO
+        };
+        let first = shot_lit(&mut r, &step, ambient_only(7.0));
+        for az in [22.0f32, 37.0, 52.0] {
+            let other = shot_lit(&mut r, &step, ambient_only(az));
+            for (x, y) in [(29u32, 32u32), (30, 10), (35, 50)] {
+                assert_eq!(
+                    pixel(&first, x, y),
+                    pixel(&other, x, y),
+                    "the crease darkening moved with the key: azimuth {az} at ({x}, {y})"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn a_shadow_needs_the_key_to_point_along_it() {
+    // A step running left to right hides nothing from a light coming from the
+    // side. The azimuths here are set explicitly rather than taken from the
+    // rig, because a default anywhere near straight down the screen cannot tell
+    // the real direction from a hardcoded "upwards".
+    gpu_test!(r, {
+        let slab = raised_slab();
+        let from = |az: f32, r: &mut Renderer| {
+            let rig = Lighting { key_azimuth_deg: az, ..Lighting::STUDIO };
+            darkening(r, &slab, rig, 32, 42)
+        };
+        let above = from(0.0, &mut r);
+        let side = from(90.0, &mut r);
+        assert!(above > 8, "a key from directly above cast no shadow: {above}");
+        assert!(
+            side < above / 4,
+            "a key from the side still shadowed a left-to-right step: {side} against {above}"
+        );
+    });
+}
+
+#[test]
+fn a_head_on_key_still_darkens_a_crease() {
+    // At 90 degrees the key has no direction to cast along, so there is no
+    // shadow -- but the sky is still blocked in a crease. Guarding both halves
+    // on the same condition turned ambient occlusion off entirely.
+    gpu_test!(r, {
+        let rig = Lighting { key_elevation_deg: 90.0, ..Lighting::STUDIO };
+        let d = darkening(&mut r, &raised_slab(), rig, 32, 41);
+        assert!(d > 4, "a head-on key left the crease undarkened: {d}");
+    });
+}
+
+#[test]
+fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
+    // `the_cpu_preview_predicts_the_gpu` walks ordinary surfaces only, and the
+    // two disagreed on emissive ones for as long as that was the whole test.
+    //
+    // An indicator is a dark tinted window: the colour authored for it is the
+    // light it *emits*, and the lens returns only `LENS_REFLECTANCE` of what
+    // falls on it. Without that the diffuse term swamps the emission and a
+    // driven lamp looks the same as an idle one, which is what building the
+    // showcase's emission ramp ran into.
+    gpu_test!(r, {
+        let mats = materials();
+        // Both transforms. `Sdr` additionally exercises the tone curve's
+        // compression branch, whose two constants are the other half of what
+        // the shader preamble links; everything the sibling test walks sits
+        // below the knee, so that branch had no agreement check at all.
+        for t in [OutputTransform::Linear, OutputTransform::Sdr] {
+            for strength in [0.2f32, 0.5, 1.0, 2.0, 6.0] {
+                let a = Color::hex(0x4fc3f7);
+                // Granted first, as the renderer does: emission strength is a
+                // request and the display decides what it pays, so comparing a
+                // raw 6.0 against a granted one measures the grant rather than
+                // the shading.
+                let granted = t.grant_emission(strength);
+                // Bloom off on both sides. `shade_flat` is a reference for the
+                // *shading*, and bloom is a neighbourhood operation that a
+                // per-colour function cannot represent at all -- on a large
+                // emitter it lifts the interior as well as haloing the edge,
+                // which is the whole mechanism by which it distinguishes a 6x
+                // indicator from a 12x one on a panel that flattens both.
+                let rig = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+                let cpu =
+                    t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig)).to_srgb8();
+                let img = shot_lit_as(
+                    &mut r,
+                    &one_rect(a, Surface::FLAT.with_emissive(strength)),
+                    rig,
+                    t,
+                );
+                let gpu = img.pixel(W / 2, H / 2);
+                assert!(
+                    diff(cpu, gpu) <= 2,
+                    "{t:?} at {strength}x: preview #{:02x}{:02x}{:02x}, renderer {}",
+                    cpu[0],
+                    cpu[1],
+                    cpu[2],
+                    img.hex(W / 2, H / 2)
+                );
+            }
+        }
+    });
+}
+
+/// A small hot bar on a dark ground, with room around it to look for a halo.
+fn lamp(strength: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+        b.leaf(
+            Node::fill(Style::stack().at(24.0, 28.0).size(16.0, 8.0), Color::hex(0x4fc3f7))
+                .surface(Surface::FLAT.with_material(MaterialId(1)).with_emissive(strength)),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn bloom_spreads_an_emitter_onto_what_is_around_it() {
+    // The thing the earlier measurement found missing: an emitter used to
+    // change the pixel beside it by exactly zero, however hard it was driven.
+    gpu_test!(r, {
+        let dark = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        let off = shot_lit(&mut r, &lamp(8.0), dark);
+        let on = shot_lit(&mut r, &lamp(8.0), Lighting::STUDIO);
+        // Eight pixels clear of the lamp, on the backdrop.
+        let (x, y) = (32u32, 46u32);
+        assert!(
+            lum(&on, x, y) > lum(&off, x, y) + 8,
+            "no halo beside the lamp: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+        // And the far corner is untouched, so it is a halo and not a haze.
+        assert_eq!(lum(&on, 2, 2), lum(&off, 2, 2), "the glow reached the whole frame");
+    });
+}
+
+#[test]
+fn a_stroked_path_blooms_like_any_other_emitter() {
+    // Every bloom test above drives a rect, and the showcase's waveform is a
+    // stroke. Nothing in the chain is primitive-aware -- a stroke writes
+    // emission to the channel a rect does, and bloom reads the lit result,
+    // which has no idea what drew it -- but "nothing should differ" is worth
+    // one test rather than an argument.
+    //
+    // `emissive_shape` lays a 30px stroke across the middle of a 64px canvas,
+    // so row 58 is clear of it and of its antialiasing.
+    gpu_test!(r, {
+        let list = emissive_shape(1.0, Surface::FLAT.with_emissive(8.0), true);
+        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &list, Lighting::STUDIO);
+        let (x, y) = (W / 2, 58);
+        assert!(
+            lum(&on, x, y) > lum(&off, x, y) + 8,
+            "no halo beside the stroke: {} then {}",
+            lum(&off, x, y),
+            lum(&on, x, y)
+        );
+    });
+}
+
+#[test]
+fn only_what_is_brighter_than_diffuse_white_blooms() {
+    // The threshold is 1.0 because `Albedo` cannot exceed 0.9, so no ordinary
+    // surface reaches it. A pale panel must not glow.
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+            // The brightest albedo the type system allows, and not an emitter.
+            b.leaf(Node::fill(
+                Style::stack().at(24.0, 28.0).size(16.0, 8.0),
+                Color::hex(0xe5e5e5),
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let list = display::flatten(tree, &l);
+
+        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
+        let on = shot_lit(&mut r, &list, Lighting::STUDIO);
+        assert_eq!(
+            lum(&on, 32, 46),
+            lum(&off, 32, 46),
+            "a surface below diffuse white glowed"
+        );
+    });
+}
+
+#[test]
+fn bloom_separates_two_emitters_an_sdr_panel_cannot() {
+    // The argument for having it at all. Emission is unbounded and the SDR
+    // curve flattens everything past 1.0, so 6x and 12x arrive at the same
+    // pixel value; spreading the excess over area is how the display still
+    // says which is brighter.
+    gpu_test!(r, {
+        let centre = |s: f32, rig: Lighting, r: &mut Renderer| {
+            lum(&shot_lit(r, &lamp(s), rig), 32, 32)
+        };
+        let dark = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        let flat = centre(12.0, dark, &mut r) - centre(6.0, dark, &mut r);
+        let bloomed = centre(12.0, Lighting::STUDIO, &mut r) - centre(6.0, Lighting::STUDIO, &mut r);
+        assert!(flat <= 2, "the premise is wrong: SDR already separates them by {flat}");
+        assert!(bloomed > flat + 4, "bloom did not separate them: {flat} then {bloomed}");
+    });
+}
+
+#[test]
+fn a_glow_falls_off_smoothly_and_has_no_edge() {
+    // What a single blur at one width gets wrong. Convolving a lit shape with a
+    // finite kernel gives a blurred *box*: it stops dead where the kernel's
+    // support ends, which on a tall meter reads as a vertical streak with a
+    // hard side. Measured on the version this replaced, a 16px emitter fell
+    // 217 -> 108 -> 47 (background) across four pixels and then nothing.
+    //
+    // Summing blurs at doubling widths has no such edge, and that is the whole
+    // reason for the mip chain.
+    //
+    // Rendered at 256 rather than the 64 the other tests use, because the chain
+    // stops halving at 8 px: a 64 px frame gets three levels and a tail too
+    // short to say anything about. The reach *is* proportional to the frame,
+    // which is the same property that keeps it steady under zoom.
+    gpu_test!(r, {
+        const S: u32 = 256;
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+            b.leaf(
+                Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(S as f32, S as f32), &mut m);
+        let list = display::flatten(tree, &l);
+
+        let mats = materials();
+        let empty = Default::default();
+        let img = r.render_to_image(
+            &Frame {
+                display: &list,
+                materials: &mats,
+                lighting: Lighting { bloom_strength: 2.0, ..Lighting::STUDIO },
+                transform: OutputTransform::Sdr,
+                glyphs: &empty,
+            },
+            S,
+            S,
+        );
+        let bg = lum(&img, 4, 4);
+
+        // Along a row out from the emitter's edge, in steps of eight pixels.
+        let excess: Vec<i32> = (0..8).map(|i| lum(&img, 136 + i * 8, 128) - bg).collect();
+        assert!(excess[0] > 60, "no glow at all beside the emitter: {excess:?}");
+
+        // Monotone, and never losing more than half of what is left in one
+        // step. A hard-edged kernel drops the whole remainder at its support.
+        for w in excess.windows(2) {
+            assert!(w[1] <= w[0], "the falloff is not monotone: {excess:?}");
+            assert!(
+                w[1] * 2 >= w[0],
+                "the glow lost more than half its remaining brightness in eight pixels: {excess:?}"
+            );
+        }
+        // And it still reaches, well past where one blur's support would end.
+        assert!(*excess.last().unwrap() > 8, "the glow has a visible edge: {excess:?}");
+        // But it is still a glow and not a wash: the near field has to be much
+        // brighter than the far one. Summing the chain is what gives that --
+        // the shallow levels carry the tight core. Clearing each level instead
+        // of adding into it leaves only the deepest, which is smooth, wide, and
+        // uniformly dim.
+        assert!(
+            excess[0] > excess.last().unwrap() * 3,
+            "the glow is flat rather than peaked: {excess:?}"
+        );
+    });
+}
+
+/// Total ink in the frame, as a rough measure of how much glow there is.
+fn total_light(img: &Image) -> i64 {
+    img.pixels.chunks_exact(4).map(|p| p[0] as i64 + p[1] as i64 + p[2] as i64).sum()
+}
+
+/// A comb of one-pixel emissive lines, offset by `phase` pixels.
+fn comb(size: u32, phase: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+        let mut x = 40.0 + phase;
+        while x < size as f32 - 40.0 {
+            b.leaf(
+                Node::fill(Style::stack().at(x, 40.0).size(1.0, size as f32 - 80.0), Color::hex(0x9898a8))
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+            );
+            x += 4.0;
+        }
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(size as f32, size as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+fn shot_at(r: &mut Renderer, list: &DisplayList, size: u32, rig: Lighting) -> Image {
+    let mats = materials();
+    let empty = Default::default();
+    r.render_to_image(
+        &Frame {
+            display: list,
+            materials: &mats,
+            lighting: rig,
+            transform: OutputTransform::Sdr,
+            glyphs: &empty,
+        },
+        size,
+        size,
+    )
+}
+
+#[test]
+fn thin_features_do_not_alias_into_the_glow() {
+    // A comb of one-pixel lines must glow the same wherever the lines fall. If
+    // any stage of the chain sampled without averaging what it skipped, the
+    // answer would depend on the phase and a thin bright feature would flicker
+    // in and out as it moved.
+    //
+    // It passes, and passed even against a deliberately naive downsample --
+    // which is how the four-tap box that used to be in `bloom_down_fs` was
+    // found to be doing nothing. A halving is exactly a bilinear tap's
+    // footprint.
+    gpu_test!(r, {
+        const S: u32 = 256;
+        let rig = Lighting { bloom_strength: 2.0, ..Lighting::STUDIO };
+        let a = total_light(&shot_at(&mut r, &comb(S, 0.0), S, rig));
+        let b = total_light(&shot_at(&mut r, &comb(S, 2.0), S, rig));
+        let spread = (a - b).abs() as f64 / a.max(b) as f64;
+        assert!(a > 0 && b > 0);
+        assert!(
+            spread < 0.02,
+            "moving the comb two pixels changed the glow by {:.1}%: {a} then {b}",
+            spread * 100.0
+        );
+    });
+}
+
+#[test]
+fn a_larger_window_does_not_glow_harder() {
+    // The chain gets a level for every halving, so a 256px window gets five and
+    // a 128px one four, and the glow must not depend on how many the frame
+    // happened to afford.
+    //
+    // This test was written to justify dividing the strength by the level
+    // count, and measuring said the opposite: unnormalised comes out at 1.006
+    // across the two sizes and dividing takes it to 0.911. The deepest levels
+    // are blurred far enough that they add almost nothing to the total, so
+    // there was nothing to normalise and the division was over-correcting. The
+    // test stayed; the division did not.
+    gpu_test!(r, {
+        let rig = Lighting { bloom_strength: 2.0, ..Lighting::STUDIO };
+        // The same scene at two sizes: an emitter a quarter of the way in,
+        // an eighth of the frame across.
+        let scene = |s: u32| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+                let e = s as f32 / 8.0;
+                b.leaf(
+                    Node::fill(
+                        Style::stack().at(s as f32 / 2.0 - e / 2.0, s as f32 / 2.0 - e / 2.0).size(e, e),
+                        Color::hex(0x9898a8),
+                    )
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(s as f32, s as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        // Sampled at the same *fraction* of the frame, a quarter out from the
+        // centre, so the falloff is at the same point on its curve.
+        let at = |s: u32, r: &mut Renderer| {
+            let img = shot_at(r, &scene(s), s, rig);
+            let bg = lum(&img, 4, 4) as i64;
+            // Total glow, not a point sample: energy is what dividing by the
+            // level count preserves.
+            (total_light(&img) - bg * (s * s) as i64) as f64 / (s * s) as f64
+        };
+        let small = at(128, &mut r);
+        let large = at(256, &mut r);
+        assert!(small > 8.0, "no glow to compare at 128px: {small}");
+        let ratio = large / small;
+        assert!(
+            (0.85..1.18).contains(&ratio),
+            "the larger window glowed {ratio:.2}x as hard: {small} then {large}"
+        );
+    });
+}
+
+#[test]
+fn a_wider_radius_spreads_the_glow_further() {
+    // `bloom_radius` sets the tent's reach at every level. Note what it is
+    // *not*: the thing that keeps the glow steady under zoom. The chain gains a
+    // level whenever the frame doubles, and that alone very nearly does it --
+    // measured, ignoring the radius entirely still passed the zoom test. What
+    // the radius buys is control over the spread, and smoothing over the steps
+    // between one level count and the next.
+    gpu_test!(r, {
+        const S: u32 = 256;
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
+            b.leaf(
+                Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
+                    .surface(Surface::FLAT.with_emissive(30.0)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(S as f32, S as f32), &mut m);
+        let list = display::flatten(tree, &l);
+
+        let far = |radius: f32, r: &mut Renderer| {
+            let rig = Lighting { bloom_strength: 2.0, bloom_radius: radius, ..Lighting::STUDIO };
+            let img = shot_at(r, &list, S, rig);
+            lum(&img, 210, 128) - lum(&img, 4, 4)
+        };
+        let tight = far(8.0, &mut r);
+        let wide = far(32.0, &mut r);
+        assert!(wide > tight + 6, "a wider radius did not reach further: {tight} then {wide}");
+    });
+}
