@@ -1,1 +1,7 @@
 target/
+
+# Snapshot mismatches (written next to the expected file).
+*.actual.txt
+
+# Byte-compiled emacs mode.
+/fairlightui-mode.elc

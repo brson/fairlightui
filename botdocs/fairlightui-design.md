@@ -5,9 +5,11 @@ surface metadata (elevation, material, specularity) alongside its color, so
 that depth and lighting are computed by a deferred pass rather than
 hand-painted by an artist.
 
-Developed in-tree under `crates/fairlightui-*`, but **not synth4-scoped**: no
-dependency may point at a synth4 crate, and the tree moves to its own
-repository once the MVP lands.
+Developed in the synth4 tree under `crates/fairlightui-*` and **never
+synth4-scoped**: no dependency may point at a synth4 crate. It moved to this
+repository once the MVP landed, which is what that rule was for. Where this
+document names a synth4 crate below, it is naming a consumer that lives in the
+other repository.
 
 **Building a UI on this?** Read `botdocs/fairlightui-authoring.md` instead.
 This document is about why the toolkit is shaped the way it is.
@@ -882,7 +884,7 @@ crates/
 
 Rules from day one, because they are cheap now and expensive later:
 
-- **No synth4 dependency, in any direction, ever.** This moves out.
+- **No synth4 dependency, in any direction, ever.** This has moved out.
 - **Third-party crates come in through `rmx`.** The workspace reaches rustmax's
   re-exports rather than depending on the underlying crates directly, and
   fairlightui follows that convention like everything else. Crates rustmax does

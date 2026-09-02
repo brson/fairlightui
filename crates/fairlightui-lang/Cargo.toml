@@ -7,8 +7,8 @@ edition = "2024"
 description = "The .fui document language for fairlightui"
 
 # No parser dependency, on purpose. fairlightui-core has exactly one dependency
-# and the toolkit is meant to move to its own repository, so a KDL or RON crate
-# in that graph is a real cost -- and expressions are the core of this language,
+# and this is a reusable toolkit, so a KDL or RON crate in that graph is a real
+# cost -- and expressions are the core of this language,
 # which every general-purpose format makes second-class strings with error
 # offsets that must be mapped back through the host format.
 [dependencies]
