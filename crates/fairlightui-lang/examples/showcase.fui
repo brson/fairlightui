@@ -17,10 +17,13 @@
 // four buttons bound to one slot, each writing its own index, and an `if` on
 // the slot. There is no Rust here, and nothing in the file holds a callback.
 //
-// The rig is a document's to drive, not just to declare: page two moves the key
-// light with two sliders, and the SHADING row switches the chain a layer at a
-// time. Both work the same way -- a lighting field reads a model slot, and the
-// rig is evaluated every frame like everything else.
+// The rig is a document's to drive, not just to declare. The RIG page puts
+// every field of it on a slider -- where the key is, how hard it is, the fill,
+// the exposure, the specular and relief multipliers, both occlusion terms and
+// all three bloom terms -- and the SHADING row switches six of them off a layer
+// at a time. Both work the same way, and it is the ordinary way: a `slider`
+// bound to a slot the `lighting` block reads. Nothing on that page is a control
+// that knows about light.
 //
 // The SHADING row switches each layer of the shading chain off on its own, and
 // it is a document doing it: every one of those six is a field of the rig, the
@@ -50,20 +53,27 @@
 // key off under a normalized rig and the ambient is scaled up to take over,
 // so the frame holds its brightness and the demonstration says nothing. The
 // numbers below are `Lighting::STUDIO`, which is normalized as written.
+// Every field of it, and every one of them is a slot page five turns. A rig
+// field is a number and the property decides what it means, so a slot holds
+// 0..1 like any other control's and the range is spelled here -- which is also
+// where to read what each range *is*, since the sliders only carry a label.
+//
+// The SHADING row's six switches gate the six that have one, so a layer can be
+// taken out and put back without losing where its slider was. Zero is zero
+// either way; a switch is a one-click A/B and a slider is the magnitude.
 lighting {
-    // Where the key is, which page two's PROFILE cell drives with two sliders.
-    // A rig field is a number and the property decides what it means, so the
-    // slot holds 0..1 and the range is spelled here: -180 to 180 and 10 to 90
-    // degrees, defaulting to the studio's -25 and 55.
-    key_azimuth:    lerp(-180, 180, model.az)
-    key_elevation:  lerp(10, 90, model.elev)
-    key_intensity:  if model.key    { 1.0509 } else { 0 }
-    ambient:        if model.amb    { 0.14 }   else { 0 }
-    specular:       if model.spec   { 1.0 }    else { 0 }
-    relief:         if model.relief { 1.0 }    else { 0 }
-    ao_strength:    if model.ao     { 0.7 }    else { 0 }
-    bloom_strength: if model.bloom  { 0.11 }   else { 0 }
-    exposure:       1.0
+    key_azimuth:     lerp(-180, 180, model.az)
+    key_elevation:   lerp(10, 90, model.elev)
+    key_intensity:   if model.key    { lerp(0, 2, model.key_i) }     else { 0 }
+    ambient:         if model.amb    { lerp(0, 0.5, model.amb_i) }   else { 0 }
+    specular:        if model.spec   { lerp(0, 2, model.spec_i) }    else { 0 }
+    relief:          if model.relief { lerp(0, 2, model.relief_i) }  else { 0 }
+    ao_strength:     if model.ao     { lerp(0, 1.5, model.ao_i) }    else { 0 }
+    bloom_strength:  if model.bloom  { lerp(0, 0.5, model.bloom_i) } else { 0 }
+    ao_radius:       lerp(0, 8, model.ao_r)
+    bloom_threshold: lerp(0, 2, model.bloom_t)
+    bloom_radius:    lerp(0, 48, model.bloom_r)
+    exposure:        lerp(0, 2, model.exposure)
 }
 
 // Materials the theme has no reason to carry, so the grain row can show a
@@ -101,8 +111,23 @@ model {
     knee:   0.7
     ratio:  0.45
     detent: 0.5
-    az:     0.4306
-    elev:   0.5625
+
+    // The rig, normalized. Every one of these is `Lighting::STUDIO`'s value
+    // divided by the top of the range the slider is labelled in, which is the
+    // arithmetic a document does instead of carrying units into the model.
+    az:       0.4306      // -25 degrees, of -180 .. 180
+    elev:     0.5625      //  55 degrees, of  10 .. 90
+    key_i:    0.5255      //  1.05x, of 0 .. 2
+    amb_i:    0.28        //  14%,   of 0 .. 50
+    exposure: 0.5         //  1.0x,  of 0 .. 2
+    spec_i:   0.5         //  1.0x,  of 0 .. 2
+    relief_i: 0.5         //  1.0x,  of 0 .. 2
+    ao_i:     0.4667      //  0.7x,  of 0 .. 1.5
+    ao_r:     0.2875      //  2.3px, of 0 .. 8
+    bloom_i:  0.22        //  11%,   of 0 .. 50
+    bloom_t:  0.5         //  1.0x,  of 0 .. 2
+    bloom_r:  0.3333      //  16px,  of 0 .. 48
+
     key:    true
     amb:    true
     spec:   true
@@ -111,7 +136,7 @@ model {
     bloom:  true
 }
 
-let pages = ["SHAPES", "SURFACE", "LAYOUT", "CONTROLS"]
+let pages = ["SHAPES", "SURFACE", "LAYOUT", "CONTROLS", "RIG"]
 
 // One switch per layer of the shading chain, with what it does, so the row can
 // say what is missing rather than only which button is up.
@@ -408,29 +433,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                         }
                                     }
                                     text "flat, dome, bevel up, bevel down, groove" size:7px valign:center
-
-                                    // The other half of whether relief reads:
-                                    // where the light is. These two write the
-                                    // rig, which is only possible because the
-                                    // rig is evaluated per frame like the rest
-                                    // of the document -- there is no other
-                                    // difference between a slider that moves a
-                                    // knob and one that moves the key.
-                                    //
-                                    // The frame gets brighter as the key rises
-                                    // and dimmer as it drops, because a flat
-                                    // surface receives the key by the sine of
-                                    // its elevation and this rig does not
-                                    // renormalize. That is the physics rather
-                                    // than a fault, and it is the argument for
-                                    // the studio angle sitting at 55.
-                                    column grow:1 justify:end gap:2 {
-                                        slider id:az bind:model.az
-                                               label:"AZ" unit:"deg" range:-180 .. 180
-                                        slider id:elev bind:model.elev
-                                               label:"EL" unit:"deg" range:10 .. 90
-                                    }
-                                    text "raking makes relief; head-on flattens it and lifts the frame" size:7px valign:center
+                                    text "the RIG tab moves the key that makes them legible" size:7px valign:center
                                 }
                             }
                         }
@@ -732,7 +735,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
             // ---------------------------------------------------------------
             // Page 4: controls
             // ---------------------------------------------------------------
-            } else {
+            } else if model.page == 3 {
                 row pin:0 gap:10 {
 
                     column w:165px gap:6 {
@@ -788,6 +791,142 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     stereo_meter label:m.label accent:m.accent
                                                  left:m.left right:m.right
                                                  top_down:m.down marks:db_scale
+                                }
+                            }
+                        }
+                    }
+                }
+
+            // ---------------------------------------------------------------
+            // Page 5: the rig
+            //
+            // Every field of `lighting`, on a slider, plus something to look at
+            // while they move. Nothing here is a rig control in the sense of a
+            // widget that knows about light: each one is the `slider` page four
+            // uses, bound to a slot the `lighting` block reads. That is the
+            // whole mechanism, and it is why this page took no new vocabulary.
+            // ---------------------------------------------------------------
+            } else {
+                column pin:0 gap:10 {
+                    row gap:10 h:150px {
+
+                        column w:290px gap:6 {
+                            text "KEY" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:2 {
+                                    slider id:az bind:model.az
+                                           label:"AZ" unit:"deg" range:-180 .. 180
+                                    slider id:elev bind:model.elev
+                                           label:"EL" unit:"deg" range:10 .. 90
+                                    slider id:key_i bind:model.key_i
+                                           label:"LEVEL" unit:"x" range:0 .. 2
+                                    stack grow:1
+                                    // Raking is what makes relief read, and the
+                                    // frame dims as the key drops because a flat
+                                    // surface receives it by the sine of its
+                                    // elevation. This rig does not renormalize,
+                                    // for the SHADING row's sake, so that shows.
+                                    text "0 lights from above, 90 from the right" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:290px gap:6 {
+                            text "FILL AND TONE" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:2 {
+                                    slider id:amb_i bind:model.amb_i
+                                           label:"AMB" unit:"%" range:0 .. 50
+                                    slider id:exposure bind:model.exposure
+                                           label:"EXP" unit:"x" range:0 .. 2
+                                    slider id:spec_i bind:model.spec_i
+                                           label:"SPEC" unit:"x" range:0 .. 2
+                                    slider id:relief_i bind:model.relief_i
+                                           label:"RELIEF" unit:"x" range:0 .. 2
+                                    stack grow:1
+                                    text "relief 0 faces every normal front" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column grow:1 gap:6 {
+                            text "OCCLUSION AND BLOOM" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:2 {
+                                    slider id:ao_i bind:model.ao_i
+                                           label:"AO" unit:"x" range:0 .. 1.5
+                                    slider id:ao_r bind:model.ao_r
+                                           label:"AO R" unit:"px" range:0 .. 8
+                                    slider id:bloom_i bind:model.bloom_i
+                                           label:"BLOOM" unit:"%" range:0 .. 50
+                                    slider id:bloom_t bind:model.bloom_t
+                                           label:"THRESH" unit:"x" range:0 .. 2
+                                    slider id:bloom_r bind:model.bloom_r
+                                           label:"BLM R" unit:"px" range:0 .. 48
+                                }
+                            }
+                        }
+                    }
+
+                    // The specimens. Four groups, each the shortest thing that
+                    // answers one of the sliders above: relief for the key and
+                    // the normals, metal for the specular, emitters for the
+                    // bloom, and steps for the occlusion.
+                    column grow:1 gap:6 {
+                        text "WHAT THEY ACT ON" h:10px size:7px weight:700 tracking:0.8
+                        panel inset grow:1 {
+                            row pin:10 gap:10 align:center justify:space_between {
+
+                                column gap:4 align:center {
+                                    row gap:6 {
+                                        for r in [
+                                            { p: flat        e:  3  d: 5  },
+                                            { p: dome        e:  6  d: 22 },
+                                            { p: bevel(4px)  e:  4  d: 5  },
+                                            { p: bevel(4px)  e: -4  d: 5  },
+                                            { p: groove(2px) e: -1  d: 5  },
+                                        ] {
+                                            stack size:(44, 44) radius:r.d
+                                                  albedo:theme.knob_surface
+                                                  material:anodised-aluminium
+                                                  elevation:r.e profile:r.p
+                                        }
+                                    }
+                                    text "relief, and the key that shows it" size:7px
+                                }
+
+                                column gap:4 align:center {
+                                    row gap:6 {
+                                        for m in [
+                                            { c: aluminium mat: bare-aluminium },
+                                            { c: steel     mat: polished-metal },
+                                            { c: gold      mat: turned-metal   },
+                                        ] {
+                                            stack size:(44, 44) radius:22px albedo:m.c
+                                                  material:m.mat elevation:4px profile:dome
+                                        }
+                                    }
+                                    text "specular" size:7px
+                                }
+
+                                column gap:4 align:center {
+                                    row gap:6 {
+                                        for d in drives {
+                                            stack size:(38, 44) radius:4px
+                                                  emission:theme.accent_input * (d / 6)
+                                        }
+                                    }
+                                    text "bloom, past diffuse white" size:7px
+                                }
+
+                                column gap:4 align:center {
+                                    row gap:10 align:center {
+                                        for e in [1, 4, 9, 14] {
+                                            stack size:(26, 44) radius:3px
+                                                  albedo:theme.bg_panel elevation:e
+                                        }
+                                    }
+                                    text "occlusion, and what casts it" size:7px
                                 }
                             }
                         }

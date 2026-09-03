@@ -567,7 +567,7 @@ fn every_page_of_the_showcase_fits_the_size_it_declares() {
     // page nobody has laid out is exactly where content hangs off the edge.
     let mut doc = open("showcase.fui");
     let mut ui = Ui::new();
-    for page in 0..4 {
+    for page in 0..5 {
         if page > 0 {
             turn_to(&mut doc, &mut ui, page);
         }
@@ -716,7 +716,7 @@ fn a_slider_moves_the_key_light() {
     // is data like everything else.
     let mut doc = open("showcase.fui");
     let mut ui = Ui::new();
-    turn_to(&mut doc, &mut ui, 1);
+    turn_to(&mut doc, &mut ui, 4);
 
     let studio = scene(&doc, 0.0).lighting;
     assert!((studio.key_azimuth_deg + 25.0).abs() < 0.5, "{}", studio.key_azimuth_deg);
@@ -735,6 +735,73 @@ fn a_slider_moves_the_key_light() {
     assert_eq!(b.key_elevation_deg, studio.key_elevation_deg, "the elevation is a different slot");
     // And the key still lights: the SHADING row's switch is untouched by this.
     assert!(b.key_intensity > 1.0);
+}
+
+/// A rig field, named by the slider that writes it.
+type RigField = (&'static str, fn(&fairlightui_core::lighting::Lighting) -> f32);
+
+#[test]
+fn every_field_of_the_rig_is_on_a_slider() {
+    // The RIG page is twelve `slider`s bound to twelve slots the `lighting`
+    // block reads. Nothing on it is a rig control in the sense of a widget that
+    // knows about light, which is the claim worth pinning: drag each one and
+    // the field it names moves, and nothing else does.
+    let mut doc = open("showcase.fui");
+    let mut ui = Ui::new();
+    turn_to(&mut doc, &mut ui, 4);
+
+    // Every slider, and the field it should move. `az` and `elev` have their
+    // own test; these are the ten magnitudes.
+    let fields: [RigField; 10] = [
+        ("key_i", |l| l.key_intensity),
+        ("amb_i", |l| l.ambient),
+        ("exposure", |l| l.exposure),
+        ("spec_i", |l| l.specular),
+        ("relief_i", |l| l.relief),
+        ("ao_i", |l| l.ao_strength),
+        ("ao_r", |l| l.ao_radius),
+        ("bloom_i", |l| l.bloom_strength),
+        ("bloom_t", |l| l.bloom_threshold),
+        ("bloom_r", |l| l.bloom_radius),
+    ];
+
+    for (id, read) in fields {
+        let before = scene(&doc, 0.0).lighting;
+        let p = centre_of(&doc, Id::new(id));
+        // Press, then drag right: where the press lands is the track's
+        // business, so the comparison is across the move.
+        gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(p, 0.1)]);
+        let pressed = scene(&doc, 0.0).lighting;
+        gesture(
+            &mut doc,
+            &mut ui,
+            &[Event::moved(Point::new(p.x + 40.0, p.y), 0.2), Event::up(p, 0.3)],
+        );
+        let after = scene(&doc, 0.0).lighting;
+
+        assert!(read(&after) > read(&pressed), "`{id}` did not move: {} then {}", read(&pressed), read(&after));
+        // The angles are a different pair of slots, and nothing else on the
+        // page writes them.
+        assert_eq!(after.key_azimuth_deg, before.key_azimuth_deg, "`{id}` moved the key");
+        assert_eq!(after.key_elevation_deg, before.key_elevation_deg, "`{id}` moved the key");
+    }
+}
+
+#[test]
+fn a_switch_gates_the_slider_rather_than_replacing_it() {
+    // The SHADING row zeroes a field the RIG page sets, so a layer can be taken
+    // out and put back without losing where its slider was.
+    let mut doc = open("showcase.fui");
+    let mut ui = Ui::new();
+    let lit = scene(&doc, 0.0).lighting.key_intensity;
+    assert!(lit > 1.0);
+
+    let p = centre_of(&doc, Id::new("layer").indexed(0));
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
+    assert_eq!(scene(&doc, 0.0).lighting.key_intensity, 0.0);
+
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.2), Event::up(p, 0.3)]);
+    assert_eq!(scene(&doc, 0.0).lighting.key_intensity, lit, "the level did not come back");
 }
 
 #[test]

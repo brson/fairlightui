@@ -354,8 +354,10 @@ it and there is nothing to add to the renderer. It is also a *read*: §3.5's
 rule that the model has exactly one writer is untouched. `showcase.fui`'s
 SHADING row is six buttons and this block.
 
-The key's *position* is the same trick with the range spelled out, and it is
-two ordinary sliders — nothing about a `slider` knows it is moving a light:
+**Every field is drivable this way**, which is what `showcase.fui`'s RIG page
+is: twelve `slider`s bound to twelve slots, with the ranges spelled out in the
+rig rather than carried into the model. Nothing about a `slider` knows it is
+moving a light:
 
 ```
 model  { az: 0.4306  elev: 0.5625 }
@@ -369,9 +371,13 @@ slider id:elev bind:model.elev label:"EL" unit:"deg" range:10 .. 90
 ```
 
 A rig field is a number and the property decides what it means, so the slot
-holds 0..1 like every other control's and the document does the mapping. Note
-what moving the elevation does to the exposure: a flat surface receives the key
-by the sine of its elevation, so unless the rig is normalized the frame gets
+holds 0..1 like every other control's and the document does the mapping. A
+switch composes with a level rather than replacing it —
+`if model.key { lerp(0, 2, model.key_i) } else { 0 }` is a layer that can be
+taken out and put back without losing where its slider was.
+
+Note what moving the elevation does to the exposure: a flat surface receives the
+key by the sine of its elevation, so unless the rig is normalized the frame gets
 brighter as the key rises. That is the physics, and it is the argument for the
 studio angle sitting at 55.
 
@@ -712,11 +718,12 @@ pages are one `if` chain on one model slot, the tabs are four buttons bound to
 that slot, and every table on every page is a `for` over a list of records.
 `cargo run -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui`.
 
-The SHADING row is here too, and the key light moves: page two's PROFILE cell
-carries an AZ and an EL slider, which is the shortest demonstration that the rig
-is data — relief is legible or not depending on where the light is, and that is
-now something the document can be dragged into showing. Both are the reason the
-rig is evaluated per frame (§3.4): six buttons write six slots, the `lighting` block reads them, and
+The SHADING row is here too, and so is a fifth page the Rust demo does not
+have: RIG, which is every field of the rig on a slider with a strip of
+specimens — relief, metal, emitters, steps — to watch while they move. It took
+no new vocabulary, which is the point of it; it is the `slider` page four uses,
+bound to slots §3.4's `lighting` block reads. Both are the reason the rig is
+evaluated per frame: six buttons write six slots, the `lighting` block reads them, and
 switching a layer off is zeroing a magnitude the rig already had. With all six
 off the frame goes dark rather than flat -- with no key and no ambient there is
 no light to return, and only the things that make their own are left. The row
