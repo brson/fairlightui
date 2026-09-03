@@ -24,7 +24,14 @@ incidental: `blake3` builds C and is reached by the Windows build, so a target
 without one fails partway through.
 
 Nothing in the dependency graph argues for the MSVC ABI. DX12 through
-windows-rs works on gnu, and everything else is pure Rust.
+windows-rs works on gnu, and everything else is pure Rust. `--workspace`
+crosses as well, giving `fairlightui.exe` alongside the viewer.
+
+Two things about the artifact. It is a console subsystem binary, so Windows
+opens a console alongside the window -- which is what you want while the host
+still prints its adapter and surface report to stdout. And mingw debug info is
+enormous: the viewer is 254 MB at `--dev` against 19 MB for the same binary
+built for MSVC. Build `--release` if the size is in the way.
 
 Run the result straight from the WSL shell -- interop hands `.exe` files to
 Windows, and `target/` is a path Windows can reach:
@@ -35,8 +42,9 @@ Windows, and `target/` is a path Windows can reach:
 
 ## In the sandbox container
 
-The image ships no cross toolchain: no mingw-w64, no lld, no llvm-lib, no
-clang-cl. It also has no apt lists, so an install layer has to update first.
+The image carries the gnu toolchain as of 2026-09-03, and the plain
+`cargo build --target x86_64-pc-windows-gnu` above works in it unchanged. What
+was added, for the record:
 
 ```dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -46,9 +54,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ```
 
 plus `rustup target add x86_64-pc-windows-gnu` as the rust user. That is the
-whole of it, and it matches what the host does.
+whole of it, and it matches what the host does. The image has no apt lists of
+its own, which is why the layer updates first.
 
-Add the MSVC ABI only if a shipped Windows build needs to match it:
+The MSVC ABI is *not* installed: no lld, no llvm-lib, no clang-cl. Add it only
+if a shipped Windows build needs to match that ABI:
 
 ```dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -158,11 +168,17 @@ bringing up HDR at the same time makes any failure three failures.
 
 ## What was and was not verified
 
-Verified here: the rootless MSVC recipe, end to end, producing a valid PE; the
-absence of every tool named above; that wgpu 24 lacks the colour-space field and
-the `SetColorSpace1` call; that wgpu 30 has both APIs; the 35-error count.
+Verified in the container: the mingw path, after the image gained the packages
+above -- `--workspace` cross-builds in 44 seconds from cold, no shims and no
+linker configuration, and `file` calls the result `PE32+ executable (console)
+x86-64, for MS Windows`. Also the rootless MSVC recipe, end to end, producing
+its own valid PE; that wgpu 24 lacks the colour-space field and the
+`SetColorSpace1` call; that wgpu 30 has both APIs; the 35-error count.
 
-Not verified: the mingw path, on either host or container, since installing it
-needs root that the sandbox does not have. The Ubuntu package names
-(`mingw-w64`, `lld`, `llvm`) are conventional but were not checked against the
-archive.
+Not verified: the mingw path on the WSL host, as opposed to the container --
+the `sudo apt install mingw-w64` line is the same package that worked here, but
+was not run there. The `lld` and `llvm` package names in the MSVC layer remain
+unchecked, since nothing has needed them.
+
+Nothing here has been run on Windows. The binary is built and well-formed; that
+it starts, opens a window and finds a D3D12 adapter is still untested.
