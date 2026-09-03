@@ -322,7 +322,7 @@ Greying out is `dim:0.4`, never a paler colour.
 
 ### 3.4 The four top-level blocks
 
-**`lighting`** sets the rig once, globally.
+**`lighting`** is the rig, and it is evaluated per frame like everything else.
 
 ```
 lighting {
@@ -335,8 +335,53 @@ lighting {
 }
 ```
 
+The full set: `key_azimuth` `key_elevation` `key_intensity` `ambient`
+`exposure` `specular` `relief` `ao_strength` `ao_radius` `bloom_strength`
+`bloom_threshold` `bloom_radius` `normalize`.
+
+**A rig field may read the model**, which is what makes the shading chain
+something a document drives rather than something a host wires up:
+
+```
+lighting {
+    key_intensity: if model.key { 1.0509 } else { 0 }
+    ambient:       if model.amb { 0.14 }   else { 0 }
+}
+```
+
+Every one of those is a magnitude already, so switching a layer off is zeroing
+it and there is nothing to add to the renderer. It is also a *read*: §3.5's
+rule that the model has exactly one writer is untouched. `showcase.fui`'s
+SHADING row is six buttons and this block.
+
+Three things follow from the rig moving per frame:
+
+- **`normalize` is now load-bearing.** It rebalances the key against the
+  ambient so a flat surface returns its albedo whatever the two are, which is
+  what a fixed rig wants and exactly what a switchable one must not do: switch
+  the key off under a normalized rig and the ambient is scaled up to take over
+  the exposure, so the frame holds its brightness and the demonstration says
+  nothing. A document that wants to *show* what a layer contributes leaves it
+  out. `Lighting::STUDIO`'s numbers are normalized as written.
+- **A bad value can arrive late.** A misspelled *field* is still a load error,
+  because the block is evaluated once at load against the model's initial
+  values -- but `key_intensity: model.x * -1` is fine until a slider crosses
+  zero, and then it is a broken frame like any other: the diagnostic draws over
+  the last good picture (§9).
+- **`Document::lighting()` is the seed, not the answer.** It is the rig at
+  `t = 0` with the initial model, which is what the document opens on and what
+  a scene that never evaluated is lit by. The rig a frame was drawn with is on
+  that frame's `Scene`.
+
+`t` is in scope here as everywhere, so a moving key light is expressible. That
+is not an invitation; §7's line about animation applies to the rig too.
+
 **`materials`** adds to the standard table. Names from `theme` are already in
 scope; these are extra.
+
+Unlike the rig, the table is resolved once and cannot read the model. A
+material id is baked into the display list, so the table is identity rather
+than value, and there is nothing sensible for a frame to vary.
 
 ```
 materials {
@@ -345,9 +390,11 @@ materials {
 }
 ```
 
-**`palette`** names colours, so a document does not repeat hex literals. The
-value's kind is declared, because that is the distinction the toolkit is built
-on:
+**`palette`** names colours, so a document does not repeat hex literals. It is
+evaluated per frame with the rig, and for the same reason: a palette that could
+only see the model's initial values while `lighting` saw the current ones would
+be a difference nobody could predict from the syntax. The value's kind is
+declared, because that is the distinction the toolkit is built on:
 
 ```
 palette {
@@ -644,19 +691,31 @@ pages are one `if` chain on one model slot, the tabs are four buttons bound to
 that slot, and every table on every page is a `for` over a list of records.
 `cargo run -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui`.
 
-Three of the Rust demo's cells have no document form, and they are the language's
+The SHADING row is here too, and it is the reason the rig is evaluated per
+frame (§3.4): six buttons write six slots, the `lighting` block reads them, and
+switching a layer off is zeroing a magnitude the rig already had. With all six
+off the frame goes dark rather than flat -- with no key and no ambient there is
+no light to return, and only the things that make their own are left. The row
+goes dark with it and still routes, which is what "hit-testing reads the
+semantics plane" means, and
+`the_shading_row_switches_the_rig_the_showcase_declares` drives exactly that.
+
+Two of the Rust demo's cells have no document form, and they are the language's
 open edges rather than oversights:
 
-- **The SHADING row**, which switches each layer of the shading chain off on its
-  own. `lighting` is resolved once in `Document::prepare`, so a rig field cannot
-  read the model; a document re-evaluates its tree every frame but not its rig.
-  This is the largest of the three, since that row is the demo's headline.
 - **Gradients.** `albedo:` and `emission:` make a `Brush::Solid`, and nothing
   reaches `Brush::Linear`.
 - **Per-corner radii and elided text.** `radius:` is uniform, and a `text` has
   no `overflow`.
 
-Three smaller things it settled by being written:
+One thing it needs that a widget cannot give it: a `button` lights when its slot
+holds its value, and a toggle whose payload is `not` its slot therefore never
+does, so the row says `active:model[l.slot]` out loud. Assembling the toggle by
+hand instead is not yet possible -- `bind:` plus `value:` only becomes an
+activation on a `button`, so a `stack` that wanted to be one would be adjustable
+rather than activatable.
+
+Four smaller things it settled by being written:
 
 - **The comma in a list is required**, and a list element that is a sum has to
   be parenthesised. This is what §3.2's list row now says, and it used to say
@@ -675,6 +734,9 @@ Three smaller things it settled by being written:
   as a layout property, `align:right` was an error offering `stretch start
   center end` on an element that cannot have children.
   `align_on_a_text_is_where_the_glyphs_sit`.
+- **`normalize` stopped being a no-op.** It confirmed the default while a rig
+  was fixed; a rig that reads the model is not fixed, and then it decides
+  whether switching the key off goes dark or the ambient takes over. §3.4.
 
 #### The comma, and why it is not optional
 

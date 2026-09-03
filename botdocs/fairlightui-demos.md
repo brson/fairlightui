@@ -82,10 +82,11 @@ Two worked examples:
 
 The showcase also exists as a document, `fairlightui-lang/examples/showcase.fui`,
 which is the same four pages with no Rust at all -- `cargo run -p fairlightui-view
--- crates/fairlightui-lang/examples/showcase.fui`. What it leaves out is the
-interesting part, and §5.1 of `botdocs/fairlightui-language.md` lists it: the
-SHADING row cannot be written, because `lighting` is resolved once per document
-and a rig field cannot read the model.
+-- crates/fairlightui-lang/examples/showcase.fui`. The SHADING row is in it: a
+document's rig is evaluated per frame and a lighting field may read the model,
+so the six switches are six buttons and an `if` per rig field. What it still
+leaves out -- gradients, per-corner radii, elided text -- is listed in §5.1 of
+`botdocs/fairlightui-language.md`.
 
 ## 2. What the host gives you, and what it does not
 

@@ -17,26 +17,44 @@
 // four buttons bound to one slot, each writing its own index, and an `if` on
 // the slot. There is no Rust here, and nothing in the file holds a callback.
 //
-// Three things the Rust showcase does are not written here, because the
-// language cannot say them yet rather than because they were not worth saying:
+// The SHADING row switches each layer of the shading chain off on its own, and
+// it is a document doing it: every one of those six is a field of the rig, the
+// rig is evaluated every frame like everything else, and a lighting field may
+// read the model. With all six off the frame goes dark rather than flat --
+// with no key and no ambient there is no light to return, and what is left is
+// only the things that make their own. The row goes dark with it; hit-testing
+// reads the semantics plane and does not care how lit a control is, so the
+// buttons still work and simply cannot be seen.
 //
-//   * The SHADING row. Those six switches zero one field of the rig each, and
-//     `lighting` is resolved once when the document is parsed -- a document
-//     re-evaluates its *tree* every frame but not its rig, so a lighting field
-//     cannot read the model. It is the one page of the Rust demo with no
-//     document equivalent at all.
+// Two things the Rust showcase does are not written here, because the language
+// cannot say them rather than because they were not worth saying:
+//
 //   * The gradient cell. `albedo:` and `emission:` make a solid brush; there
 //     is no property that reaches `Brush::Linear`.
 //   * Per-corner radii and elided text. `radius:` is uniform, and a `text` has
 //     no `overflow`, so the RECTANGLES and TEXT cells show what is reachable.
 
+// The rig, and the SHADING row's other half. Each of these is switched by a
+// slot the row writes, and zero rather than a flag because every one of them
+// is already a magnitude: there is nothing to add to the renderer to make them
+// switchable, which is the point.
+//
+// No `normalize` here, deliberately. Normalizing rebalances the key against
+// the ambient so a flat surface returns its albedo whatever the two are, which
+// is what a fixed rig wants and exactly what this one must not do: switch the
+// key off under a normalized rig and the ambient is scaled up to take over,
+// so the frame holds its brightness and the demonstration says nothing. The
+// numbers below are `Lighting::STUDIO`, which is normalized as written.
 lighting {
-    key_azimuth:   -25deg
-    key_elevation: 55deg
-    key_intensity: 1.05
-    ambient:       0.14
-    exposure:      1.0
-    normalize
+    key_azimuth:    -25deg
+    key_elevation:  55deg
+    key_intensity:  if model.key    { 1.0509 } else { 0 }
+    ambient:        if model.amb    { 0.14 }   else { 0 }
+    specular:       if model.spec   { 1.0 }    else { 0 }
+    relief:         if model.relief { 1.0 }    else { 0 }
+    ao_strength:    if model.ao     { 0.7 }    else { 0 }
+    bloom_strength: if model.bloom  { 0.11 }   else { 0 }
+    exposure:       1.0
 }
 
 // Materials the theme has no reason to carry, so the grain row can show a
@@ -64,8 +82,8 @@ palette {
     copper:    albedo #c07850
 }
 
-// The state the document owns. Everything interactive on page four writes into
-// this, and the tab row writes `page`.
+// The state the document owns. The tab row writes `page`, page four writes the
+// control values, and the SHADING row writes the six switches the rig reads.
 model {
     page:   0
     gain:   0.5
@@ -74,9 +92,54 @@ model {
     knee:   0.7
     ratio:  0.45
     detent: 0.5
+    key:    true
+    amb:    true
+    spec:   true
+    relief: true
+    ao:     true
+    bloom:  true
 }
 
 let pages = ["SHAPES", "SURFACE", "LAYOUT", "CONTROLS"]
+
+// One switch per layer of the shading chain, with what it does, so the row can
+// say what is missing rather than only which button is up.
+let layers = [
+    { slot: "key",    name: "KEY",    does: "the directional light" },
+    { slot: "amb",    name: "AMB",    does: "the fill that stops a face going black" },
+    { slot: "spec",   name: "SPEC",   does: "the sheen every dielectric has" },
+    { slot: "relief", name: "RELIEF", does: "normals from the elevation field" },
+    { slot: "ao",     name: "AO",     does: "occlusion in the creases" },
+    { slot: "bloom",  name: "BLOOM",  does: "glow past diffuse white" },
+]
+
+// How many are off, which a document counts the only way it can: there is no
+// fold, so the six are added up as written.
+let off = (if model.key    { 0 } else { 1 })
+        + (if model.amb    { 0 } else { 1 })
+        + (if model.spec   { 0 } else { 1 })
+        + (if model.relief { 0 } else { 1 })
+        + (if model.ao     { 0 } else { 1 })
+        + (if model.bloom  { 0 } else { 1 })
+
+// Which one, when it is one. An `if` in a value position must produce a value
+// either way, so this is a ladder of them rather than an `else if` chain --
+// `else if` is an *item*, and a caption is a value.
+let missing =
+    if not model.key    { layers[0].does } else {
+    if not model.amb    { layers[1].does } else {
+    if not model.spec   { layers[2].does } else {
+    if not model.relief { layers[3].does } else {
+    if not model.ao     { layers[4].does } else {
+                          layers[5].does }}}}}
+
+// Says what is missing, out of the table the row is built from. All off is not
+// "flat paint": with no key and no ambient there is no light at all, and what
+// is left is only the things that make their own.
+let caption =
+    if off == 0 { "switch a layer off to see what it was doing" } else {
+    if off == 6 { "no light at all; only what makes its own" } else {
+    if off == 1 { "without " + missing } else { format(off, " layers off") }}}
 
 // A deterministic stand-in for a signal, used by both the column series and
 // the stroked path so the two can be compared on the same data. A document
@@ -156,6 +219,33 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                 for (i, name) in pages {
                     button id:page[i] bind:model.page value:i text:name
                 }
+            }
+        }
+
+        // One button per layer of the shading chain, each writing the negation
+        // of the slot it reads, which is the whole of a toggle. `active:` is
+        // what says which way round it looks: a tab lights when its slot holds
+        // its value, and a toggle whose payload is `not` its slot never does.
+        panel h:30px {
+            row pin:5 gap:5 align:center {
+                text "SHADING" w:52px size:7px weight:700 tracking:0.8 valign:center
+
+                // Dimmed as a row, because six lit accents is a lot of glare
+                // from something that is chrome rather than content: with
+                // bloom on they wash the top of the frame and the eye reads
+                // them as the subject. An indicator says "this is happening";
+                // these say "this is switched on", which wants far less light.
+                row gap:5 dim:0.55 {
+                    for (i, l) in layers {
+                        button id:layer[i] bind:model[l.slot]
+                               value:not model[l.slot] active:model[l.slot]
+                               text:l.name
+                    }
+                }
+
+                stack grow:1
+
+                text caption w:280px size:7px align:right valign:center
             }
         }
 

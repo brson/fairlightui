@@ -35,7 +35,16 @@ pub struct Document {
     ast: ast::Document,
     src: String,
     path: String,
+    /// The standard table plus the document's own. Static, unlike the rig:
+    /// a material id is baked into the display list, so the table is identity
+    /// rather than value and there is nothing sensible for a frame to vary.
     materials: MaterialTable,
+    /// The rig at `t = 0` against the model's initial values.
+    ///
+    /// The rig a frame is drawn with is evaluated per frame like everything
+    /// else, so this is a seed rather than the answer: it is what `lighting()`
+    /// reports, what a scene that never evaluated is lit by, and the pass that
+    /// catches a typo in the block at load rather than on frame five thousand.
     lighting: Lighting,
     /// The document's own state, when it declares a `model` block. An
     /// application that owns its state binds against that instead.
@@ -45,9 +54,6 @@ pub struct Document {
     bindings: RefCell<Vec<(Id, Binding)>>,
     /// The value a gesture started from, so `Cancel` can restore it.
     pending: Option<(Id, Value)>,
-    /// Named colours, resolved once. Each declared its kind, which is the
-    /// distinction the toolkit is built on, so they arrive already typed.
-    palette: Vec<(String, Value)>,
 }
 
 impl Document {
@@ -65,7 +71,6 @@ impl Document {
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
             pending: None,
-            palette: Vec::new(),
         };
         doc.prepare().map_err(|d| d.render(&doc.path, &doc.src))?;
         Ok(doc)
@@ -77,6 +82,12 @@ impl Document {
         Document::parse(p.display().to_string(), src)
     }
 
+    /// The seed rig: the document's `lighting` block at `t = 0`, against the
+    /// model's initial values.
+    ///
+    /// A rig field may read the model, so the rig a *frame* is lit by is on
+    /// that frame's scene and nowhere else. This is what the document opens
+    /// on, and what a scene that has never evaluated falls back to.
     pub fn lighting(&self) -> &Lighting {
         &self.lighting
     }
@@ -90,8 +101,12 @@ impl Document {
         self.bindings.borrow().iter().find(|(k, _)| *k == id).map(|(_, b)| b.clone())
     }
 
-    /// The rig, the extra materials, the palette and the model's initial
-    /// values -- everything that is fixed for the document's lifetime.
+    /// The material table, the model's initial values, and the seed rig.
+    ///
+    /// Only the first is fixed for the document's lifetime. The model block
+    /// binds before the palette and the rig, because both may read it, and
+    /// evaluating them once here is what keeps a typo in either a load error
+    /// rather than a frame that fails much later.
     fn prepare(&mut self) -> Result<(), Diag> {
         let empty = Model::new();
         let env = Env::new(&empty, 0.0);
@@ -144,42 +159,35 @@ impl Document {
             self.materials.push(m);
         }
 
-        for p in &self.ast.lighting.clone() {
-            let v = eval(&p.value, &env)?;
-            let num = || {
-                v.as_num()
-                    .ok_or_else(|| Diag::new(p.value.span, format!("`{}` is a number", p.name)))
-            };
-            match p.name.as_str() {
-                "key_azimuth" => self.lighting.key_azimuth_deg = num()?,
-                "key_elevation" => self.lighting.key_elevation_deg = num()?,
-                "key_intensity" => self.lighting.key_intensity = num()?,
-                "ambient" => self.lighting.ambient = num()?,
-                "exposure" => self.lighting.exposure = num()?,
-                "specular" => self.lighting.specular = num()?,
-                "relief" => self.lighting.relief = num()?,
-                "ao_strength" => self.lighting.ao_strength = num()?,
-                // A flag: the rig is normalized so a flat surface returns its
-                // albedo unchanged, which is what lets a palette be picked by
-                // eye. It is the default, so this only ever confirms it.
-                "normalize" => {}
-                other => {
-                    return Err(Diag::new(p.name_span, format!("the rig has no `{other}`")).note(
-                        "available: key_azimuth key_elevation key_intensity ambient \
-                         exposure specular relief ao_strength normalize",
-                    ));
-                }
-            }
+        for (name, init, _) in &self.ast.model.clone() {
+            let v = eval(init, &env)?;
+            self.model.set(name, v);
         }
 
-        for (name, kind, e) in &self.ast.palette.clone() {
-            let v = eval(e, &env)?;
+        // The same three steps a frame takes, in the same order, so that what
+        // is checked here is what will run later.
+        let seed = {
+            let mut env = Env::new(&self.model, 0.0);
+            self.bind_document(&mut env)?;
+            self.rig(&env)?
+        };
+        self.lighting = seed;
+        Ok(())
+    }
+
+    /// Push the palette and the document's `let`s into a frame's scope.
+    ///
+    /// The palette binds first, so a `let` may build on a named colour, and
+    /// the `let`s bind in order, so a later one may use an earlier.
+    fn bind_document(&self, env: &mut Env<'_>) -> Result<(), Diag> {
+        for (name, kind, e) in &self.ast.palette {
+            let v = eval(e, env)?;
             let hex = match &v {
                 Value::Hex(h) => *h,
                 // Already a typed colour, so the declaration is redundant but
                 // harmless: a palette may alias a theme entry.
                 _ => {
-                    self.palette.push((name.clone(), v));
+                    env.push(name, v);
                     continue;
                 }
             };
@@ -195,14 +203,68 @@ impl Document {
                     Value::Emission(fairlightui_core::paint_kind::Emission::hex(hex))
                 }
             };
-            self.palette.push((name.clone(), typed));
+            env.push(name, typed);
         }
-
-        for (name, init, _) in &self.ast.model.clone() {
-            let v = eval(init, &env)?;
-            self.model.set(name, v);
+        for (name, e) in &self.ast.lets {
+            let v = eval(e, env)?;
+            env.push(name, v);
         }
         Ok(())
+    }
+
+    /// The rig this frame is lit by.
+    ///
+    /// Evaluated per frame against the same scope the tree gets, so a field
+    /// may read the model: `key_intensity: if model.key { 1.05 } else { 0 }`
+    /// is a switch on the shading chain, written in the document rather than
+    /// built into the host. That is a *read*, so the model still has exactly
+    /// one writer.
+    ///
+    /// It costs nine expressions a frame against a hundred and sixty
+    /// microseconds of layout, and every consumer already treats the rig as
+    /// per-frame data: it travels on the `Scene`, and the host rescales its
+    /// lengths for the fit on every frame it draws.
+    fn rig(&self, env: &Env<'_>) -> Result<Lighting, Diag> {
+        let mut rig = Lighting::STUDIO;
+        let mut normalize = false;
+        for p in &self.ast.lighting {
+            let v = eval(&p.value, env)?;
+            let num = || {
+                v.as_num()
+                    .ok_or_else(|| Diag::new(p.value.span, format!("`{}` is a number", p.name)))
+            };
+            match p.name.as_str() {
+                "key_azimuth" => rig.key_azimuth_deg = num()?,
+                "key_elevation" => rig.key_elevation_deg = num()?,
+                "key_intensity" => rig.key_intensity = num()?,
+                "ambient" => rig.ambient = num()?,
+                "exposure" => rig.exposure = num()?,
+                "specular" => rig.specular = num()?,
+                "relief" => rig.relief = num()?,
+                "ao_strength" => rig.ao_strength = num()?,
+                "ao_radius" => rig.ao_radius = num()?,
+                "bloom_strength" => rig.bloom_strength = num()?,
+                "bloom_threshold" => rig.bloom_threshold = num()?,
+                "bloom_radius" => rig.bloom_radius = num()?,
+                // Rebalance the key and the ambient so a flat surface returns
+                // its albedo unchanged, which is what lets a palette be picked
+                // by eye. `Lighting::STUDIO` already is, so on a rig written in
+                // absolute numbers this only confirms it -- but a rig that
+                // reads the model is not fixed, and then it is the difference
+                // between switching the key off and going dark, and switching
+                // it off while the ambient takes over the exposure. A document
+                // that wants to *show* what a layer contributes leaves it out.
+                "normalize" => normalize = v.as_bool().unwrap_or(true),
+                other => {
+                    return Err(Diag::new(p.name_span, format!("the rig has no `{other}`")).note(
+                        "available: key_azimuth key_elevation key_intensity ambient \
+                         exposure specular relief ao_strength ao_radius bloom_strength \
+                         bloom_threshold bloom_radius normalize",
+                    ));
+                }
+            }
+        }
+        Ok(if normalize { rig.normalized() } else { rig })
     }
 
     /// Build one frame.
@@ -224,16 +286,11 @@ impl Document {
             .ok_or_else(|| Diag::new(Span::default(), "the document has no `scene`"))?;
 
         let mut env = Env::new(&self.model, t);
-        // The palette binds first, so a `let` may build on a named colour.
-        for (name, v) in &self.palette {
-            env.push(name, v.clone());
-        }
-        // Document `let`s are in scope everywhere, and a later one may use an
-        // earlier, so they bind in order.
-        for (name, e) in &self.ast.lets {
-            let v = eval(e, &env)?;
-            env.push(name, v);
-        }
+        self.bind_document(&mut env)?;
+        // The rig is evaluated in this scope like everything else, so a
+        // lighting field may read the model and the shading chain becomes
+        // something a document can drive.
+        let lighting = self.rig(&env)?;
 
         let w = eval(&scene.width, &env)?.as_num().unwrap_or(0.0);
         let h = eval(&scene.height, &env)?.as_num().unwrap_or(0.0);
@@ -264,7 +321,7 @@ impl Document {
         let tree = builder.tree();
         let solved = layout::solve(tree, Size::new(w, h), metrics);
         let list = display::flatten(tree, &solved);
-        Ok(fairlightui_io::Scene::new(list, self.materials.clone(), self.lighting))
+        Ok(fairlightui_io::Scene::new(list, self.materials.clone(), lighting))
     }
 
     /// Interactivity follows from bindability.

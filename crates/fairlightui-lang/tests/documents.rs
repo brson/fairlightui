@@ -40,9 +40,15 @@ fn the_swatch_sheet_renders() {
 #[test]
 fn the_rig_comes_from_the_document() {
     let doc = open("swatches.fui");
-    assert_eq!(doc.lighting().key_azimuth_deg, -25.0);
-    assert_eq!(doc.lighting().key_elevation_deg, 55.0);
-    assert_eq!(doc.lighting().ambient, 0.14);
+    let l = doc.lighting();
+    assert_eq!(l.key_azimuth_deg, -25.0);
+    assert_eq!(l.key_elevation_deg, 55.0);
+    // The sheet says `normalize`, which rebalances the key against the ambient
+    // so a flat surface returns its albedo unchanged. The numbers it was
+    // written with are already within a thousandth of that, so what is worth
+    // asserting is the property rather than either number.
+    assert!((l.flat_irradiance() - 1.0).abs() < 1e-6, "{}", l.flat_irradiance());
+    assert!((l.ambient - 0.14).abs() < 1e-3, "{}", l.ambient);
 }
 
 #[test]
@@ -591,6 +597,133 @@ fn a_page_is_an_if_on_the_slot_the_tabs_write() {
     // And the tabs are still there to come back on.
     turn_to(&mut doc, &mut ui, 0);
     assert!(!showing(&doc, Id::new("gain")));
+}
+
+// ---------------------------------------------------------------------------
+// The rig is a frame's, not a document's
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_rig_field_may_read_the_model() {
+    // Which is the whole of what the SHADING row needs, and a read rather than
+    // a write: the model still has exactly one writer.
+    let src = r#"
+model { key: true }
+lighting { key_intensity: if model.key { 1.05 } else { 0 } }
+scene 100 x 40 albedo:theme.bg {
+    button id:sw bind:model.key value:not model.key text:"KEY"
+}
+"#;
+    let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(scene(&doc, 0.0).lighting.key_intensity, 1.05);
+    assert_eq!(doc.lighting().key_intensity, 1.05, "the seed is what it opened on");
+
+    let mut ui = Ui::new();
+    let p = centre_of(&doc, Id::new("sw"));
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
+    assert_eq!(scene(&doc, 0.0).lighting.key_intensity, 0.0, "the key did not go out");
+    // The seed does not move with it. It is the rig the document opened on,
+    // and what a scene that never evaluated is lit by.
+    assert_eq!(doc.lighting().key_intensity, 1.05);
+}
+
+#[test]
+fn a_rig_typo_is_still_caught_at_load() {
+    // The rig is evaluated per frame now, so without the seed pass a
+    // misspelled field would wait until the first frame to say so.
+    let Err(e) = Document::parse("t.fui", "lighting { ambeint: 0.2 }\nscene 10 x 10 {}") else {
+        panic!("a misspelled rig field should not load");
+    };
+    assert!(e.contains("the rig has no `ambeint`"), "{e}");
+    assert!(e.contains("ambient"), "it should suggest the real one: {e}");
+}
+
+#[test]
+fn normalize_rebalances_the_key_against_the_ambient() {
+    // It used to be a no-op that confirmed the default, which was harmless
+    // while a rig was fixed. A rig that reads the model is not fixed, and then
+    // it is the difference between switching the key off and going dark, and
+    // switching it off while the ambient takes over the exposure.
+    let rig = |src: &str| {
+        Document::parse("t.fui", format!("lighting {{ {src} }}\nscene 10 x 10 {{}}"))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let on = rig("key_intensity: 2 ambient: 0.5 normalize");
+    assert!((on.lighting().flat_irradiance() - 1.0).abs() < 1e-6);
+
+    let off = rig("key_intensity: 2 ambient: 0.5");
+    assert!(off.lighting().flat_irradiance() > 1.5, "{}", off.lighting().flat_irradiance());
+    assert_eq!(off.lighting().ambient, 0.5, "left alone, the numbers are the ones written");
+}
+
+#[test]
+fn the_shading_row_switches_the_rig_the_showcase_declares() {
+    let mut doc = open("showcase.fui");
+    let mut ui = Ui::new();
+    let lit = scene(&doc, 0.0).lighting;
+    assert!(lit.key_intensity > 1.0 && lit.ambient > 0.0 && lit.bloom_strength > 0.0);
+
+    let toggle = |doc: &mut Document, ui: &mut Ui, i: usize| {
+        let p = centre_of(doc, Id::new("layer").indexed(i));
+        gesture(doc, ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
+    };
+
+    // Two off, and the caption counts them out of the same table the row is
+    // built from.
+    toggle(&mut doc, &mut ui, 4);
+    toggle(&mut doc, &mut ui, 5);
+    let s = scene(&doc, 0.0);
+    assert_eq!(s.lighting.ao_strength, 0.0);
+    assert_eq!(s.lighting.bloom_strength, 0.0);
+    assert!(said(&s, "2 layers off"), "the caption should count them");
+
+    // The rest, and then there is no light at all -- not flat paint. Only the
+    // things that make their own are left.
+    for i in 0..4 {
+        toggle(&mut doc, &mut ui, i);
+    }
+    let dark = scene(&doc, 0.0).lighting;
+    assert_eq!(dark.key_intensity, 0.0);
+    assert_eq!(dark.ambient, 0.0);
+    assert_eq!(dark.specular, 0.0);
+    assert_eq!(dark.relief, 0.0);
+    assert!(said(&scene(&doc, 0.0), "no light at all; only what makes its own"));
+
+    // The row goes dark with it and still routes: hit-testing reads the
+    // semantics plane and does not care how lit a control is. Everything back
+    // on but the ambient, which is a button nobody could see being pressed.
+    for i in [0, 2, 3, 4, 5] {
+        toggle(&mut doc, &mut ui, i);
+    }
+    let s = scene(&doc, 0.0);
+    assert!(s.lighting.key_intensity > 1.0, "the invisible buttons still worked");
+    assert_eq!(s.lighting.ambient, 0.0);
+    assert!(said(&s, "without the fill that stops a face going black"));
+}
+
+/// Whether the frame draws this exact string anywhere.
+fn said(s: &fairlightui_io::Scene, text: &str) -> bool {
+    s.display.cmds.iter().any(|c| match c {
+        fairlightui_core::display::Cmd::Text { spec, .. } => spec.text.as_str() == text,
+        _ => false,
+    })
+}
+
+#[test]
+fn the_shading_row_is_dimmed_as_a_row() {
+    // Six lit accents is a lot of glare from something that is chrome rather
+    // than content, and `dim` on the row is what turns them down -- including
+    // the widgets inside it, which is what "multiplies down the tree" means.
+    let doc = open("showcase.fui");
+    let s = scene(&doc, 0.0);
+    let dimmed = s
+        .display
+        .cmds
+        .iter()
+        .filter(|c| c.id().is_some_and(|i| (0..6).any(|k| i == Id::new("layer").indexed(k))))
+        .filter(|c| c.physical().is_some_and(|p| p.dim < 1.0))
+        .count();
+    assert_eq!(dimmed, 6, "the six toggles should inherit the row's dim");
 }
 
 #[test]
