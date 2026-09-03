@@ -1,3 +1,7 @@
+# The gnu ABI rather than msvc: mingw-w64 is the whole toolchain, and nothing
+# in the tree wants the other one. See botdocs/windows-cross.md.
+win := "x86_64-pc-windows-gnu"
+
 default:
     just --list
 
@@ -16,3 +20,12 @@ view:
 # A document, reloaded as it is saved.
 view-doc path:
     cargo run -p fairlightui-view -- {{path}}
+
+# Everything, built for Windows, where the HDR output path can be tested.
+cross:
+    cargo build --workspace --target {{win}}
+
+# The Windows viewer, taking the flags the Linux one does. Host shell only.
+view-win *args:
+    cargo build -p fairlightui-view --target {{win}}
+    ./target/{{win}}/debug/fairlightui-view.exe {{args}}
