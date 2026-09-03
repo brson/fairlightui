@@ -43,7 +43,7 @@ use fairlightui_core::geom::Size;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_gpu::{Frame, Renderer};
+use fairlightui_gpu::{best_adapter, Frame, Renderer};
 
 pub use fairlightui_io::Scene;
 
@@ -190,7 +190,13 @@ pub fn run(app: impl App + 'static) {
 }
 
 /// Host `app` with arguments already parsed.
+///
+/// Call this from `main` before starting a thread of your own: on WSL it sets
+/// an environment variable to reach the GPU, and that is only sound while the
+/// program is still single-threaded.
 pub fn run_with(args: Args, app: impl App + 'static) {
+    prefer_hardware_driver();
+
     if args.caps {
         report_capabilities();
         return;
@@ -276,6 +282,31 @@ impl App for SceneFile {
     }
 }
 
+/// Select Mesa's d3d12 driver on WSL, where nothing else will.
+///
+/// WSL puts the GPU behind `/dev/dxg` rather than a DRM node, so Mesa's loader
+/// finds no device, falls through zink, and lands on llvmpipe -- a working
+/// adapter that is entirely software. The d3d12 driver is what reaches the real
+/// GPU there, and this variable is the only thing that selects it. Mesa reads
+/// it as it loads, which is why this runs before any instance exists.
+///
+/// Which GPU it reaches stays the user's call. `dxcore` may enumerate an
+/// integrated part ahead of a discrete one, and `MESA_D3D12_DEFAULT_ADAPTER_NAME`
+/// chooses between them; wgpu cannot, because d3d12 exposes one adapter and
+/// that choice is already made by the time wgpu asks.
+#[cfg(target_os = "linux")]
+fn prefer_hardware_driver() {
+    if !std::path::Path::new("/dev/dxg").exists() || std::env::var_os("GALLIUM_DRIVER").is_some() {
+        return;
+    }
+    // SAFETY: `run_with` is documented to be called before the host starts a
+    // thread, and this is the first thing it does.
+    unsafe { std::env::set_var("GALLIUM_DRIVER", "d3d12") };
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prefer_hardware_driver() {}
+
 /// What the adapters and, where we can ask, the display report.
 fn report_capabilities() {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
@@ -283,6 +314,12 @@ fn report_capabilities() {
     for a in instance.enumerate_adapters(wgpu::Backends::all()) {
         let i = a.get_info();
         println!("  {:?}  {}  ({:?})", i.backend, i.name, i.device_type);
+    }
+    // Which of them a window would get. Listing alone does not answer that, and
+    // the answer is the whole question when one of them is software.
+    if let Some(best) = best_adapter(&instance, None) {
+        let i = best.get_info();
+        println!("chosen (no surface): {:?}  {}  ({:?})", i.backend, i.name, i.device_type);
     }
     println!();
     println!("display: this build cannot query headroom without a surface.");
@@ -422,12 +459,8 @@ mod window {
 
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
             let surface = instance.create_surface(window.clone()).expect("create surface");
-            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: Some(&surface),
-            }))
-            .expect("no adapter for this surface");
+            let adapter =
+                best_adapter(&instance, Some(&surface)).expect("no adapter for this surface");
 
             let caps = surface.get_capabilities(&adapter);
             println!("adapter: {}", adapter.get_info().name);

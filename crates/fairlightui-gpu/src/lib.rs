@@ -691,18 +691,49 @@ pub struct Renderer {
     shader: wgpu::ShaderModule,
 }
 
+/// The best adapter for `surface`, preferring hardware to software.
+///
+/// A machine with no working driver still gets an adapter: Mesa offers
+/// llvmpipe, and nothing about it fails, so the UI simply renders at a few
+/// frames a second and says nothing about why. Both llvmpipe and lavapipe
+/// report `DeviceType::Cpu`, which is enough to rank them last without this
+/// knowing any driver's name.
+///
+/// `surface` is `None` when rendering to an image, where every adapter
+/// qualifies.
+pub fn best_adapter(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Option<wgpu::Adapter> {
+    // wgpu's own order for a high-performance request. `Other` sits second
+    // because that is where a wrapped driver lands: Mesa's d3d12 on WSL reaches
+    // a real GPU but reports a vendor wgpu cannot classify.
+    fn rank(kind: wgpu::DeviceType) -> u8 {
+        match kind {
+            wgpu::DeviceType::DiscreteGpu => 0,
+            wgpu::DeviceType::Other => 1,
+            wgpu::DeviceType::IntegratedGpu => 2,
+            wgpu::DeviceType::VirtualGpu => 3,
+            wgpu::DeviceType::Cpu => 4,
+        }
+    }
+
+    let best = instance
+        .enumerate_adapters(wgpu::Backends::all())
+        .into_iter()
+        .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+        .min_by_key(|a| rank(a.get_info().device_type))?;
+    if best.get_info().device_type == wgpu::DeviceType::Cpu {
+        eprintln!("no hardware adapter: rendering in software on {}", best.get_info().name);
+    }
+    Some(best)
+}
+
 impl Renderer {
     /// Pick an adapter and build the pipelines.
     pub async fn new() -> Result<Self, wgpu::RequestDeviceError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-            })
-            .await
-            .expect("no graphics adapter available");
+        let adapter = best_adapter(&instance, None).expect("no graphics adapter available");
         Self::with_adapter(&adapter).await
     }
 
