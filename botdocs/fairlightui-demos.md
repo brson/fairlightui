@@ -80,6 +80,13 @@ Two worked examples:
 - **`examples/mixer.rs`** -- four channel strips and a master bus, with the
   meters driven by the model rather than by the clock.
 
+The showcase also exists as a document, `fairlightui-lang/examples/showcase.fui`,
+which is the same four pages with no Rust at all -- `cargo run -p fairlightui-view
+-- crates/fairlightui-lang/examples/showcase.fui`. What it leaves out is the
+interesting part, and §5.1 of `botdocs/fairlightui-language.md` lists it: the
+SHADING row cannot be written, because `lighting` is resolved once per document
+and a rig field cannot read the model.
+
 ## 2. What the host gives you, and what it does not
 
 **Gives you:** the flags above plus `--size WxH`, `--dump FILE` and `--caps`;

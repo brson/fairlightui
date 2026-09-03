@@ -499,24 +499,146 @@ fn a_column_of_swatches_is_as_wide_as_its_widest_label() {
     }
 }
 
+/// How far right and how far down anything is *visibly* drawn.
+///
+/// The backdrop is skipped, since it is the viewport by construction, and each
+/// rect is measured through the clips in force over it: a block deliberately
+/// larger than the box it is clipped to has not overflowed anything.
+fn reach(s: &fairlightui_io::Scene) -> (f32, f32) {
+    use fairlightui_core::display::Cmd;
+    let mut clips: Vec<fairlightui_core::geom::Rect> = Vec::new();
+    let mut out = (0.0f32, 0.0f32);
+    for c in s.display.cmds.iter().skip(1) {
+        match c {
+            Cmd::PushClip(r) => {
+                let r = clips.last().map(|c| c.intersect(r)).unwrap_or(*r);
+                clips.push(r);
+            }
+            Cmd::PopClip => {
+                clips.pop();
+            }
+            _ => {
+                let Some(r) = c.rect() else { continue };
+                let r = clips.last().map(|c| c.intersect(&r)).unwrap_or(r);
+                if !r.is_empty() {
+                    out = (out.0.max(r.max_x()), out.1.max(r.max_y()));
+                }
+            }
+        }
+    }
+    out
+}
+
 #[test]
 fn the_checked_in_documents_fit_the_size_they_declare() {
     // A scene's declared viewport is the size it was designed for, and the
     // host opens it at exactly that. Content past the edge is simply lost, so
     // it is worth a guard: `swatches.fui` declared 260 before it had ever been
     // laid out, and its last row hung 12px off the bottom.
-    for name in ["swatches.fui", "compressor.fui"] {
+    for name in ["swatches.fui", "compressor.fui", "showcase.fui"] {
         let doc = open(name);
         let s = scene(&doc, 0.0);
-        // Skip the backdrop, which is the viewport by construction.
-        let reach = s
-            .display
-            .cmds
-            .iter()
-            .skip(1)
-            .filter_map(|c| c.rect())
-            .fold((0.0f32, 0.0f32), |(w, h), r| (w.max(r.x + r.w), h.max(r.y + r.h)));
-        assert!(reach.0 <= s.display.viewport.w, "{name} overflows to the right: {reach:?}");
-        assert!(reach.1 <= s.display.viewport.h, "{name} overflows the bottom: {reach:?}");
+        let r = reach(&s);
+        assert!(r.0 <= s.display.viewport.w, "{name} overflows to the right: {r:?}");
+        assert!(r.1 <= s.display.viewport.h, "{name} overflows the bottom: {r:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// The showcase: the reference sheet, four pages behind one `if`
+// ---------------------------------------------------------------------------
+
+/// Click a tab, which is the only way a document changes page.
+fn turn_to(doc: &mut Document, ui: &mut Ui, page: usize) {
+    let p = centre_of(doc, Id::new("page").indexed(page));
+    gesture(doc, ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
+    assert_eq!(slot(doc, "page"), page as f32, "tab {page} did not take");
+}
+
+#[test]
+fn every_page_of_the_showcase_fits_the_size_it_declares() {
+    // The guard above only ever sees the page the document opens on, and a
+    // page nobody has laid out is exactly where content hangs off the edge.
+    let mut doc = open("showcase.fui");
+    let mut ui = Ui::new();
+    for page in 0..4 {
+        if page > 0 {
+            turn_to(&mut doc, &mut ui, page);
+        }
+        let s = scene(&doc, 0.0);
+        let r = reach(&s);
+        assert!(r.0 <= s.display.viewport.w, "page {page} overflows to the right: {r:?}");
+        assert!(r.1 <= s.display.viewport.h, "page {page} overflows the bottom: {r:?}");
+    }
+}
+
+#[test]
+fn a_page_is_an_if_on_the_slot_the_tabs_write() {
+    // Four buttons, one slot, one index each, and an `if` on the slot. That is
+    // the whole of what a Rust demo spends a `match` and an `apply` on.
+    let mut doc = open("showcase.fui");
+    let mut ui = Ui::new();
+    let showing = |d: &Document, id: Id| {
+        scene(d, 0.0).display.semantics.iter().any(|e| e.id == Some(id))
+    };
+    assert!(!showing(&doc, Id::new("gain")), "the knob belongs to the fourth page");
+
+    turn_to(&mut doc, &mut ui, 3);
+    assert!(showing(&doc, Id::new("gain")), "the fourth page did not arrive");
+    for i in 0..4 {
+        assert!(showing(&doc, Id::new("cfg").indexed(i.min(3))), "slider {i} is missing");
+    }
+    // And the tabs are still there to come back on.
+    turn_to(&mut doc, &mut ui, 0);
+    assert!(!showing(&doc, Id::new("gain")));
+}
+
+#[test]
+fn a_baseline_series_straddles_its_baseline() {
+    // A flat list of numbers is a series about the centre line, so a positive
+    // sample draws above it and a negative below. Written the other way round
+    // every positive column asked for a negative height and collapsed to
+    // `MIN_COLUMN_SPAN`, which made half of a waveform a hairline.
+    let src = "scene 100 x 100 albedo:theme.bg { \
+               columns data:[0.8, -0.8] w:80px h:80px albedo:theme.text_label }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = FixedMetrics::default();
+    let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
+    let values = s
+        .display
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            fairlightui_core::display::Cmd::Columns { values, .. } => Some(values.clone()),
+            _ => None,
+        })
+        .expect("the series");
+    assert_eq!(values.len(), 2);
+    for v in values.iter() {
+        assert!(v.hi > v.lo, "a column is drawn from lo to hi: {v:?}");
+    }
+    assert!(values[0].lo < 0.5 && values[0].hi <= 0.5, "a positive sample is above the line");
+    assert!(values[1].lo >= 0.5 && values[1].hi > 0.5, "a negative sample is below it");
+}
+
+#[test]
+fn align_on_a_text_is_where_the_glyphs_sit() {
+    // `align` is overloaded: on a container it places the children, on a leaf
+    // it can only mean the text. Read as a layout property, `align:right` was
+    // an error offering `stretch start center end` on an element that cannot
+    // have children.
+    let src = r#"scene 100 x 40 albedo:theme.bg { text "156K" w:34px align:right }"#;
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = FixedMetrics::default();
+    let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
+    let align = s
+        .display
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            fairlightui_core::display::Cmd::Text { spec, .. } => Some(spec.align),
+            _ => None,
+        })
+        .expect("the text");
+    assert_eq!(align, fairlightui_core::text::TextAlign::Right);
 }

@@ -104,14 +104,20 @@ pub fn style_of(p: &Props, layout: Layout) -> Result<Style, Diag> {
 /// property is genuinely overloaded -- §3.3 lists `size` under Layout and then
 /// uses it for type in every example -- and this is where the two readings are
 /// separated. A `text` that wants a box says `w:` and `h:`.
+///
+/// `align` is overloaded the same way and settled the same way. On a container
+/// it is how the children sit across the axis; on a `text` it is how the
+/// glyphs sit in the box, and a leaf with no children has no other reading.
+/// Left as a layout property it made `align:right` an error naming the four
+/// settings a *row* has, on an element that cannot be a row.
 pub fn style_of_typeset(p: &Props, layout: Layout) -> Result<Style, Diag> {
     style_inner(p, layout, false)
 }
 
-fn style_inner(p: &Props, layout: Layout, size_is_box: bool) -> Result<Style, Diag> {
+fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     let mut s = Style::new(layout);
 
-    if size_is_box
+    if boxy
         && let Some((w, h)) = p.opt_pair("size")?
     {
         s.width = w;
@@ -160,7 +166,9 @@ fn style_inner(p: &Props, layout: Layout, size_is_box: bool) -> Result<Style, Di
         s.padding = pad;
     }
     s.gap = p.f32_or("gap", 0.0)?;
-    if let Some(a) = p.opt_align("align")? {
+    if boxy
+        && let Some(a) = p.opt_align("align")?
+    {
         s.align = a;
     }
     if let Some(j) = p.opt_justify("justify")? {
@@ -481,8 +489,16 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
     let mut values = Vec::with_capacity(data.len());
     for v in &data {
         // A flat list is a baseline series; a list of `{lo hi}` is an envelope.
+        //
+        // A column is drawn from `lo` to `hi` and a sample either side of the
+        // baseline puts them either way round, so they are ordered here. Left
+        // unordered, every positive sample asked for a negative height and
+        // collapsed to `MIN_COLUMN_SPAN`: half of a waveform was a hairline.
         match v {
-            Value::Num(n, _) => values.push(Column::new(0.5, 0.5 - n / 2.0)),
+            Value::Num(n, _) => {
+                let far = 0.5 - n / 2.0;
+                values.push(Column::new(0.5f32.min(far), 0.5f32.max(far)))
+            }
             Value::Record(_) => {
                 let lo = v.field("lo").and_then(|x| x.as_num());
                 let hi = v.field("hi").and_then(|x| x.as_num());

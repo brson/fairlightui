@@ -1019,10 +1019,14 @@ fn controls(b: Build<'_>, s: &Showcase, t: f32) {
                     fairlightui_widgets::config_slider(
                         b,
                         ConfigSlider {
+                            // Normalized, with `min`/`max` only labelling it --
+                            // the widget maps the one to the other itself. This
+                            // scaled by `max` first, which clamped every slider
+                            // to the top of its range and drew four full tracks.
                             id: slider_id(i),
                             label: name.into(),
                             unit: unit.into(),
-                            value: s.sliders[i] * max,
+                            value: s.sliders[i],
                             min: 0.0,
                             max,
                             scale: 1.0,

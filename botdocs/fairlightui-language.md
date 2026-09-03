@@ -5,9 +5,10 @@ reloaded by the viewer without a Rust compile.
 
 **Built, L0 through L5.** `crates/fairlightui-lang`, about 2600 lines with
 tests. Both worked examples in this document are checked in at
-`crates/fairlightui-lang/examples/` and are exercised end to end by
-`tests/documents.rs` — parsed, evaluated, laid out, and driven with synthetic
-gestures. `fairlightui-view` opens a `.fui` path directly.
+`crates/fairlightui-lang/examples/`, together with `showcase.fui` (§5.1), and
+all three are exercised end to end by `tests/documents.rs` — parsed, evaluated,
+laid out, and driven with synthetic gestures. `fairlightui-view` opens a `.fui`
+path directly.
 
 ```sh
 fairlightui-view compressor.fui
@@ -633,6 +634,44 @@ scene 560 x 300 albedo:theme.bg_backdrop {
 Save the file; the window updates. A material name that is not in the table, or
 an albedo outside the physical range, is a message in the window and the last
 good scene stays on screen.
+
+### 5.1 The reference sheet, and the three things it cannot say
+
+`showcase.fui` is `fairlightui-view/examples/showcase.rs` — 1080 lines of Rust,
+every capability the toolkit has on four tabbed pages — as a document. It is
+the widest use the language has had, and the honest measure of it: the four
+pages are one `if` chain on one model slot, the tabs are four buttons bound to
+that slot, and every table on every page is a `for` over a list of records.
+`cargo run -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui`.
+
+Three of the Rust demo's cells have no document form, and they are the language's
+open edges rather than oversights:
+
+- **The SHADING row**, which switches each layer of the shading chain off on its
+  own. `lighting` is resolved once in `Document::prepare`, so a rig field cannot
+  read the model; a document re-evaluates its tree every frame but not its rig.
+  This is the largest of the three, since that row is the demo's headline.
+- **Gradients.** `albedo:` and `emission:` make a `Brush::Solid`, and nothing
+  reaches `Brush::Linear`.
+- **Per-corner radii and elided text.** `radius:` is uniform, and a `text` has
+  no `overflow`.
+
+Two smaller things it settled by being written:
+
+- **A flat `data:` list is a series about the baseline**, so a positive sample
+  draws above the centre line and a negative below. The two bounds used to be
+  emitted in declaration order, which meant every positive column asked for a
+  negative height and collapsed to `MIN_COLUMN_SPAN`: half of a waveform was a
+  hairline. `a_baseline_series_straddles_its_baseline`.
+- **`align` on a `text` is where the glyphs sit**, not where children sit. Read
+  as a layout property, `align:right` was an error offering `stretch start
+  center end` on an element that cannot have children.
+  `align_on_a_text_is_where_the_glyphs_sit`.
+
+And one thing to know before writing a table of numbers: **commas are optional
+in a list, so `0.02 -0.05` is a subtraction and `0.02, -0.05` is two samples.**
+It is the one place in the language where leaving a comma out changes the
+meaning rather than the spelling.
 
 > **As built.** This sheet said `560 x 260` until it was first laid out, and
 > its last row hung twelve pixels off the bottom. A declared viewport is the

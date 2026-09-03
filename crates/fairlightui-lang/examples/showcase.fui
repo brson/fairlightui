@@ -1,0 +1,680 @@
+// showcase.fui -- every capability the *language* has, on four pages, in one
+// window. It is `crates/fairlightui-view/examples/showcase.rs`, a thousand
+// lines of Rust, as a document.
+//
+//     cargo run --release -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui
+//     cargo run --release -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui --zoom 2
+//     cargo run --release -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui --png /tmp/s.png
+//
+// Written to be *read* as much as run: each page is one `if` arm, and each
+// group inside it is the smallest thing that demonstrates one feature. Where a
+// feature has a non-obvious rule, the group is arranged so the rule is visible
+// rather than described -- a bevel next to the same bevel at a negative
+// elevation, a dimmed row next to the same row undimmed, a column series next
+// to the same samples as a stroked path.
+//
+// The tabs switch the pages, and they switch them the only way a document can:
+// four buttons bound to one slot, each writing its own index, and an `if` on
+// the slot. There is no Rust here, and nothing in the file holds a callback.
+//
+// Three things the Rust showcase does are not written here, because the
+// language cannot say them yet rather than because they were not worth saying:
+//
+//   * The SHADING row. Those six switches zero one field of the rig each, and
+//     `lighting` is resolved once when the document is parsed -- a document
+//     re-evaluates its *tree* every frame but not its rig, so a lighting field
+//     cannot read the model. It is the one page of the Rust demo with no
+//     document equivalent at all.
+//   * The gradient cell. `albedo:` and `emission:` make a solid brush; there
+//     is no property that reaches `Brush::Linear`.
+//   * Per-corner radii and elided text. `radius:` is uniform, and a `text` has
+//     no `overflow`, so the RECTANGLES and TEXT cells show what is reachable.
+
+lighting {
+    key_azimuth:   -25deg
+    key_elevation: 55deg
+    key_intensity: 1.05
+    ambient:       0.14
+    exposure:      1.0
+    normalize
+}
+
+// Materials the theme has no reason to carry, so the grain row can show a
+// whole axis rather than the one point on it the theme needs. A document's
+// materials join the standard table rather than replacing it.
+//
+// The angle is in radians, which is what `Grain::Linear` holds: 1.5708 is the
+// quarter turn from `brushed-metal`. With the key overhead a dome's highlight
+// is already a band across the top, so a grain that runs the same way
+// lengthens something the eye has nothing to compare against; one at right
+// angles pulls it down the face instead.
+materials {
+    grain-weak   { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.45 grain: linear(1.5708) }
+    grain-strong { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.85 grain: linear(1.5708) }
+}
+
+// A metal's colour *is* its specular reflectance, and the measured values are
+// brighter than any paint -- `albedo:#ffc75a` is refused, which is the whole
+// point of the two-kind colour model. `theme` has no name for them yet, so
+// these are the closest legal approximations and they are deliberately dark.
+palette {
+    steel:     albedo #c8c8c8
+    aluminium: albedo #c2c2c2
+    gold:      albedo #d8b45a
+    copper:    albedo #c07850
+}
+
+// The state the document owns. Everything interactive on page four writes into
+// this, and the tab row writes `page`.
+model {
+    page:   0
+    gain:   0.5
+    atk:    0.3
+    rel:    0.55
+    knee:   0.7
+    ratio:  0.45
+    detent: 0.5
+}
+
+let pages = ["SHAPES" "SURFACE" "LAYOUT" "CONTROLS"]
+
+// A deterministic stand-in for a signal, used by both the column series and
+// the stroked path so the two can be compared on the same data. A document
+// cannot compute a list -- §7's rule that logic belongs in Rust and arrives in
+// the model -- so the samples are written out, which is itself the honest
+// picture of where the line is.
+//
+// The commas are load-bearing, and this is the one place in the language where
+// leaving them out changes the meaning rather than the spelling: commas are
+// optional in a list, so `0.02 -0.05` is a subtraction and `0.02, -0.05` is
+// two samples. Everything with a negative in it wants them.
+let wave = [
+     0.00,  0.01,  0.02,  0.05,  0.06,  0.07,  0.05,  0.02, -0.02, -0.05, -0.06, -0.05, -0.01,  0.07,  0.16,  0.26,
+     0.33,  0.36,  0.35,  0.28,  0.18,  0.06, -0.04, -0.11, -0.11, -0.06,  0.05,  0.19,  0.33,  0.44,  0.49,  0.46,
+     0.35,  0.17, -0.03, -0.23, -0.37, -0.44, -0.41, -0.30, -0.13,  0.05,  0.21,  0.29,  0.28,  0.16, -0.03, -0.28,
+    -0.52, -0.71, -0.81, -0.81, -0.69, -0.49, -0.25, -0.03,  0.12,  0.18,  0.13, -0.02, -0.24, -0.48, -0.68, -0.79,
+    -0.79, -0.67, -0.45, -0.19,  0.09,  0.31,  0.43,  0.45,  0.35,  0.17, -0.04, -0.24, -0.37, -0.40, -0.32, -0.15,
+     0.09,  0.34,  0.55,  0.69,  0.73,  0.66,  0.51,  0.31,  0.11, -0.05, -0.14, -0.13, -0.04,  0.12,  0.29,  0.45,
+     0.56,  0.59,  0.54,  0.42,  0.25,  0.08, -0.07, -0.17, -0.21, -0.17, -0.09,  0.01,  0.11,  0.19,  0.22,  0.20,
+     0.14,  0.05, -0.05, -0.13, -0.18, -0.20, -0.18, -0.14, -0.09, -0.04,  0.00,  0.02,  0.02,  0.01, -0.00, -0.01,
+]
+
+// The same signal at 64 points. A `d` is a string and a document has no way to
+// build one from `wave`, so it is written out too; `+` joins the pieces so it
+// can be read four lines at a time.
+let wave_path =
+    "M 0.000,0.500 L 0.016,0.487 L 0.032,0.468 L 0.048,0.475 L 0.063,0.510 L 0.079,0.533 L 0.095,0.497 L 0.111,0.408 L 0.127,0.329 L 0.143,0.334 L 0.159,0.428 L 0.175,0.534 L 0.190,0.550 L 0.206,0.447 L 0.222,0.305 L 0.238,0.257 "
+  + "L 0.254,0.369 L 0.270,0.571 L 0.286,0.709 L 0.302,0.676 L 0.317,0.507 L 0.333,0.365 L 0.349,0.396 L 0.365,0.605 L 0.381,0.837 L 0.397,0.909 L 0.413,0.765 L 0.429,0.531 L 0.444,0.409 L 0.460,0.504 L 0.476,0.734 L 0.492,0.894 "
+  + "L 0.508,0.833 L 0.524,0.586 L 0.540,0.340 L 0.556,0.280 L 0.571,0.429 L 0.587,0.633 L 0.603,0.697 L 0.619,0.549 L 0.635,0.299 L 0.651,0.143 L 0.667,0.191 L 0.683,0.383 L 0.698,0.548 L 0.714,0.550 L 0.730,0.402 L 0.746,0.243 "
+  + "L 0.762,0.213 L 0.778,0.335 L 0.794,0.508 L 0.810,0.601 L 0.825,0.563 L 0.841,0.458 L 0.857,0.393 L 0.873,0.423 L 0.889,0.514 L 0.905,0.588 L 0.921,0.593 L 0.937,0.546 L 0.952,0.501 L 0.968,0.490 L 0.984,0.501 L 1.000,0.500"
+
+// `theme.accent_input` is an indicator, which is six times diffuse white, so a
+// named strength is written as a fraction of it: `* (0.5 / 6)` is Emission::DIM
+// and `* (12 / 6)` is Emission::ALARM. The row is here rather than in the page
+// because a `let` at document scope is in scope everywhere.
+let drives = [0.5 2 6 12]
+
+// The four config sliders on page four. `slot` is the model slot each one
+// reads and writes; `max` is the top of the range it is *labelled* in. Every
+// control takes a normalized value and a display range and does the mapping
+// itself, so the slot holds 0..1 and only the readout is in milliseconds.
+let params = [
+    { slot: "atk"   label: "ATK"   unit: "ms" max: 100 }
+    { slot: "rel"   label: "REL"   unit: "ms" max: 500 }
+    { slot: "knee"  label: "KNEE"  unit: "dB" max: 24  }
+    { slot: "ratio" label: "RATIO" unit: ":1" max: 20  }
+]
+
+// Meters are outputs, not controls, so they run off the clock. A plugin
+// replaces these with a read from its own model.
+let meters = [
+    { label: "IN"  accent: theme.accent_input  down: false
+      left:  clamp(0.5 + 0.42 * sin(t * 1.1), 0, 1)
+      right: clamp(0.5 + 0.42 * sin(t * 1.1 + 0.4), 0, 1) }
+    { label: "GR"  accent: theme.accent_gr     down: true
+      left:  clamp(0.5 + 0.42 * sin(t * 1.1 + 2.1), 0, 1)
+      right: clamp(0.5 + 0.42 * sin(t * 1.1 + 2.5), 0, 1) }
+    { label: "OUT" accent: theme.accent_output down: false
+      left:  clamp(0.5 + 0.42 * sin(t * 1.1 + 4.2), 0, 1)
+      right: clamp(0.5 + 0.42 * sin(t * 1.1 + 4.6), 0, 1) }
+]
+
+let db_scale = [
+    { text: "+20" at: 0.0 }
+    { text: "-20" at: 0.5 }
+    { text: "-60" at: 1.0 }
+]
+
+scene 900 x 560 albedo:theme.bg_backdrop {
+    column pin:12 gap:10 {
+
+        // The tab row. Four buttons, one slot, one index each: that is the
+        // entire mechanism, and it is also what makes the current tab look
+        // pressed, since a button lights when its slot already holds its value.
+        panel h:34px {
+            row pin:5 gap:5 align:stretch {
+                for (i, name) in pages {
+                    button id:page[i] bind:model.page value:i text:name
+                }
+            }
+        }
+
+        stack grow:1 {
+
+            // ---------------------------------------------------------------
+            // Page 1: shapes
+            // ---------------------------------------------------------------
+            if model.page == 0 {
+                column pin:0 gap:10 {
+                    row gap:10 h:150px {
+
+                        column w:240px gap:6 {
+                            text "RECTANGLES" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // Raised, because a panel-coloured shape on
+                                    // a panel is invisible until something
+                                    // lights its edges -- which is the argument
+                                    // for the whole toolkit, so it may as well
+                                    // be the first thing on the page.
+                                    row gap:8 align:center {
+                                        stack size:(40, 40) albedo:theme.bg_panel
+                                              elevation:3px profile:bevel(2px)
+                                        stack size:(40, 40) radius:8px albedo:theme.bg_panel
+                                              elevation:3px profile:bevel(2px)
+                                        stack size:(40, 40) radius:20px albedo:theme.knob_surface
+                                              material:anodised-aluminium elevation:4px profile:dome
+                                    }
+                                    text "square, rounded, circle" size:7px valign:center
+                                    // A border is a width and a colour, and it
+                                    // is drawn inside the radius.
+                                    stack w:88px h:26px radius:6px albedo:theme.bg
+                                          border:(1px, theme.text_label)
+                                    text "uniform radius, border" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:260px gap:6 {
+                            text "TEXT" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    text "Weights 400 / 700" size:11px
+                                    text "TRACKED CAPS" size:9px weight:700 tracking:2.0
+                                    // A string interpolates an expression, so a
+                                    // legend can read the model without a
+                                    // format call in Rust.
+                                    text "gain is {model.gain}, and t is {round(t)}" size:8px
+                                    row gap:4 {
+                                        text "BD_808.wav" size:8px grow:1 shrink:1
+                                        text "156K" size:8px w:34px align:right
+                                    }
+                                    text "interpolated; right-aligned column" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:320px gap:6 {
+                            text "PATHS" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // Stroked, filled, and both on one path,
+                                    // then a cubic to show that flattening
+                                    // happens after the fit.
+                                    row gap:10 align:center {
+                                        path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
+                                             stroke:(2px, theme.text_label) cap:round
+                                        path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
+                                             fill:theme.knob_surface
+                                        path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
+                                             fill:theme.knob_surface stroke:(1.5px, theme.accent_output)
+                                        path size:(80, 50)
+                                             d:"M 0.02,0.85 C 0.35,0.85 0.3,0.1 0.6,0.15 C 0.85,0.2 0.8,0.8 0.98,0.6"
+                                             stroke:(2px, theme.accent_input) cap:round
+                                    }
+                                    text "stroke, fill, both, and a cubic" size:7px valign:center
+                                }
+                            }
+                        }
+                    }
+
+                    row gap:10 grow:1 {
+
+                        column w:520px gap:6 {
+                            text "COLUMN SERIES -- 128 SAMPLES, ONE COMMAND" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // A series is not its own primitive by the
+                                    // time it reaches the GPU: it expands into
+                                    // one rect instance per column, each
+                                    // carrying this surface, so it emits and
+                                    // blooms exactly as a rect does.
+                                    columns data:wave grow:1
+                                            emission:theme.accent_input * (1.8 / 6)
+                                    text "the engine picks the count from the width it is given" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column grow:1 gap:6 {
+                            text "THE SAME DATA AS A PATH" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // 2.5 where the series next door needs only
+                                    // 1.8 for a matching halo, and the
+                                    // difference is the mip chain rather than
+                                    // taste: bloom halves the frame five or six
+                                    // times and a 1.5px stroke is gone after
+                                    // two, so its glow has to come from the
+                                    // broad levels. Same size, different shape.
+                                    path d:wave_path grow:1
+                                         stroke:(1.5px, theme.accent_output)
+                                         emission:theme.accent_output * (2.5 / 6)
+                                    text "right for a curve, wrong for a waveform" size:7px valign:center
+                                }
+                            }
+                        }
+                    }
+                }
+
+            // ---------------------------------------------------------------
+            // Page 2: surface
+            // ---------------------------------------------------------------
+            } else if model.page == 1 {
+                column pin:0 gap:10 {
+                    row gap:10 h:190px {
+
+                        column w:300px gap:6 {
+                            text "PROFILE" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // The third and fourth are the same profile
+                                    // at opposite signs, because that is what
+                                    // decides whether a thing reads as raised
+                                    // or sunk. The sign lives on `elevation`:
+                                    // a bevel with a negative one is a recess.
+                                    row gap:8 align:center {
+                                        for s in [
+                                            { p: flat        e:  3  r: 5  }
+                                            { p: dome        e:  6  r: 22 }
+                                            { p: bevel(4px)  e:  4  r: 5  }
+                                            { p: bevel(4px)  e: -4  r: 5  }
+                                            { p: groove(2px) e: -1  r: 5  }
+                                        ] {
+                                            stack size:(44, 44) radius:s.r albedo:theme.knob_surface
+                                                  material:anodised-aluminium
+                                                  elevation:s.e profile:s.p
+                                        }
+                                    }
+                                    text "flat, dome, bevel up, bevel down, groove" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:320px gap:6 {
+                            text "MATERIAL" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // Two rows, because the interesting axis is
+                                    // not the same in both. A dielectric's
+                                    // colour is its diffuse albedo, so it is
+                                    // half the appearance; a metal's colour
+                                    // *is* its specular reflectance, so the
+                                    // metals differ by colour and the material
+                                    // only says how polished each is.
+                                    row gap:6 align:center {
+                                        for d in [
+                                            { m: rubber             c: #2f2f31 }
+                                            { m: matte-plastic      c: #4a5568 }
+                                            { m: anodised-aluminium c: #6b6b6b }
+                                            { m: gloss-lacquer      c: #8a3f3a }
+                                            { m: glass              c: #2b3a3f }
+                                        ] {
+                                            stack size:(36, 36) radius:18px albedo:d.c
+                                                  material:d.m elevation:4px profile:dome
+                                        }
+                                    }
+                                    text "rubber, plastic, anodised, lacquer, glass" size:7px valign:center
+
+                                    row gap:6 align:center {
+                                        for d in [
+                                            { m: cast-metal      c: aluminium }
+                                            { m: bare-aluminium  c: aluminium }
+                                            { m: polished-metal  c: steel     }
+                                            { m: polished-metal  c: gold      }
+                                            { m: polished-metal  c: copper    }
+                                        ] {
+                                            stack size:(36, 36) radius:18px albedo:d.c
+                                                  material:d.m elevation:4px profile:dome
+                                        }
+                                    }
+                                    text "cast, bare, polished steel, gold, copper" size:7px valign:center
+
+                                    // The grain. Every swatch is the same metal
+                                    // at the same roughness, so the only thing
+                                    // that differs is how the lobe is spent:
+                                    // anisotropy trades width across the grain
+                                    // for width along it. The last two are why
+                                    // a direction is carried at all -- a linear
+                                    // grain is a straight streak, a radial one
+                                    // is resolved about the centre and closes
+                                    // into the arc a lathe leaves.
+                                    row gap:6 align:center {
+                                        for m in [bare-aluminium grain-weak grain-strong
+                                                  brushed-metal turned-metal] {
+                                            stack size:(36, 36) radius:18px albedo:steel
+                                                  material:m elevation:4px profile:dome
+                                        }
+                                    }
+                                    text "grain: none, weak, strong, at right angles, turned" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column grow:1 gap:6 {
+                            text "EMISSION -- HDR" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // The *named* strengths, which is what an
+                                    // author writes. On an SDR panel the tone
+                                    // curve flattens everything past 1.0, so
+                                    // bloom is what gives them back: the light
+                                    // the display refuses to pay as intensity
+                                    // it spends on area, so the alarm has a
+                                    // wider halo than the indicator.
+                                    row gap:6 align:center {
+                                        for d in drives {
+                                            stack size:(38, 30) radius:4px
+                                                  emission:theme.accent_input * (d / 6)
+                                        }
+                                    }
+                                    text "dim, 2x, indicator, alarm -- 0.5, 2, 6, 12" size:7px valign:center
+                                    stack h:14px radius:3px
+                                          emission:theme.accent_output * ((0.3 + (0.5 + 0.5 * sin(t * 1.6)) * 8) / 6)
+                                    text "driven from the clock; the halo carries the top half" size:7px valign:center
+                                }
+                            }
+                        }
+                    }
+
+                    row gap:10 grow:1 {
+
+                        column w:260px gap:6 {
+                            text "ELEVATION ACCUMULATES" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // Each box is raised relative to its
+                                    // parent, so the innermost sits at the sum.
+                                    // Occlusion is what makes that legible.
+                                    stack grow:1 radius:4px albedo:theme.bg
+                                          elevation:2px profile:bevel(3px) {
+                                        stack pin:14 radius:4px albedo:theme.bg_panel
+                                              elevation:3px profile:bevel(3px) {
+                                            stack pin:14 radius:4px albedo:theme.knob_surface
+                                                  elevation:4px profile:bevel(3px)
+                                        }
+                                    }
+                                    text "2 + 3 + 4 px, and the shadows each casts" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:300px gap:6 {
+                            text "SUBTREE DIMMING" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // `dim` multiplies down the tree, so a
+                                    // muted channel's indicator goes out with
+                                    // it. Greying out is a dim, never a paler
+                                    // colour.
+                                    for r in [
+                                        { label: "ACTIVE"   d: 1.0  }
+                                        { label: "MUTED"    d: 0.55 }
+                                        { label: "DISABLED" d: 0.3  }
+                                    ] {
+                                        stack h:28px radius:4px albedo:theme.bg_panel
+                                              elevation:1.5px profile:bevel(2px) dim:r.d {
+                                            row pin:5 gap:8 align:center {
+                                                stack size:(18, 18) radius:9px
+                                                      albedo:theme.knob_surface
+                                                      material:anodised-aluminium
+                                                      elevation:3px profile:dome
+                                                stack size:(40, 10) radius:2px
+                                                      emission:theme.accent_input
+                                                text r.label size:8px valign:center
+                                            }
+                                        }
+                                    }
+                                    text "one line dims the row, its knob and its lamp" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column grow:1 gap:6 {
+                            text "OCCLUSION" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // Steps of increasing height against a flat
+                                    // ground, so the shadow lengthens with what
+                                    // casts it.
+                                    row grow:1 gap:16 justify:center align:center {
+                                        for e in [1 3 7 12] {
+                                            stack size:(38, 76) radius:3px
+                                                  albedo:theme.bg_panel elevation:e
+                                        }
+                                    }
+                                    text "shadow length follows the step, and the key" size:7px valign:center
+                                }
+                            }
+                        }
+                    }
+                }
+
+            // ---------------------------------------------------------------
+            // Page 3: layout
+            // ---------------------------------------------------------------
+            } else if model.page == 2 {
+                column pin:0 gap:10 {
+                    row gap:10 h:150px {
+
+                        column w:210px gap:6 {
+                            text "GROW" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    row gap:4 h:24px {
+                                        stack w:30px radius:2px albedo:theme.bg
+                                              elevation:2.5px profile:bevel(2px)
+                                        stack grow:1 radius:2px albedo:theme.bg_panel
+                                              elevation:2.5px profile:bevel(2px)
+                                        stack grow:2 radius:2px albedo:theme.bg_panel
+                                              elevation:2.5px profile:bevel(2px)
+                                    }
+                                    text "fixed, 1fr, 2fr" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:210px gap:6 {
+                            text "SHRINK" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // Default is 0, unlike CSS: a control that
+                                    // asks for a size means it. The first box
+                                    // gives way; the second does not.
+                                    row gap:4 h:24px {
+                                        stack w:140px shrink:1 radius:2px albedo:theme.bg_panel
+                                              elevation:2.5px profile:bevel(2px)
+                                        stack w:70px radius:2px albedo:theme.bg
+                                              elevation:2.5px profile:bevel(2px)
+                                    }
+                                    text "only what offers to shrink does" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:210px gap:6 {
+                            text "WRAP" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    row wrap gap:4 {
+                                        for i in 0 .. 9 {
+                                            stack size:(50, 18) radius:2px albedo:theme.bg_panel
+                                                  elevation:2.5px profile:bevel(2px)
+                                        }
+                                    }
+                                    text "a new line rather than an overflow" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column grow:1 gap:6 {
+                            text "ASPECT" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    row gap:8 align:center {
+                                        stack w:46px square radius:3px albedo:theme.bg_panel
+                                              elevation:2.5px profile:bevel(2px)
+                                        stack h:30px aspect:2.5 radius:3px albedo:theme.bg_panel
+                                              elevation:2.5px profile:bevel(2px)
+                                    }
+                                    text "one dimension given, the other derived" size:7px valign:center
+                                }
+                            }
+                        }
+                    }
+
+                    row gap:10 grow:1 {
+
+                        column w:260px gap:6 {
+                            text "ANCHOR -- CENTRED ON A FRACTION, CLAMPED" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    // The tick-column idiom: the engine knows
+                                    // the parent's height and the label's, so
+                                    // the document declares neither.
+                                    stack grow:1 {
+                                        for m in [
+                                            { text: "0"    at: 0.0  }
+                                            { text: "-12"  at: 0.25 }
+                                            { text: "-24"  at: 0.5  }
+                                            { text: "-48"  at: 0.8  }
+                                            { text: "-inf" at: 1.0  }
+                                        ] {
+                                            text m.text at:(0, 0) w:100% place_y:m.at
+                                                 size:8px align:center
+                                        }
+                                    }
+                                    text "the ends sit flush, not half outside" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column w:300px gap:6 {
+                            text "ALIGN AND JUSTIFY" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    for j in [start center space_between] {
+                                        stack h:24px radius:2px albedo:theme.bg_backdrop {
+                                            row pin:3 gap:4 justify:j align:center {
+                                                for i in 0 .. 3 {
+                                                    stack size:(30, 12) radius:2px
+                                                          albedo:theme.bg_panel
+                                                          elevation:2.5px profile:bevel(2px)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    text "start, centre, space-between" size:7px valign:center
+                                }
+                            }
+                        }
+
+                        column grow:1 gap:6 {
+                            text "CLIP" h:10px size:7px weight:700 tracking:0.8
+                            panel inset grow:1 {
+                                column pin:8 gap:6 {
+                                    stack grow:1 clip radius:4px albedo:theme.bg_backdrop {
+                                        // Deliberately larger than its parent.
+                                        stack at:(30, 12) size:(300, 40) radius:6px
+                                              emission:theme.accent_output * (1.5 / 6)
+                                    }
+                                    text "clipped to the box, and hit-tested to it too" size:7px valign:center
+                                }
+                            }
+                        }
+                    }
+                }
+
+            // ---------------------------------------------------------------
+            // Page 4: controls
+            // ---------------------------------------------------------------
+            } else {
+                row pin:0 gap:10 {
+
+                    column w:165px gap:6 {
+                        text "KNOB" h:10px size:7px weight:700 tracking:0.8
+                        panel inset grow:1 {
+                            column pin:8 gap:6 {
+                                row grow:1 justify:center {
+                                    knob id:gain bind:model.gain label:"INPUT"
+                                         accent:theme.accent_input size:96px
+                                         range:-36db .. 36db
+                                }
+                                text "drag, shift for fine, wheel to nudge" size:7px valign:center
+                            }
+                        }
+                    }
+
+                    column w:240px gap:6 {
+                        text "SLIDERS" h:10px size:7px weight:700 tracking:0.8
+                        panel inset grow:1 {
+                            column pin:8 gap:6 {
+                                // One `for` over a table of parameters. The
+                                // slot is computed, so four sliders read and
+                                // write four different places from one line.
+                                column grow:1 gap:2 {
+                                    for (i, p) in params {
+                                        slider id:cfg[i] bind:model[p.slot]
+                                               label:p.label unit:p.unit
+                                               range:0 .. p.max
+                                    }
+                                }
+                                text "the whole track is the target, not the thumb" size:7px valign:center
+                            }
+                        }
+                    }
+
+                    column w:165px gap:6 {
+                        text "DETENTED" h:10px size:7px weight:700 tracking:0.8
+                        panel inset grow:1 {
+                            column pin:8 gap:6 {
+                                column grow:1 justify:center {
+                                    response_slider id:detent bind:model.detent
+                                }
+                                text "dots are nodes with ids, not painted marks" size:7px valign:center
+                            }
+                        }
+                    }
+
+                    column grow:1 gap:6 {
+                        text "METERS -- DRIVEN, NOT PAINTED" h:10px size:7px weight:700 tracking:0.8
+                        panel inset grow:1 {
+                            row pin:8 gap:4 {
+                                for m in meters {
+                                    stereo_meter label:m.label accent:m.accent
+                                                 left:m.left right:m.right
+                                                 top_down:m.down marks:db_scale
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        row h:16px gap:8 align:center {
+            text "drag a knob or slider, click a tab, wheel over a control"
+                 size:8px valign:center
+        }
+    }
+}
