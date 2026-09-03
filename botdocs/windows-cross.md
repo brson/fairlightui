@@ -1,9 +1,18 @@
 # Cross-compiling to Windows
 
-Written 2026-09-03. The toolkit has an HDR output path; Linux and Wayland have
-nowhere to send it, so testing it means a Windows binary on a Windows HDR
-panel. For the Linux-side GPU story -- why WSL renders in software until told
-otherwise -- see `botdocs/wsl-gpu.md`.
+Written 2026-09-03. The toolkit has an HDR output path and this machine cannot
+show it, so testing it means a Windows binary on a Windows HDR panel. For the
+Linux-side GPU story -- why WSL renders in software until told otherwise -- see
+`botdocs/wsl-gpu.md`; for what HDR means and how the platforms differ, see
+`botdocs/hdr-primer.md`.
+
+"Linux has no HDR" was the original premise here and it is now out of date as a
+general claim: the Wayland colour-management protocol is upstream, Mesa wired it
+into the Vulkan WSI in 25.1, and KWin and GNOME support it. It remains true for
+*this* configuration, twice over. wgpu's GL backend reports sRGB and nothing
+else, and we reach the GPU through Mesa's d3d12 driver on the GL path; WSLg
+composites through Weston and RDP and implements none of the protocol. Either
+fact alone rules it out, so the Windows plan is unchanged.
 
 Read the last section before investing in any of this: as of wgpu 24 the
 binary you get is still SDR.
@@ -146,19 +155,24 @@ wgpu 30 is what has the path:
 - `Surface::display_hdr_info(&adapter) -> DisplayHdrInfo`, whose `luminance` is
   populated on Windows through DXGI and nowhere else.
 
-`DisplayLuminance` lines up with our `DisplayInfo` in `fairlightui-core::output`:
+On Windows that gives four numbers: `max_nits` (small-patch peak),
+`max_full_frame_nits` (sustained), `min_nits`, and `sdr_white_nits` (the user's
+"SDR content brightness" slider, via `DISPLAYCONFIG_SDR_WHITE_LEVEL`). No
+headroom multiplier -- that is computed, and there is more than one defensible
+way to compute it.
 
-| `DisplayInfo` | wgpu 30 |
-| --- | --- |
-| `sdr_white_nits` | `sdr_white_nits`, from `DISPLAYCONFIG_SDR_WHITE_LEVEL` |
-| `potential_headroom` | `max_nits / sdr_white_nits` |
-| `current_headroom` | nothing; Windows has no equivalent |
+An earlier draft of this file mapped those onto `DisplayInfo`'s
+`potential_headroom` / `current_headroom` pair and claimed Windows had no
+equivalent of the current value. That was wrong in both directions: the ratio
+`max_nits / sdr_white_nits` moves with the brightness slider, so it behaves like
+the *current* value, and what Windows lacks is the static *potential* one and
+the macOS ramp it exists to defend against. Windows also needs a scale factor
+that the pair has no room for at all, because scRGB anchors 1.0 at 80 nits while
+macOS EDR anchors it at whatever the display currently calls white.
 
-That last row is a design question rather than plumbing. The potential/current
-split models Apple EDR, where headroom ramps as content appears; wgpu exposes
-that as an Apple-only field. `OutputTransform::select` gates on
-`current_headroom`, so on Windows it must be set equal to `potential_headroom`
-or HDR is never chosen.
+The direction chosen is therefore not to unify them: store what each platform
+reports and compute the transform per platform. `botdocs/hdr-primer.md` has the
+reasoning, the anchor table, and the open questions.
 
 wgpu still writes no HDR metadata (`SetHDRMetaData` / `vkSetHdrMetadataEXT`).
 
