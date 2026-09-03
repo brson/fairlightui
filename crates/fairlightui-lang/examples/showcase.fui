@@ -17,6 +17,11 @@
 // four buttons bound to one slot, each writing its own index, and an `if` on
 // the slot. There is no Rust here, and nothing in the file holds a callback.
 //
+// The rig is a document's to drive, not just to declare: page two moves the key
+// light with two sliders, and the SHADING row switches the chain a layer at a
+// time. Both work the same way -- a lighting field reads a model slot, and the
+// rig is evaluated every frame like everything else.
+//
 // The SHADING row switches each layer of the shading chain off on its own, and
 // it is a document doing it: every one of those six is a field of the rig, the
 // rig is evaluated every frame like everything else, and a lighting field may
@@ -46,8 +51,12 @@
 // so the frame holds its brightness and the demonstration says nothing. The
 // numbers below are `Lighting::STUDIO`, which is normalized as written.
 lighting {
-    key_azimuth:    -25deg
-    key_elevation:  55deg
+    // Where the key is, which page two's PROFILE cell drives with two sliders.
+    // A rig field is a number and the property decides what it means, so the
+    // slot holds 0..1 and the range is spelled here: -180 to 180 and 10 to 90
+    // degrees, defaulting to the studio's -25 and 55.
+    key_azimuth:    lerp(-180, 180, model.az)
+    key_elevation:  lerp(10, 90, model.elev)
     key_intensity:  if model.key    { 1.0509 } else { 0 }
     ambient:        if model.amb    { 0.14 }   else { 0 }
     specular:       if model.spec   { 1.0 }    else { 0 }
@@ -92,6 +101,8 @@ model {
     knee:   0.7
     ratio:  0.45
     detent: 0.5
+    az:     0.4306
+    elev:   0.5625
     key:    true
     amb:    true
     spec:   true
@@ -397,6 +408,29 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                         }
                                     }
                                     text "flat, dome, bevel up, bevel down, groove" size:7px valign:center
+
+                                    // The other half of whether relief reads:
+                                    // where the light is. These two write the
+                                    // rig, which is only possible because the
+                                    // rig is evaluated per frame like the rest
+                                    // of the document -- there is no other
+                                    // difference between a slider that moves a
+                                    // knob and one that moves the key.
+                                    //
+                                    // The frame gets brighter as the key rises
+                                    // and dimmer as it drops, because a flat
+                                    // surface receives the key by the sine of
+                                    // its elevation and this rig does not
+                                    // renormalize. That is the physics rather
+                                    // than a fault, and it is the argument for
+                                    // the studio angle sitting at 55.
+                                    column grow:1 justify:end gap:2 {
+                                        slider id:az bind:model.az
+                                               label:"AZ" unit:"deg" range:-180 .. 180
+                                        slider id:elev bind:model.elev
+                                               label:"EL" unit:"deg" range:10 .. 90
+                                    }
+                                    text "raking makes relief; head-on flattens it and lifts the frame" size:7px valign:center
                                 }
                             }
                         }

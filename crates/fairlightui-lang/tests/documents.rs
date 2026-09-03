@@ -710,6 +710,34 @@ fn said(s: &fairlightui_io::Scene, text: &str) -> bool {
 }
 
 #[test]
+fn a_slider_moves_the_key_light() {
+    // A control bound to a slot the `lighting` block reads relights the whole
+    // frame, and nothing about the slider knows that is what it does: the rig
+    // is data like everything else.
+    let mut doc = open("showcase.fui");
+    let mut ui = Ui::new();
+    turn_to(&mut doc, &mut ui, 1);
+
+    let studio = scene(&doc, 0.0).lighting;
+    assert!((studio.key_azimuth_deg + 25.0).abs() < 0.5, "{}", studio.key_azimuth_deg);
+    assert!((studio.key_elevation_deg - 55.0).abs() < 0.5, "{}", studio.key_elevation_deg);
+
+    // Press, then drag right twice: the azimuth follows, which is the claim.
+    // Where the press itself lands is the track's business, so the assertion
+    // is between the two moves rather than against the studio angle.
+    let p = centre_of(&doc, Id::new("az"));
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(Point::new(p.x + 30.0, p.y), 0.1)]);
+    let a = scene(&doc, 0.0).lighting;
+    gesture(&mut doc, &mut ui, &[Event::moved(Point::new(p.x + 60.0, p.y), 0.2)]);
+    let b = scene(&doc, 0.0).lighting;
+
+    assert!(b.key_azimuth_deg > a.key_azimuth_deg, "{} then {}", a.key_azimuth_deg, b.key_azimuth_deg);
+    assert_eq!(b.key_elevation_deg, studio.key_elevation_deg, "the elevation is a different slot");
+    // And the key still lights: the SHADING row's switch is untouched by this.
+    assert!(b.key_intensity > 1.0);
+}
+
+#[test]
 fn the_shading_row_is_dimmed_as_a_row() {
     // Six lit accents is a lot of glare from something that is chrome rather
     // than content, and `dim` on the row is what turns them down -- including

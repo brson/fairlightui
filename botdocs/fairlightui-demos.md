@@ -84,7 +84,8 @@ The showcase also exists as a document, `fairlightui-lang/examples/showcase.fui`
 which is the same four pages with no Rust at all -- `cargo run -p fairlightui-view
 -- crates/fairlightui-lang/examples/showcase.fui`. The SHADING row is in it: a
 document's rig is evaluated per frame and a lighting field may read the model,
-so the six switches are six buttons and an `if` per rig field. What it still
+so the six switches are six buttons and an `if` per rig field, and page two
+carries two sliders that swing the key light around the profiles. What it still
 leaves out -- gradients, per-corner radii, elided text -- is listed in §5.1 of
 `botdocs/fairlightui-language.md`.
 
