@@ -13,14 +13,8 @@ const H: u32 = 64;
 
 fn renderer() -> Option<Renderer> {
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-            })
-            .await?;
+        let instance = wgpu::Instance::default();
+        let adapter = fairlightui_gpu::best_adapter(&instance, None).await?;
         Renderer::with_adapter(&adapter).await.ok()
     })
 }

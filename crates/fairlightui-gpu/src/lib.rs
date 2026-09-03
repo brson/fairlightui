@@ -701,7 +701,7 @@ pub struct Renderer {
 ///
 /// `surface` is `None` when rendering to an image, where every adapter
 /// qualifies.
-pub fn best_adapter(
+pub async fn best_adapter(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
 ) -> Option<wgpu::Adapter> {
@@ -720,6 +720,7 @@ pub fn best_adapter(
 
     let best = instance
         .enumerate_adapters(wgpu::Backends::all())
+        .await
         .into_iter()
         .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
         .min_by_key(|a| rank(a.get_info().device_type))?;
@@ -732,30 +733,29 @@ pub fn best_adapter(
 impl Renderer {
     /// Pick an adapter and build the pipelines.
     pub async fn new() -> Result<Self, wgpu::RequestDeviceError> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter = best_adapter(&instance, None).expect("no graphics adapter available");
+        let instance = wgpu::Instance::default();
+        let adapter = best_adapter(&instance, None).await.expect("no graphics adapter available");
         Self::with_adapter(&adapter).await
     }
 
     pub async fn with_adapter(adapter: &wgpu::Adapter) -> Result<Self, wgpu::RequestDeviceError> {
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: Some("fairlightui"),
-                    required_features: wgpu::Features::empty(),
-                    // Downlevel feature limits, but the adapter's real
-                    // resolution limits. The downlevel baseline caps textures
-                    // at 2048, which is not a feature question but a size one:
-                    // it would refuse to render a window merely for being
-                    // wider than 2048 px, and a maximised window on any modern
-                    // display is. `using_resolution` raises exactly the
-                    // dimension limits and leaves the rest downlevel.
-                    required_limits: wgpu::Limits::downlevel_defaults()
-                        .using_resolution(adapter.limits()),
-                    memory_hints: wgpu::MemoryHints::default(),
-                },
-                None,
-            )
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("fairlightui"),
+                required_features: wgpu::Features::empty(),
+                // Downlevel feature limits, but the adapter's real resolution
+                // limits. The downlevel baseline caps textures at 2048, which
+                // is not a feature question but a size one: it would refuse to
+                // render a window merely for being wider than 2048 px, and a
+                // maximised window on any modern display is. `using_resolution`
+                // raises exactly the dimension limits and leaves the rest
+                // downlevel.
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                memory_hints: wgpu::MemoryHints::default(),
+                trace: wgpu::Trace::Off,
+            })
             .await?;
         Ok(Self::build(device, queue))
     }
@@ -836,13 +836,13 @@ impl Renderer {
         // also bind them: a texture cannot be sampled and written in one pass.
         let rect_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rects"),
-            bind_group_layouts: &[&globals_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&globals_layout)],
+            immediate_size: 0,
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fullscreen"),
-            bind_group_layouts: &[&globals_layout, &tex_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout)],
+            immediate_size: 0,
         });
 
         // Instance layout mirrors `Instance`, eight vec4s.
@@ -862,11 +862,11 @@ impl Renderer {
                 module: &shader,
                 entry_point: Some("rect_vs"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Instance>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &attrs,
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -898,7 +898,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -924,7 +924,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -950,7 +950,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -976,7 +976,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -1013,7 +1013,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -1051,7 +1051,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -1086,8 +1086,8 @@ impl Renderer {
         });
         let glyph_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("glyphs"),
-            bind_group_layouts: &[&globals_layout, &empty_layout, &curve_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&globals_layout), Some(&empty_layout), Some(&curve_layout)],
+            immediate_size: 0,
         });
         let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..8)
             .map(|i| wgpu::VertexAttribute {
@@ -1112,11 +1112,11 @@ impl Renderer {
                 module: &shader,
                 entry_point: Some("stroke_vs"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<StrokeInst>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &stroke_attrs,
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -1148,7 +1148,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -1159,11 +1159,11 @@ impl Renderer {
                 module: &shader,
                 entry_point: Some("stroke_vs"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<StrokeInst>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &stroke_attrs,
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -1195,7 +1195,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -1206,11 +1206,11 @@ impl Renderer {
                 module: &shader,
                 entry_point: Some("glyph_vs"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<GlyphInst>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &glyph_attrs,
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -1242,7 +1242,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let stroke_capacity = 64;
@@ -1306,8 +1306,8 @@ impl Renderer {
         }
         let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("output"),
-            bind_group_layouts: &[&self.globals_layout, &self.tex_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&self.globals_layout), Some(&self.tex_layout)],
+            immediate_size: 0,
         });
         let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("output"),
@@ -1331,7 +1331,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         self.output_pipelines.push((format, p));
@@ -1620,16 +1620,19 @@ impl Renderer {
                 color_attachments: &[
                     Some(wgpu::RenderPassColorAttachment {
                         view: &albedo,
+                        depth_slice: None,
                         resolve_target: None,
                         ops: clear,
                     }),
                     Some(wgpu::RenderPassColorAttachment {
                         view: &gbuffer,
+                        depth_slice: None,
                         resolve_target: None,
                         ops: clear,
                     }),
                     Some(wgpu::RenderPassColorAttachment {
                         view: &dim,
+                        depth_slice: None,
                         resolve_target: None,
                         // Cleared to full brightness, not to zero: a pixel
                         // nothing drew is undimmed, not blacked out.
@@ -1645,6 +1648,7 @@ impl Renderer {
                     }),
                     Some(wgpu::RenderPassColorAttachment {
                         view: &aniso,
+                        depth_slice: None,
                         resolve_target: None,
                         // No grain, and a surface that returns all of what
                         // falls on it. Clearing the lens factor to zero would
@@ -1710,6 +1714,7 @@ impl Renderer {
                 label: Some("deferred"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &lit,
+                    depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
@@ -1748,6 +1753,7 @@ impl Renderer {
                     label: Some("bloom"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: target,
+                        depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
                             load: if additive {
@@ -1773,6 +1779,7 @@ impl Renderer {
                 label: Some("output"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target,
+                    depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
@@ -1845,10 +1852,14 @@ impl Renderer {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        self.device.poll(wgpu::Maintain::Wait);
+        // No submission index and no timeout: wait for everything queued above,
+        // for as long as it takes. A readback has nothing to do meanwhile.
+        self.device
+            .poll(wgpu::PollType::Wait { submission_index: None, timeout: None })
+            .expect("poll");
         rx.recv().expect("map").expect("map");
 
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().expect("mapped range");
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);
         for row in 0..height {
             let start = (row * padded) as usize;

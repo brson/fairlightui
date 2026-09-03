@@ -123,14 +123,8 @@ fn baseline() -> DisplayList {
 /// adapter is part of the result.
 fn renderer() -> Option<(Renderer, String)> {
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-            })
-            .await?;
+        let instance = wgpu::Instance::default();
+        let adapter = fairlightui_gpu::best_adapter(&instance, None).await?;
         let info = adapter.get_info();
         let name = format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend);
         Renderer::with_adapter(&adapter).await.ok().map(|r| (r, name))
@@ -169,12 +163,12 @@ fn time_ms(r: &mut Renderer, list: &DisplayList, iters: usize) -> f64 {
     for _ in 0..3 {
         r.render(&frame, &target, wgpu::TextureFormat::Rgba8UnormSrgb, W, H);
     }
-    r.device.poll(wgpu::Maintain::Wait);
+    r.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
 
     let t0 = std::time::Instant::now();
     for _ in 0..iters {
         r.render(&frame, &target, wgpu::TextureFormat::Rgba8UnormSrgb, W, H);
-        r.device.poll(wgpu::Maintain::Wait);
+        r.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
     }
     t0.elapsed().as_secs_f64() * 1e3 / iters as f64
 }

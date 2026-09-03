@@ -79,12 +79,12 @@ fn main() {
         for _ in 0..5 {
             r.render(&frame, &target, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);
         }
-        r.device.poll(wgpu::Maintain::Wait);
+        r.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
         let t0 = std::time::Instant::now();
         const ITERS: usize = 60;
         for _ in 0..ITERS {
             r.render(&frame, &target, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);
-            r.device.poll(wgpu::Maintain::Wait);
+            r.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
         }
         println!("{w}x{h} {n:5} primitives: {:.2} ms/frame", t0.elapsed().as_secs_f64() * 1e3 / ITERS as f64);
     }

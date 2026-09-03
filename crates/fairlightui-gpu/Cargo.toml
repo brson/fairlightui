@@ -14,4 +14,4 @@ pollster = "0.4"
 fairlightui-core = { path = "../fairlightui-core" }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
-wgpu = "24"
+wgpu = "30"

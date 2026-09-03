@@ -309,15 +309,15 @@ fn prefer_hardware_driver() {}
 
 /// What the adapters and, where we can ask, the display report.
 fn report_capabilities() {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let instance = wgpu::Instance::default();
     println!("adapters:");
-    for a in instance.enumerate_adapters(wgpu::Backends::all()) {
+    for a in pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all())) {
         let i = a.get_info();
         println!("  {:?}  {}  ({:?})", i.backend, i.name, i.device_type);
     }
     // Which of them a window would get. Listing alone does not answer that, and
     // the answer is the whole question when one of them is software.
-    if let Some(best) = best_adapter(&instance, None) {
+    if let Some(best) = pollster::block_on(best_adapter(&instance, None)) {
         let i = best.get_info();
         println!("chosen (no surface): {:?}  {}  ({:?})", i.backend, i.name, i.device_type);
     }
@@ -457,17 +457,17 @@ mod window {
                 .with_inner_size(winit::dpi::LogicalSize::new(w, h));
             let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
 
-            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+            let instance = wgpu::Instance::default();
             let surface = instance.create_surface(window.clone()).expect("create surface");
-            let adapter =
-                best_adapter(&instance, Some(&surface)).expect("no adapter for this surface");
+            let adapter = pollster::block_on(best_adapter(&instance, Some(&surface)))
+                .expect("no adapter for this surface");
 
             let caps = surface.get_capabilities(&adapter);
             println!("adapter: {}", adapter.get_info().name);
             println!("surface formats: {:?}", caps.formats);
-            // wgpu 24 has no colour-space selection, so this build is SDR only.
-            // When it lands, this is where headroom would be queried and the
-            // transform chosen from it.
+            // wgpu 30 offers `SurfaceColorSpace` and `Surface::display_hdr_info`,
+            // but this build asks for neither yet: the port came first. That is
+            // where headroom would be queried and the transform chosen from it.
             println!("output transform: Sdr (this build has no HDR surface path)");
 
             let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
@@ -481,6 +481,9 @@ mod window {
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
+                // Historical behaviour, which for an 8-bit sRGB format is sRGB.
+                // Choosing anything else is the HDR work, not the port.
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 width: size.width.max(1),
                 height: size.height.max(1),
                 present_mode: wgpu::PresentMode::AutoVsync,
@@ -556,7 +559,14 @@ mod window {
                     let t = self.start.elapsed().as_secs_f32();
                     let target = Size::new(state.config.width as f32, state.config.height as f32);
                     let scene = self.app.scene(t, &mut self.metrics);
-                    let Ok(surface_tex) = state.surface.get_current_texture() else {
+                    // Suboptimal still holds a usable texture, and the frame
+                    // after a resize is routinely suboptimal; drawing it is
+                    // better than dropping it. Everything else -- timed out,
+                    // occluded, outdated, lost -- has no texture to draw into.
+                    use wgpu::CurrentSurfaceTexture::{Success, Suboptimal};
+                    let (Success(surface_tex) | Suboptimal(surface_tex)) =
+                        state.surface.get_current_texture()
+                    else {
                         return;
                     };
                     let view = surface_tex.texture.create_view(&Default::default());
@@ -582,7 +592,7 @@ mod window {
                         state.config.width,
                         state.config.height,
                     );
-                    surface_tex.present();
+                    state.renderer.queue.present(surface_tex);
                     self.drawn += 1;
                     if self.args.frames.is_some_and(|n| self.drawn >= n) {
                         event_loop.exit();

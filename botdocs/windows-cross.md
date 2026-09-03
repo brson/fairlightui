@@ -124,14 +124,18 @@ name anyway and then reads `link` as an input file.
 
 `/tmp/winbin` and the xwin cache do not survive the container.
 
-## The binary is SDR until wgpu is upgraded
+## The binary is still SDR, but no longer for want of an API
 
-wgpu 24 has no surface colour-space control. `SurfaceConfiguration` carries no
-such field, and the dx12 backend never calls `SetColorSpace1`, so the swapchain
-gets DXGI's default sRGB space whatever format is configured. The `Rgba16Float`
-in the surface format list is a red herring: dx12 offers it, and Windows still
-reads it as sRGB. `PredefinedColorSpace` in that version is for canvas image
-copies, not surfaces.
+We are on wgpu 30 as of 2026-09-03. The binary remains SDR because nothing asks
+for anything else: the surface is configured with `SurfaceColorSpace::Auto` and
+`Surface::display_hdr_info` is never called. Wiring those up is the next piece
+of work, and the section below is the map for it.
+
+For the record, what wgpu 24 could not do: `SurfaceConfiguration` carried no
+colour-space field, and the dx12 backend never called `SetColorSpace1`, so the
+swapchain got DXGI's default sRGB space whatever format was configured. The
+`Rgba16Float` in the surface format list was a red herring -- dx12 offered it
+and Windows still read it as sRGB.
 
 wgpu 30 is what has the path:
 
@@ -158,26 +162,40 @@ or HDR is never chosen.
 
 wgpu still writes no HDR metadata (`SetHDRMetaData` / `vkSetHdrMetadataEXT`).
 
-### Migration cost
+### What the 24 to 30 migration touched
 
-Bumping both crates to wgpu 30 and checking gives 35 errors in
-`fairlightui-gpu`, all signature churn, before it reaches `fairlightui-view`:
+All signature churn; nothing about the renderer's shape fought the new API, and
+naga accepted the shaders unchanged.
 
-- `RenderPipelineDescriptor` has no `multiview` (10)
-- `RenderPassColorAttachment` gains `depth_slice` (7)
-- `push_constant_ranges` moved off `PipelineLayoutDescriptor` (4)
-- `DeviceDescriptor` gains `experimental_features` and `trace`; `request_device`
-  takes one argument
-- `wgpu::Maintain` is gone, `enumerate_adapters` is async,
-  `InstanceDescriptor::default()` is gone, buffer mapping returns `Result`
-- assorted type mismatches (8)
+- `RenderPipelineDescriptor::multiview` became `multiview_mask`
+- `RenderPassColorAttachment` gained `depth_slice`
+- `PipelineLayoutDescriptor` lost `push_constant_ranges`, gained
+  `immediate_size`, and its `bind_group_layouts` are now `Option`
+- `VertexState::buffers` entries are now `Option` too
+- `DeviceDescriptor` gained `experimental_features` and `trace`, and
+  `request_device` takes one argument
+- `InstanceDescriptor::default()` is gone; `Instance::default()` is the
+  equivalent
+- `Maintain` became `PollType`, `poll` returns a `Result`, and
+  `Wait { submission_index, timeout }` is a struct variant with no shorthand
+- `get_mapped_range` returns a `Result`
+- `enumerate_adapters` is async, which made `best_adapter` async and put a
+  `pollster::block_on` at each of its callers
+- `get_current_texture` returns a `CurrentSurfaceTexture` enum rather than a
+  `Result`. `Suboptimal` still carries a usable texture and the frame after a
+  resize is routinely suboptimal, so the viewer draws it; the other variants
+  have no texture. `SurfaceTexture::present` moved to `Queue::present`
 
-Nothing suggested the renderer's shape fights the new API, and no WGSL or naga
-errors surfaced -- though those cannot appear until it compiles.
+The tests and the two cost examples had their own hand-rolled
+`request_adapter` calls, which now go through `best_adapter` instead -- fewer
+call sites to fix, and the cost examples stop silently benchmarking llvmpipe.
 
-Do the upgrade on Linux first, where `just test` proves the port, and only then
-add the colour-space plumbing and cross-compile. Porting, cross-building and
-bringing up HDR at the same time makes any failure three failures.
+One trap worth remembering, because it is invisible on Linux. The first Windows
+cross-build after the bump failed with ten errors inside `wgpu-hal`'s dx12
+backend, all of the form "there are multiple different versions of crate
+`windows` in the dependency graph". It is not an ABI problem: the lockfile was
+holding a `gpu-allocator` built against `windows 0.58` while wgpu-hal 30 wants
+0.62. `cargo update gpu-allocator` drops the stale tree and it builds.
 
 ## What was and was not verified
 
@@ -186,7 +204,11 @@ above -- `--workspace` cross-builds in 44 seconds from cold, no shims and no
 linker configuration, and `file` calls the result `PE32+ executable (console)
 x86-64, for MS Windows`. Also the rootless MSVC recipe, end to end, producing
 its own valid PE; that wgpu 24 lacks the colour-space field and the
-`SetColorSpace1` call; that wgpu 30 has both APIs; the 35-error count.
+`SetColorSpace1` call; that wgpu 30 has both APIs.
+
+Verified on Linux after the wgpu 30 port: the full suite green, `--caps`
+enumerating adapters, and `--png` producing a correct render. The workspace
+still cross-builds for Windows afterwards, once `gpu-allocator` was unstuck.
 
 Not verified: a complete build on the WSL host, as opposed to the container.
 The first attempt there failed on a missing `dlltool`, which is what the
