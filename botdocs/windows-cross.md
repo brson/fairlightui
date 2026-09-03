@@ -23,6 +23,19 @@ rustc finds `x86_64-w64-mingw32-gcc` by itself. The C compiler is not
 incidental: `blake3` builds C and is reached by the Windows build, so a target
 without one fails partway through.
 
+Install the `mingw-w64` metapackage rather than picking gcc out of it. The
+binutils half matters as much as the compiler:
+
+```
+error: error calling dlltool 'x86_64-w64-mingw32-dlltool': No such file or directory
+error: could not compile `windows-sys`
+```
+
+`dlltool` builds the import libraries `windows-sys` needs, so everything that
+reaches the Windows API -- winit, wgpu's DX12 backend -- stops there. It comes
+from `binutils-mingw-w64-x86-64`, which the metapackage pulls in and a bare
+`gcc-mingw-w64-x86-64` does not guarantee.
+
 Nothing in the dependency graph argues for the MSVC ABI. DX12 through
 windows-rs works on gnu, and everything else is pure Rust. `--workspace`
 crosses as well, giving `fairlightui.exe` alongside the viewer.
@@ -175,9 +188,10 @@ x86-64, for MS Windows`. Also the rootless MSVC recipe, end to end, producing
 its own valid PE; that wgpu 24 lacks the colour-space field and the
 `SetColorSpace1` call; that wgpu 30 has both APIs; the 35-error count.
 
-Not verified: the mingw path on the WSL host, as opposed to the container --
-the `sudo apt install mingw-w64` line is the same package that worked here, but
-was not run there. The `lld` and `llvm` package names in the MSVC layer remain
+Not verified: a complete build on the WSL host, as opposed to the container.
+The first attempt there failed on a missing `dlltool`, which is what the
+metapackage note above is for; the package set has not been confirmed good on
+that side since. The `lld` and `llvm` package names in the MSVC layer remain
 unchecked, since nothing has needed them.
 
 Nothing here has been run on Windows. The binary is built and well-formed; that
