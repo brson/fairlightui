@@ -1,0 +1,168 @@
+# Cross-compiling to Windows
+
+Written 2026-09-03. The toolkit has an HDR output path; Linux and Wayland have
+nowhere to send it, so testing it means a Windows binary on a Windows HDR
+panel. For the Linux-side GPU story -- why WSL renders in software until told
+otherwise -- see `botdocs/wsl-gpu.md`.
+
+Read the last section before investing in any of this: as of wgpu 24 the
+binary you get is still SDR.
+
+## On the WSL host
+
+One package and one target. The gnu ABI needs no linker configuration, no SDK
+download, and no shims:
+
+```
+sudo apt install mingw-w64
+rustup target add x86_64-pc-windows-gnu
+cargo build -p fairlightui-view --target x86_64-pc-windows-gnu
+```
+
+rustc finds `x86_64-w64-mingw32-gcc` by itself. The C compiler is not
+incidental: `blake3` builds C and is reached by the Windows build, so a target
+without one fails partway through.
+
+Nothing in the dependency graph argues for the MSVC ABI. DX12 through
+windows-rs works on gnu, and everything else is pure Rust.
+
+Run the result straight from the WSL shell -- interop hands `.exe` files to
+Windows, and `target/` is a path Windows can reach:
+
+```
+./target/x86_64-pc-windows-gnu/debug/fairlightui-view.exe
+```
+
+## In the sandbox container
+
+The image ships no cross toolchain: no mingw-w64, no lld, no llvm-lib, no
+clang-cl. It also has no apt lists, so an install layer has to update first.
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        mingw-w64 \
+        file \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+plus `rustup target add x86_64-pc-windows-gnu` as the rust user. That is the
+whole of it, and it matches what the host does.
+
+Add the MSVC ABI only if a shipped Windows build needs to match it:
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        lld llvm \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/bin/clang /usr/bin/clang-cl
+```
+
+with `rustup target add x86_64-pc-windows-msvc` and `cargo install cargo-xwin`.
+The symlink is needed because Ubuntu's clang package ships no `clang-cl`; clang
+selects its MSVC driver mode from argv[0], so a name is enough. `cargo-xwin`
+fetches the CRT and Windows SDK into `~/.cache/cargo-xwin`, which measured
+1.1 GB, under a Microsoft licence it asks you to accept. Pre-warm it in the
+image or mount it, or every container pays that download again.
+
+Do not add wine. The goal is HDR, which needs a real D3D12 swapchain on a real
+panel, and the container has neither `/dev/dxg` nor `/dev/dri` -- a Windows
+binary is no more runnable there than a Linux one. Build in the container, run
+on Windows.
+
+## Without root, in a container you cannot rebuild
+
+This works entirely at user level and is what proved the toolchain: it produced
+a 19 MB PE (`MZ`, `PE\0\0`, machine 0x8664). mingw is not an option here
+because installing it needs root, so this is the MSVC path with the missing
+LLVM tools stood up out of the `rust-lld` that ships inside the rustup
+toolchain.
+
+```
+rustup target add x86_64-pc-windows-msvc
+cargo install cargo-xwin
+```
+
+`~/.local` is read-only, so the shims go somewhere writable:
+
+```
+RL="$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
+mkdir -p /tmp/winbin
+ln -s "$RL" /tmp/winbin/lld-link
+printf '#!/bin/sh\nexec clang --driver-mode=cl "$@"\n' > /tmp/winbin/clang-cl
+printf '#!/bin/sh\nexec "%s" -flavor link /lib "$@"\n' "$RL" > /tmp/winbin/llvm-lib
+chmod +x /tmp/winbin/clang-cl /tmp/winbin/llvm-lib
+
+PATH=/tmp/winbin:$PATH cargo xwin build -p fairlightui-view --target x86_64-pc-windows-msvc
+```
+
+`lld-link` must be a symlink rather than a wrapper script: lld picks its flavor
+from argv[0], and a script that passes `-flavor link` gets the flavor from the
+name anyway and then reads `link` as an input file.
+
+`/tmp/winbin` and the xwin cache do not survive the container.
+
+## The binary is SDR until wgpu is upgraded
+
+wgpu 24 has no surface colour-space control. `SurfaceConfiguration` carries no
+such field, and the dx12 backend never calls `SetColorSpace1`, so the swapchain
+gets DXGI's default sRGB space whatever format is configured. The `Rgba16Float`
+in the surface format list is a red herring: dx12 offers it, and Windows still
+reads it as sRGB. `PredefinedColorSpace` in that version is for canvas image
+copies, not surfaces.
+
+wgpu 30 is what has the path:
+
+- `SurfaceConfiguration::color_space`, with `SurfaceCapabilities::format_capabilities`
+  listing the spaces each format allows. `Auto` resolves to `ExtendedSrgbLinear`
+  for `Rgba16Float`. Formats available *only* in HDR spaces are excluded from
+  `formats` and appear in `format_capabilities` instead.
+- `Surface::display_hdr_info(&adapter) -> DisplayHdrInfo`, whose `luminance` is
+  populated on Windows through DXGI and nowhere else.
+
+`DisplayLuminance` lines up with our `DisplayInfo` in `fairlightui-core::output`:
+
+| `DisplayInfo` | wgpu 30 |
+| --- | --- |
+| `sdr_white_nits` | `sdr_white_nits`, from `DISPLAYCONFIG_SDR_WHITE_LEVEL` |
+| `potential_headroom` | `max_nits / sdr_white_nits` |
+| `current_headroom` | nothing; Windows has no equivalent |
+
+That last row is a design question rather than plumbing. The potential/current
+split models Apple EDR, where headroom ramps as content appears; wgpu exposes
+that as an Apple-only field. `OutputTransform::select` gates on
+`current_headroom`, so on Windows it must be set equal to `potential_headroom`
+or HDR is never chosen.
+
+wgpu still writes no HDR metadata (`SetHDRMetaData` / `vkSetHdrMetadataEXT`).
+
+### Migration cost
+
+Bumping both crates to wgpu 30 and checking gives 35 errors in
+`fairlightui-gpu`, all signature churn, before it reaches `fairlightui-view`:
+
+- `RenderPipelineDescriptor` has no `multiview` (10)
+- `RenderPassColorAttachment` gains `depth_slice` (7)
+- `push_constant_ranges` moved off `PipelineLayoutDescriptor` (4)
+- `DeviceDescriptor` gains `experimental_features` and `trace`; `request_device`
+  takes one argument
+- `wgpu::Maintain` is gone, `enumerate_adapters` is async,
+  `InstanceDescriptor::default()` is gone, buffer mapping returns `Result`
+- assorted type mismatches (8)
+
+Nothing suggested the renderer's shape fights the new API, and no WGSL or naga
+errors surfaced -- though those cannot appear until it compiles.
+
+Do the upgrade on Linux first, where `just test` proves the port, and only then
+add the colour-space plumbing and cross-compile. Porting, cross-building and
+bringing up HDR at the same time makes any failure three failures.
+
+## What was and was not verified
+
+Verified here: the rootless MSVC recipe, end to end, producing a valid PE; the
+absence of every tool named above; that wgpu 24 lacks the colour-space field and
+the `SetColorSpace1` call; that wgpu 30 has both APIs; the 35-error count.
+
+Not verified: the mingw path, on either host or container, since installing it
+needs root that the sandbox does not have. The Ubuntu package names
+(`mingw-w64`, `lld`, `llvm`) are conventional but were not checked against the
+archive.
