@@ -138,7 +138,7 @@ expr       := literal | path | call | list | record | range
             | unary | binary | '(' expr ')'
 path       := IDENT ('.' IDENT | '[' expr ']')*
 call       := IDENT '(' (expr (',' expr)*)? ')'
-list       := '[' expr* ']'              // commas optional
+list       := '[' (expr ',')* expr? ']'  // the comma is required
 record     := '{' (IDENT ':' expr)* '}'
 range      := expr '..' expr
 literal    := number | dimension | string | bool | color
@@ -165,7 +165,7 @@ Comments are `//` to end of line and `/* */`.
 | bool | `true`, `false` | |
 | colour | `#3f3f3f` | what it *means* is decided by the property that takes it |
 | range | `0.01 .. 200`, `-36db .. 36db` | a value, so it can sit in a table |
-| list | `[1 2 3]`, `["MAIN" "CONFIG"]` | commas optional |
+| list | `[1, 2, 3]`, `["MAIN", "CONFIG"]` | the comma separates elements, and is required |
 | record | `{ label: "ATK" unit: "ms" }` | fields by name |
 | name | `input`, `cfg[i]` | an identifier in an `id:` position |
 
@@ -460,18 +460,18 @@ model {
 }
 
 let db_scale = [
-    { text: "+20" at: 0.0  }
-    { text: "0"   at: 0.25 }
-    { text: "-20" at: 0.5  }
-    { text: "-40" at: 0.75 }
-    { text: "-60" at: 1.0  }
+    { text: "+20" at: 0.0  },
+    { text: "0"   at: 0.25 },
+    { text: "-20" at: 0.5  },
+    { text: "-40" at: 0.75 },
+    { text: "-60" at: 1.0  },
 ]
 
 let params = [
-    { slot: "attack"  label: "ATK"   unit: "ms" range: 0.01 .. 200  }
-    { slot: "release" label: "REL"   unit: "ms" range: 10   .. 2000 }
-    { slot: "knee"    label: "KNEE"  unit: "dB" range: 0    .. 30   }
-    { slot: "ratio"   label: "RATIO" unit: ":1" range: 1    .. 40   }
+    { slot: "attack"  label: "ATK"   unit: "ms" range: 0.01 .. 200  },
+    { slot: "release" label: "REL"   unit: "ms" range: 10   .. 2000 },
+    { slot: "knee"    label: "KNEE"  unit: "dB" range: 0    .. 30   },
+    { slot: "ratio"   label: "RATIO" unit: ":1" range: 1    .. 40   },
 ]
 
 // Meters are outputs, not controls, so they run off the clock until something
@@ -479,9 +479,9 @@ let params = [
 let level = sin(t * 0.6) * 0.5 + 0.5
 
 let meters = [
-    { label: "IN"  accent: theme.accent_input  level: level              down: false }
-    { label: "GR"  accent: theme.accent_gr     level: 1 - level * 0.6    down: true  }
-    { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false }
+    { label: "IN"  accent: theme.accent_input  level: level              down: false },
+    { label: "GR"  accent: theme.accent_gr     level: 1 - level * 0.6    down: true  },
+    { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false },
 ]
 
 scene 840 x 340 albedo:theme.bg_backdrop {
@@ -533,7 +533,7 @@ scene 840 x 340 albedo:theme.bg_backdrop {
 
     // A row of mode buttons, one lit. Three buttons, one slot, one index each.
     row at:(6, 300) gap:4 {
-        for (i, name) in ["MAIN" "CONFIG" "FX"] {
+        for (i, name) in ["MAIN", "CONFIG", "FX"] {
             button id:btn[i] bind:model.tab value:i text:name
         }
     }
@@ -573,14 +573,14 @@ materials {
     rubbery  { roughness: 0.92 specular: 0.35 }
 }
 
-let finishes = ["matte-plastic" "satin-paint" "anodised-aluminium"
-                "gloss-lacquer" "machined" "rubbery"]
+let finishes = ["matte-plastic", "satin-paint", "anodised-aluminium",
+                "gloss-lacquer", "machined", "rubbery"]
 
 let profiles = [
-    { name: "flat"   p: flat }
-    { name: "dome"   p: dome }
-    { name: "bevel"  p: bevel(3px) }
-    { name: "groove" p: groove(2px) }
+    { name: "flat"   p: flat },
+    { name: "dome"   p: dome },
+    { name: "bevel"  p: bevel(3px) },
+    { name: "groove" p: groove(2px) },
 ]
 
 scene 560 x 300 albedo:theme.bg_backdrop {
@@ -656,7 +656,15 @@ open edges rather than oversights:
 - **Per-corner radii and elided text.** `radius:` is uniform, and a `text` has
   no `overflow`.
 
-Two smaller things it settled by being written:
+Three smaller things it settled by being written:
+
+- **The comma in a list is required**, and a list element that is a sum has to
+  be parenthesised. This is what §3.2's list row now says, and it used to say
+  the opposite. Writing a table of samples is what showed why: commas were
+  optional, so `[0.02 -0.05]` was one element holding a subtraction, a hundred
+  and twenty-eight samples came out as sixty-odd, and the waveform rendered as
+  noise with nothing to point at. See "the comma, and why it is not optional"
+  below.
 
 - **A flat `data:` list is a series about the baseline**, so a positive sample
   draws above the centre line and a negative below. The two bounds used to be
@@ -668,10 +676,37 @@ Two smaller things it settled by being written:
   center end` on an element that cannot have children.
   `align_on_a_text_is_where_the_glyphs_sit`.
 
-And one thing to know before writing a table of numbers: **commas are optional
-in a list, so `0.02 -0.05` is a subtraction and `0.02, -0.05` is two samples.**
-It is the one place in the language where leaving a comma out changes the
-meaning rather than the spelling.
+#### The comma, and why it is not optional
+
+Juxtaposition and infix operators cannot both be separators. `[0.02 -0.05]` is
+either two samples or one subtraction, and every reading of it is a guess:
+
+```
+showcase.fui:92:12: error: expected `,`, found a number
+   |
+92 |      0.00  0.01  0.02
+   |            ^^^^
+   = note: a comma separates one list element from the next: without it
+           `0.02 -0.05` is a subtraction rather than two numbers
+```
+
+The comma alone does not close it, which is worth knowing before reaching for
+the same fix elsewhere: `[0.02 -0.05]` needs no comma to parse, because the
+`-` glues the two into a single legal element. So **a list element that is a
+bare `+` or `-` is refused** and has to be parenthesised — `[(0.02 - 0.05)]`
+for the difference, `[0.02, -0.05]` for the pair. Nothing else in the language
+reads a list, so nothing else can catch it downstream: the list simply comes
+out shorter than it was written.
+
+Two places keep the older rule, and deliberately:
+
+- **A record's fields separate themselves.** `{ label: "ATK" unit: "ms" }` has
+  an `IDENT ':'` between every value and the next field, so juxtaposition is
+  unambiguous there. A comma is still accepted.
+- **A call's arguments take the comma but not the parenthesis rule**, so
+  `clamp(0.5 + 0.42 * sin(t), 0, 1)` stays readable. `f(a -b)` is still one
+  argument, but every function the language has is arity-checked — "`clamp`
+  takes 3 arguments, given 2" — and a tagged value like `bevel(2px)` takes one.
 
 > **As built.** This sheet said `560 x 260` until it was first laid out, and
 > its last row hung twelve pixels off the bottom. A declared viewport is the

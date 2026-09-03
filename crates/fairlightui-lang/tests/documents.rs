@@ -372,7 +372,7 @@ fn a_broken_frame_keeps_the_last_good_picture() {
         Document::parse(
             "t.fui",
             r#"
-let xs = ["a" "b"]
+let xs = ["a", "b"]
 scene 100 x 100 {
     stack size:(10, 10) albedo:#3f3f3f
     text "{xs[floor(t)]}"

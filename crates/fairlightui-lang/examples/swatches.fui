@@ -17,14 +17,14 @@ materials {
     rubbery  { roughness: 0.92 specular: 0.35 }
 }
 
-let finishes = ["matte-plastic" "satin-paint" "anodised-aluminium"
-                "gloss-lacquer" "machined" "rubbery"]
+let finishes = ["matte-plastic", "satin-paint", "anodised-aluminium",
+                "gloss-lacquer", "machined", "rubbery"]
 
 let profiles = [
-    { name: "flat"   p: flat }
-    { name: "dome"   p: dome }
-    { name: "bevel"  p: bevel(3px) }
-    { name: "groove" p: groove(2px) }
+    { name: "flat"   p: flat },
+    { name: "dome"   p: dome },
+    { name: "bevel"  p: bevel(3px) },
+    { name: "groove" p: groove(2px) },
 ]
 
 scene 560 x 300 albedo:theme.bg_backdrop {

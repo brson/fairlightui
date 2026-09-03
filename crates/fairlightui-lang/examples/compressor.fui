@@ -24,18 +24,18 @@ model {
 }
 
 let db_scale = [
-    { text: "+20" at: 0.0  }
-    { text: "0"   at: 0.25 }
-    { text: "-20" at: 0.5  }
-    { text: "-40" at: 0.75 }
-    { text: "-60" at: 1.0  }
+    { text: "+20" at: 0.0  },
+    { text: "0"   at: 0.25 },
+    { text: "-20" at: 0.5  },
+    { text: "-40" at: 0.75 },
+    { text: "-60" at: 1.0  },
 ]
 
 let params = [
-    { slot: "attack"  label: "ATK"   unit: "ms" range: 0.01 .. 200  }
-    { slot: "release" label: "REL"   unit: "ms" range: 10   .. 2000 }
-    { slot: "knee"    label: "KNEE"  unit: "dB" range: 0    .. 30   }
-    { slot: "ratio"   label: "RATIO" unit: ":1" range: 1    .. 40   }
+    { slot: "attack"  label: "ATK"   unit: "ms" range: 0.01 .. 200  },
+    { slot: "release" label: "REL"   unit: "ms" range: 10   .. 2000 },
+    { slot: "knee"    label: "KNEE"  unit: "dB" range: 0    .. 30   },
+    { slot: "ratio"   label: "RATIO" unit: ":1" range: 1    .. 40   },
 ]
 
 // Meters are outputs, not controls, so they run off the clock until something
@@ -43,9 +43,9 @@ let params = [
 let level = sin(t * 0.6) * 0.5 + 0.5
 
 let meters = [
-    { label: "IN"  accent: theme.accent_input  level: level              down: false }
-    { label: "GR"  accent: theme.accent_gr     level: 1 - level * 0.6    down: true  }
-    { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false }
+    { label: "IN"  accent: theme.accent_input  level: level              down: false },
+    { label: "GR"  accent: theme.accent_gr     level: 1 - level * 0.6    down: true  },
+    { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false },
 ]
 
 scene 840 x 340 albedo:theme.bg_backdrop {
@@ -95,7 +95,7 @@ scene 840 x 340 albedo:theme.bg_backdrop {
 
     // A row of mode buttons, one lit. Three buttons, one slot, one index each.
     row at:(6, 300) gap:4 {
-        for (i, name) in ["MAIN" "CONFIG" "FX"] {
+        for (i, name) in ["MAIN", "CONFIG", "FX"] {
             button id:btn[i] bind:model.tab value:i text:name
         }
     }

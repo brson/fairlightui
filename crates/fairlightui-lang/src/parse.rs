@@ -75,6 +75,27 @@ impl Parser {
         }
     }
 
+    /// The comma between two expressions, which is not optional.
+    ///
+    /// Wherever two expressions abut -- a list's elements, a call's arguments
+    /// -- the comma is the only thing separating them. Without it the second
+    /// is read as a continuation of the first, and `[0.02 -0.05]` is one
+    /// element holding a subtraction that looks exactly like the two samples
+    /// it is not. Nothing downstream can tell the difference, which is what
+    /// makes it worth a syntax error rather than a convenience.
+    ///
+    /// A trailing comma before `close` is fine, so a table can be edited a
+    /// line at a time.
+    fn separator(&mut self, close: &str, what: &str) -> Result<(), Diag> {
+        if self.eat_sym(",") || self.at_sym(close) {
+            return Ok(());
+        }
+        Err(self.err("expected `,`").note(format!(
+            "a comma separates one {what} from the next: without it \
+             `0.02 -0.05` is a subtraction rather than two numbers"
+        )))
+    }
+
     fn at_word(&self, w: &str) -> bool {
         matches!(self.peek(), Tok::Ident(x) if x == w)
     }
@@ -528,9 +549,31 @@ impl Parser {
                     if matches!(self.peek(), Tok::Eof) {
                         return Err(self.err("expected `]`"));
                     }
-                    items.push(self.expr()?);
-                    // Commas optional.
-                    self.eat_sym(",");
+                    // Parentheses are erased by the time an expression comes
+                    // back, so whether this element had any is a question
+                    // about the token it started on.
+                    let parenthesised = self.at_sym("(");
+                    let item = self.expr()?;
+                    // A required comma catches `[1 2 3]`, but not the case
+                    // that made it required: a `-` glues two elements into one
+                    // subtraction and the list simply comes out shorter, with
+                    // nothing downstream able to tell. So a bare sum is not an
+                    // element -- parenthesise it and the ambiguity is gone.
+                    if let ExprKind::Binary(op @ ("+" | "-"), ..) = item.kind
+                        && !parenthesised
+                    {
+                        return Err(Diag::new(
+                            item.span,
+                            format!("a list element that is a `{op}` must be parenthesised"),
+                        )
+                        .note(
+                            "`[0.02 -0.05]` is one element and a subtraction; write \
+                             `[0.02, -0.05]` for two numbers or `[(0.02 - 0.05)]` for \
+                             the difference",
+                        ));
+                    }
+                    items.push(item);
+                    self.separator("]", "list element")?;
                 }
                 let end = self.expect_sym("]")?;
                 Ok(Expr::new(ExprKind::List(items), span.to(end)))
@@ -583,7 +626,7 @@ impl Parser {
                             return Err(self.err("expected `)`"));
                         }
                         args.push(self.expr()?);
-                        self.eat_sym(",");
+                        self.separator(")", "argument")?;
                     }
                     let end = self.expect_sym(")")?;
                     return Ok(Expr::new(ExprKind::Call(w, args), span.to(end)));
@@ -745,15 +788,52 @@ scene 10 x 10 {
 
     #[test]
     fn lists_records_and_tuples() {
-        assert!(matches!(parse_expr("[1 2 3]").unwrap().kind, ExprKind::List(_)));
         assert!(matches!(parse_expr("[1, 2, 3]").unwrap().kind, ExprKind::List(_)));
+        // A trailing comma is fine, so a table can be edited a line at a time.
+        assert!(matches!(parse_expr("[1, 2, 3,]").unwrap().kind, ExprKind::List(_)));
         assert!(matches!(parse_expr("(40, 40)").unwrap().kind, ExprKind::List(_)));
         // A parenthesised single expression is not a list.
         assert!(matches!(parse_expr("(1 + 2)").unwrap().kind, ExprKind::Binary(..)));
+        // A record's fields are separated by their own names, so the comma
+        // between them stays optional.
         let ExprKind::Record(f) = parse_expr(r#"{ label: "ATK" unit: "ms" }"#).unwrap().kind else {
             panic!()
         };
         assert_eq!(f.len(), 2);
+    }
+
+    #[test]
+    fn a_list_element_needs_the_comma_after_it() {
+        let d = parse_expr("[1 2 3]").unwrap_err();
+        assert!(d.message.contains("expected `,`"), "{}", d.message);
+        assert!(d.notes.iter().any(|n| n.contains("subtraction")), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn a_sum_is_not_a_list_element() {
+        // The case the comma exists for, and the one a comma alone cannot
+        // catch: `-` glues two elements into one subtraction, the list comes
+        // out shorter, and nothing downstream can tell. A waveform written
+        // this way came out as noise.
+        let d = parse_expr("[0.02 -0.05]").unwrap_err();
+        assert!(d.message.contains("must be parenthesised"), "{}", d.message);
+        assert!(d.notes.iter().any(|n| n.contains("[0.02, -0.05]")), "{:?}", d.notes);
+
+        let two = parse_expr("[0.02, -0.05]").unwrap();
+        let ExprKind::List(xs) = two.kind else { panic!() };
+        assert_eq!(xs.len(), 2);
+        // And the difference is still expressible, said out loud.
+        let one = parse_expr("[(0.02 - 0.05)]").unwrap();
+        let ExprKind::List(xs) = one.kind else { panic!() };
+        assert_eq!(xs.len(), 1);
+    }
+
+    #[test]
+    fn a_call_argument_needs_one_too() {
+        assert!(parse_expr("clamp(x 0 1)").is_err());
+        assert!(parse_expr("clamp(x, 0, 1)").is_ok());
+        // One argument needs no separator, which is every tagged value.
+        assert!(parse_expr("bevel(2px)").is_ok());
     }
 
     #[test]
