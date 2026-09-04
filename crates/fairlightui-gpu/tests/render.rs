@@ -19,12 +19,34 @@ fn renderer() -> Option<Renderer> {
     })
 }
 
+/// One device for the whole suite, built on first use.
+///
+/// A device per test is 68 of them, and drivers are least well tested where
+/// several exist at once in one process: a test run used to segfault inside
+/// Mesa's gallium threads about a third of the time. `best_adapter` picking
+/// Vulkan over GL is what fixed that, and this is the other half -- there is no
+/// reason to ask a driver for the thing that provoked it.
+///
+/// Sharing is safe because a `Renderer` carries no per-frame state between
+/// calls: `render` allocates its own targets, the instance buffers are
+/// overwritten every frame, and the only thing that accumulates is a pipeline
+/// cache keyed by output format.
+fn shared() -> Option<&'static std::sync::Mutex<Renderer>> {
+    static SHARED: std::sync::OnceLock<Option<std::sync::Mutex<Renderer>>> =
+        std::sync::OnceLock::new();
+    SHARED.get_or_init(|| renderer().map(std::sync::Mutex::new)).as_ref()
+}
+
 macro_rules! gpu_test {
     ($r:ident, $body:block) => {
-        let Some(mut $r) = renderer() else {
+        let Some(shared) = shared() else {
             eprintln!("no graphics adapter; skipping");
             return;
         };
+        // Poisoning is ignored on purpose. A failed assertion in one test says
+        // nothing about the device, and honouring the poison would replace
+        // every later test's real failure with a report about this one.
+        let mut $r = shared.lock().unwrap_or_else(|e| e.into_inner());
         $body
     };
 }

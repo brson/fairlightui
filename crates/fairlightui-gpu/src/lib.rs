@@ -691,6 +691,40 @@ pub struct Renderer {
     shader: wgpu::ShaderModule,
 }
 
+/// How much this crate wants an adapter, lowest first.
+///
+/// Software last whatever API it speaks, then the API, then the device class.
+/// **The class cannot be the first key**, which is the whole of the bug this
+/// shape exists to prevent — see [`best_adapter`]. And the software check has
+/// to come before the API or lavapipe, being Vulkan, would outrank a real GPU
+/// reached over GL.
+fn adapter_rank(backend: wgpu::Backend, kind: wgpu::DeviceType) -> (u8, u8, u8) {
+    let software = u8::from(kind == wgpu::DeviceType::Cpu);
+    let api = match backend {
+        wgpu::Backend::Vulkan
+        | wgpu::Backend::Metal
+        | wgpu::Backend::Dx12
+        | wgpu::Backend::BrowserWebGpu => 0,
+        // wgpu's compatibility backend, and the one that was crashing.
+        wgpu::Backend::Gl => 1,
+        // Renders nothing at all: it exists so resource handling can be tested
+        // without a GPU, and is never what this should return.
+        wgpu::Backend::Noop => 2,
+    };
+    // wgpu's own order for a high-performance request. `Other` sits second
+    // because that is where a wrapped driver lands: Mesa's d3d12 on WSL reaches
+    // a real GPU but reports a vendor wgpu cannot classify. It is a tiebreak
+    // within one API now, which is the only place it was ever meant to apply.
+    let class = match kind {
+        wgpu::DeviceType::DiscreteGpu => 0,
+        wgpu::DeviceType::Other => 1,
+        wgpu::DeviceType::IntegratedGpu => 2,
+        wgpu::DeviceType::VirtualGpu => 3,
+        wgpu::DeviceType::Cpu => 4,
+    };
+    (software, api, class)
+}
+
 /// The best adapter for `surface`, preferring hardware to software.
 ///
 /// A machine with no working driver still gets an adapter: Mesa offers
@@ -699,31 +733,31 @@ pub struct Renderer {
 /// report `DeviceType::Cpu`, which is enough to rank them last without this
 /// knowing any driver's name.
 ///
+/// The API is ranked ahead of the device class, which matters wherever one
+/// GPU is reachable through more than one of them. **A device class alone
+/// cannot separate them**: on a native Linux desktop Mesa offers the same
+/// Radeon through RADV, which reports `IntegratedGpu`, and through radeonsi's
+/// GL, which reports `Other` — so ranking `Other` above `IntegratedGpu` sent
+/// the whole toolkit down the OpenGL path on the machine it is developed on.
+/// That is the compatibility backend, and here it was also the unstable one:
+/// creating a device per test crashed inside gallium in roughly a third of
+/// runs, where the same suite on RADV did not fail in forty.
+///
 /// `surface` is `None` when rendering to an image, where every adapter
 /// qualifies.
 pub async fn best_adapter(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
 ) -> Option<wgpu::Adapter> {
-    // wgpu's own order for a high-performance request. `Other` sits second
-    // because that is where a wrapped driver lands: Mesa's d3d12 on WSL reaches
-    // a real GPU but reports a vendor wgpu cannot classify.
-    fn rank(kind: wgpu::DeviceType) -> u8 {
-        match kind {
-            wgpu::DeviceType::DiscreteGpu => 0,
-            wgpu::DeviceType::Other => 1,
-            wgpu::DeviceType::IntegratedGpu => 2,
-            wgpu::DeviceType::VirtualGpu => 3,
-            wgpu::DeviceType::Cpu => 4,
-        }
-    }
-
     let best = instance
         .enumerate_adapters(wgpu::Backends::all())
         .await
         .into_iter()
         .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
-        .min_by_key(|a| rank(a.get_info().device_type))?;
+        .min_by_key(|a| {
+            let i = a.get_info();
+            adapter_rank(i.backend, i.device_type)
+        })?;
     if best.get_info().device_type == wgpu::DeviceType::Cpu {
         eprintln!("no hardware adapter: rendering in software on {}", best.get_info().name);
     }
@@ -1903,6 +1937,57 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The machine this is developed on, which is the case that was wrong.
+    ///
+    /// Mesa offers one Radeon 780M twice: RADV reports it as an
+    /// `IntegratedGpu`, radeonsi's GL reports the same silicon as `Other`.
+    /// Ranking the class first therefore chose OpenGL over Vulkan for the same
+    /// GPU -- the compatibility backend, and the one whose gallium worker
+    /// segfaulted in about a third of test runs.
+    #[test]
+    fn one_gpu_behind_two_apis_is_taken_through_the_better_one() {
+        let radv = adapter_rank(wgpu::Backend::Vulkan, wgpu::DeviceType::IntegratedGpu);
+        let radeonsi = adapter_rank(wgpu::Backend::Gl, wgpu::DeviceType::Other);
+        assert!(radv < radeonsi, "picked GL over Vulkan: {radv:?} vs {radeonsi:?}");
+    }
+
+    /// The case the `Other` rank was added for, which must keep working.
+    ///
+    /// Mesa's d3d12 on WSL reaches a real GPU and reports a vendor wgpu cannot
+    /// classify, so it lands in `Other`. It still has to beat the GL adapter
+    /// sitting beside it.
+    #[test]
+    fn a_wrapped_driver_still_beats_gl() {
+        let d3d12 = adapter_rank(wgpu::Backend::Dx12, wgpu::DeviceType::Other);
+        let gl = adapter_rank(wgpu::Backend::Gl, wgpu::DeviceType::Other);
+        assert!(d3d12 < gl, "{d3d12:?} vs {gl:?}");
+    }
+
+    /// Software is last however good its API looks.
+    ///
+    /// lavapipe is a Vulkan adapter and llvmpipe a GL one, so an API-first
+    /// order without the software key ahead of it would rank lavapipe above
+    /// every real GPU that is only reachable over GL.
+    #[test]
+    fn a_software_rasterizer_never_outranks_hardware() {
+        let lavapipe = adapter_rank(wgpu::Backend::Vulkan, wgpu::DeviceType::Cpu);
+        for hardware in [
+            adapter_rank(wgpu::Backend::Gl, wgpu::DeviceType::Other),
+            adapter_rank(wgpu::Backend::Gl, wgpu::DeviceType::IntegratedGpu),
+            adapter_rank(wgpu::Backend::Vulkan, wgpu::DeviceType::DiscreteGpu),
+        ] {
+            assert!(hardware < lavapipe, "{hardware:?} lost to software {lavapipe:?}");
+        }
+    }
+
+    /// Within one API the class still decides, discrete first.
+    #[test]
+    fn a_discrete_gpu_wins_among_equals() {
+        let discrete = adapter_rank(wgpu::Backend::Vulkan, wgpu::DeviceType::DiscreteGpu);
+        let integrated = adapter_rank(wgpu::Backend::Vulkan, wgpu::DeviceType::IntegratedGpu);
+        assert!(discrete < integrated, "{discrete:?} vs {integrated:?}");
+    }
 
     /// A dashed line: many short strokes, so the path has many *ends*. Band
     /// boundaries near an end are where the padding earns its keep, and a
