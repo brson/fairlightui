@@ -200,6 +200,39 @@ fn lens_reflectance(emissive: f32) -> f32 {
     return select(1.0, LENS_REFLECTANCE, emissive > 0.0);
 }
 
+// Recover a surface property from the coverage-weighted value in the buffer.
+//
+// **The G-buffer holds two different kinds of quantity and only one of them is
+// an average.** Where coverage reaches 1 -- anywhere over an opaque backdrop,
+// which is most of a UI -- the blender leaves a genuine weighted average of the
+// surfaces that covered the pixel, and that is what the shading wants. Where it
+// does not, the blender has mixed the surface with the *clear* value instead,
+// and what sits in the channel is the property scaled by coverage rather than
+// the property. Shading that directly applies the coverage once, and then the
+// premultiplied albedo applies it again.
+//
+// Emission is where it showed: `albedo * emissive` with the coverage in both
+// factors is `a^2`, so a half-covered emitter over the background emitted a
+// quarter. `a_partly_transparent_emitter_emits_in_proportion_to_its_alpha`
+// could not see it, because it measures over an *opaque* backdrop to hold the
+// albedo still -- which is exactly the case where coverage is 1 and there is
+// nothing to undo. A metal dims the same way, its base colour being its
+// reflectance: `f0` and `metallic` each carry the coverage.
+//
+// So the properties are unmixed here, shaded at full strength, and the coverage
+// re-applied once to the finished radiance. `cleared` is the value the target
+// was cleared to, which is 0 for most channels and 1 for the two that describe
+// an untouched pixel as undimmed and fully reflective.
+//
+// The elevation channel is deliberately *not* run through this. It is a height
+// field over the whole screen rather than a property of a surface, its clear
+// value of 0 is the true height of the background, and the normal is a finite
+// difference across neighbouring texels whose coverage is their own. Unmixing
+// it would turn the soft ramp at an antialiased edge into a one-texel cliff.
+fn unmix(v: f32, coverage: f32, cleared: f32) -> f32 {
+    return (v - cleared * (1.0 - coverage)) / max(coverage, 1e-4);
+}
+
 @fragment
 fn rect_fs(in: RectOut) -> RectTargets {
     // Outside the clip in force where this command was emitted.
@@ -388,6 +421,14 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // and the frame shades as if it were painted flat.
     let n = normalize(vec3<f32>((hl - hr) * globals.relief, (hu - hd) * globals.relief, 2.0));
 
+    // Everything below the normal is a property *of a surface*, so it is
+    // unmixed against the coverage before use and the coverage re-applied once
+    // at the end. An edge against the background is then shaded as the surface
+    // it belongs to and attenuated, rather than shaded as a diluted one. See
+    // `unmix`, and note that the elevation above is deliberately left alone.
+    let coverage = albedo.a;
+    let base = albedo.rgb / max(coverage, 1e-4);
+
     // The material's three numbers, carried per fragment rather than looked up
     // from a table by an index.
     //
@@ -399,9 +440,13 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // rim of every rubber dome near black. These three interpolate, so an edge
     // is now a surface part way between the two rather than a third one.
     let dim_g = textureSample(dim_tex, tex_sampler, in.uv);
-    let roughness = clamp(g.b, 0.02, 1.0);
-    let metallic = clamp(dim_g.g, 0.0, 1.0);
-    let specular = clamp(dim_g.b, 0.0, 1.0);
+    let emissive = unmix(g.g, coverage, 0.0);
+    let roughness = clamp(unmix(g.b, coverage, 0.0), 0.02, 1.0);
+    let metallic = clamp(unmix(dim_g.g, coverage, 0.0), 0.0, 1.0);
+    let specular = clamp(unmix(dim_g.b, coverage, 0.0), 0.0, 1.0);
+    // Cleared to 1: an untouched pixel is undimmed and returns all of what
+    // falls on it, so the mix ran toward 1 rather than 0.
+    let dim = unmix(dim_g.r, coverage, 1.0);
 
     // Occlusion from the same elevation field the normal came from.
     //
@@ -455,7 +500,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
 
     // A dielectric's colour is diffuse albedo and its reflectance is a few
     // percent; a metal has no diffuse and its colour *is* the reflectance.
-    let f0 = mix(vec3<f32>(DIELECTRIC_F0 * specular), albedo.rgb, metallic);
+    let f0 = mix(vec3<f32>(DIELECTRIC_F0 * specular), base, metallic);
 
     // Recover the grain from the vector the forward pass wrote. Its length is
     // the strength and its direction is the grain's, at double angle -- so
@@ -465,7 +510,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // grain straight up the screen has sin 2t of zero and `sign` would return a
     // zero-length tangent.
     let aniso_g = textureSample(aniso_tex, tex_sampler, in.uv);
-    let grain = aniso_g.xy;
+    let grain = aniso_g.xy / max(coverage, 1e-4);
     let anisotropy = clamp(length(grain), 0.0, 1.0);
     let unit = grain / max(anisotropy, 1e-6);
     let cos2t = select(1.0, unit.x, anisotropy > 1e-4);
@@ -499,10 +544,11 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // model's copy: what keeps them together is
     // `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and before that test
     // existed they had already drifted apart.
-    let reflect = aniso_g.z;
+    // Cleared to 1, like `dim`, so this unmixes toward 1 as well.
+    let reflect = unmix(aniso_g.z, coverage, 1.0);
 
     let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
-    let diffuse = albedo.rgb * kd * irradiance * reflect;
+    let diffuse = base * kd * irradiance * reflect;
 
     // Ambient specular, standing in for an environment. Without it a metal has
     // no diffuse path and only a point key to reflect, so it renders black
@@ -518,15 +564,19 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // the occlusion with it. A lamp in a crease is still a lamp; the Slint
     // pipeline this replaces multiplied the finished pixel and dimmed its own
     // indicators in their recesses.
-    let emission = albedo.rgb * grant_emission(g.g);
+    let emission = base * grant_emission(emissive);
 
     // Dimming multiplies the *radiance*, so diffuse, specular and emission all
     // go down together. Scaling the albedo instead would leave the specular
     // sheen at full strength -- a few percent of the key whatever the surface
     // is made of -- which on a dark panel is a 49% error and reads as barely
     // dimmed. See `Surface::dim`.
-    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure * dim_g.r;
-    return vec4<f32>(lit, albedo.a);
+    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure * dim;
+    // Premultiplied: the surface was shaded at full strength, so the coverage
+    // is applied here, once. Over an opaque backdrop this is a multiply by one
+    // and nothing moves; against the background it is what makes a half-covered
+    // pixel carry half the light rather than a quarter of it.
+    return vec4<f32>(lit * coverage, coverage);
 }
 
 // Khronos PBR Neutral without its black toe. Below the knee this is the exact
@@ -578,9 +628,15 @@ fn bloom_cut_fs(in: FsOut) -> @location(0) vec4<f32> {
     // and a 12x alarm bloom identically, which is the one case bloom is here
     // for. Spending the remainder on area is how a panel with no headroom still
     // says which is brighter.
+    //
+    // Unmixed and re-applied the same way `deferred_fs` does it, and for the
+    // same reason: `albedo * asked` carries the coverage in both factors, so
+    // without this the glow an edge is owed falls off as its square.
     let albedo = textureSample(albedo_tex, tex_sampler, in.uv);
-    let asked = textureSample(gbuffer_tex, tex_sampler, in.uv).g;
-    excess = excess + albedo.rgb * max(asked - grant_emission(asked), 0.0);
+    let coverage = albedo.a;
+    let base = albedo.rgb / max(coverage, 1e-4);
+    let asked = unmix(textureSample(gbuffer_tex, tex_sampler, in.uv).g, coverage, 0.0);
+    excess = excess + base * max(asked - grant_emission(asked), 0.0) * coverage;
 
     return vec4<f32>(excess * globals.bloom_strength, 1.0);
 }

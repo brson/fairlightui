@@ -1283,6 +1283,24 @@ fn over_backdrop(alpha: f32, surface: Surface) -> DisplayList {
     display::flatten(tree, &l)
 }
 
+/// The same shape over the *cleared* target, with nothing behind it.
+///
+/// The companion to `over_backdrop`, and the case that one cannot see. Holding
+/// the albedo still by matching the backdrop colour means coverage there is
+/// always 1, which is exactly the condition under which the G-buffer needs no
+/// unmixing -- so a bug that only appears below full coverage passes it.
+fn over_clear(alpha: f32, surface: Surface) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        let mut c = Color::hex(0x9898a8);
+        c.a = alpha;
+        b.leaf(Node::fill(Style::inset_fill(0.0), c).surface(surface));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
 /// Linear light from the centre pixel. The target is `Rgba8UnormSrgb`, so the
 /// hardware encodes on write and a ratio taken over the raw bytes is not a
 /// ratio of light.
@@ -1441,6 +1459,27 @@ fn an_emitter_does_not_darken_the_pixels_it_only_partly_covers() {
         // covered emitter has to be brighter than bare panel by a wide margin,
         // or the monotonicity above would hold trivially.
         assert!(light[5] > light[0] * 1.5, "the emitter barely registered: {light:?}");
+    });
+}
+
+#[test]
+fn an_emitter_over_the_background_emits_in_proportion_to_its_coverage() {
+    // In proportion, not to its square. Over an opaque backdrop the coverage
+    // reaches 1 and the G-buffer holds a genuine weighted average of the
+    // surfaces that covered the pixel. Over nothing it does not: the blender
+    // has mixed the surface with the *clear* value, so every channel comes out
+    // scaled by coverage, and `albedo * emissive` then carries it twice.
+    //
+    // A half-covered emitter emitted a quarter. The sibling test above cannot
+    // reach this, by construction -- it matches the backdrop colour to hold the
+    // albedo still, which pins coverage at 1 and leaves nothing to unmix. See
+    // `unmix` in the shader.
+    gpu_test!(r, {
+        let ratio = emission_ratio(&mut r, over_clear);
+        assert!(
+            (0.45..0.55).contains(&ratio),
+            "half coverage emitted {ratio:.3} of full, not half"
+        );
     });
 }
 
