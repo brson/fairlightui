@@ -3,11 +3,13 @@
 Written 2026-09-03, for someone who writes software but has not spent years in
 colour. It explains the vocabulary, then the part that actually bites: every
 platform hands you a number called "white" and they do not agree on what it
-means.
+means. Revised 2026-09-04: the Linux section is now grounded in measurements
+from the native machine rather than in what WSL could not do.
 
 Companion documents: `botdocs/windows-cross.md` for building and running on
-Windows, `botdocs/fairlightui-authoring.md` for how colour and material are
-authored in the toolkit.
+Windows, `botdocs/wsl-gpu.md` for why WSL renders in software,
+`botdocs/fairlightui-authoring.md` for how colour and material are authored in
+the toolkit.
 
 ## 1. HDR is not "brighter"
 
@@ -112,11 +114,14 @@ broadcast so one signal serves SDR and HDR TVs. Not relevant to a desktop UI.
 
 ### Which one
 
-For a desktop application: scRGB, essentially always. It is the only option that
-works on every kind of display, it composites correctly with the rest of the
+For a desktop application: scRGB, essentially always. It works on both SDR and
+HDR displays without a branch, it composites correctly with the rest of the
 desktop, and it lets the OS do the final mapping to the panel. Microsoft's own
 guidance says to use it for general-purpose apps and treats 10-bit HDR10 as a
 bandwidth optimisation for fullscreen video players and games.
+
+The exception is a platform that does not offer it, and on Linux that turns out
+to be a per-compositor answer rather than a property of Linux — see §6.
 
 ## 5. The anchor problem
 
@@ -128,7 +133,7 @@ you write floating-point linear values. **They disagree about what 1.0 means.**
 | Windows, display in **HDR** mode | Exactly **80 nits**, always, regardless of user settings |
 | Windows, display in **SDR** or WCG mode | The display's white, whatever that is |
 | macOS EDR | SDR white — whatever the display is currently showing as white |
-| Wayland | Per the colour-management protocol's description; compositor-dependent |
+| Wayland | Whatever you say it is — the image description you attach to the surface carries a `reference_lum` in nits |
 
 Windows is the odd one, and the consequence is specific. In HDR mode, if you
 write 1.0 for your UI background, it renders at 80 nits — noticeably dimmer than
@@ -202,27 +207,142 @@ Relative multipliers, no absolute nits at all.
 
 Better than its reputation, and worse than it sounds.
 
-The Wayland colour-management protocol is upstream (in wayland-protocols 1.41,
-since iterated to `wp_color_management` v2). Mesa's Vulkan WSI wired it up in
-25.1, which lights up `VK_EXT_swapchain_colorspace` and `VK_EXT_hdr_metadata`.
-KWin, GNOME, Hyprland and Niri have support. X11 has none and never will.
+The Wayland colour-management protocol is upstream (in wayland-protocols 1.41;
+the interfaces are at version 3 in the copy vendored by `wayland-protocols`
+0.32.13). Mesa's Vulkan WSI wired it up in 25.1, which lights up
+`VK_EXT_swapchain_colorspace` and `VK_EXT_hdr_metadata`. KWin, GNOME, Hyprland
+and Niri have support. X11 has none and never will.
 
-Three caveats that matter to us:
+Two caveats hold on every Linux configuration:
 
 1. It is a **Vulkan** path. wgpu's GL backend reports `SurfaceColorSpaces::SRGB`
    and nothing else — verified in `wgpu-hal-30.0.1/src/gles/adapter.rs`. No GL
    path anywhere reaches HDR.
-2. wgpu reports no luminance on Linux. `DisplayHdrInfo::luminance` is documented
-   as populated only on Windows via DXGI; on Vulkan elsewhere you get `None`,
-   so you can request a colour space but you cannot ask how much headroom you
-   have.
-3. **WSLg is not this.** It composites through Weston and RDP, and we reach the
-   GPU through Mesa's d3d12 driver on the *GL* path (see `botdocs/wsl-gpu.md`).
-   Both facts independently rule HDR out. The development machine cannot test
-   HDR under Linux even in principle.
+2. wgpu reports *nothing* about the display on Linux. `DisplayHdrInfo` is filled
+   from `hdr_source`, which is an `Option<DxgiHdrSource>` constructed from an
+   `hwnd` — see `wgpu-hal-30.0.1/src/vulkan/swapchain/native.rs`. Off Windows it
+   is `None`, so every field comes back `None`: not only `luminance` but
+   `headroom`, `chromaticity`, `coarse` and `bits_per_color` as well. You can
+   request a colour space; you cannot ask what the display can do. The
+   information exists on the wire — the colour-management protocol reports it
+   per output — but wgpu does not plumb it through, so reading it means talking
+   to Wayland directly.
 
-So "Linux has no HDR" is out of date as a general statement, but true for this
-project's Linux configuration, and the reason we cross-compile to Windows.
+#### The two Linux machines
+
+Development happens on both a native Linux desktop and WSL2, so this is not a
+choice between them. They fail differently, and neither can currently produce an
+HDR frame.
+
+**WSL2** — ruled out twice over. It composites through Weston and RDP, and we
+reach the GPU through Mesa's d3d12 driver on the *GL* path (see
+`botdocs/wsl-gpu.md`). Either fact alone is enough.
+
+**Native — Fedora 42, GNOME/Mutter, AMD Radeon 780M (RADV), Mesa 25.2.8.**
+Measured 2026-09-04. This machine has everything the general description
+promises, and still cannot do it. Three findings, in increasing order of how
+much they matter:
+
+*The extensions are all there.* `VK_EXT_swapchain_colorspace`,
+`VK_KHR_wayland_surface`, `VK_KHR_get_surface_capabilities2` and
+`VK_EXT_surface_maintenance1` on the instance; `VK_EXT_hdr_metadata`,
+`VK_EXT_swapchain_maintenance1`, `VK_KHR_present_id` and `VK_KHR_present_wait`
+on the RADV device. wgpu-hal 30 pushes `VK_EXT_swapchain_colorspace`
+unconditionally at instance creation, so nothing needs enabling on our side.
+
+*The compositor support is real but thin.* Mutter advertises
+`wp_color_manager_v1` at **version 1**, against a protocol that has since
+reached version 3. It negotiates the `perceptual` intent only, and the features
+`parametric`, `set_primaries`, `set_tf_power` and `set_luminances`. It does
+*not* offer `set_mastering_display_primaries` or `extended_target_volume` — the
+latter being the one that permits a target colour volume larger than the primary
+volume, which is the HDR case. Named transfer functions include `ext_linear` and
+`st2084_pq`; named primaries include `bt2020`.
+
+*The display is SDR, and says so.* The built-in `eDP-1` panel's image
+description comes back as sRGB primaries, sRGB transfer function, and
+`luminances { min 0.2, max 80, reference 80 }` nits — **headroom exactly 1.0**.
+The EDID is a bare 128 bytes with no CTA-861 extension block at all, so there is
+no HDR static metadata block and the panel never advertises PQ or HLG. This is
+an ordinary SDR laptop display, and no amount of protocol support changes that.
+
+#### scRGB is missing here, and it is Mutter's doing
+
+The Vulkan surface on the native machine offers `SRGB_NONLINEAR`,
+`PASS_THROUGH_EXT`, `BT709_LINEAR_EXT`, `BT709_NONLINEAR_EXT`,
+`BT2020_LINEAR_EXT` and `HDR10_ST2084_EXT`. There is no
+`EXTENDED_SRGB_LINEAR_EXT`. Through wgpu 30 the picture is starker still: every
+surface format including `Rgba16Float` reports
+`SurfaceColorSpaces(SRGB | BT2100_PQ)` and nothing else, because
+`map_vk_color_space` in `wgpu-hal-30.0.1/src/vulkan/conv.rs` has no wgpu variant
+for the BT.709/BT.2020 linear spaces or for passthrough. So
+`SurfaceColorSpace::ExtendedSrgbLinear` is unreachable and the only non-sRGB
+space wgpu can reach is `Bt2100Pq`.
+
+The tempting conclusion — Linux does not do scRGB — is wrong, and worth getting
+right, because it changes what the Linux arm of this work costs. Mesa's Wayland
+WSI has the mapping. `colorspace_mapping[]` in
+`src/vulkan/wsi/wsi_common_wayland.c` lists `EXTENDED_SRGB_LINEAR_EXT` as sRGB
+primaries plus the `ext_linear` transfer function, flagged
+`needs_extended_range = true`. `wsi_wl_display_determine_colorspaces` then walks
+that table against what the compositor advertised and skips exactly the
+extended-range entries:
+
+```c
+if (!display->color_features.extended_target_volume &&
+    colorspace_mapping[i].needs_extended_range)
+   continue;
+```
+
+`extended_target_volume` is the feature Mutter does not send. That one line is
+the whole reason scRGB is absent on this machine, and the rest of my measured
+colour-space list falls out of the same table: `HDR10_ST2084` appears because
+Mutter advertises `bt2020` and `st2084_pq` and PQ needs no extended range;
+`DISPLAY_P3_NONLINEAR` and `ADOBERGB_LINEAR` are missing because Mutter (in the
+version installed here) advertises neither primary.
+
+Reading the compositors:
+
+| Compositor | `extended_target_volume` | `windows_scrgb` |
+| --- | --- | --- |
+| Mutter | no | no |
+| KWin | yes | yes |
+| Hyprland | yes | yes |
+| wlroots | compositor's choice | compositor's choice |
+
+KWin and Hyprland both send the feature unconditionally at bind time — not
+gated on HDR being enabled — so Mesa would hand them `ExtendedSrgbLinear`.
+wlroots parameterises it and leaves the decision to the compositor built on it.
+Mutter's list is a hardcoded sequence of `send_supported_feature` calls in
+`color_manager_send_supported_events`, with no code path that ever sends
+`extended_target_volume`; this is a known gap tracked as GNOME/mutter issue
+#4083, not a design position. Note that the installed Mutter is older than
+current `main`, which has since added `icc_v2_v4` and more named primaries —
+but `main` still does not send `extended_target_volume`.
+
+Two limits that *are* structural, for completeness. X11 never gets any of this:
+`wsi_common_x11.c` hardcodes `SRGB_NONLINEAR` at both sites that set a colour
+space. And the direct-to-KMS path (`VK_KHR_display`, no compositor) advertises
+only `SRGB_NONLINEAR` and `HDR10_ST2084` in its `available_surface_formats[]`,
+so it is PQ-only too. Whether NVIDIA's proprietary driver — which ships its own
+WSI rather than Mesa's — exposes `EXTENDED_SRGB_LINEAR_EXT` on Wayland is not
+something I could establish from source; it would have to be measured.
+
+So the honest statement is narrower than "Linux is PQ-only". On this GNOME
+machine we get PQ or nothing, and going scRGB would mean either a different
+compositor or waiting on Mutter. A KDE session is the cheap way to test the
+scRGB path on Linux if we want one. There is also an escape hatch worth
+recording: `PASS_THROUGH_EXT` is advertised here unconditionally, and the Vulkan
+spec sanctions it precisely so an application can opt out of WSI colour
+management and drive `wp_color_management_surface_v1` itself — at the cost of
+doing by hand everything wgpu would otherwise do, and of leaving wgpu's surface
+abstraction behind.
+
+So "Linux has no HDR" is out of date as a general statement, and the native
+machine gets far closer than WSL does. But neither Linux machine can put an HDR
+frame on screen today — WSL for structural reasons, the native one because
+Mutter withholds the feature and the panel is SDR regardless — which is why
+Windows is where this gets developed and tested first.
 
 ## 7. What is specific about a UI
 
@@ -281,6 +401,17 @@ per-OS code, and it buys never having to ask what a field means on a platform
 that does not have that concept — and it leaves room for the 80-nit scale,
 which genuinely has nowhere to live in the current struct.
 
+Linux is a third shape again, and the measurements above sharpen what it needs.
+wgpu hands us nothing, so the numbers have to come from the colour-management
+protocol directly, and the anchor is not read but *declared*, in the
+`reference_lum` of the image description we attach. Both hold on every
+compositor. What varies is the encoding: on KWin or Hyprland the scRGB surface
+exists and the Windows shape of the problem mostly carries over, while on Mutter
+the only reachable encoding is PQ, which adds an encode step and a tone map to a
+ceiling nobody will tell us. So the Linux arm is not one target but a
+capability check with two arms behind it — another argument for keeping the
+platform metrics distinct rather than forcing them into one struct.
+
 The concrete questions that follow are which ceiling feeds the tone curve, where
 the scale factor is applied, how often the display is re-queried, and what the
 type looks like. Those are next.
@@ -322,4 +453,28 @@ Consulted 2026-09-03.
 - [HDR monitor support](https://wiki.archlinux.org/title/HDR_monitor_support) — ArchWiki. Compositor and driver status.
 - [wgpu 30 surface colour spaces and HDR output](https://docs.rs/wgpu/30.0.1/wgpu/index.html) — the API we are targeting.
 - wgpu-hal 30.0.1 source, read locally: `gles/adapter.rs` (sRGB only),
-  `vulkan/conv.rs` (full colour space map), `dx12/mod.rs` (`SetColorSpace1`).
+  `vulkan/conv.rs` (colour space map, and what it omits), `dx12/mod.rs`
+  (`SetColorSpace1`), `vulkan/swapchain/native.rs` (`hdr_source` is DXGI-only).
+- `color-management-v1.xml` as vendored by `wayland-protocols` 0.32.13 — feature
+  and transfer-function enums, the units of the `luminances` event, and the
+  `create_windows_scrgb` request.
+- Mesa `main`, read 2026-09-04: `src/vulkan/wsi/wsi_common_wayland.c`
+  (`colorspace_mapping[]` and `wsi_wl_display_determine_colorspaces`, where the
+  `extended_target_volume` gate lives), `wsi_common_x11.c` (sRGB hardcoded),
+  `wsi_common_display.c` (`available_surface_formats[]`, sRGB and PQ only).
+- Compositor sources, read 2026-09-04, all in their advertise-features function:
+  Mutter `src/wayland/meta-wayland-color-management.c`, KWin
+  `src/wayland/colormanagement_v1.cpp`, Hyprland
+  `src/protocols/ColorManagement.cpp`, wlroots `types/wlr_color_management_v1.c`.
+- [GNOME/mutter issue #4083, "color management: support scRGB"](https://gitlab.gnome.org/GNOME/mutter/-/work_items/4083) — the tracking issue for the gap above.
+- [GNOME 48 Mutter merges wp_color_management_v1 support](https://www.phoronix.com/news/GNOME-wp_color_management_v1) — Phoronix, for when the protocol landed in Mutter.
+- [Color management on the Vulkan Wayland platform](https://github.com/KhronosGroup/Vulkan-Docs/issues/2307) — Khronos, on `PASS_THROUGH_EXT` as the documented opt-out from WSI colour management.
+
+The Linux section's measurements were taken 2026-09-04 on the native machine
+(Fedora 42, GNOME/Mutter, AMD Radeon 780M, Mesa 25.2.8) with three throwaway
+probes: a Wayland client that binds `wp_color_manager_v1` and dumps the
+negotiated features plus each output's image description, an `ash` program that
+lists instance and device extensions and the surface's `VkColorSpaceKHR` set,
+and a wgpu 30 program that reports `SurfaceCapabilities::format_capabilities`
+and `Surface::display_hdr_info`. None are checked in; they are a few dozen lines
+each and easier to rewrite than to maintain.
