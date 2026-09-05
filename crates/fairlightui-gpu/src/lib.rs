@@ -764,6 +764,42 @@ pub async fn best_adapter(
     Some(best)
 }
 
+/// The format and colour space to present in, given what the surface offers.
+///
+/// Prefers scRGB on a float surface: linear values with 1.0 at the reference
+/// white and room above it. That is the encoding this renderer already speaks.
+/// It composites in `Rgba16Float` linear light and the output pass writes
+/// linear — relying on an `*Srgb` surface to apply the transfer function on
+/// write — so an extended-linear surface is a passthrough and the shader needs
+/// no encode step at all. Failing that, the `*Srgb` path we have always used.
+///
+/// **HDR10 is deliberately not chosen**, though both Windows (on `Rgb10a2Unorm`)
+/// and Mutter offer it and nothing else. PQ is an absolute encoding: it would
+/// need a transfer function we have not written, and a decision about what
+/// absolute luminance every value maps to, against a display ceiling that is
+/// reported on Windows and not reported at all on Linux. See
+/// `botdocs/hdr-primer.md` §4.
+///
+/// Choosing the wide surface is unconditional here. Whether to fall back to
+/// eight bits when the display turns out to have no headroom — halving the
+/// bandwidth of a surface that cannot show anything extra — is a question for
+/// when the headroom is known, which is where the display query lands next.
+pub fn surface_choice(
+    offered: &[wgpu::SurfaceFormatCapabilities],
+) -> Option<(wgpu::TextureFormat, wgpu::SurfaceColorSpace)> {
+    let extended = offered.iter().find(|c| {
+        c.format == wgpu::TextureFormat::Rgba16Float
+            && c.color_spaces.contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
+    });
+    if let Some(c) = extended {
+        return Some((c.format, wgpu::SurfaceColorSpace::ExtendedSrgbLinear));
+    }
+    offered
+        .iter()
+        .find(|c| c.format.is_srgb() && c.color_spaces.contains(wgpu::SurfaceColorSpaces::SRGB))
+        .map(|c| (c.format, wgpu::SurfaceColorSpace::Srgb))
+}
+
 impl Renderer {
     /// Pick an adapter and build the pipelines.
     pub async fn new() -> Result<Self, wgpu::RequestDeviceError> {
@@ -1987,6 +2023,73 @@ mod tests {
         let discrete = adapter_rank(wgpu::Backend::Vulkan, wgpu::DeviceType::DiscreteGpu);
         let integrated = adapter_rank(wgpu::Backend::Vulkan, wgpu::DeviceType::IntegratedGpu);
         assert!(discrete < integrated, "{discrete:?} vs {integrated:?}");
+    }
+
+    fn offer(
+        format: wgpu::TextureFormat,
+        color_spaces: wgpu::SurfaceColorSpaces,
+    ) -> wgpu::SurfaceFormatCapabilities {
+        wgpu::SurfaceFormatCapabilities { format, color_spaces }
+    }
+
+    /// What dx12 advertises, where every colour space is offered on every
+    /// format whatever the display is doing.
+    #[test]
+    fn windows_gets_the_float_surface() {
+        let offered = [
+            offer(wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpaces::SRGB),
+            offer(
+                wgpu::TextureFormat::Rgb10a2Unorm,
+                wgpu::SurfaceColorSpaces::SRGB | wgpu::SurfaceColorSpaces::BT2100_PQ,
+            ),
+            offer(
+                wgpu::TextureFormat::Rgba16Float,
+                wgpu::SurfaceColorSpaces::SRGB | wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR,
+            ),
+        ];
+        assert_eq!(
+            surface_choice(&offered),
+            Some((wgpu::TextureFormat::Rgba16Float, wgpu::SurfaceColorSpace::ExtendedSrgbLinear))
+        );
+    }
+
+    /// GNOME's Mutter, measured: PQ is reachable and scRGB is not, because
+    /// Mutter never sends `extended_target_volume`. PQ is not a fallback --
+    /// nothing here can encode it -- so this takes the sRGB path.
+    #[test]
+    fn pq_alone_is_not_taken() {
+        let offered = [
+            offer(wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpaces::SRGB),
+            offer(
+                wgpu::TextureFormat::Rgba16Float,
+                wgpu::SurfaceColorSpaces::SRGB | wgpu::SurfaceColorSpaces::BT2100_PQ,
+            ),
+        ];
+        assert_eq!(
+            surface_choice(&offered),
+            Some((wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpace::Srgb))
+        );
+    }
+
+    /// A float format offered in sRGB only buys nothing and costs double the
+    /// bandwidth, so it is not taken either.
+    #[test]
+    fn a_float_format_without_the_colour_space_is_not_enough() {
+        let offered = [
+            offer(wgpu::TextureFormat::Rgba16Float, wgpu::SurfaceColorSpaces::SRGB),
+            offer(wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::SurfaceColorSpaces::SRGB),
+        ];
+        assert_eq!(
+            surface_choice(&offered),
+            Some((wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::SurfaceColorSpace::Srgb))
+        );
+    }
+
+    /// Nothing presentable is a caller's problem, not a silently wrong gamma.
+    #[test]
+    fn a_surface_with_no_srgb_format_chooses_nothing() {
+        let offered = [offer(wgpu::TextureFormat::Bgra8Unorm, wgpu::SurfaceColorSpaces::SRGB)];
+        assert_eq!(surface_choice(&offered), None);
     }
 
     /// A dashed line: many short strokes, so the path has many *ends*. Band

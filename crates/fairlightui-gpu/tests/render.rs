@@ -106,6 +106,122 @@ fn diff(a: [u8; 4], b: [u8; 4]) -> i32 {
     (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).max().unwrap()
 }
 
+/// One half-precision float, widened.
+///
+/// Half bias is 15 and single's is 127, hence the 112: the mantissa moves up
+/// thirteen bits and the exponent gets the difference. Subnormals are the
+/// branch that cannot be done by shifting.
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits >> 15) << 31;
+    let exp = u32::from((bits >> 10) & 0x1f);
+    let frac = u32::from(bits & 0x3ff);
+    let mag = match exp {
+        0 if frac == 0 => 0.0,
+        0 => frac as f32 * 2f32.powi(-24),
+        _ => f32::from_bits(((exp + 112) << 23) | (frac << 13)),
+    };
+    f32::from_bits(sign | mag.to_bits())
+}
+
+/// The centre pixel, rendered to a float surface and read back as linear light.
+///
+/// `render_to_image` is fixed to `Rgba8UnormSrgb`, where the hardware applies
+/// the transfer function on write. This is the same trip through an
+/// `Rgba16Float` target, where nothing does — which is what makes it a check on
+/// what the output pass actually emits.
+fn centre_linear(r: &mut Renderer, list: &DisplayList) -> [f32; 4] {
+    let mats = materials();
+    let empty = Default::default();
+    let frame = Frame {
+        display: list,
+        materials: &mats,
+        lighting: Lighting::STUDIO,
+        transform: OutputTransform::Sdr,
+        glyphs: &empty,
+    };
+    let format = wgpu::TextureFormat::Rgba16Float;
+    let texture = r.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("float readback"),
+        size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    r.render(&frame, &view, format, W, H);
+
+    let unpadded = W * 8;
+    let padded = unpadded.div_ceil(256) * 256;
+    let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("float readback"),
+        size: u64::from(padded * H),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = r.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(H),
+            },
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    r.queue.submit(Some(enc.finish()));
+
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |v| {
+        let _ = tx.send(v);
+    });
+    r.device
+        .poll(wgpu::PollType::Wait { submission_index: None, timeout: None })
+        .expect("poll");
+    rx.recv().expect("map").expect("map");
+
+    let data = slice.get_mapped_range().expect("mapped range");
+    let at = (H / 2 * padded + W / 2 * 8) as usize;
+    let mut out = [0.0; 4];
+    for (i, c) in out.iter_mut().enumerate() {
+        *c = f16_to_f32(u16::from_le_bytes([data[at + i * 2], data[at + i * 2 + 1]]));
+    }
+    drop(data);
+    buffer.unmap();
+    out
+}
+
+/// A float surface shows the same picture as the sRGB one.
+///
+/// This is the claim `surface_choice` rests on, and the reason the scRGB path
+/// needs no shader change: the output pass writes linear light and lets the
+/// `*Srgb` surface encode it, so a linear surface receives exactly the same
+/// numbers and the encode is simply not applied. If anything in the output
+/// pass ever encoded, clamped, or premultiplied on the way out, the two
+/// surfaces would disagree and this is where it would show.
+#[test]
+fn a_float_surface_carries_the_same_picture_as_an_srgb_one() {
+    gpu_test!(r, {
+        for hex in [0x4fc3f7u32, 0x101014, 0xc0c0c0] {
+            let scene = one_rect(Color::hex(hex), Surface::FLAT);
+            let srgb = shot(&mut r, &scene, OutputTransform::Sdr).pixel(W / 2, H / 2);
+            let linear = centre_linear(&mut r, &scene);
+            let encoded =
+                Color { r: linear[0], g: linear[1], b: linear[2], a: linear[3] }.to_srgb8();
+            assert!(
+                diff(srgb, encoded) <= 1,
+                "{hex:#08x}: srgb surface {srgb:?}, float surface encodes to {encoded:?}"
+            );
+        }
+    });
+}
+
 #[test]
 fn the_cpu_preview_predicts_the_gpu() {
     // The invariant that actually matters. The swatch sheet is generated on the

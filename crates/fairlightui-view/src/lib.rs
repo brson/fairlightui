@@ -43,7 +43,7 @@ use fairlightui_core::geom::Size;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_gpu::{best_adapter, Frame, Renderer};
+use fairlightui_gpu::{best_adapter, surface_choice, Frame, Renderer};
 
 pub use fairlightui_io::Scene;
 
@@ -463,27 +463,23 @@ mod window {
                 .expect("no adapter for this surface");
 
             let caps = surface.get_capabilities(&adapter);
+            let (format, color_space) =
+                surface_choice(&caps.format_capabilities).expect("no presentable surface format");
             println!("adapter: {}", adapter.get_info().name);
-            println!("surface formats: {:?}", caps.formats);
-            // wgpu 30 offers `SurfaceColorSpace` and `Surface::display_hdr_info`,
-            // but this build asks for neither yet: the port came first. That is
-            // where headroom would be queried and the transform chosen from it.
-            println!("output transform: Sdr (this build has no HDR surface path)");
+            println!("surface: {format:?} in {color_space:?}");
+            // The transform is still `Sdr` whatever the surface turned out to
+            // be. An extended-linear surface changes nothing on its own -- the
+            // output pass already writes linear -- so this step can be judged
+            // on whether the picture is unchanged, separately from the colour
+            // work that follows it.
+            println!("output transform: Sdr (nothing queries the display yet)");
 
             let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
             let size = window.inner_size();
-            let format = caps
-                .formats
-                .iter()
-                .copied()
-                .find(|f| f.is_srgb())
-                .unwrap_or(caps.formats[0]);
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
-                // Historical behaviour, which for an 8-bit sRGB format is sRGB.
-                // Choosing anything else is the HDR work, not the port.
-                color_space: wgpu::SurfaceColorSpace::Auto,
+                color_space,
                 width: size.width.max(1),
                 height: size.height.max(1),
                 present_mode: wgpu::PresentMode::AutoVsync,
