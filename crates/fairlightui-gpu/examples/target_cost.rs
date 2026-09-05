@@ -74,6 +74,7 @@ fn main() {
             materials: &mats,
             lighting: Lighting::STUDIO,
             transform: OutputTransform::Sdr,
+            white_scale: 1.0,
             glyphs: &empty,
         };
         for _ in 0..5 {

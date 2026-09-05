@@ -97,6 +97,12 @@ pub struct Args {
     /// Exit cleanly after this many frames. Exists so the shutdown path can be
     /// exercised without a human closing a window.
     pub frames: Option<u32>,
+    /// Present in SDR whatever the display offers.
+    ///
+    /// The only way to compare the two transforms on one panel in one sitting,
+    /// and the first thing to try when something looks wrong on an HDR display:
+    /// it says whether the colour or the surface is at fault.
+    pub sdr: bool,
 }
 
 /// How much larger than its natural size a scene opens by default.
@@ -116,6 +122,7 @@ impl Default for Args {
             zoom: DEFAULT_ZOOM,
             size: None,
             frames: None,
+            sdr: false,
         }
     }
 }
@@ -135,6 +142,7 @@ impl Args {
                 "--png" => a.png = it.next(),
                 "--dump" => a.dump = it.next(),
                 "--caps" => a.caps = true,
+                "--sdr" => a.sdr = true,
                 "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
                 "--zoom" => {
                     if let Some(z) = it.next().and_then(|v| v.parse::<f32>().ok())
@@ -231,8 +239,10 @@ pub fn run_with(args: Args, app: impl App + 'static) {
             display: &display,
             materials: &scene.materials,
             lighting: scene.lighting.scaled(fit.scale),
-            // A file is not a display, so there is no headroom to spend.
+            // A file is not a display, so there is no headroom to spend and
+            // nothing to anchor to.
             transform: OutputTransform::Sdr,
+            white_scale: 1.0,
             glyphs: &atlas,
         };
         let img = r.render_to_image(&frame, w, h);
@@ -324,7 +334,7 @@ fn report_capabilities() {
     println!();
     println!("display: this build cannot query headroom without a surface.");
     println!("         Open a window and it will report what the surface offers.");
-    let t = OutputTransform::select(&DisplayInfo::SDR);
+    let t = OutputTransform::select(&DisplayInfo::Sdr);
     println!("         With no headroom the transform is {t:?}.");
 }
 
@@ -413,6 +423,116 @@ mod window {
         renderer: Renderer,
         window: Arc<Window>,
         config: wgpu::SurfaceConfiguration,
+        /// Kept to re-ask the display what it can do. Nothing else needs it.
+        adapter: wgpu::Adapter,
+        present: Present,
+    }
+
+    /// Everything about presentation that depends on which display we are on.
+    ///
+    /// Held rather than recomputed per frame: asking costs a DXGI enumeration
+    /// and a `QueryDisplayConfig`, and the answer changes when the window moves
+    /// or the user touches a slider, not sixty times a second.
+    pub struct Present {
+        info: DisplayInfo,
+        format: wgpu::TextureFormat,
+        color_space: wgpu::SurfaceColorSpace,
+        transform: OutputTransform,
+        white_scale: f32,
+    }
+
+    impl State {
+        /// Re-ask the display and adopt the answer.
+        ///
+        /// Returns whether the surface itself changed, which is the caller's
+        /// cue to reconfigure. Turning HDR on in Settings while the window is
+        /// open moves us from an eight-bit surface to a float one, and that is
+        /// a new swapchain rather than a new uniform.
+        fn refresh_display(&mut self, force_sdr: bool) -> bool {
+            let caps = self.surface.get_capabilities(&self.adapter);
+            let next = Present::query(&self.surface, &self.adapter, &caps, force_sdr);
+            let moved = next.format != self.config.format
+                || next.color_space != self.config.color_space;
+            if moved {
+                self.config.format = next.format;
+                self.config.color_space = next.color_space;
+                println!("surface: {:?} in {:?}", next.format, next.color_space);
+            }
+            if next.transform != self.present.transform || next.white_scale != self.present.white_scale
+            {
+                println!(
+                    "output transform: {:?}, diffuse white at {:.2}x",
+                    next.transform, next.white_scale
+                );
+            }
+            self.present = next;
+            moved
+        }
+    }
+
+    impl Present {
+        /// Ask the display, then decide the surface and the transform together.
+        ///
+        /// They are one decision. The anchor only applies on an extended-linear
+        /// surface -- an `*Srgb` one already calls 1.0 the display's white and
+        /// the OS lifts SDR content itself, so applying it there would correct
+        /// twice -- and whether we take that surface depends on there being
+        /// headroom worth its bandwidth.
+        fn query(
+            surface: &wgpu::Surface<'static>,
+            adapter: &wgpu::Adapter,
+            caps: &wgpu::SurfaceCapabilities,
+            force_sdr: bool,
+        ) -> Present {
+            let info = if force_sdr {
+                DisplayInfo::Sdr
+            } else {
+                display_info(&surface.display_hdr_info(adapter))
+            };
+            let (format, color_space) =
+                surface_choice(&caps.format_capabilities, info.is_hdr_capable())
+                    .expect("no presentable surface format");
+            let white_scale = match color_space {
+                wgpu::SurfaceColorSpace::ExtendedSrgbLinear => info.scrgb_white_scale(),
+                _ => 1.0,
+            };
+            Present {
+                info,
+                format,
+                color_space,
+                transform: OutputTransform::select(&info),
+                white_scale,
+            }
+        }
+    }
+
+    /// What wgpu reports about the display, in the shape the toolkit decides on.
+    ///
+    /// The three shapes are disjoint because the platforms are. Apple reports
+    /// relative multipliers and no nits; Windows reports nits and no
+    /// multiplier; everything else -- Linux through either WSI, and the web --
+    /// reports nothing at all, which is not the same as reporting an SDR
+    /// display but leads to the same place.
+    fn display_info(hdr: &wgpu::DisplayHdrInfo) -> DisplayInfo {
+        if let Some(h) = hdr.headroom
+            && let (Some(potential), Some(current)) = (h.potential, h.current)
+        {
+            return DisplayInfo::Edr { potential, current };
+        }
+        if let Some(l) = hdr.luminance
+            && let (Some(max_nits), Some(max_full_frame_nits), Some(sdr_white_nits)) =
+                (l.max_nits, l.max_full_frame_nits, l.sdr_white_nits)
+        {
+            return DisplayInfo::Windows {
+                max_nits,
+                max_full_frame_nits,
+                sdr_white_nits,
+                // Windows derives this from the output's current colour space,
+                // so it is the live mode and not merely what the panel could do.
+                hdr_active: hdr.coarse.and_then(|c| c.high_dynamic_range).unwrap_or(false),
+            };
+        }
+        DisplayInfo::Sdr
     }
 
     impl Host {
@@ -463,23 +583,21 @@ mod window {
                 .expect("no adapter for this surface");
 
             let caps = surface.get_capabilities(&adapter);
-            let (format, color_space) =
-                surface_choice(&caps.format_capabilities).expect("no presentable surface format");
+            let present = Present::query(&surface, &adapter, &caps, self.args.sdr);
             println!("adapter: {}", adapter.get_info().name);
-            println!("surface: {format:?} in {color_space:?}");
-            // The transform is still `Sdr` whatever the surface turned out to
-            // be. An extended-linear surface changes nothing on its own -- the
-            // output pass already writes linear -- so this step can be judged
-            // on whether the picture is unchanged, separately from the colour
-            // work that follows it.
-            println!("output transform: Sdr (nothing queries the display yet)");
+            println!("display: {:?}", present.info);
+            println!("surface: {:?} in {:?}", present.format, present.color_space);
+            println!(
+                "output transform: {:?}, diffuse white at {:.2}x",
+                present.transform, present.white_scale
+            );
 
             let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
             let size = window.inner_size();
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format,
-                color_space,
+                format: present.format,
+                color_space: present.color_space,
                 width: size.width.max(1),
                 height: size.height.max(1),
                 present_mode: wgpu::PresentMode::AutoVsync,
@@ -496,7 +614,8 @@ mod window {
                 view_formats: vec![],
             };
             surface.configure(&renderer.device, &config);
-            self.state = Some(State { surface, last: None, renderer, window, config });
+            self.state =
+                Some(State { surface, last: None, renderer, window, config, adapter, present });
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -549,7 +668,20 @@ mod window {
                 WindowEvent::Resized(size) => {
                     state.config.width = size.width.max(1);
                     state.config.height = size.height.max(1);
+                    state.refresh_display(self.args.sdr);
                     state.surface.configure(&state.renderer.device, &state.config);
+                }
+                // Moving is how the window reaches a different display, and on
+                // Windows it is also the only notice a Win32 program gets that
+                // the HDR configuration may have changed. Neither event fires
+                // for the brightness slider alone -- Microsoft's answer to that
+                // is to poll `IDXGIFactory1::IsCurrent` every frame, which wgpu
+                // does not expose. The slider moves rarely; the window moving
+                // between a laptop panel and an external monitor does not.
+                WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    if state.refresh_display(self.args.sdr) {
+                        state.surface.configure(&state.renderer.device, &state.config);
+                    }
                 }
                 WindowEvent::RedrawRequested => {
                     let t = self.start.elapsed().as_secs_f32();
@@ -578,7 +710,8 @@ mod window {
                         display: &display,
                         materials: &scene.materials,
                         lighting: scene.lighting.scaled(fit.scale),
-                        transform: OutputTransform::Sdr,
+                        transform: state.present.transform,
+                        white_scale: state.present.white_scale,
                         glyphs: &atlas,
                     };
                     state.renderer.render(

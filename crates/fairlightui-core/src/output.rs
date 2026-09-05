@@ -10,48 +10,118 @@
 
 use crate::color::Color;
 
-/// What the display can currently show, in multiples of SDR white.
+/// What the display reports about itself.
 ///
-/// Both macOS and wgpu report headroom in these units: 1.0 means the display
-/// can show diffuse white and nothing brighter.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct DisplayInfo {
-    /// What the display could reach if it were in HDR mode.
+/// One variant per platform, each holding what that platform actually reports
+/// and nothing more. The alternative -- one struct of headroom numbers that
+/// every platform fills in somehow -- was tried and abandoned: it forces a
+/// meaning onto fields the platform has no concept of, and there is nowhere in
+/// it for the scRGB anchor, which is a real quantity on exactly one platform.
+/// See `botdocs/hdr-primer.md` §5.
+///
+/// The common currency is [`headrooms`](Self::headrooms), a pair of multiples
+/// of diffuse white. Each variant derives it differently.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum DisplayInfo {
+    /// An ordinary display with no headroom, and what we assume until asked.
+    #[default]
+    Sdr,
+    /// Apple EDR, which reports relative multipliers and no absolute nits.
     ///
-    /// On macOS this is `NSScreen.maximumPotentialExtendedDynamicRange-`
-    /// `ColorComponentValue`. It is the right value for the initial "can this
-    /// display do HDR at all" decision, because the current value only reports
-    /// real headroom once EDR content is already on screen.
-    pub potential_headroom: f32,
-    /// What is available right now.
+    /// The pair is not redundant. `current` only rises once EDR content is
+    /// already on screen, so a capable display reads 1.0 until something asks
+    /// for headroom -- gate on it and nothing ever asks. `potential` is the
+    /// capability and is what the decision is made on.
+    Edr {
+        /// `NSScreen.maximumPotentialExtendedDynamicRangeColorComponentValue`.
+        potential: f32,
+        /// `NSScreen.maximumExtendedDynamicRangeColorComponentValue`.
+        current: f32,
+    },
+    /// Windows, which reports absolute nits and whether HDR is live.
     ///
-    /// On macOS this is `NSScreen.maximumExtendedDynamicRange-`
-    /// `ColorComponentValue`, which is dynamic: it falls as SDR brightness
-    /// rises, since headroom is roughly peak brightness over SDR brightness.
-    pub current_headroom: f32,
-    /// The luminance of diffuse white, in nits. 100 is the sRGB reference.
-    pub sdr_white_nits: f32,
+    /// Everything here comes from DXGI: the three luminances from
+    /// `IDXGIOutput6::GetDesc1`, and `sdr_white_nits` from
+    /// `DISPLAYCONFIG_SDR_WHITE_LEVEL`, which is the user's "SDR content
+    /// brightness" slider and moves while the program runs.
+    Windows {
+        /// `MaxLuminance`: peak on a small patch.
+        max_nits: f32,
+        /// `MaxFullFrameLuminance`: what the panel sustains lit edge to edge.
+        /// Power and thermal limits can put this far below the peak.
+        max_full_frame_nits: f32,
+        /// What the OS renders diffuse white at, in nits.
+        sdr_white_nits: f32,
+        /// Whether the output is in an HDR colour space *right now*.
+        ///
+        /// Not "is capable". In SDR mode the panel still reports a peak above
+        /// its white, but that ratio is not headroom anything can drive.
+        hdr_active: bool,
+    },
 }
 
-impl Default for DisplayInfo {
-    fn default() -> Self {
-        DisplayInfo::SDR
-    }
-}
+/// What scRGB puts diffuse white at, in nits, by definition.
+///
+/// Windows fixes this: on an extended-linear surface in HDR mode, `1.0` is 80
+/// nits whatever the user has chosen, so content anchored at diffuse white has
+/// to be scaled up to meet them. Microsoft names the same number
+/// `D2D1_SCENE_REFERRED_SDR_WHITE_LEVEL`.
+pub const SCRGB_WHITE_NITS: f32 = 80.0;
 
 impl DisplayInfo {
-    /// An ordinary display with no headroom.
-    pub const SDR: DisplayInfo =
-        DisplayInfo { potential_headroom: 1.0, current_headroom: 1.0, sdr_white_nits: 100.0 };
+    /// Headroom as `(potential, current)`, in multiples of diffuse white.
+    ///
+    /// Windows reports no such pair, so it is derived: the small-patch peak is
+    /// the capability the HDR decision is made on, and the sustained full-frame
+    /// figure is what a UI can actually hold, since a UI is a large lit area
+    /// rather than a scattering of highlights. In SDR mode there is no headroom
+    /// to drive whatever the panel could do in principle.
+    ///
+    /// The nits come from the OS and are advisory, often EDID-sourced. A
+    /// nonsense `sdr_white_nits` would otherwise divide into a nonsense ratio,
+    /// so a non-positive or non-finite one reads as no headroom.
+    pub fn headrooms(&self) -> (f32, f32) {
+        match *self {
+            DisplayInfo::Sdr => (1.0, 1.0),
+            DisplayInfo::Edr { potential, current } => (potential, current),
+            DisplayInfo::Windows { hdr_active: false, .. } => (1.0, 1.0),
+            DisplayInfo::Windows { max_nits, max_full_frame_nits, sdr_white_nits, .. } => {
+                if !(sdr_white_nits > 0.0) || !sdr_white_nits.is_finite() {
+                    return (1.0, 1.0);
+                }
+                (max_nits / sdr_white_nits, max_full_frame_nits / sdr_white_nits)
+            }
+        }
+    }
 
     /// Whether the display is capable of HDR at all, whatever it is doing now.
     pub fn is_hdr_capable(&self) -> bool {
-        self.potential_headroom > 1.0
+        self.headrooms().0 > 1.0
     }
 
     /// Whether headroom is available right now.
     pub fn has_headroom_now(&self) -> bool {
-        self.current_headroom > 1.0
+        self.headrooms().1 > 1.0
+    }
+
+    /// What one unit of diffuse white is, in the units of an scRGB surface.
+    ///
+    /// **Only applies when presenting to an extended-linear surface.** On an
+    /// `*Srgb` surface 1.0 already means the display's white and the OS scales
+    /// SDR content itself; multiplying there would correct twice.
+    ///
+    /// Everywhere but Windows-in-HDR-mode this is 1. macOS EDR anchors 1.0 at
+    /// whatever the display currently calls white, so diffuse white is already
+    /// in the right place, and Windows in SDR mode does the same.
+    pub fn scrgb_white_scale(&self) -> f32 {
+        match *self {
+            DisplayInfo::Windows { hdr_active: true, sdr_white_nits, .. }
+                if sdr_white_nits > 0.0 && sdr_white_nits.is_finite() =>
+            {
+                sdr_white_nits / SCRGB_WHITE_NITS
+            }
+            _ => 1.0,
+        }
     }
 }
 
@@ -95,11 +165,16 @@ impl OutputTransform {
     /// user has raised SDR brightness until the headroom vanished. Selecting on
     /// the potential value and clamping to the current one covers both: we ask
     /// for HDR, and tone map to whatever we actually get.
+    ///
+    /// It reads differently on Windows and means the same thing. There the pair
+    /// is peak against sustained, so the decision is made on what the panel can
+    /// do and the curve is aimed at what it can hold.
     pub fn select(info: &DisplayInfo) -> OutputTransform {
-        if !info.is_hdr_capable() || info.potential_headroom < MIN_USEFUL_HEADROOM {
+        let (potential, current) = info.headrooms();
+        if potential < MIN_USEFUL_HEADROOM {
             return OutputTransform::Sdr;
         }
-        let headroom = info.current_headroom.max(1.0).min(info.potential_headroom);
+        let headroom = current.max(1.0).min(potential);
         if headroom < MIN_USEFUL_HEADROOM {
             // Capable, but nothing to spend right now. Stay SDR rather than
             // producing a washed-out near-unity HDR image.
@@ -276,16 +351,12 @@ mod tests {
 
     #[test]
     fn an_sdr_display_gets_the_sdr_transform() {
-        assert_eq!(OutputTransform::select(&DisplayInfo::SDR), OutputTransform::Sdr);
+        assert_eq!(OutputTransform::select(&DisplayInfo::Sdr), OutputTransform::Sdr);
     }
 
     #[test]
     fn a_capable_display_with_headroom_gets_hdr() {
-        let info = DisplayInfo {
-            potential_headroom: 4.0,
-            current_headroom: 3.0,
-            sdr_white_nits: 100.0,
-        };
+        let info = DisplayInfo::Edr { potential: 4.0, current: 3.0 };
         assert_eq!(OutputTransform::select(&info), OutputTransform::Hdr { headroom: 3.0 });
     }
 
@@ -293,33 +364,91 @@ mod tests {
     fn a_capable_display_with_no_headroom_right_now_falls_back() {
         // The macOS case the fallback exists for: the panel can do EDR, but
         // SDR brightness is high enough that nothing is left to spend.
-        let info = DisplayInfo {
-            potential_headroom: 4.0,
-            current_headroom: 1.0,
-            sdr_white_nits: 100.0,
-        };
+        let info = DisplayInfo::Edr { potential: 4.0, current: 1.0 };
         assert_eq!(OutputTransform::select(&info), OutputTransform::Sdr);
     }
 
     #[test]
     fn trivial_headroom_is_not_worth_a_mode_change() {
-        let info = DisplayInfo {
-            potential_headroom: 1.05,
-            current_headroom: 1.05,
-            sdr_white_nits: 100.0,
-        };
+        let info = DisplayInfo::Edr { potential: 1.05, current: 1.05 };
         assert_eq!(OutputTransform::select(&info), OutputTransform::Sdr);
+    }
+
+    /// A 1000-nit panel that sustains 400, with the slider at 200.
+    ///
+    /// Peak says HDR is worth it; sustained says how much of it a lit UI can
+    /// actually hold. Aiming the curve at 5.0 here would promise brightness
+    /// this panel gives up on as soon as the screen fills.
+    #[test]
+    fn windows_decides_on_peak_and_tone_maps_to_what_the_panel_sustains() {
+        let info = DisplayInfo::Windows {
+            max_nits: 1000.0,
+            max_full_frame_nits: 400.0,
+            sdr_white_nits: 200.0,
+            hdr_active: true,
+        };
+        assert_eq!(info.headrooms(), (5.0, 2.0));
+        assert_eq!(OutputTransform::select(&info), OutputTransform::Hdr { headroom: 2.0 });
+    }
+
+    /// The same panel with HDR switched off in Settings.
+    ///
+    /// It still reports a peak far above its white, and none of it is
+    /// reachable: the compositor is not in an HDR colour space.
+    #[test]
+    fn windows_in_sdr_mode_has_no_headroom_however_bright_the_panel_is() {
+        let info = DisplayInfo::Windows {
+            max_nits: 1000.0,
+            max_full_frame_nits: 400.0,
+            sdr_white_nits: 200.0,
+            hdr_active: false,
+        };
+        assert_eq!(info.headrooms(), (1.0, 1.0));
+        assert_eq!(OutputTransform::select(&info), OutputTransform::Sdr);
+        assert!(close(info.scrgb_white_scale(), 1.0));
+    }
+
+    /// scRGB anchors 1.0 at 80 nits, so meeting a 200-nit desktop is 2.5x.
+    #[test]
+    fn the_scrgb_anchor_lifts_diffuse_white_to_the_users_setting() {
+        let info = DisplayInfo::Windows {
+            max_nits: 1000.0,
+            max_full_frame_nits: 400.0,
+            sdr_white_nits: 200.0,
+            hdr_active: true,
+        };
+        assert!(close(info.scrgb_white_scale(), 2.5));
+    }
+
+    /// Nothing else has the anchor: EDR is already relative to current white.
+    #[test]
+    fn only_windows_needs_the_anchor() {
+        assert!(close(DisplayInfo::Sdr.scrgb_white_scale(), 1.0));
+        assert!(close(DisplayInfo::Edr { potential: 4.0, current: 3.0 }.scrgb_white_scale(), 1.0));
+    }
+
+    /// These numbers come from EDID by way of the OS and are advisory. A zero
+    /// white level would divide into infinite headroom and a scale of infinity.
+    #[test]
+    fn a_nonsense_white_level_is_not_treated_as_infinite_headroom() {
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            let info = DisplayInfo::Windows {
+                max_nits: 1000.0,
+                max_full_frame_nits: 400.0,
+                sdr_white_nits: bad,
+                hdr_active: true,
+            };
+            assert_eq!(info.headrooms(), (1.0, 1.0), "{bad}");
+            assert!(close(info.scrgb_white_scale(), 1.0), "{bad}");
+            assert_eq!(OutputTransform::select(&info), OutputTransform::Sdr, "{bad}");
+        }
     }
 
     #[test]
     fn current_headroom_is_clamped_to_potential() {
         // Reported values disagree in practice; never ask for more than the
         // display claims it could ever do.
-        let info = DisplayInfo {
-            potential_headroom: 2.0,
-            current_headroom: 9.0,
-            sdr_white_nits: 100.0,
-        };
+        let info = DisplayInfo::Edr { potential: 2.0, current: 9.0 };
         assert_eq!(OutputTransform::select(&info), OutputTransform::Hdr { headroom: 2.0 });
     }
 

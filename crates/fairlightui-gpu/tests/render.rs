@@ -96,6 +96,7 @@ fn shot(r: &mut Renderer, list: &DisplayList, transform: OutputTransform) -> Ima
         materials: &mats,
         lighting: Lighting::STUDIO,
         transform,
+        white_scale: 1.0,
         glyphs: &empty,
     };
     r.render_to_image(&frame, W, H)
@@ -129,7 +130,7 @@ fn f16_to_f32(bits: u16) -> f32 {
 /// the transfer function on write. This is the same trip through an
 /// `Rgba16Float` target, where nothing does — which is what makes it a check on
 /// what the output pass actually emits.
-fn centre_linear(r: &mut Renderer, list: &DisplayList) -> [f32; 4] {
+fn centre_linear(r: &mut Renderer, list: &DisplayList, white_scale: f32) -> [f32; 4] {
     let mats = materials();
     let empty = Default::default();
     let frame = Frame {
@@ -137,6 +138,7 @@ fn centre_linear(r: &mut Renderer, list: &DisplayList) -> [f32; 4] {
         materials: &mats,
         lighting: Lighting::STUDIO,
         transform: OutputTransform::Sdr,
+        white_scale,
         glyphs: &empty,
     };
     let format = wgpu::TextureFormat::Rgba16Float;
@@ -211,7 +213,7 @@ fn a_float_surface_carries_the_same_picture_as_an_srgb_one() {
         for hex in [0x4fc3f7u32, 0x101014, 0xc0c0c0] {
             let scene = one_rect(Color::hex(hex), Surface::FLAT);
             let srgb = shot(&mut r, &scene, OutputTransform::Sdr).pixel(W / 2, H / 2);
-            let linear = centre_linear(&mut r, &scene);
+            let linear = centre_linear(&mut r, &scene, 1.0);
             let encoded =
                 Color { r: linear[0], g: linear[1], b: linear[2], a: linear[3] }.to_srgb8();
             assert!(
@@ -219,6 +221,34 @@ fn a_float_surface_carries_the_same_picture_as_an_srgb_one() {
                 "{hex:#08x}: srgb surface {srgb:?}, float surface encodes to {encoded:?}"
             );
         }
+    });
+}
+
+/// The anchor is a plain multiply on the way out, and nothing else moves.
+///
+/// This is what lifts diffuse white to the user's paper white on Windows,
+/// where scRGB puts 1.0 at 80 nits. The property worth pinning is that it
+/// happens *after* the tone curve: the curve keeps working in multiples of
+/// diffuse white on every platform, and the anchor only restates the answer in
+/// the surface's units. If it ever moved ahead of the curve, the shoulder
+/// would compress a different set of values and this would stop being a clean
+/// ratio.
+#[test]
+fn the_white_anchor_scales_the_output_and_leaves_the_curve_alone() {
+    gpu_test!(r, {
+        let scene = one_rect(Color::hex(0x4fc3f7), Surface::FLAT);
+        let plain = centre_linear(&mut r, &scene, 1.0);
+        let lifted = centre_linear(&mut r, &scene, 2.5);
+        for c in 0..3 {
+            assert!(
+                (lifted[c] - plain[c] * 2.5).abs() < 1e-2,
+                "channel {c}: {} at 1x became {} at 2.5x",
+                plain[c],
+                lifted[c]
+            );
+        }
+        // Coverage is not light and must not be scaled with it.
+        assert!((lifted[3] - plain[3]).abs() < 1e-3, "alpha moved: {plain:?} -> {lifted:?}");
     });
 }
 
@@ -581,6 +611,7 @@ fn shoot_text(r: &mut Renderer, s: &str, size: f32) -> Option<Image> {
         materials: &mats,
         lighting: Lighting::STUDIO,
         transform: OutputTransform::Sdr,
+        white_scale: 1.0,
         glyphs: &atlas,
     };
     Some(r.render_to_image(&frame, W, H))
@@ -677,6 +708,7 @@ fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
             materials: &mats,
             lighting: Lighting::STUDIO,
             transform: OutputTransform::Sdr,
+            white_scale: 1.0,
             glyphs: &empty,
         };
         let img = r.render_to_image(&frame, W, H);
@@ -901,6 +933,7 @@ fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
                 materials: &mats,
                 lighting: Lighting::STUDIO,
                 transform: OutputTransform::Sdr,
+                white_scale: 1.0,
                 glyphs: &atlas,
             },
             W,
@@ -972,6 +1005,7 @@ fn shoot_glyph(r: &mut Renderer, curves: Vec<[f32; 6]>, bounds: [f32; 4], size: 
             materials: &mats,
             lighting: Lighting::STUDIO,
             transform: OutputTransform::Sdr,
+            white_scale: 1.0,
             glyphs: &atlas,
         },
         W,
@@ -1202,6 +1236,7 @@ fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
                 materials: &mats,
                 lighting: Lighting::STUDIO,
                 transform: OutputTransform::Sdr,
+                white_scale: 1.0,
                 glyphs: &empty,
             },
             W * 2,
@@ -1772,7 +1807,7 @@ fn shot_lit_as(
     let mats = materials();
     let empty = Default::default();
     r.render_to_image(
-        &Frame { display: list, materials: &mats, lighting, transform, glyphs: &empty },
+        &Frame { display: list, materials: &mats, lighting, transform, white_scale: 1.0, glyphs: &empty },
         W,
         H,
     )
@@ -2330,6 +2365,7 @@ fn a_glow_falls_off_smoothly_and_has_no_edge() {
                 materials: &mats,
                 lighting: Lighting { bloom_strength: 2.0, ..Lighting::STUDIO },
                 transform: OutputTransform::Sdr,
+                white_scale: 1.0,
                 glyphs: &empty,
             },
             S,
@@ -2396,6 +2432,7 @@ fn shot_at(r: &mut Renderer, list: &DisplayList, size: u32, rig: Lighting) -> Im
             materials: &mats,
             lighting: rig,
             transform: OutputTransform::Sdr,
+            white_scale: 1.0,
             glyphs: &empty,
         },
         size,

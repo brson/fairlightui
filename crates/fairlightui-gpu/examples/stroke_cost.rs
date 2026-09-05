@@ -143,6 +143,7 @@ fn time_ms(r: &mut Renderer, list: &DisplayList, iters: usize) -> f64 {
         materials: &mats,
         lighting: Lighting::STUDIO,
         transform: OutputTransform::Sdr,
+        white_scale: 1.0,
         glyphs: &empty,
     };
 

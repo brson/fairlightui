@@ -378,43 +378,101 @@ shader as a transliteration, and `DisplayInfo` is denominated in multiples of
 diffuse white — which is exactly the unit headroom is measured in.
 
 `OutputTransform::select` implements a two-value rule: decide *whether* to go
-HDR from `potential_headroom`, then tone map to `current_headroom` clamped into
-`[1.0, potential]`. That rule is a direct encoding of the macOS ramp behaviour
-described above.
+HDR from the potential headroom, then tone map to the current one clamped into
+`[1.0, potential]`. That rule was written from the macOS ramp behaviour, and it
+turns out to say something true on Windows too.
 
-What is not done: the surface is configured `SurfaceColorSpace::Auto`,
-`Surface::display_hdr_info` is never called, and the render loop hardcodes
-`OutputTransform::Sdr`. wgpu 30 (which we are now on) has the APIs; nothing
-calls them.
+### What was built, 2026-09-05
 
-### The decision that is open
+`DisplayInfo` is an enum with one variant per platform, each holding what that
+platform reports and nothing else:
 
-`DisplayInfo`'s two fields are macOS's two fields. Windows does not have that
-pair — it has a peak, a sustained peak, and a user preference, from which a
-headroom is *computed*, and it additionally needs the 80-nit scale that macOS
-has no concept of.
+```rust
+pub enum DisplayInfo {
+    Sdr,
+    Edr { potential: f32, current: f32 },
+    Windows { max_nits: f32, max_full_frame_nits: f32,
+              sdr_white_nits: f32, hdr_active: bool },
+}
+```
 
-The direction chosen is to keep the platform metrics distinct rather than force
-Windows into the macOS pair: store what each OS actually reports, and compute
-the transform per platform. That costs a slightly larger type and a little
-per-OS code, and it buys never having to ask what a field means on a platform
-that does not have that concept — and it leaves room for the 80-nit scale,
-which genuinely has nowhere to live in the current struct.
+The alternative — one struct of headroom numbers every platform fills in
+somehow — was rejected because it forces a meaning onto fields the platform has
+no concept of, and because there is nowhere in it for the scRGB anchor, which is
+a real quantity on exactly one platform.
 
-Linux is a third shape again, and the measurements above sharpen what it needs.
-wgpu hands us nothing, so the numbers have to come from the colour-management
-protocol directly, and the anchor is not read but *declared*, in the
-`reference_lum` of the image description we attach. Both hold on every
-compositor. What varies is the encoding: on KWin or Hyprland the scRGB surface
-exists and the Windows shape of the problem mostly carries over, while on Mutter
-the only reachable encoding is PQ, which adds an encode step and a tone map to a
-ceiling nobody will tell us. So the Linux arm is not one target but a
-capability check with two arms behind it — another argument for keeping the
-platform metrics distinct rather than forcing them into one struct.
+`headrooms()` is the common currency, a `(potential, current)` pair in multiples
+of diffuse white. On Windows the pair is *peak against sustained*:
+`max_nits / sdr_white_nits` decides whether HDR is worth having, and
+`max_full_frame_nits / sdr_white_nits` is what the curve aims at, because a UI
+is a large lit area rather than a scattering of highlights. In SDR mode the pair
+is `(1.0, 1.0)` whatever the panel claims — the peak is real and none of it is
+reachable.
 
-The concrete questions that follow are which ceiling feeds the tone curve, where
-the scale factor is applied, how often the display is re-queried, and what the
-type looks like. Those are next.
+`scrgb_white_scale()` is the anchor, and it is 1.0 everywhere but Windows in HDR
+mode. **It applies only on an extended-linear surface**: on an `*Srgb` one the
+OS already treats 1.0 as display white and lifts SDR content itself, so applying
+it there would correct twice. The view therefore decides the surface and the
+anchor together, in `Present::query`.
+
+In the renderer it is `Frame::white_scale`, a uniform multiplied in `output_fs`
+*after* the tone curve. That ordering is the point: the curve and the headroom
+both work in multiples of diffuse white on every platform, and the anchor is the
+one step that knows what the surface calls white. A test pins the ratio and
+checks alpha does not move with it, which is what would break if the multiply
+ever drifted ahead of the curve.
+
+Surface selection is `fairlightui_gpu::surface_choice`, which prefers
+`Rgba16Float` in `ExtendedSrgbLinear` and falls back to the `*Srgb` path. It
+takes the headroom as an argument: sixteen bits per channel is twice the
+bandwidth and buys nothing on a display that cannot exceed its own white, so an
+SDR panel and `--sdr` both keep the cheaper surface. HDR10 is never chosen —
+see §4.
+
+The display is re-queried on resize, on move, and on a scale-factor change, and
+the surface is reconfigured if the answer changed the format or colour space.
+Turning HDR on in Settings while the window is open is a new swapchain, not a
+new uniform. Microsoft's advice for a Win32 program is to poll
+`IDXGIFactory1::IsCurrent` every frame, which wgpu does not expose; the gap that
+leaves is the brightness slider moving with the window stationary.
+
+`--sdr` forces the SDR path whatever the display offers. It exists because
+comparing the two transforms on one panel in one sitting is otherwise
+impossible, and because it separates "the colour is wrong" from "the surface is
+wrong" in one run.
+
+### What wgpu turned out to give us
+
+More than expected, and it removed the need for a `windows` crate dependency
+entirely. `Surface::display_hdr_info` on Windows fills `luminance` from
+`IDXGIOutput6::GetDesc1` *and* `sdr_white_nits` from
+`DISPLAYCONFIG_SDR_WHITE_LEVEL` — wgpu makes the `QueryDisplayConfig` call
+itself. `coarse.high_dynamic_range` is derived from
+`DXGI_OUTPUT_DESC1::ColorSpace`, so despite the conservative wording on the
+field it is the *live* HDR mode on Windows and not merely capability, which is
+exactly the bit the anchor branches on.
+
+Off Windows and off Apple it reports nothing: on Linux `DisplayHdrInfo` is built
+from an `Option<DxgiHdrSource>` that is `None`, so every field including
+`headroom` and `coarse` comes back `None`. That maps to `DisplayInfo::Sdr`,
+which is not the same statement as "this display is SDR" but leads to the same
+place, and is the honest answer while nothing plumbs the Wayland protocol
+through.
+
+### Still open
+
+Nothing has been seen on an HDR display. The numbers, the branch and the
+multiply are all under test; whether the result *looks* right — whether
+`MIN_USEFUL_HEADROOM` is set sensibly, whether the rolloff shoulder suits a
+control surface, whether emitters read as emitting rather than merely bright —
+is not something a test can answer.
+
+Linux remains a third shape. wgpu hands us nothing, so the numbers would have to
+come from the colour-management protocol directly, and the anchor there is not
+read but *declared*, in the `reference_lum` of the image description. On KWin or
+Hyprland the scRGB surface exists and the Windows shape mostly carries over; on
+Mutter the only reachable encoding is PQ, which needs an encoder we have not
+written.
 
 ## 9. Glossary
 

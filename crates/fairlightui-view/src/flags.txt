@@ -3,5 +3,6 @@
   --png FILE        render one frame, write a PNG, exit
   --dump FILE       write the scene as a .flui file, exit
   --caps            report the graphics adapters, exit
+  --sdr             present in SDR even where the display offers headroom
   --frames N        exit cleanly after N frames
   -h, --help        this message

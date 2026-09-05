@@ -37,6 +37,10 @@ struct Globals {
     bloom_radius: f32,
     specular: f32,
     relief: f32,
+    // What one unit of diffuse white is in the target's units. 1.0 everywhere
+    // but an scRGB surface on Windows in HDR mode, where the OS puts 1.0 at 80
+    // nits and the user's white is higher. Applied after the tone curve.
+    white_scale: f32,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -702,6 +706,11 @@ fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
     } else if (globals.output_mode == 1u) {
         mapped = hdr_rolloff(c.rgb, globals.headroom);
     }
+    // The anchor, last. Everything above works in multiples of diffuse white,
+    // which is the unit the tone curve and the headroom are both stated in;
+    // this is the one step that knows what the surface calls white. Doing it
+    // here rather than earlier keeps the curve identical on every platform.
+    mapped = mapped * globals.white_scale;
     // Alpha carries coverage: zero where no geometry was drawn. That is real
     // information -- tests use it to assert nothing rendered, and a plugin
     // host may want to composite. Deciding what an uncovered pixel should

@@ -61,6 +61,17 @@ pub struct Frame<'a> {
     pub materials: &'a MaterialTable,
     pub lighting: Lighting,
     pub transform: OutputTransform,
+    /// What one unit of diffuse white is, in the target's units.
+    ///
+    /// A property of the surface rather than of the scene, and 1.0 everywhere
+    /// except an scRGB surface on Windows in HDR mode, where the OS anchors 1.0
+    /// at 80 nits and diffuse white has to be lifted to the user's setting.
+    /// [`DisplayInfo::scrgb_white_scale`] computes it; rendering to an image
+    /// wants 1.0. Applied last, after the tone curve, so the curve keeps
+    /// working in multiples of diffuse white wherever it runs.
+    ///
+    /// [`DisplayInfo::scrgb_white_scale`]: fairlightui_core::output::DisplayInfo::scrgb_white_scale
+    pub white_scale: f32,
     /// Glyphs to draw. Empty renders no text, which is what happens when no
     /// font is available.
     pub glyphs: &'a GlyphAtlas,
@@ -84,8 +95,7 @@ struct Globals {
     bloom_radius: f32,
     specular: f32,
     relief: f32,
-    // A uniform buffer's size must be a multiple of 16.
-    _pad1: [f32; 1],
+    white_scale: f32,
 }
 
 #[repr(C)]
@@ -780,18 +790,20 @@ pub async fn best_adapter(
 /// reported on Windows and not reported at all on Linux. See
 /// `botdocs/hdr-primer.md` §4.
 ///
-/// Choosing the wide surface is unconditional here. Whether to fall back to
-/// eight bits when the display turns out to have no headroom — halving the
-/// bandwidth of a surface that cannot show anything extra — is a question for
-/// when the headroom is known, which is where the display query lands next.
+/// `wide` asks for the extended surface, and should be false when the display
+/// has no headroom to show anything extra. Sixteen bits per channel is twice
+/// the bandwidth of eight, and buys nothing on a display that cannot exceed its
+/// own white — so an SDR panel, or one whose owner passed `--sdr`, keeps the
+/// cheaper surface and the path this program has always taken.
 pub fn surface_choice(
     offered: &[wgpu::SurfaceFormatCapabilities],
+    wide: bool,
 ) -> Option<(wgpu::TextureFormat, wgpu::SurfaceColorSpace)> {
     let extended = offered.iter().find(|c| {
         c.format == wgpu::TextureFormat::Rgba16Float
             && c.color_spaces.contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
     });
-    if let Some(c) = extended {
+    if let Some(c) = extended.filter(|_| wide) {
         return Some((c.format, wgpu::SurfaceColorSpace::ExtendedSrgbLinear));
     }
     offered
@@ -1422,6 +1434,7 @@ impl Renderer {
                 OutputTransform::Linear => 2,
             },
             headroom: frame.transform.headroom(),
+            white_scale: frame.white_scale,
             ao_strength: frame.lighting.ao_strength,
             ao_radius: frame.lighting.ao_radius,
             bloom_strength: frame.lighting.bloom_strength,
@@ -1429,7 +1442,6 @@ impl Renderer {
             bloom_radius: frame.lighting.bloom_radius,
             specular: frame.lighting.specular,
             relief: frame.lighting.relief,
-            _pad1: [0.0; 1],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         let instances = build_instances(frame.display, frame.materials);
@@ -2048,7 +2060,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            surface_choice(&offered),
+            surface_choice(&offered, true),
             Some((wgpu::TextureFormat::Rgba16Float, wgpu::SurfaceColorSpace::ExtendedSrgbLinear))
         );
     }
@@ -2066,7 +2078,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            surface_choice(&offered),
+            surface_choice(&offered, true),
             Some((wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpace::Srgb))
         );
     }
@@ -2080,7 +2092,7 @@ mod tests {
             offer(wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::SurfaceColorSpaces::SRGB),
         ];
         assert_eq!(
-            surface_choice(&offered),
+            surface_choice(&offered, true),
             Some((wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::SurfaceColorSpace::Srgb))
         );
     }
@@ -2089,7 +2101,24 @@ mod tests {
     #[test]
     fn a_surface_with_no_srgb_format_chooses_nothing() {
         let offered = [offer(wgpu::TextureFormat::Bgra8Unorm, wgpu::SurfaceColorSpaces::SRGB)];
-        assert_eq!(surface_choice(&offered), None);
+        assert_eq!(surface_choice(&offered, true), None);
+    }
+
+    /// A display with no headroom, or `--sdr`, keeps the cheaper surface even
+    /// where the extended one is on offer -- which on Windows is always.
+    #[test]
+    fn without_headroom_the_float_surface_is_not_worth_its_bandwidth() {
+        let offered = [
+            offer(wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpaces::SRGB),
+            offer(
+                wgpu::TextureFormat::Rgba16Float,
+                wgpu::SurfaceColorSpaces::SRGB | wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR,
+            ),
+        ];
+        assert_eq!(
+            surface_choice(&offered, false),
+            Some((wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpace::Srgb))
+        );
     }
 
     /// A dashed line: many short strokes, so the path has many *ends*. Band

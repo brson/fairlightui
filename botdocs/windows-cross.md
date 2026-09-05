@@ -133,12 +133,17 @@ name anyway and then reads `link` as an input file.
 
 `/tmp/winbin` and the xwin cache do not survive the container.
 
-## The binary is still SDR, but no longer for want of an API
+## The binary asks for HDR now
 
-We are on wgpu 30 as of 2026-09-03. The binary remains SDR because nothing asks
-for anything else: the surface is configured with `SurfaceColorSpace::Auto` and
-`Surface::display_hdr_info` is never called. Wiring those up is the next piece
-of work, and the section below is the map for it.
+As of 2026-09-05 the viewer queries the display, picks an extended-linear
+surface where there is headroom worth the bandwidth, drives the transform from
+what it finds, and lifts diffuse white to the user's setting. What has *not*
+happened is anyone looking at it on an HDR panel. `botdocs/hdr-primer.md` §8 has
+the shape of what was built and what is still open; the rest of this section is
+the wgpu-30 background it was built on.
+
+`--sdr` forces the old path, which is the first thing to reach for if something
+looks wrong: it says whether the fault is the colour or the surface.
 
 For the record, what wgpu 24 could not do: `SurfaceConfiguration` carried no
 colour-space field, and the dx12 backend never called `SetColorSpace1`, so the
