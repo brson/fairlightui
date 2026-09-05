@@ -145,6 +145,32 @@ the wgpu-30 background it was built on.
 `--sdr` forces the old path, which is the first thing to reach for if something
 looks wrong: it says whether the fault is the colour or the surface.
 
+### Opening on the HDR display
+
+Windows has no per-application setting for which display a window opens on. It
+knows only which display is *primary*, so on a mixed SDR/HDR desktop a window
+lands on the SDR one and has to be dragged. Dragging does work -- the move
+re-queries the display and reconfigures the swapchain, which is how the HDR path
+was first seen -- but it is not a way to start.
+
+`--display SPEC` takes an index or any part of the monitor's name, and defaults
+to `FAIRLIGHTUI_DISPLAY`. That variable is where the machine-specific answer
+belongs: set it once and every host built on `fairlightui-view` obeys it,
+with nothing about this desk compiled into anything.
+
+```
+FAIRLIGHTUI_DISPLAY=DISPLAY2 just view-win
+just view-win --display '?'      # any unmatched spec lists what is available
+```
+
+Names on Windows are the adapter and output (`\\.\DISPLAY2`), not anything
+printed on the bezel, which is why matching is case-insensitive and on a
+substring. The other answer, with no code at all, is to make the HDR panel
+primary in Settings -- correct, and it moves every other window too.
+
+Positioning is ignored on Wayland, where placing your own window is not
+permitted. Windows and X11 honour it.
+
 For the record, what wgpu 24 could not do: `SurfaceConfiguration` carried no
 colour-space field, and the dx12 backend never called `SetColorSpace1`, so the
 swapchain got DXGI's default sRGB space whatever format was configured. The

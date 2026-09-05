@@ -46,6 +46,18 @@ fn the_output_flags_are_read() {
 }
 
 #[test]
+fn the_presentation_flags_are_read() {
+    let a = args(&["--sdr", "--display", "DISPLAY2"]);
+    assert!(a.sdr);
+    assert_eq!(a.display.as_deref(), Some("DISPLAY2"));
+    // Absent, they are absent: `--display` falls back to the environment, and
+    // it must be able to tell "not asked" from "asked for something".
+    let a = args(&[]);
+    assert!(!a.sdr);
+    assert_eq!(a.display, None);
+}
+
+#[test]
 fn a_positional_argument_is_a_scene_path() {
     // `run` rejects it and the viewer consults it; either way it must not be
     // mistaken for a flag's value.

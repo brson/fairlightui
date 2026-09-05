@@ -97,6 +97,18 @@ pub struct Args {
     /// Exit cleanly after this many frames. Exists so the shutdown path can be
     /// exercised without a human closing a window.
     pub frames: Option<u32>,
+    /// Which monitor to open on: an index, or part of the monitor's name.
+    ///
+    /// Windows has no per-application setting for this -- it knows only which
+    /// display is primary -- so a window opens where the OS puts it, and on a
+    /// mixed SDR/HDR desktop that is usually the wrong one. Defaults to
+    /// `FAIRLIGHTUI_DISPLAY`, which is where a machine-specific answer belongs:
+    /// set it once in a shell profile and every host built on this obeys it.
+    ///
+    /// A spec that matches nothing lists what is available and opens where the
+    /// OS wanted, which is what makes `--display ?` the way to read the names.
+    /// Ignored on Wayland, where placing your own window is not permitted.
+    pub display: Option<String>,
     /// Present in SDR whatever the display offers.
     ///
     /// The only way to compare the two transforms on one panel in one sitting,
@@ -122,6 +134,7 @@ impl Default for Args {
             zoom: DEFAULT_ZOOM,
             size: None,
             frames: None,
+            display: None,
             sdr: false,
         }
     }
@@ -131,7 +144,12 @@ impl Args {
     /// Parse this process's arguments, printing `prelude` then [`FLAGS`] and
     /// exiting on `--help`.
     pub fn parse(prelude: &str) -> Args {
-        Args::parse_from(std::env::args().skip(1), prelude)
+        let mut a = Args::parse_from(std::env::args().skip(1), prelude);
+        // The flag wins; the variable is the standing preference behind it.
+        if a.display.is_none() {
+            a.display = std::env::var("FAIRLIGHTUI_DISPLAY").ok().filter(|s| !s.is_empty());
+        }
+        a
     }
 
     pub fn parse_from(args: impl IntoIterator<Item = String>, prelude: &str) -> Args {
@@ -143,6 +161,7 @@ impl Args {
                 "--dump" => a.dump = it.next(),
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,
+                "--display" => a.display = it.next(),
                 "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
                 "--zoom" => {
                     if let Some(z) = it.next().and_then(|v| v.parse::<f32>().ok())
@@ -506,6 +525,82 @@ mod window {
         }
     }
 
+    /// Which monitor a `--display` spec names, by index or by part of its name.
+    ///
+    /// Names are matched case-insensitively and on a substring, because what
+    /// the OS calls a monitor is long, punctuated, and not worth typing: on
+    /// Windows it is the adapter and output rather than anything on the bezel.
+    /// Index is offered as well because a monitor may report no name at all.
+    fn monitor_for(spec: &str, names: &[Option<String>]) -> Option<usize> {
+        if let Ok(i) = spec.parse::<usize>() {
+            return (i < names.len()).then_some(i);
+        }
+        let want = spec.to_lowercase();
+        names
+            .iter()
+            .position(|n| n.as_deref().is_some_and(|n| n.to_lowercase().contains(&want)))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::monitor_for;
+
+        fn names() -> Vec<Option<String>> {
+            vec![
+                Some(r"\\.\DISPLAY1".into()),
+                Some(r"\\.\DISPLAY2".into()),
+                None,
+            ]
+        }
+
+        #[test]
+        fn a_display_is_named_by_index_or_by_part_of_its_name() {
+            assert_eq!(monitor_for("1", &names()), Some(1));
+            assert_eq!(monitor_for("display2", &names()), Some(1));
+            assert_eq!(monitor_for("DISPLAY1", &names()), Some(0));
+        }
+
+        #[test]
+        fn an_index_past_the_end_matches_nothing() {
+            // Rather than the last display, which would silently open somewhere
+            // the caller did not ask for after a monitor was unplugged.
+            assert_eq!(monitor_for("9", &names()), None);
+        }
+
+        #[test]
+        fn an_unnamed_display_is_reachable_by_index_only() {
+            assert_eq!(monitor_for("2", &names()), Some(2));
+            assert_eq!(monitor_for("unnamed", &names()), None);
+        }
+
+        /// `--display ?` is how the names get listed, and it works by matching
+        /// nothing at all.
+        #[test]
+        fn a_question_mark_matches_nothing() {
+            assert_eq!(monitor_for("?", &names()), None);
+        }
+    }
+
+    /// Where to put a `w` by `h` logical window to centre it on `monitor`.
+    ///
+    /// Physical, because a monitor's position only exists in physical pixels --
+    /// logical coordinates are per-monitor once two displays scale differently,
+    /// which on a mixed desktop they invariably do.
+    fn centred_on(
+        monitor: &winit::monitor::MonitorHandle,
+        w: u32,
+        h: u32,
+    ) -> winit::dpi::PhysicalPosition<i32> {
+        let scale = monitor.scale_factor();
+        let size = monitor.size();
+        let at = monitor.position();
+        let free = |extent: u32, want: f64| ((extent as f64 - want) / 2.0).max(0.0) as i32;
+        winit::dpi::PhysicalPosition::new(
+            at.x + free(size.width, f64::from(w) * scale),
+            at.y + free(size.height, f64::from(h) * scale),
+        )
+    }
+
     /// What wgpu reports about the display, in the shape the toolkit decides on.
     ///
     /// The three shapes are disjoint because the platforms are. Apple reports
@@ -572,9 +667,26 @@ mod window {
                 return;
             }
             let (w, h) = self.args.target(self.natural);
-            let attrs = Window::default_attributes()
+            let mut attrs = Window::default_attributes()
                 .with_title(self.app.title().to_string())
                 .with_inner_size(winit::dpi::LogicalSize::new(w, h));
+            if let Some(spec) = self.args.display.as_deref() {
+                let monitors: Vec<_> = event_loop.available_monitors().collect();
+                let names: Vec<_> = monitors.iter().map(|m| m.name()).collect();
+                match monitor_for(spec, &names) {
+                    Some(i) => {
+                        let m = &monitors[i];
+                        println!("opening on display {i}: {}", names[i].as_deref().unwrap_or("?"));
+                        attrs = attrs.with_position(centred_on(m, w, h));
+                    }
+                    None => {
+                        eprintln!("no display matches {spec:?}; opening where the system puts it");
+                        for (i, name) in names.iter().enumerate() {
+                            eprintln!("  {i}: {}", name.as_deref().unwrap_or("(unnamed)"));
+                        }
+                    }
+                }
+            }
             let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
 
             let instance = wgpu::Instance::default();

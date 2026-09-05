@@ -4,5 +4,7 @@
   --dump FILE       write the scene as a .flui file, exit
   --caps            report the graphics adapters, exit
   --sdr             present in SDR even where the display offers headroom
+  --display SPEC    open on this monitor: an index, or part of its name
+                    (default FAIRLIGHTUI_DISPLAY; --display ? lists them)
   --frames N        exit cleanly after N frames
   -h, --help        this message
