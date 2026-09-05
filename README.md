@@ -48,6 +48,8 @@ Everything is in `botdocs/`.
   building a UI on it.
 - `fairlightui-demos.md` — putting your own app in front of it.
 - `fairlightui-language.md` — the `.fui` document language.
+- `fairlightui-language-primer.md` — how to write a `.fui`, with the closed
+  lists: materials, profiles, roles, flags, functions, theme names.
 - `fairlightui-bibliography.md` — the reading behind the rendering.
 - `report-custom-ui-toolkit.md`, `report-slint-material-metadata.md` — the two
   reports that led here.

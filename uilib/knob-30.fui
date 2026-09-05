@@ -1,0 +1,25 @@
+// A 30x30 knob, the smallest cell of the grid.
+//
+// The design grid divides a 1920x1080 window evenly in both directions, so
+// every control is a multiple of the 30px cell: 30, 40, 60, 120. This file is
+// one cell, and the knob fills it edge to edge -- spacing between controls
+// belongs to whatever lays them out, not to the control.
+//
+// Today it is a circle: a domed disc, lit by the studio rig. Everything a knob
+// needs beyond that -- pointer, ring, detent, gesture -- goes on top of this.
+
+lighting {
+    key_azimuth:   -25deg
+    key_elevation: 55deg
+    key_intensity: 1.05
+    ambient:       0.14
+    exposure:      1.0
+    normalize
+}
+
+scene 30 x 30 albedo:theme.bg {
+    stack size:(30, 30) radius:15px
+          albedo:theme.knob_surface
+          material:anodised-aluminium
+          elevation:4px profile:dome
+}

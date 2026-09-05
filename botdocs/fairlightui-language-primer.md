@@ -1,0 +1,563 @@
+# fairlightui — a `.fui` primer
+
+How to write a document. The audience is someone laying out a control, not
+someone working on the interpreter; for why the language is shaped this way,
+and for the milestones it was built against, see
+`botdocs/fairlightui-language.md`.
+
+Everything here is checked against `crates/fairlightui-lang` as built. Where a
+list is closed — materials, profiles, roles, flags, functions — the list in this
+document is the whole list.
+
+---
+
+## 1. Running one
+
+```sh
+cargo run -p fairlightui-view -- uilib/knob-30.fui
+cargo run -p fairlightui-view -- uilib/knob-30.fui --zoom 8
+cargo run -p fairlightui-view -- uilib/knob-30.fui --png out.png   # no display
+cargo run -p fairlightui-view -- uilib/knob-30.fui --dump out.flui
+```
+
+| flag | |
+| --- | --- |
+| `--zoom N` | open at N times the scene's natural size |
+| `--size WxH` | open at exactly this size, overriding `--zoom` |
+| `--png FILE` | render one frame, write a PNG, exit |
+| `--dump FILE` | write the scene as a `.flui`, exit |
+| `--caps` | report the graphics adapters, exit |
+| `--sdr` | present in SDR even where the display offers headroom |
+| `--display SPEC` | open on this monitor: an index, or part of its name |
+| `--display list` | list the displays and exit |
+| `--frames N` | exit cleanly after N frames |
+
+`FAIRLIGHTUI_DISPLAY` is the standing preference behind `--display`.
+
+The window reloads when the file's mtime moves — polled, not watched — so the
+loop is: save, look. A parse or evaluation error mid-edit is a normal state
+rather than an exception: the window keeps drawing the last good scene and stays
+live, and the diagnostic is printed **to the terminal**, once, not sixty times a
+second. The in-window error overlay described in `fairlightui-language.md` §9 is
+not built; watch stderr.
+
+Two consequences of the reload being a fresh `Document::open`: a document that
+is broken when the viewer starts exits with the diagnostic before a window
+opens, and **a successful reload starts the model over**, because preserving
+values across an edited `model` block would mean guessing which slots are the
+same ones.
+
+---
+
+## 2. The shape of a document
+
+Six top-level blocks. All are optional except `scene`:
+
+```
+lighting { ... }        // the rig
+materials { ... }       // extra entries in the material table
+palette { ... }         // named colours
+model { ... }           // the state this document owns
+let name = expr         // a document-level binding, any number of them
+scene W x H prop* { ... }
+```
+
+A second `scene` is an error; a repeated `lighting`, `materials`, `palette` or
+`model` block silently replaces the first, which is worth knowing because it
+looks like it should merge.
+
+Order does not matter to the parser, but the evaluator has one: `materials`
+resolves once at load, then `model`'s initial values, then `palette`, then the
+`let`s in the order written, then `lighting`, then the tree. A palette entry can
+read the model; a `let` can read the palette and any earlier `let`.
+
+Comments are `//` to end of line and `/* */`.
+
+The smallest whole program:
+
+```
+model { gain: 0.5 }
+
+scene 200 x 200 albedo:theme.bg {
+    column pin:0 justify:center align:center {
+        knob id:gain bind:model.gain label:"GAIN"
+             accent:theme.accent_input size:100px range:-36db .. 36db
+    }
+}
+```
+
+---
+
+## 3. Elements
+
+Four structural elements, which are the layout modes. Any of them can paint, so
+a panel and a layout box are the same thing:
+
+```
+row     column     stack     scene
+```
+
+Three drawing leaves:
+
+```
+text "RESPONSE" size:9px weight:700 tracking:1.0 albedo:theme.text_label
+path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #ffffff) cap:round
+columns data:model.waveform albedo:theme.text_label h:80
+```
+
+And eight widgets from `fairlightui-widgets`:
+
+```
+panel   knob   slider   response_slider   meter   stereo_meter   button   heading
+```
+
+Those fourteen names are the whole element vocabulary. Anything else is
+`` `foo` is not an element ``.
+
+### Properties every element understands
+
+**Layout** — `w` `h` `size` `min_w` `min_h` `max_w` `max_h` `at` `pin` `pin_x`
+`margin` `padding` `gap` `align` `justify` `grow` `shrink` `wrap` `aspect`
+`square` `place_x` `place_y` `clip` `visible`
+
+**Paint** — `albedo` `emission` `radius` `border`
+
+**Surface** — `material` `elevation` `profile` `dim`
+
+**Semantics** — `role` `label` `travel` `wheel` `id` `bind`
+
+Understood by *structural elements and drawing leaves*. A widget builds its own
+subtree and reads only its own properties — see §10.
+
+| property | takes | notes |
+| --- | --- | --- |
+| `size` | one or two lengths | `size:40` is a square; on a `text` it is the type size, never the box |
+| `at` | `(x, y)` | absolute, from the parent's top left |
+| `pin` | 1, 2 or 4 lengths | absolute on all four edges: `pin:0` fills the parent |
+| `pin_x` | `(left, right)` | absolute horizontally only |
+| `padding`, `margin` | 1, 2 or 4 lengths | `(8, 4)` is x then y |
+| `align` | `stretch` `start` `center` `end` | across the axis; on a `text` it is `left` `center` `right` for the glyphs |
+| `justify` | `start` `center` `end` `space_between` | along the axis |
+| `radius` | a length | uniform; per-corner radii are not expressible |
+| `border` | `(width, colour)` | |
+| `dim` | 0..1 | turns a whole subtree down, diffuse and specular and emission together, and multiplies down the tree. Greying out is `dim:0.4`, never a paler colour |
+| `visible` | bool | |
+
+A bare number in a length position is logical pixels; `%` is a fraction of the
+parent's inner box.
+
+### What each element adds
+
+| element | its own properties |
+| --- | --- |
+| `text` | a positional string, or `text:`; `size` (type, default 12), `weight` (400), `tracking` (0), `align`, `valign` |
+| `path` | `d`, `fill`, `stroke:(width, colour)`, `cap`. Needs a fill, a stroke, or both |
+| `columns` | `data` |
+| `panel` | `inset` (flag) |
+| `knob` | `id` (required), `label`, `accent`, `value`, `size` (100), `range` |
+| `slider` | `id` (required), `label`, `unit`, `value`, `range`, `scale` |
+| `response_slider` | `id` (required), `value`, `scale` |
+| `meter` | `accent`, `level`, `top_down`, `width` (24) |
+| `stereo_meter` | `label`, `accent`, `left`, `right`, `top_down`, `marks`, `scale` |
+| `button` | a positional string, or `text:`; `id` (required), `value`, `active`, `scale` |
+| `heading` | a positional string, or `text:`; `size` (9), `tracking` (1.0), `albedo` |
+
+`path`'s `d` is an SVG-ish string in a normalized 0-to-1 viewbox mapped onto the
+node's resolved rect. Supported commands are `M`, `L`, `Q`, `C` and `Z`, and
+nothing else.
+
+`columns`' `data` is a flat list of numbers — a series about the baseline, so a
+positive sample draws above the centre line — or a list of `{ lo: .. hi: .. }`
+records for an envelope. The engine picks the column count from the width it
+ends up with, so cost is flat in sample count. **A waveform is a column series,
+not a path**: the same data stroked is linear in points and a 4096-sample frame
+costs most of a 60 Hz budget.
+
+`stereo_meter`'s `marks` is a list of `{ text: "0" at: 0.25 }`.
+
+---
+
+## 4. Values
+
+| kind | written |
+| --- | --- |
+| number | `4`, `0.85`, `-1` |
+| length | `200`, `200px`, `50%` |
+| decibels | `-36db` |
+| angle | `55deg` (lighting only) |
+| string | `"ATK"`, `"{model.gain} dB"` — `{}` interpolates an expression |
+| bool | `true`, `false` |
+| colour | `#3f3f3f` |
+| range | `0.01 .. 200`, `-36db .. 36db` |
+| list | `[1, 2, 3]`, `(40, 40)` |
+| record | `{ label: "ATK" unit: "ms" }` |
+| name | `dome`, `own`, `center`, `matte-plastic`, `input` |
+
+A unit survives arithmetic if either side carried one, so `size * 1.28` stays
+pixels and `(i + 1) / 4` stays a bare number.
+
+Operators, loosest first: `..` then `||` `&&`, then `==` `!=` `<` `<=` `>` `>=`,
+then `+` `-`, then `*` `/`, then unary `-` and `not`. `+` on two strings
+concatenates; `*` between an emitter and a number scales the emitter's drive.
+
+`if c { a } else { b }` is also an expression, and both arms are required.
+
+**The functions, and this list is closed:** `lerp` `clamp` `min` `max` `abs`
+`floor` `round` `sin` `cos` `sqrt` `format`. All are arity-checked. `format` is
+variadic and concatenates its arguments' display forms. `t`, the time in seconds
+since the host started, is in scope everywhere.
+
+A call that names no function is a **tagged value** — `bevel(2px)`,
+`vertical(own)`, `linear(0.6)` — and the receiving property decides whether it
+means anything.
+
+---
+
+## 5. Colour: two kinds, and the language enforces the difference
+
+`albedo:` is reflectance — the fraction of incident light a surface returns.
+`emission:` is the chromaticity of something that makes its own light, plus a
+drive in multiples of diffuse white.
+
+A hex literal is not a colour until a property says what it is. `albedo:` holds
+it to the physical range, **0.02 to 0.9 linear**, and refuses anything brighter
+or more saturated than a real material with a message telling you to write
+`emission:` instead. This is the one place the language will not be convenient,
+because a document that quietly accepted `#ff8a65` as paint would fork the
+model.
+
+```
+emission:theme.accent_input            // lit, 6x diffuse white
+emission:theme.accent_input * 0.35     // the same lamp, turned down
+emission:#4fc3f7                       // a hex literal defaults to 6x
+```
+
+The reference strengths are 0.5 for a dim or idle indicator, 6 for a lit one,
+12 for an alarm. An emitter with no `material:` gets `lens`, which is what makes
+an idle indicator a dark tinted window rather than a flat colour.
+
+### The theme namespace, in full
+
+| name | kind |
+| --- | --- |
+| `theme.bg_backdrop` | albedo `#27272d` |
+| `theme.bg_inset` | albedo `#2b2b31` |
+| `theme.bg` | albedo `#343434` |
+| `theme.bg_panel` | albedo `#3f3f3f` |
+| `theme.knob_surface` | albedo `#424648` |
+| `theme.text_label` | albedo `#9898a8` |
+| `theme.text_on_lit` | albedo `#343434` |
+| `theme.accent_input` | emission `#4fc3f7` |
+| `theme.accent_gr` | emission `#ff8a65` |
+| `theme.accent_output` | emission `#aed581` |
+
+Ten names, and nothing else resolves. Note that the Rust theme's metal colours
+(`BARE_METAL`, `GOLD_METAL`, `COPPER_METAL`, `STEEL_METAL`) are **not** in this
+namespace, so a metal node's colour has to be written as a hex albedo — which
+the 0.9 ceiling constrains. See §6's warning about metals.
+
+`palette` names your own colours, and the kind is declared because a bare hex
+hides which one it is:
+
+```
+palette {
+    chassis: albedo #343434
+    warning: emission #ff8a65
+}
+```
+
+Palette entries are evaluated per frame and may read the model.
+
+---
+
+## 6. Materials
+
+`material:` takes a bare name from the table. **The standard table, in full:**
+
+| name | roughness | metallic | specular | |
+| --- | --- | --- | --- | --- |
+| `default` | 0.60 | 0 | 0.50 | what a node with no `material:` gets |
+| `rubber` | 0.92 | 0 | 0.35 | |
+| `matte-plastic` | 0.75 | 0 | 0.50 | |
+| `satin-paint` | 0.55 | 0 | 0.50 | |
+| `anodised-aluminium` | 0.40 | 0 | 0.50 | a dielectric on purpose: the oxide is what you see, not the metal under it |
+| `lens` | 0.15 | 0 | 0.60 | an indicator's window; the default for an emitter |
+| `gloss-lacquer` | 0.08 | 0 | 0.85 | |
+| `glass` | 0.04 | 0 | 1.00 | |
+| `cast-metal` | 0.62 | 1 | 0.50 | |
+| `bare-aluminium` | 0.25 | 1 | 0.50 | |
+| `polished-metal` | 0.06 | 1 | 0.50 | |
+| `brushed-metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `linear(0)` |
+| `turned-metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `radial` — what a lathe leaves on a knob cap |
+
+Thirteen names. A misspelling is a diagnostic that lists all of them.
+
+**A metal has no diffuse term.** For the four `metallic: 1` entries the node's
+colour *is* its specular reflectance, so a dark albedo on a metal comes out near
+black. Metals want a light colour, near the 0.9 ceiling.
+
+`anisotropy` spends the highlight's width along the grain rather than adding to
+it, which is the difference between a bead-blasted panel and a brushed one.
+
+### Adding your own
+
+```
+materials {
+    machined   { roughness: 0.35  metallic: 1.0  anisotropy: 0.6  grain: radial }
+    soft_touch { roughness: 0.88  specular: 0.4 }
+    ruled      { roughness: 0.40  anisotropy: 0.5  grain: linear(0.6) }
+}
+```
+
+The fields are `roughness`, `metallic`, `specular`, `anisotropy` and `grain`,
+and nothing else. Defaults for an entry you declare are roughness 0.5, metallic
+0, specular 0.5. `grain` is `radial` or `linear(angle)`, the angle in radians
+anticlockwise from the x axis; it is an orientation rather than a heading, so it
+is periodic in pi.
+
+Unlike the rig, the table is resolved once at load and **cannot read the
+model**: a material id is baked into the display list, so the table is identity
+rather than value.
+
+---
+
+## 7. Relief
+
+```
+elevation:4px  profile:dome
+```
+
+`profile` is `flat`, `dome`, `bevel(width)` or `groove(width)`, and that is the
+whole list. **Sign lives on `elevation`, not on the profile**: a bevel with a
+negative elevation is a recess. The house elevations are 1px for a panel,
+toolbar or button, 4px for a knob, -1px for a meter inset, -0.5px for a track.
+
+A recess is a negative elevation and a groove, not a darker colour:
+
+```
+stack grow:1 albedo:theme.bg_inset elevation:-1px profile:groove(2px) { ... }
+```
+
+Relief applies to text, paths and column series too, so a filled path can be
+engraved and a waveform can sit proud of its inset.
+
+---
+
+## 8. The rig
+
+```
+lighting {
+    key_azimuth:   -25deg    // 0 lights from above, 90 from the right
+    key_elevation: 55deg     // 90 is head-on and flattens every bevel
+    key_intensity: 1.05
+    ambient:       0.14
+    exposure:      1.0
+    normalize
+}
+```
+
+The full set of fields: `key_azimuth` `key_elevation` `key_intensity` `ambient`
+`exposure` `specular` `relief` `ao_strength` `ao_radius` `bloom_strength`
+`bloom_threshold` `bloom_radius` `normalize`. Anything else is a load error
+listing these.
+
+The block starts from `Lighting::STUDIO` and overrides what it names, so a
+document that omits `lighting` entirely gets the studio rig.
+
+**A rig field may read the model**, and it is evaluated per frame, so switching
+a shading layer off is zeroing a magnitude the rig already had:
+
+```
+lighting {
+    key_intensity: if model.key { 1.0509 } else { 0 }
+    key_azimuth:   lerp(-180, 180, model.az)
+}
+```
+
+`normalize` rebalances the key against the ambient so a flat surface returns its
+albedo whatever the two are. That is what a fixed rig wants and exactly what a
+switchable one must not do — switch the key off under a normalized rig and the
+ambient scales up to take over the exposure, so the frame holds its brightness
+and the demonstration says nothing. A document that wants to *show* what a layer
+contributes leaves `normalize` out.
+
+---
+
+## 9. Model, binding and control
+
+```
+model {
+    input:  0.5
+    tab:    0
+    bypass: false
+}
+```
+
+> `bind:` names the model slot a control reads for its display and writes when
+> the user acts. Nothing else in a document writes anything.
+
+That is the whole data model.
+
+```
+knob   id:input  bind:model.input                  // reads and writes model.input
+slider id:cfg[i] bind:model[p.slot]                // the slot can be computed
+button id:btn[i] bind:model.tab value:i            // activation writes `i`
+button id:byp    bind:model.bypass value:not model.bypass    // a toggle
+meter  level:model.meters_in                       // no bind, so read-only
+knob   value:(model.a * model.b)                   // displays; cannot be dragged
+```
+
+`id:` is identity — what a gesture holds onto across frames — and `bind:` is
+storage. They are separate on purpose. `cfg[i]` is an indexed id, which is how a
+`for` over a table of parameters addresses each control it builds. `knob`,
+`slider`, `response_slider` and `button` each require one — an id is what a
+gesture holds onto while the display list is rebuilt — while `panel`, `meter`,
+`stereo_meter` and `heading` do not, having nothing to route.
+
+**Interactivity follows from bindability.** A control with no `bind:` declares
+no adjustable action, so the router will not grab it; a read-only knob is not a
+special widget, it is a knob that was not bound.
+
+A **button needs `value:`** as well, because "activate" carries no value of its
+own. Three buttons bound to one slot, each writing its own index, is a tab row,
+and each lights when the slot equals its payload. A toggle whose payload is
+`not` its slot therefore never lights on its own — say `active:` out loud for
+that one.
+
+A model slot written by a gesture receives a normalized 0..1 number. Where a
+control shows display units, the range is the control's business: `range:-36db
+.. 36db` labels the knob, and the slot still holds 0..1.
+
+### A control assembled by hand
+
+`role` and `travel` are independent. `role` is what a screen reader would
+announce; `travel` is how a gesture reaches the value.
+
+```
+stack size:(40, 40) radius:20px albedo:theme.knob_surface
+      material:anodised-aluminium elevation:4px profile:dome
+      id:cutoff bind:model.cutoff
+      role:knob travel:vertical(120px) wheel:0.02
+```
+
+`travel` is `vertical(distance)` or `horizontal(distance)`. Vertical rises
+upward and horizontal rises rightward; there is no inverted form. The distance
+is a length, or `own` for the node's own resolved length along that axis — which
+is what makes a track's thumb follow the pointer, and is the case a document
+cannot compute for itself. `wheel:` is one notch as a fraction of the range.
+
+Omitting `travel` is meaningful rather than an oversight: the value is still
+readable, still settable by a host, still announced, but the pointer will not
+drag it. That is what a numeric readout is.
+
+**The roles, in full:** `none` `group` `label` `button` `knob` `slider` `meter`
+`checkbox` `text_field` `scroll_area` `list` `list_item`. The last five are
+accessibility vocabulary that no widget builds yet.
+
+---
+
+## 10. `for`, `if` and `let`
+
+```
+for name in list { ... }
+for (i, name) in list { ... }      // index and item
+for i in 0 .. 8 { ... }            // a range is iterable, half-open
+
+if model.tab == 0 { ... } else if model.tab == 1 { ... } else { ... }
+
+let level = sin(t * 0.6) * 0.5 + 0.5
+```
+
+`let` is not a variable: there is no assignment, and the binding is
+re-evaluated every frame like everything else, which is why `let level`
+animates. Lists of records are how a document carries a table, and a table plus
+a `for` is what user-defined components would otherwise be for:
+
+```
+let params = [
+    { slot: "attack"  label: "ATK"   unit: "ms" range: 0.01 .. 200 },
+    { slot: "release" label: "REL"   unit: "ms" range: 10   .. 2000 },
+]
+
+for (i, p) in params {
+    slider id:cfg[i] bind:model[p.slot] label:p.label unit:p.unit range:p.range
+}
+```
+
+---
+
+## 11. Things that bite
+
+**A widget takes none of the layout properties.** `knob w:40` is an error, and
+so is `heading "X" w:80` — and the message is confusing, because it says the
+element has no property `w` and then lists `w` among the available ones. A
+widget builds its own subtree and reads only its own properties; put it in a
+`row`, `column` or `stack` and lay that out instead.
+
+**A typo on the `scene` line is silent.** Unknown properties are caught on every
+other element, but the scene's own bag is never checked, so `albeedo:theme.bg`
+loads clean and the backdrop is simply not what you asked for.
+
+**Content past the declared viewport is lost.** `scene 560 x 260` is the size
+the host opens at; a row hanging twelve pixels off the bottom is gone, not
+scrolled to.
+
+**`size` on a `text` is the type size**, never the box. A `text` that wants a
+box says `w:` and `h:`.
+
+**The comma in a list is required, and a bare sum is not an element.**
+`[0.02 -0.05]` is one element holding a subtraction — the list comes out shorter
+than it was written and nothing downstream can tell. Write `[0.02, -0.05]` for
+two numbers or `[(0.02 - 0.05)]` for the difference. A record's fields separate
+themselves, so the comma stays optional there.
+
+**Flags come from a closed list:** `clip` `square` `wrap` `top_down`
+`normalize` `inset`. Only these six may be written bare to mean `: true`.
+Everywhere else a bare identifier after a property run is the start of a sibling
+element, and nothing but this list tells the two apart.
+
+**A property value is one expression.** Multi-value forms are tuples:
+`border:(1px, #4a4a4a)`, `stroke:(1.5px, theme.accent_output)`, `size:(40, 40)`,
+`padding:(8, 4)`.
+
+**An element takes at most one positional argument, before every property.**
+`text "A" text "B"` is two elements only because of that rule.
+
+**An undefined name is not an error where you wrote it.** A bare identifier
+evaluates to itself, because that is how `dome`, `own` and `matte-plastic`
+reach the property that interprets them. A misspelled `let` name therefore
+surfaces as "no material named `anodissed`" or as a wrong-kind error at the
+property, not as "no such variable".
+
+---
+
+## 12. What the language does not have
+
+No user-defined components, no functions of your own, no imports, no
+gradients (`albedo:` and `emission:` make solids), no per-corner radii, no text
+overflow or elision, and no animation beyond `t` with `sin` and `cos`. A
+document is a *view*; anything that wants more belongs in Rust, computed into
+the model before the document sees it.
+
+The one that will bite a component library first is imports: two documents
+cannot share a `lighting` block or a `palette`, so a per-control file either
+repeats the rig or is scaffolding for looking at that control alone.
+
+---
+
+## 13. Where the worked examples are
+
+`crates/fairlightui-lang/examples/`:
+
+- `swatches.fui` — materials and relief, no model and no controls. The file to
+  copy when tuning a look.
+- `compressor.fui` — a whole front panel, fully interactive, no Rust.
+- `showcase.fui` — every capability the toolkit has, on five tabbed pages,
+  including a RIG page that drives all twelve lighting fields from sliders.
+
+All three are parsed, evaluated, laid out and driven with synthetic gestures by
+`crates/fairlightui-lang/tests/documents.rs`, so they are also the answer to
+"is this still valid syntax".
+
+`uilib/` holds the controls being prototyped for this project's own design
+grid.
