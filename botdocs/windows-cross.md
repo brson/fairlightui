@@ -160,8 +160,15 @@ with nothing about this desk compiled into anything.
 
 ```
 FAIRLIGHTUI_DISPLAY=DISPLAY2 just view-win
-just view-win --display '?'      # any unmatched spec lists what is available
+just view-win --display list     # report the displays and exit
 ```
+
+`list` (or `?`) reports and exits. It cannot be a flag beside `--caps` because
+monitors come from a running event loop, so it is a spec that the window setup
+answers before opening anything. A spec that matches nothing is *not* fatal: it
+warns, lists, and opens where the OS wanted, because the usual source is the
+environment variable and a monitor unplugged for the afternoon should not stop
+the program starting.
 
 Names on Windows are the adapter and output (`\\.\DISPLAY2`), not anything
 printed on the bezel, which is why matching is case-insensitive and on a

@@ -105,8 +105,13 @@ pub struct Args {
     /// `FAIRLIGHTUI_DISPLAY`, which is where a machine-specific answer belongs:
     /// set it once in a shell profile and every host built on this obeys it.
     ///
-    /// A spec that matches nothing lists what is available and opens where the
-    /// OS wanted, which is what makes `--display ?` the way to read the names.
+    /// `list` or `?` reports what is available and exits. That has to happen
+    /// once the event loop is running, since monitors come from it, so it is a
+    /// spec rather than a flag of its own beside `--caps`.
+    ///
+    /// A spec that matches nothing warns, lists, and opens where the OS wanted.
+    /// Not fatal on purpose: the usual source is the environment variable, and
+    /// a monitor unplugged for the afternoon should not stop the program.
     /// Ignored on Wayland, where placing your own window is not permitted.
     pub display: Option<String>,
     /// Present in SDR whatever the display offers.
@@ -525,6 +530,15 @@ mod window {
         }
     }
 
+    /// Whether a `--display` spec is asking what displays exist.
+    ///
+    /// `list` as well as `?` because `?` is a glob character: a shell that
+    /// finds a one-character filename next to you will substitute it, and one
+    /// that finds none will still make you quote it.
+    fn is_display_query(spec: &str) -> bool {
+        matches!(spec, "?" | "list")
+    }
+
     /// Which monitor a `--display` spec names, by index or by part of its name.
     ///
     /// Names are matched case-insensitively and on a substring, because what
@@ -573,10 +587,16 @@ mod window {
             assert_eq!(monitor_for("unnamed", &names()), None);
         }
 
-        /// `--display ?` is how the names get listed, and it works by matching
-        /// nothing at all.
         #[test]
-        fn a_question_mark_matches_nothing() {
+        fn asking_what_exists_is_not_a_display_name() {
+            use super::is_display_query;
+            assert!(is_display_query("?"));
+            assert!(is_display_query("list"));
+            // Substring matching would otherwise make these creep: a monitor
+            // named "...LISTED..." must not be a query, and a query must not
+            // be a monitor.
+            assert!(!is_display_query("listed"));
+            assert!(!is_display_query("DISPLAY1"));
             assert_eq!(monitor_for("?", &names()), None);
         }
     }
@@ -673,17 +693,38 @@ mod window {
             if let Some(spec) = self.args.display.as_deref() {
                 let monitors: Vec<_> = event_loop.available_monitors().collect();
                 let names: Vec<_> = monitors.iter().map(|m| m.name()).collect();
+                let list = |to_stderr: bool| {
+                    for (i, name) in names.iter().enumerate() {
+                        let line = format!("  {i}: {}", name.as_deref().unwrap_or("(unnamed)"));
+                        if to_stderr {
+                            eprintln!("{line}");
+                        } else {
+                            println!("{line}");
+                        }
+                    }
+                };
+                // Asking what there is, which cannot be answered before the
+                // event loop is running: monitors come from `ActiveEventLoop`.
+                // Hence a query that reports and exits from in here, rather
+                // than a flag handled beside `--caps`.
+                if is_display_query(spec) {
+                    println!("displays:");
+                    list(false);
+                    event_loop.exit();
+                    return;
+                }
                 match monitor_for(spec, &names) {
                     Some(i) => {
                         let m = &monitors[i];
                         println!("opening on display {i}: {}", names[i].as_deref().unwrap_or("?"));
                         attrs = attrs.with_position(centred_on(m, w, h));
                     }
+                    // Not fatal, deliberately. The usual source of a spec is
+                    // `FAIRLIGHTUI_DISPLAY`, and a monitor that is unplugged
+                    // for the afternoon should not stop the program starting.
                     None => {
                         eprintln!("no display matches {spec:?}; opening where the system puts it");
-                        for (i, name) in names.iter().enumerate() {
-                            eprintln!("  {i}: {}", name.as_deref().unwrap_or("(unnamed)"));
-                        }
+                        list(true);
                     }
                 }
             }
