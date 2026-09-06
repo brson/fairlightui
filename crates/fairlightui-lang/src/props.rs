@@ -313,6 +313,12 @@ impl Props {
 
     // -- surface ----------------------------------------------------------
 
+    /// The named entry in the table, if the name is one.
+    ///
+    /// `None` means "shade this as though the property were absent", and covers
+    /// both the property being absent and its naming a material that does not
+    /// exist. The caller already knows what an unspecified surface gets, and
+    /// there is nothing better for a typo to become.
     pub fn opt_material(&self, name: &str) -> Result<Option<MaterialId>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         let text = match &e.value {
@@ -320,14 +326,27 @@ impl Props {
             Value::Str(s) => s.as_str().to_string(),
             _ => return Err(self.wrong(e, "a material name")),
         };
-        self.materials.find(&text).map(Some).ok_or_else(|| {
-            Diag::new(e.span, format!("no material named `{text}`"))
+        if let Some(m) = self.materials.find(&text) {
+            return Ok(Some(m));
+        }
+        // A name that matches nothing describes the wrong surface, not a wrong
+        // document: the element still has a shape, a colour and a place to be.
+        // Reporting it as absent rather than substituting an id here is what
+        // keeps the fallback in one place -- an emitter still gets its lens,
+        // which is the material it would have had had nobody typed anything.
+        self.warn(
+            Diag::warning(e.span, format!("no material named `{text}`"))
                 .did_you_mean(&text, self.materials.iter().map(|m| m.name.to_string()))
+                .note(
+                    "shading it as though no `material:` were given, so the rest of the \
+                     scene still shows",
+                )
                 .note(format!(
                     "available: {}",
                     self.materials.iter().map(|m| m.name.to_string()).collect::<Vec<_>>().join(" ")
-                ))
-        })
+                )),
+        );
+        Ok(None)
     }
 
     /// `flat`, `dome`, `bevel(2px)` or `groove(1px)`.
@@ -622,10 +641,21 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_material_lists_the_real_ones() {
+    fn an_unknown_material_falls_back_and_lists_the_real_ones() {
         let p = props(vec![("material", Value::Name("mat-plastic".into()))]);
-        let d = p.opt_material("material").unwrap_err();
-        assert!(d.notes.iter().any(|n| n.contains("matte-plastic")), "{:?}", d.notes);
+        assert_eq!(p.opt_material("material").unwrap(), None, "a typo should not pick a surface");
+        let ws = p.take_warnings();
+        assert_eq!(ws.len(), 1, "{ws:?}");
+        assert!(ws[0].notes.iter().any(|n| n.contains("matte-plastic")), "{:?}", ws[0].notes);
+        assert!(ws[0].notes.iter().any(|n| n.contains("did you mean")), "{:?}", ws[0].notes);
+    }
+
+    #[test]
+    fn a_material_that_is_not_a_name_at_all_is_still_an_error() {
+        // A typo has an obvious repair and a number in a material position does
+        // not; guessing at one would be inventing a document.
+        let p = props(vec![("material", Value::num(4.0))]);
+        assert!(p.opt_material("material").is_err());
     }
 
     #[test]

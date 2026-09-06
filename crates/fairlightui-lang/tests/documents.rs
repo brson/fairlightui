@@ -379,6 +379,30 @@ fn a_repaired_albedo_is_reported_once_however_many_frames_it_survives() {
 }
 
 #[test]
+fn a_misspelled_material_is_repaired_and_reported() {
+    let w = warnings("scene 100 x 100 { stack size:(10, 10) material:anodized-aluminium }");
+    assert!(w.contains("no material named `anodized-aluminium`"), "{w}");
+    assert!(w.contains("did you mean `anodised-aluminium`"), "{w}");
+    assert!(w.contains("warning:"), "{w}");
+    assert!(w.contains("available:"), "{w}");
+}
+
+#[test]
+fn a_misspelled_material_shades_as_though_none_were_asked_for() {
+    // Not "the default material" but "whatever an unspecified surface gets",
+    // which for an emitter is the lens. A typo should cost the author the
+    // material they named and nothing else.
+    let spelt = "scene 100 x 100 { stack size:(10, 10) emission:#4fc3f7 }";
+    let typo = "scene 100 x 100 { stack size:(10, 10) emission:#4fc3f7 material:lense }";
+    let of = |src: &str| {
+        let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+        let s = scene(&doc, 0.0);
+        s.display.cmds.iter().find_map(|c| c.physical().map(|p| p.material)).expect("a surface")
+    };
+    assert_eq!(of(typo), of(spelt), "a misspelled material did not fall back to the lens");
+}
+
+#[test]
 fn an_unknown_property_names_the_element_and_lists_the_real_ones() {
     let e = error(r#"scene 100 x 100 { knob id:k bind:model.x unit:"ms" }"#);
     assert!(e.contains("no model slot named `x`") || e.contains("has no property"), "{e}");

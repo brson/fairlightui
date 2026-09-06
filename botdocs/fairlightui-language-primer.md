@@ -529,6 +529,12 @@ reach the property that interprets them. A misspelled `let` name therefore
 surfaces as "no material named `anodissed`" or as a wrong-kind error at the
 property, not as "no such variable".
 
+Note the asymmetry this leaves. A name that reaches `material:` is a *warning* —
+the element shades as though nothing had been asked for and the scene draws —
+while the same typo reaching a property that wants a length or a colour is an
+error. So a misspelled variable is caught loudly in most positions and quietly
+in that one; if a surface looks wrong and nothing failed, read the warnings.
+
 ---
 
 ## 12. What the language does not have
