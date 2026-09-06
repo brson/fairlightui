@@ -12,14 +12,27 @@ lighting {
     key_azimuth:   -25deg
     key_elevation: 55deg
     key_intensity: 1.05
-    ambient:       0.14
+    ambient:       0.2
     exposure:      1.0
     normalize
 }
 
-scene 30 x 30 albedo:theme.bg {
+palette {
+    background: albedo #020202
+    control: albedo #505060
+}
+
+materials {
+    felt {
+        roughness: 1.0
+        metallic: 0.0
+        specular: 0.0
+    }
+}
+
+scene 30 x 30 albedo:background material:felt {
     stack size:(30, 30) radius:15px
-          albedo:theme.knob_surface
+          albedo:control
           material:anodised-aluminium
           elevation:4px profile:dome
 }
