@@ -337,7 +337,7 @@ fn an_albedo_outside_the_physical_range_is_repaired_and_reported() {
     // list -- but the frame draws, because a document under edit is worth more
     // than a strict refusal.
     let w = warnings("scene 100 x 100 { stack albedo:#ff8a65 }");
-    assert!(w.contains("brighter than any real material"), "{w}");
+    assert!(w.contains("more than fell on it"), "{w}");
     assert!(w.contains("t.fui:1:32: warning:"), "{w}");
     assert!(w.contains("^^^^^^^"), "{w}");
 }
@@ -346,8 +346,8 @@ fn an_albedo_outside_the_physical_range_is_repaired_and_reported() {
 fn an_out_of_range_albedo_names_the_hex_that_would_have_worked() {
     // The author's next act is to edit the number, so the number is in the
     // message and pasting it back in has to leave nothing to warn about.
-    let w = warnings("scene 100 x 100 { stack albedo:#010101 }");
-    assert!(w.contains("darkest hex that passes"), "{w}");
+    let w = warnings("scene 100 x 100 { stack albedo:#ff8a65 }");
+    assert!(w.contains("lightest hex that passes"), "{w}");
     let at = w.find("passes at this hue is #").expect("a suggestion") + "passes at this hue is #".len();
     let hex = &w[at..at + 6];
     let fixed = format!("scene 100 x 100 {{ stack albedo:#{hex} }}");
@@ -355,9 +355,21 @@ fn an_out_of_range_albedo_names_the_hex_that_would_have_worked() {
 }
 
 #[test]
+fn a_black_albedo_is_drawn_as_black_and_says_nothing() {
+    // No floor: what is authored is what reaches the display list, all the way
+    // down. The tone curve is the identity here, so this is also the pixel.
+    let doc = Document::parse("t.fui", "scene 100 x 100 { stack size:(10, 10) albedo:#000000 }")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+    let painted = s.display.cmds.iter().filter(|c| c.physical().is_some()).count();
+    assert!(painted > 0, "a black surface drew nothing");
+    assert!(doc.take_warnings().is_empty(), "black is a finish, not a mistake");
+}
+
+#[test]
 fn a_repaired_albedo_still_paints_the_element() {
     // The point of the warning over the error: the scene is there to look at.
-    let doc = Document::parse("t.fui", "scene 100 x 100 { stack size:(10, 10) albedo:#010101 }")
+    let doc = Document::parse("t.fui", "scene 100 x 100 { stack size:(10, 10) albedo:#ff8a65 }")
         .unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
     let painted = s.display.cmds.iter().filter(|c| c.physical().is_some()).count();
@@ -366,7 +378,7 @@ fn a_repaired_albedo_still_paints_the_element() {
 
 #[test]
 fn a_repaired_albedo_is_reported_once_however_many_frames_it_survives() {
-    let doc = Document::parse("t.fui", "scene 100 x 100 { stack albedo:#010101 }")
+    let doc = Document::parse("t.fui", "scene 100 x 100 { stack albedo:#ff8a65 }")
         .unwrap_or_else(|e| panic!("{e}"));
     let mut m = FixedMetrics::default();
     for _ in 0..3 {
@@ -507,9 +519,11 @@ scene 100 x 100 albedo:chassis {
 #[test]
 fn a_palette_entry_declared_as_paint_but_written_as_light_is_corrected() {
     let w = warnings("palette { oops: albedo #ff8a65 }\nscene 10 x 10 { }");
-    assert!(w.contains("brighter than any real material"), "{w}");
+    assert!(w.contains("more than fell on it"), "{w}");
     assert!(w.contains("declare it `emission`"), "{w}");
     assert!(w.contains("warning:"), "{w}");
+    // The other direction is not a mistake at all any more.
+    assert_eq!(warnings("palette { ok: albedo #000000 }\nscene 10 x 10 albedo:ok { }"), "");
 }
 
 #[test]

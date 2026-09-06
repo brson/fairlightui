@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 
-use fairlightui_core::lighting::{ALBEDO_CEILING, ALBEDO_FLOOR};
+use fairlightui_core::lighting::ALBEDO_CEILING;
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, Emission, OutOfRange};
 use fairlightui_core::surface::{MaterialId, MaterialTable, Profile};
@@ -18,29 +18,28 @@ use crate::diag::{Diag, Span};
 use crate::lex::Unit;
 use crate::value::{Value, format_num};
 
-/// The warning for a colour outside the physical range, and the number that
-/// would have been inside it.
+/// The warning for a colour brighter than a surface can be, and the number
+/// that would not have been.
 ///
 /// The author's next act is to edit the hex, so the message is built around
-/// the one they can paste: which bound they crossed, by how much, and the
+/// the one they can paste: how much light they asked for, the bound, and the
 /// exact literal at their own hue that clears it. The caller adds the note
 /// about `emission`, because only the caller knows what the property is
 /// called at the site that failed.
+///
+/// There is no matching diagnostic for a dark colour. Nothing is too dark;
+/// see [`ALBEDO_CEILING`] for why the bound is one-sided.
 pub fn out_of_range(span: Span, hex: u32, bad: OutOfRange) -> Diag {
-    let side = if bad.too_dark { "darker" } else { "brighter" };
-    let edge = if bad.too_dark { "darkest" } else { "lightest" };
-    let toward = if bad.too_dark { "lighter" } else { "darker" };
     Diag::warning(
         span,
         format!(
-            "#{hex:06x} returns {:.4} of the light that hits it, {side} than any real \
-             material: reflectance runs from {ALBEDO_FLOOR} (coal) to {ALBEDO_CEILING} \
-             (fresh snow)",
+            "#{hex:06x} returns {:.4} of the light that hits it, which is more than fell \
+             on it: no surface reflects above {ALBEDO_CEILING}, about fresh snow",
             bad.asked,
         ),
     )
     .note(format!(
-        "the {edge} hex that passes at this hue is #{:06x}; write that or {toward}",
+        "the lightest hex that passes at this hue is #{:06x}; write that or darker",
         bad.nearest
     ))
     .note(format!("drawing it as #{:06x} so the rest of the scene still shows", bad.nearest))
@@ -586,15 +585,25 @@ mod tests {
         let p = props(vec![("albedo", Value::Hex(0xff8a65))]);
         let c = p.opt_albedo("albedo").unwrap().expect("a repaired albedo").color();
         let max = c.r.max(c.g).max(c.b);
-        assert!((ALBEDO_FLOOR..=ALBEDO_CEILING).contains(&max), "{max} reached the caller");
+        assert!(max <= ALBEDO_CEILING, "{max} reached the caller");
         let ws = p.take_warnings();
         assert_eq!(ws.len(), 1, "{ws:?}");
-        assert!(ws[0].message.contains("brighter than any real material"), "{}", ws[0].message);
+        assert!(ws[0].message.contains("more than fell on it"), "{}", ws[0].message);
         assert!(ws[0].notes.iter().any(|n| n.contains("emission")), "{:?}", ws[0].notes);
 
         let ok = props(vec![("albedo", Value::Hex(0x3f3f3f))]);
         assert!(ok.opt_albedo("albedo").unwrap().is_some());
         assert!(ok.take_warnings().is_empty());
+    }
+
+    #[test]
+    fn a_black_albedo_is_a_surface_and_not_a_complaint() {
+        // Piano black. The renderer already shades it -- a dielectric's
+        // specular does not scale with the base colour -- so the only thing
+        // that ever stood in the way was this check.
+        let p = props(vec![("albedo", Value::Hex(0x000000))]);
+        assert_eq!(p.opt_albedo("albedo").unwrap().unwrap().color().r, 0.0);
+        assert!(p.take_warnings().is_empty());
     }
 
     #[test]

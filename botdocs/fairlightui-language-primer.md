@@ -220,11 +220,18 @@ means anything.
 drive in multiples of diffuse white.
 
 A hex literal is not a colour until a property says what it is. `albedo:` holds
-it to the physical range, **0.02 to 0.9 linear**, and refuses anything brighter
-or more saturated than a real material with a message telling you to write
-`emission:` instead. This is the one place the language will not be convenient,
-because a document that quietly accepted `#ff8a65` as paint would fork the
-model.
+it to **at most 0.9 linear** — nothing returns more light than fell on it — and
+pulls anything brighter or more saturated than a real material back to the
+ceiling, warning that you probably meant `emission:`. The ceiling is where the
+language will not be convenient, because a document that quietly accepted
+`#ff8a65` as paint would fork the model.
+
+There is no floor. `albedo:#000000` is piano black, and it renders as black:
+the SDR transform is the identity below its knee, so what you author is the
+pixel, all the way down. A very dark surface loses its diffuse shading, relief
+and occlusion — all of which scale with albedo — and reads entirely in its
+specular highlight, which is what piano black does in life. Give a dark panel
+a glossy `material:` rather than a lighter colour.
 
 ```
 emission:theme.accent_input            // lit, 6x diffuse white

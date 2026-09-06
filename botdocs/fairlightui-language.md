@@ -170,18 +170,21 @@ Comments are `//` to end of line and `/* */`.
 | name | `input`, `cfg[i]` | an identifier in an `id:` position |
 
 **A colour literal is not a colour.** `albedo:` interprets it as reflectance and
-enforces the physical range; `emission:` interprets it as the chromaticity of
-something that glows and does not. The range is not negotiable — `Albedo::hex`
-is a compile error in Rust outside 0.02–0.9 linear, and a document that quietly
-took `#ff8a65` as paint would fork the model — but a document is edited live,
-and refusing the frame over one colour costs the author the picture. So the
-literal is pulled to the nearest reflectance that exists, and the difference is
-reported as a warning naming the hex that would not have needed one:
+enforces the physical bound; `emission:` interprets it as the chromaticity of
+something that glows and does not. The bound is one-sided: nothing returns more
+light than fell on it, so 0.9 is a real ceiling, and there is nothing below —
+`albedo:#000000` is piano black, not an error.
+
+The ceiling is not negotiable, because a document that quietly took `#ff8a65`
+as paint would fork the model. But a document is edited live, and refusing the
+frame over one colour costs the author the picture. So the literal is pulled to
+the nearest reflectance that exists, and the difference is reported as a
+warning naming the hex that would not have needed one:
 
 ```
 compressor.fui:34:21: warning: #ff8a65 returns 1.0000 of the light that hits
-    it, brighter than any real material: reflectance runs from 0.02 (coal) to
-    0.9 (fresh snow)
+    it, which is more than fell on it: no surface reflects above 0.9, about
+    fresh snow
 
    34 |         albedo: #ff8a65
       |                 ^^^^^^^
@@ -1094,8 +1097,8 @@ mapping the widgets already do internally. §3.5 assumes this.
 
 **`Albedo::hex` panics rather than reporting.** It is `const fn`, so its range
 check is a compile error in Rust and a runtime panic otherwise, which is exactly
-what an interpreter must not do. `ALBEDO_FLOOR` and `ALBEDO_CEILING` are public
-so the check is reproducible, but the two message strings live inside `hex`.
+what an interpreter must not do. `ALBEDO_CEILING` is public
+so the check is reproducible, but the message string lives inside `hex`.
 Add a `pub fn albedo_from_hex(u32) -> Result<Albedo, _>` that both paths share,
 or duplicate the wording and pin the agreement with a test — either is fine,
 drifting wording is not.

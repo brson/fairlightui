@@ -65,14 +65,14 @@ It is an ordinary sRGB literal. The type only records what the number *means*,
 and refuses to compile if it is not a possible surface:
 
 ```
-error[E0080]: evaluation panicked: albedo is darker than any real material
-(below 0.02 linear, about coal); a surface cannot be this dark, so either
-light it less or use Emission
+error[E0080]: evaluation panicked: albedo is brighter than any real material
+(above 0.9 linear, about fresh snow); this element wants Emission, not paint
 ```
 
-The range is physical. Nothing returns zero — coal and fresh asphalt are about
-0.04, "black" paint about 0.05. Nothing returns everything — fresh snow is
-about 0.81. For reference, in sRGB:
+**The bound is one-sided.** Nothing returns more light than fell on it, so 0.9
+is a real limit. Nothing stops a surface returning very little, so there is no
+floor: `Albedo::hex(0x000000)` compiles, and is piano black. For reference, in
+sRGB:
 
 ```
 coal            0.04   #383838        desert sand     0.36   #a2a2a2
@@ -81,9 +81,27 @@ worn asphalt    0.12   #616161        fresh snow      0.81   #e8e8e8
 green grass     0.21   #7e7e7e
 ```
 
+There was a floor at 0.02, and removing it is worth explaining because the
+argument for it sounded right. Real materials do bottom out around coal, so a
+darker albedo does describe a surface that does not exist — but the SDR
+transform is the identity below its knee, so authored albedo *is* the
+displayed pixel, and a claim about materials had quietly become a rule about
+the darkest pixel a UI may contain. Nothing chose that rule, and it put the
+most common finish in audio hardware out of reach.
+
 If `Albedo::hex` rejects your value, the element almost certainly wants to be
 emissive. That is not a workaround: a saturated cyan indicator genuinely is
 not paint.
+
+**Very dark surfaces read entirely in specular, and that is correct.** Diffuse
+shading, relief and ambient occlusion all scale with albedo, so they fade out
+as it approaches zero. A dielectric's specular does not — `f0` is
+`DIELECTRIC_F0 * specular` regardless of the base colour — so a black glossy
+surface still catches its highlight, and its shape reads in that highlight
+alone. That is what piano black looks like in life. A black *matte* surface
+has no shape, in the renderer and on a workbench alike; if you want a dark
+panel whose relief reads, give it a glossy material rather than a lighter
+colour.
 
 ### Emission — the colour of something that glows
 

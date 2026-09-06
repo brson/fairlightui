@@ -362,7 +362,7 @@ pub enum Brush { Solid(Color), Linear { from: Color, to: Color, angle: f32 } }
 // A colour is reflectance or emission, never "just a colour". Both are sRGB
 // literals; the types record what the number means and reject impossible
 // values at compile time. See botdocs/fairlightui-authoring.md.
-pub struct Albedo(Color);                                  // 0.02 to 0.9
+pub struct Albedo(Color);                                  // up to 0.9
 pub struct Emission { chroma: Color, strength: f32 }        // multiples of white
 
 pub struct Surface {

@@ -5,8 +5,10 @@
 //! Two rules, and the type system enforces both at compile time:
 //!
 //! 1. **A surface's color is [`Albedo`]** — the fraction of light it returns.
-//!    Real materials run from about 0.02 (coal) to 0.9 (fresh snow), and
-//!    [`Albedo::hex`] will not compile outside that range.
+//!    Nothing returns more than fell on it, so [`Albedo::hex`] will not compile
+//!    above 0.9, about fresh snow. There is no lower bound: a surface may
+//!    return arbitrarily little, and a UI that wants piano black is asking for
+//!    a real finish rather than an impossible one.
 //! 2. **Anything brighter or more saturated than paint is [`Emission`]** —
 //!    an LED, a backlight, a lit legend. It has a hue and a strength in
 //!    multiples of diffuse white.
@@ -26,7 +28,7 @@
 //! specular on a metal, and emission.
 
 use crate::color::Color;
-use crate::lighting::{ALBEDO_CEILING, ALBEDO_FLOOR};
+use crate::lighting::ALBEDO_CEILING;
 
 /// The fraction of incident light a surface returns.
 ///
@@ -37,8 +39,6 @@ pub struct Albedo(Color);
 
 /// Shared by [`Albedo::hex`] and [`Albedo::checked_hex`] so the compile error
 /// and the interpreter's diagnostic cannot drift apart.
-const TOO_DARK: &str = "albedo is darker than any real material (below 0.02 linear, about coal); \
-     a surface cannot be this dark, so either light it less or use Emission";
 const TOO_BRIGHT: &str =
     "albedo is brighter than any real material (above 0.9 linear, about fresh snow); \
      this element wants Emission, not paint";
@@ -48,23 +48,21 @@ impl Albedo {
     ///
     /// # Panics
     ///
-    /// Panics if the value is outside the physical range for a surface. In a
-    /// `const` context this is a compile error, which is the point: an
-    /// impossible material cannot reach a running program.
+    /// Panics if the value is brighter than a surface can be. In a `const`
+    /// context this is a compile error, which is the point: an impossible
+    /// material cannot reach a running program.
     ///
     /// If this fires, the element wants [`Emission`]. That is not a
     /// workaround; a saturated cyan indicator genuinely is not paint.
+    ///
+    /// Nothing is too dark. See [`ALBEDO_CEILING`] for why the bound is
+    /// one-sided.
     pub const fn hex(v: u32) -> Self {
         let c = Color::hex(v);
         let max = max3(c.r, c.g, c.b);
-        // The wording is duplicated from TOO_DARK and TOO_BRIGHT because
-        // `assert!` in a `const fn` takes a literal and nothing else.
+        // The wording is duplicated from TOO_BRIGHT because `assert!` in a
+        // `const fn` takes a literal and nothing else.
         // `the_two_range_checks_say_the_same_thing` is what keeps them equal.
-        assert!(
-            max >= ALBEDO_FLOOR,
-            "albedo is darker than any real material (below 0.02 linear, about coal); \
-             a surface cannot be this dark, so either light it less or use Emission"
-        );
         assert!(
             max <= ALBEDO_CEILING,
             "albedo is brighter than any real material (above 0.9 linear, about fresh snow); \
@@ -82,11 +80,7 @@ impl Albedo {
     /// the one a Rust author gets.
     pub fn checked_hex(v: u32) -> Result<Albedo, &'static str> {
         let c = Color::hex(v);
-        let max = max3(c.r, c.g, c.b);
-        if max < ALBEDO_FLOOR {
-            return Err(TOO_DARK);
-        }
-        if max > ALBEDO_CEILING {
+        if max3(c.r, c.g, c.b) > ALBEDO_CEILING {
             return Err(TOO_BRIGHT);
         }
         Ok(Albedo(c))
@@ -105,18 +99,11 @@ impl Albedo {
     pub fn coerced_hex(v: u32) -> (Albedo, Option<OutOfRange>) {
         let c = Color::hex(v);
         let asked = max3(c.r, c.g, c.b);
-        let too_dark = asked < ALBEDO_FLOOR;
-        if !too_dark && asked <= ALBEDO_CEILING {
+        if asked <= ALBEDO_CEILING {
             return (Albedo(c), None);
         }
         let fixed = Albedo::clamped(c);
-        let bad = OutOfRange {
-            asked,
-            bound: if too_dark { ALBEDO_FLOOR } else { ALBEDO_CEILING },
-            too_dark,
-            nearest: nearest_legal_hex(fixed, too_dark),
-        };
-        (fixed, Some(bad))
+        (fixed, Some(OutOfRange { asked, nearest: nearest_legal_hex(fixed) }))
     }
 
     /// Build without the range check, for values computed at runtime.
@@ -132,19 +119,18 @@ impl Albedo {
     }
 
     /// Clamp into the physical range, for values derived by arithmetic.
+    ///
+    /// Only the ceiling scales: a colour above it is pulled back with its hue
+    /// intact. Darkness passes through untouched, because there is nothing
+    /// below to pull it up to. A negative channel is arithmetic's mistake
+    /// rather than a colour, and becomes zero.
     pub fn clamped(c: Color) -> Self {
+        let c = Color { r: c.r.max(0.0), g: c.g.max(0.0), b: c.b.max(0.0), a: c.a };
         let max = c.r.max(c.g).max(c.b);
-        if max <= 0.0 {
-            return Albedo(Color { r: ALBEDO_FLOOR, g: ALBEDO_FLOOR, b: ALBEDO_FLOOR, a: c.a });
+        if max > ALBEDO_CEILING {
+            return Albedo(c.scale(ALBEDO_CEILING / max));
         }
-        let k = if max < ALBEDO_FLOOR {
-            ALBEDO_FLOOR / max
-        } else if max > ALBEDO_CEILING {
-            ALBEDO_CEILING / max
-        } else {
-            1.0
-        };
-        Albedo(c.scale(k))
+        Albedo(c)
     }
 
     /// Darken, staying inside the physical range.
@@ -167,12 +153,7 @@ impl Albedo {
 pub struct OutOfRange {
     /// The reflectance that was asked for: the largest linear channel.
     pub asked: f32,
-    /// The bound it crossed, [`ALBEDO_FLOOR`] or [`ALBEDO_CEILING`].
-    pub bound: f32,
-    /// Whether it fell below the floor, as opposed to above the ceiling.
-    pub too_dark: bool,
-    /// The nearest sRGB literal at the same hue that passes: the darkest
-    /// legal colour when `too_dark`, the lightest when not.
+    /// The lightest sRGB literal at the same hue that passes.
     pub nearest: u32,
 }
 
@@ -180,19 +161,19 @@ impl OutOfRange {
     /// The same sentence [`Albedo::hex`] panics with, so a value repaired at
     /// runtime and one refused at compile time are described identically.
     pub fn why(self) -> &'static str {
-        if self.too_dark { TOO_DARK } else { TOO_BRIGHT }
+        TOO_BRIGHT
     }
 }
 
-/// The nearest sRGB literal that survives the range check.
+/// The lightest sRGB literal that survives the range check.
 ///
-/// [`Albedo::clamped`] lands exactly on the bound in linear light, and
+/// [`Albedo::clamped`] lands exactly on the ceiling in linear light, and
 /// quantizing that to eight bits rounds to whichever side is closer — which
-/// may be the wrong side. So the quantized value is nudged, on the channels
-/// that decide the answer, until it is a number the author can paste in and
-/// have accepted. Rounding moves at most half a step, so one nudge is always
-/// enough.
-fn nearest_legal_hex(fixed: Albedo, too_dark: bool) -> u32 {
+/// may be the wrong side. So the quantized value is stepped down, on the
+/// channels that decide the answer, until it is a number the author can paste
+/// in and have accepted. Rounding moves at most half a step, so one step is
+/// always enough.
+fn nearest_legal_hex(fixed: Albedo) -> u32 {
     let px = fixed.color().to_srgb8();
     let mut ch = [px[0], px[1], px[2]];
     for _ in 0..2 {
@@ -203,7 +184,7 @@ fn nearest_legal_hex(fixed: Albedo, too_dark: bool) -> u32 {
         let top = ch[0].max(ch[1]).max(ch[2]);
         for c in &mut ch {
             if *c == top {
-                *c = if too_dark { c.saturating_add(1) } else { c.saturating_sub(1) };
+                *c = c.saturating_sub(1);
             }
         }
     }
@@ -289,10 +270,15 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "darker than any real material")]
-    fn an_impossible_dark_is_rejected() {
-        // The old backdrop. In a `const` this is a compile error instead.
-        let _ = Albedo::hex(0x101014);
+    fn nothing_is_too_dark_to_be_a_surface() {
+        // `#101014` was the old backdrop, and was refused for years by a floor
+        // that turned out to be a statement about pixels wearing a statement
+        // about materials. Piano black is a finish, not an impossibility.
+        for v in [0x101014u32, 0x010101, 0x000000] {
+            assert!(Albedo::checked_hex(v).is_ok(), "#{v:06x} refused");
+            assert_eq!(Albedo::coerced_hex(v).1, None, "#{v:06x} was moved");
+        }
+        assert_eq!(Albedo::hex(0x000000).color().to_srgb8()[0], 0x00);
     }
 
     #[test]
@@ -304,23 +290,34 @@ mod tests {
 
     #[test]
     fn clamping_preserves_hue() {
-        let a = Albedo::clamped(Color::linear(0.002, 0.001, 0.0005, 1.0));
+        let a = Albedo::clamped(Color::linear(1.8, 0.9, 0.45, 1.0));
         let c = a.color();
         assert!(c.r > c.g && c.g > c.b, "hue order lost: {c:?}");
-        assert!(c.r >= ALBEDO_FLOOR - 1e-6);
+        assert!((c.r - ALBEDO_CEILING).abs() < 1e-6, "{c:?}");
+        assert!((c.g / c.r - 0.5).abs() < 1e-6, "ratio lost: {c:?}");
     }
 
     #[test]
-    fn clamping_a_black_gives_the_floor_rather_than_dividing_by_zero() {
-        let a = Albedo::clamped(Color::linear(0.0, 0.0, 0.0, 1.0));
-        assert_eq!(a.color().r, ALBEDO_FLOOR);
+    fn clamping_leaves_a_dark_colour_alone() {
+        // It used to be pushed up to the floor, and there is no floor.
+        let a = Albedo::clamped(Color::linear(0.002, 0.001, 0.0005, 1.0));
+        assert_eq!(a.color().r, 0.002);
+        assert_eq!(Albedo::clamped(Color::BLACK).color().r, 0.0);
     }
 
     #[test]
-    fn darker_stays_legal() {
+    fn clamping_a_negative_channel_gives_zero() {
+        // Arithmetic can produce one; light cannot.
+        let a = Albedo::clamped(Color::linear(-0.5, 0.1, 0.0, 1.0));
+        assert_eq!(a.color().r, 0.0);
+        assert_eq!(a.color().g, 0.1);
+    }
+
+    #[test]
+    fn darker_goes_all_the_way_down() {
         let a = Albedo::hex(0x343434).darker(10.0);
         let c = a.color();
-        assert!(c.r >= ALBEDO_FLOOR - 1e-6, "{c:?}");
+        assert!(c.r >= 0.0 && c.r < 0.005, "{c:?}");
     }
 
     #[test]
@@ -350,7 +347,7 @@ mod tests {
         assert_eq!(Albedo::checked_hex(0x3f3f3f), Ok(Albedo::hex(0x3f3f3f)));
         // A saturated indicator is not paint, and neither call pretends it is.
         assert!(Albedo::checked_hex(0xff8a65).is_err());
-        assert!(Albedo::checked_hex(0x000000).is_err());
+        assert!(Albedo::checked_hex(0x000000).is_ok());
     }
 
     #[test]
@@ -364,7 +361,7 @@ mod tests {
     fn the_suggested_hex_is_one_the_check_accepts() {
         // The whole point of reporting a number is that pasting it back in
         // works. Rounding to eight bits is what makes this worth proving.
-        for v in [0x000000u32, 0x010101, 0x020304, 0x0a0000, 0xffffff, 0xff8a65, 0xf0fff0] {
+        for v in [0xffffffu32, 0xff8a65, 0xf0fff0, 0xfafafa, 0xff0000] {
             let (_, bad) = Albedo::coerced_hex(v);
             let bad = bad.unwrap_or_else(|| panic!("#{v:06x} should be out of range"));
             assert!(
@@ -376,14 +373,12 @@ mod tests {
     }
 
     #[test]
-    fn the_suggestion_is_the_nearest_legal_hex_and_not_merely_a_legal_one() {
-        // A step further into the forbidden side must fail, or the reported
-        // "darkest that passes" is not the darkest.
-        for v in [0x010101u32, 0x0a0000, 0xff8a65] {
+    fn the_suggestion_is_the_lightest_legal_hex_and_not_merely_a_legal_one() {
+        // A step lighter must fail, or the reported "lightest that passes" is
+        // not the lightest.
+        for v in [0xffffffu32, 0xff8a65, 0xff0000] {
             let (_, bad) = Albedo::coerced_hex(v);
             let bad = bad.expect("out of range");
-            let step = |c: u32, k: i32| (c as i32 + k).clamp(0, 255) as u32;
-            let k = if bad.too_dark { -1 } else { 1 };
             let top = [(bad.nearest >> 16) & 0xff, (bad.nearest >> 8) & 0xff, bad.nearest & 0xff]
                 .into_iter()
                 .max()
@@ -391,7 +386,7 @@ mod tests {
             let over: Vec<u32> = (0..3)
                 .map(|i| {
                     let c = (bad.nearest >> (16 - i * 8)) & 0xff;
-                    if c == top { step(c, k) } else { c }
+                    if c == top { (c + 1).min(255) } else { c }
                 })
                 .collect();
             let over = over[0] << 16 | over[1] << 8 | over[2];
@@ -404,30 +399,17 @@ mod tests {
     }
 
     #[test]
-    fn coercing_a_too_dark_colour_lands_on_the_floor_and_keeps_the_hue() {
-        let (a, bad) = Albedo::coerced_hex(0x030100);
-        let bad = bad.expect("below the floor");
-        assert!(bad.too_dark);
-        assert_eq!(bad.bound, ALBEDO_FLOOR);
-        let c = a.color();
-        assert!((c.r - ALBEDO_FLOOR).abs() < 1e-6, "{c:?}");
-        assert!(c.r > c.g && c.g > c.b, "hue order lost: {c:?}");
-    }
-
-    #[test]
     fn coercing_a_too_bright_colour_lands_on_the_ceiling() {
         let (a, bad) = Albedo::coerced_hex(0xff8a65);
-        let bad = bad.expect("above the ceiling");
-        assert!(!bad.too_dark);
-        assert_eq!(bad.bound, ALBEDO_CEILING);
+        bad.expect("above the ceiling");
         assert!((a.color().r - ALBEDO_CEILING).abs() < 1e-6, "{:?}", a.color());
     }
 
     #[test]
-    fn the_repaired_value_and_the_suggested_hex_agree_on_which_bound_was_crossed() {
+    fn the_repaired_value_and_the_suggested_hex_are_the_same_colour() {
         // What the author is told to type and what they are shown until they
         // type it must be the same colour, or the fix looks like a change.
-        for v in [0x010101u32, 0xff8a65] {
+        for v in [0xffffffu32, 0xff8a65] {
             let (a, bad) = Albedo::coerced_hex(v);
             let bad = bad.expect("out of range");
             let drawn = a.color().to_srgb8();
@@ -447,7 +429,6 @@ mod tests {
 
     #[test]
     fn a_coerced_complaint_reads_the_same_as_a_raised_one() {
-        assert_eq!(Albedo::coerced_hex(0x000000).1.unwrap().why(), Albedo::checked_hex(0).unwrap_err());
         assert_eq!(
             Albedo::coerced_hex(0xffffff).1.unwrap().why(),
             Albedo::checked_hex(0xffffff).unwrap_err()
@@ -459,7 +440,7 @@ mod tests {
         // `assert!` in a `const fn` takes a literal, so the wording is written
         // twice. A `.fui` author and a Rust author must get the same sentence,
         // and nothing but this test enforces that.
-        for v in [0x000000u32, 0xffffff] {
+        for v in [0xffffffu32, 0xfafafa] {
             let reported = Albedo::checked_hex(v).unwrap_err();
             let raised = std::panic::catch_unwind(|| Albedo::hex(v)).unwrap_err();
             let raised = raised

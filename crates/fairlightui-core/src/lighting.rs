@@ -22,26 +22,44 @@
 //!
 //! # Consequences for a palette
 //!
-//! Albedo is a physical quantity and has a range. Nothing absorbs all light
-//! and nothing returns all of it: real materials run from about 0.02 for coal
-//! to about 0.9 for fresh snow. A theme value outside that range is asking for
-//! a surface that cannot exist, and is a sign that the element wants to be
-//! emissive instead — which is usually true, because the bright saturated
-//! colors in an audio UI are indicator LEDs and backlights, not paint.
+//! Albedo is a physical quantity and is bounded above: nothing returns more
+//! light than fell on it, and about 0.9 — fresh snow — is as far as a real
+//! surface gets. A theme value above that is asking for something that cannot
+//! exist, and is a sign that the element wants to be emissive instead — which
+//! is usually true, because the bright saturated colors in an audio UI are
+//! indicator LEDs and backlights, not paint.
+//!
+//! It is not bounded below. Real materials do bottom out around 0.02, and
+//! there was a floor there for that reason, but see [`ALBEDO_CEILING`] for why
+//! a material fact made a poor rule about pixels.
 
 use crate::color::Color;
 use crate::surface::{Grain, Material};
 
-/// The darkest real material, roughly coal or fresh asphalt.
-///
-/// Values below this are not surfaces. A UI element that wants to be darker is
-/// either in shadow, which is a lighting question, or is a void rather than a
-/// thing.
-pub const ALBEDO_FLOOR: f32 = 0.02;
-
 /// The brightest real material, roughly fresh snow.
 ///
 /// Values above this want to be emissive.
+///
+/// There is deliberately no matching floor. One did exist, at 0.02 — coal —
+/// and it was wrong for a reason worth recording, because the argument for it
+/// is a good one that does not survive contact with the output transform.
+///
+/// The ceiling carries a *distinction*: above it a colour has stopped being
+/// paint and become light, and which of the two it is decides how it shades,
+/// what material it defaults to and whether bloom sees it. That is the whole
+/// two-kind colour model, and the number is where the kinds meet.
+///
+/// A floor carries nothing of the sort. There is no kind of thing that a
+/// too-dark surface is *instead* — the old diagnostic's advice to "use
+/// Emission" was incoherent, which is the tell. And because the SDR transform
+/// is the identity below its knee (see [`crate::output::pbr_neutral_no_toe`]),
+/// authored albedo *is* the displayed pixel; a floor stated as a fact about
+/// materials silently became a rule about the darkest pixel a UI may contain,
+/// which nobody chose and which put piano black out of reach.
+///
+/// [`METAL_BASE_FLOOR`] is a different matter and stays: for a metal the base
+/// colour is specular reflectance rather than diffuse albedo, and dark metal
+/// really does not exist.
 pub const ALBEDO_CEILING: f32 = 0.9;
 
 /// The dimmest a bare metal's base colour can plausibly be.
@@ -256,11 +274,13 @@ pub const LENS_REFLECTANCE: f32 = 0.15;
 /// Whether a color could be the albedo of a real surface.
 ///
 /// Used by theme tests. A failure is not a bug in the renderer; it means the
-/// element wants to be emissive.
+/// element wants to be emissive. Bounded above only: nothing returns more light
+/// than fell on it, and nothing returns a negative amount, but a surface may
+/// return arbitrarily little. See [`ALBEDO_CEILING`] for why there is no floor.
 pub fn is_plausible_albedo(c: Color) -> bool {
     let max = c.r.max(c.g).max(c.b);
     let min = c.r.min(c.g).min(c.b);
-    min >= 0.0 && (ALBEDO_FLOOR..=ALBEDO_CEILING).contains(&max)
+    min >= 0.0 && max <= ALBEDO_CEILING
 }
 
 /// Whether a base colour and a material describe a surface that could exist.
@@ -579,14 +599,20 @@ mod tests {
     }
 
     #[test]
-    fn albedo_bounds_match_real_materials() {
+    fn albedo_is_bounded_above_and_not_below() {
         // Coal and snow, the usual endpoints.
         assert!(is_plausible_albedo(Color::linear(0.04, 0.04, 0.04, 1.0)));
         assert!(is_plausible_albedo(Color::linear(0.81, 0.81, 0.81, 1.0)));
-        // Below coal is not a surface.
-        assert!(!is_plausible_albedo(Color::linear(0.005, 0.005, 0.005, 1.0)));
-        // A saturated indicator colour is not paint.
+        // Darker than coal is a darker surface, not an impossible one. See
+        // `ALBEDO_CEILING` for why this direction is unbounded.
+        assert!(is_plausible_albedo(Color::linear(0.005, 0.005, 0.005, 1.0)));
+        assert!(is_plausible_albedo(Color::BLACK));
+        // Returning more light than fell on it is still impossible, and a
+        // saturated indicator colour is still not paint.
+        assert!(!is_plausible_albedo(Color::linear(0.95, 0.95, 0.95, 1.0)));
         assert!(!is_plausible_albedo(Color::linear(0.08, 0.55, 0.93, 1.0)));
+        // Negative light does not exist in either direction.
+        assert!(!is_plausible_albedo(Color::linear(-0.01, 0.1, 0.1, 1.0)));
     }
 
     /// The isotropic GGX lobe, as it was written before the grain existed.
