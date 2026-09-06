@@ -391,6 +391,18 @@ fn a_repaired_albedo_is_reported_once_however_many_frames_it_survives() {
 }
 
 #[test]
+fn the_rig_has_no_gamma_because_gamma_is_not_the_documents_business() {
+    // The OOTF is a property of the room the screen is in. A document that
+    // could set it would carry its author's desk to every other machine, so
+    // it lives on the viewer (`--gamma`) and the rig refuses to know about it.
+    let e = error("lighting { gamma: 1.2 }\nscene 10 x 10 { }");
+    assert!(e.contains("the rig has no `gamma`"), "{e}");
+    // And not under the other name it might plausibly be reached for.
+    let e = error("lighting { ootf: 1.2 }\nscene 10 x 10 { }");
+    assert!(e.contains("the rig has no `ootf`"), "{e}");
+}
+
+#[test]
 fn a_misspelled_material_is_repaired_and_reported() {
     let w = warnings("scene 100 x 100 { stack size:(10, 10) material:anodized-aluminium }");
     assert!(w.contains("no material named `anodized-aluminium`"), "{w}");

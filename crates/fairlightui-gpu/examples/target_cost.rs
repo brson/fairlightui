@@ -75,6 +75,7 @@ fn main() {
             lighting: Lighting::STUDIO,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
+            gamma: 1.0,
             glyphs: &empty,
         };
         for _ in 0..5 {

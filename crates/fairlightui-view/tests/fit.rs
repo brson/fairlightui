@@ -57,6 +57,7 @@ fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
             lighting: scene.lighting.scaled(fit.scale),
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
+            gamma: 1.0,
             glyphs: &atlas,
         },
         w,

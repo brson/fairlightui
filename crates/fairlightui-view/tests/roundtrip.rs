@@ -48,6 +48,7 @@ fn a_dumped_scene_renders_identically_to_the_original() {
                 lighting: s.lighting,
                 transform: OutputTransform::Sdr,
                 white_scale: 1.0,
+                gamma: 1.0,
                 glyphs: &Default::default(),
             },
             W,

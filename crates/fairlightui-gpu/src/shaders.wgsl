@@ -41,6 +41,10 @@ struct Globals {
     // but an scRGB surface on Windows in HDR mode, where the OS puts 1.0 at 80
     // nits and the user's white is higher. Applied after the tone curve.
     white_scale: f32,
+    // Scene light to display light, before the tone curve. 1.0 leaves the
+    // image alone, which is what sRGB assumes and what every other application
+    // on the desktop does. See `fairlightui_core::output::ootf`.
+    ootf_gamma: f32,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -599,6 +603,21 @@ fn pbr_neutral(c: vec3<f32>) -> vec3<f32> {
     return mix(scaled, vec3<f32>(new_peak), g);
 }
 
+// Scene light to display light. The CPU twin is `fairlightui_core::output::ootf`,
+// and `the_two_ootfs_agree` is what keeps the two spellings equal.
+//
+// Unity is a branch rather than a `pow` because `pow(x, 1.0)` compiles to
+// `exp2(1.0 * log2(x))` on several drivers and is not the identity there. The
+// default must not move a pixel on any machine.
+fn ootf(c: vec3<f32>, gamma: f32) -> vec3<f32> {
+    if (gamma == 1.0) {
+        return c;
+    }
+    // A negative base at a fractional exponent is not a number, and the NaN
+    // would spread over the whole pixel. This is the domain, not a guard.
+    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(gamma));
+}
+
 // Soft shoulder above diffuse white, asymptotic to the headroom.
 fn hdr_rolloff(c: vec3<f32>, headroom: f32) -> vec3<f32> {
     let range = max(headroom - 1.0, 0.0);
@@ -700,11 +719,14 @@ fn bloom_add_fs(in: FsOut) -> @location(0) vec4<f32> {
 @fragment
 fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
     let c = textureSample(lit_tex, tex_sampler, in.uv);
-    var mapped = c.rgb;
+    // Scene to display, first: the tone curve's knee and the headroom are both
+    // stated in multiples of diffuse white, and 1.0 is a fixed point of any
+    // power, so doing this here leaves everything downstream where it was.
+    var mapped = ootf(c.rgb, globals.ootf_gamma);
     if (globals.output_mode == 0u) {
-        mapped = pbr_neutral(c.rgb);
+        mapped = pbr_neutral(mapped);
     } else if (globals.output_mode == 1u) {
-        mapped = hdr_rolloff(c.rgb, globals.headroom);
+        mapped = hdr_rolloff(mapped, globals.headroom);
     }
     // The anchor, last. Everything above works in multiples of diffuse white,
     // which is the unit the tone curve and the headroom are both stated in;

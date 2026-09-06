@@ -4,6 +4,8 @@
   --dump FILE       write the scene as a .flui file, exit
   --caps            report the graphics adapters, exit
   --sdr             present in SDR even where the display offers headroom
+  --gamma N         scene-to-display exponent, 1.0 (default) changes nothing;
+                    above 1 deepens the image, below 1 lifts it
   --display SPEC    open on this monitor: an index, or part of its name
                     (default FAIRLIGHTUI_DISPLAY)
   --display list    list the displays and exit ("?" does the same)

@@ -72,6 +72,14 @@ pub struct Frame<'a> {
     ///
     /// [`DisplayInfo::scrgb_white_scale`]: fairlightui_core::output::DisplayInfo::scrgb_white_scale
     pub white_scale: f32,
+    /// Scene light to display light, applied before the tone curve.
+    ///
+    /// [`OOTF_UNITY`] leaves the image alone and is the default. A property of
+    /// the viewer's room rather than of the scene, which is why it rides here
+    /// beside `white_scale` and cannot be set from a document.
+    ///
+    /// [`OOTF_UNITY`]: fairlightui_core::output::OOTF_UNITY
+    pub gamma: f32,
     /// Glyphs to draw. Empty renders no text, which is what happens when no
     /// font is available.
     pub glyphs: &'a GlyphAtlas,
@@ -96,6 +104,11 @@ struct Globals {
     specular: f32,
     relief: f32,
     white_scale: f32,
+    ootf_gamma: f32,
+    /// A uniform struct is rounded up to a multiple of sixteen bytes, and
+    /// twenty-one floats is not one. Without this the Rust side hands wgpu a
+    /// binding smaller than the shader's own idea of the struct.
+    _pad1: [f32; 3],
 }
 
 #[repr(C)]
@@ -1435,6 +1448,8 @@ impl Renderer {
             },
             headroom: frame.transform.headroom(),
             white_scale: frame.white_scale,
+            ootf_gamma: frame.gamma,
+            _pad1: [0.0; 3],
             ao_strength: frame.lighting.ao_strength,
             ao_radius: frame.lighting.ao_radius,
             bloom_strength: frame.lighting.bloom_strength,

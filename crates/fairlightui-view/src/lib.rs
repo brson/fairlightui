@@ -120,6 +120,19 @@ pub struct Args {
     /// and the first thing to try when something looks wrong on an HDR display:
     /// it says whether the colour or the surface is at fault.
     pub sdr: bool,
+    /// The OOTF exponent: scene light to display light.
+    ///
+    /// [`OOTF_UNITY`] is the default and changes nothing, which is what sRGB
+    /// assumes and what the rest of the desktop does. Above 1 deepens the
+    /// image and expands its tonal ratios at the cost of darkening the
+    /// midtones; below 1 lifts and flattens it.
+    ///
+    /// A flag rather than a document property on purpose. It describes the
+    /// room the screen is in, and a `.fui` that carried one author's room to
+    /// every other desk would be describing the wrong thing.
+    ///
+    /// [`OOTF_UNITY`]: fairlightui_core::output::OOTF_UNITY
+    pub gamma: f32,
 }
 
 /// How much larger than its natural size a scene opens by default.
@@ -141,6 +154,7 @@ impl Default for Args {
             frames: None,
             display: None,
             sdr: false,
+            gamma: fairlightui_core::output::OOTF_UNITY,
         }
     }
 }
@@ -166,6 +180,13 @@ impl Args {
                 "--dump" => a.dump = it.next(),
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,
+                "--gamma" => {
+                    if let Some(g) = it.next().and_then(|v| v.parse::<f32>().ok())
+                        && g > 0.0
+                    {
+                        a.gamma = g;
+                    }
+                }
                 "--display" => a.display = it.next(),
                 "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
                 "--zoom" => {
@@ -267,6 +288,7 @@ pub fn run_with(args: Args, app: impl App + 'static) {
             // nothing to anchor to.
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
+            gamma: args.gamma,
             glyphs: &atlas,
         };
         let img = r.render_to_image(&frame, w, h);
@@ -865,6 +887,7 @@ mod window {
                         lighting: scene.lighting.scaled(fit.scale),
                         transform: state.present.transform,
                         white_scale: state.present.white_scale,
+                        gamma: self.args.gamma,
                         glyphs: &atlas,
                     };
                     state.renderer.render(

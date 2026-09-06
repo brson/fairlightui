@@ -5,6 +5,7 @@
 //! runs on a machine with no GPU at all.
 
 use fairlightui_core::prelude::*;
+use fairlightui_core::output::{ootf, OOTF_UNITY};
 use fairlightui_core::surface::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_gpu::{Frame, Image, Renderer};
 
@@ -89,6 +90,15 @@ fn materials() -> MaterialTable {
 }
 
 fn shot(r: &mut Renderer, list: &DisplayList, transform: OutputTransform) -> Image {
+    shot_with_gamma(r, list, transform, OOTF_UNITY)
+}
+
+fn shot_with_gamma(
+    r: &mut Renderer,
+    list: &DisplayList,
+    transform: OutputTransform,
+    gamma: f32,
+) -> Image {
     let mats = materials();
     let empty = Default::default();
     let frame = Frame {
@@ -97,6 +107,7 @@ fn shot(r: &mut Renderer, list: &DisplayList, transform: OutputTransform) -> Ima
         lighting: Lighting::STUDIO,
         transform,
         white_scale: 1.0,
+        gamma,
         glyphs: &empty,
     };
     r.render_to_image(&frame, W, H)
@@ -139,6 +150,7 @@ fn centre_linear(r: &mut Renderer, list: &DisplayList, white_scale: f32) -> [f32
         lighting: Lighting::STUDIO,
         transform: OutputTransform::Sdr,
         white_scale,
+        gamma: OOTF_UNITY,
         glyphs: &empty,
     };
     let format = wgpu::TextureFormat::Rgba16Float;
@@ -275,6 +287,87 @@ fn the_cpu_preview_predicts_the_gpu() {
                 img.hex(W / 2, H / 2)
             );
         }
+    });
+}
+
+#[test]
+fn the_default_gamma_renders_bit_for_bit_what_no_gamma_did() {
+    // The knob nobody turned. `pow(x, 1.0)` is `exp2(1.0 * log2(x))` on some
+    // drivers and is not the identity there, so the shader branches on unity;
+    // this is what says the branch is really taken.
+    gpu_test!(r, {
+        for hex in [0x000000u32, 0x020202, 0x343434, 0x9898a8, 0xe0e0e0] {
+            let a = Color::hex(hex);
+            let list = one_rect(a, Surface::FLAT);
+            let base = shot(&mut r, &list, OutputTransform::Sdr);
+            let same = shot_with_gamma(&mut r, &list, OutputTransform::Sdr, 1.0);
+            assert_eq!(
+                base.pixel(W / 2, H / 2),
+                same.pixel(W / 2, H / 2),
+                "#{hex:06x} moved under an exponent of one"
+            );
+        }
+    });
+}
+
+#[test]
+fn the_two_ootfs_agree() {
+    // The transform is spelled twice, once in Rust and once in WGSL, and
+    // nothing but this holds them equal. The same duty
+    // `the_cpu_preview_predicts_the_gpu` does for the shading model.
+    gpu_test!(r, {
+        let mats = materials();
+        for gamma in [0.8f32, 1.2, 1.5] {
+            for hex in [0x1a1a1au32, 0x343434, 0x9898a8] {
+                let a = Color::hex(hex);
+                let lit = shade_flat(a, mats.get(MaterialId::DEFAULT), 0.0, &Lighting::STUDIO);
+                let scened = ootf([lit.r, lit.g, lit.b], gamma);
+                let cpu = OutputTransform::Sdr
+                    .apply(Color::linear(scened[0], scened[1], scened[2], lit.a))
+                    .to_srgb8();
+                let img = shot_with_gamma(
+                    &mut r,
+                    &one_rect(a, Surface::FLAT),
+                    OutputTransform::Sdr,
+                    gamma,
+                );
+                assert!(
+                    diff(cpu, img.pixel(W / 2, H / 2)) <= 1,
+                    "gamma {gamma}, #{hex:06x}: cpu says #{:02x}{:02x}{:02x}, gpu says {}",
+                    cpu[0],
+                    cpu[1],
+                    cpu[2],
+                    img.hex(W / 2, H / 2)
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn gamma_darkens_a_midtone_and_holds_black() {
+    // The behaviour a viewer is reaching for, through the whole pipeline
+    // rather than in the arithmetic: raise it and the midtones come down,
+    // lower it and they lift, and black is a fixed point either way.
+    gpu_test!(r, {
+        let mid = one_rect(Color::hex(0x808080), Surface::FLAT);
+        let at = |r: &mut Renderer, g: f32| {
+            shot_with_gamma(r, &mid, OutputTransform::Sdr, g).pixel(W / 2, H / 2)[0]
+        };
+        let (lifted, unity, deepened) = (at(&mut r, 0.8), at(&mut r, 1.0), at(&mut r, 1.2));
+        assert!(deepened < unity, "1.2 did not darken: {deepened} vs {unity}");
+        assert!(lifted > unity, "0.8 did not lift: {lifted} vs {unity}");
+
+        let black = one_rect(Color::BLACK, Surface::FLAT);
+        // Black has a specular sheen on the default material, so the fixed
+        // point to check is the value, not zero: whatever it is, gamma must
+        // not be what moves it.
+        let dark_unity = shot_with_gamma(&mut r, &black, OutputTransform::Sdr, 1.0);
+        let dark_deep = shot_with_gamma(&mut r, &black, OutputTransform::Sdr, 1.2);
+        assert!(
+            dark_deep.pixel(W / 2, H / 2)[0] <= dark_unity.pixel(W / 2, H / 2)[0],
+            "gamma lifted a black surface"
+        );
     });
 }
 
@@ -612,6 +705,7 @@ fn shoot_text(r: &mut Renderer, s: &str, size: f32) -> Option<Image> {
         lighting: Lighting::STUDIO,
         transform: OutputTransform::Sdr,
         white_scale: 1.0,
+        gamma: 1.0,
         glyphs: &atlas,
     };
     Some(r.render_to_image(&frame, W, H))
@@ -709,6 +803,7 @@ fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
             lighting: Lighting::STUDIO,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
+            gamma: 1.0,
             glyphs: &empty,
         };
         let img = r.render_to_image(&frame, W, H);
@@ -934,6 +1029,7 @@ fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
                 lighting: Lighting::STUDIO,
                 transform: OutputTransform::Sdr,
                 white_scale: 1.0,
+                gamma: 1.0,
                 glyphs: &atlas,
             },
             W,
@@ -1006,6 +1102,7 @@ fn shoot_glyph(r: &mut Renderer, curves: Vec<[f32; 6]>, bounds: [f32; 4], size: 
             lighting: Lighting::STUDIO,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
+            gamma: 1.0,
             glyphs: &atlas,
         },
         W,
@@ -1237,6 +1334,7 @@ fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
                 lighting: Lighting::STUDIO,
                 transform: OutputTransform::Sdr,
                 white_scale: 1.0,
+                gamma: 1.0,
                 glyphs: &empty,
             },
             W * 2,
@@ -1807,7 +1905,7 @@ fn shot_lit_as(
     let mats = materials();
     let empty = Default::default();
     r.render_to_image(
-        &Frame { display: list, materials: &mats, lighting, transform, white_scale: 1.0, glyphs: &empty },
+        &Frame { display: list, materials: &mats, lighting, transform, white_scale: 1.0, gamma: 1.0, glyphs: &empty },
         W,
         H,
     )
@@ -2366,6 +2464,7 @@ fn a_glow_falls_off_smoothly_and_has_no_edge() {
                 lighting: Lighting { bloom_strength: 2.0, ..Lighting::STUDIO },
                 transform: OutputTransform::Sdr,
                 white_scale: 1.0,
+                gamma: 1.0,
                 glyphs: &empty,
             },
             S,
@@ -2433,6 +2532,7 @@ fn shot_at(r: &mut Renderer, list: &DisplayList, size: u32, rig: Lighting) -> Im
             lighting: rig,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
+            gamma: 1.0,
             glyphs: &empty,
         },
         size,

@@ -320,6 +320,55 @@ pub fn pbr_neutral_no_toe(c: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+/// The OOTF exponent that changes nothing, which is what sRGB assumes.
+///
+/// Unity is the right default and not merely the safe one. sRGB's encoding and
+/// a display's decoding are near enough inverses that graphics on this platform
+/// has no rendering step between scene and display; every other application on
+/// the desktop is drawn that way. A UI that departs from it is deliberately
+/// unlike its neighbours, which may be right for a studio and is not something
+/// to impose.
+pub const OOTF_UNITY: f32 = 1.0;
+
+/// The opto-optical transfer function: scene light to display light.
+///
+/// The third of the three transfer functions, and the one with no fixed
+/// convention. An OETF encodes scene light into code values, an EOTF turns
+/// code values back into display light, and the *composition* of the two is
+/// the OOTF — what the viewer's eye receives relative to what the scene
+/// contained. Making it unity gives a colorimetrically exact reproduction and
+/// a perceptually flat one, because appearance depends on viewing conditions
+/// and not on luminance alone: an image in a dim surround reads as lower in
+/// contrast than the same image in a bright one. Broadcast compensates with
+/// about 1.2 (BT.1886, and explicitly in BT.2100 HLG), cinema with about 1.5
+/// for its darker room. sRGB graphics compensates not at all.
+///
+/// So this is a viewing-condition control, which is why it is a parameter and
+/// not a constant, and why it sits beside `white_scale` rather than in the
+/// document: it describes the desk, not the design. A `.fui` cannot set it. If
+/// it could, a document would carry its author's room to every other machine.
+///
+/// Above 1 it deepens the image and expands tonal ratios; below 1 it lifts the
+/// shadows and flattens them. Both endpoints are fixed — `0^g` is 0 and `1^g`
+/// is 1 — so black stays black and diffuse white stays put, which is what lets
+/// this run *before* the tone curve without moving the knee out from under it.
+/// Everything between moves, so raising it for contrast darkens the midtones;
+/// the two effects are one operation seen from two sides and cannot be
+/// separated by an exponent alone.
+pub fn ootf(c: [f32; 3], gamma: f32) -> [f32; 3] {
+    // Not an optimization. `powf(x, 1.0)` is exact in Rust, but the GPU
+    // spelling of `pow` is `exp2(y * log2(x))` on several drivers and is not,
+    // so unity has to be a branch in both places or the default would move
+    // pixels on some machines and not others.
+    if gamma == OOTF_UNITY {
+        return c;
+    }
+    // `pow` has no meaning for a negative base at a fractional exponent, and
+    // would hand back a NaN that spreads over the whole pixel. This is the
+    // function's domain rather than a guard against a bug upstream.
+    c.map(|v| v.max(0.0).powf(gamma))
+}
+
 /// Scale into the available headroom with a soft shoulder near the top.
 ///
 /// Content below diffuse white is untouched, so the bulk of a UI is
@@ -450,6 +499,94 @@ mod tests {
         // display claims it could ever do.
         let info = DisplayInfo::Edr { potential: 2.0, current: 9.0 };
         assert_eq!(OutputTransform::select(&info), OutputTransform::Hdr { headroom: 2.0 });
+    }
+
+    // -- the OOTF ---------------------------------------------------------
+
+    #[test]
+    fn the_default_ootf_changes_nothing_at_all() {
+        // The whole promise of the default. Bit-exact, not merely close: a
+        // knob nobody turned must not cost a least significant bit anywhere.
+        for c in [[0.0f32, 0.0, 0.0], [0.02, 0.02, 0.02], [0.3, 0.5, 0.6], [1.0, 1.0, 1.0], [6.0, 6.0, 6.0]] {
+            assert_eq!(ootf(c, OOTF_UNITY), c, "unity moved {c:?}");
+        }
+    }
+
+    #[test]
+    fn black_and_diffuse_white_are_fixed_for_any_exponent() {
+        // Why this can run before the tone curve: the knee and the headroom
+        // are stated in multiples of diffuse white, and white does not move.
+        for g in [0.5f32, 0.8, 1.0, 1.2, 1.5, 2.2] {
+            assert_eq!(ootf([0.0, 0.0, 0.0], g), [0.0, 0.0, 0.0], "black moved at {g}");
+            assert_eq!(ootf([1.0, 1.0, 1.0], g), [1.0, 1.0, 1.0], "white moved at {g}");
+        }
+    }
+
+    #[test]
+    fn above_one_darkens_the_midtones_and_below_one_lifts_them() {
+        let mid = [0.18f32, 0.18, 0.18];
+        assert!(ootf(mid, 1.2)[0] < mid[0], "1.2 should darken");
+        assert!(ootf(mid, 1.5)[0] < ootf(mid, 1.2)[0], "more exponent, more darkening");
+        assert!(ootf(mid, 0.8)[0] > mid[0], "0.8 should lift");
+    }
+
+    #[test]
+    fn above_one_expands_tonal_ratios_and_below_one_compresses_them() {
+        // The contrast half of the same operation. Raising the exponent
+        // multiplies every log-distance, so ratios grow.
+        let ratio = |g: f32| ootf([0.5, 0.5, 0.5], g)[0] / ootf([0.05, 0.05, 0.05], g)[0];
+        assert!(ratio(1.2) > ratio(1.0), "1.2 should expand: {} vs {}", ratio(1.2), ratio(1.0));
+        assert!(ratio(1.5) > ratio(1.2), "1.5 should expand further");
+        assert!(ratio(0.8) < ratio(1.0), "0.8 should compress");
+        // And that ratio is exactly the input ratio raised to the exponent.
+        assert!((ratio(1.2) - 10.0f32.powf(1.2)).abs() < 1e-3, "{}", ratio(1.2));
+    }
+
+    #[test]
+    fn the_ootf_is_monotonic_so_nothing_changes_places() {
+        // Contrast may move, but a lighter surface must stay the lighter one.
+        for g in [0.8f32, 1.0, 1.2, 1.5] {
+            let mut last = -1.0;
+            for i in 0..=64 {
+                let v = i as f32 / 64.0;
+                let out = ootf([v, v, v], g)[0];
+                assert!(out > last, "not monotonic at {v} with gamma {g}");
+                last = out;
+            }
+        }
+    }
+
+    #[test]
+    fn an_emitter_stays_above_white_under_any_exponent() {
+        // The two-kind colour model has to survive this: a lit indicator is
+        // defined as exceeding diffuse white, and an exponent with a fixed
+        // point at white cannot take that away.
+        for g in [0.8f32, 1.0, 1.2, 1.5] {
+            assert!(ootf([6.0, 6.0, 6.0], g)[0] > 1.0, "an emitter fell to white at {g}");
+        }
+    }
+
+    #[test]
+    fn a_negative_channel_does_not_become_a_nan() {
+        // `pow` has no value for a negative base at a fractional exponent, and
+        // one NaN would take the whole pixel with it.
+        let out = ootf([-0.01, 0.2, 0.0], 1.2);
+        assert!(out.iter().all(|v| v.is_finite()), "{out:?}");
+        assert_eq!(out[0], 0.0);
+    }
+
+    #[test]
+    fn the_ootf_composes_with_the_tone_curve_without_moving_its_knee() {
+        // Below the knee the transform is the identity, so at unity the whole
+        // chain is, and at any exponent the knee is still where it was.
+        let below = [0.3f32, 0.3, 0.3];
+        assert_eq!(pbr_neutral_no_toe(ootf(below, OOTF_UNITY)), below);
+        // 1.2 darkens it, and it is still below the knee afterwards, so the
+        // curve passes it through rather than compressing something it should
+        // not have.
+        let darkened = ootf(below, 1.2);
+        assert!(darkened[0] < below[0]);
+        assert_eq!(pbr_neutral_no_toe(darkened), darkened);
     }
 
     #[test]
