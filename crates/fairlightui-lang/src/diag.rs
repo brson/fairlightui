@@ -24,10 +24,31 @@ impl Span {
     }
 }
 
+/// How much a diagnostic costs the author.
+///
+/// An error stops the frame; a warning is repaired and drawn over, so the
+/// document keeps rendering while the author decides what to do about it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Level {
+    #[default]
+    Error,
+    Warning,
+}
+
+impl Level {
+    fn word(self) -> &'static str {
+        match self {
+            Level::Error => "error",
+            Level::Warning => "warning",
+        }
+    }
+}
+
 /// One problem, with the source location that caused it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Diag {
     pub span: Span,
+    pub level: Level,
     pub message: String,
     /// Trailing `= note:` lines. Used for "available: ..." and "did you mean".
     pub notes: Vec<String>,
@@ -35,7 +56,12 @@ pub struct Diag {
 
 impl Diag {
     pub fn new(span: Span, message: impl Into<String>) -> Self {
-        Diag { span, message: message.into(), notes: Vec::new() }
+        Diag { span, level: Level::Error, message: message.into(), notes: Vec::new() }
+    }
+
+    /// A problem the evaluator repaired and carried on from.
+    pub fn warning(span: Span, message: impl Into<String>) -> Self {
+        Diag { level: Level::Warning, ..Diag::new(span, message) }
     }
 
     pub fn note(mut self, note: impl Into<String>) -> Self {
@@ -60,7 +86,7 @@ impl Diag {
         let pad = " ".repeat(gutter);
 
         let mut out = String::new();
-        let _ = writeln!(out, "{path}:{line_no}:{col}: error: {}", self.message);
+        let _ = writeln!(out, "{path}:{line_no}:{col}: {}: {}", self.level.word(), self.message);
         let _ = writeln!(out, "{pad} |");
         let _ = writeln!(out, "{line_no} | {line}");
         // Clamp to the line: a span reaching past a newline (an unterminated
@@ -73,6 +99,36 @@ impl Diag {
             let _ = writeln!(out, "{pad} = note: {note}");
         }
         out
+    }
+}
+
+/// Diagnostics that were repaired rather than raised.
+///
+/// A document re-evaluates from source on every frame, so the same warning
+/// arrives sixty times a second. Each distinct one is rendered once, handed to
+/// the host once, and then remembered so it stays quiet — the same rule the
+/// reload loop already applies to errors, moved to where the warning is made.
+#[derive(Default)]
+pub struct Warnings {
+    seen: Vec<(Span, String)>,
+    pending: Vec<String>,
+}
+
+impl Warnings {
+    /// Record one, unless this exact complaint at this exact span was already
+    /// recorded.
+    pub fn push(&mut self, d: &Diag, path: &str, src: &str) {
+        let key = (d.span, d.message.clone());
+        if self.seen.contains(&key) {
+            return;
+        }
+        self.seen.push(key);
+        self.pending.push(d.render(path, src));
+    }
+
+    /// The rendered warnings not yet handed over, leaving none behind.
+    pub fn take(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending)
     }
 }
 
@@ -159,6 +215,34 @@ mod tests {
         // than saying nothing.
         let d = Diag::new(Span::default(), "x").did_you_mean("gain", slots());
         assert!(d.notes.is_empty(), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn a_warning_says_warning() {
+        let d = Diag::warning(Span::new(0, 1), "that is very dark");
+        assert!(d.render("a.fui", "x\n").starts_with("a.fui:1:1: warning: that is very dark"));
+    }
+
+    #[test]
+    fn the_same_warning_twice_is_handed_over_once() {
+        // A frame re-evaluates the whole document, so without this the console
+        // fills at sixty lines a second.
+        let mut w = Warnings::default();
+        let d = Diag::warning(Span::new(0, 1), "too dark");
+        w.push(&d, "a.fui", "x\n");
+        w.push(&d, "a.fui", "x\n");
+        assert_eq!(w.take().len(), 1);
+        // And once taken, it does not come back on the next frame either.
+        w.push(&d, "a.fui", "x\n");
+        assert!(w.take().is_empty());
+    }
+
+    #[test]
+    fn the_same_complaint_at_two_places_is_two_warnings() {
+        let mut w = Warnings::default();
+        w.push(&Diag::warning(Span::new(0, 1), "too dark"), "a.fui", "xy\n");
+        w.push(&Diag::warning(Span::new(1, 2), "too dark"), "a.fui", "xy\n");
+        assert_eq!(w.take().len(), 2);
     }
 
     #[test]

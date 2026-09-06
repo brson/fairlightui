@@ -242,6 +242,21 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     Ok(sem)
 }
 
+/// A bare hex in a paint position, pulled into the physical range and reported
+/// if it had to move.
+///
+/// The same treatment `albedo:` gets, for the properties that take a colour
+/// inside a tuple and so never reach [`Props::opt_albedo`].
+fn coerced(p: &Props, span: Span, hex: u32, name: &str) -> fairlightui_core::paint_kind::Albedo {
+    let (a, bad) = fairlightui_core::paint_kind::Albedo::coerced_hex(hex);
+    if let Some(bad) = bad {
+        p.warn(crate::props::out_of_range(span, hex, bad).note(format!(
+            "the colour in `{name}` is reflectance, and there is no `emission` form of it"
+        )));
+    }
+    a
+}
+
 fn corners(p: &Props) -> Result<Corners, Diag> {
     Ok(match p.opt_f32("radius")? {
         Some(r) => Corners::uniform(r),
@@ -261,11 +276,7 @@ fn border_of(p: &Props) -> Result<Option<Border>, Diag> {
     let brush = match &xs[1] {
         Value::Albedo(a) => Brush::Solid(a.color()),
         Value::Emission(e) => Brush::Solid(e.chroma),
-        Value::Hex(h) => Brush::Solid(
-            fairlightui_core::paint_kind::Albedo::checked_hex(*h)
-                .map_err(|w| Diag::new(span, w))?
-                .color(),
-        ),
+        Value::Hex(h) => Brush::Solid(coerced(p, span, *h, "border").color()),
         _ => return Err(bad()),
     };
     Ok(Some(Border { width, brush }))
@@ -359,11 +370,10 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     let fill = match p.raw("fill") {
         Some(Value::Albedo(a)) => Some(Brush::Solid(a.color())),
         Some(Value::Emission(e)) => Some(Brush::Solid(e.chroma)),
-        Some(Value::Hex(h)) => Some(Brush::Solid(
-            fairlightui_core::paint_kind::Albedo::checked_hex(*h)
-                .map_err(|w| Diag::new(p.span_of("fill").unwrap_or(p.span), w))?
-                .color(),
-        )),
+        Some(Value::Hex(h)) => {
+            let span = p.span_of("fill").unwrap_or(p.span);
+            Some(Brush::Solid(coerced(p, span, *h, "fill").color()))
+        }
         Some(_) => return Err(Diag::new(p.span_of("fill").unwrap_or(p.span), "`fill` is a colour")),
         None => None,
     };

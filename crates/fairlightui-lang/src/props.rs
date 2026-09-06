@@ -7,8 +7,9 @@
 
 use std::cell::RefCell;
 
+use fairlightui_core::lighting::{ALBEDO_CEILING, ALBEDO_FLOOR};
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
-use fairlightui_core::paint_kind::{Albedo, Emission};
+use fairlightui_core::paint_kind::{Albedo, Emission, OutOfRange};
 use fairlightui_core::surface::{MaterialId, MaterialTable, Profile};
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Str, TextAlign, TextValign};
@@ -16,6 +17,34 @@ use fairlightui_core::text::{Str, TextAlign, TextValign};
 use crate::diag::{Diag, Span};
 use crate::lex::Unit;
 use crate::value::{Value, format_num};
+
+/// The warning for a colour outside the physical range, and the number that
+/// would have been inside it.
+///
+/// The author's next act is to edit the hex, so the message is built around
+/// the one they can paste: which bound they crossed, by how much, and the
+/// exact literal at their own hue that clears it. The caller adds the note
+/// about `emission`, because only the caller knows what the property is
+/// called at the site that failed.
+pub fn out_of_range(span: Span, hex: u32, bad: OutOfRange) -> Diag {
+    let side = if bad.too_dark { "darker" } else { "brighter" };
+    let edge = if bad.too_dark { "darkest" } else { "lightest" };
+    let toward = if bad.too_dark { "lighter" } else { "darker" };
+    Diag::warning(
+        span,
+        format!(
+            "#{hex:06x} returns {:.4} of the light that hits it, {side} than any real \
+             material: reflectance runs from {ALBEDO_FLOOR} (coal) to {ALBEDO_CEILING} \
+             (fresh snow)",
+            bad.asked,
+        ),
+    )
+    .note(format!(
+        "the {edge} hex that passes at this hue is #{:06x}; write that or {toward}",
+        bad.nearest
+    ))
+    .note(format!("drawing it as #{:06x} so the rest of the scene still shows", bad.nearest))
+}
 
 /// One evaluated property.
 pub struct Entry {
@@ -35,6 +64,10 @@ pub struct Props {
     pub span: Span,
     used: RefCell<Vec<bool>>,
     materials: MaterialTable,
+    /// Complaints the getters repaired instead of raising. The document drains
+    /// these once the element is built; a bag lives no longer than that, which
+    /// is why the sink can sit here rather than being threaded in.
+    warnings: RefCell<Vec<Diag>>,
 }
 
 impl Props {
@@ -46,7 +79,25 @@ impl Props {
         materials: MaterialTable,
     ) -> Self {
         let used = RefCell::new(vec![false; entries.len()]);
-        Props { entries, args, element: element.into(), span, used, materials }
+        Props {
+            entries,
+            args,
+            element: element.into(),
+            span,
+            used,
+            materials,
+            warnings: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Report something the getter repaired rather than refused.
+    pub fn warn(&self, d: Diag) {
+        self.warnings.borrow_mut().push(d);
+    }
+
+    /// Everything `warn` collected, leaving none behind.
+    pub fn take_warnings(&self) -> Vec<Diag> {
+        std::mem::take(&mut self.warnings.borrow_mut())
     }
 
     fn find(&self, name: &str) -> Option<&Entry> {
@@ -217,18 +268,25 @@ impl Props {
 
     /// Reflectance, with the physical range enforced.
     ///
-    /// This is the one place the language must refuse to be convenient: a
-    /// document that quietly accepted `#ff8a65` as paint would fork the model.
+    /// The range is not negotiable — a document that silently took `#ff8a65`
+    /// as paint would fork the model — but enforcing it by refusing the frame
+    /// costs the author the picture they were editing. So the value is pulled
+    /// to the nearest reflectance that exists and the difference is reported,
+    /// which keeps the model honest and the window live at the same time.
     pub fn opt_albedo(&self, name: &str) -> Result<Option<Albedo>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
             Value::Albedo(a) => Ok(Some(*a)),
-            Value::Hex(v) => Albedo::checked_hex(*v).map(Some).map_err(|why| {
-                Diag::new(e.span, why).note(
-                    "`albedo:` is reflectance; something this bright or this saturated \
-                     is an emitter, so write `emission:`",
-                )
-            }),
+            Value::Hex(v) => {
+                let (a, bad) = Albedo::coerced_hex(*v);
+                if let Some(bad) = bad {
+                    self.warn(out_of_range(e.span, *v, bad).note(format!(
+                        "`{name}:` is reflectance; if this is meant to be a light rather \
+                         than paint, write `emission:` instead"
+                    )));
+                }
+                Ok(Some(a))
+            }
             Value::Emission(_) => Err(Diag::new(
                 e.span,
                 format!("`{name}` is reflectance, and this is an emitter"),
@@ -502,16 +560,22 @@ mod tests {
     }
 
     #[test]
-    fn albedo_refuses_a_colour_that_is_not_paint() {
-        // The whole point of the two-kind colour model, and the one place the
-        // language must not be convenient.
+    fn albedo_corrects_a_colour_that_is_not_paint_and_says_so() {
+        // The two-kind colour model still holds: what comes back is a real
+        // reflectance, not the literal that was written. The difference is
+        // that the author is told rather than stopped.
         let p = props(vec![("albedo", Value::Hex(0xff8a65))]);
-        let d = p.opt_albedo("albedo").unwrap_err();
-        assert!(d.message.contains("brighter than any real material"), "{}", d.message);
-        assert!(d.notes.iter().any(|n| n.contains("emission")), "{:?}", d.notes);
+        let c = p.opt_albedo("albedo").unwrap().expect("a repaired albedo").color();
+        let max = c.r.max(c.g).max(c.b);
+        assert!((ALBEDO_FLOOR..=ALBEDO_CEILING).contains(&max), "{max} reached the caller");
+        let ws = p.take_warnings();
+        assert_eq!(ws.len(), 1, "{ws:?}");
+        assert!(ws[0].message.contains("brighter than any real material"), "{}", ws[0].message);
+        assert!(ws[0].notes.iter().any(|n| n.contains("emission")), "{:?}", ws[0].notes);
 
         let ok = props(vec![("albedo", Value::Hex(0x3f3f3f))]);
         assert!(ok.opt_albedo("albedo").unwrap().is_some());
+        assert!(ok.take_warnings().is_empty());
     }
 
     #[test]

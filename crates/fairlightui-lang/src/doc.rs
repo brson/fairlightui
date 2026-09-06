@@ -15,10 +15,10 @@ use fairlightui_widgets::theme;
 
 use crate::ast;
 use crate::build::{self, Bound};
-use crate::diag::{Diag, Span};
+use crate::diag::{Diag, Span, Warnings};
 use crate::env::{Env, Model, eval};
 use crate::lex::Unit;
-use crate::props::{Entry, Props};
+use crate::props::{self, Entry, Props};
 use crate::value::Value;
 
 /// What a control's id was bound to, so an intent can be applied.
@@ -54,6 +54,9 @@ pub struct Document {
     bindings: RefCell<Vec<(Id, Binding)>>,
     /// The value a gesture started from, so `Cancel` can restore it.
     pending: Option<(Id, Value)>,
+    /// Mistakes that were repaired rather than raised, each kept until the
+    /// host asks for it and never offered twice.
+    warnings: RefCell<Warnings>,
 }
 
 impl Document {
@@ -71,6 +74,7 @@ impl Document {
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
             pending: None,
+            warnings: RefCell::new(Warnings::default()),
         };
         doc.prepare().map_err(|d| d.render(&doc.path, &doc.src))?;
         Ok(doc)
@@ -94,6 +98,20 @@ impl Document {
 
     pub fn materials(&self) -> &MaterialTable {
         &self.materials
+    }
+
+    fn warn(&self, d: Diag) {
+        self.warnings.borrow_mut().push(&d, &self.path, &self.src);
+    }
+
+    /// Rendered warnings raised since the last call.
+    ///
+    /// A warning is something the evaluator repaired — an impossible colour
+    /// pulled back to a possible one — so the scene it belongs to was drawn.
+    /// Each distinct one is offered once, however many frames it survives, so
+    /// a host can print them straight out.
+    pub fn take_warnings(&self) -> Vec<String> {
+        self.warnings.borrow_mut().take()
     }
 
     /// The slot a control writes, for an application routing its own intents.
@@ -192,13 +210,16 @@ impl Document {
                 }
             };
             let typed = match kind {
-                ast::PaletteKind::Albedo => Value::Albedo(
-                    fairlightui_core::paint_kind::Albedo::checked_hex(hex)
-                        .map_err(|why| Diag::new(e.span, why).note(
-                            "this entry is declared `albedo`; something this bright is \
-                             an emitter, so declare it `emission`",
-                        ))?,
-                ),
+                ast::PaletteKind::Albedo => {
+                    let (a, bad) = fairlightui_core::paint_kind::Albedo::coerced_hex(hex);
+                    if let Some(bad) = bad {
+                        self.warn(props::out_of_range(e.span, hex, bad).note(
+                            "this entry is declared `albedo`; if it is meant to be a light \
+                             rather than paint, declare it `emission`",
+                        ));
+                    }
+                    Value::Albedo(a)
+                }
                 ast::PaletteKind::Emission => {
                     Value::Emission(fairlightui_core::paint_kind::Emission::hex(hex))
                 }
@@ -307,6 +328,7 @@ impl Document {
             );
         }
         root.surface = build::surface_of(&root_props, 0.0)?;
+        self.drain(&root_props);
 
         builder.build(root, |b| {
             if let Err(e) = self.items(&scene.body, b, &mut env) {
@@ -436,10 +458,19 @@ impl Document {
             self.items(&e.body, b, &mut env)
         };
         let out = ctor(b, &props, &bound, &mut kids);
+        self.drain(&props);
         if let Err(d) = out {
             inner = Err(d);
         }
         inner
+    }
+
+    /// Move whatever the property bag repaired into the document's own list,
+    /// where it is deduplicated and rendered against the source.
+    fn drain(&self, p: &Props) {
+        for d in p.take_warnings() {
+            self.warn(d);
+        }
     }
 
     /// Resolve `bind:` to a slot name and the value it holds.

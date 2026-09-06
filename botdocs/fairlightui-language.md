@@ -171,18 +171,29 @@ Comments are `//` to end of line and `/* */`.
 
 **A colour literal is not a colour.** `albedo:` interprets it as reflectance and
 enforces the physical range; `emission:` interprets it as the chromaticity of
-something that glows and does not. This is the one place the language must
-refuse to be convenient: `Albedo::hex` is a compile error in Rust outside
-0.02–0.9 linear, and a document that quietly accepted `#ff8a65` as paint would
-fork the model. It is a diagnostic, with the same wording:
+something that glows and does not. The range is not negotiable — `Albedo::hex`
+is a compile error in Rust outside 0.02–0.9 linear, and a document that quietly
+took `#ff8a65` as paint would fork the model — but a document is edited live,
+and refusing the frame over one colour costs the author the picture. So the
+literal is pulled to the nearest reflectance that exists, and the difference is
+reported as a warning naming the hex that would not have needed one:
 
 ```
-compressor.fui:34:21: error: albedo is brighter than any real material
-    (above 0.9 linear, about fresh snow); this element wants Emission, not paint
+compressor.fui:34:21: warning: #ff8a65 returns 1.0000 of the light that hits
+    it, brighter than any real material: reflectance runs from 0.02 (coal) to
+    0.9 (fresh snow)
 
    34 |         albedo: #ff8a65
       |                 ^^^^^^^
+   = note: the lightest hex that passes at this hue is #f38360; write that or darker
+   = note: drawing it as #f38360 so the rest of the scene still shows
+   = note: `albedo:` is reflectance; if this is meant to be a light rather than
+           paint, write `emission:` instead
 ```
+
+The clamp preserves hue, so the substitute is the author's own colour at the
+nearest possible brightness rather than a stand-in. Each distinct warning is
+printed once, not once per frame.
 
 Functions, and this list is closed: `lerp`, `clamp`, `min`, `max`, `abs`,
 `floor`, `round`, `sin`, `cos`, `sqrt`, `format`. `t`, the time in seconds since

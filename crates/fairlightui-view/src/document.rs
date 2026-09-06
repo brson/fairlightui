@@ -33,6 +33,7 @@ impl DocumentApp {
             eprintln!("{e}");
             std::process::exit(1);
         });
+        spill(&doc);
         let title = format!("fairlightui - {}", path.display());
         DocumentApp {
             mtime: Cell::new(mtime(&path)),
@@ -56,6 +57,7 @@ impl DocumentApp {
         self.mtime.set(now);
         match Document::open(&self.path) {
             Ok(doc) => {
+                spill(&doc);
                 // A reload starts the model over, which is the honest reading
                 // of an edited `model` block. Preserving values across a
                 // reload would mean guessing which slots are "the same".
@@ -85,11 +87,23 @@ fn mtime(path: &PathBuf) -> Option<SystemTime> {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
+/// Print whatever the document repaired for itself.
+///
+/// Unlike an error, a warning does not suppress the frame, so there is nothing
+/// to hold it against; the document already drops each one after handing it
+/// over, so this cannot repeat.
+fn spill(doc: &Document) {
+    for w in doc.take_warnings() {
+        eprint!("{w}");
+    }
+}
+
 impl App for DocumentApp {
     fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
         self.reload_if_changed();
         let hosted = self.hosted.borrow();
         let scene = hosted.frame(t, metrics);
+        spill(&hosted.doc);
         self.report(hosted.error());
         scene
     }

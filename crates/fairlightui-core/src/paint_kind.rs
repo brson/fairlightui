@@ -92,6 +92,33 @@ impl Albedo {
         Ok(Albedo(c))
     }
 
+    /// The same check, repaired rather than refused.
+    ///
+    /// A Rust author gets a compile error and fixes it before the program
+    /// runs. A `.fui` author is editing a live document, and stopping the
+    /// frame over one impossible colour hides the other ninety-nine that were
+    /// fine. So the value is clamped into the range and the complaint is
+    /// handed back alongside it, for the caller to report as a warning.
+    ///
+    /// The [`OutOfRange`] says what would have been accepted, which is the
+    /// number the author actually needs.
+    pub fn coerced_hex(v: u32) -> (Albedo, Option<OutOfRange>) {
+        let c = Color::hex(v);
+        let asked = max3(c.r, c.g, c.b);
+        let too_dark = asked < ALBEDO_FLOOR;
+        if !too_dark && asked <= ALBEDO_CEILING {
+            return (Albedo(c), None);
+        }
+        let fixed = Albedo::clamped(c);
+        let bad = OutOfRange {
+            asked,
+            bound: if too_dark { ALBEDO_FLOOR } else { ALBEDO_CEILING },
+            too_dark,
+            nearest: nearest_legal_hex(fixed, too_dark),
+        };
+        (fixed, Some(bad))
+    }
+
     /// Build without the range check, for values computed at runtime.
     ///
     /// Prefer [`Albedo::hex`]. This exists for gradients and interpolation,
@@ -129,6 +156,58 @@ impl Albedo {
     pub fn brighter(self, factor: f32) -> Self {
         Albedo::clamped(self.0.brighter(factor))
     }
+}
+
+/// An albedo the physical range refuses, and the nearest one it allows.
+///
+/// Every field exists to answer the author's actual question, which is never
+/// "what is wrong" but "what do I type instead". [`OutOfRange::nearest`] is
+/// that number.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct OutOfRange {
+    /// The reflectance that was asked for: the largest linear channel.
+    pub asked: f32,
+    /// The bound it crossed, [`ALBEDO_FLOOR`] or [`ALBEDO_CEILING`].
+    pub bound: f32,
+    /// Whether it fell below the floor, as opposed to above the ceiling.
+    pub too_dark: bool,
+    /// The nearest sRGB literal at the same hue that passes: the darkest
+    /// legal colour when `too_dark`, the lightest when not.
+    pub nearest: u32,
+}
+
+impl OutOfRange {
+    /// The same sentence [`Albedo::hex`] panics with, so a value repaired at
+    /// runtime and one refused at compile time are described identically.
+    pub fn why(self) -> &'static str {
+        if self.too_dark { TOO_DARK } else { TOO_BRIGHT }
+    }
+}
+
+/// The nearest sRGB literal that survives the range check.
+///
+/// [`Albedo::clamped`] lands exactly on the bound in linear light, and
+/// quantizing that to eight bits rounds to whichever side is closer — which
+/// may be the wrong side. So the quantized value is nudged, on the channels
+/// that decide the answer, until it is a number the author can paste in and
+/// have accepted. Rounding moves at most half a step, so one nudge is always
+/// enough.
+fn nearest_legal_hex(fixed: Albedo, too_dark: bool) -> u32 {
+    let px = fixed.color().to_srgb8();
+    let mut ch = [px[0], px[1], px[2]];
+    for _ in 0..2 {
+        let hex = (ch[0] as u32) << 16 | (ch[1] as u32) << 8 | ch[2] as u32;
+        if Albedo::checked_hex(hex).is_ok() {
+            return hex;
+        }
+        let top = ch[0].max(ch[1]).max(ch[2]);
+        for c in &mut ch {
+            if *c == top {
+                *c = if too_dark { c.saturating_add(1) } else { c.saturating_sub(1) };
+            }
+        }
+    }
+    panic!("a clamped albedo quantized to {ch:?}, which is still out of range");
 }
 
 impl From<Albedo> for Color {
@@ -272,6 +351,107 @@ mod tests {
         // A saturated indicator is not paint, and neither call pretends it is.
         assert!(Albedo::checked_hex(0xff8a65).is_err());
         assert!(Albedo::checked_hex(0x000000).is_err());
+    }
+
+    #[test]
+    fn a_legal_colour_is_coerced_to_itself() {
+        let (a, bad) = Albedo::coerced_hex(0x3f3f3f);
+        assert_eq!(bad, None);
+        assert_eq!(a, Albedo::hex(0x3f3f3f));
+    }
+
+    #[test]
+    fn the_suggested_hex_is_one_the_check_accepts() {
+        // The whole point of reporting a number is that pasting it back in
+        // works. Rounding to eight bits is what makes this worth proving.
+        for v in [0x000000u32, 0x010101, 0x020304, 0x0a0000, 0xffffff, 0xff8a65, 0xf0fff0] {
+            let (_, bad) = Albedo::coerced_hex(v);
+            let bad = bad.unwrap_or_else(|| panic!("#{v:06x} should be out of range"));
+            assert!(
+                Albedo::checked_hex(bad.nearest).is_ok(),
+                "#{v:06x} suggested #{:06x}, which is itself refused",
+                bad.nearest
+            );
+        }
+    }
+
+    #[test]
+    fn the_suggestion_is_the_nearest_legal_hex_and_not_merely_a_legal_one() {
+        // A step further into the forbidden side must fail, or the reported
+        // "darkest that passes" is not the darkest.
+        for v in [0x010101u32, 0x0a0000, 0xff8a65] {
+            let (_, bad) = Albedo::coerced_hex(v);
+            let bad = bad.expect("out of range");
+            let step = |c: u32, k: i32| (c as i32 + k).clamp(0, 255) as u32;
+            let k = if bad.too_dark { -1 } else { 1 };
+            let top = [(bad.nearest >> 16) & 0xff, (bad.nearest >> 8) & 0xff, bad.nearest & 0xff]
+                .into_iter()
+                .max()
+                .unwrap();
+            let over: Vec<u32> = (0..3)
+                .map(|i| {
+                    let c = (bad.nearest >> (16 - i * 8)) & 0xff;
+                    if c == top { step(c, k) } else { c }
+                })
+                .collect();
+            let over = over[0] << 16 | over[1] << 8 | over[2];
+            assert!(
+                Albedo::checked_hex(over).is_err(),
+                "#{v:06x} suggested #{:06x}, but #{over:06x} passes too",
+                bad.nearest
+            );
+        }
+    }
+
+    #[test]
+    fn coercing_a_too_dark_colour_lands_on_the_floor_and_keeps_the_hue() {
+        let (a, bad) = Albedo::coerced_hex(0x030100);
+        let bad = bad.expect("below the floor");
+        assert!(bad.too_dark);
+        assert_eq!(bad.bound, ALBEDO_FLOOR);
+        let c = a.color();
+        assert!((c.r - ALBEDO_FLOOR).abs() < 1e-6, "{c:?}");
+        assert!(c.r > c.g && c.g > c.b, "hue order lost: {c:?}");
+    }
+
+    #[test]
+    fn coercing_a_too_bright_colour_lands_on_the_ceiling() {
+        let (a, bad) = Albedo::coerced_hex(0xff8a65);
+        let bad = bad.expect("above the ceiling");
+        assert!(!bad.too_dark);
+        assert_eq!(bad.bound, ALBEDO_CEILING);
+        assert!((a.color().r - ALBEDO_CEILING).abs() < 1e-6, "{:?}", a.color());
+    }
+
+    #[test]
+    fn the_repaired_value_and_the_suggested_hex_agree_on_which_bound_was_crossed() {
+        // What the author is told to type and what they are shown until they
+        // type it must be the same colour, or the fix looks like a change.
+        for v in [0x010101u32, 0xff8a65] {
+            let (a, bad) = Albedo::coerced_hex(v);
+            let bad = bad.expect("out of range");
+            let drawn = a.color().to_srgb8();
+            let suggested = [
+                ((bad.nearest >> 16) & 0xff) as u8,
+                ((bad.nearest >> 8) & 0xff) as u8,
+                (bad.nearest & 0xff) as u8,
+            ];
+            for i in 0..3 {
+                assert!(
+                    drawn[i].abs_diff(suggested[i]) <= 1,
+                    "#{v:06x}: drew {drawn:?}, suggested {suggested:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_coerced_complaint_reads_the_same_as_a_raised_one() {
+        assert_eq!(Albedo::coerced_hex(0x000000).1.unwrap().why(), Albedo::checked_hex(0).unwrap_err());
+        assert_eq!(
+            Albedo::coerced_hex(0xffffff).1.unwrap().why(),
+            Albedo::checked_hex(0xffffff).unwrap_err()
+        );
     }
 
     #[test]
