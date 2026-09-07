@@ -6,7 +6,23 @@
 // belongs to whatever lays them out, not to the control.
 //
 // Today it is a circle: a domed disc, lit by the studio rig. Everything a knob
-// needs beyond that -- pointer, ring, detent, gesture -- goes on top of this.
+// needs beyond that -- ring, detent -- goes on top of this.
+
+model {
+    pos: 0.35
+}
+
+// The pointer, in the geometry the Rust `knob` widget uses: a 300 degree sweep
+// starting 240 degrees back from the positive x axis, drawn between two radii
+// of the path's own box.
+//
+// A top-level `let` is evaluated every frame against the model, so these three
+// follow the value with nothing reactive behind them. `sin` and `cos` take
+// radians, and `deg` is only a tag on a literal rather than a conversion, so
+// the conversion is written out.
+let angle = (-240 + model.pos * 300) * 0.0174532925
+let inner = 0.21
+let outer = 0.42
 
 lighting {
     key_azimuth:   -25deg
@@ -16,12 +32,16 @@ lighting {
     exposure:      1.0
     ao_strength: 0.2
     ao_radius: 1.0
+    bloom_strength: 0.11
+    bloom_threshold: 1.0
+    bloom_radius: 1.0
     normalize
 }
 
 palette {
     alb_background: albedo #020202
     alb_control: albedo #707070
+    em_white: emission #090909
 }
 
 materials {
@@ -42,4 +62,16 @@ scene 30 x 30 albedo:alb_background material:mat_felt {
           albedo:alb_control
           material:mat_control
           elevation:2px profile:bevel(1px)
+          id:pos bind:model.pos
+          role:knob travel:vertical(120px) wheel:0.02 {
+
+              // `pin:0` fills the parent, and a path's `d` is in a 0-to-1 box over
+              // whatever it is given, so the arithmetic is resolution-free: the same
+              // string draws the same pointer at any cell size.
+              path pin:0
+                   d:"M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
+                   stroke:(1.5px, #e8e8e8) cap:round
+                   emission:em_white
+
+          }
 }
