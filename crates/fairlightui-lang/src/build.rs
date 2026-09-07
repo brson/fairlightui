@@ -199,6 +199,23 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
 /// Returns the brush plus the emission strength, which travels on the surface
 /// rather than in the colour: a node's colour is a chromaticity either way.
 fn paint_colour(p: &Props) -> Result<Option<(Brush, f32)>, Diag> {
+    // A surface is one or the other, and saying so here is the point. Without
+    // this the emission simply won and the albedo went unread, which `unused`
+    // then reported as a property the element does not have -- naming a
+    // property that is on its own list of available ones, and suggesting the
+    // author might have meant the word they had just written.
+    if p.has("emission") && p.has("albedo") {
+        return Err(Diag::new(
+            p.span_of("albedo").unwrap_or(p.span),
+            "a surface is paint or light, and this one is declared as both",
+        )
+        .note(
+            "`albedo:` is the fraction of light a surface returns and `emission:` is \
+             light it makes; which of the two a colour is decides how it shades, what \
+             material it defaults to and whether it blooms",
+        )
+        .note("a lit face on a painted body is two elements, one inside the other"));
+    }
     if let Some(e) = p.opt_emission("emission")? {
         return Ok(Some((Brush::Solid(e.chroma), e.strength)));
     }
@@ -408,10 +425,25 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         return Err(Diag::new(p.span, "a `path` needs a `fill`, a `stroke`, or both"));
     }
 
+    // A path is coloured by `fill:` and `stroke:`, so there is nowhere for a
+    // paint colour to go. `albedo:` was accepted and then silently discarded,
+    // which reads exactly like working; refusing it is the only honest answer,
+    // because which of the two an author meant is not something to guess at.
+    if p.has("albedo") {
+        return Err(Diag::new(
+            p.span_of("albedo").unwrap_or(p.span),
+            "a `path` takes its colour from `fill:` and `stroke:`, not `albedo:`",
+        )
+        .note("`fill:#3f3f3f` paints the interior, `stroke:(1.5px, #3f3f3f)` the outline"));
+    }
     let mut node = Node::new(style_of(p, Layout::Stack)?);
     node.paint = Paint::Path { cmds, fill, stroke };
-    let colour = paint_colour(p)?;
-    node.surface = surface_of(p, colour.map(|(_, e)| e).unwrap_or(0.0))?;
+    // Only the strength survives: `emission:` on a path says *that* it glows,
+    // and `fill:`/`stroke:` say in what colour. The hue written here is not
+    // read, which `an_emission_hue_on_a_path_is_not_the_colour_it_glows`
+    // pins so the next reader finds it stated rather than measured.
+    let emissive = p.opt_emission("emission")?.map(|e| e.strength).unwrap_or(0.0);
+    node.surface = surface_of(p, emissive)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);

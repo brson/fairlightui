@@ -105,6 +105,18 @@ path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #ffffff) cap:roun
 columns data:model.waveform albedo:theme.text_label h:80
 ```
 
+**`path` is coloured by `fill:` and `stroke:`, and takes no `albedo:`.** Writing
+one is an error rather than a no-op, because a colour with nowhere to go looks
+exactly like a colour that worked. `fill:` paints the interior, `stroke:` is a
+width and a colour together, and a path needs at least one of them.
+
+`emission:` on a path is the exception worth knowing: **only its strength is
+read.** A path glows in the colour of its stroke or fill, so
+`stroke:(2px, #4fc3f7) emission:#4fc3f7` is a cyan line that glows, and writing
+a different hue in the `emission:` changes nothing at all. Everything else a
+surface has — `material:`, `elevation:`, `profile:`, `dim:` — works on a path
+the way it does anywhere else.
+
 And eight widgets from `fairlightui-widgets`:
 
 ```
@@ -218,6 +230,11 @@ means anything.
 `albedo:` is reflectance — the fraction of incident light a surface returns.
 `emission:` is the chromaticity of something that makes its own light, plus a
 drive in multiples of diffuse white.
+
+**An element takes one or the other, never both.** Which of the two a colour is
+decides how it shades, what material it defaults to and whether it blooms, so
+there is no coherent surface that is declared as each. A lit face on a painted
+body is two elements, one inside the other.
 
 A hex literal is not a colour until a property says what it is. `albedo:` holds
 it to **at most 0.9 linear** — nothing returns more light than fell on it — and

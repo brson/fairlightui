@@ -403,6 +403,70 @@ fn the_rig_has_no_gamma_because_gamma_is_not_the_documents_business() {
 }
 
 #[test]
+fn a_surface_declared_as_both_paint_and_light_says_that_is_the_problem() {
+    // It used to fall out of `unused`: the emission won, the albedo went
+    // unread, and the report was "`stack` has no property `albedo`" -- naming
+    // a property that its own note then listed as available, with a "did you
+    // mean `albedo`?" under it.
+    for src in [
+        "scene 40 x 40 { stack pin:0 albedo:#808080 emission:#4fc3f7 }",
+        // Order must not matter: neither one is the mistake.
+        "scene 40 x 40 { stack pin:0 emission:#4fc3f7 albedo:#808080 }",
+        "scene 40 x 40 { text \"hi\" albedo:#808080 emission:#4fc3f7 }",
+    ] {
+        let e = error(src);
+        assert!(e.contains("paint or light"), "{e}");
+        assert!(!e.contains("has no property"), "still reported as a typo:\n{e}");
+        assert!(!e.contains("did you mean"), "still suggesting the word written:\n{e}");
+    }
+    // One or the other on its own is of course fine.
+    assert!(Document::parse("t.fui", "scene 40 x 40 { stack pin:0 albedo:#808080 }").is_ok());
+    assert!(Document::parse("t.fui", "scene 40 x 40 { stack pin:0 emission:#4fc3f7 }").is_ok());
+}
+
+#[test]
+fn albedo_on_a_path_is_refused_rather_than_ignored() {
+    // A path is coloured by `fill:` and `stroke:`, so an albedo had nowhere to
+    // go and was accepted and dropped -- which looks exactly like working.
+    let e = error(r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(2px, #808080) albedo:#802020 }"#);
+    assert!(e.contains("takes its colour from `fill:` and `stroke:`"), "{e}");
+    assert!(e.contains("^^^^^^^"), "it should point at the colour: {e}");
+}
+
+#[test]
+fn an_emission_hue_on_a_path_is_not_the_colour_it_glows() {
+    // `emission:` on a path carries a strength and nothing else; the colour
+    // comes from the stroke. Stated here because it cannot be guessed from
+    // the property name, and because the hue is silently unread.
+    let mut m = FixedMetrics::default();
+    let of = |hue: &str| {
+        let src = format!(
+            r#"scene 40 x 40 {{ path pin:0 d:"M 0,0.5 L 1,0.5" stroke:(6px, #808080) emission:{hue} }}"#
+        );
+        Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let red = of("#ff0000");
+    let cyan = of("#4fc3f7");
+    // Two different hues, one stroke colour, identical output.
+    assert_eq!(
+        red.scene(0.0, &mut m).unwrap().display.snapshot(),
+        cyan.scene(0.0, &mut m).unwrap().display.snapshot(),
+        "the emission hue reached the display list after all"
+    );
+    // And it does still glow, so the strength is not being dropped too.
+    let plain = Document::parse(
+        "t.fui",
+        r#"scene 40 x 40 { path pin:0 d:"M 0,0.5 L 1,0.5" stroke:(6px, #808080) }"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(
+        red.scene(0.0, &mut m).unwrap().display.snapshot(),
+        plain.scene(0.0, &mut m).unwrap().display.snapshot(),
+        "`emission:` did nothing at all"
+    );
+}
+
+#[test]
 fn a_misspelled_material_is_repaired_and_reported() {
     let w = warnings("scene 100 x 100 { stack size:(10, 10) material:anodized-aluminium }");
     assert!(w.contains("no material named `anodized-aluminium`"), "{w}");
