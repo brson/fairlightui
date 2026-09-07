@@ -363,13 +363,35 @@ lighting {
 }
 ```
 
-The full set of fields: `key_azimuth` `key_elevation` `key_intensity` `ambient`
-`exposure` `specular` `relief` `ao_strength` `ao_radius` `bloom_strength`
-`bloom_threshold` `bloom_radius` `normalize`. Anything else is a load error
-listing these.
+The full set of fields, and what they are when you do not write them. Anything
+else is a load error listing these.
+
+| field | default | |
+| --- | --- | --- |
+| `key_azimuth` | `-25deg` | clockwise from the top; 0 lights from above, 90 from the right |
+| `key_elevation` | `55deg` | 90 is head-on and flattens every bevel; low angles rake |
+| `key_intensity` | `1.0509` | irradiance from the key at a surface facing it squarely |
+| `ambient` | `0.14` | uniform from every direction, so a surface facing away is not black |
+| `exposure` | `1.0` | overall gain after shading, the equivalent of a camera stop |
+| `specular` | `1.0` | multiplier on the material's own sheen; 0 leaves only diffuse |
+| `relief` | `1.0` | multiplier on the elevation field; 0 makes every normal face front |
+| `ao_strength` | `0.7` | how hard creases darken their surroundings; 0 turns AO off |
+| `ao_radius` | `2.3` | how far a crease reaches, in logical pixels |
+| `bloom_strength` | `0.11` | how much light above the threshold spreads; 0 turns bloom off |
+| `bloom_threshold` | `1.0` | multiples of diffuse white above which a surface glows |
+| `bloom_radius` | `16.0` | how far a glow spreads, in logical pixels |
+| `normalize` | *off* | see below |
 
 The block starts from `Lighting::STUDIO` and overrides what it names, so a
-document that omits `lighting` entirely gets the studio rig.
+document that omits `lighting` entirely gets the studio rig. `normalize` is the
+exception: it is an instruction rather than a value, and it happens only if you
+write it.
+
+**`ao_strength` is on by default and is the field most likely to surprise you.**
+0.7 is a lot, and it darkens both faces of a bevel — including the one turned
+toward the key, which is the one you were expecting to get lighter. If relief
+looks flat, set it to 0 before suspecting the key: it separates "the light is
+wrong" from "the occlusion is eating it", and those have different fixes.
 
 **A rig field may read the model**, and it is evaluated per frame, so switching
 a shading layer off is zeroing a magnitude the rig already had:
