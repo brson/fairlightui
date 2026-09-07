@@ -142,13 +142,27 @@ fn f16_to_f32(bits: u16) -> f32 {
 /// `Rgba16Float` target, where nothing does — which is what makes it a check on
 /// what the output pass actually emits.
 fn centre_linear(r: &mut Renderer, list: &DisplayList, white_scale: f32) -> [f32; 4] {
+    centre_linear_as(r, list, white_scale, Lighting::STUDIO, OutputTransform::Sdr)
+}
+
+/// The same, reading the float target so a value above diffuse white survives.
+///
+/// Eight bits cannot hold what an HDR transform exists to produce, so a test
+/// about the headroom has to look here rather than at a quantized screenshot.
+fn centre_linear_as(
+    r: &mut Renderer,
+    list: &DisplayList,
+    white_scale: f32,
+    lighting: Lighting,
+    transform: OutputTransform,
+) -> [f32; 4] {
     let mats = materials();
     let empty = Default::default();
     let frame = Frame {
         display: list,
         materials: &mats,
-        lighting: Lighting::STUDIO,
-        transform: OutputTransform::Sdr,
+        lighting,
+        transform,
         white_scale,
         gamma: OOTF_UNITY,
         glyphs: &empty,
@@ -306,6 +320,45 @@ fn the_default_gamma_renders_bit_for_bit_what_no_gamma_did() {
                 same.pixel(W / 2, H / 2),
                 "#{hex:06x} moved under an exponent of one"
             );
+        }
+    });
+}
+
+#[test]
+fn the_two_hdr_rolloffs_agree() {
+    // The last of the twinned output functions to have no agreement check.
+    // `the_cpu_preview_predicts_the_gpu_for_emitters_too` walks `Linear` and
+    // `Sdr`, so the shoulder above diffuse white was checked in one spelling
+    // and the headroom shoulder in neither.
+    gpu_test!(r, {
+        let mats = materials();
+        let rig = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        for headroom in [1.0f32, 2.0, 4.0] {
+            let t = OutputTransform::Hdr { headroom };
+            // Below white, at white, and well past it: the rolloff is the
+            // identity in the first case and asymptotic in the last, and only
+            // an emitter reaches the part that does any work.
+            for strength in [0.0f32, 1.0, 6.0] {
+                let a = Color::hex(0x4fc3f7);
+                let granted = t.grant_emission(strength);
+                let cpu = t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig));
+                // An HDR target is float, so compare there: quantizing to
+                // eight bits would hide exactly the range this exists for.
+                let gpu = centre_linear_as(
+                    &mut r,
+                    &one_rect(a, Surface::FLAT.with_emissive(strength)),
+                    1.0,
+                    rig,
+                    t,
+                );
+                for i in 0..3 {
+                    let (c, g) = ([cpu.r, cpu.g, cpu.b][i], gpu[i]);
+                    assert!(
+                        (c - g).abs() <= 0.02 * headroom,
+                        "headroom {headroom}, {strength}x, channel {i}: cpu {c}, gpu {g}"
+                    );
+                }
+            }
         }
     });
 }

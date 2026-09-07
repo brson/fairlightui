@@ -85,31 +85,75 @@ pub struct Frame<'a> {
     pub glyphs: &'a GlyphAtlas,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Globals {
-    viewport: [f32; 2],
+/// Declare the frame uniform once, for both languages that need it.
+///
+/// The struct used to be written twice — a `#[repr(C)]` here and a `struct
+/// Globals` in the shader — with nothing but care keeping the field order and
+/// the padding equal. That is the same problem the constants in
+/// [`shader_source`] had, and it gets the same answer: one declaration, two
+/// emissions, drift impossible rather than merely tested.
+///
+/// A field with a WGSL type after `=>` goes to both sides. One without goes
+/// only to Rust, which is what padding is: WGSL aligns `vec3` to sixteen bytes
+/// and rounds a uniform struct up to a multiple of its alignment on its own,
+/// and Rust does neither, so the pads exist to make `size_of` agree with what
+/// the shader already believes.
+macro_rules! globals {
+    ($( $(#[$m:meta])* $name:ident: $rust:ty $(=> $wgsl:literal)?, )*) => {
+        #[repr(C)]
+        #[derive(Clone, Copy, Pod, Zeroable)]
+        struct Globals { $( $(#[$m])* $name: $rust, )* }
+
+        /// The WGSL spelling of [`Globals`], prepended to the shader source.
+        fn globals_wgsl() -> String {
+            let mut s = String::from("struct Globals {\n");
+            $( $( s.push_str(concat!("    ", stringify!($name), ": ", $wgsl, ",\n")); )? )*
+            s.push_str("}\n");
+            s
+        }
+    };
+}
+
+globals! {
+    /// Viewport in physical pixels.
+    viewport: [f32; 2] => "vec2<f32>",
+    /// Aligns `key_dir` to sixteen bytes, which WGSL does for itself.
     _pad0: [f32; 2],
-    key_dir: [f32; 3],
-    key_intensity: f32,
-    ambient: f32,
-    exposure: f32,
-    output_mode: u32,
-    headroom: f32,
-    ao_strength: f32,
-    ao_radius: f32,
-    bloom_strength: f32,
-    bloom_threshold: f32,
-    bloom_radius: f32,
-    specular: f32,
-    relief: f32,
-    white_scale: f32,
-    ootf_gamma: f32,
-    /// A uniform struct is rounded up to a multiple of sixteen bytes, and
-    /// twenty-one floats is not one. Without this the Rust side hands wgpu a
-    /// binding smaller than the shader's own idea of the struct.
+    /// Unit vector toward the key light; z points out of the screen.
+    key_dir: [f32; 3] => "vec3<f32>",
+    key_intensity: f32 => "f32",
+    ambient: f32 => "f32",
+    exposure: f32 => "f32",
+    /// 0 = SDR (PBR Neutral without its toe), 1 = HDR, 2 = linear passthrough.
+    output_mode: u32 => "u32",
+    /// Multiples of diffuse white the display can show.
+    headroom: f32 => "f32",
+    ao_strength: f32 => "f32",
+    ao_radius: f32 => "f32",
+    bloom_strength: f32 => "f32",
+    bloom_threshold: f32 => "f32",
+    bloom_radius: f32 => "f32",
+    specular: f32 => "f32",
+    relief: f32 => "f32",
+    /// What one unit of diffuse white is in the target's units. 1.0 everywhere
+    /// but an scRGB surface on Windows in HDR mode, where the OS puts 1.0 at 80
+    /// nits and the user's white is higher. Applied after the tone curve.
+    white_scale: f32 => "f32",
+    /// Scene light to display light, before the tone curve. 1.0 leaves the
+    /// image alone, which is what sRGB assumes and what every other application
+    /// on the desktop does. See `fairlightui_core::output::ootf`.
+    ootf_gamma: f32 => "f32",
+    /// Rounds the Rust side up to the multiple of sixteen bytes that WGSL
+    /// rounds its own struct up to. Without it wgpu is handed a binding
+    /// smaller than the shader's idea of the type.
     _pad1: [f32; 3],
 }
+
+// The rule the pads exist to satisfy, checked where it is cheapest: a uniform
+// struct's size is a multiple of its alignment, and this one aligns to sixteen
+// because it contains vectors. Adding a field without a pad fails to compile
+// rather than failing to bind.
+const _: () = assert!(std::mem::size_of::<Globals>() % 16 == 0);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
@@ -166,6 +210,9 @@ struct Instance {
 /// and simply missing from the shader, so an emitter's diffuse swamped its
 /// emission and every strength above about 0.5 looked the same.
 ///
+/// The frame uniform is here for the same reason and by the same route; see
+/// [`globals_wgsl`].
+///
 /// Generating them from the Rust definitions makes drift impossible rather than
 /// merely tested. The cost is that `shaders.wgsl` no longer compiles on its own
 /// — a standalone `naga` run wants this preamble in front of it — which is said
@@ -185,7 +232,8 @@ fn shader_source() -> String {
          const DIELECTRIC_F0: f32 = {DIELECTRIC_F0:?};\n\
          const TONE_START_COMPRESSION: f32 = {START_COMPRESSION:?};\n\
          const TONE_DESATURATION: f32 = {DESATURATION:?};\n\
-         {}",
+         {}{}",
+        globals_wgsl(),
         include_str!("shaders.wgsl")
     )
 }
@@ -2311,5 +2359,41 @@ mod tests {
         assert_eq!(a[0].surface[2], m.roughness);
         assert_eq!(a[0].misc[2], m.metallic);
         assert_eq!(a[0].misc[3], m.specular);
+    }
+}
+
+#[cfg(test)]
+mod globals_tests {
+    use super::*;
+
+    #[test]
+    fn the_uniform_is_declared_once_and_reaches_the_shader() {
+        // The Rust struct is the declaration; this is the only other place the
+        // field names exist, and it is generated from it. Spot-check that the
+        // generation actually happened and that padding stayed behind.
+        let wgsl = globals_wgsl();
+        for f in ["viewport: vec2<f32>", "key_dir: vec3<f32>", "ootf_gamma: f32"] {
+            assert!(wgsl.contains(f), "missing `{f}`:\n{wgsl}");
+        }
+        assert!(!wgsl.contains("_pad"), "padding is Rust's business:\n{wgsl}");
+        assert!(shader_source().contains(&wgsl), "the shader did not get the struct");
+    }
+
+    #[test]
+    fn every_shader_reference_to_globals_names_a_field_that_exists() {
+        // A typo in `globals.foo` is a shader compile error rather than a
+        // silent zero, but only on a machine with an adapter. This catches it
+        // everywhere, and catches a field renamed in Rust without the shader
+        // following.
+        let wgsl = globals_wgsl();
+        let declared: Vec<&str> =
+            wgsl.lines().filter_map(|l| l.trim().split(':').next()).collect();
+        let src = include_str!("shaders.wgsl");
+        for (i, _) in src.match_indices("globals.") {
+            let rest = &src[i + "globals.".len()..];
+            let name: String =
+                rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            assert!(declared.contains(&name.as_str()), "shader reads `globals.{name}`, which is not a field");
+        }
     }
 }

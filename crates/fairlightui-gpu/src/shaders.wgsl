@@ -18,34 +18,8 @@
 // Shared
 // ---------------------------------------------------------------------------
 
-struct Globals {
-    // Viewport in physical pixels.
-    viewport: vec2<f32>,
-    // Unit vector toward the key light; z points out of the screen.
-    key_dir: vec3<f32>,
-    key_intensity: f32,
-    ambient: f32,
-    exposure: f32,
-    // 0 = SDR (PBR Neutral without its toe), 1 = HDR, 2 = linear passthrough.
-    output_mode: u32,
-    // Multiples of diffuse white the display can show.
-    headroom: f32,
-    ao_strength: f32,
-    ao_radius: f32,
-    bloom_strength: f32,
-    bloom_threshold: f32,
-    bloom_radius: f32,
-    specular: f32,
-    relief: f32,
-    // What one unit of diffuse white is in the target's units. 1.0 everywhere
-    // but an scRGB surface on Windows in HDR mode, where the OS puts 1.0 at 80
-    // nits and the user's white is higher. Applied after the tone curve.
-    white_scale: f32,
-    // Scene light to display light, before the tone curve. 1.0 leaves the
-    // image alone, which is what sRGB assumes and what every other application
-    // on the desktop does. See `fairlightui_core::output::ootf`.
-    ootf_gamma: f32,
-};
+// `struct Globals` is generated from the Rust declaration and prepended by
+// `shader_source()`, so the two cannot disagree about field order or padding.
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 // One vec4 per material: roughness, metallic, specular, unused.
