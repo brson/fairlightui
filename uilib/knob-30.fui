@@ -41,7 +41,8 @@ lighting {
 palette {
     alb_background: albedo #020202
     alb_control: albedo #707070
-    em_white: emission #090909
+    alb_indicator_white: albedo #aaaaaa
+    em_indicator_white: emission #000000
 }
 
 materials {
@@ -70,8 +71,8 @@ scene 30 x 30 albedo:alb_background material:mat_felt {
               // string draws the same pointer at any cell size.
               path pin:0
                    d:"M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
-                   stroke:(1.5px, #e8e8e8) cap:round
-                   emission:em_white
+                   stroke:(1.5px, alb_indicator_white) cap:round
+                   emission:em_indicator_white
 
           }
 }
