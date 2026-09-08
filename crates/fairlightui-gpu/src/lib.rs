@@ -206,6 +206,70 @@ struct Instance {
     emission: [f32; 4],
 }
 
+/// Every full-resolution attachment a frame needs, kept between frames.
+///
+/// These used to be created from scratch on every `render`. Measured on an AMD
+/// card at 1800x1120, that was **18.4 ms for a frame containing one rectangle**
+/// and 19.9 ms for one containing a thousand -- so the frame cost was almost
+/// entirely allocation, and tracked area rather than anything drawn.
+///
+/// Keyed by size and nothing else, because size is the only thing that decides
+/// their shape: the formats are fixed and the bloom chain's depth is a function
+/// of the dimensions. A resize drops the lot and builds again, which is right —
+/// it happens once per drag frame at worst, and the alternative is a pool that
+/// has to decide when to evict.
+struct Targets {
+    size: (u32, u32),
+    albedo: wgpu::TextureView,
+    gbuffer: wgpu::TextureView,
+    material: wgpu::TextureView,
+    emission: wgpu::TextureView,
+    aniso: wgpu::TextureView,
+    lit: wgpu::TextureView,
+    /// The bloom mip chain, deepest last. Allocated whether or not this frame
+    /// blooms: whether it does is a property of the *rig*, which can change
+    /// between frames at the same size, and a chain that came and went would
+    /// reintroduce exactly the allocation this exists to avoid.
+    bloom: Vec<wgpu::TextureView>,
+}
+
+impl Targets {
+    fn build(device: &wgpu::Device, width: u32, height: u32) -> Targets {
+        let make = |label: &str, w: u32, h: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: HDR_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let mut bloom = Vec::new();
+        let (mut lw, mut lh) = (width, height);
+        for _ in 0..bloom_levels(width, height) {
+            lw = (lw / 2).max(1);
+            lh = (lh / 2).max(1);
+            bloom.push(make("bloom level", lw, lh));
+        }
+        Targets {
+            size: (width, height),
+            albedo: make("albedo", width, height),
+            gbuffer: make("gbuffer", width, height),
+            material: make("material", width, height),
+            emission: make("emission", width, height),
+            aniso: make("aniso", width, height),
+            lit: make("lit", width, height),
+            bloom,
+        }
+    }
+}
+
 /// The shader, with the constants it shares with the model prepended.
 ///
 /// Three numbers have to be the same on both sides of this boundary or the CPU
@@ -750,6 +814,8 @@ pub struct Renderer {
     tex_layout: wgpu::BindGroupLayout,
     globals_bind: wgpu::BindGroup,
     sampler: wgpu::Sampler,
+    /// Last frame's attachments, kept if this frame is the same size.
+    targets: Option<Targets>,
     rect_pipeline: wgpu::RenderPipeline,
     /// The grain pass: the same instances, the same coverage, one attachment.
     ///
@@ -1486,6 +1552,7 @@ impl Renderer {
             std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout);
 
         Renderer {
+            targets: None,
             device,
             queue,
             globals,
@@ -1733,27 +1800,18 @@ impl Renderer {
         let count = self.upload(frame, width, height);
         let (glyph_count, stroke_count, fill_count, curve_bind) = self.upload_geometry(frame);
 
-        let make = |label, device: &wgpu::Device| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: HDR_FORMAT,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
-        let albedo = make("albedo", &self.device);
-        let gbuffer = make("gbuffer", &self.device);
-        let material = make("material", &self.device);
-        let emission = make("emission", &self.device);
-        let aniso = make("aniso", &self.device);
-        let lit = make("lit", &self.device);
+        // Reuse last frame's attachments unless the size moved. See `Targets`
+        // for what this is worth, which is most of the frame.
+        if self.targets.as_ref().map(|t| t.size) != Some((width, height)) {
+            self.targets = Some(Targets::build(&self.device, width, height));
+        }
+        let targets = self.targets.as_ref().expect("just built");
+        let albedo = &targets.albedo;
+        let gbuffer = &targets.gbuffer;
+        let material = &targets.material;
+        let emission = &targets.emission;
+        let aniso = &targets.aniso;
+        let lit = &targets.lit;
 
         // Bloom is a mip chain: halve the frame five or so times, then walk
         // back up adding each level into the one above with a tent filter.
@@ -1765,35 +1823,10 @@ impl Renderer {
         // 108, 47 over four pixels and then nothing. Summing blurs at doubling
         // widths approximates the power law a real lens scatters by, and has no
         // edge to see.
-        let bloom = (frame.lighting.bloom_strength > 0.0).then(|| {
-            let mut levels = Vec::new();
-            let (mut lw, mut lh) = (width, height);
-            let want = bloom_levels(width, height) as usize;
-            while levels.len() < want {
-                lw = (lw / 2).max(1);
-                lh = (lh / 2).max(1);
-                levels.push(
-                    self.device
-                        .create_texture(&wgpu::TextureDescriptor {
-                            label: Some("bloom level"),
-                            size: wgpu::Extent3d {
-                                width: lw,
-                                height: lh,
-                                depth_or_array_layers: 1,
-                            },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: HDR_FORMAT,
-                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                                | wgpu::TextureUsages::TEXTURE_BINDING,
-                            view_formats: &[],
-                        })
-                        .create_view(&Default::default()),
-                );
-            }
-            levels
-        });
+        // Whether this frame blooms is a property of the rig, so it can change
+        // between frames at one size; the chain is allocated either way and
+        // this only decides whether the passes run over it.
+        let bloom = (frame.lighting.bloom_strength > 0.0).then(|| targets.bloom.as_slice());
 
         let bind = |label, slot3: &wgpu::TextureView, device: &wgpu::Device, layout, sampler| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1930,11 +1963,23 @@ impl Renderer {
             }
         }
 
-        // The grain pass. Same instances, same coverage, one attachment -- and
-        // skipped entirely when no material in the frame has a grain, which is
-        // most frames. A cleared target is zero, which is isotropic, so the
-        // deferred pass needs no variant either way.
-        if frame.materials.iter().any(|m| m.anisotropy > 0.0) {
+        // The grain pass. Same instances, same coverage, one attachment.
+        //
+        // The pass always *runs*, and only its draws are conditional. It used
+        // to be skipped whole when no material had a grain, which was correct
+        // for exactly as long as the attachment was freshly allocated frame:
+        // now that targets are pooled, skipping it would leave the previous
+        // frame's grain in the buffer for this one to read. A clear-only pass
+        // costs nothing worth measuring and the draws are where the work is.
+        {
+            // What the frame *uses*, not what the table contains. The standard
+            // table always has `brushed-metal` in it, so asking the table
+            // whether anything is anisotropic is asking a constant, and the
+            // skip this exists for never happened.
+            let grained = frame.display.cmds.iter().any(|c| {
+                c.physical()
+                    .is_some_and(|p| frame.materials.get(p.material).anisotropy > 0.0)
+            });
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("grain"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1948,13 +1993,13 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            if count > 0 {
+            if grained && count > 0 {
                 pass.set_pipeline(&self.rect_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..count);
             }
-            if fill_count > 0 && let Some(bind) = &curve_bind {
+            if grained && fill_count > 0 && let Some(bind) = &curve_bind {
                 pass.set_pipeline(&self.fill_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, &self.empty_bind, &[]);
@@ -1962,8 +2007,9 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
                 pass.draw(0..6, 0..fill_count);
             }
-            if let Some(curves) = curve_bind.as_ref()
+            if grained
                 && glyph_count > 0
+                && let Some(curves) = curve_bind.as_ref()
             {
                 pass.set_pipeline(&self.glyph_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
@@ -1972,8 +2018,9 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.glyph_instances.slice(..));
                 pass.draw(0..6, 0..glyph_count);
             }
-            if let Some(geometry) = curve_bind.as_ref()
+            if grained
                 && stroke_count > 0
+                && let Some(geometry) = curve_bind.as_ref()
             {
                 pass.set_pipeline(&self.stroke_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);

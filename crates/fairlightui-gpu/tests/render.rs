@@ -325,6 +325,35 @@ fn the_default_gamma_renders_bit_for_bit_what_no_gamma_did() {
 }
 
 #[test]
+fn a_pooled_target_carries_nothing_from_the_frame_before() {
+    // Attachments are reused between frames of the same size, so anything a
+    // pass does not clear is last frame's. The grain buffer is the one that
+    // nearly got it: its pass used to be skipped whole when no material had a
+    // grain, which was safe only while the texture was freshly allocated.
+    //
+    // Rendered twice into the same `Renderer` -- which is what `shared()` gives
+    // every test here -- a brushed frame followed by a plain one must look
+    // exactly like the plain one on its own.
+    gpu_test!(r, {
+        let mats = materials();
+        let brushed = BRUSHED[0];
+        let colour = Color::hex(0xb8b8b8);
+        let plain = one_rect(colour, Surface::FLAT);
+
+        // The plain frame with nothing before it, from a renderer that has
+        // only ever drawn plain frames.
+        let alone = shot(&mut r, &plain, OutputTransform::Sdr).pixel(W / 2, H / 2);
+
+        // Now dirty the grain buffer, then draw the plain frame again.
+        let _ = shot(&mut r, &one_rect(colour, Surface::FLAT.with_material(brushed)), OutputTransform::Sdr);
+        let after = shot(&mut r, &plain, OutputTransform::Sdr).pixel(W / 2, H / 2);
+
+        assert_eq!(alone, after, "a plain frame inherited the grain of the one before it");
+        let _ = mats;
+    });
+}
+
+#[test]
 fn the_two_hdr_rolloffs_agree() {
     // The last of the twinned output functions to have no agreement check.
     // `the_cpu_preview_predicts_the_gpu_for_emitters_too` walks `Linear` and

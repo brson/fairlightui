@@ -9,12 +9,18 @@
 //! margin: from 1 dome to 1000 is worth about 0.4 ms, while doubling each side
 //! of the viewport is worth five times the whole frame.
 //!
-//! That is the per-frame render target allocation, not the shading. The
-//! renderer creates every full-res `Rgba16Float` attachment from scratch on
-//! each `render`, and there are five of them plus the bloom chain; measured
-//! here each one is worth roughly 1.7 ms per megapixel per frame, which is far
-//! more traffic than writing and reading it once can explain. Caching them
-//! across frames, keyed by size, would pay for this several times over.
+//! That was the per-frame render target allocation, not the shading, and it is
+//! fixed: `Targets` keeps them between frames and rebuilds only when the size
+//! moves. Measured on an AMD card at 1800x1120, before and after:
+//!
+//!     primitives      1     200    1000
+//!     per frame    18.43   18.97   19.93   ms   allocating every frame
+//!                   7.63    8.07    9.14   ms   pooled
+//!
+//! Two and a half times, and eleven milliseconds of a frame that drew one
+//! rectangle. What is left now does track what is drawn: 1.5 ms from one
+//! primitive to a thousand, against 7.6 ms of fixed cost for the passes
+//! themselves.
 use fairlightui_core::color::Color;
 use fairlightui_core::display::{self, DisplayList};
 use fairlightui_core::geom::Size;
