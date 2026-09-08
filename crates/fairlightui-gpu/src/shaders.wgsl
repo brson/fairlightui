@@ -39,6 +39,7 @@ struct Instance {
     @location(7) misc: vec4<f32>,          // profile param, dim, metallic, specular
     @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
     @location(9) grain: vec4<f32>,         // see `grain_vector`
+    @location(10) emission: vec4<f32>,     // premultiplied light this makes
 };
 
 struct RectOut {
@@ -55,6 +56,7 @@ struct RectOut {
     @location(9) clip: vec4<f32>,
     @location(10) screen: vec2<f32>,
     @location(11) grain: vec4<f32>,
+    @location(12) emission: vec4<f32>,
 };
 
 // Unit quad, two triangles, expanded from the vertex index.
@@ -93,6 +95,7 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     out.misc = inst.misc;
     out.clip = inst.clip;
     out.grain = inst.grain;
+    out.emission = inst.emission;
     out.screen = px;
     return out;
 }
@@ -110,22 +113,42 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>) -> f32 {
 
 struct RectTargets {
     @location(0) albedo: vec4<f32>,
-    // R elevation, G emissive, B roughness, A coverage.
+    // R elevation, G roughness, B dim, A coverage.
+    //
+    // `emissive` used to sit in G as a scalar multiplier on the albedo, which
+    // is why a surface could be paint or light and not both. It is a colour of
+    // its own now and has a whole target; `dim` moved up into the slot it
+    // vacated, and the target that carried `dim` carries the material terms.
     @location(1) gbuffer: vec4<f32>,
-    // R radiance multiplier, G metallic, B specular, A coverage.
+    // R metallic, G specular, B spare, A coverage.
     //
-    // A third target rather than channels of the second, because the second had
-    // none free and dimming has to reach the *lit* result -- scaling the albedo
-    // instead leaves the specular sheen undimmed, which on dark panels is a 49%
-    // error. Its spare channels then took the two material terms that would not
-    // fit alongside roughness.
-    @location(2) dim: vec4<f32>,
-    // RG the grain vector, B the lens factor, A coverage.
+    // The spare is deliberate. Grain moved to a pass of its own rather than
+    // being squeezed in beside these, which left one channel over; a buffer
+    // with nowhere to put the next thing is how the last relayout became
+    // urgent.
+    @location(2) material: vec4<f32>,
+    // RGB the light this surface makes, premultiplied; A coverage.
     //
-    // `dim` grew the same way: a target added for one thing has spare channels,
-    // and what goes in them is whatever else must be *blended* rather than
-    // decided. See `grain_vector` and `lens_reflectance`.
-    @location(3) aniso: vec4<f32>,
+    // Three channels rather than the one scalar it replaced, which is what
+    // forced the relayout: albedo and emission are independent terms of the
+    // rendering equation and the buffer has to carry both. The lens factor
+    // that used to live here is gone with the model that needed it.
+    @location(3) emission: vec4<f32>,
+};
+
+// The grain, written by a second pass over the same instances.
+//
+// Twelve payload channels across four attachments is the ceiling: eight bytes
+// each is exactly the 32 the downlevel limit allows, and every attachment
+// spends its alpha on coverage because the whole buffer is alpha-blended.
+// Emission growing from one channel to three cost one more than that, and
+// grain is what moved -- it is two channels where `dim` is one, so shifting it
+// buys a spare, and anisotropy is the thing a whole frame most often has none
+// of. A frame with no brushed material skips this pass and binds a 1x1 zero
+// texture, which is exactly what "isotropic" means.
+struct GrainTargets {
+    // RG the grain vector, B spare, A coverage.
+    @location(0) aniso: vec4<f32>,
 };
 
 // A surface's grain as a vector the blender can average: its direction at
@@ -161,26 +184,6 @@ fn grain_vector(grain: vec4<f32>, screen: vec2<f32>) -> vec2<f32> {
     return select(vec2<f32>(0.0), turned / r2 * strength, r2 > 1e-6);
 }
 
-// How much of the light falling on this surface it returns diffusely.
-//
-// An indicator is a dark tinted window: the colour authored for it is the light
-// it *emits*, and the lens gives back only a fraction of what arrives, which is
-// what stops a cyan LED reading as a cyan sticker when idle.
-//
-// **Decided here, where `emissive` is still the instance's own**, and written
-// as a factor for the blender to average. The deferred pass used to decide it
-// instead, from the emission channel *after* blending -- and a test of the form
-// `g.g > 0.0` is true for any pixel an emitter so much as clips, so every
-// antialiased edge had the whole fragment's diffuse crushed to 15%, including
-// the share belonging to the panel behind it. That is a dark rim around every
-// emitter, measured at 34 against a background of 66 on the showcase's
-// waveform. A fraction blends; a threshold does not.
-//
-// Must match `LENS_REFLECTANCE` in `fairlightui-core::lighting`, which
-// `shade_flat` uses.
-fn lens_reflectance(emissive: f32) -> f32 {
-    return select(1.0, LENS_REFLECTANCE, emissive > 0.0);
-}
 
 // Recover a surface property from the coverage-weighted value in the buffer.
 //
@@ -213,6 +216,47 @@ fn lens_reflectance(emissive: f32) -> f32 {
 // it would turn the soft ramp at an antialiased edge into a one-texel cliff.
 fn unmix(v: f32, coverage: f32, cleared: f32) -> f32 {
     return (v - cleared * (1.0 - coverage)) / max(coverage, 1e-4);
+}
+
+// The same, for a colour. Emission is three channels now, and all three were
+// blended against the same coverage.
+fn unmix3(v: vec3<f32>, coverage: f32, cleared: f32) -> vec3<f32> {
+    return (v - vec3<f32>(cleared) * (1.0 - coverage)) / max(coverage, 1e-4);
+}
+
+// Everything both rect passes must agree on: the clip, the coverage, and the
+// alpha the blender will weight by. Shared rather than copied, because the
+// deferred pass unmixes the grain by the *albedo* target's coverage and the two
+// have to be the same number to the bit.
+fn rect_alpha(in: RectOut) -> f32 {
+    if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
+        || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
+        discard;
+    }
+    let half = in.size * 0.5;
+    let d = sd_round_rect(in.local - half, half, in.radius);
+    let coverage = clamp(0.5 - d, 0.0, 1.0);
+    if (coverage <= 0.0) {
+        discard;
+    }
+    var alpha = in.color_a.a;
+    if (in.grad.z > 0.5) {
+        let extent = max(abs(in.grad.x) * in.size.x + abs(in.grad.y) * in.size.y, 1e-6);
+        let s = clamp(dot(in.local - half, in.grad.xy) / extent + 0.5, 0.0, 1.0);
+        alpha = mix(in.color_a.a, in.color_b.a, s);
+    }
+    if (in.grad.w > 0.0 && d > -in.grad.w) {
+        alpha = in.border_color.a;
+    }
+    return alpha * coverage;
+}
+
+@fragment
+fn rect_grain_fs(in: RectOut) -> GrainTargets {
+    let a = rect_alpha(in);
+    var out: GrainTargets;
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, a);
+    return out;
 }
 
 @fragment
@@ -282,10 +326,9 @@ fn rect_fs(in: RectOut) -> RectTargets {
     let a = color.a * coverage;
     var out: RectTargets;
     out.albedo = vec4<f32>(color.rgb, a);
-    out.gbuffer = vec4<f32>(elevation, in.surface.y, in.surface.z, a);
-    out.dim = vec4<f32>(in.misc.y, in.misc.z, in.misc.w, a);
-    out.aniso =
-        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), a);
+    out.gbuffer = vec4<f32>(elevation, in.surface.y, in.misc.y, a);
+    out.material = vec4<f32>(in.misc.z, in.misc.w, 0.0, a);
+    out.emission = vec4<f32>(in.emission.rgb, a);
     return out;
 }
 
@@ -312,8 +355,9 @@ fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
 @group(1) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_tex: texture_2d<f32>;
 @group(1) @binding(2) var tex_sampler: sampler;
-@group(1) @binding(4) var dim_tex: texture_2d<f32>;
-@group(1) @binding(5) var aniso_tex: texture_2d<f32>;
+@group(1) @binding(4) var material_tex: texture_2d<f32>;
+@group(1) @binding(5) var emission_tex: texture_2d<f32>;
+@group(1) @binding(6) var aniso_tex: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -356,6 +400,17 @@ fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
 // 1.3 arrives as 1.3, so a 6x indicator and a 12x alarm become the same pixel
 // and nothing downstream can tell them apart again. Mirrors
 // `OutputTransform::grant_emission`.
+// The same grant, decided on the peak channel so a hue survives being turned
+// down. Per channel would grant the dim ones fully and the bright one partly,
+// which is a desaturation -- the thing the grant exists to avoid.
+fn grant_emission3(c: vec3<f32>) -> vec3<f32> {
+    let peak = max(c.r, max(c.g, c.b));
+    if (peak <= 0.0) {
+        return c;
+    }
+    return c * (grant_emission(peak) / peak);
+}
+
 fn grant_emission(strength: f32) -> f32 {
     let over = strength - 1.0;
     if (over <= 0.0) {
@@ -421,14 +476,15 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // the case that made it visible, which has no diffuse term and turned the
     // rim of every rubber dome near black. These three interpolate, so an edge
     // is now a surface part way between the two rather than a third one.
-    let dim_g = textureSample(dim_tex, tex_sampler, in.uv);
-    let emissive = unmix(g.g, coverage, 0.0);
-    let roughness = clamp(unmix(g.b, coverage, 0.0), 0.02, 1.0);
-    let metallic = clamp(unmix(dim_g.g, coverage, 0.0), 0.0, 1.0);
-    let specular = clamp(unmix(dim_g.b, coverage, 0.0), 0.0, 1.0);
+    let mat_g = textureSample(material_tex, tex_sampler, in.uv);
+    // Premultiplied radiance, so it needs the coverage undone like the rest.
+    let emissive = unmix3(textureSample(emission_tex, tex_sampler, in.uv).rgb, coverage, 0.0);
+    let roughness = clamp(unmix(g.g, coverage, 0.0), 0.02, 1.0);
+    let dim = unmix(g.b, coverage, 1.0);
+    let metallic = clamp(unmix(mat_g.r, coverage, 0.0), 0.0, 1.0);
+    let specular = clamp(unmix(mat_g.g, coverage, 0.0), 0.0, 1.0);
     // Cleared to 1: an untouched pixel is undimmed and returns all of what
     // falls on it, so the mix ran toward 1 rather than 0.
-    let dim = unmix(dim_g.r, coverage, 1.0);
 
     // Occlusion from the same elevation field the normal came from.
     //
@@ -491,8 +547,10 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // taking the sign from sin 2t. `sign` is wrong for that last part, since a
     // grain straight up the screen has sin 2t of zero and `sign` would return a
     // zero-length tangent.
-    let aniso_g = textureSample(aniso_tex, tex_sampler, in.uv);
-    let grain = aniso_g.xy / max(coverage, 1e-4);
+    // From the grain pass, or from a 1x1 zero texture when the frame had no
+    // anisotropic material and the pass was skipped -- which is isotropic, and
+    // is what `d_ggx_aniso` reduces to term for term.
+    let grain = textureSample(aniso_tex, tex_sampler, in.uv).xy / max(coverage, 1e-4);
     let anisotropy = clamp(length(grain), 0.0, 1.0);
     let unit = grain / max(anisotropy, 1e-6);
     let cos2t = select(1.0, unit.x, anisotropy > 1e-4);
@@ -521,16 +579,8 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // Energy conservation: light that reflects specularly is not also
     // available to scatter diffusely, and a metal has no diffuse path at all.
     let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
-    // The lens factor, resolved per instance and averaged by the blender. See
-    // `lens_reflectance`, and note that nothing links its constant to the
-    // model's copy: what keeps them together is
-    // `the_cpu_preview_predicts_the_gpu_for_emitters_too`, and before that test
-    // existed they had already drifted apart.
-    // Cleared to 1, like `dim`, so this unmixes toward 1 as well.
-    let reflect = unmix(aniso_g.z, coverage, 1.0);
-
     let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
-    let diffuse = base * kd * irradiance * reflect;
+    let diffuse = base * kd * irradiance;
 
     // Ambient specular, standing in for an environment. Without it a metal has
     // no diffuse path and only a point key to reflect, so it renders black
@@ -546,7 +596,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // the occlusion with it. A lamp in a crease is still a lamp; the Slint
     // pipeline this replaces multiplied the finished pixel and dimmed its own
     // indicators in their recesses.
-    let emission = base * grant_emission(emissive);
+    let emission = grant_emission3(emissive);
 
     // Dimming multiplies the *radiance*, so diffuse, specular and emission all
     // go down together. Scaling the albedo instead would leave the specular
@@ -627,13 +677,15 @@ fn bloom_cut_fs(in: FsOut) -> @location(0) vec4<f32> {
     // says which is brighter.
     //
     // Unmixed and re-applied the same way `deferred_fs` does it, and for the
-    // same reason: `albedo * asked` carries the coverage in both factors, so
-    // without this the glow an edge is owed falls off as its square.
-    let albedo = textureSample(albedo_tex, tex_sampler, in.uv);
-    let coverage = albedo.a;
-    let base = albedo.rgb / max(coverage, 1e-4);
-    let asked = unmix(textureSample(gbuffer_tex, tex_sampler, in.uv).g, coverage, 0.0);
-    excess = excess + base * max(asked - grant_emission(asked), 0.0) * coverage;
+    // same reason: the emission carries the coverage, so without this the glow
+    // an edge is owed falls off as its square.
+    //
+    // Read from the emission target rather than multiplied into the albedo:
+    // the light an emitter makes is its own colour now, so what the display
+    // refused to pay is a colour too.
+    let coverage = textureSample(albedo_tex, tex_sampler, in.uv).a;
+    let asked = unmix3(textureSample(emission_tex, tex_sampler, in.uv).rgb, coverage, 0.0);
+    excess = excess + max(asked - grant_emission3(asked), vec3<f32>(0.0)) * coverage;
 
     return vec4<f32>(excess * globals.bloom_strength, 1.0);
 }
@@ -736,6 +788,7 @@ struct GlyphInstance {
     @location(5) clip: vec4<f32>,
     @location(6) material: vec4<f32>,  // metallic, specular, _, _
     @location(7) grain: vec4<f32>,     // see `grain_vector`
+    @location(8) emission: vec4<f32>,  // premultiplied light this makes
 };
 
 struct GlyphOut {
@@ -748,6 +801,7 @@ struct GlyphOut {
     @location(5) clip: vec4<f32>,
     @location(6) material: vec4<f32>,
     @location(7) grain: vec4<f32>,
+    @location(8) emission: vec4<f32>,
 };
 
 @group(2) @binding(0) var curve_tex: texture_2d<f32>;
@@ -769,6 +823,7 @@ fn glyph_vs(@builtin(vertex_index) vi: u32, inst: GlyphInstance) -> GlyphOut {
     out.clip = inst.clip;
     out.material = inst.material;
     out.grain = inst.grain;
+    out.emission = inst.emission;
     return out;
 }
 
@@ -845,8 +900,9 @@ fn slug_axis(e: vec2<f32>, first: u32, count: u32, size: f32, vertical: bool) ->
     return coverage;
 }
 
-@fragment
-fn glyph_fs(in: GlyphOut) -> RectTargets {
+// The clip, the coverage and the alpha, shared with `glyph_grain_fs` so the two
+// passes weight the blender identically. See `rect_alpha`.
+fn glyph_alpha(in: GlyphOut) -> f32 {
     if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
         || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
         discard;
@@ -872,13 +928,26 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
         discard;
     }
 
+    return alpha;
+}
+
+@fragment
+fn glyph_grain_fs(in: GlyphOut) -> GrainTargets {
+    let alpha = glyph_alpha(in);
+    var out: GrainTargets;
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
+    return out;
+}
+
+@fragment
+fn glyph_fs(in: GlyphOut) -> RectTargets {
+    let alpha = glyph_alpha(in);
     var out: RectTargets;
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
-    out.aniso =
-        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
+    out.material = vec4<f32>(in.material.x, in.material.y, 0.0, alpha);
+    out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;
 }
 
@@ -906,6 +975,7 @@ struct StrokeInstance {
     @location(4) clip: vec4<f32>,
     @location(5) material: vec4<f32>, // metallic, specular, _, _
     @location(6) grain: vec4<f32>,    // see `grain_vector`
+    @location(7) emission: vec4<f32>, // premultiplied light this makes
 };
 
 struct StrokeOut {
@@ -917,6 +987,7 @@ struct StrokeOut {
     @location(4) clip: vec4<f32>,
     @location(5) material: vec4<f32>,
     @location(6) grain: vec4<f32>,
+    @location(7) emission: vec4<f32>,
 };
 
 @vertex
@@ -935,6 +1006,7 @@ fn stroke_vs(@builtin(vertex_index) vi: u32, inst: StrokeInstance) -> StrokeOut 
     out.clip = inst.clip;
     out.material = inst.material;
     out.grain = inst.grain;
+    out.emission = inst.emission;
     return out;
 }
 
@@ -999,8 +1071,9 @@ fn fill_axis(p: vec2<f32>, first: u32, count: u32, vertical: bool) -> f32 {
     return coverage;
 }
 
-@fragment
-fn fill_fs(in: StrokeOut) -> RectTargets {
+// The clip, the coverage and the alpha, shared with `fill_grain_fs` so the two
+// passes weight the blender identically. See `rect_alpha`.
+fn fill_alpha(in: StrokeOut) -> f32 {
     if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
         || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
         discard;
@@ -1024,18 +1097,32 @@ fn fill_fs(in: StrokeOut) -> RectTargets {
         discard;
     }
 
-    var out: RectTargets;
-    out.albedo = vec4<f32>(in.color.rgb, alpha);
-    // Straight, not premultiplied: see the note in `rect_fs`.
-    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
-    out.aniso =
-        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
+    return alpha;
+}
+
+@fragment
+fn fill_grain_fs(in: StrokeOut) -> GrainTargets {
+    let alpha = fill_alpha(in);
+    var out: GrainTargets;
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
     return out;
 }
 
 @fragment
-fn stroke_fs(in: StrokeOut) -> RectTargets {
+fn fill_fs(in: StrokeOut) -> RectTargets {
+    let alpha = fill_alpha(in);
+    var out: RectTargets;
+    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    // Straight, not premultiplied: see the note in `rect_fs`.
+    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.material = vec4<f32>(in.material.x, in.material.y, 0.0, alpha);
+    out.emission = vec4<f32>(in.emission.rgb, alpha);
+    return out;
+}
+
+// The clip, the coverage and the alpha, shared with `stroke_grain_fs` so the two
+// passes weight the blender identically. See `rect_alpha`.
+fn stroke_alpha(in: StrokeOut) -> f32 {
     if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
         || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
         discard;
@@ -1058,12 +1145,25 @@ fn stroke_fs(in: StrokeOut) -> RectTargets {
         discard;
     }
 
+    return alpha;
+}
+
+@fragment
+fn stroke_grain_fs(in: StrokeOut) -> GrainTargets {
+    let alpha = stroke_alpha(in);
+    var out: GrainTargets;
+    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, alpha);
+    return out;
+}
+
+@fragment
+fn stroke_fs(in: StrokeOut) -> RectTargets {
+    let alpha = stroke_alpha(in);
     var out: RectTargets;
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.dim = vec4<f32>(in.surface.w, in.material.x, in.material.y, alpha);
-    out.aniso =
-        vec4<f32>(grain_vector(in.grain, in.screen), lens_reflectance(in.surface.y), alpha);
+    out.material = vec4<f32>(in.material.x, in.material.y, 0.0, alpha);
+    out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;
 }

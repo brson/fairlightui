@@ -4,6 +4,7 @@
 //! renderer writes it to a G-buffer and a deferred pass computes lighting from
 //! it, so depth and material response are computed rather than painted.
 
+use crate::color::Color;
 use crate::text::Str;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -66,8 +67,8 @@ pub struct Surface {
     pub elevation: f32,
     pub profile: Profile,
     pub material: MaterialId,
-    /// Light this surface produces, as a multiple of diffuse white. Zero for
-    /// an ordinary surface.
+    /// Light this surface produces, in the same linear units as everything
+    /// else. Black for an ordinary surface.
     ///
     /// Emission belongs here and not on the material because a material
     /// describes how a surface *responds* to light, and emission is light it
@@ -75,10 +76,17 @@ pub struct Surface {
     /// plastic it actually is, and one lens serves every brightness rather
     /// than needing a material per level.
     ///
-    /// The colour emitted is the node's own colour, so a cyan indicator glows
-    /// cyan; [`LENS_REFLECTANCE`](crate::lighting::LENS_REFLECTANCE) keeps it
-    /// dark when undriven.
-    pub emissive: f32,
+    /// **A colour, and independent of the node's own.** It was a scalar, and
+    /// the colour emitted was the node's albedo scaled by it — so a surface
+    /// was paint or light and could not be both, and a dark window with a
+    /// bright lamp behind it was not expressible at all. That single colour
+    /// serving two roles is what `LENS_REFLECTANCE` existed to paper over: it
+    /// synthesised a plausible dark albedo for an emitter, because there was
+    /// no albedo to read. There is one now, so it does not.
+    ///
+    /// Premultiplied: chroma times strength, which is the form that survives
+    /// the G-buffer's blender. `Emission::radiance` produces it.
+    pub emission: Color,
     /// How far this surface and everything under it is turned down, 1.0 for
     /// full brightness.
     ///
@@ -111,7 +119,7 @@ impl Surface {
         elevation: 0.0,
         profile: Profile::Flat,
         material: MaterialId::DEFAULT,
-        emissive: 0.0,
+        emission: Color::BLACK,
         dim: 1.0,
     };
 
@@ -124,8 +132,13 @@ impl Surface {
     }
 
     /// Drive this surface's emission, in multiples of diffuse white.
-    pub fn with_emissive(self, emissive: f32) -> Self {
-        Surface { emissive, ..self }
+    pub fn with_emission(self, emission: Color) -> Self {
+        Surface { emission, ..self }
+    }
+
+    /// Whether this surface makes any light of its own.
+    pub fn emits(&self) -> bool {
+        self.emission.r > 0.0 || self.emission.g > 0.0 || self.emission.b > 0.0
     }
 
     /// Turn this surface and everything under it down to `dim` of full.

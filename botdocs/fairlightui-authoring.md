@@ -122,10 +122,17 @@ Drive it from a signal with `.scaled(k)` or set it outright with `.at(n)`.
 
 Two things worth knowing:
 
-- **An emitter's lens is dark when idle.** The colour you author is the light
-  it *emits*; the lens reflects only 15% of that hue. So `#4fc3f7` at `DIM`
-  reads as `#40a1cc`, a dark tinted window, and lighting it is a big visible
-  change. Zero emission means an ordinary surface, which is why "off" is `DIM`.
+- **Emission is added to reflectance, not chosen instead of it.** A surface has
+  both: `radiance = albedo * irradiance + emission`. So an indicator is a dark
+  window *and* a lamp, written as two separate colours —
+  `albedo:#0a0a0a emission:#4fc3f7` — and turning the lamp off leaves the
+  window exactly as it was.
+
+  This used to be one colour and a strength, and the renderer applied a 15%
+  `LENS_REFLECTANCE` to every emitter to synthesise a plausible dark albedo,
+  because there was none to read. That is gone. `theme::lens(e)` is the same
+  0.15 kept as an *authoring* convenience, so a theme can still say "the window
+  is a fifteenth of the lit hue" without the renderer believing it.
 - **Strength is intent, not a promise.** An SDR display cannot show 6× white,
   and forcing it through the tone curve costs saturation — `#4fc3f7` at 6×
   arrives as a pale `#b3e0fe`. So the display grants what it can pay: about

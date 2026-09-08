@@ -170,8 +170,9 @@ Comments are `//` to end of line and `/* */`.
 | name | `input`, `cfg[i]` | an identifier in an `id:` position |
 
 **A colour literal is not a colour.** `albedo:` interprets it as reflectance and
-enforces the physical bound; `emission:` interprets it as the chromaticity of
-something that glows and does not. The bound is one-sided: nothing returns more
+enforces the physical bound; `emission:` interprets it as the light a surface
+makes. An element may declare both, and they add: a dark window with a bright
+lamp behind it is one surface, not two. The bound is one-sided: nothing returns more
 light than fell on it, so 0.9 is a real ceiling, and there is nothing below —
 `albedo:#000000` is piano black, not an error.
 

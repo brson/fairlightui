@@ -35,7 +35,11 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 ///
 /// 2: `Semantics` gained a `Control`, so a control declares how it is driven
 /// rather than having it inferred from its `Role`.
-pub const VERSION: u16 = 2;
+///
+/// 3: `Physical::emissive`, a scalar multiplying the primitive's own colour,
+/// became `Physical::emission`, a colour of its own. A surface reflects and
+/// emits independently now, so the two cannot share a slot.
+pub const VERSION: u16 = 3;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -148,7 +152,7 @@ mod tests {
             );
             b.leaf(
                 Node::fill(Style::stack().at(4.0, 30.0).size(20.0, 6.0), Color::hex(0x4fc3f7))
-                    .surface(Surface::FLAT.with_emissive(6.0)),
+                    .surface(Surface::FLAT.with_emission(Color::hex(0x4fc3f7).scale(6.0))),
             );
             b.leaf(Node::path(
                 Style::stack().at(50.0, 4.0).size(10.0, 10.0),
@@ -225,16 +229,22 @@ mod tests {
             .collect();
         assert!(elevations.contains(&1.0), "the raised panel lost its elevation: {elevations:?}");
 
-        let emissive: Vec<f32> = b
+        // Emission is a colour, so what has to survive is all three channels
+        // and not a drive: the indicator emits its own hue at six times white.
+        let want = Color::hex(0x4fc3f7).scale(6.0);
+        let emitted: Vec<Color> = b
             .display
             .cmds
             .iter()
             .filter_map(|c| match c {
-                Cmd::Rect { physical, .. } => Some(physical.emissive),
+                Cmd::Rect { physical, .. } => Some(physical.emission),
                 _ => None,
             })
             .collect();
-        assert!(emissive.contains(&6.0), "the indicator lost its drive: {emissive:?}");
+        assert!(
+            emitted.iter().any(|e| e.r == want.r && e.g == want.g && e.b == want.b),
+            "the indicator lost its light: {emitted:?}"
+        );
 
         assert!(
             b.display.cmds.iter().any(|c| matches!(

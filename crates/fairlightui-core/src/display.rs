@@ -53,13 +53,13 @@ pub struct Physical {
     pub elevation: f32,
     pub profile: Profile,
     pub material: MaterialId,
-    /// Light this primitive produces, in multiples of diffuse white. Zero for
-    /// an ordinary surface.
+    /// Light this primitive produces, in the same linear units as everything
+    /// else. Black for an ordinary surface. Premultiplied chroma by strength.
     ///
     /// A request, not a promise: a renderer decides what its display can
     /// actually pay, typically through
     /// [`OutputTransform::grant_emission`](crate::output::OutputTransform::grant_emission).
-    pub emissive: f32,
+    pub emission: Color,
     /// Accumulated radiance multiplier, 1.0 for full brightness. See
     /// [`Surface::dim`].
     ///
@@ -79,7 +79,7 @@ impl Default for Physical {
             elevation: 0.0,
             profile: Profile::Flat,
             material: MaterialId::DEFAULT,
-            emissive: 0.0,
+            emission: Color::BLACK,
             dim: 1.0,
         }
     }
@@ -446,9 +446,10 @@ fn phys_str(p: &Physical) -> String {
     }
     if p.material != MaterialId::DEFAULT {
         let _ = write!(s, " mat={}", p.material.0);
-        if p.emissive != 1.0 {
-            let _ = write!(s, " emit={}", f(p.emissive));
-        }
+    }
+    let e = p.emission;
+    if e.r > 0.0 || e.g > 0.0 || e.b > 0.0 {
+        let _ = write!(s, " emit=({} {} {})", f(e.r), f(e.g), f(e.b));
     }
     s
 }
@@ -491,7 +492,7 @@ fn emit(
         elevation: parent_elevation + node.surface.elevation,
         profile: node.surface.profile,
         material: node.surface.material,
-        emissive: node.surface.emissive,
+        emission: node.surface.emission,
         dim: parent_dim * node.surface.dim,
     };
 
@@ -746,8 +747,8 @@ mod tests {
 
     #[test]
     fn a_default_primitive_makes_no_light() {
-        assert_eq!(Physical::default().emissive, 0.0);
-        assert_eq!(Physical::default().emissive, Surface::FLAT.emissive);
+        assert_eq!(Physical::default().emission, Color::BLACK);
+        assert_eq!(Physical::default().emission, Surface::FLAT.emission);
     }
 
     #[test]
@@ -760,7 +761,7 @@ mod tests {
             |b| {
                 b.leaf(
                     Node::fill(Style::inset_fill(0.0), Color::hex(0x4fc3f7))
-                        .surface(Surface::FLAT.with_emissive(6.0)),
+                        .surface(Surface::FLAT.with_emission(Color::WHITE.scale(6.0))),
                 );
             },
             Node::new(Style::stack().fill()),
@@ -786,7 +787,7 @@ mod tests {
         let lit = crate::lighting::shade_flat(
             flat,
             &crate::surface::Material::default(),
-            p.emissive,
+            p.emission,
             &crate::lighting::Lighting::STUDIO,
         );
         assert!(lit.is_over_white(), "the lit reading should exceed white: {lit:?}");

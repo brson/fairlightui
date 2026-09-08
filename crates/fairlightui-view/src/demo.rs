@@ -298,7 +298,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                             b.leaf(
                                 Node::rounded(
                                     Style::stack().size(22.0, 22.0),
-                                    theme::ACCENT_INPUT,
+                                    theme::lens(theme::ACCENT_INPUT),
                                     4.0,
                                 )
                                 // Multiples of diffuse white, straddling what
@@ -307,7 +307,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                 // the clamp, so all eight came out identical --
                                 // truthful, but it read as a broken gradient.
                                 .surface(theme::emissive(
-                                    k,
+                                    theme::ACCENT_INPUT.at(k),
                                     elevation::BUTTON,
                                     Profile::Bevel(2.0),
                                 )),

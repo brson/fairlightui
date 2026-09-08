@@ -206,12 +206,28 @@ pub fn reflective(mat: MaterialId, elevation: f32, profile: Profile) -> Surface 
     Surface { elevation, profile, material: mat, ..Surface::FLAT }
 }
 
-/// An indicator, driven at `strength` multiples of diffuse white.
+/// How much of its own hue an indicator's window returns when no light is
+/// behind it.
 ///
-/// The colour emitted is the node's own; a lens reflects only a fraction of
-/// its hue when idle, so an indicator reads as a dark window until it lights.
-pub fn emissive(strength: f32, elevation: f32, profile: Profile) -> Surface {
-    Surface { elevation, profile, material: material::LENS, emissive: strength, ..Surface::FLAT }
+/// This was `LENS_REFLECTANCE` in the renderer, applied to every emitter
+/// automatically, and it had to be: emission was a scalar on the node's one
+/// colour, so an emitter had no albedo of its own and the shading had to
+/// invent a plausible one. Emission is a colour now and the albedo is real, so
+/// the renderer knows nothing about lenses. What is left is an authoring
+/// choice about how dark an idle indicator looks, which is a theme's business.
+pub const LENS_ALBEDO: f32 = 0.15;
+
+/// The dark tinted window an indicator sits behind, unlit.
+pub fn lens(e: Emission) -> Color {
+    e.chroma.scale(LENS_ALBEDO)
+}
+
+/// An indicator, emitting `e`.
+///
+/// Pair it with [`lens`] as the node's colour: this is the light, that is the
+/// window it comes through.
+pub fn emissive(e: Emission, elevation: f32, profile: Profile) -> Surface {
+    Surface { elevation, profile, material: material::LENS, emission: e.radiance(), ..Surface::FLAT }
 }
 
 #[cfg(test)]
@@ -243,8 +259,8 @@ mod tests {
     fn no_material_carries_emission() {
         // Emission is a property of a node, not of a substance: the same lens
         // serves an idle indicator and a clipping alarm.
-        assert_eq!(emissive(6.0, 0.0, Profile::Flat).material, material::LENS);
-        assert_eq!(reflective(material::PLASTIC, 0.0, Profile::Flat).emissive, 0.0);
+        assert_eq!(emissive(ACCENT_INPUT, 0.0, Profile::Flat).material, material::LENS);
+        assert_eq!(reflective(material::PLASTIC, 0.0, Profile::Flat).emission, Color::BLACK);
     }
 
     #[test]
@@ -349,11 +365,11 @@ mod tests {
     #[test]
     fn a_driven_indicator_clears_white_and_stays_ahead_after_tone_mapping() {
         let t = standard_materials();
-        let lens = t.get(material::LENS);
-        let lit = shade_flat(ACCENT_INPUT.chroma, lens, ACCENT_INPUT.strength, &Lighting::STUDIO);
+        let lens_mat = t.get(material::LENS);
+        let lit = shade_flat(lens(ACCENT_INPUT), lens_mat, ACCENT_INPUT.radiance(), &Lighting::STUDIO);
         assert!(lit.is_over_white(), "{lit:?}");
 
-        let panel = shade_flat(BG_PANEL.color(), t.get(material::PLASTIC), 0.0, &Lighting::STUDIO);
+        let panel = shade_flat(BG_PANEL.color(), t.get(material::PLASTIC), Color::BLACK, &Lighting::STUDIO);
         assert!(!panel.is_over_white());
 
         let out = OutputTransform::Sdr;

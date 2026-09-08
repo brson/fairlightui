@@ -219,6 +219,20 @@ impl OutputTransform {
         1.0 + over.min(budget)
     }
 
+    /// The same, for an emission colour rather than a bare drive.
+    ///
+    /// The grant is decided on the peak channel and applied to all three, so a
+    /// hue survives being turned down. Deciding per channel instead would
+    /// grant the dim channels in full and the bright one partly, which is a
+    /// desaturation — the exact thing `grant_emission` exists to avoid.
+    pub fn grant_emission_color(&self, c: Color) -> Color {
+        let peak = c.r.max(c.g).max(c.b);
+        if peak <= 0.0 {
+            return c;
+        }
+        c.scale(self.grant_emission(peak) / peak)
+    }
+
     /// Map one composited color to display-referred linear light.
     ///
     /// The result is in 0 to 1 for [`OutputTransform::Sdr`], and in 0 to

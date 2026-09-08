@@ -288,7 +288,7 @@ fn the_cpu_preview_predicts_the_gpu() {
         for hex in [0x27272du32, 0x343434, 0x3f3f3f, 0x424648, 0x9898a8, 0xc0c0c0] {
             let a = Color::hex(hex);
             let cpu = OutputTransform::Sdr
-                .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), 0.0, &Lighting::STUDIO))
+                .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), Color::BLACK, &Lighting::STUDIO))
                 .to_srgb8();
             let img = shot(&mut r, &one_rect(a, Surface::FLAT), OutputTransform::Sdr);
             let gpu = img.pixel(W / 2, H / 2);
@@ -340,13 +340,13 @@ fn the_two_hdr_rolloffs_agree() {
             // an emitter reaches the part that does any work.
             for strength in [0.0f32, 1.0, 6.0] {
                 let a = Color::hex(0x4fc3f7);
-                let granted = t.grant_emission(strength);
+                let granted = t.grant_emission_color(a.scale(strength));
                 let cpu = t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig));
                 // An HDR target is float, so compare there: quantizing to
                 // eight bits would hide exactly the range this exists for.
                 let gpu = centre_linear_as(
                     &mut r,
-                    &one_rect(a, Surface::FLAT.with_emissive(strength)),
+                    &one_rect(a, Surface::FLAT.with_emission(a.scale(strength))),
                     1.0,
                     rig,
                     t,
@@ -373,7 +373,7 @@ fn the_two_ootfs_agree() {
         for gamma in [0.8f32, 1.2, 1.5] {
             for hex in [0x1a1a1au32, 0x343434, 0x9898a8] {
                 let a = Color::hex(hex);
-                let lit = shade_flat(a, mats.get(MaterialId::DEFAULT), 0.0, &Lighting::STUDIO);
+                let lit = shade_flat(a, mats.get(MaterialId::DEFAULT), Color::BLACK, &Lighting::STUDIO);
                 let scened = ootf([lit.r, lit.g, lit.b], gamma);
                 let cpu = OutputTransform::Sdr
                     .apply(Color::linear(scened[0], scened[1], scened[2], lit.a))
@@ -439,7 +439,7 @@ fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
         for id in BRUSHED {
             let m = mats.get(id);
             let cpu =
-                OutputTransform::Sdr.apply(shade_flat(colour, m, 0.0, &Lighting::STUDIO)).to_srgb8();
+                OutputTransform::Sdr.apply(shade_flat(colour, m, Color::BLACK, &Lighting::STUDIO)).to_srgb8();
             let img = shot(
                 &mut r,
                 &one_rect(colour, Surface::FLAT.with_material(id)),
@@ -555,7 +555,7 @@ fn an_emissive_surface_is_brighter_than_the_same_colour_unlit() {
         let plain = shot(&mut r, &one_rect(c, Surface::FLAT), OutputTransform::Sdr);
         let lit = shot(
             &mut r,
-            &one_rect(c, Surface::FLAT.with_material(MaterialId(1)).with_emissive(6.0)),
+            &one_rect(c, Surface::FLAT.with_material(MaterialId(1)).with_emission(Color::WHITE.scale(6.0))),
             OutputTransform::Sdr,
         );
         let a = plain.pixel(W / 2, H / 2);
@@ -576,7 +576,7 @@ fn headroom_buys_a_brighter_emitter() {
     gpu_test!(r, {
         let list = one_rect(
             Color::hex(0x9898a8),
-            Surface::FLAT.with_material(MaterialId(1)).with_emissive(6.0),
+            Surface::FLAT.with_material(MaterialId(1)).with_emission(Color::WHITE.scale(6.0)),
         );
         let sdr = shot(&mut r, &list, OutputTransform::Sdr);
         let hdr = shot(&mut r, &list, OutputTransform::Hdr { headroom: 4.0 });
@@ -1268,7 +1268,7 @@ fn a_column_series_emits_and_blooms_like_a_rect() {
                         owned,
                         Color::hex(0x8ad8ff),
                     )
-                    .surface(Surface::FLAT.with_emissive(strength)),
+                    .surface(Surface::FLAT.with_emission(Color::hex(0x8ad8ff).scale(strength))),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -1651,8 +1651,8 @@ fn emission_ratio(
     // lens returns only 15% of what falls on it, so swapping emission in also
     // swaps the diffuse term, and a difference against a non-emissive surface
     // would measure both. Both members of each pair are lenses now.
-    let lit = Surface::FLAT.with_emissive(1.0);
-    let off = Surface::FLAT.with_emissive(0.01);
+    let lit = Surface::FLAT.with_emission(Color::WHITE.scale(0.25));
+    let off = Surface::FLAT.with_emission(Color::WHITE.scale(0.01));
     let full = centre_light(r, &scene(1.0, lit)) - centre_light(r, &scene(1.0, off));
     let half = centre_light(r, &scene(0.5, lit)) - centre_light(r, &scene(0.5, off));
     assert!(full > 0.5, "the emitter did nothing: {full}");
@@ -1768,7 +1768,7 @@ fn an_emitter_does_not_darken_the_pixels_it_only_partly_covers() {
             let tree = b.build(Node::fill(Style::stack().fill(), panel), |b| {
                 b.leaf(
                     Node::fill(Style::inset_fill(0.0), c)
-                        .surface(Surface::FLAT.with_emissive(1.0)),
+                        .surface(Surface::FLAT.with_emission(Color::WHITE.scale(0.25))),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -1831,12 +1831,13 @@ fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
     // apply the alpha a second time, and emission is where that shows first
     // because it is the term with the range to notice.
     gpu_test!(r, {
-        // Emission of 1.0, not the 6.0 an indicator uses: at 6x an 8-bit
-        // target clamps and the ratio being measured stops being a ratio.
-        // Default material, so nothing but the emission channel differs.
-        let emitter = Surface::FLAT.with_emissive(1.0);
-        // A barely-lit lens rather than plain paint; see `emission_ratio`.
-        let idle = Surface::FLAT.with_emissive(0.01);
+        // Well under diffuse white, because an 8-bit target clamps and a
+        // clamped ratio is not a ratio. It used to be 1.0, which was safe only
+        // while an emitter's diffuse was crushed to 15% by the lens factor --
+        // that is gone, so the reflected term is now the full albedo and the
+        // headroom above it is much smaller.
+        let emitter = Surface::FLAT.with_emission(Color::WHITE.scale(0.25));
+        let idle = Surface::FLAT.with_emission(Color::WHITE.scale(0.01));
         // Linear output transform *and* an sRGB decode on readback: the target
         // is `Rgba8UnormSrgb`, so the hardware encodes on write and a ratio
         // taken over the raw bytes is not a ratio of light.
@@ -2175,7 +2176,7 @@ fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
                 );
                 b.leaf(
                     Node::fill(Style::stack().at(24.0, y).size(16.0, 5.0), Color::hex(0x9898a8))
-                        .surface(Surface::FLAT.with_emissive(strength)),
+                        .surface(Surface::FLAT.with_emission(Color::hex(0x9898a8).scale(strength))),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -2346,7 +2347,7 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
                 // request and the display decides what it pays, so comparing a
                 // raw 6.0 against a granted one measures the grant rather than
                 // the shading.
-                let granted = t.grant_emission(strength);
+                let granted = t.grant_emission_color(a.scale(strength));
                 // Bloom off on both sides. `shade_flat` is a reference for the
                 // *shading*, and bloom is a neighbourhood operation that a
                 // per-colour function cannot represent at all -- on a large
@@ -2358,7 +2359,7 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
                     t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig)).to_srgb8();
                 let img = shot_lit_as(
                     &mut r,
-                    &one_rect(a, Surface::FLAT.with_emissive(strength)),
+                    &one_rect(a, Surface::FLAT.with_emission(a.scale(strength))),
                     rig,
                     t,
                 );
@@ -2382,7 +2383,7 @@ fn lamp(strength: f32) -> DisplayList {
     let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
         b.leaf(
             Node::fill(Style::stack().at(24.0, 28.0).size(16.0, 8.0), Color::hex(0x4fc3f7))
-                .surface(Surface::FLAT.with_material(MaterialId(1)).with_emissive(strength)),
+                .surface(Surface::FLAT.with_material(MaterialId(1)).with_emission(Color::WHITE.scale(strength))),
         );
     });
     let mut m = FixedMetrics::default();
@@ -2422,7 +2423,7 @@ fn a_stroked_path_blooms_like_any_other_emitter() {
     // `emissive_shape` lays a 30px stroke across the middle of a 64px canvas,
     // so row 58 is clear of it and of its antialiasing.
     gpu_test!(r, {
-        let list = emissive_shape(1.0, Surface::FLAT.with_emissive(8.0), true);
+        let list = emissive_shape(1.0, Surface::FLAT.with_emission(Color::WHITE.scale(8.0)), true);
         let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
         let on = shot_lit(&mut r, &list, Lighting::STUDIO);
         let (x, y) = (W / 2, 58);
@@ -2501,7 +2502,7 @@ fn a_glow_falls_off_smoothly_and_has_no_edge() {
         let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
             b.leaf(
                 Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
-                    .surface(Surface::FLAT.with_emissive(30.0)),
+                    .surface(Surface::FLAT.with_emission(Color::hex(0x9898a8).scale(30.0))),
             );
         });
         let mut m = FixedMetrics::default();
@@ -2565,7 +2566,7 @@ fn comb(size: u32, phase: f32) -> DisplayList {
         while x < size as f32 - 40.0 {
             b.leaf(
                 Node::fill(Style::stack().at(x, 40.0).size(1.0, size as f32 - 80.0), Color::hex(0x9898a8))
-                    .surface(Surface::FLAT.with_emissive(30.0)),
+                    .surface(Surface::FLAT.with_emission(Color::WHITE.scale(30.0))),
             );
             x += 4.0;
         }
@@ -2644,7 +2645,7 @@ fn a_larger_window_does_not_glow_harder() {
                         Style::stack().at(s as f32 / 2.0 - e / 2.0, s as f32 / 2.0 - e / 2.0).size(e, e),
                         Color::hex(0x9898a8),
                     )
-                    .surface(Surface::FLAT.with_emissive(30.0)),
+                    .surface(Surface::FLAT.with_emission(Color::WHITE.scale(30.0))),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -2685,7 +2686,7 @@ fn a_wider_radius_spreads_the_glow_further() {
         let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
             b.leaf(
                 Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
-                    .surface(Surface::FLAT.with_emissive(30.0)),
+                    .surface(Surface::FLAT.with_emission(Color::hex(0x9898a8).scale(30.0))),
             );
         });
         let mut m = FixedMetrics::default();

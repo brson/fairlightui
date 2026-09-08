@@ -27,13 +27,15 @@ fn row(name: &str, authored: Color, surface: Surface, table: &MaterialTable) -> 
     let sdr_t = OutputTransform::Sdr;
 
     // Each display grants the emitter what it can actually show.
-    let for_sdr = shade_flat(authored, mat, sdr_t.grant_emission(surface.emissive), &Lighting::STUDIO);
-    let for_hdr = shade_flat(authored, mat, hdr_t.grant_emission(surface.emissive), &Lighting::STUDIO);
+    let for_sdr = shade_flat(authored, mat, sdr_t.grant_emission_color(surface.emission), &Lighting::STUDIO);
+    let for_hdr = shade_flat(authored, mat, hdr_t.grant_emission_color(surface.emission), &Lighting::STUDIO);
     let sdr = sdr_t.apply(for_sdr);
     let hdr = hdr_t.apply(for_hdr);
 
-    let over = if surface.emissive > 1.0 {
-        format!("{:.1} -> {:.1}", surface.emissive, hdr_t.grant_emission(surface.emissive))
+    let peak = surface.emission.r.max(surface.emission.g).max(surface.emission.b);
+    let granted = hdr_t.grant_emission_color(surface.emission);
+    let over = if peak > 1.0 {
+        format!("{peak:.1} -> {:.1}", granted.r.max(granted.g).max(granted.b))
     } else {
         "-".to_string()
     };
@@ -85,7 +87,7 @@ fn sheet() -> String {
         ("accent-gr", theme::ACCENT_GR),
         ("accent-output", theme::ACCENT_OUTPUT),
     ] {
-        let surf = theme::emissive(e.strength, 0.0, Profile::Flat);
+        let surf = theme::emissive(e, 0.0, Profile::Flat);
         let _ = writeln!(s, "  {}", row(name, e.chroma, surf, &t));
     }
 
@@ -98,7 +100,7 @@ fn sheet() -> String {
         ("alarm", Emission::ALARM / Emission::INDICATOR),
     ] {
         let e = theme::ACCENT_INPUT.scaled(k);
-        let surf = theme::emissive(e.strength, 0.0, Profile::Flat);
+        let surf = theme::emissive(e, 0.0, Profile::Flat);
         let _ = writeln!(s, "  {}", row(label, e.chroma, surf, &t));
     }
 
@@ -126,7 +128,7 @@ fn an_authored_albedo_arrives_recognisably_itself() {
         theme::KNOB_SURFACE,
         theme::TEXT_LABEL,
     ] {
-        let lit = shade_flat(a.color(), t.get(material::PLASTIC), 0.0, &Lighting::STUDIO);
+        let lit = shade_flat(a.color(), t.get(material::PLASTIC), Color::BLACK, &Lighting::STUDIO);
         let got = OutputTransform::Sdr.apply(lit).to_srgb8();
         let want = a.color().to_srgb8();
         let delta = (0..3).map(|i| (got[i] as i32 - want[i] as i32).abs()).max().unwrap();
@@ -149,7 +151,7 @@ fn every_emitter_reads_as_lit_against_the_panel() {
     // can mean, and what actually reads, is far brighter than the surface it
     // sits on.
     let t = theme::standard_materials();
-    let panel = shade_flat(theme::BG_PANEL.color(), t.get(material::PLASTIC), 0.0, &Lighting::STUDIO);
+    let panel = shade_flat(theme::BG_PANEL.color(), t.get(material::PLASTIC), Color::BLACK, &Lighting::STUDIO);
     for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
         let panel_out = out.apply(panel).luminance();
         for (name, e) in [
@@ -158,7 +160,7 @@ fn every_emitter_reads_as_lit_against_the_panel() {
             ("output", theme::ACCENT_OUTPUT),
         ] {
             let g = out.grant_emission(e.strength);
-            let lit = out.apply(shade_flat(e.chroma, t.get(material::LENS), g, &Lighting::STUDIO));
+            let lit = out.apply(shade_flat(theme::lens(e), t.get(material::LENS), e.chroma.scale(g), &Lighting::STUDIO));
             assert!(
                 lit.luminance() > panel_out * 5.0,
                 "{name} does not read as lit on {out:?}: {:.3} against a panel at {panel_out:.3}",
@@ -171,7 +173,7 @@ fn every_emitter_reads_as_lit_against_the_panel() {
     // diffuse white rather than merely approaching it.
     let hdr = OutputTransform::Hdr { headroom: 4.0 };
     let g = hdr.grant_emission(theme::ACCENT_INPUT.strength);
-    let lit = shade_flat(theme::ACCENT_INPUT.chroma, t.get(material::LENS), g, &Lighting::STUDIO);
+    let lit = shade_flat(theme::lens(theme::ACCENT_INPUT), t.get(material::LENS), theme::ACCENT_INPUT.chroma.scale(g), &Lighting::STUDIO);
     assert!(lit.is_over_white(), "{lit:?}");
 }
 
@@ -191,9 +193,9 @@ fn an_sdr_indicator_keeps_most_of_its_colour() {
 
     let granted = OutputTransform::Sdr.grant_emission(e.strength);
     let rationed = sat(OutputTransform::Sdr
-        .apply(shade_flat(e.chroma, t.get(material::LENS), granted, &Lighting::STUDIO)));
+        .apply(shade_flat(theme::lens(e), t.get(material::LENS), e.chroma.scale(granted), &Lighting::STUDIO)));
     let ungranted = sat(OutputTransform::Sdr
-        .apply(shade_flat(e.chroma, t.get(material::LENS), e.strength, &Lighting::STUDIO)));
+        .apply(shade_flat(theme::lens(e), t.get(material::LENS), e.radiance(), &Lighting::STUDIO)));
 
     assert!(
         rationed > ungranted * 1.5,
@@ -213,7 +215,7 @@ fn a_dimmed_emitter_stays_below_white() {
     let e = theme::ACCENT_INPUT.at(Emission::DIM);
     for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
         let g = out.grant_emission(e.strength);
-        let lit = shade_flat(e.chroma, t.get(material::LENS), g, &Lighting::STUDIO);
+        let lit = shade_flat(theme::lens(e), t.get(material::LENS), e.chroma.scale(g), &Lighting::STUDIO);
         assert!(!lit.is_over_white(), "{lit:?} on {out:?}");
     }
 }

@@ -225,11 +225,12 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                     b.leaf(
                         Node::rounded(
                             Style::stack().size(46.0, 12.0),
-                            theme::ACCENT_GR,
+                            theme::lens(theme::ACCENT_GR),
                             3.0,
                         )
                         .surface(theme::emissive(
-                            if clipping { Emission::ALARM } else { Emission::DIM },
+                            theme::ACCENT_GR
+                                .at(if clipping { Emission::ALARM } else { Emission::DIM }),
                             elevation::BUTTON,
                             Profile::Bevel(1.0),
                         )),

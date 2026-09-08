@@ -226,7 +226,7 @@ fn the_selected_tab_is_the_lit_one() {
             .cmds
             .iter()
             .filter(|c| c.id().is_some_and(|i| (0..3).any(|k| i == Id::new("btn").indexed(k))))
-            .filter(|c| c.physical().is_some_and(|p| p.emissive > 0.0))
+            .filter(|c| c.physical().is_some_and(|p| p.emission.r + p.emission.g + p.emission.b > 0.0))
             .count()
     };
     let mut doc = open("compressor.fui");
@@ -403,25 +403,31 @@ fn the_rig_has_no_gamma_because_gamma_is_not_the_documents_business() {
 }
 
 #[test]
-fn a_surface_declared_as_both_paint_and_light_says_that_is_the_problem() {
-    // It used to fall out of `unused`: the emission won, the albedo went
-    // unread, and the report was "`stack` has no property `albedo`" -- naming
-    // a property that its own note then listed as available, with a "did you
-    // mean `albedo`?" under it.
+fn a_surface_can_be_both_paint_and_light() {
+    // It could not be, for as long as emission was a scalar multiplying the
+    // node's one colour: there was a single slot and two claimants, so the
+    // language refused the pair. They are separate terms of the rendering
+    // equation now and both are read, which is what a dark window with a lamp
+    // behind it needs.
     for src in [
-        "scene 40 x 40 { stack pin:0 albedo:#808080 emission:#4fc3f7 }",
-        // Order must not matter: neither one is the mistake.
-        "scene 40 x 40 { stack pin:0 emission:#4fc3f7 albedo:#808080 }",
-        "scene 40 x 40 { text \"hi\" albedo:#808080 emission:#4fc3f7 }",
+        "scene 40 x 40 { stack pin:0 albedo:#0a0a0a emission:#4fc3f7 }",
+        "scene 40 x 40 { stack pin:0 emission:#4fc3f7 albedo:#0a0a0a }",
+        "scene 40 x 40 { text \"hi\" albedo:#0a0a0a emission:#4fc3f7 }",
     ] {
-        let e = error(src);
-        assert!(e.contains("paint or light"), "{e}");
-        assert!(!e.contains("has no property"), "still reported as a typo:\n{e}");
-        assert!(!e.contains("did you mean"), "still suggesting the word written:\n{e}");
+        Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{src}\n{e}"));
     }
-    // One or the other on its own is of course fine.
-    assert!(Document::parse("t.fui", "scene 40 x 40 { stack pin:0 albedo:#808080 }").is_ok());
-    assert!(Document::parse("t.fui", "scene 40 x 40 { stack pin:0 emission:#4fc3f7 }").is_ok());
+
+    // And the two are independent: the window is what it is with the lamp off.
+    let mut m = FixedMetrics::default();
+    let mut of = |src: &str| {
+        let d = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+        let s = d.scene(0.0, &mut m).unwrap();
+        s.display.cmds.iter().find_map(|c| c.physical()).expect("a surface")
+    };
+    let lit = of("scene 40 x 40 { stack pin:0 albedo:#0a0a0a emission:#4fc3f7 }");
+    let dark = of("scene 40 x 40 { stack pin:0 albedo:#0a0a0a }");
+    assert!(lit.emission.b > 1.0, "the lamp is not lit: {:?}", lit.emission);
+    assert_eq!(dark.emission.b, 0.0, "an unlit window should make no light");
 }
 
 #[test]
@@ -434,36 +440,24 @@ fn albedo_on_a_path_is_refused_rather_than_ignored() {
 }
 
 #[test]
-fn an_emission_hue_on_a_path_is_not_the_colour_it_glows() {
-    // `emission:` on a path carries a strength and nothing else; the colour
-    // comes from the stroke. Stated here because it cannot be guessed from
-    // the property name, and because the hue is silently unread.
+fn an_emission_hue_on_a_path_is_the_colour_it_glows() {
+    // It was not, and could not be: a path is coloured by `fill:` and
+    // `stroke:`, so the one emission slot could carry a strength and nothing
+    // else, and the hue an author wrote was read and discarded. Emission is a
+    // term of its own now, so a grey line can glow cyan.
     let mut m = FixedMetrics::default();
-    let of = |hue: &str| {
+    let mut of = |hue: &str| {
         let src = format!(
             r#"scene 40 x 40 {{ path pin:0 d:"M 0,0.5 L 1,0.5" stroke:(6px, #808080) emission:{hue} }}"#
         );
-        Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"))
+        let d = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+        let s = d.scene(0.0, &mut m).unwrap();
+        s.display.cmds.iter().find_map(|c| c.physical()).expect("a surface").emission
     };
     let red = of("#ff0000");
     let cyan = of("#4fc3f7");
-    // Two different hues, one stroke colour, identical output.
-    assert_eq!(
-        red.scene(0.0, &mut m).unwrap().display.snapshot(),
-        cyan.scene(0.0, &mut m).unwrap().display.snapshot(),
-        "the emission hue reached the display list after all"
-    );
-    // And it does still glow, so the strength is not being dropped too.
-    let plain = Document::parse(
-        "t.fui",
-        r#"scene 40 x 40 { path pin:0 d:"M 0,0.5 L 1,0.5" stroke:(6px, #808080) }"#,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    assert_ne!(
-        red.scene(0.0, &mut m).unwrap().display.snapshot(),
-        plain.scene(0.0, &mut m).unwrap().display.snapshot(),
-        "`emission:` did nothing at all"
-    );
+    assert!(red.r > red.b, "the red lamp is not red: {red:?}");
+    assert!(cyan.b > cyan.r, "the cyan lamp is not cyan: {cyan:?}");
 }
 
 #[test]
@@ -482,7 +476,7 @@ fn a_misspelled_material_shades_as_though_none_were_asked_for() {
     // material they named and nothing else.
     let spelt = "scene 100 x 100 { stack size:(10, 10) emission:#4fc3f7 }";
     let typo = "scene 100 x 100 { stack size:(10, 10) emission:#4fc3f7 material:lense }";
-    let of = |src: &str| {
+    let mut of = |src: &str| {
         let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
         let s = scene(&doc, 0.0);
         s.display.cmds.iter().find_map(|c| c.physical().map(|p| p.material)).expect("a surface")
@@ -588,7 +582,7 @@ scene 100 x 100 albedo:chassis {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
-    let lit = s.display.cmds.iter().filter(|c| c.physical().is_some_and(|p| p.emissive > 0.0));
+    let lit = s.display.cmds.iter().filter(|c| c.physical().is_some_and(|p| p.emission.r + p.emission.g + p.emission.b > 0.0));
     assert_eq!(lit.count(), 1, "the named emission should light");
 }
 

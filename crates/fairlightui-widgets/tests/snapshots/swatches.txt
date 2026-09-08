@@ -12,13 +12,13 @@ reflective
   text-on-lit      #343434   #3a3a3a   #3a3a3a   -           satin-paint
 
 emissive, at their default drive
-  accent-input     #4fc3f7   #64c7f7   #9fffff   6.0 -> 4.3  lens
-  accent-gr        #ff8a65   #f89276   #ffffc8   6.0 -> 4.3  lens
-  accent-output    #aed581   #c5f094   #fffffc   6.0 -> 4.3  lens
+  accent-input     #4fc3f7   #81d0fb   #b0ffff   5.6 -> 4.3  lens
+  accent-gr        #ff8a65   #fba28c   #ffffd8   6.0 -> 4.3  lens
+  accent-output    #aed581   #d3faa9   #ffffff   4.0 -> 4.0  lens
 
 the input accent across its drive range
-  dim              #4fc3f7   #40a0cb   #40a0cb   -           lens
-  quarter          #4fc3f7   #64c7f7   #64f3ff   1.5 -> 1.5  lens
-  half             #4fc3f7   #64c7f7   #88ffff   3.0 -> 3.0  lens
-  indicator        #4fc3f7   #64c7f7   #9fffff   6.0 -> 4.3  lens
-  alarm            #4fc3f7   #64c7f7   #9fffff   12.0 -> 4.3 lens
+  dim              #4fc3f7   #65c7f7   #5fe6ff   -           lens
+  quarter          #4fc3f7   #81d0fb   #79ffff   1.4 -> 1.4  lens
+  half             #4fc3f7   #81d0fb   #97ffff   2.8 -> 2.8  lens
+  indicator        #4fc3f7   #81d0fb   #b0ffff   5.6 -> 4.3  lens
+  alarm            #4fc3f7   #81d0fb   #b0ffff   11.2 -> 4.3 lens

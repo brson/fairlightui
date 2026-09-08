@@ -194,38 +194,20 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     Ok(s)
 }
 
-/// The node's colour, and whether it is light the surface makes.
+/// The node's albedo, and the light it makes, read independently.
 ///
-/// Returns the brush plus the emission strength, which travels on the surface
-/// rather than in the colour: a node's colour is a chromaticity either way.
-fn paint_colour(p: &Props) -> Result<Option<(Brush, f32)>, Diag> {
-    // A surface is one or the other, and saying so here is the point. Without
-    // this the emission simply won and the albedo went unread, which `unused`
-    // then reported as a property the element does not have -- naming a
-    // property that is on its own list of available ones, and suggesting the
-    // author might have meant the word they had just written.
-    if p.has("emission") && p.has("albedo") {
-        return Err(Diag::new(
-            p.span_of("albedo").unwrap_or(p.span),
-            "a surface is paint or light, and this one is declared as both",
-        )
-        .note(
-            "`albedo:` is the fraction of light a surface returns and `emission:` is \
-             light it makes; which of the two a colour is decides how it shades, what \
-             material it defaults to and whether it blooms",
-        )
-        .note("a lit face on a painted body is two elements, one inside the other"));
-    }
-    if let Some(e) = p.opt_emission("emission")? {
-        return Ok(Some((Brush::Solid(e.chroma), e.strength)));
-    }
-    if let Some(a) = p.opt_albedo("albedo")? {
-        return Ok(Some((Brush::Solid(a.color()), 0.0)));
-    }
-    Ok(None)
+/// Both, either, or neither. They were exclusive for as long as emission was a
+/// scalar on the node's one colour -- there was one slot and two claimants --
+/// and the rendering equation adds its two terms rather than choosing between
+/// them, so this does too. `albedo:#0a0a0a emission:#4fc3f7` is a dark window
+/// with a lamp behind it, which is what an indicator physically is.
+fn paint_colour(p: &Props) -> Result<(Option<Brush>, Color), Diag> {
+    let albedo = p.opt_albedo("albedo")?.map(|a| Brush::Solid(a.color()));
+    let emission = p.opt_emission("emission")?.map(|e| e.radiance()).unwrap_or(Color::BLACK);
+    Ok((albedo, emission))
 }
 
-pub fn surface_of(p: &Props, emissive: f32) -> Result<Surface, Diag> {
+pub fn surface_of(p: &Props, emission: Color) -> Result<Surface, Diag> {
     let mut s = Surface::FLAT;
     s.elevation = p.f32_or("elevation", 0.0)?;
     if let Some(pr) = p.opt_profile("profile")? {
@@ -235,10 +217,10 @@ pub fn surface_of(p: &Props, emissive: f32) -> Result<Surface, Diag> {
     // indicator a dark tinted window rather than a flat colour.
     s.material = match p.opt_material("material")? {
         Some(m) => m,
-        None if emissive > 0.0 => theme::material::LENS,
+        None if emission.r > 0.0 || emission.g > 0.0 || emission.b > 0.0 => theme::material::LENS,
         None => Surface::FLAT.material,
     };
-    s.emissive = emissive;
+    s.emission = emission;
     s.dim = p.f32_or("dim", 1.0)?;
     Ok(s)
 }
@@ -310,14 +292,20 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
         _ => Layout::Stack,
     };
     let style = style_of(p, layout)?;
-    let colour = paint_colour(p)?;
-    let emissive = colour.as_ref().map(|(_, e)| *e).unwrap_or(0.0);
+    let (albedo, emission) = paint_colour(p)?;
 
     let mut node = Node::new(style);
-    if let Some((brush, _)) = colour {
+    // An element that emits is drawn even with no `albedo:`, as a black surface
+    // with a lamp behind it -- which is what an indicator whose window is not
+    // worth naming actually is. Before emission was a colour the two could not
+    // be separated, so `emission:` alone implied a paint and this branch was
+    // reached either way.
+    let emits = emission.r > 0.0 || emission.g > 0.0 || emission.b > 0.0;
+    if albedo.is_some() || emits {
+        let brush = albedo.unwrap_or(Brush::Solid(Color::BLACK));
         node.paint = Paint::Fill { brush, radius: corners(p)?, border: border_of(p)? };
     }
-    node.surface = surface_of(p, emissive)?;
+    node.surface = surface_of(p, emission)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);
@@ -353,8 +341,8 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         .or(p.opt_str("text")?)
         .ok_or_else(|| Diag::new(p.span, "`text` needs something to say"))?;
 
-    let colour = paint_colour(p)?;
-    let (brush, emissive) = colour.unwrap_or((Brush::Solid(theme::TEXT_LABEL.color()), 0.0));
+    let (albedo, emission) = paint_colour(p)?;
+    let brush = albedo.unwrap_or(Brush::Solid(theme::TEXT_LABEL.color()));
     let Brush::Solid(color) = brush else { unreachable!("paint_colour makes solids") };
 
     let spec = TextSpec {
@@ -365,7 +353,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         ..Default::default()
     };
     let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, color);
-    node.surface = surface_of(p, emissive)?;
+    node.surface = surface_of(p, emission)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);
@@ -438,12 +426,14 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     }
     let mut node = Node::new(style_of(p, Layout::Stack)?);
     node.paint = Paint::Path { cmds, fill, stroke };
-    // Only the strength survives: `emission:` on a path says *that* it glows,
-    // and `fill:`/`stroke:` say in what colour. The hue written here is not
-    // read, which `an_emission_hue_on_a_path_is_not_the_colour_it_glows`
-    // pins so the next reader finds it stated rather than measured.
-    let emissive = p.opt_emission("emission")?.map(|e| e.strength).unwrap_or(0.0);
-    node.surface = surface_of(p, emissive)?;
+    // `emission:` is a colour here like anywhere else, and all of it is read.
+    // It used to contribute only its strength, applied to whatever the stroke
+    // happened to be, because emission was a scalar and a path had no slot for
+    // a second colour. It is a separate term now, so `stroke:(1.5px, #aaaaaa)
+    // emission:#4fc3f7` is a grey line with a cyan glow -- two colours, which
+    // is what was being asked for all along.
+    let emission = p.opt_emission("emission")?.map(|e| e.radiance()).unwrap_or(Color::BLACK);
+    node.surface = surface_of(p, emission)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);
@@ -558,10 +548,10 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
         }
     }
 
-    let colour = paint_colour(p)?;
-    let (brush, emissive) = colour.unwrap_or((Brush::Solid(theme::TEXT_LABEL.color()), 0.0));
+    let (albedo, emission) = paint_colour(p)?;
+    let brush = albedo.unwrap_or(Brush::Solid(theme::TEXT_LABEL.color()));
     let mut node = Node::columns(style_of(p, Layout::Stack)?, values, brush);
-    node.surface = surface_of(p, emissive)?;
+    node.surface = surface_of(p, emission)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);

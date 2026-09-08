@@ -286,12 +286,12 @@ fn layer_bar(b: Build<'_>, layers: &[bool; LAYERS.len()]) {
 /// eye reads them as the subject. An indicator says "this is happening"; these
 /// say "this is switched on", which wants far less light.
 fn toggle(b: Build<'_>, id: Id, text: &'static str, on: bool) {
-    let bg: Brush = if on { theme::ACCENT_INPUT.into() } else { theme::BG_INSET.into() };
+    let bg: Brush = if on { theme::lens(theme::ACCENT_INPUT).into() } else { theme::BG_INSET.into() };
     b.child(
         Node::rounded(Style::stack().size(58.0, 20.0), bg, 3.0)
             .id(id)
             .surface(if on {
-                theme::emissive(0.55, 1.0, Profile::Bevel(1.5))
+                theme::emissive(theme::ACCENT_INPUT.at(0.55), 1.0, Profile::Bevel(1.5))
             } else {
                 theme::reflective(theme::material::PLASTIC, 1.0, Profile::Bevel(1.5))
             })
@@ -509,7 +509,7 @@ fn shapes(b: Build<'_>, t: f32) {
                     ));
                     b.leaf(
                         Node::filled_path(Style::stack().size(50.0, 50.0), tri, theme::KNOB_SURFACE)
-                            .stroked(Stroke::new(theme::ACCENT_OUTPUT.chroma, 1.5)),
+                            .stroked(Stroke::new(theme::lens(theme::ACCENT_OUTPUT), 1.5)),
                     );
                     // A curve, to show flattening happens after the fit.
                     b.leaf(Node::path(
@@ -542,8 +542,8 @@ fn shapes(b: Build<'_>, t: f32) {
                     // each carrying this surface. So it emits and blooms
                     // exactly as a rect does, which
                     // `a_column_series_emits_and_blooms_like_a_rect` pins.
-                    Node::columns(Style::stack().grow(1.0), values, theme::ACCENT_INPUT.chroma)
-                        .surface(theme::emissive(1.8, 0.0, Profile::Flat)),
+                    Node::columns(Style::stack().grow(1.0), values, theme::lens(theme::ACCENT_INPUT))
+                        .surface(theme::emissive(theme::ACCENT_INPUT.at(1.8), 0.0, Profile::Flat)),
                 );
                 label(b, "the engine picks the count from the width it is given", 7.0);
             });
@@ -583,9 +583,9 @@ fn shapes(b: Build<'_>, t: f32) {
                     Node::path(
                         Style::stack().grow(1.0),
                         Arc::from(cmds),
-                        Stroke::new(theme::ACCENT_OUTPUT.chroma, 1.5),
+                        Stroke::new(theme::lens(theme::ACCENT_OUTPUT), 1.5),
                     )
-                    .surface(theme::emissive(2.5, 0.0, Profile::Flat)),
+                    .surface(theme::emissive(theme::ACCENT_OUTPUT.at(2.5), 0.0, Profile::Flat)),
                 );
                 label(b, "right for a curve, wrong for a waveform", 7.0);
             });
@@ -725,7 +725,7 @@ fn surface(b: Build<'_>, t: f32) {
                                 theme::ACCENT_INPUT,
                                 4.0,
                             )
-                            .surface(theme::emissive(strength, 0.0, Profile::Flat)),
+                            .surface(theme::emissive(theme::ACCENT_INPUT.at(strength), 0.0, Profile::Flat)),
                         );
                     }
                 });
@@ -737,7 +737,7 @@ fn surface(b: Build<'_>, t: f32) {
                         theme::ACCENT_OUTPUT,
                         3.0,
                     )
-                    .surface(theme::emissive(0.3 + pulse * 8.0, 0.0, Profile::Flat)),
+                    .surface(theme::emissive(theme::ACCENT_OUTPUT.at(0.3 + pulse * 8.0), 0.0, Profile::Flat)),
                 );
                 label(b, "driven from the clock; the halo carries the top half", 7.0);
             });
@@ -804,7 +804,7 @@ fn surface(b: Build<'_>, t: f32) {
                                             2.0,
                                         )
                                         .surface(theme::emissive(
-                                            Emission::INDICATOR,
+                                            theme::ACCENT_INPUT,
                                             0.0,
                                             Profile::Flat,
                                         )),
@@ -976,7 +976,7 @@ fn layout_page(b: Build<'_>) {
                                 theme::ACCENT_OUTPUT,
                                 6.0,
                             )
-                            .surface(theme::emissive(1.5, 0.0, Profile::Flat)),
+                            .surface(theme::emissive(theme::ACCENT_OUTPUT.at(1.5), 0.0, Profile::Flat)),
                         );
                     },
                 );

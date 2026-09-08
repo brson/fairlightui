@@ -88,9 +88,9 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                     align: TextAlign::Center,
                     ..Default::default()
                 },
-                k.accent.chroma,
+                theme::lens(k.accent),
             )
-            .surface(theme::emissive(k.accent.strength * 0.5, 0.0, Profile::Flat)));
+            .surface(theme::emissive(k.accent.scaled(0.5), 0.0, Profile::Flat)));
 
             b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
                 b.child(
@@ -195,9 +195,11 @@ pub fn meter_bar(
             // read as a lit bar rather than a coloured rectangle. On an SDR
             // display the output transform rolls it off; given headroom it
             // simply is brighter than the panel around it.
-            b.leaf(Node::fill(style, accent).surface(
-                theme::emissive(accent.strength * (0.25 + level * 0.75), elevation::TRACK, Profile::Flat),
-            ));
+            b.leaf(Node::fill(style, theme::lens(accent)).surface(theme::emissive(
+                accent.scaled(0.25 + level * 0.75),
+                elevation::TRACK,
+                Profile::Flat,
+            )));
         },
     )
 }
@@ -423,11 +425,9 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
                 .at_frac_x(t.frac.clamp(0.0, 1.0), (t.row_h - t.size) / 2.0)
                 .size(t.size, t.size);
             style.margin = Edges { left: -t.size / 2.0, ..Edges::ZERO };
-            b.leaf(Node::rounded(style, t.color, t.size / 2.0).surface(theme::emissive(
-                t.color.strength * 0.4,
-                elevation::SLIDER_THUMB,
-                Profile::Dome,
-            )));
+            b.leaf(Node::rounded(style, theme::lens(t.color), t.size / 2.0).surface(
+                theme::emissive(t.color.scaled(0.4), elevation::SLIDER_THUMB, Profile::Dome),
+            ));
         },
     );
 }
@@ -524,13 +524,14 @@ pub fn toolbar_button(
 ) -> NodeId {
     let text: Str = text.into();
     let s = scale;
-    let bg: Brush = if active { theme::ACCENT_INPUT.into() } else { theme::BG_INSET.into() };
+    let bg: Brush =
+        if active { theme::lens(theme::ACCENT_INPUT).into() } else { theme::BG_INSET.into() };
     let fg = if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL };
     b.child(
         Node::rounded(Style::stack().size(60.0 * s, 28.0 * s), bg, 4.0 * s)
             .id(id)
             .surface(if active {
-                theme::emissive(theme::ACCENT_INPUT.strength * 0.35, elevation::BUTTON, Profile::Bevel(1.5))
+                theme::emissive(theme::ACCENT_INPUT.scaled(0.35), elevation::BUTTON, Profile::Bevel(1.5))
             } else {
                 theme::reflective(material::PLASTIC, elevation::BUTTON, Profile::Bevel(1.5))
             })

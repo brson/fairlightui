@@ -297,7 +297,7 @@ mod tests {
             ) = (a, b)
             {
                 assert_eq!(b0, b1, "colour changed under zoom");
-                assert_eq!(p0.emissive, p1.emissive, "emission is a strength, not a length");
+                assert_eq!(p0.emission, p1.emission, "emission is light, not a length");
                 assert_eq!(p0.material, p1.material);
             }
         }
