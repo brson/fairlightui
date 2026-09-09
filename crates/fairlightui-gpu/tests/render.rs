@@ -2358,11 +2358,11 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
     // `the_cpu_preview_predicts_the_gpu` walks ordinary surfaces only, and the
     // two disagreed on emissive ones for as long as that was the whole test.
     //
-    // An indicator is a dark tinted window: the colour authored for it is the
-    // light it *emits*, and the lens returns only `LENS_REFLECTANCE` of what
-    // falls on it. Without that the diffuse term swamps the emission and a
-    // driven lamp looks the same as an idle one, which is what building the
-    // showcase's emission ramp ran into.
+    // An emitter's albedo and its emission are separate terms now, so what
+    // this checks is that the renderer adds them the way `shade_flat` does.
+    // It used to check a lens factor instead -- a constant the shading applied
+    // to every emitter to invent a dark albedo for it, because emission was a
+    // strength on the node's one colour and there was no albedo to read.
     gpu_test!(r, {
         let mats = materials();
         // Both transforms. `Sdr` additionally exercises the tone curve's

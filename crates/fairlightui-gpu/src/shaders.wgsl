@@ -1,8 +1,9 @@
 // The fragment and vertex shaders. **Not standalone**: `shader_source()` in
-// `lib.rs` prepends the constants this shares with `fairlightui-core`, so a
-// bare `naga shaders.wgsl` will report `LENS_REFLECTANCE` and friends
-// undeclared. That is deliberate — writing them out twice is what let the lens
-// go missing from this file for as long as it did.
+// `lib.rs` prepends `struct Globals` and the constants this shares with
+// `fairlightui-core`, so a bare `naga shaders.wgsl` will report
+// `DIELECTRIC_F0` and friends undeclared. That is deliberate -- writing them
+// out twice is what let the lens factor go missing from this file for as long
+// as it did, back when there was one.
 
 // fairlightui rendering, in three passes.
 //
@@ -35,7 +36,7 @@ struct Instance {
     @location(3) color_b: vec4<f32>,       // gradient end
     @location(4) grad: vec4<f32>,          // dir.xy, is_gradient, border_width
     @location(5) border_color: vec4<f32>,
-    @location(6) surface: vec4<f32>,       // elevation, emissive, roughness, profile kind
+    @location(6) surface: vec4<f32>,       // elevation, roughness, dim, profile kind
     @location(7) misc: vec4<f32>,          // profile param, dim, metallic, specular
     @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
     @location(9) grain: vec4<f32>,         // see `grain_vector`
@@ -144,8 +145,12 @@ struct RectTargets {
 // Emission growing from one channel to three cost one more than that, and
 // grain is what moved -- it is two channels where `dim` is one, so shifting it
 // buys a spare, and anisotropy is the thing a whole frame most often has none
-// of. A frame with no brushed material skips this pass and binds a 1x1 zero
-// texture, which is exactly what "isotropic" means.
+// of -- so a frame that uses no brushed material runs this pass with no draws
+// in it, leaving a cleared target, and zero grain is exactly isotropic.
+//
+// The pass runs either way rather than being skipped whole, because the target
+// is pooled between frames: skipping it would leave the previous frame's grain
+// for this one to read. See `a_pooled_target_carries_nothing_from_the_frame_before`.
 struct GrainTargets {
     // RG the grain vector, B spare, A coverage.
     @location(0) aniso: vec4<f32>,
@@ -784,7 +789,7 @@ struct GlyphInstance {
     @location(1) origin: vec4<f32>,    // pen x, baseline y, font size px, _
     @location(2) range: vec4<f32>,     // first curve, curve count, _, _
     @location(3) color: vec4<f32>,
-    @location(4) surface: vec4<f32>,   // elevation, emissive, roughness, dim
+    @location(4) surface: vec4<f32>,   // elevation, roughness, dim, unused
     @location(5) clip: vec4<f32>,
     @location(6) material: vec4<f32>,  // metallic, specular, _, _
     @location(7) grain: vec4<f32>,     // see `grain_vector`
@@ -971,7 +976,7 @@ struct StrokeInstance {
     @location(0) rect: vec4<f32>,    // screen quad: x, y, w, h
     @location(1) range: vec4<f32>,   // first segment, segment count, half width, _
     @location(2) color: vec4<f32>,
-    @location(3) surface: vec4<f32>, // elevation, emissive, roughness, dim
+    @location(3) surface: vec4<f32>, // elevation, roughness, dim, unused
     @location(4) clip: vec4<f32>,
     @location(5) material: vec4<f32>, // metallic, specular, _, _
     @location(6) grain: vec4<f32>,    // see `grain_vector`

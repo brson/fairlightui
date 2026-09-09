@@ -405,8 +405,10 @@ shader for ellipses; generalizing it to a per-node profile is what lets six
 nested gradient circles become one circle with `Profile::Dome`.
 
 **Colour is reflectance, not pixels.** A node's colour is albedo, and what
-reaches a display is `albedo * irradiance + albedo * emission`, encoded by the
-output transform. Authoring finished pixels instead would mean the deferred
+reaches a display is `albedo * irradiance + emission`, encoded by the output
+transform. Two terms, added: a surface reflects and emits independently, so a
+dark window with a bright lamp behind it is one surface rather than a
+contradiction. Authoring finished pixels instead would mean the deferred
 pass adds occlusion and specular on top of something already drawn as lit, the
 light-angle control cannot move a highlight that was painted in, and there is
 no principled difference between a surface that is pale and one that is

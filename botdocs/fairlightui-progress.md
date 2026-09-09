@@ -144,7 +144,7 @@ building a UI on this rather than a status log. In brief, and all done:
 ### The palette is albedo now
 
 A node's color is **reflectance**, not the finished pixel:
-`radiance = albedo * irradiance + albedo * emission`. The rig
+`radiance = albedo * irradiance + emission`. The rig
 (`Lighting::STUDIO`) is normalized so a flat front-facing surface returns its
 albedo unchanged, which keeps a palette pickable by eye.
 
@@ -1772,6 +1772,110 @@ Two things this costs, both small: a column's width now varies by a pixel when
 `cw` is fractional, which a waveform hides completely and a coarse bar meter
 might not; and a fractional box draws one fewer column.
 
+## A surface reflects and emits, and those are two numbers
+
+The model said one. `Surface.emissive` was an `f32` multiplying the node's own
+colour, so `radiance = albedo * irradiance + albedo * emission` and a surface
+was paint or light with nothing in between. Everything below came out of that
+one slot with two claimants, found by trying to put a pointer on a knob.
+
+**The albedo floor was a fact about materials wearing a rule about pixels.**
+It sat at 0.02 -- coal -- and real materials do bottom out there, so the
+argument for it was sound. But the SDR transform is the identity below its
+knee, so authored albedo *is* the displayed pixel, and the floor had quietly
+become a statement about the darkest pixel a UI may contain. Nobody chose that,
+and it put piano black out of reach: the darkest background expressible was
+`#272727`. The ceiling stays, because it carries a distinction -- above 0.9 a
+colour has stopped being paint -- and a floor carries nothing. The tell was
+that its diagnostic could only advise "use Emission", which is incoherent for
+something too dark.
+
+**Emission is a colour now**, premultiplied chroma by strength, and it adds
+rather than replaces. `albedo:#0a0a0a emission:#4fc3f7` is a dark window with a
+cyan lamp behind it, which is what an indicator physically is and what could
+not be written before. `LENS_REFLECTANCE` is gone from the renderer with it: it
+existed to synthesise a plausible dark albedo for an emitter that had none, and
+emitters have one now. The same 0.15 survives as `theme::lens`, where a theme
+can say "the window is a fifteenth of the lit hue" without the shading
+believing it.
+
+**A path's `emission:` reads its hue.** It used to take a colour and use only
+the strength, applied to whatever the stroke happened to be, because `fill:`
+and `stroke:` had already claimed the colour. `stroke:(2px, #808080)
+emission:#4fc3f7` is a grey line with a cyan glow.
+
+### The G-buffer had no room, and could not be packed
+
+Twelve payload channels across four attachments is the ceiling. Eight bytes
+each is exactly the 32 `downlevel_defaults` allows -- and `Limits::default()`
+allows the same 32, so asking for a higher tier buys attachments and not bytes.
+Every attachment spends its alpha on coverage, because the whole buffer is
+alpha-blended to get analytic antialiasing out of the SDF rather than from
+MSAA. That rules out bit-packing outright: the blender operates on the stored
+number, so two values packed into one channel are mixed into each other at
+every antialiased edge, and integer formats cannot blend at all. Narrow formats
+are no help either, since a blended target needs an alpha channel and
+`Rgba8Unorm` costs the same eight bytes as `Rgba16Float`.
+
+So emission growing from one channel to three cost one more than the buffer
+had. Grain moved to a second pass over the same instances: two channels where
+`dim` is one, so shifting it leaves a spare, and anisotropy is what a whole
+frame most often has none of.
+
+Folding `dim` away instead was the first attempt and wrong twice -- it is the
+approximation `Surface::dim` explicitly warns about, and it destroys data to
+save work. What made it tempting was the belief that a second pass meant
+copying four coverage algorithms, including the Slug winding and the stroke
+banding, because a fragment shader's outputs are fixed by its return type. It
+does not: the coverage is factored into `rect_alpha` and friends and shared, so
+what is duplicated is four five-line wrappers. The two passes must agree on
+alpha to the bit, since the deferred pass unmixes the grain by the albedo
+target's coverage.
+
+### The frame was mostly allocation
+
+Measured on an AMD card at 1800x1120, a frame containing one rectangle cost
+18.43 ms and one containing a thousand cost 19.93. Every full-resolution
+attachment was created from scratch on each `render`.
+
+    primitives      1     200    1000
+    per frame    18.43   18.97   19.93   ms   before
+                  7.63    8.07    9.14   ms   after
+
+`Targets` keeps them between frames, keyed by size, which is the only thing
+that decides their shape. What is left does track what is drawn: 1.5 ms from
+one primitive to a thousand, against 7.6 ms of fixed cost for the passes
+themselves, which is the next thing to look at.
+
+Pooling turned a latent bug live: the grain pass was skipped whole when a frame
+had no anisotropic material, which was safe only while its attachment was
+freshly allocated. It always runs now and only its draws are conditional.
+Writing that test found a second one -- the skip asked whether the material
+*table* held anything anisotropic, and the standard table always has
+`brushed-metal`, so the condition was a constant and the skip never happened.
+
+### Also built
+
+**An OOTF, at unity.** The scene-to-display exponent was an assumption and is
+now a parameter, defaulting to 1.0 -- which is what sRGB assumes and what the
+rest of the desktop does, so a UI departing from it should be choosing to.
+`--gamma` on the viewer, deliberately not in the language: it describes the
+room the screen is in, and a document carrying its author's room to every other
+desk would be describing the wrong thing. Unity is a branch rather than a
+`pow`, because `pow(x, 1.0)` compiles to `exp2(1.0 * log2(x))` on some drivers
+and is not the identity there.
+
+**Warnings.** A document under edit is worth more than a strict refusal, so an
+impossible colour is clamped and reported rather than killing the frame, and a
+misspelled material shades as though none were asked for. Each distinct warning
+is reported once however many frames it survives.
+
+**The frame uniform is declared once.** `Globals` was written out twice, and
+the padding is the part that bites: WGSL aligns a `vec3` to sixteen bytes and
+rounds a uniform struct up on its own, and Rust does neither. A macro emits
+both now, with a const assertion on the size and a test that every
+`globals.` in the shader names a field that exists.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
@@ -1809,7 +1913,8 @@ of `config_slider`, covered by its own snapshot, and mechanical.
 ## Post-MVP, in rough order of what unblocks most
 
 Scroll and virtualization (one feature, §2.2) unblocks `synth4-wt-app` and the
-browser. Then subtree dimming, an image primitive if columns has not retired the
-need, animation, and text input. M1d — the viewer as a tool, with file watch and
+browser. Then an image primitive if columns has not retired the need, animation,
+and text input. Subtree dimming was on this list and is built: `Surface::dim`
+multiplies down the tree and `dim_turns_a_whole_subtree_down` covers it. M1d — the viewer as a tool, with file watch and
 hot reload, rig controls and a G-buffer inspector — remains unbuilt and would
 pay for itself during the pixel work.
