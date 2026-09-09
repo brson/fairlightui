@@ -74,6 +74,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
     let size = k.size;
     let db = k.db().round() as i32;
     let readout = if db >= 0 { format!("+{db} dB") } else { format!("{db} dB") };
+    let readout_lamp = theme::indicator(k.accent.scaled(0.5), 0.0, Profile::Flat);
 
     b.child(
         Node::new(
@@ -88,9 +89,9 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                     align: TextAlign::Center,
                     ..Default::default()
                 },
-                theme::lens(k.accent),
+                readout_lamp.window,
             )
-            .surface(theme::emissive(k.accent.scaled(0.5), 0.0, Profile::Flat)));
+            .surface(readout_lamp.surface));
 
             b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
                 b.child(
@@ -195,11 +196,12 @@ pub fn meter_bar(
             // read as a lit bar rather than a coloured rectangle. On an SDR
             // display the output transform rolls it off; given headroom it
             // simply is brighter than the panel around it.
-            b.leaf(Node::fill(style, theme::lens(accent)).surface(theme::emissive(
+            let lamp = theme::indicator(
                 accent.scaled(0.25 + level * 0.75),
                 elevation::TRACK,
                 Profile::Flat,
-            )));
+            );
+            b.leaf(Node::fill(style, lamp.window).surface(lamp.surface));
         },
     )
 }
@@ -425,9 +427,9 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
                 .at_frac_x(t.frac.clamp(0.0, 1.0), (t.row_h - t.size) / 2.0)
                 .size(t.size, t.size);
             style.margin = Edges { left: -t.size / 2.0, ..Edges::ZERO };
-            b.leaf(Node::rounded(style, theme::lens(t.color), t.size / 2.0).surface(
-                theme::emissive(t.color.scaled(0.4), elevation::SLIDER_THUMB, Profile::Dome),
-            ));
+            let lamp =
+                theme::indicator(t.color.scaled(0.4), elevation::SLIDER_THUMB, Profile::Dome);
+            b.leaf(Node::rounded(style, lamp.window, t.size / 2.0).surface(lamp.surface));
         },
     );
 }
@@ -524,17 +526,24 @@ pub fn toolbar_button(
 ) -> NodeId {
     let text: Str = text.into();
     let s = scale;
-    let bg: Brush =
-        if active { theme::lens(theme::ACCENT_INPUT).into() } else { theme::BG_INSET.into() };
+    // One branch on `active`, not two: the colour and the surface are the same
+    // decision, and they used to be taken separately at opposite ends of the
+    // call.
+    let (bg, surf): (Brush, Surface) = if active {
+        let lamp =
+            theme::indicator(theme::ACCENT_INPUT.scaled(0.35), elevation::BUTTON, Profile::Bevel(1.5));
+        (lamp.window.into(), lamp.surface)
+    } else {
+        (
+            theme::BG_INSET.into(),
+            theme::reflective(material::PLASTIC, elevation::BUTTON, Profile::Bevel(1.5)),
+        )
+    };
     let fg = if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL };
     b.child(
         Node::rounded(Style::stack().size(60.0 * s, 28.0 * s), bg, 4.0 * s)
             .id(id)
-            .surface(if active {
-                theme::emissive(theme::ACCENT_INPUT.scaled(0.35), elevation::BUTTON, Profile::Bevel(1.5))
-            } else {
-                theme::reflective(material::PLASTIC, elevation::BUTTON, Profile::Bevel(1.5))
-            })
+            .surface(surf)
             .semantics(Semantics::new(Role::Button).label(text.clone()).actions(Actions::ACTIVATE)),
         |b| {
             b.leaf(Node::text(

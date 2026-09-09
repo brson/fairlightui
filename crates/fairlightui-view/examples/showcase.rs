@@ -286,15 +286,19 @@ fn layer_bar(b: Build<'_>, layers: &[bool; LAYERS.len()]) {
 /// eye reads them as the subject. An indicator says "this is happening"; these
 /// say "this is switched on", which wants far less light.
 fn toggle(b: Build<'_>, id: Id, text: &'static str, on: bool) {
-    let bg: Brush = if on { theme::lens(theme::ACCENT_INPUT).into() } else { theme::BG_INSET.into() };
+    let (bg, surf): (Brush, Surface) = if on {
+        let lamp = theme::indicator(theme::ACCENT_INPUT.at(0.55), 1.0, Profile::Bevel(1.5));
+        (lamp.window.into(), lamp.surface)
+    } else {
+        (
+            theme::BG_INSET.into(),
+            theme::reflective(theme::material::PLASTIC, 1.0, Profile::Bevel(1.5)),
+        )
+    };
     b.child(
         Node::rounded(Style::stack().size(58.0, 20.0), bg, 3.0)
             .id(id)
-            .surface(if on {
-                theme::emissive(theme::ACCENT_INPUT.at(0.55), 1.0, Profile::Bevel(1.5))
-            } else {
-                theme::reflective(theme::material::PLASTIC, 1.0, Profile::Bevel(1.5))
-            })
+            .surface(surf)
             .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
         |b| {
             b.leaf(Node::text(

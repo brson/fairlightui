@@ -218,14 +218,38 @@ pub fn reflective(mat: MaterialId, elevation: f32, profile: Profile) -> Surface 
 pub const LENS_ALBEDO: f32 = 0.15;
 
 /// The dark tinted window an indicator sits behind, unlit.
+///
+/// A primitive of [`indicator`]. Reach for that unless you are computing a
+/// colour rather than building a node.
 pub fn lens(e: Emission) -> Color {
     e.chroma.scale(LENS_ALBEDO)
 }
 
-/// An indicator, emitting `e`.
+/// An indicator: the window and the light behind it, which are one decision.
 ///
-/// Pair it with [`lens`] as the node's colour: this is the light, that is the
-/// window it comes through.
+/// [`lens`] and [`emissive`] are the two halves and both are needed, so asking
+/// for them separately is asking to forget one -- and forgetting the window is
+/// silent, because an `Emission` converts to a `Brush` of its own chroma and
+/// what you get is a bright disc instead of a dark one. Ask for the pair.
+///
+/// The strength of `e` reaches the light and not the window, since a lens is
+/// as dark as it is whatever is behind it, so a driven indicator and an idle
+/// one differ in exactly one place.
+pub struct Indicator {
+    /// The window's albedo, for the node's colour.
+    pub window: Color,
+    /// The surface, carrying the light.
+    pub surface: Surface,
+}
+
+pub fn indicator(e: Emission, elevation: f32, profile: Profile) -> Indicator {
+    Indicator { window: lens(e), surface: emissive(e, elevation, profile) }
+}
+
+/// The light an indicator makes, without its window.
+///
+/// A primitive of [`indicator`], for the cases that genuinely have their own
+/// albedo -- a lit face over a colour that is not a tint of it.
 pub fn emissive(e: Emission, elevation: f32, profile: Profile) -> Surface {
     Surface { elevation, profile, material: material::LENS, emission: e.radiance(), ..Surface::FLAT }
 }
