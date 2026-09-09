@@ -16,6 +16,8 @@
 //!     primitives      1     200    1000
 //!     per frame    18.43   18.97   19.93   ms   allocating every frame
 //!                   7.63    8.07    9.14   ms   pooled
+//!                   7.05    7.35    8.67   ms   and not reading a grain
+//!                                                buffer nothing wrote
 //!
 //! Two and a half times, and eleven milliseconds of a frame that drew one
 //! rectangle. What is left now does track what is drawn: 1.5 ms from one

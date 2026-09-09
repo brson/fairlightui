@@ -226,6 +226,19 @@ struct Targets {
     emission: wgpu::TextureView,
     aniso: wgpu::TextureView,
     lit: wgpu::TextureView,
+    /// One zeroed texel, bound in `aniso`'s place when the frame has no
+    /// anisotropic material.
+    ///
+    /// Worth its own field because the full-res `aniso` costs 16 bytes of
+    /// bandwidth per pixel it is used -- eight to clear and eight for the
+    /// deferred pass to read -- and at 1800x1120 the whole frame's floor is
+    /// about 108. Most frames have no brushed metal in them at all, and a 1x1
+    /// sample is a cache hit rather than a fetch.
+    ///
+    /// It also settles the staleness question better than clearing did. A
+    /// pooled `aniso` holds the previous frame's grain, so skipping the pass
+    /// used to mean reading it; binding this instead means not reading it.
+    grain_stub: wgpu::TextureView,
     /// The bloom mip chain, deepest last. Allocated whether or not this frame
     /// blooms: whether it does is a property of the *rig*, which can change
     /// between frames at the same size, and a chain that came and went would
@@ -234,7 +247,7 @@ struct Targets {
 }
 
 impl Targets {
-    fn build(device: &wgpu::Device, width: u32, height: u32) -> Targets {
+    fn build(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Targets {
         let make = |label: &str, w: u32, h: u32| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -257,8 +270,28 @@ impl Targets {
             lh = (lh / 2).max(1);
             bloom.push(make("bloom level", lw, lh));
         }
+        // Zeroed explicitly rather than trusting the implicit clear, since what
+        // it means is "isotropic" and the shading reads it every frame.
+        let stub = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("grain stub"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            stub.as_image_copy(),
+            &[0u8; 8],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: Some(1) },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+
         Targets {
             size: (width, height),
+            grain_stub: stub.create_view(&Default::default()),
             albedo: make("albedo", width, height),
             gbuffer: make("gbuffer", width, height),
             material: make("material", width, height),
@@ -1803,14 +1836,22 @@ impl Renderer {
         // Reuse last frame's attachments unless the size moved. See `Targets`
         // for what this is worth, which is most of the frame.
         if self.targets.as_ref().map(|t| t.size) != Some((width, height)) {
-            self.targets = Some(Targets::build(&self.device, width, height));
+            self.targets = Some(Targets::build(&self.device, &self.queue, width, height));
         }
         let targets = self.targets.as_ref().expect("just built");
+        // Whether anything in this frame is brushed decides two things at once:
+        // whether the grain pass runs, and whether the deferred pass reads its
+        // full-resolution output or a single zero texel. Both are the same
+        // question, so it is asked once.
+        let grained = frame.display.cmds.iter().any(|c| {
+            c.physical().is_some_and(|p| frame.materials.get(p.material).anisotropy > 0.0)
+        });
         let albedo = &targets.albedo;
         let gbuffer = &targets.gbuffer;
         let material = &targets.material;
         let emission = &targets.emission;
         let aniso = &targets.aniso;
+        let grain_src = if grained { &targets.aniso } else { &targets.grain_stub };
         let lit = &targets.lit;
 
         // Bloom is a mip chain: halve the frame five or so times, then walk
@@ -1859,7 +1900,7 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 6,
-                        resource: wgpu::BindingResource::TextureView(&aniso),
+                        resource: wgpu::BindingResource::TextureView(grain_src),
                     },
                 ],
             })
@@ -1963,23 +2004,14 @@ impl Renderer {
             }
         }
 
-        // The grain pass. Same instances, same coverage, one attachment.
+        // The grain pass. Same instances, same coverage, one attachment, and
+        // skipped whole when nothing in the frame is brushed.
         //
-        // The pass always *runs*, and only its draws are conditional. It used
-        // to be skipped whole when no material had a grain, which was correct
-        // for exactly as long as the attachment was freshly allocated frame:
-        // now that targets are pooled, skipping it would leave the previous
-        // frame's grain in the buffer for this one to read. A clear-only pass
-        // costs nothing worth measuring and the draws are where the work is.
-        {
-            // What the frame *uses*, not what the table contains. The standard
-            // table always has `brushed-metal` in it, so asking the table
-            // whether anything is anisotropic is asking a constant, and the
-            // skip this exists for never happened.
-            let grained = frame.display.cmds.iter().any(|c| {
-                c.physical()
-                    .is_some_and(|p| frame.materials.get(p.material).anisotropy > 0.0)
-            });
+        // Skipping it is safe only because the deferred pass binds `grain_stub`
+        // in that case and never reads what this left behind. Clearing instead
+        // would also be correct and would still cost the eight bytes a pixel
+        // that not reading it saves.
+        if grained {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("grain"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1993,13 +2025,13 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            if grained && count > 0 {
+            if count > 0 {
                 pass.set_pipeline(&self.rect_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..count);
             }
-            if grained && fill_count > 0 && let Some(bind) = &curve_bind {
+            if fill_count > 0 && let Some(bind) = &curve_bind {
                 pass.set_pipeline(&self.fill_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, &self.empty_bind, &[]);
@@ -2007,8 +2039,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
                 pass.draw(0..6, 0..fill_count);
             }
-            if grained
-                && glyph_count > 0
+            if glyph_count > 0
                 && let Some(curves) = curve_bind.as_ref()
             {
                 pass.set_pipeline(&self.glyph_grain_pipeline);
@@ -2018,8 +2049,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.glyph_instances.slice(..));
                 pass.draw(0..6, 0..glyph_count);
             }
-            if grained
-                && stroke_count > 0
+            if stroke_count > 0
                 && let Some(geometry) = curve_bind.as_ref()
             {
                 pass.set_pipeline(&self.stroke_grain_pipeline);
