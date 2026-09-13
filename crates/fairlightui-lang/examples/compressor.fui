@@ -48,9 +48,9 @@ let meters = [
     { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false },
 ]
 
-scene 840 x 340 albedo:theme.bg_backdrop {
+scene 840 x 340 finish:theme.bg_backdrop {
 
-    row w:840 h:340 gap:1 clip albedo:theme.bg {
+    row w:840 h:340 gap:1 clip finish:theme.bg {
 
         // Left: a knob on a panel.
         panel w:200 {
@@ -68,7 +68,7 @@ scene 840 x 340 albedo:theme.bg_backdrop {
 
         // Middle: meters in a recess. The recess is a negative elevation and a
         // groove, not a darker colour.
-        stack grow:1 albedo:theme.bg_inset elevation:-1px profile:groove(2px) {
+        stack grow:1 finish:theme.bg_inset elevation:-1px profile:groove(2px) {
             row pin:0 gap:8 padding:6 justify:center {
                 for m in meters {
                     stereo_meter label:m.label accent:m.accent

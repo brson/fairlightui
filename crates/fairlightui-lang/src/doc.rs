@@ -18,7 +18,7 @@ use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::env::{Env, Model, eval};
 use crate::lex::Unit;
-use crate::props::{self, Entry, Props};
+use crate::props::{Entry, Props};
 use crate::value::Value;
 
 /// What a control's id was bound to, so an intent can be applied.
@@ -198,33 +198,17 @@ impl Document {
     /// The palette binds first, so a `let` may build on a named colour, and
     /// the `let`s bind in order, so a later one may use an earlier.
     fn bind_document(&self, env: &mut Env<'_>) -> Result<(), Diag> {
-        for (name, kind, e) in &self.ast.palette {
+        for (name, e) in &self.ast.palette {
+            // A palette entry is a finish, because a palette is a table of
+            // surfaces: the panel colour and the plastic it is made of are one
+            // decision, and an accent is a dark window with a lamp behind it.
+            // Resolved here rather than at each use so that a colour outside
+            // the physical range is reported once, where it is written.
             let v = eval(e, env)?;
-            let hex = match &v {
-                Value::Hex(h) => *h,
-                // Already a typed colour, so the declaration is redundant but
-                // harmless: a palette may alias a theme entry.
-                _ => {
-                    env.push(name, v);
-                    continue;
-                }
-            };
-            let typed = match kind {
-                ast::PaletteKind::Albedo => {
-                    let (a, bad) = fairlightui_core::paint_kind::Albedo::coerced_hex(hex);
-                    if let Some(bad) = bad {
-                        self.warn(props::out_of_range(e.span, hex, bad).note(
-                            "this entry is declared `albedo`; if it is meant to be a light \
-                             rather than paint, declare it `emission`",
-                        ));
-                    }
-                    Value::Albedo(a)
-                }
-                ast::PaletteKind::Emission => {
-                    Value::Emission(fairlightui_core::paint_kind::Emission::hex(hex))
-                }
-            };
-            env.push(name, typed);
+            let props = self.props("palette", e.span, &[], &[], env)?;
+            let f = props.finish_value(&v, e.span, name)?;
+            self.drain(&props);
+            env.push(name, Value::Finish(f));
         }
         for (name, e) in &self.ast.lets {
             let v = eval(e, env)?;
@@ -321,11 +305,8 @@ impl Document {
         let root_props = self.props("scene", scene.span, &scene.props, &[], &env)?;
         let root_style = build::style_of(&root_props, Layout::Stack)?.fill();
         let mut root = Node::new(root_style);
-        if let Some(a) = root_props.opt_albedo("albedo")? {
-            root = Node::fill(
-                build::style_of(&root_props, Layout::Stack)?.fill(),
-                a.color(),
-            );
+        if let Some(f) = root_props.opt_finish("finish")? {
+            root = Node::fill(build::style_of(&root_props, Layout::Stack)?.fill(), f);
         }
         root.relief = build::relief_of(&root_props)?;
         self.drain(&root_props);

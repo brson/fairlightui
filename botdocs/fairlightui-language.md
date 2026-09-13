@@ -86,7 +86,7 @@ This is a whole program. There is no Rust.
 
 model { gain: 0.5 }
 
-scene 200 x 200 albedo:theme.bg {
+scene 200 x 200 finish:theme.bg {
     column pin:0 justify:center align:center {
         knob id:gain bind:model.gain label:"GAIN"
              accent:theme.accent_input size:100px range:-36db .. 36db
@@ -163,18 +163,33 @@ Comments are `//` to end of line and `/* */`.
 | angle | `55deg` | lighting only |
 | string | `"ATK"`, `"{db} dB"` | `{}` interpolates an expression |
 | bool | `true`, `false` | |
-| colour | `#3f3f3f` | what it *means* is decided by the property that takes it |
+| colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
+| finish | `{albedo:#3f3f3f material:matte-plastic}` | one surface: what it reflects, what it is made of, what light it makes |
 | range | `0.01 .. 200`, `-36db .. 36db` | a value, so it can sit in a table |
 | list | `[1, 2, 3]`, `["MAIN", "CONFIG"]` | the comma separates elements, and is required |
 | record | `{ label: "ATK" unit: "ms" }` | fields by name |
 | name | `input`, `cfg[i]` | an identifier in an `id:` position |
 
-**A colour literal is not a colour.** `albedo:` interprets it as reflectance and
-enforces the physical bound; `emission:` interprets it as the light a surface
-makes. An element may declare both, and they add: a dark window with a bright
-lamp behind it is one surface, not two. The bound is one-sided: nothing returns more
-light than fell on it, so 0.9 is a real ceiling, and there is nothing below —
-`albedo:#000000` is piano black, not an error.
+**A colour cannot paint.** `#3f3f3f` says nothing about what it is for, and a
+hex is as good a lamp as it is a paint, so nothing that draws will take one.
+What draws takes a **finish** — a surface, whole:
+
+```
+{albedo:#3f3f3f}                            paint, and nothing else
+{albedo:#0a0a0a emission:#4fc3f7 * 6}       a dark window with a lamp behind it
+{albedo:#c8c8c8 material:polished-metal}    a colour and what it is made of
+indicator(#4fc3f7)                          the window, the lens and the lamp
+```
+
+Each field names one term of the surface, and that is what decides how a colour
+written in it is read. `albedo` is reflectance and is held to the physical
+bound; `emission` is the light itself and has none. Both, either or neither: a
+dark window with a bright lamp behind it is one surface and not two.
+
+The bound is one-sided. Nothing returns more light than fell on it, so 0.9 is a
+real ceiling, and there is nothing below — `{albedo:#000000}` is piano black,
+not an error. A lamp has no ceiling at all, which is what `* 6` is doing above:
+six times the light a diffuse white surface returns.
 
 The ceiling is not negotiable, because a document that quietly took `#ff8a65`
 as paint would fork the model. But a document is edited live, and refusing the
@@ -187,12 +202,12 @@ compressor.fui:34:21: warning: #ff8a65 returns 1.0000 of the light that hits
     it, which is more than fell on it: no surface reflects above 0.9, about
     fresh snow
 
-   34 |         albedo: #ff8a65
-      |                 ^^^^^^^
+   34 |         warning: {albedo:#ff8a65}
+      |                           ^^^^^^^
    = note: the lightest hex that passes at this hue is #f38360; write that or darker
    = note: drawing it as #f38360 so the rest of the scene still shows
-   = note: `albedo:` is reflectance; if this is meant to be a light rather than
-           paint, write `emission:` instead
+   = note: `albedo` is reflectance; a light this bright goes in `emission`,
+           where there is no ceiling
 ```
 
 The clamp preserves hue, so the substitute is the author's own colour at the
@@ -214,16 +229,17 @@ row       column       stack       scene
 Any of them can paint, so a "panel" and a "layout box" are the same thing:
 
 ```
-stack w:200 h:40 albedo:#3f3f3f radius:4px border:(1px, #4a4a4a)
-      material:matte-plastic elevation:1px profile:bevel(2px)
+stack w:200 h:40 radius:4px elevation:1px profile:bevel(2px)
+      finish:{albedo:#3f3f3f material:matte-plastic}
+      border:(1px, {albedo:#4a4a4a})
 ```
 
 Three drawing leaves, covering the rest of the paint vocabulary:
 
 ```
-text "RESPONSE" size:9px weight:700 tracking:1.0 albedo:theme.text_label
+text "RESPONSE" size:9px weight:700 tracking:1.0 finish:theme.text_label
 path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #aaaaaa) cap:round
-columns data:model.waveform albedo:theme.text_label
+columns data:model.waveform finish:theme.text_label
 ```
 
 And the widget registry, which is the whole of `fairlightui-widgets` today:
@@ -312,8 +328,8 @@ at all. `role` and `travel` are independent, so this is a rotary control that
 announces itself correctly and sweeps over 120 px because it said so:
 
 ```
-stack size:(40, 40) radius:20px albedo:theme.knob_surface
-      material:anodised elevation:4px profile:dome
+stack size:(40, 40) radius:20px elevation:4px profile:dome
+      finish:{albedo:theme.knob_surface.albedo material:anodised}
       id:cutoff bind:model.cutoff
       role:knob travel:vertical(120px) wheel:0.02
 ```
@@ -325,14 +341,20 @@ drag it. That is what a numeric readout is.
 `profile` is `flat`, `dome`, `bevel(2px)` or `groove(1px)`. Sign lives on
 `elevation`, not on the profile: a bevel with a negative elevation is a recess.
 
-`emission` carries chroma and drive together, and `*` scales the drive, which is
-`Emission::scaled`:
+Scaling a finish scales its **light** and leaves its paint alone, because
+that is what driving an indicator from a signal does — a lens is as dark as it
+is whatever sits behind it:
 
 ```
-emission:theme.accent_input            // lit, 6x diffuse white
-emission:theme.accent_input * 0.35     // the same lamp, turned down
-emission:#4fc3f7                       // a hex literal defaults to 6x
+finish:theme.accent_input              // the accent, lit
+finish:theme.accent_input * 0.35       // the same lamp, turned down
+finish:indicator(#4fc3f7)              // a lamp of your own, at the same drive
+finish:{emission:#4fc3f7 * 6}          // written out: six times diffuse white
 ```
+
+`indicator(c)` is the one shorthand, and it earns its place: an indicator is a
+dark tinted window, a lens, and a light behind it, and writing the three out
+means getting three numbers right. Everything else is the record.
 
 `dim` turns a whole subtree down — diffuse, specular and emission together — so
 that a muted channel's indicator goes out with it. It multiplies down the tree.
@@ -340,45 +362,25 @@ Greying out is `dim:0.4`, never a paler colour.
 
 ### 3.4 An element with two surfaces
 
-Most elements draw one surface, and `albedo:`, `emission:` and `material:`
-describe it. Two draw a second: a `stack` with a `border:`, and a `path` with
-both a `fill:` and a `stroke:`. The band and the line are surfaces in their own
-right, so where a colour is asked for they take a whole finish instead — a
-record naming any of the same three things:
+Most elements draw one, and `finish:` is it. Two draw a second: a `stack` with
+a `border:`, and a `path`, whose `fill:` and `stroke:` are its interior and its
+line. Every one of those slots takes a finish, so a second surface is described
+exactly as the first is:
 
 ```
-stack albedo:#202020 border:(1px, {albedo:#4a4a4a emission:theme.accent_input})
+stack finish:{albedo:#202020} border:(1px, theme.accent_input)
 path d:"M 0,0.5 L 1,0.5"
-     fill:#202020
-     stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 material:brushed-metal})
+     fill:{albedo:#202020}
+     stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 * 6 material:brushed-metal})
 ```
 
 That is a lit ring around an unlit panel, and a brushed line that glows over an
-interior that does not. `emission` in a finish reads exactly as `emission:`
-does, so a hex is the indicator's 6x, `theme.accent_input * 0.35` is the same
-lamp turned down, and `#000000` is a lamp that is off — which is how a matte
-band is written on an element that glows.
+interior that does not. Nothing is inherited and nothing is shared: two
+surfaces, two finishes, each saying what it is. A lamp that is lit all over says
+so twice, or names the same finish twice.
 
-**A bare colour is paint and nothing else**, which is what almost every border
-and stroke in every document is:
-
-```
-stack albedo:#202020 border:(1px, #4a4a4a)
-```
-
-**What a finish leaves out is the element's.** Field by field, not all or
-nothing: a band that names only its light is still made of whatever the element
-is made of. So the common case — a lamp lit all over — stays one property:
-
-```
-stack albedo:#202020 border:(1px, #4a4a4a) emission:theme.accent_input
-```
-
-**A colour position is always reflectance.** An emitter written in one
-contributes its chroma and nothing else, so `stroke:(1.5px,
-theme.accent_output)` is a line the colour of the accent rather than a lamp.
-`emission:`, and the `emission` field of a finish, are the only places a drive
-is read.
+A `border:` and a `stroke:` are a width and a finish, because the width is the
+one thing about a band that is not a property of its surface.
 
 ### 3.5 The four top-level blocks
 
@@ -477,19 +479,29 @@ materials {
 }
 ```
 
-**`palette`** names colours, so a document does not repeat hex literals. It is
-evaluated per frame with the rig, and for the same reason: a palette that could
-only see the model's initial values while `lighting` saw the current ones would
-be a difference nobody could predict from the syntax. The value's kind is
-declared, because that is the distinction the toolkit is built on:
+**`palette`** names finishes, so a document does not repeat itself. A palette
+is a table of *surfaces* rather than of colours, which is what a design system
+actually is: the panel colour and the plastic it is made of are one decision,
+and an indicator is a window and a lamp:
 
 ```
 palette {
-    chassis:  albedo #343434
-    recess:   albedo #2b2b31
-    warning:  emission #ff8a65
+    chassis:  { albedo:#343434 material:matte-plastic }
+    recess:   { albedo:#2b2b31 }
+    warning:  indicator(#ff8a65)
 }
 ```
+
+It is evaluated per frame with the rig, and for the same reason: a palette that
+could only see the model's initial values while `lighting` saw the current ones
+would be a difference nobody could predict from the syntax. A colour outside
+the physical range is reported once, at the line that wrote it, rather than at
+each use.
+
+An entry's terms are readable: `chassis.albedo` is the colour without the
+plastic, which is how one colour is worn by several materials. There is no
+other way to take a colour out of a finish, and that is deliberate — a colour
+on its own cannot paint.
 
 **`model`** declares the state the document owns and its initial values. The
 type comes from the literal.
@@ -618,29 +630,27 @@ let meters = [
     { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false },
 ]
 
-scene 840 x 340 albedo:theme.bg_backdrop {
+scene 840 x 340 finish:theme.bg_backdrop {
 
-    row w:840 h:340 gap:1 clip albedo:theme.bg {
+    row w:840 h:340 gap:1 clip finish:theme.bg {
 
         // Left: a knob on a panel.
         panel w:200 {
             column pin:0 justify:center {
                 row justify:center {
-                    knob {
-                        id:     input
-                        bind:   model.input
-                        label:  "INPUT"
-                        accent: theme.accent_input
-                        size:   100px
-                        range:  -36db .. 36db
-                    }
+                    knob id:input
+                         bind:model.input
+                         label:"INPUT"
+                         accent:theme.accent_input
+                         size:100px
+                         range:-36db .. 36db
                 }
             }
         }
 
         // Middle: meters in a recess. The recess is a negative elevation and a
         // groove, not a darker colour.
-        stack grow:1 albedo:theme.bg_inset elevation:-1px profile:groove(2px) {
+        stack grow:1 finish:theme.bg_inset elevation:-1px profile:groove(2px) {
             row pin:0 gap:8 padding:6 justify:center {
                 for m in meters {
                     stereo_meter label:m.label accent:m.accent
@@ -707,8 +717,8 @@ materials {
     rubbery  { roughness: 0.92 specular: 0.35 }
 }
 
-let finishes = ["matte-plastic", "satin-paint", "anodised-aluminium",
-                "gloss-lacquer", "machined", "rubbery"]
+let materials = ["matte-plastic", "satin-paint", "anodised-aluminium",
+                 "gloss-lacquer", "machined", "rubbery"]
 
 let profiles = [
     { name: "flat"   p: flat },
@@ -717,38 +727,46 @@ let profiles = [
     { name: "groove" p: groove(2px) },
 ]
 
-scene 560 x 300 albedo:theme.bg_backdrop {
+scene 560 x 300 finish:theme.bg_backdrop {
     column pin:16 gap:14 {
 
-        text "FINISH" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        text "FINISH" size:7px weight:700 tracking:1.0 finish:theme.text_label
         row gap:8 {
-            for m in finishes {
+            for m in materials {
                 column gap:4 align:center {
-                    stack size:(40, 40) radius:20px albedo:theme.knob_surface
-                          material:m elevation:4px profile:dome
-                    text m size:6px albedo:theme.text_label
+                    // One colour worn by six substances. `.albedo` reads that
+                    // term off the theme's finish, which is the only way to
+                    // take a colour out of one: a finish is the unit, and a
+                    // colour on its own has no meaning until a field gives it
+                    // one.
+                    stack size:(40, 40) radius:20px
+                          finish:{albedo:theme.knob_surface.albedo material:m}
+                          elevation:4px profile:dome
+                    text m size:6px finish:theme.text_label
                 }
             }
         }
 
-        text "RELIEF" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        text "RELIEF" size:7px weight:700 tracking:1.0 finish:theme.text_label
         row gap:8 {
             for r in profiles {
                 column gap:4 align:center {
-                    stack size:(40, 40) radius:6px albedo:theme.bg_panel
-                          material:matte-plastic elevation:3px profile:r.p
-                    text r.name size:6px albedo:theme.text_label
+                    stack size:(40, 40) radius:6px finish:theme.bg_panel
+                          elevation:3px profile:r.p
+                    text r.name size:6px finish:theme.text_label
                 }
             }
         }
 
         // Multiples of diffuse white, straddling what SDR can pay for.
         text "EMISSION 0.25x - 2x" size:7px weight:700 tracking:1.0
-             albedo:theme.text_label
+             finish:theme.text_label
         row gap:3 {
             for i in 0 .. 8 {
+                // Scaling a finish turns its lamp down and leaves its window
+                // alone, which is what driving an indicator from a signal is.
                 stack size:(22, 22) radius:4px
-                      emission:theme.accent_input * ((i + 1) / 4)
+                      finish:theme.accent_input * ((i + 1) / 4)
                       elevation:1px profile:bevel(2px)
             }
         }
@@ -757,7 +775,7 @@ scene 560 x 300 albedo:theme.bg_backdrop {
         row gap:3 dim:0.4 {
             for i in 0 .. 8 {
                 stack size:(22, 22) radius:4px
-                      emission:theme.accent_input * ((i + 1) / 4)
+                      finish:theme.accent_input * ((i + 1) / 4)
                       elevation:1px profile:bevel(2px)
             }
         }
@@ -794,7 +812,7 @@ semantics plane" means, and
 Two of the Rust demo's cells have no document form, and they are the language's
 open edges rather than oversights:
 
-- **Gradients.** `albedo:` and `emission:` make a `Brush::Solid`, and nothing
+- **Gradients.** A finish's `albedo` is one colour, and nothing in the language
   reaches `Brush::Linear`.
 - **Per-corner radii and elided text.** `radius:` is uniform, and a `text` has
   no `overflow`.
@@ -902,7 +920,7 @@ That is how a waveform's line glows over a body that does not.
 choice is the expensive one:
 
 ```
-columns data:model.waveform albedo:theme.text_label h:80 elevation:1px
+columns data:model.waveform finish:theme.text_label h:80 elevation:1px
 ```
 
 `data` is a flat list of numbers, taken as a baseline series, or a list of

@@ -11,19 +11,14 @@ pub struct Document {
     pub lighting: Vec<Prop>,
     /// Extra materials, by name, added to the standard table.
     pub materials: Vec<(String, Vec<Prop>, Span)>,
-    /// Named colours, each declaring whether it is reflectance or emission.
-    pub palette: Vec<(String, PaletteKind, Expr)>,
+    /// Named finishes: a table of surfaces, which is what a palette is once
+    /// paint, material and light travel together.
+    pub palette: Vec<(String, Expr)>,
     /// The state the document owns, with its initial value.
     pub model: Vec<(String, Expr, Span)>,
     /// Document-scope `let`s, in order, since a later one may use an earlier.
     pub lets: Vec<(String, Expr)>,
     pub scene: Option<Scene>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum PaletteKind {
-    Albedo,
-    Emission,
 }
 
 #[derive(Clone, Debug)]

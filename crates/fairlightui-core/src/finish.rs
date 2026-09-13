@@ -89,6 +89,16 @@ impl Finish {
         Finish { albedo: albedo.into(), ..self }
     }
 
+    /// The same surface with its light turned down (or up), which is what
+    /// driving an indicator from a signal does.
+    ///
+    /// The paint does not move: a lens is as dark as it is whatever sits
+    /// behind it, so a driven indicator and an idle one differ in exactly one
+    /// term.
+    pub fn dimmed(self, k: f32) -> Self {
+        Finish { emission: self.emission.scale(k), ..self }
+    }
+
     /// Whether this surface makes any light of its own.
     pub fn emits(&self) -> bool {
         self.emission.r > 0.0 || self.emission.g > 0.0 || self.emission.b > 0.0

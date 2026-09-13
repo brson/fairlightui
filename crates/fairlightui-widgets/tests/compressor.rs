@@ -143,7 +143,7 @@ fn main_view(
                         Knob {
                             id: INPUT_KNOB,
                             label: "INPUT".into(),
-                            accent: theme::ACCENT_INPUT,
+                            accent: theme::indicator(theme::ACCENT_INPUT),
                             value: state.input_gain,
                             size: KNOB_SIZE * s,
                             min_db: -36.0,
@@ -174,7 +174,7 @@ fn main_view(
                             b,
                             StereoMeter {
                                 label: "IN".into(),
-                                accent: theme::ACCENT_INPUT,
+                                accent: theme::indicator(theme::ACCENT_INPUT),
                                 left: norm(state.in_db.0, -60.0, 20.0),
                                 right: norm(state.in_db.1, -60.0, 20.0),
                                 top_down: false,
@@ -185,7 +185,7 @@ fn main_view(
                             b,
                             StereoMeter {
                                 label: "GR".into(),
-                                accent: theme::ACCENT_GR,
+                                accent: theme::indicator(theme::ACCENT_GR),
                                 left: 1.0 - norm(state.gr_db.0, -20.0, 0.0),
                                 right: 1.0 - norm(state.gr_db.1, -20.0, 0.0),
                                 top_down: true,
@@ -196,7 +196,7 @@ fn main_view(
                             b,
                             StereoMeter {
                                 label: "OUT".into(),
-                                accent: theme::ACCENT_OUTPUT,
+                                accent: theme::indicator(theme::ACCENT_OUTPUT),
                                 left: norm(state.out_db.0, -60.0, 20.0),
                                 right: norm(state.out_db.1, -60.0, 20.0),
                                 top_down: false,
@@ -216,7 +216,7 @@ fn main_view(
                         Knob {
                             id: OUTPUT_KNOB,
                             label: "OUTPUT".into(),
-                            accent: theme::ACCENT_OUTPUT,
+                            accent: theme::indicator(theme::ACCENT_OUTPUT),
                             value: state.makeup,
                             size: KNOB_SIZE * s,
                             min_db: -36.0,

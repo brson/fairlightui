@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use fairlightui_core::color::Color;
 use fairlightui_core::paint_kind::{Albedo, Emission};
 use fairlightui_core::text::Str;
 use fairlightui_widgets::theme;
@@ -84,22 +85,25 @@ impl<'a> Env<'a> {
 
 /// Resolve `theme.<name>` against the widget palette.
 ///
-/// The theme is a namespace rather than a record because its entries are Rust
-/// constants of two different kinds, and which kind a name is matters.
+/// Every entry is a finish, because a theme is a table of *surfaces*: the
+/// panel colour and the plastic it is made of are one decision, and an accent
+/// is a dark window with a lamp behind it rather than a bright hue. The
+/// pairings are the ones `fairlightui-widgets` already asserts in
+/// `every_theme_colour_has_a_material`.
 fn theme_entry(name: &str) -> Option<Value> {
-    let albedo = |a: Albedo| Some(Value::Albedo(a));
-    let emission = |e: Emission| Some(Value::Emission(e));
+    let paint = |a: Albedo, m| Some(Value::Finish(theme::reflective(a, m)));
+    let lamp = |e: Emission| Some(Value::Finish(theme::indicator(e)));
     match name {
-        "bg_backdrop" => albedo(theme::BG_BACKDROP),
-        "bg_inset" => albedo(theme::BG_INSET),
-        "bg" => albedo(theme::BG),
-        "bg_panel" => albedo(theme::BG_PANEL),
-        "knob_surface" => albedo(theme::KNOB_SURFACE),
-        "text_label" => albedo(theme::TEXT_LABEL),
-        "text_on_lit" => albedo(theme::TEXT_ON_LIT),
-        "accent_input" => emission(theme::ACCENT_INPUT),
-        "accent_gr" => emission(theme::ACCENT_GR),
-        "accent_output" => emission(theme::ACCENT_OUTPUT),
+        "bg_backdrop" => paint(theme::BG_BACKDROP, theme::material::PLASTIC),
+        "bg_inset" => paint(theme::BG_INSET, theme::material::PLASTIC),
+        "bg" => paint(theme::BG, theme::material::PLASTIC),
+        "bg_panel" => paint(theme::BG_PANEL, theme::material::PLASTIC),
+        "knob_surface" => paint(theme::KNOB_SURFACE, theme::material::ANODISED),
+        "text_label" => paint(theme::TEXT_LABEL, theme::material::PAINT),
+        "text_on_lit" => paint(theme::TEXT_ON_LIT, theme::material::PAINT),
+        "accent_input" => lamp(theme::ACCENT_INPUT),
+        "accent_gr" => lamp(theme::ACCENT_GR),
+        "accent_output" => lamp(theme::ACCENT_OUTPUT),
         _ => None,
     }
 }
@@ -118,14 +122,16 @@ pub const THEME_NAMES: &[&str] = &[
 ];
 
 /// The closed set of functions a document may call.
-pub const FUNCTIONS: &[&str] =
-    &["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "format"];
+pub const FUNCTIONS: &[&str] = &[
+    "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "format",
+    "indicator",
+];
 
 pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
     match &e.kind {
         ExprKind::Num(v, u) => Ok(Value::Num(*v, *u)),
         ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-        ExprKind::Hex(v) => Ok(Value::Hex(*v)),
+        ExprKind::Hex(v) => Ok(Value::Colour(Color::hex(*v))),
 
         ExprKind::Str { parts, holes } => {
             let mut s = String::from(&parts[0]);
@@ -284,17 +290,32 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         return Ok(Value::Bool(!a.equals(&b)));
     }
 
-    // Scaling an emitter's drive: `theme.accent_input * 0.35` is the same lamp
-    // turned down, which is `Emission::scaled`.
-    if let (Value::Emission(e), Some(k)) = (&a, b.as_num())
-        && op == "*"
+    // Scaling a finish scales its *light* and leaves its paint alone:
+    // `theme.accent_input * 0.35` is the same lamp turned down, and a lens is
+    // as dark as it is whatever sits behind it. Every other term of a surface
+    // is a property of the surface rather than a level.
+    if op == "*"
+        && let (Value::Finish(f), Some(k)) = (&a, b.as_num())
     {
-        return Ok(Value::Emission(e.scaled(k)));
+        return Ok(Value::Finish(f.with_emission(f.emission.scale(k))));
     }
-    if let (Some(k), Value::Emission(e)) = (a.as_num(), &b)
-        && op == "*"
+    if op == "*"
+        && let (Some(k), Value::Finish(f)) = (a.as_num(), &b)
     {
-        return Ok(Value::Emission(e.scaled(k)));
+        return Ok(Value::Finish(f.with_emission(f.emission.scale(k))));
+    }
+    // A colour scales too, which is how a light is written from a hue: the
+    // `emission` field takes the light itself, so `#4fc3f7 * 6` is an
+    // indicator's worth of it.
+    if op == "*"
+        && let (Value::Colour(c), Some(k)) = (&a, b.as_num())
+    {
+        return Ok(Value::Colour(c.scale(k)));
+    }
+    if op == "*"
+        && let (Some(k), Value::Colour(c)) = (a.as_num(), &b)
+    {
+        return Ok(Value::Colour(c.scale(k)));
     }
     // Concatenation, so a label can be built without an interpolation.
     if op == "+"
@@ -341,6 +362,22 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             out.push_str(&eval(a, env)?.display());
         }
         return Ok(Value::Str(Str::from(out)));
+    }
+
+    // An indicator is one decision, so it is one call here as it is in Rust:
+    // the dark tinted window, the lens it is made of, and the light behind it.
+    // Written out it is `{albedo:c * 0.15 material:lens emission:c * 6}`, which
+    // is three numbers to get wrong.
+    if name == "indicator" {
+        let [arg] = args else {
+            return Err(Diag::new(span, "`indicator` takes one colour").note(
+                "`indicator(#4fc3f7)` is a lit window of that hue; scale it to drive it",
+            ));
+        };
+        let Value::Colour(c) = eval(arg, env)? else {
+            return Err(Diag::new(span, "`indicator` takes a colour"));
+        };
+        return Ok(Value::Finish(theme::indicator(Emission { chroma: c, strength: Emission::INDICATOR })));
     }
 
     if !FUNCTIONS.contains(&name) {
@@ -432,20 +469,40 @@ mod tests {
     }
 
     #[test]
-    fn the_theme_resolves_to_the_right_kind_of_colour() {
-        // The distinction the whole toolkit is built on, so a document must
-        // not flatten it.
-        assert!(matches!(ev("theme.bg_panel"), Value::Albedo(_)));
-        assert!(matches!(ev("theme.accent_input"), Value::Emission(_)));
+    fn every_theme_entry_is_a_whole_surface() {
+        // A theme is a table of surfaces rather than of colours: the panel
+        // colour and the plastic it is made of are one decision, and an accent
+        // is a dark window with a lamp behind it rather than a bright hue.
+        let Value::Finish(panel) = ev("theme.bg_panel") else { panic!("not a finish") };
+        assert_eq!(panel.material, theme::material::PLASTIC);
+        assert!(!panel.emits(), "a panel is not a lamp");
+
+        let Value::Finish(accent) = ev("theme.accent_input") else { panic!("not a finish") };
+        assert_eq!(accent.material, theme::material::LENS);
+        assert!(accent.emits(), "an accent is a lamp");
+        assert!(
+            accent.solid().b < theme::ACCENT_INPUT.chroma.b,
+            "the window should be a tint of the lamp, not the lamp"
+        );
     }
 
     #[test]
-    fn scaling_an_emitter_turns_the_same_lamp_down() {
-        let Value::Emission(full) = ev("theme.accent_input") else { panic!() };
-        let Value::Emission(dim) = ev("theme.accent_input * 0.35") else { panic!() };
-        assert!((dim.strength - full.strength * 0.35).abs() < 1e-5);
-        // The hue is the lamp's, unchanged.
-        assert_eq!(dim.chroma, full.chroma);
+    fn scaling_a_finish_turns_its_lamp_down_and_leaves_its_window() {
+        let Value::Finish(full) = ev("theme.accent_input") else { panic!() };
+        let Value::Finish(dim) = ev("theme.accent_input * 0.35") else { panic!() };
+        assert!((dim.emission.b - full.emission.b * 0.35).abs() < 1e-5);
+        assert_eq!(dim.solid(), full.solid(), "the window moved with the lamp");
+        assert_eq!(dim.material, full.material);
+    }
+
+    #[test]
+    fn indicator_is_a_window_and_a_light_from_one_colour() {
+        let Value::Finish(f) = ev("indicator(#4fc3f7)") else { panic!("not a finish") };
+        assert_eq!(f.material, theme::material::LENS);
+        assert!(f.emission.b > 1.0, "not driven: {:?}", f.emission);
+        assert!(f.solid().b < f.emission.b, "the window is not darker than the lamp");
+        // And a colour on its own is not a finish, which is the whole point.
+        assert!(matches!(ev("#4fc3f7"), Value::Colour(_)));
     }
 
     #[test]

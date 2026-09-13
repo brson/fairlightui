@@ -95,10 +95,10 @@ materials {
 // point of the two-kind colour model. `theme` has no name for them yet, so
 // these are the closest legal approximations and they are deliberately dark.
 palette {
-    steel:     albedo #c8c8c8
-    aluminium: albedo #c2c2c2
-    gold:      albedo #d8b45a
-    copper:    albedo #c07850
+    steel:     { albedo:#c8c8c8 }
+    aluminium: { albedo:#c2c2c2 }
+    gold:      { albedo:#d8b45a }
+    copper:    { albedo:#c07850 }
 }
 
 // The state the document owns. The tab row writes `page`, page four writes the
@@ -244,7 +244,7 @@ let db_scale = [
     { text: "-60" at: 1.0 },
 ]
 
-scene 900 x 560 albedo:theme.bg_backdrop {
+scene 900 x 560 finish:theme.bg_backdrop {
     column pin:12 gap:10 {
 
         // The tab row. Four buttons, one slot, one index each: that is the
@@ -304,17 +304,17 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     // for the whole toolkit, so it may as well
                                     // be the first thing on the page.
                                     row gap:8 align:center {
-                                        stack size:(40, 40) albedo:theme.bg_panel
+                                        stack size:(40, 40) finish:theme.bg_panel
                                               elevation:3px profile:bevel(2px)
-                                        stack size:(40, 40) radius:8px albedo:theme.bg_panel
+                                        stack size:(40, 40) radius:8px finish:theme.bg_panel
                                               elevation:3px profile:bevel(2px)
-                                        stack size:(40, 40) radius:20px albedo:theme.knob_surface
-                                              material:anodised-aluminium elevation:4px profile:dome
+                                        stack size:(40, 40) radius:20px finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                               elevation:4px profile:dome
                                     }
                                     text "square, rounded, circle" size:7px valign:center
                                     // A border is a width and a colour, and it
                                     // is drawn inside the radius.
-                                    stack w:88px h:26px radius:6px albedo:theme.bg
+                                    stack w:88px h:26px radius:6px finish:theme.bg
                                           border:(1px, theme.text_label)
                                     text "uniform radius, border" size:7px valign:center
                                 }
@@ -352,11 +352,16 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                              stroke:(2px, theme.text_label) cap:round
                                         path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
                                              fill:theme.knob_surface
+                                        // The accent's window as paint rather
+                                        // than the whole accent: this cell is
+                                        // about geometry, and the cell below
+                                        // is the one that glows.
                                         path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
-                                             fill:theme.knob_surface stroke:(1.5px, theme.accent_output)
+                                             fill:theme.knob_surface
+                                             stroke:(1.5px, {albedo:theme.accent_output.albedo})
                                         path size:(80, 50)
                                              d:"M 0.02,0.85 C 0.35,0.85 0.3,0.1 0.6,0.15 C 0.85,0.2 0.8,0.8 0.98,0.6"
-                                             stroke:(2px, theme.accent_input) cap:round
+                                             stroke:(2px, {albedo:theme.accent_input.albedo}) cap:round
                                     }
                                     text "stroke, fill, both, and a cubic" size:7px valign:center
                                 }
@@ -376,7 +381,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     // carrying this surface, so it emits and
                                     // blooms exactly as a rect does.
                                     columns data:wave grow:1
-                                            emission:theme.accent_input * (1.8 / 6)
+                                            finish:theme.accent_input * (1.8 / 6)
                                     text "the engine picks the count from the width it is given" size:7px valign:center
                                 }
                             }
@@ -394,8 +399,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     // two, so its glow has to come from the
                                     // broad levels. Same size, different shape.
                                     path d:wave_path grow:1
-                                         stroke:(1.5px, theme.accent_output)
-                                         emission:theme.accent_output * (2.5 / 6)
+                                         stroke:(1.5px, theme.accent_output * (2.5 / 6))
                                     text "right for a curve, wrong for a waveform" size:7px valign:center
                                 }
                             }
@@ -427,8 +431,8 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                             { p: bevel(4px)  e: -4  r: 5  },
                                             { p: groove(2px) e: -1  r: 5  },
                                         ] {
-                                            stack size:(44, 44) radius:s.r albedo:theme.knob_surface
-                                                  material:anodised-aluminium
+                                            stack size:(44, 44) radius:s.r finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                                  
                                                   elevation:s.e profile:s.p
                                         }
                                     }
@@ -457,22 +461,22 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                             { m: gloss-lacquer      c: #8a3f3a },
                                             { m: glass              c: #2b3a3f },
                                         ] {
-                                            stack size:(36, 36) radius:18px albedo:d.c
-                                                  material:d.m elevation:4px profile:dome
+                                            stack size:(36, 36) radius:18px finish:{albedo:d.c material:d.m}
+                                                  elevation:4px profile:dome
                                         }
                                     }
                                     text "rubber, plastic, anodised, lacquer, glass" size:7px valign:center
 
                                     row gap:6 align:center {
                                         for d in [
-                                            { m: cast-metal      c: aluminium },
-                                            { m: bare-aluminium  c: aluminium },
-                                            { m: polished-metal  c: steel     },
-                                            { m: polished-metal  c: gold      },
-                                            { m: polished-metal  c: copper    },
+                                            { m: cast-metal      c: aluminium.albedo },
+                                            { m: bare-aluminium  c: aluminium.albedo },
+                                            { m: polished-metal  c: steel.albedo     },
+                                            { m: polished-metal  c: gold.albedo      },
+                                            { m: polished-metal  c: copper.albedo    },
                                         ] {
-                                            stack size:(36, 36) radius:18px albedo:d.c
-                                                  material:d.m elevation:4px profile:dome
+                                            stack size:(36, 36) radius:18px finish:{albedo:d.c material:d.m}
+                                                  elevation:4px profile:dome
                                         }
                                     }
                                     text "cast, bare, polished steel, gold, copper" size:7px valign:center
@@ -489,8 +493,8 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     row gap:6 align:center {
                                         for m in [bare-aluminium, grain-weak, grain-strong,
                                                   brushed-metal, turned-metal] {
-                                            stack size:(36, 36) radius:18px albedo:steel
-                                                  material:m elevation:4px profile:dome
+                                            stack size:(36, 36) radius:18px finish:{albedo:steel.albedo material:m}
+                                                  elevation:4px profile:dome
                                         }
                                     }
                                     text "grain: none, weak, strong, at right angles, turned" size:7px valign:center
@@ -512,12 +516,12 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     row gap:6 align:center {
                                         for d in drives {
                                             stack size:(38, 30) radius:4px
-                                                  emission:theme.accent_input * (d / 6)
+                                                  finish:theme.accent_input * (d / 6)
                                         }
                                     }
                                     text "dim, 2x, indicator, alarm -- 0.5, 2, 6, 12" size:7px valign:center
                                     stack h:14px radius:3px
-                                          emission:theme.accent_output * ((0.3 + (0.5 + 0.5 * sin(t * 1.6)) * 8) / 6)
+                                          finish:theme.accent_output * ((0.3 + (0.5 + 0.5 * sin(t * 1.6)) * 8) / 6)
                                     text "driven from the clock; the halo carries the top half" size:7px valign:center
                                 }
                             }
@@ -533,11 +537,11 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     // Each box is raised relative to its
                                     // parent, so the innermost sits at the sum.
                                     // Occlusion is what makes that legible.
-                                    stack grow:1 radius:4px albedo:theme.bg
+                                    stack grow:1 radius:4px finish:theme.bg
                                           elevation:2px profile:bevel(3px) {
-                                        stack pin:14 radius:4px albedo:theme.bg_panel
+                                        stack pin:14 radius:4px finish:theme.bg_panel
                                               elevation:3px profile:bevel(3px) {
-                                            stack pin:14 radius:4px albedo:theme.knob_surface
+                                            stack pin:14 radius:4px finish:theme.knob_surface
                                                   elevation:4px profile:bevel(3px)
                                         }
                                     }
@@ -559,15 +563,15 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                         { label: "MUTED"    d: 0.55 },
                                         { label: "DISABLED" d: 0.3  },
                                     ] {
-                                        stack h:28px radius:4px albedo:theme.bg_panel
+                                        stack h:28px radius:4px finish:theme.bg_panel
                                               elevation:1.5px profile:bevel(2px) dim:r.d {
                                             row pin:5 gap:8 align:center {
                                                 stack size:(18, 18) radius:9px
-                                                      albedo:theme.knob_surface
-                                                      material:anodised-aluminium
+                                                      finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                                      
                                                       elevation:3px profile:dome
                                                 stack size:(40, 10) radius:2px
-                                                      emission:theme.accent_input
+                                                      finish:theme.accent_input
                                                 text r.label size:8px valign:center
                                             }
                                         }
@@ -587,7 +591,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     row grow:1 gap:16 justify:center align:center {
                                         for e in [1, 3, 7, 12] {
                                             stack size:(38, 76) radius:3px
-                                                  albedo:theme.bg_panel elevation:e
+                                                  finish:theme.bg_panel elevation:e
                                         }
                                     }
                                     text "shadow length follows the step, and the key" size:7px valign:center
@@ -609,11 +613,11 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                             panel inset grow:1 {
                                 column pin:8 gap:6 {
                                     row gap:4 h:24px {
-                                        stack w:30px radius:2px albedo:theme.bg
+                                        stack w:30px radius:2px finish:theme.bg
                                               elevation:2.5px profile:bevel(2px)
-                                        stack grow:1 radius:2px albedo:theme.bg_panel
+                                        stack grow:1 radius:2px finish:theme.bg_panel
                                               elevation:2.5px profile:bevel(2px)
-                                        stack grow:2 radius:2px albedo:theme.bg_panel
+                                        stack grow:2 radius:2px finish:theme.bg_panel
                                               elevation:2.5px profile:bevel(2px)
                                     }
                                     text "fixed, 1fr, 2fr" size:7px valign:center
@@ -629,9 +633,9 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     // asks for a size means it. The first box
                                     // gives way; the second does not.
                                     row gap:4 h:24px {
-                                        stack w:140px shrink:1 radius:2px albedo:theme.bg_panel
+                                        stack w:140px shrink:1 radius:2px finish:theme.bg_panel
                                               elevation:2.5px profile:bevel(2px)
-                                        stack w:70px radius:2px albedo:theme.bg
+                                        stack w:70px radius:2px finish:theme.bg
                                               elevation:2.5px profile:bevel(2px)
                                     }
                                     text "only what offers to shrink does" size:7px valign:center
@@ -645,7 +649,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                 column pin:8 gap:6 {
                                     row wrap gap:4 {
                                         for i in 0 .. 9 {
-                                            stack size:(50, 18) radius:2px albedo:theme.bg_panel
+                                            stack size:(50, 18) radius:2px finish:theme.bg_panel
                                                   elevation:2.5px profile:bevel(2px)
                                         }
                                     }
@@ -659,9 +663,9 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                             panel inset grow:1 {
                                 column pin:8 gap:6 {
                                     row gap:8 align:center {
-                                        stack w:46px square radius:3px albedo:theme.bg_panel
+                                        stack w:46px square radius:3px finish:theme.bg_panel
                                               elevation:2.5px profile:bevel(2px)
-                                        stack h:30px aspect:2.5 radius:3px albedo:theme.bg_panel
+                                        stack h:30px aspect:2.5 radius:3px finish:theme.bg_panel
                                               elevation:2.5px profile:bevel(2px)
                                     }
                                     text "one dimension given, the other derived" size:7px valign:center
@@ -701,11 +705,11 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                             panel inset grow:1 {
                                 column pin:8 gap:6 {
                                     for j in [start, center, space_between] {
-                                        stack h:24px radius:2px albedo:theme.bg_backdrop {
+                                        stack h:24px radius:2px finish:theme.bg_backdrop {
                                             row pin:3 gap:4 justify:j align:center {
                                                 for i in 0 .. 3 {
                                                     stack size:(30, 12) radius:2px
-                                                          albedo:theme.bg_panel
+                                                          finish:theme.bg_panel
                                                           elevation:2.5px profile:bevel(2px)
                                                 }
                                             }
@@ -720,10 +724,10 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                             text "CLIP" h:10px size:7px weight:700 tracking:0.8
                             panel inset grow:1 {
                                 column pin:8 gap:6 {
-                                    stack grow:1 clip radius:4px albedo:theme.bg_backdrop {
+                                    stack grow:1 clip radius:4px finish:theme.bg_backdrop {
                                         // Deliberately larger than its parent.
                                         stack at:(30, 12) size:(300, 40) radius:6px
-                                              emission:theme.accent_output * (1.5 / 6)
+                                              finish:theme.accent_output * (1.5 / 6)
                                     }
                                     text "clipped to the box, and hit-tested to it too" size:7px valign:center
                                 }
@@ -887,8 +891,8 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                             { p: groove(2px) e: -1  d: 5  },
                                         ] {
                                             stack size:(44, 44) radius:r.d
-                                                  albedo:theme.knob_surface
-                                                  material:anodised-aluminium
+                                                  finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                                  
                                                   elevation:r.e profile:r.p
                                         }
                                     }
@@ -898,12 +902,12 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                 column gap:4 align:center {
                                     row gap:6 {
                                         for m in [
-                                            { c: aluminium mat: bare-aluminium },
-                                            { c: steel     mat: polished-metal },
-                                            { c: gold      mat: turned-metal   },
+                                            { c: aluminium.albedo mat: bare-aluminium },
+                                            { c: steel.albedo     mat: polished-metal },
+                                            { c: gold.albedo      mat: turned-metal   },
                                         ] {
-                                            stack size:(44, 44) radius:22px albedo:m.c
-                                                  material:m.mat elevation:4px profile:dome
+                                            stack size:(44, 44) radius:22px finish:{albedo:m.c material:m.mat}
+                                                  elevation:4px profile:dome
                                         }
                                     }
                                     text "specular" size:7px
@@ -913,7 +917,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     row gap:6 {
                                         for d in drives {
                                             stack size:(38, 44) radius:4px
-                                                  emission:theme.accent_input * (d / 6)
+                                                  finish:theme.accent_input * (d / 6)
                                         }
                                     }
                                     text "bloom, past diffuse white" size:7px
@@ -923,7 +927,7 @@ scene 900 x 560 albedo:theme.bg_backdrop {
                                     row gap:10 align:center {
                                         for e in [1, 4, 9, 14] {
                                             stack size:(26, 44) radius:3px
-                                                  albedo:theme.bg_panel elevation:e
+                                                  finish:theme.bg_panel elevation:e
                                         }
                                     }
                                     text "occlusion, and what casts it" size:7px

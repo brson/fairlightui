@@ -6,7 +6,8 @@
 
 use std::sync::Arc;
 
-use fairlightui_core::paint_kind::{Albedo, Emission};
+use fairlightui_core::color::{Brush, Color};
+use fairlightui_core::finish::Finish;
 use fairlightui_core::text::Str;
 
 use crate::lex::Unit;
@@ -16,12 +17,17 @@ pub enum Value {
     Num(f32, Unit),
     Str(Str),
     Bool(bool),
-    /// A colour literal whose meaning has not been decided yet. `albedo:` reads
-    /// it as reflectance and enforces the physical range; `emission:` reads it
-    /// as the chromaticity of something that glows and does not.
-    Hex(u32),
-    Albedo(Albedo),
-    Emission(Emission),
+    /// A colour, and only that: a quantity of light with no claim about what
+    /// it means. Written as a hex literal, or read off a finish.
+    ///
+    /// It is not paint until a finish's `albedo` field says so, and not light
+    /// until its `emission` field does. That is the whole of the language's
+    /// colour typing: one kind of colour, and fields that say what a colour is
+    /// being used for.
+    Colour(Color),
+    /// One drawn surface: what it reflects, what it is made of, and the light
+    /// it makes. The unit of painting -- every slot that paints takes one.
+    Finish(Finish),
     Range(f32, f32),
     List(Arc<[Value]>),
     Record(Arc<[(String, Value)]>),
@@ -49,9 +55,8 @@ impl Value {
             Value::Num(..) => "a number",
             Value::Str(_) => "a string",
             Value::Bool(_) => "a boolean",
-            Value::Hex(_) => "a colour",
-            Value::Albedo(_) => "an albedo",
-            Value::Emission(_) => "an emission",
+            Value::Colour(_) => "a colour",
+            Value::Finish(_) => "a finish",
             Value::Range(..) => "a range",
             Value::List(_) => "a list",
             Value::Record(_) => "a record",
@@ -78,6 +83,18 @@ impl Value {
     pub fn field(&self, name: &str) -> Option<Value> {
         match self {
             Value::Record(fs) => fs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()),
+            // A finish is three named things, so it answers to their names.
+            // This is what lets one colour be worn by several materials --
+            // `{albedo:theme.knob_surface.albedo material:m}` -- without a
+            // second kind of colour value to carry it.
+            Value::Finish(f) => match name {
+                "albedo" => Some(Value::Colour(match f.albedo {
+                    Brush::Solid(c) => c,
+                    Brush::Linear { from, .. } => from,
+                })),
+                "emission" => Some(Value::Colour(f.emission)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -96,7 +113,7 @@ impl Value {
             (Value::Num(a, _), Value::Num(b, _)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Hex(a), Value::Hex(b)) => a == b,
+            (Value::Colour(a), Value::Colour(b)) => a == b,
             (Value::Name(a), Value::Name(b)) => a == b,
             (Value::Indexed(a, i), Value::Indexed(b, j)) => a == b && i == j,
             (Value::Nil, Value::Nil) => true,
@@ -116,7 +133,10 @@ impl Value {
             Value::Num(v, _) => format_num(*v),
             Value::Str(s) => s.as_str().to_string(),
             Value::Bool(b) => b.to_string(),
-            Value::Hex(v) => format!("#{v:06x}"),
+            Value::Colour(c) => {
+                let [r, g, b, _] = c.to_srgb8();
+                format!("#{r:02x}{g:02x}{b:02x}")
+            }
             Value::Range(a, b) => format!("{} .. {}", format_num(*a), format_num(*b)),
             Value::Name(n) => n.to_string(),
             Value::Indexed(n, i) => format!("{n}[{i}]"),
@@ -124,7 +144,7 @@ impl Value {
                 let parts: Vec<String> = xs.iter().map(|x| x.display()).collect();
                 format!("[{}]", parts.join(" "))
             }
-            Value::Albedo(_) | Value::Emission(_) => "<colour>".to_string(),
+            Value::Finish(_) => "<finish>".to_string(),
             Value::Record(_) => "<record>".to_string(),
             Value::Call(n, _) => format!("{n}(..)"),
             Value::Nil => String::new(),

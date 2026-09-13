@@ -136,7 +136,7 @@ fn strip(b: &mut Builder, m: &Mixer, i: usize, t: f32) {
                         Knob {
                             id: ID_GAIN.indexed(i),
                             label: "GAIN".into(),
-                            accent: ACCENTS[i],
+                            accent: theme::indicator(ACCENTS[i]),
                             value: m.gain[i],
                             size: 64.0,
                             min_db: -60.0,
@@ -150,8 +150,8 @@ fn strip(b: &mut Builder, m: &Mixer, i: usize, t: f32) {
                 b.child(
                     Node::new(Style::row().h(120.0).gap(3.0).justify(Justify::Center)),
                     |b| {
-                        fairlightui_widgets::meter_bar(b, ACCENTS[i], left, false, 16.0);
-                        fairlightui_widgets::meter_bar(b, ACCENTS[i], right, false, 16.0);
+                        fairlightui_widgets::meter_bar(b, theme::indicator(ACCENTS[i]), left, false, 16.0);
+                        fairlightui_widgets::meter_bar(b, theme::indicator(ACCENTS[i]), right, false, 16.0);
                     },
                 );
 
@@ -208,7 +208,7 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                         b,
                         StereoMeter {
                             label: "BUS".into(),
-                            accent: theme::ACCENT_OUTPUT,
+                            accent: theme::indicator(theme::ACCENT_OUTPUT),
                             left,
                             right,
                             top_down: false,
@@ -245,7 +245,7 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                         Knob {
                             id: ID_MASTER,
                             label: "OUT".into(),
-                            accent: theme::ACCENT_OUTPUT,
+                            accent: theme::indicator(theme::ACCENT_OUTPUT),
                             value: m.master,
                             size: 64.0,
                             min_db: -60.0,

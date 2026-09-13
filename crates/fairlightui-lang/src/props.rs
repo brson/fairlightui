@@ -7,11 +7,13 @@
 
 use std::cell::RefCell;
 
+use fairlightui_core::color::{Brush, Color};
+use fairlightui_core::finish::Finish;
 use fairlightui_core::lighting::ALBEDO_CEILING;
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
-use fairlightui_core::paint_kind::{Albedo, Emission, OutOfRange};
+use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
-use fairlightui_core::relief::{Profile};
+use fairlightui_core::relief::Profile;
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Str, TextAlign, TextValign};
 
@@ -264,41 +266,94 @@ impl Props {
         }
     }
 
-    // -- colour -----------------------------------------------------------
+    // -- painting -----------------------------------------------------------
 
-    /// Reflectance, with the physical range enforced.
+    /// The finish a property names: one drawn surface, whole.
+    ///
+    /// This is the only way to paint. A colour on its own says nothing about
+    /// what it is for -- a hex is as good a lamp as it is a paint -- so it is
+    /// not accepted here; it goes in a finish's `albedo` or `emission` field,
+    /// which is where the language says which term it is.
+    pub fn opt_finish(&self, name: &str) -> Result<Option<Finish>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        self.finish_value(&e.value, e.span, name).map(Some)
+    }
+
+    /// The same, for a finish written somewhere other than a property of its
+    /// own: inside a `border:` or `stroke:` tuple.
+    pub fn finish_value(&self, v: &Value, span: Span, name: &str) -> Result<Finish, Diag> {
+        match v {
+            Value::Finish(f) => Ok(*f),
+            Value::Record(fields) => self.finish_record(fields, span),
+            Value::Colour(_) => Err(Diag::new(
+                span,
+                format!("`{name}` takes a finish, and this is a bare colour"),
+            )
+            .note(
+                "a colour says nothing about what it is for; a finish says: \
+                 `{albedo:#3f3f3f}`, or `{emission:#4fc3f7 * 6}` for a light",
+            )),
+            _ => Err(Diag::new(span, format!("`{name}` takes a finish, found {}", v.kind()))),
+        }
+    }
+
+    /// `{albedo:.. emission:.. material:..}`, any subset.
+    ///
+    /// Each field names one term of the surface, which is what decides how a
+    /// colour written in it is read: `albedo` is reflectance and is held to the
+    /// physical range, `emission` is the light itself and has no ceiling.
+    fn finish_record(&self, fields: &[(String, Value)], span: Span) -> Result<Finish, Diag> {
+        let mut f = Finish::NONE;
+        for (key, value) in fields {
+            match key.as_str() {
+                "albedo" => f.albedo = Brush::Solid(self.albedo_value(value, span)?),
+                "emission" => f.emission = self.colour_value(value, span, "emission")?,
+                "material" => {
+                    if let Some(m) = self.material_value(value, span)? {
+                        f.material = m;
+                    }
+                }
+                other => {
+                    return Err(Diag::new(span, format!("a finish has no `{other}`"))
+                        .did_you_mean(other, ["albedo", "emission", "material"].map(String::from))
+                        .note("a finish is `albedo`, `emission` and `material`, in any order"));
+                }
+            }
+        }
+        Ok(f)
+    }
+
+    /// A colour in the `albedo` field, held to the physical range.
     ///
     /// The range is not negotiable — a document that silently took `#ff8a65`
     /// as paint would fork the model — but enforcing it by refusing the frame
     /// costs the author the picture they were editing. So the value is pulled
     /// to the nearest reflectance that exists and the difference is reported,
     /// which keeps the model honest and the window live at the same time.
-    pub fn opt_albedo(&self, name: &str) -> Result<Option<Albedo>, Diag> {
-        let Some(e) = self.find(name) else { return Ok(None) };
-        match &e.value {
-            Value::Albedo(a) => Ok(Some(*a)),
-            Value::Hex(v) => {
-                let (a, bad) = Albedo::coerced_hex(*v);
-                if let Some(bad) = bad {
-                    self.warn(out_of_range(e.span, *v, bad).note(format!(
-                        "`{name}:` is reflectance; if this is meant to be a light rather \
-                         than paint, write `emission:` instead"
-                    )));
-                }
-                Ok(Some(a))
-            }
-            Value::Emission(_) => Err(Diag::new(
-                e.span,
-                format!("`{name}` is reflectance, and this is an emitter"),
-            )
-            .note("an emitter goes on `emission:`, which is a different property")),
-            _ => Err(self.wrong(e, "a colour")),
+    fn albedo_value(&self, v: &Value, span: Span) -> Result<Color, Diag> {
+        let c = self.colour_value(v, span, "albedo")?;
+        let [r, g, b, _] = c.to_srgb8();
+        let hex = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+        let (a, bad) = Albedo::coerced_hex(hex);
+        if let Some(bad) = bad {
+            self.warn(out_of_range(span, hex, bad).note(
+                "`albedo` is reflectance; a light this bright goes in `emission`, \
+                 where there is no ceiling",
+            ));
         }
+        Ok(a.color())
     }
 
-    pub fn opt_emission(&self, name: &str) -> Result<Option<Emission>, Diag> {
-        let Some(e) = self.find(name) else { return Ok(None) };
-        emission_of(&e.value).map(Some).ok_or_else(|| self.wrong(e, "a colour"))
+    fn colour_value(&self, v: &Value, span: Span, field: &str) -> Result<Color, Diag> {
+        match v {
+            Value::Colour(c) => Ok(*c),
+            Value::Finish(_) => Err(Diag::new(
+                span,
+                format!("`{field}` takes a colour, and this is a whole finish"),
+            )
+            .note("read the term you want off it: `theme.knob_surface.albedo`")),
+            _ => Err(Diag::new(span, format!("`{field}` takes a colour, found {}", v.kind()))),
+        }
     }
 
     // -- surface ----------------------------------------------------------
@@ -530,22 +585,6 @@ fn dim_of(v: &Value) -> Option<Dim> {
     }
 }
 
-/// A colour in a *light* position, wherever one is written.
-///
-/// Shared by `emission:` and by the third element of a `border:` or `stroke:`
-/// tuple, so an outline's light and an element's are read by the same rules
-/// rather than by two that can drift.
-pub fn emission_of(v: &Value) -> Option<Emission> {
-    match v {
-        Value::Emission(m) => Some(*m),
-        // A hex literal in an emission position defaults to the indicator
-        // strength, per the language doc's `emission:#4fc3f7`.
-        Value::Hex(h) => Some(Emission::hex(*h)),
-        Value::Albedo(a) => Some(Emission { chroma: a.color(), strength: Emission::INDICATOR }),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,13 +632,24 @@ mod tests {
         assert!(three.opt_edges("pin").is_err());
     }
 
+    /// A finish literal, as the parser would hand one over.
+    fn finish(fields: Vec<(&str, Value)>) -> Value {
+        Value::Record(std::sync::Arc::from(
+            fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<Vec<_>>(),
+        ))
+    }
+
+    fn colour(hex: u32) -> Value {
+        Value::Colour(Color::hex(hex))
+    }
+
     #[test]
-    fn albedo_corrects_a_colour_that_is_not_paint_and_says_so() {
-        // The two-kind colour model still holds: what comes back is a real
-        // reflectance, not the literal that was written. The difference is
-        // that the author is told rather than stopped.
-        let p = props(vec![("albedo", Value::Hex(0xff8a65))]);
-        let c = p.opt_albedo("albedo").unwrap().expect("a repaired albedo").color();
+    fn an_albedo_field_corrects_a_colour_that_is_not_paint_and_says_so() {
+        // What comes back is a real reflectance, not the literal that was
+        // written. The difference from refusing it is that the author is told
+        // and still has a picture.
+        let p = props(vec![("finish", finish(vec![("albedo", colour(0xff8a65))]))]);
+        let c = p.opt_finish("finish").unwrap().expect("a repaired finish").solid();
         let max = c.r.max(c.g).max(c.b);
         assert!(max <= ALBEDO_CEILING, "{max} reached the caller");
         let ws = p.take_warnings();
@@ -607,9 +657,18 @@ mod tests {
         assert!(ws[0].message.contains("more than fell on it"), "{}", ws[0].message);
         assert!(ws[0].notes.iter().any(|n| n.contains("emission")), "{:?}", ws[0].notes);
 
-        let ok = props(vec![("albedo", Value::Hex(0x3f3f3f))]);
-        assert!(ok.opt_albedo("albedo").unwrap().is_some());
+        let ok = props(vec![("finish", finish(vec![("albedo", colour(0x3f3f3f))]))]);
+        assert!(ok.opt_finish("finish").unwrap().is_some());
         assert!(ok.take_warnings().is_empty());
+    }
+
+    #[test]
+    fn an_emission_field_has_no_ceiling_because_a_light_is_not_paint() {
+        // The same colour, in the other field, is a lamp and passes untouched.
+        let p = props(vec![("finish", finish(vec![("emission", colour(0xff8a65))]))]);
+        let f = p.opt_finish("finish").unwrap().unwrap();
+        assert!(f.emits());
+        assert!(p.take_warnings().is_empty(), "a light was held to the paint ceiling");
     }
 
     #[test]
@@ -617,16 +676,26 @@ mod tests {
         // Piano black. The renderer already shades it -- a dielectric's
         // specular does not scale with the base colour -- so the only thing
         // that ever stood in the way was this check.
-        let p = props(vec![("albedo", Value::Hex(0x000000))]);
-        assert_eq!(p.opt_albedo("albedo").unwrap().unwrap().color().r, 0.0);
+        let p = props(vec![("finish", finish(vec![("albedo", colour(0x000000))]))]);
+        assert_eq!(p.opt_finish("finish").unwrap().unwrap().solid().r, 0.0);
         assert!(p.take_warnings().is_empty());
     }
 
     #[test]
-    fn an_emitter_in_an_albedo_position_says_which_property_it_wants() {
-        let p = props(vec![("albedo", Value::Emission(Emission::hex(0x4fc3f7)))]);
-        let d = p.opt_albedo("albedo").unwrap_err();
-        assert!(d.notes.iter().any(|n| n.contains("`emission:`")), "{:?}", d.notes);
+    fn a_bare_colour_is_not_a_finish_and_the_error_says_what_one_is() {
+        // The rule the whole colour model rests on: a colour says nothing
+        // about what it is for, so it cannot paint on its own.
+        let p = props(vec![("finish", colour(0x3f3f3f))]);
+        let d = p.opt_finish("finish").unwrap_err();
+        assert!(d.message.contains("bare colour"), "{}", d.message);
+        assert!(d.notes.iter().any(|n| n.contains("albedo:")), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn a_finish_field_that_is_not_one_of_the_three_says_which_are() {
+        let p = props(vec![("finish", finish(vec![("glow", colour(0x4fc3f7))]))]);
+        let d = p.opt_finish("finish").unwrap_err();
+        assert!(d.message.contains("a finish has no `glow`"), "{}", d.message);
     }
 
     #[test]

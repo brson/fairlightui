@@ -17,8 +17,8 @@ materials {
     rubbery  { roughness: 0.92 specular: 0.35 }
 }
 
-let finishes = ["matte-plastic", "satin-paint", "anodised-aluminium",
-                "gloss-lacquer", "machined", "rubbery"]
+let materials = ["matte-plastic", "satin-paint", "anodised-aluminium",
+                 "gloss-lacquer", "machined", "rubbery"]
 
 let profiles = [
     { name: "flat"   p: flat },
@@ -27,38 +27,46 @@ let profiles = [
     { name: "groove" p: groove(2px) },
 ]
 
-scene 560 x 300 albedo:theme.bg_backdrop {
+scene 560 x 300 finish:theme.bg_backdrop {
     column pin:16 gap:14 {
 
-        text "FINISH" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        text "FINISH" size:7px weight:700 tracking:1.0 finish:theme.text_label
         row gap:8 {
-            for m in finishes {
+            for m in materials {
                 column gap:4 align:center {
-                    stack size:(40, 40) radius:20px albedo:theme.knob_surface
-                          material:m elevation:4px profile:dome
-                    text m size:6px albedo:theme.text_label
+                    // One colour worn by six substances. `.albedo` reads that
+                    // term off the theme's finish, which is the only way to
+                    // take a colour out of one: a finish is the unit, and a
+                    // colour on its own has no meaning until a field gives it
+                    // one.
+                    stack size:(40, 40) radius:20px
+                          finish:{albedo:theme.knob_surface.albedo material:m}
+                          elevation:4px profile:dome
+                    text m size:6px finish:theme.text_label
                 }
             }
         }
 
-        text "RELIEF" size:7px weight:700 tracking:1.0 albedo:theme.text_label
+        text "RELIEF" size:7px weight:700 tracking:1.0 finish:theme.text_label
         row gap:8 {
             for r in profiles {
                 column gap:4 align:center {
-                    stack size:(40, 40) radius:6px albedo:theme.bg_panel
-                          material:matte-plastic elevation:3px profile:r.p
-                    text r.name size:6px albedo:theme.text_label
+                    stack size:(40, 40) radius:6px finish:theme.bg_panel
+                          elevation:3px profile:r.p
+                    text r.name size:6px finish:theme.text_label
                 }
             }
         }
 
         // Multiples of diffuse white, straddling what SDR can pay for.
         text "EMISSION 0.25x - 2x" size:7px weight:700 tracking:1.0
-             albedo:theme.text_label
+             finish:theme.text_label
         row gap:3 {
             for i in 0 .. 8 {
+                // Scaling a finish turns its lamp down and leaves its window
+                // alone, which is what driving an indicator from a signal is.
                 stack size:(22, 22) radius:4px
-                      emission:theme.accent_input * ((i + 1) / 4)
+                      finish:theme.accent_input * ((i + 1) / 4)
                       elevation:1px profile:bevel(2px)
             }
         }
@@ -67,7 +75,7 @@ scene 560 x 300 albedo:theme.bg_backdrop {
         row gap:3 dim:0.4 {
             for i in 0 .. 8 {
                 stack size:(22, 22) radius:4px
-                      emission:theme.accent_input * ((i + 1) / 4)
+                      finish:theme.accent_input * ((i + 1) / 4)
                       elevation:1px profile:bevel(2px)
             }
         }

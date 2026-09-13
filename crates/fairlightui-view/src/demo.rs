@@ -162,7 +162,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                     Knob {
                                         id: ID_INPUT,
                                         label: "INPUT".into(),
-                                        accent: theme::ACCENT_INPUT,
+                                        accent: theme::indicator(theme::ACCENT_INPUT),
                                         value: m.input,
                                         size: 100.0,
                                         min_db: -36.0,
@@ -195,9 +195,9 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                     ("-60".into(), 1.0),
                                 ];
                                 for (label, accent, level) in [
-                                    ("IN", theme::ACCENT_INPUT, level),
-                                    ("GR", theme::ACCENT_GR, 1.0 - level * 0.6),
-                                    ("OUT", theme::ACCENT_OUTPUT, level * 0.85 + 0.1),
+                                    ("IN", theme::indicator(theme::ACCENT_INPUT), level),
+                                    ("GR", theme::indicator(theme::ACCENT_GR), 1.0 - level * 0.6),
+                                    ("OUT", theme::indicator(theme::ACCENT_OUTPUT), level * 0.85 + 0.1),
                                 ] {
                                     fairlightui_widgets::stereo_meter(
                                         b,

@@ -38,11 +38,12 @@ lighting {
     normalize
 }
 
+// A palette is a table of surfaces: each entry says what a thing is made of
+// as well as what colour it is, because those are one decision.
 palette {
-    alb_background: albedo #020202
-    alb_control: albedo #707070
-    alb_indicator_white: albedo #aaaaaa
-    em_indicator_white: emission #000000
+    background: { albedo:#020202 material:mat_felt }
+    control:    { albedo:#707070 material:mat_control }
+    pointer:    { albedo:#aaaaaa }
 }
 
 materials {
@@ -58,10 +59,9 @@ materials {
     }
 }
 
-scene 30 x 30 albedo:alb_background material:mat_felt {
+scene 30 x 30 finish:background {
     stack size:(30, 30) radius:15px
-          albedo:alb_control
-          material:mat_control
+          finish:control
           elevation:2px profile:bevel(1px)
           id:pos bind:model.pos
           role:knob travel:vertical(120px) wheel:0.02 {
@@ -71,8 +71,7 @@ scene 30 x 30 albedo:alb_background material:mat_felt {
               // string draws the same pointer at any cell size.
               path pin:0
                    d:"M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
-                   stroke:(1.5px, alb_indicator_white) cap:round
-                   emission:em_indicator_white
+                   stroke:(1.5px, pointer) cap:round
 
           }
 }

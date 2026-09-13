@@ -1981,6 +1981,70 @@ The compressor's snapshots moved only in field order: `mat=` and `emit=` now
 print next to the colour they belong to instead of at the end of the line,
 which is the whole change stated in one diff.
 
+## A colour cannot paint, so the language stopped letting it
+
+Three colour properties, three different answers to the same question. An
+`emission` value in `albedo:` was an error; in `fill:` and in a stroke's colour
+it silently contributed its hue and dropped its drive; a bare hex was
+range-checked in two of the three and unchecked in the third. Each was
+defensible on its own and together they were not a model.
+
+The cause was two type systems that did not line up. *Slots* -- `albedo:`,
+`emission:`, `material:` -- mapped onto the three terms of a surface. *Values*
+carried a kind too, because a palette entry was declared `albedo #343434` or
+`emission #4fc3f7`. A value in the wrong slot is a type error, and the language
+had three different opinions about what to do with one.
+
+**There is one kind of colour now, and it cannot paint.** `#3f3f3f` is a
+quantity of light and nothing else. What draws takes a `finish`:
+
+    {albedo:#3f3f3f}                            paint, and nothing else
+    {albedo:#c8c8c8 material:polished-metal}    a colour and what it is made of
+    {albedo:#0a0a0a emission:#4fc3f7 * 6}       a dark window with a lamp behind it
+    indicator(#4fc3f7)                          the window, the lens and the lamp
+
+The field is what says how a colour is read, which is what the *slot* used to
+say and what the value's kind used to argue with. `albedo` is reflectance and
+is held to the 0.9 ceiling; `emission` is the light itself and has none. Four
+slots take a finish and nothing else takes a colour: `finish:` on anything that
+paints, `fill:` and `stroke:` on a path, `border:` on a rect.
+
+**A palette is a table of surfaces.** An entry is a finish, so the panel colour
+and the plastic it is made of are one decision, and `theme.accent_input` is a
+window with a lamp behind it rather than a bright hue that had to be dimmed by
+hand at every use. The kind declaration went with it -- there is nothing left
+to declare when the value carries both terms. `theme.knob_surface.albedo` reads
+one term back off a finish, which is how the swatch sheet wears one colour in
+six materials, and is the only way to get a colour out of one.
+
+**Two hidden constants went.** A hex in an emission position no longer means
+"times six": `{emission:#4fc3f7 * 6}` says the six, and `indicator(#4fc3f7)`
+says it for the case that always wanted it. And a surface that emits no longer
+acquires the lens material behind the author's back; `indicator` carries the
+lens, because that is what it is for.
+
+The widgets took the same change: `Knob.accent` and the meters' are `Finish`
+rather than `Emission`, and driving one from a signal is `accent.dimmed(k)` --
+scaling a finish scales its light and leaves its window, which is exactly what
+`Emission::scaled` plus a re-derived lens was doing by hand.
+
+### What moved on screen
+
+Less than the size of the diff suggests, and every difference is a hidden rule
+becoming visible:
+
+- **Theme colours carry their materials now**, so a panel written
+  `finish:theme.bg_panel` is matte plastic where it used to be the default
+  material. Those pairings are the ones `fairlightui-widgets` already asserted
+  in its own table; the language just could not say them. Mean difference
+  across the compressor is half a pixel value, peak eight.
+- **A `scene`'s `material:` was silently dropped** -- the root node read its
+  albedo and its relief and nothing else. `knob-30.fui` asked for felt and got
+  the default; it gets felt now.
+- **The showcase's paths cell** drew its triangle and cubic in the accent's raw
+  chroma, which is 0.93 linear and not paint. It draws them in the accent's
+  window colour instead, which is what the Rust showcase always did.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

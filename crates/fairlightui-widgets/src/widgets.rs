@@ -41,7 +41,7 @@ pub fn panel_with(
 pub struct Knob {
     pub id: Id,
     pub label: Str,
-    pub accent: Emission,
+    pub accent: Finish,
     /// Position in range, 0 to 1.
     pub value: f32,
     /// Diameter of the body in logical pixels.
@@ -66,7 +66,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
     let size = k.size;
     let db = k.db().round() as i32;
     let readout = if db >= 0 { format!("+{db} dB") } else { format!("{db} dB") };
-    let readout_lamp = theme::indicator(k.accent.scaled(0.5));
+    let readout_lamp = k.accent.dimmed(0.5);
 
     b.child(
         Node::new(
@@ -148,7 +148,7 @@ fn pointer_path(value: f32) -> Arc<[PathCmd]> {
 /// needed the same thing and got it from a property binding.
 pub fn meter_bar(
     b: Build<'_>,
-    accent: Emission,
+    accent: Finish,
     level: f32,
     top_down: bool,
     width: f32,
@@ -179,7 +179,7 @@ pub fn meter_bar(
             // read as a lit bar rather than a coloured rectangle. On an SDR
             // display the output transform rolls it off; given headroom it
             // simply is brighter than the panel around it.
-            let lamp = theme::indicator(accent.scaled(0.25 + level * 0.75));
+            let lamp = accent.dimmed(0.25 + level * 0.75);
             b.leaf(Node::fill(style, lamp).relief(Relief::raised(elevation::TRACK)));
         },
     )
@@ -206,7 +206,7 @@ pub fn scale_mark(b: Build<'_>, text: impl Into<Str>, pos: f32, scale: f32) {
 /// A stereo pair of meters with a tick scale between them.
 pub struct StereoMeter {
     pub label: Str,
-    pub accent: Emission,
+    pub accent: Finish,
     pub left: f32,
     pub right: f32,
     pub top_down: bool,
@@ -325,7 +325,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                         frac: r.value,
                         size: thumb,
                         row_h: thumb,
-                        color: theme::ACCENT_INPUT,
+                        color: theme::indicator(theme::ACCENT_INPUT),
                         semantics: Semantics::new(Role::Slider)
                             .label("RESPONSE")
                             .value(r.value, format!("{:.2}", r.value))
@@ -366,8 +366,8 @@ struct ThumbSpec {
     size: f32,
     row_h: f32,
     /// A slider cap is an illuminated indicator, the same accent as the meter
-    /// it belongs to, so it is emissive rather than painted.
-    color: Emission,
+    /// it belongs to, so it is a lit finish rather than a painted one.
+    color: Finish,
     semantics: Semantics,
 }
 
@@ -398,7 +398,7 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
                 .at_frac_x(t.frac.clamp(0.0, 1.0), (t.row_h - t.size) / 2.0)
                 .size(t.size, t.size);
             style.margin = Edges { left: -t.size / 2.0, ..Edges::ZERO };
-            let lamp = theme::indicator(t.color.scaled(0.4));
+            let lamp = t.color.dimmed(0.4);
             b.leaf(
                 Node::rounded(style, lamp, t.size / 2.0)
                     .relief(Relief::dome(elevation::SLIDER_THUMB)),
@@ -461,7 +461,7 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
                     frac,
                     size: thumb,
                     row_h,
-                    color: theme::ACCENT_INPUT,
+                    color: theme::indicator(theme::ACCENT_INPUT),
                     semantics: Semantics::new(Role::Slider)
                         .label(c.label.clone())
                         .value(frac, readout.clone())
@@ -566,7 +566,7 @@ mod tests {
                 Knob {
                     id: Id::new("k"),
                     label: "INPUT".into(),
-                    accent: theme::ACCENT_INPUT,
+                    accent: theme::indicator(theme::ACCENT_INPUT),
                     value: 0.5,
                     size: 100.0,
                     min_db: -36.0,
@@ -593,7 +593,7 @@ mod tests {
                     Knob {
                         id: Id::new("k"),
                         label: "INPUT".into(),
-                        accent: theme::ACCENT_INPUT,
+                        accent: theme::indicator(theme::ACCENT_INPUT),
                         value: 0.0,
                         size: 100.0,
                         min_db: -36.0,
@@ -641,7 +641,7 @@ mod tests {
         let list = flatten_of(
             |b| {
                 b.child(Node::new(Style::row().at(0.0, 0.0).size(24.0, 100.0)), |b| {
-                    meter_bar(b, theme::ACCENT_INPUT, 0.25, false, 24.0);
+                    meter_bar(b, theme::indicator(theme::ACCENT_INPUT), 0.25, false, 24.0);
                 });
             },
             100.0,
@@ -666,7 +666,7 @@ mod tests {
         let list = flatten_of(
             |b| {
                 b.child(Node::new(Style::row().at(0.0, 0.0).size(24.0, 100.0)), |b| {
-                    meter_bar(b, theme::ACCENT_GR, 0.25, true, 24.0);
+                    meter_bar(b, theme::indicator(theme::ACCENT_GR), 0.25, true, 24.0);
                 });
             },
             100.0,

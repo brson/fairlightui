@@ -1014,7 +1014,7 @@ fn controls(b: Build<'_>, s: &Showcase, t: f32) {
                     Knob {
                         id: Id::new("gain"),
                         label: "INPUT".into(),
-                        accent: theme::ACCENT_INPUT,
+                        accent: theme::indicator(theme::ACCENT_INPUT),
                         value: s.gain,
                         size: 96.0,
                         min_db: -36.0,
@@ -1072,9 +1072,9 @@ fn controls(b: Build<'_>, s: &Showcase, t: f32) {
                 let marks: Vec<(Str, f32)> =
                     vec![("+20".into(), 0.0), ("-20".into(), 0.5), ("-60".into(), 1.0)];
                 for (label_text, accent, phase, top_down) in [
-                    ("IN", theme::ACCENT_INPUT, 0.0, false),
-                    ("GR", theme::ACCENT_GR, 2.1, true),
-                    ("OUT", theme::ACCENT_OUTPUT, 4.2, false),
+                    ("IN", theme::indicator(theme::ACCENT_INPUT), 0.0, false),
+                    ("GR", theme::indicator(theme::ACCENT_GR), 2.1, true),
+                    ("OUT", theme::indicator(theme::ACCENT_OUTPUT), 4.2, false),
                 ] {
                     fairlightui_widgets::stereo_meter(
                         b,

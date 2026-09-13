@@ -230,7 +230,7 @@ impl Parser {
         Ok(out)
     }
 
-    fn palette_block(&mut self) -> Result<Vec<(String, PaletteKind, Expr)>, Diag> {
+    fn palette_block(&mut self) -> Result<Vec<(String, Expr)>, Diag> {
         self.expect_sym("{")?;
         let mut out = Vec::new();
         while !self.at_sym("}") {
@@ -239,36 +239,11 @@ impl Parser {
             }
             let (name, _) = self.ident()?;
             self.expect_sym(":")?;
-            // The kind is declared, because reflectance and emission is the
-            // distinction the toolkit is built on and a bare hex hides it.
-            let span = self.span();
-            let kw = match self.peek().clone() {
-                Tok::Ident(s) => {
-                    self.bump();
-                    s
-                }
-                // Reached by `warning: #ff8a65`, which is the mistake this
-                // block exists to refuse, so it must not fall out as a generic
-                // "expected a name".
-                _ => String::new(),
-            };
-            let kind = match kw.as_str() {
-                "albedo" => PaletteKind::Albedo,
-                "emission" => PaletteKind::Emission,
-                other => {
-                    let named = if other.is_empty() {
-                        "a palette entry is `albedo` or `emission` before its colour".to_string()
-                    } else {
-                        format!("a palette entry is `albedo` or `emission`, not `{other}`")
-                    };
-                    return Err(Diag::new(span, named)
-                    .note(
-                        "the kind is declared because reflectance and emission are \
-                         different things, and a bare colour hides which one this is",
-                    ));
-                }
-            };
-            out.push((name, kind, self.expr()?));
+            // A finish, and the fields inside it are what say whether a colour
+            // is paint or light. The kind used to be declared here -- `albedo
+            // #3f3f3f` -- because a bare colour hides that distinction; a
+            // finish carries both terms, so there is nothing left to declare.
+            out.push((name, self.expr()?));
         }
         self.expect_sym("}")?;
         Ok(out)
@@ -841,22 +816,25 @@ scene 10 x 10 {
         let d = doc(r#"
 lighting { key_azimuth: -25deg normalize }
 materials { machined { roughness: 0.35 metallic: 1.0 } }
-palette { chassis: albedo #343434  warning: emission #ff8a65 }
+palette { chassis: {albedo:#343434}  warning: {emission:#ff8a65 * 6} }
 model { input: 0.5 bypass: false }
 "#);
         assert_eq!(d.lighting.len(), 2);
         assert!(matches!(d.lighting[1].value.kind, ExprKind::Bool(true)), "`normalize` is a flag");
         assert_eq!(d.materials.len(), 1);
         assert_eq!(d.palette.len(), 2);
-        assert_eq!(d.palette[0].1, PaletteKind::Albedo);
-        assert_eq!(d.palette[1].1, PaletteKind::Emission);
-        assert_eq!(d.model.len(), 2);
+        assert_eq!(d.palette[0].0, "chassis");
+        assert_eq!(d.palette[1].0, "warning");
     }
 
     #[test]
-    fn a_palette_entry_must_declare_which_kind_of_colour_it_is() {
-        let e = parse("palette { warning: #ff8a65 }").unwrap_err();
-        assert!(e.message.contains("`albedo` or `emission`"), "{}", e.message);
+    fn a_palette_entry_is_an_expression_and_the_kind_is_in_the_finish() {
+        // It used to be `warning: emission #ff8a65`, with the kind declared
+        // because a bare colour hides whether it is paint or light. A finish
+        // says both, so the declaration went with it.
+        let d = parse("palette { warning: {emission:#ff8a65 * 6} }").unwrap();
+        assert_eq!(d.palette.len(), 1);
+        assert_eq!(d.palette[0].0, "warning");
     }
 
     #[test]

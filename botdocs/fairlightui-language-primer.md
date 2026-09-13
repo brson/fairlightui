@@ -78,7 +78,7 @@ The smallest whole program:
 ```
 model { gain: 0.5 }
 
-scene 200 x 200 albedo:theme.bg {
+scene 200 x 200 finish:theme.bg {
     column pin:0 justify:center align:center {
         knob id:gain bind:model.gain label:"GAIN"
              accent:theme.accent_input size:100px range:-36db .. 36db
@@ -100,31 +100,27 @@ row     column     stack     scene
 Three drawing leaves:
 
 ```
-text "RESPONSE" size:9px weight:700 tracking:1.0 albedo:theme.text_label
+text "RESPONSE" size:9px weight:700 tracking:1.0 finish:theme.text_label
 path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #aaaaaa) cap:round
-columns data:model.waveform albedo:theme.text_label h:80
+columns data:model.waveform finish:theme.text_label h:80
 ```
 
-**`path` is coloured by `fill:` and `stroke:`, and takes no `albedo:`.** Writing
-one is an error rather than a no-op, because a colour with nowhere to go looks
-exactly like a colour that worked. `fill:` paints the interior, `stroke:` is a
-width and a colour together, and a path needs at least one of them.
+**`path` is painted by `fill:` and `stroke:`, and takes no `finish:`.** Writing
+one is an error rather than a no-op, because a finish with nowhere to go looks
+exactly like one that worked. `fill:` paints the interior, `stroke:` is a width
+and a finish together, and a path needs at least one of them.
 
-`emission:` works on a path like anywhere else, hue included, and it lights
-every surface the path draws: `stroke:(2px, #808080) emission:#4fc3f7` is a
-grey line with a cyan glow. Where the interior and the line want *different*
-light — or different substance — the stroke takes a whole finish in place of
-its colour:
+Each is a surface of its own and takes a whole finish, so the interior and the
+line can differ in any of their three terms:
 
 ```
-path d:"M 0,0.5 L 1,0.5" fill:#202020
-     stroke:(2px, {albedo:#808080 emission:#4fc3f7 material:brushed-metal})
+path d:"M 0,0.5 L 1,0.5" fill:{albedo:#202020}
+     stroke:(2px, {albedo:#808080 emission:#4fc3f7 * 6 material:brushed-metal})
 ```
 
-Each field it leaves out is the element's, so a finish naming only `emission`
-is still made of whatever the element is. `#000000` there is a lamp that is
-off, which is a matte line on a path that glows. A `border:` on a `stack` reads
-the same way.
+That is a brushed line that glows over an interior that does not. Nothing is
+inherited between them: two surfaces, two finishes, each saying what it is. A
+`border:` on a `stack` is the same pairing — the face and the band.
 
 `elevation:`, `profile:` and `dim:` belong to the box rather than to any one
 surface of it, and work on a path as they do anywhere else.
@@ -237,70 +233,85 @@ means anything.
 
 ---
 
-## 5. Colour: two kinds, and the language enforces the difference
+## 5. Colour, and why it cannot paint on its own
 
-`albedo:` is reflectance — the fraction of incident light a surface returns.
-`emission:` is the chromaticity of something that makes its own light, plus a
-drive in multiples of diffuse white.
+A colour is a quantity of light. `#3f3f3f` does not say whether it is paint or
+a lamp, and the difference is the one the whole toolkit is built on, so nothing
+that draws will take a bare colour. What draws takes a **finish**: one surface,
+whole.
 
-**An element takes both.** They are the two terms of the rendering equation --
-`radiance = albedo * irradiance + emission` -- added rather than chosen
-between, so `albedo:#0a0a0a emission:#4fc3f7` is a dark window with a cyan lamp
-behind it, which is what an indicator physically is. They were exclusive for as
-long as emission was a *strength* multiplying the node's one colour: there was
-a single slot and two claimants.
+```
+{albedo:#3f3f3f}                            paint, and nothing else
+{albedo:#c8c8c8 material:polished-metal}    a colour and what it is made of
+{albedo:#0a0a0a emission:#4fc3f7 * 6}       a dark window with a lamp behind it
+indicator(#4fc3f7)                          the window, the lens and the lamp
+```
 
-A hex literal is not a colour until a property says what it is. `albedo:` holds
-it to **at most 0.9 linear** — nothing returns more light than fell on it — and
-pulls anything brighter or more saturated than a real material back to the
-ceiling, warning that you probably meant `emission:`. The ceiling is where the
-language will not be convenient, because a document that quietly accepted
-`#ff8a65` as paint would fork the model.
+Three fields, any subset, in any order. `albedo` is reflectance — the fraction
+of incident light the surface returns. `emission` is the light it makes, in the
+same units, and adds rather than replaces: `radiance = albedo * irradiance +
+emission`, which is why the third line is an indicator and not a compromise
+between the two. `material` is what it is made of; see §6.
 
-There is no floor. `albedo:#000000` is piano black, and it renders as black:
+**The ceiling is on `albedo` and nowhere else.** Nothing returns more light
+than fell on it, so anything above 0.9 linear is pulled back and reported —
+that is where the language will not be convenient, because a document that
+quietly accepted `#ff8a65` as paint would fork the model. A lamp has no ceiling
+at all; six times diffuse white is an ordinary indicator.
+
+There is no floor. `{albedo:#000000}` is piano black, and it renders as black:
 the SDR transform is the identity below its knee, so what you author is the
 pixel, all the way down. A very dark surface loses its diffuse shading, relief
 and occlusion — all of which scale with albedo — and reads entirely in its
 specular highlight, which is what piano black does in life. Give a dark panel
-a glossy `material:` rather than a lighter colour.
+a glossy material rather than a lighter colour.
+
+**Scaling a finish scales its light**, and leaves its paint where it is: a lens
+is as dark as it is whatever sits behind it, so a driven indicator and an idle
+one differ in exactly one term.
 
 ```
-emission:theme.accent_input            // lit, 6x diffuse white
-emission:theme.accent_input * 0.35     // the same lamp, turned down
-emission:#4fc3f7                       // a hex literal defaults to 6x
+finish:theme.accent_input              // the accent, lit
+finish:theme.accent_input * 0.35       // the same lamp, turned down
+finish:indicator(#4fc3f7)              // a lamp of your own, at the same drive
+finish:{emission:#4fc3f7 * 6}          // written out: six times diffuse white
 ```
 
-The reference strengths are 0.5 for a dim or idle indicator, 6 for a lit one,
-12 for an alarm. An emitter with no `material:` gets `lens`, which is what makes
-an idle indicator a dark tinted window rather than a flat colour.
+The reference drives are 0.5 for a dim or idle indicator, 6 for a lit one, 12
+for an alarm; `indicator()` uses 6 and gives the lens as well, which is what
+makes an idle indicator a dark tinted window rather than a flat colour.
 
 ### The theme namespace, in full
 
-| name | kind |
+Every entry is a finish, because a theme is a table of surfaces: the panel
+colour and the plastic it is made of are one decision.
+
+| name | what it is |
 | --- | --- |
-| `theme.bg_backdrop` | albedo `#27272d` |
-| `theme.bg_inset` | albedo `#2b2b31` |
-| `theme.bg` | albedo `#343434` |
-| `theme.bg_panel` | albedo `#3f3f3f` |
-| `theme.knob_surface` | albedo `#424648` |
-| `theme.text_label` | albedo `#9898a8` |
-| `theme.text_on_lit` | albedo `#343434` |
-| `theme.accent_input` | emission `#4fc3f7` |
-| `theme.accent_gr` | emission `#ff8a65` |
-| `theme.accent_output` | emission `#aed581` |
+| `theme.bg_backdrop` | `#27272d`, matte plastic |
+| `theme.bg_inset` | `#2b2b31`, matte plastic |
+| `theme.bg` | `#343434`, matte plastic |
+| `theme.bg_panel` | `#3f3f3f`, matte plastic |
+| `theme.knob_surface` | `#424648`, anodised aluminium |
+| `theme.text_label` | `#9898a8`, satin paint |
+| `theme.text_on_lit` | `#343434`, satin paint |
+| `theme.accent_input` | a `#4fc3f7` indicator: window, lens and lamp |
+| `theme.accent_gr` | a `#ff8a65` indicator |
+| `theme.accent_output` | a `#aed581` indicator |
 
-Ten names, and nothing else resolves. Note that the Rust theme's metal colours
-(`BARE_METAL`, `GOLD_METAL`, `COPPER_METAL`, `STEEL_METAL`) are **not** in this
-namespace, so a metal node's colour has to be written as a hex albedo — which
-the 0.9 ceiling constrains. See §6's warning about metals.
+Ten names, and nothing else resolves. An entry's terms are readable —
+`theme.knob_surface.albedo` is the colour without the anodising — which is how
+one colour is worn by several materials. Note that the Rust theme's metal
+colours (`BARE_METAL`, `GOLD_METAL`, `COPPER_METAL`, `STEEL_METAL`) are **not**
+in this namespace, and the 0.9 ceiling constrains what a document can write in
+their place. See §6's warning about metals.
 
-`palette` names your own colours, and the kind is declared because a bare hex
-hides which one it is:
+`palette` names your own finishes:
 
 ```
 palette {
-    chassis: albedo #343434
-    warning: emission #ff8a65
+    chassis: { albedo:#343434 material:matte-plastic }
+    warning: indicator(#ff8a65)
 }
 ```
 
@@ -310,11 +321,11 @@ Palette entries are evaluated per frame and may read the model.
 
 ## 6. Materials
 
-`material:` takes a bare name from the table. **The standard table, in full:**
+A finish's `material` takes a bare name from the table. **The standard table, in full:**
 
 | name | roughness | metallic | specular | |
 | --- | --- | --- | --- | --- |
-| `default` | 0.60 | 0 | 0.50 | what a node with no `material:` gets |
+| `default` | 0.60 | 0 | 0.50 | what a finish that names none gets |
 | `rubber` | 0.92 | 0 | 0.35 | |
 | `matte-plastic` | 0.75 | 0 | 0.50 | |
 | `satin-paint` | 0.55 | 0 | 0.50 | |
@@ -373,7 +384,7 @@ toolbar or button, 4px for a knob, -1px for a meter inset, -0.5px for a track.
 A recess is a negative elevation and a groove, not a darker colour:
 
 ```
-stack grow:1 albedo:theme.bg_inset elevation:-1px profile:groove(2px) { ... }
+stack grow:1 finish:theme.bg_inset elevation:-1px profile:groove(2px) { ... }
 ```
 
 Relief applies to text, paths and column series too, so a filled path can be
@@ -494,8 +505,8 @@ control shows display units, the range is the control's business: `range:-36db
 announce; `travel` is how a gesture reaches the value.
 
 ```
-stack size:(40, 40) radius:20px albedo:theme.knob_surface
-      material:anodised-aluminium elevation:4px profile:dome
+stack size:(40, 40) radius:20px elevation:4px profile:dome
+      finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
       id:cutoff bind:model.cutoff
       role:knob travel:vertical(120px) wheel:0.02
 ```
@@ -591,7 +602,7 @@ reach the property that interprets them. A misspelled `let` name therefore
 surfaces as "no material named `anodissed`" or as a wrong-kind error at the
 property, not as "no such variable".
 
-Note the asymmetry this leaves. A name that reaches `material:` is a *warning* —
+Note the asymmetry this leaves. A name that reaches `material` is a *warning* —
 the element shades as though nothing had been asked for and the scene draws —
 while the same typo reaching a property that wants a length or a colour is an
 error. So a misspelled variable is caught loudly in most positions and quietly
@@ -602,7 +613,7 @@ in that one; if a surface looks wrong and nothing failed, read the warnings.
 ## 12. What the language does not have
 
 No user-defined components, no functions of your own, no imports, no
-gradients (`albedo:` and `emission:` make solids), no per-corner radii, no text
+gradients (a finish's `albedo` is one colour), no per-corner radii, no text
 overflow or elision, and no animation beyond `t` with `sin` and `cos`. A
 document is a *view*; anything that wants more belongs in Rust, computed into
 the model before the document sees it.
