@@ -12,9 +12,8 @@ Three things per element:
 
 | | what it is | example |
 | --- | --- | --- |
-| **colour** | `Albedo` if it is a surface, `Emission` if it glows | `Albedo::hex(0x3f3f3f)` |
-| **material** | one const — how it responds to light | `material::ANODISED` |
-| **relief** | how proud it sits, and the shape of that | `elevation::KNOB`, `Profile::Dome` |
+| **finish** | one surface: what it returns, is made of, and makes | `theme::reflective(KNOB_SURFACE, material::ANODISED)` |
+| **relief** | how proud it sits, and the shape of that | `Relief::dome(elevation::KNOB)` |
 | **dim** | how far it and everything under it is turned down | `.dimmed(0.4)`, default 1.0 |
 
 ```rust
@@ -55,7 +54,20 @@ exactly zero on one and the swatch above holds.
 
 ---
 
-## 2. Colour
+## 2. Colour, and the surface it belongs to
+
+Three numbers describe a surface, and they travel together in a `Finish`: what
+it returns, what it is made of, and what light it makes. This section is the
+first and third; §3 is the second.
+
+```rust
+Finish { albedo: Brush, material: MaterialId, emission: Color }
+```
+
+Most of the time you do not write one out. `theme::reflective(albedo, mat)`
+pairs a colour with a substance, `theme::indicator(e)` returns the whole of a
+lit indicator, and a bare `Color` converts to plain paint in the default
+material.
 
 ### Albedo — the colour of a surface
 
@@ -123,15 +135,19 @@ A hue plus a strength in multiples of diffuse white. `Emission::hex` uses
 | `INDICATOR` | 6.0 | lit |
 | `ALARM` | 12.0 | hard driven: clipping, peak hold |
 
-Drive it from a signal with `.scaled(k)` or set it outright with `.at(n)`.
+Drive it from a signal with `.scaled(k)` or set it outright with `.at(n)`. Once
+it is part of a surface, driving it is `Finish::dimmed(k)`, which scales the
+light and leaves the window: a lens is as dark as it is whatever sits behind
+it, so a driven indicator and an idle one differ in exactly one term.
 
 Two things worth knowing:
 
 - **Emission is added to reflectance, not chosen instead of it.** A surface has
   both: `radiance = albedo * irradiance + emission`. So an indicator is a dark
-  window *and* a lamp, written as two separate colours —
-  `albedo:#0a0a0a emission:#4fc3f7` — and turning the lamp off leaves the
-  window exactly as it was.
+  window *and* a lamp —
+  `Finish::new(Color::hex(0x0a0a0a)).with_emission(ACCENT_INPUT.radiance())` —
+  and turning the lamp off leaves the window exactly as it was. That is what
+  `theme::indicator` returns, and why it returns one value.
 
   This used to be one colour and a strength, and the renderer applied a 15%
   `LENS_REFLECTANCE` to every emitter to synthesise a plausible dark albedo,
@@ -154,8 +170,7 @@ glows, a brushed rim on a plastic face:
 
 ```rust
 Node::fill(style, theme::BG_PANEL)
-    .bordered(Border::new(1.0, theme::lens(theme::ACCENT_INPUT))
-        .with_emission(theme::ACCENT_INPUT.radiance()))
+    .bordered(Border::new(1.0, theme::indicator(theme::ACCENT_INPUT)))
 
 Node::filled_path(style, cmds, theme::BG_PANEL)
     .stroked(Stroke::new(theme::indicator(theme::ACCENT_OUTPUT), 1.5))

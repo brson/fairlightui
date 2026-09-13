@@ -140,7 +140,7 @@ Those fourteen names are the whole element vocabulary. Anything else is
 `margin` `padding` `gap` `align` `justify` `grow` `shrink` `wrap` `aspect`
 `square` `place_x` `place_y` `clip` `visible`
 
-**Paint** — `albedo` `emission` `material` `radius` `border`
+**Paint** — `finish` `radius` `border`, and on a `path` `fill` and `stroke`
 
 **Relief** — `elevation` `profile` `dim`
 
@@ -588,10 +588,9 @@ Everywhere else a bare identifier after a property run is the start of a sibling
 element, and nothing but this list tells the two apart.
 
 **A property value is one expression.** Multi-value forms are tuples:
-`border:(1px, #4a4a4a)`, `stroke:(1.5px, theme.accent_output)`, `size:(40, 40)`,
-`padding:(8, 4)`. Where a tuple asks for a colour, a record naming any of
-`albedo`, `emission` and `material` may be given instead:
-`border:(1px, {albedo:#4a4a4a emission:#4fc3f7})`.
+`border:(1px, theme.bg_panel)`, `stroke:(1.5px, {albedo:#4a4a4a})`,
+`size:(40, 40)`, `padding:(8, 4)`. A tuple that asks for a finish takes a name
+or a record, the same as `finish:` does.
 
 **An element takes at most one positional argument, before every property.**
 `text "A" text "B"` is two elements only because of that rule.

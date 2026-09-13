@@ -238,7 +238,7 @@ Three drawing leaves, covering the rest of the paint vocabulary:
 
 ```
 text "RESPONSE" size:9px weight:700 tracking:1.0 finish:theme.text_label
-path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #aaaaaa) cap:round
+path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, {albedo:#aaaaaa}) cap:round
 columns data:model.waveform finish:theme.text_label
 ```
 
@@ -256,16 +256,16 @@ And the widget registry, which is the whole of `fairlightui-widgets` today:
 | `heading` | `heading` |
 
 The property vocabulary maps one-to-one onto `Style`, `Paint` and `Relief`,
-which is what keeps the language from inventing a second model of anything.
-`albedo`, `emission` and `material` describe a *surface* and land in a
-`Finish`; `elevation`, `profile` and `dim` describe the box and land on the
-node's `Relief`. See §3.4.
+which is what keeps the language from inventing a second model of anything. A
+property that paints takes a `Finish` -- `albedo`, `emission` and `material`
+are its *fields*, not properties of an element -- and `elevation`, `profile`
+and `dim` describe the box and land on the node's `Relief`. See §3.4.
 
 **Layout** — `w` `h` `size` `min_w` `min_h` `max_w` `max_h` `at` `pin` `pin_x`
 `margin` `padding` `gap` `align` `justify` `grow` `shrink` `wrap` `aspect`
 `square` `place_x` `place_y` `clip` `visible`
 
-**Paint** — `albedo` `emission` `material` `radius` `border`
+**Paint** — `finish` `radius` `border`, and on a `path` `fill` and `stroke`
 
 **Relief** — `elevation` `profile` `dim`
 
@@ -329,7 +329,7 @@ announces itself correctly and sweeps over 120 px because it said so:
 
 ```
 stack size:(40, 40) radius:20px elevation:4px profile:dome
-      finish:{albedo:theme.knob_surface.albedo material:anodised}
+      finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
       id:cutoff bind:model.cutoff
       role:knob travel:vertical(120px) wheel:0.02
 ```
@@ -906,7 +906,7 @@ path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
      h:80
 
 path d:"M 0,1 L 0.5,0 L 1,1 Z"
-     fill:theme.text_label stroke:(1px, #aaaaaa)
+     fill:theme.text_label stroke:(1px, {albedo:#aaaaaa})
      size:(10, 10)
 ```
 

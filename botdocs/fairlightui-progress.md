@@ -11,15 +11,16 @@ because it is the cheapest answer to "how big is this thing".
 
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 6930 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
-| `fairlightui-gpu` | 2230 | wgpu renderer and shaders |
+| `fairlightui-core` | 8520 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
+| `fairlightui-lang` | 4370 | the document language: lexer, parser, evaluator, element vocabulary, diagnostics |
+| `fairlightui-gpu` | 3850 | wgpu renderer and shaders |
+| `fairlightui-view` | 1460 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
 | `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
-| `fairlightui-widgets` | 1020 | theme, materials, knob, meters, sliders, panel, button |
-| `fairlightui-view` | 990 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
+| `fairlightui-widgets` | 1200 | theme, materials, knob, meters, sliders, panel, button |
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
-| `fairlightui-io` | 360 | the scene file format |
+| `fairlightui-io` | 390 | the scene file format |
 
-**351 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
+**575 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
 entire default dependency tree is still one crate: taffy.
 
 The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
@@ -1213,7 +1214,7 @@ constant. Four numbers were written out on both sides of the CPU/GPU boundary:
 | | |
 | --- | --- |
 | `lighting::LENS_REFLECTANCE` | how much of the key an indicator's lens returns |
-| `surface::DIELECTRIC_F0` | reflectance a dielectric's specular term is built on |
+| `material::DIELECTRIC_F0` | reflectance a dielectric's specular term is built on |
 | `output::START_COMPRESSION` | where the SDR tone curve stops being the identity |
 | `output::DESATURATION` | how hard it pulls toward the peak channel above that |
 

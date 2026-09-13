@@ -28,7 +28,8 @@ impl fairlightui_view::App for Mine {
         let mut b = Builder::new();
         let tree = b.build(Node::fill(Style::stack().fill(), theme::BG), |b| {
             fairlightui_widgets::knob(b, Knob {
-                id: Id::new("gain"), label: "GAIN", accent: theme::ACCENT_INPUT,
+                id: Id::new("gain"), label: "GAIN".into(),
+                accent: theme::indicator(theme::ACCENT_INPUT),
                 value: self.gain, size: 100.0, min_db: -36.0, max_db: 36.0,
             });
         });
