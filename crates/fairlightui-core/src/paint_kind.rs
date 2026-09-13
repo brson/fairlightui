@@ -203,9 +203,13 @@ impl From<Albedo> for crate::color::Brush {
     }
 }
 
-/// An emitter contributes its *chromaticity* to the display list; the strength
-/// travels separately on [`Surface::emissive`](crate::surface::Surface::emissive)
-/// so the renderer can multiply it by the material's emission.
+/// An emitter's *chromaticity* as paint, which is a hue and not a lamp.
+///
+/// There is deliberately no `From<Emission>` for
+/// [`Finish`](crate::finish::Finish). A finish carries both terms, so a silent
+/// conversion would have to guess how dark the window in front of the lamp is
+/// — and guessing bright is how an indicator becomes a sticker. Ask for the
+/// pair: `theme::indicator` knows the lens.
 impl From<Emission> for crate::color::Brush {
     fn from(e: Emission) -> Self {
         crate::color::Brush::Solid(e.chroma)

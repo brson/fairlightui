@@ -292,13 +292,17 @@ mod tests {
         let two = list.fitted(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
         for (a, b) in list.cmds.iter().zip(two.cmds.iter()) {
             if let (
-                Cmd::Rect { brush: b0, physical: p0, .. },
-                Cmd::Rect { brush: b1, physical: p1, .. },
+                Cmd::Rect { finish: f0, physical: p0, .. },
+                Cmd::Rect { finish: f1, physical: p1, .. },
             ) = (a, b)
             {
-                assert_eq!(b0, b1, "colour changed under zoom");
-                assert_eq!(p0.emission, p1.emission, "emission is light, not a length");
-                assert_eq!(p0.material, p1.material);
+                assert_eq!(f0.albedo, f1.albedo, "colour changed under zoom");
+                assert_eq!(f0.emission, f1.emission, "emission is light, not a length");
+                assert_eq!(f0.material, f1.material);
+                // `physical` is not compared: a bevel's width is a length and
+                // is *supposed* to scale, which `relief_keeps_its_shape_under_zoom`
+                // pins from the other side.
+                let _ = (p0, p1);
             }
         }
     }
@@ -354,7 +358,7 @@ mod tests {
                 std::sync::Arc::from(
                     [PathCmd::MoveTo(0.5, 0.5), PathCmd::LineTo(0.9, 0.5)].as_slice(),
                 ),
-                Stroke { brush: Brush::Solid(Color::WHITE), width: 2.0, cap: crate::node::LineCap::Round },
+                Stroke::new(Color::WHITE, 2.0).cap(crate::node::LineCap::Round),
             ));
         });
         let mut m = FixedMetrics::default();

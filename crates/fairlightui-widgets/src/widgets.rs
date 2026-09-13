@@ -16,12 +16,8 @@ use crate::theme::{self, elevation, material};
 pub fn panel(b: Build<'_>, style: Style, inset: bool) -> NodeId {
     let elev = if inset { -elevation::PANEL } else { elevation::PANEL };
     b.child(
-        Node::fill(style, theme::BG_PANEL).surface(Surface {
-            elevation: elev,
-            profile: Profile::Bevel(2.0),
-            material: material::PLASTIC,
-            ..Surface::FLAT
-        }),
+        Node::fill(style, theme::BG_PANEL).material(material::PLASTIC)
+        .surface(Surface { elevation: elev, profile: Profile::Bevel(2.0), ..Surface::FLAT }),
         |_| {},
     )
 }
@@ -35,12 +31,8 @@ pub fn panel_with(
 ) -> NodeId {
     let elev = if inset { -elevation::PANEL } else { elevation::PANEL };
     b.child(
-        Node::fill(style, theme::BG_PANEL).surface(Surface {
-            elevation: elev,
-            profile: Profile::Bevel(2.0),
-            material: material::PLASTIC,
-            ..Surface::FLAT
-        }),
+        Node::fill(style, theme::BG_PANEL).material(material::PLASTIC)
+        .surface(Surface { elevation: elev, profile: Profile::Bevel(2.0), ..Surface::FLAT }),
         f,
     )
 }
@@ -74,7 +66,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
     let size = k.size;
     let db = k.db().round() as i32;
     let readout = if db >= 0 { format!("+{db} dB") } else { format!("{db} dB") };
-    let readout_lamp = theme::indicator(k.accent.scaled(0.5), 0.0, Profile::Flat);
+    let readout_lamp = theme::indicator(k.accent.scaled(0.5));
 
     b.child(
         Node::new(
@@ -89,20 +81,15 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                     align: TextAlign::Center,
                     ..Default::default()
                 },
-                readout_lamp.window,
-            )
-            .surface(readout_lamp.surface));
+                readout_lamp,
+            ));
 
             b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
                 b.child(
                     Node::rounded(Style::stack().size(size, size), theme::KNOB_SURFACE, size / 2.0)
                         .id(k.id)
-                        .surface(Surface {
-                            elevation: elevation::KNOB,
-                            profile: Profile::Dome,
-                            material: material::ANODISED,
-                            ..Surface::FLAT
-                        })
+                        .material(material::ANODISED)
+                        .surface(Surface { elevation: elevation::KNOB, profile: Profile::Dome, ..Surface::FLAT })
                         .semantics(
                             Semantics::new(Role::Knob)
                                 .label(k.label.clone())
@@ -168,12 +155,8 @@ pub fn meter_bar(
 ) -> NodeId {
     let level = level.clamp(0.0, 1.0);
     b.child(
-        Node::fill(Style::stack().w(width).grow(0.0), theme::BG.darker(0.5)).surface(Surface {
-            elevation: elevation::TRACK,
-            profile: Profile::Groove(1.0),
-            material: MaterialId::DEFAULT,
-            ..Surface::FLAT
-        }),
+        Node::fill(Style::stack().w(width).grow(0.0), theme::BG.darker(0.5)).material(MaterialId::DEFAULT)
+        .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Surface::FLAT }),
         |b| {
             // Pinning the fill to the top or the bottom is what makes a
             // gain-reduction meter grow downward and a level meter upward.
@@ -196,12 +179,8 @@ pub fn meter_bar(
             // read as a lit bar rather than a coloured rectangle. On an SDR
             // display the output transform rolls it off; given headroom it
             // simply is brighter than the panel around it.
-            let lamp = theme::indicator(
-                accent.scaled(0.25 + level * 0.75),
-                elevation::TRACK,
-                Profile::Flat,
-            );
-            b.leaf(Node::fill(style, lamp.window).surface(lamp.surface));
+            let lamp = theme::indicator(accent.scaled(0.25 + level * 0.75));
+            b.leaf(Node::fill(style, lamp).surface(Surface::raised(elevation::TRACK)));
         },
     )
 }
@@ -305,12 +284,8 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                         theme::BG_INSET,
                         track_h / 2.0,
                     )
-                    .surface(Surface {
-                        elevation: elevation::TRACK,
-                        profile: Profile::Groove(1.0),
-                        material: MaterialId::DEFAULT,
-                        ..Surface::FLAT
-                    }),
+                    .material(MaterialId::DEFAULT)
+                    .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Surface::FLAT }),
                 );
 
                 // Detent dots. The Slint version could not give these ids, so
@@ -328,12 +303,8 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                             b.child(
                                 Node::rounded(style, theme::BG_PANEL, rim / 2.0)
                                     .id(r.id.indexed(i))
-                                    .surface(Surface {
-                                        elevation: elevation::DETENT_DOT,
-                                        profile: Profile::Dome,
-                                        material: material::PLASTIC,
-                                        ..Surface::FLAT
-                                    }),
+                                    .material(material::PLASTIC)
+                                    .surface(Surface { elevation: elevation::DETENT_DOT, profile: Profile::Dome, ..Surface::FLAT }),
                                 |b| {
                                     let inset = (rim - dot) / 2.0;
                                     b.leaf(Node::rounded(
@@ -427,9 +398,11 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
                 .at_frac_x(t.frac.clamp(0.0, 1.0), (t.row_h - t.size) / 2.0)
                 .size(t.size, t.size);
             style.margin = Edges { left: -t.size / 2.0, ..Edges::ZERO };
-            let lamp =
-                theme::indicator(t.color.scaled(0.4), elevation::SLIDER_THUMB, Profile::Dome);
-            b.leaf(Node::rounded(style, lamp.window, t.size / 2.0).surface(lamp.surface));
+            let lamp = theme::indicator(t.color.scaled(0.4));
+            b.leaf(
+                Node::rounded(style, lamp, t.size / 2.0)
+                    .surface(Surface::dome(elevation::SLIDER_THUMB)),
+            );
         },
     );
 }
@@ -477,12 +450,8 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
                     theme::BG_INSET,
                     track_h / 2.0,
                 )
-                .surface(Surface {
-                    elevation: elevation::TRACK,
-                    profile: Profile::Groove(1.0),
-                    material: MaterialId::DEFAULT,
-                    ..Surface::FLAT
-                }),
+                .material(MaterialId::DEFAULT)
+                .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Surface::FLAT }),
             );
 
             travelling_thumb(
@@ -529,21 +498,21 @@ pub fn toolbar_button(
     // One branch on `active`, not two: the colour and the surface are the same
     // decision, and they used to be taken separately at opposite ends of the
     // call.
-    let (bg, surf): (Brush, Surface) = if active {
-        let lamp =
-            theme::indicator(theme::ACCENT_INPUT.scaled(0.35), elevation::BUTTON, Profile::Bevel(1.5));
-        (lamp.window.into(), lamp.surface)
+    let face: Finish = if active {
+        theme::indicator(theme::ACCENT_INPUT.scaled(0.35))
     } else {
-        (
-            theme::BG_INSET.into(),
-            theme::reflective(material::PLASTIC, elevation::BUTTON, Profile::Bevel(1.5)),
-        )
+        theme::reflective(theme::BG_INSET, material::PLASTIC)
+    };
+    let relief = Surface {
+        elevation: elevation::BUTTON,
+        profile: Profile::Bevel(1.5),
+        ..Surface::FLAT
     };
     let fg = if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL };
     b.child(
-        Node::rounded(Style::stack().size(60.0 * s, 28.0 * s), bg, 4.0 * s)
+        Node::rounded(Style::stack().size(60.0 * s, 28.0 * s), face, 4.0 * s)
             .id(id)
-            .surface(surf)
+            .surface(relief)
             .semantics(Semantics::new(Role::Button).label(text.clone()).actions(Actions::ACTIVATE)),
         |b| {
             b.leaf(Node::text(
@@ -562,7 +531,7 @@ pub fn toolbar_button(
 }
 
 /// A centered section heading.
-pub fn heading(b: Build<'_>, text: impl Into<Str>, size: f32, color: impl Into<Color>, tracking: f32) {
+pub fn heading(b: Build<'_>, text: impl Into<Str>, size: f32, finish: impl Into<Finish>, tracking: f32) {
     b.leaf(Node::text(
         Style::stack(),
         TextSpec {
@@ -571,7 +540,7 @@ pub fn heading(b: Build<'_>, text: impl Into<Str>, size: f32, color: impl Into<C
             align: TextAlign::Center,
             ..Default::default()
         },
-        color,
+        finish,
     ));
 }
 
@@ -635,16 +604,18 @@ mod tests {
             200.0,
             200.0,
         );
-        let body = list
+        let (body, finish) = list
             .cmds
             .iter()
             .find_map(|c| match c {
-                Cmd::Rect { physical, radius, .. } if !radius.is_zero() => Some(*physical),
+                Cmd::Rect { physical, finish, radius, .. } if !radius.is_zero() => {
+                    Some((*physical, *finish))
+                }
                 _ => None,
             })
             .expect("knob body");
         assert_eq!(body.profile, Profile::Dome);
-        assert_eq!(body.material, material::ANODISED);
+        assert_eq!(finish.material, material::ANODISED);
         assert_eq!(body.elevation, elevation::KNOB);
     }
 
@@ -746,7 +717,7 @@ mod tests {
             .cmds
             .iter()
             .find_map(|c| match c {
-                Cmd::Rect { physical, .. } => Some(physical.material),
+                Cmd::Rect { finish, .. } => Some(finish.material),
                 _ => None,
             })
             .unwrap();

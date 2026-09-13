@@ -53,10 +53,10 @@ macro_rules! gpu_test {
 }
 
 /// A scene with a single full-viewport rect of the given colour and surface.
-fn one_rect(color: Color, surface: Surface) -> DisplayList {
+fn one_rect(finish: impl Into<Finish>, surface: Surface) -> DisplayList {
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
-        b.leaf(Node::fill(Style::inset_fill(0.0), color).surface(surface));
+        b.leaf(Node::fill(Style::inset_fill(0.0), finish).surface(surface));
     });
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
@@ -345,7 +345,7 @@ fn a_pooled_target_carries_nothing_from_the_frame_before() {
         let alone = shot(&mut r, &plain, OutputTransform::Sdr).pixel(W / 2, H / 2);
 
         // Now dirty the grain buffer, then draw the plain frame again.
-        let _ = shot(&mut r, &one_rect(colour, Surface::FLAT.with_material(brushed)), OutputTransform::Sdr);
+        let _ = shot(&mut r, &one_rect(Finish::new(colour).with_material(brushed), Surface::FLAT), OutputTransform::Sdr);
         let after = shot(&mut r, &plain, OutputTransform::Sdr).pixel(W / 2, H / 2);
 
         assert_eq!(alone, after, "a plain frame inherited the grain of the one before it");
@@ -375,7 +375,7 @@ fn the_two_hdr_rolloffs_agree() {
                 // eight bits would hide exactly the range this exists for.
                 let gpu = centre_linear_as(
                     &mut r,
-                    &one_rect(a, Surface::FLAT.with_emission(a.scale(strength))),
+                    &one_rect(Finish::new(a).with_emission(a.scale(strength)), Surface::FLAT),
                     1.0,
                     rig,
                     t,
@@ -471,7 +471,7 @@ fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
                 OutputTransform::Sdr.apply(shade_flat(colour, m, Color::BLACK, &Lighting::STUDIO)).to_srgb8();
             let img = shot(
                 &mut r,
-                &one_rect(colour, Surface::FLAT.with_material(id)),
+                &one_rect(Finish::new(colour).with_material(id), Surface::FLAT),
                 OutputTransform::Sdr,
             );
             let gpu = img.pixel(W / 2, H / 2);
@@ -506,7 +506,7 @@ fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
     // the grain really is perpendicular, so those pixels must differ, or a
     // renderer ignoring the grain entirely would satisfy the first assertion.
     gpu_test!(r, {
-        let list = one_rect(Color::hex(0xb8b8b8), Surface::FLAT.with_material(TURNED));
+        let list = one_rect(Finish::new(Color::hex(0xb8b8b8)).with_material(TURNED), Surface::FLAT);
         let img = shot(&mut r, &list, OutputTransform::Sdr);
         // A pixel's centre sits at a half integer, so the one diametrically
         // opposite `(x, y)` in a full-bleed rect is `(W - 1 - x, H - 1 - y)`.
@@ -534,7 +534,7 @@ fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
         // the one brushed along x. Without the half turn the two swap, which
         // turns a knob cap's ring into a starburst and nothing else notices.
         let mut at = |id| {
-            let list = one_rect(Color::hex(0xb8b8b8), Surface::FLAT.with_material(id));
+            let list = one_rect(Finish::new(Color::hex(0xb8b8b8)).with_material(id), Surface::FLAT);
             shot(&mut r, &list, OutputTransform::Sdr).pixel(W / 2 + d, H / 2)
         };
         let (perpendicular, parallel) = (at(BRUSHED[2]), at(BRUSHED[0]));
@@ -584,7 +584,7 @@ fn an_emissive_surface_is_brighter_than_the_same_colour_unlit() {
         let plain = shot(&mut r, &one_rect(c, Surface::FLAT), OutputTransform::Sdr);
         let lit = shot(
             &mut r,
-            &one_rect(c, Surface::FLAT.with_material(MaterialId(1)).with_emission(Color::WHITE.scale(6.0))),
+            &one_rect(Finish::new(c).with_material(MaterialId(1)).with_emission(Color::WHITE.scale(6.0)), Surface::FLAT),
             OutputTransform::Sdr,
         );
         let a = plain.pixel(W / 2, H / 2);
@@ -604,8 +604,10 @@ fn headroom_buys_a_brighter_emitter() {
     // The same scene on two displays. The one with headroom must show more.
     gpu_test!(r, {
         let list = one_rect(
-            Color::hex(0x9898a8),
-            Surface::FLAT.with_material(MaterialId(1)).with_emission(Color::WHITE.scale(6.0)),
+            Finish::new(Color::hex(0x9898a8))
+                .with_material(MaterialId(1))
+                .with_emission(Color::WHITE.scale(6.0)),
+            Surface::FLAT,
         );
         let sdr = shot(&mut r, &list, OutputTransform::Sdr);
         let hdr = shot(&mut r, &list, OutputTransform::Hdr { headroom: 4.0 });
@@ -905,7 +907,7 @@ fn one_path(cmds: &[PathCmd], width: f32, color: Color) -> DisplayList {
         b.leaf(Node::path(
             Style::inset_fill(0.0),
             owned.clone(),
-            Stroke { brush: Brush::Solid(color), width, cap: LineCap::Round },
+            Stroke::new(color, width).cap(LineCap::Round),
         ));
     });
     let mut m = FixedMetrics::default();
@@ -1032,7 +1034,7 @@ fn a_stroke_outside_its_clip_is_not_drawn() {
                 b.leaf(Node::path(
                     Style::stack().at(0.0, 0.0).size(W as f32, H as f32),
                     cmds.clone(),
-                    Stroke { brush: Brush::Solid(Color::WHITE), width: 3.0, cap: LineCap::Round },
+                    Stroke::new(Color::WHITE, 3.0).cap(LineCap::Round),
                 ));
             });
         });
@@ -1070,7 +1072,7 @@ fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
             b.leaf(Node::path(
                 Style::stack().at(0.0, 0.0).size(W as f32, H as f32),
                 cmds.clone(),
-                Stroke { brush: Brush::Solid(Color::WHITE), width: 2.0, cap: LineCap::Round },
+                Stroke::new(Color::WHITE, 2.0).cap(LineCap::Round),
             ));
         });
         let mut m = FixedMetrics::default();
@@ -1297,7 +1299,7 @@ fn a_column_series_emits_and_blooms_like_a_rect() {
                         owned,
                         Color::hex(0x8ad8ff),
                     )
-                    .surface(Surface::FLAT.with_emission(Color::hex(0x8ad8ff).scale(strength))),
+                    .emission(Color::hex(0x8ad8ff).scale(strength)),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -1624,12 +1626,12 @@ fn a_sub_pixel_filled_bar_never_disappears_whatever_its_position() {
 /// real case and because blending against nothing hides what blending does. The
 /// two colours match so that the blended albedo is the same whatever the alpha,
 /// which leaves the G-buffer as the only thing the alpha can change.
-fn over_backdrop(alpha: f32, surface: Surface) -> DisplayList {
+fn over_backdrop(alpha: f32, fin: Finish) -> DisplayList {
     let mut b = Builder::new();
     let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x9898a8)), |b| {
         let mut c = Color::hex(0x9898a8);
         c.a = alpha;
-        b.leaf(Node::fill(Style::inset_fill(0.0), c).surface(surface));
+        b.leaf(Node::fill(Style::inset_fill(0.0), fin.with_albedo(c)));
     });
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
@@ -1642,12 +1644,12 @@ fn over_backdrop(alpha: f32, surface: Surface) -> DisplayList {
 /// the albedo still by matching the backdrop colour means coverage there is
 /// always 1, which is exactly the condition under which the G-buffer needs no
 /// unmixing -- so a bug that only appears below full coverage passes it.
-fn over_clear(alpha: f32, surface: Surface) -> DisplayList {
+fn over_clear(alpha: f32, fin: Finish) -> DisplayList {
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
         let mut c = Color::hex(0x9898a8);
         c.a = alpha;
-        b.leaf(Node::fill(Style::inset_fill(0.0), c).surface(surface));
+        b.leaf(Node::fill(Style::inset_fill(0.0), fin.with_albedo(c)));
     });
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
@@ -1672,7 +1674,7 @@ fn centre_light(r: &mut Renderer, list: &DisplayList) -> f32 {
 /// 0.25 when it is premultiplied and then blended again.
 fn emission_ratio(
     r: &mut Renderer,
-    scene: impl Fn(f32, Surface) -> DisplayList,
+    scene: impl Fn(f32, Finish) -> DisplayList,
 ) -> f32 {
     // Emission of 1.0, not the 6.0 an indicator uses: at 6x an 8-bit target
     // clamps and the ratio being measured stops being a ratio.
@@ -1680,8 +1682,8 @@ fn emission_ratio(
     // lens returns only 15% of what falls on it, so swapping emission in also
     // swaps the diffuse term, and a difference against a non-emissive surface
     // would measure both. Both members of each pair are lenses now.
-    let lit = Surface::FLAT.with_emission(Color::WHITE.scale(0.25));
-    let off = Surface::FLAT.with_emission(Color::WHITE.scale(0.01));
+    let lit = Finish::NONE.with_emission(Color::WHITE.scale(0.25));
+    let off = Finish::NONE.with_emission(Color::WHITE.scale(0.01));
     let full = centre_light(r, &scene(1.0, lit)) - centre_light(r, &scene(1.0, off));
     let half = centre_light(r, &scene(0.5, lit)) - centre_light(r, &scene(0.5, off));
     assert!(full > 0.5, "the emitter did nothing: {full}");
@@ -1690,36 +1692,31 @@ fn emission_ratio(
 
 /// The same backdrop colour under a filled path and under a fat stroke, so the
 /// blended albedo does not move with the alpha and only the G-buffer can.
-fn emissive_shape(alpha: f32, surface: Surface, stroked: bool) -> DisplayList {
+fn emissive_shape(alpha: f32, fin: Finish, stroked: bool) -> DisplayList {
     let mut c = Color::hex(0x9898a8);
     c.a = alpha;
+    let fin = fin.with_albedo(c);
     let mut b = Builder::new();
     let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x9898a8)), |b| {
         if stroked {
-            b.leaf(
-                Node::path(
-                    Style::inset_fill(0.0),
-                    [PathCmd::MoveTo(0.0, 0.5), PathCmd::LineTo(1.0, 0.5)].as_slice(),
-                    Stroke::new(c, 30.0),
-                )
-                .surface(surface),
-            );
+            b.leaf(Node::path(
+                Style::inset_fill(0.0),
+                [PathCmd::MoveTo(0.0, 0.5), PathCmd::LineTo(1.0, 0.5)].as_slice(),
+                Stroke::new(fin, 30.0),
+            ));
         } else {
-            b.leaf(
-                Node::filled_path(
-                    Style::inset_fill(0.0),
-                    [
-                        PathCmd::MoveTo(0.1, 0.1),
-                        PathCmd::LineTo(0.9, 0.1),
-                        PathCmd::LineTo(0.9, 0.9),
-                        PathCmd::LineTo(0.1, 0.9),
-                        PathCmd::Close,
-                    ]
-                    .as_slice(),
-                    c,
-                )
-                .surface(surface),
-            );
+            b.leaf(Node::filled_path(
+                Style::inset_fill(0.0),
+                [
+                    PathCmd::MoveTo(0.1, 0.1),
+                    PathCmd::LineTo(0.9, 0.1),
+                    PathCmd::LineTo(0.9, 0.9),
+                    PathCmd::LineTo(0.1, 0.9),
+                    PathCmd::Close,
+                ]
+                .as_slice(),
+                fin,
+            ));
         }
     });
     let mut m = FixedMetrics::default();
@@ -1797,7 +1794,7 @@ fn an_emitter_does_not_darken_the_pixels_it_only_partly_covers() {
             let tree = b.build(Node::fill(Style::stack().fill(), panel), |b| {
                 b.leaf(
                     Node::fill(Style::inset_fill(0.0), c)
-                        .surface(Surface::FLAT.with_emission(Color::WHITE.scale(0.25))),
+                        .emission(Color::WHITE.scale(0.25)),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -1851,6 +1848,138 @@ fn every_primitive_writes_the_gbuffer_straight_not_premultiplied() {
     });
 }
 
+/// A square filled and outlined by one path node, so the interior and the
+/// outline are the same node's two surfaces.
+///
+/// The outline is a stroke on the square's own contour: it straddles the
+/// boundary, so a pixel just outside it is stroke and nothing else.
+fn ringed_square(interior: Color, ring: Option<Color>) -> DisplayList {
+    let mut stroke = Stroke::new(Color::hex(0x9898a8), 10.0);
+    if let Some(light) = ring {
+        stroke = stroke.with_emission(light);
+    }
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x101010)), |b| {
+        b.leaf(
+            Node::filled_path(
+                Style::inset_fill(0.0),
+                [
+                    PathCmd::MoveTo(0.25, 0.25),
+                    PathCmd::LineTo(0.75, 0.25),
+                    PathCmd::LineTo(0.75, 0.75),
+                    PathCmd::LineTo(0.25, 0.75),
+                    PathCmd::Close,
+                ]
+                .as_slice(),
+                Color::hex(0x9898a8),
+            )
+            // `.emission` writes every surface the node draws, so the
+            // stroke goes on after it: the last word about the outline is the
+            // outline's own.
+            .emission(interior)
+            .stroked(stroke),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// The same pairing on a rect: a panel inset from the frame, with a border
+/// band inside its own edge.
+fn ringed_panel(interior: Color, ring: Option<Color>) -> DisplayList {
+    let mut border = Border::new(6.0, Color::hex(0x9898a8));
+    if let Some(light) = ring {
+        border = border.with_emission(light);
+    }
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x101010)), |b| {
+        b.leaf(
+            Node::fill(Style::inset_fill(8.0), Color::hex(0x9898a8))
+                .emission(interior)
+                .bordered(border),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// Bloom off, so a glow measured at one point is that point's own light and
+/// not its neighbour's spread over it.
+fn unspread() -> Lighting {
+    Lighting { bloom_strength: 0.0, ..Lighting::STUDIO }
+}
+
+#[test]
+fn an_outline_and_the_surface_it_rings_emit_separately() {
+    // A node has one emission and draws two surfaces, so until a border and a
+    // stroke could state their own there was no lit ring around an unlit panel
+    // -- and no matte pointer over a lit dial either. Both directions are
+    // measured, because a change that lit everything would pass the first.
+    //
+    // `ringed_square` strokes a square 16 px in from each edge of a 64 px
+    // frame: y=11 is outside the fill and inside the 10 px stroke, y=32 is deep
+    // in the interior. `ringed_panel` borders a panel inset by 8: y=11 is in
+    // the 6 px band, y=32 again the interior.
+    gpu_test!(r, {
+        let lit = Color::WHITE.scale(6.0);
+        for (what, scene) in [
+            ("a stroke", &ringed_square as &dyn Fn(Color, Option<Color>) -> DisplayList),
+            ("a border", &ringed_panel),
+        ] {
+            let matte = shot_lit(&mut r, &scene(Color::BLACK, None), unspread());
+            let ring = shot_lit(&mut r, &scene(Color::BLACK, Some(lit)), unspread());
+            let inside = shot_lit(&mut r, &scene(lit, Some(Color::BLACK)), unspread());
+
+            assert!(
+                lum(&ring, 32, 11) > lum(&matte, 32, 11) + 30,
+                "{what} that stated a light did not glow: {} then {}",
+                lum(&matte, 32, 11),
+                lum(&ring, 32, 11)
+            );
+            assert_eq!(
+                lum(&ring, 32, 32),
+                lum(&matte, 32, 32),
+                "{what}'s light reached the surface it rings"
+            );
+
+            assert!(
+                lum(&inside, 32, 32) > lum(&matte, 32, 32) + 30,
+                "the surface {what} rings did not glow"
+            );
+            assert_eq!(
+                lum(&inside, 32, 11),
+                lum(&matte, 32, 11),
+                "{what} that stated darkness glowed with its node anyway"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_lamp_lit_all_over_glows_on_both_its_surfaces() {
+    // The common case, and the one the node's single emission used to serve:
+    // every surface says the same thing. `Node::emission` writes them both, so
+    // this is one call at the authoring end and two finishes at this one.
+    gpu_test!(r, {
+        let lit = Color::WHITE.scale(6.0);
+        for (what, scene) in [
+            ("a stroke", &ringed_square as &dyn Fn(Color, Option<Color>) -> DisplayList),
+            ("a border", &ringed_panel),
+        ] {
+            let matte = shot_lit(&mut r, &scene(Color::BLACK, None), unspread());
+            let all = shot_lit(&mut r, &scene(lit, Some(lit)), unspread());
+            for y in [11, 32] {
+                assert!(
+                    lum(&all, 32, y) > lum(&matte, 32, y) + 30,
+                    "{what}: row {y} stayed dark on a lamp that is lit all over"
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
     // The G-buffer carries *quantities* -- an elevation in pixels, an emission
@@ -1865,8 +1994,8 @@ fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
         // while an emitter's diffuse was crushed to 15% by the lens factor --
         // that is gone, so the reflected term is now the full albedo and the
         // headroom above it is much smaller.
-        let emitter = Surface::FLAT.with_emission(Color::WHITE.scale(0.25));
-        let idle = Surface::FLAT.with_emission(Color::WHITE.scale(0.01));
+        let emitter = Finish::NONE.with_emission(Color::WHITE.scale(0.25));
+        let idle = Finish::NONE.with_emission(Color::WHITE.scale(0.01));
         // Linear output transform *and* an sRGB decode on readback: the target
         // is `Rgba8UnormSrgb`, so the hardware encodes on write and a ratio
         // taken over the raw bytes is not a ratio of light.
@@ -1874,7 +2003,7 @@ fn a_partly_transparent_emitter_emits_in_proportion_to_its_alpha() {
             let c = v as f32 / 255.0;
             if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         };
-        let lum = |a: f32, s: Surface, r: &mut Renderer| {
+        let lum = |a: f32, s: Finish, r: &mut Renderer| {
             let p = pixel(&shot(r, &over_backdrop(a, s), OutputTransform::Linear), W / 2, H / 2);
             decode(p[0]) + decode(p[1]) + decode(p[2])
         };
@@ -2205,7 +2334,7 @@ fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
                 );
                 b.leaf(
                     Node::fill(Style::stack().at(24.0, y).size(16.0, 5.0), Color::hex(0x9898a8))
-                        .surface(Surface::FLAT.with_emission(Color::hex(0x9898a8).scale(strength))),
+                        .emission(Color::hex(0x9898a8).scale(strength)),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -2388,7 +2517,7 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
                     t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig)).to_srgb8();
                 let img = shot_lit_as(
                     &mut r,
-                    &one_rect(a, Surface::FLAT.with_emission(a.scale(strength))),
+                    &one_rect(Finish::new(a).with_emission(a.scale(strength)), Surface::FLAT),
                     rig,
                     t,
                 );
@@ -2412,7 +2541,7 @@ fn lamp(strength: f32) -> DisplayList {
     let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
         b.leaf(
             Node::fill(Style::stack().at(24.0, 28.0).size(16.0, 8.0), Color::hex(0x4fc3f7))
-                .surface(Surface::FLAT.with_material(MaterialId(1)).with_emission(Color::WHITE.scale(strength))),
+                .material(MaterialId(1)).emission(Color::WHITE.scale(strength)),
         );
     });
     let mut m = FixedMetrics::default();
@@ -2452,7 +2581,7 @@ fn a_stroked_path_blooms_like_any_other_emitter() {
     // `emissive_shape` lays a 30px stroke across the middle of a 64px canvas,
     // so row 58 is clear of it and of its antialiasing.
     gpu_test!(r, {
-        let list = emissive_shape(1.0, Surface::FLAT.with_emission(Color::WHITE.scale(8.0)), true);
+        let list = emissive_shape(1.0, Finish::NONE.with_emission(Color::WHITE.scale(8.0)), true);
         let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
         let on = shot_lit(&mut r, &list, Lighting::STUDIO);
         let (x, y) = (W / 2, 58);
@@ -2531,7 +2660,7 @@ fn a_glow_falls_off_smoothly_and_has_no_edge() {
         let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
             b.leaf(
                 Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
-                    .surface(Surface::FLAT.with_emission(Color::hex(0x9898a8).scale(30.0))),
+                    .emission(Color::hex(0x9898a8).scale(30.0)),
             );
         });
         let mut m = FixedMetrics::default();
@@ -2595,7 +2724,7 @@ fn comb(size: u32, phase: f32) -> DisplayList {
         while x < size as f32 - 40.0 {
             b.leaf(
                 Node::fill(Style::stack().at(x, 40.0).size(1.0, size as f32 - 80.0), Color::hex(0x9898a8))
-                    .surface(Surface::FLAT.with_emission(Color::WHITE.scale(30.0))),
+                    .emission(Color::WHITE.scale(30.0)),
             );
             x += 4.0;
         }
@@ -2674,7 +2803,7 @@ fn a_larger_window_does_not_glow_harder() {
                         Style::stack().at(s as f32 / 2.0 - e / 2.0, s as f32 / 2.0 - e / 2.0).size(e, e),
                         Color::hex(0x9898a8),
                     )
-                    .surface(Surface::FLAT.with_emission(Color::WHITE.scale(30.0))),
+                    .emission(Color::WHITE.scale(30.0)),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -2715,7 +2844,7 @@ fn a_wider_radius_spreads_the_glow_further() {
         let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
             b.leaf(
                 Node::fill(Style::stack().at(120.0, 120.0).size(16.0, 16.0), Color::hex(0x9898a8))
-                    .surface(Surface::FLAT.with_emission(Color::hex(0x9898a8).scale(30.0))),
+                    .emission(Color::hex(0x9898a8).scale(30.0)),
             );
         });
         let mut m = FixedMetrics::default();

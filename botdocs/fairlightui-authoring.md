@@ -18,9 +18,14 @@ Three things per element:
 | **dim** | how far it and everything under it is turned down | `.dimmed(0.4)`, default 1.0 |
 
 ```rust
-Node::rounded(style, theme::KNOB_SURFACE, size / 2.0)
-    .surface(theme::reflective(material::ANODISED, elevation::KNOB, Profile::Dome))
+Node::rounded(style, theme::reflective(theme::KNOB_SURFACE, material::ANODISED), size / 2.0)
+    .surface(Surface::dome(elevation::KNOB))
 ```
+
+Colour, material and light travel together in a `Finish`, because they describe
+one *surface*; relief and dim go on the node's `Surface`, because they describe
+its box and compose down the tree. A node with a border or a stroke draws two
+surfaces and carries two finishes -- see §2.
 
 Twice globally, once each: the lighting rig and the material table.
 
@@ -140,6 +145,27 @@ Two things worth knowing:
   authored value where there is headroom. You write what the thing *is*; the
   pipeline decides what that becomes.
 
+### An element that draws two surfaces
+
+A rect with a border draws a face and a band; a path with a fill and a stroke
+draws an interior and an outline. Each is a surface, so each carries its own
+`Finish` -- a lit ring around an unlit panel, a matte pointer over a dial that
+glows, a brushed rim on a plastic face:
+
+```rust
+Node::fill(style, theme::BG_PANEL)
+    .bordered(Border::new(1.0, theme::lens(theme::ACCENT_INPUT))
+        .with_emission(theme::ACCENT_INPUT.radiance()))
+
+Node::filled_path(style, cmds, theme::BG_PANEL)
+    .stroked(Stroke::new(theme::indicator(theme::ACCENT_OUTPUT), 1.5))
+```
+
+`Node::emission(c)` and `Node::material(m)` write *every* surface the node
+draws, which is what a lamp lit all over wants and what the node's single
+emission used to mean. Give an outline a light of its own after them, since
+they write over what it holds.
+
 ---
 
 ## 3. Material
@@ -161,7 +187,9 @@ Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 
 - **`anisotropy` and `grain`** — brushed and turned metal. See below.
 
 Emission is *not* here. A material describes how a surface responds to light
-that arrives; emission is light it makes. That lives on the node.
+that arrives; emission is light it makes. The two sit side by side in a
+`Finish` rather than one inside the other, which is what lets one lens serve
+every brightness.
 
 ### Brushed and turned: the grain
 
@@ -222,8 +250,12 @@ slightly odd highlight.
 ## 4. Relief
 
 ```rust
-theme::reflective(material::ANODISED, elevation::KNOB, Profile::Dome)
-theme::emissive(strength, elevation::TRACK, Profile::Groove(1.0))
+Node::rounded(style, theme::reflective(theme::KNOB_SURFACE, material::ANODISED), r)
+    .surface(Surface::dome(elevation::KNOB))
+
+Node::fill(style, theme::indicator(theme::ACCENT_INPUT))
+    .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0),
+                       ..Surface::FLAT })
 ```
 
 - **`elevation`** — logical pixels above the parent's plane. It *accumulates*
@@ -321,7 +353,9 @@ envelope, an indicator line. Those are tens to hundreds of segments and cheap.
 **Relief applies to all of them.** A path and a column series carry a `Surface`
 like anything else, so a filled shape can be engraved or a waveform can sit
 proud of its inset. That is the point of the toolkit and it is easy to forget
-for anything that is not a rectangle.
+for anything that is not a rectangle. Relief is the node's; paint, material and
+light are each surface's, so a path's outline can glow over an interior that
+does not.
 
 ---
 

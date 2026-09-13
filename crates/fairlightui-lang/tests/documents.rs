@@ -10,6 +10,7 @@ use fairlightui_core::node::Id;
 use fairlightui_core::semantics::{Actions, Role};
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_core::ui::{Action, Ui};
+use fairlightui_core::color::Color;
 use fairlightui_lang::{Document, Value};
 
 fn open(name: &str) -> Document {
@@ -226,7 +227,7 @@ fn the_selected_tab_is_the_lit_one() {
             .cmds
             .iter()
             .filter(|c| c.id().is_some_and(|i| (0..3).any(|k| i == Id::new("btn").indexed(k))))
-            .filter(|c| c.physical().is_some_and(|p| p.emission.r + p.emission.g + p.emission.b > 0.0))
+            .filter(|c| c.finishes().any(|f| f.emits()))
             .count()
     };
     let mut doc = open("compressor.fui");
@@ -422,12 +423,14 @@ fn a_surface_can_be_both_paint_and_light() {
     let mut of = |src: &str| {
         let d = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
         let s = d.scene(0.0, &mut m).unwrap();
-        s.display.cmds.iter().find_map(|c| c.physical()).expect("a surface")
+        s.display.cmds.iter().find_map(|c| c.finishes().next()).expect("a surface")
     };
     let lit = of("scene 40 x 40 { stack pin:0 albedo:#0a0a0a emission:#4fc3f7 }");
     let dark = of("scene 40 x 40 { stack pin:0 albedo:#0a0a0a }");
     assert!(lit.emission.b > 1.0, "the lamp is not lit: {:?}", lit.emission);
     assert_eq!(dark.emission.b, 0.0, "an unlit window should make no light");
+    // And the paint is untouched by the light, which is what two terms means.
+    assert_eq!(lit.solid(), dark.solid());
 }
 
 #[test]
@@ -452,12 +455,128 @@ fn an_emission_hue_on_a_path_is_the_colour_it_glows() {
         );
         let d = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
         let s = d.scene(0.0, &mut m).unwrap();
-        s.display.cmds.iter().find_map(|c| c.physical()).expect("a surface").emission
+        s.display.cmds.iter().find_map(|c| c.finishes().next()).expect("a surface").emission
     };
     let red = of("#ff0000");
     let cyan = of("#4fc3f7");
     assert!(red.r > red.b, "the red lamp is not red: {red:?}");
     assert!(cyan.b > cyan.r, "the cyan lamp is not cyan: {cyan:?}");
+}
+
+/// A document with an `emission` palette entry and one shape drawn from it.
+fn lit_outline(shape: &str) -> Vec<fairlightui_core::display::Cmd> {
+    let src = format!(
+        "palette {{\n\
+         \x20   em_ring: emission #4fc3f7\n\
+         }}\n\
+         scene 40 x 40 {{ {shape} }}"
+    );
+    let d = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = FixedMetrics::default();
+    d.scene(0.0, &mut m).unwrap().display.cmds.clone()
+}
+
+#[test]
+fn a_stroke_can_glow_while_the_path_it_outlines_does_not() {
+    // Two surfaces on one node, so two finishes: the third element of the
+    // tuple is the stroke's own light, and the interior stays as dark as it
+    // was painted.
+    use fairlightui_core::display::Cmd;
+    let cmds = lit_outline(
+        r#"path pin:0 d:"M 0.1,0.5 L 0.9,0.5" fill:#202020 stroke:(6px, #aaaaaa, em_ring)"#,
+    );
+    let (fill, stroke) = cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Path { fill, stroke, .. } => {
+                Some((fill.expect("a fill"), stroke.expect("a stroke")))
+            }
+            _ => None,
+        })
+        .expect("a path");
+    assert!(stroke.finish.emission.b > 1.0, "the line is not lit: {:?}", stroke.finish.emission);
+    assert_eq!(fill.emission, Color::BLACK, "the interior lit up with it");
+    // And the light did not become the paint: the line is grey with a cyan
+    // lamp behind it, which is two colours and the point of the pair.
+    assert_eq!(stroke.finish.solid(), Color::hex(0xaaaaaa));
+}
+
+#[test]
+fn a_border_can_glow_while_the_panel_it_rings_does_not() {
+    // The same case on a rect, and it has to be the same answer.
+    use fairlightui_core::display::Cmd;
+    let cmds = lit_outline("stack pin:0 albedo:#202020 border:(2px, #4a4a4a, em_ring)");
+    let (face, border) = cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Rect { finish, border, .. } => Some((*finish, border.expect("a border"))),
+            _ => None,
+        })
+        .expect("a rect");
+    assert!(border.finish.emission.b > 1.0, "the ring is not lit");
+    assert_eq!(face.emission, Color::BLACK, "the panel lit up with it");
+}
+
+#[test]
+fn an_elements_emission_covers_every_surface_it_draws() {
+    // The common case and the one that has to keep working: a lamp is lit all
+    // over, and an emitter with a border must not grow a dark rim now that the
+    // band has a finish of its own.
+    use fairlightui_core::display::Cmd;
+    let cmds = lit_outline("stack pin:0 albedo:#202020 border:(2px, #4a4a4a) emission:em_ring");
+    let (face, border) = cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Rect { finish, border, .. } => Some((*finish, border.expect("a border"))),
+            _ => None,
+        })
+        .expect("a rect");
+    assert!(face.emission.b > 1.0);
+    assert_eq!(border.finish.emission, face.emission, "the band was left dark");
+    // Material travels the same way, so a lit panel's rim is the same lens.
+    assert_eq!(border.finish.material, face.material);
+}
+
+#[test]
+fn an_outline_can_state_that_it_does_not_glow() {
+    // The other half of the pair: a matte ring around a lit panel. The
+    // outline's own light is read after the element's, so the more specific
+    // one wins -- and `#000000` in a light position is a lamp that is off.
+    use fairlightui_core::display::Cmd;
+    let cmds =
+        lit_outline("stack pin:0 albedo:#202020 border:(2px, #4a4a4a, #000000) emission:em_ring");
+    let (face, border) = cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Rect { finish, border, .. } => Some((*finish, border.expect("a border"))),
+            _ => None,
+        })
+        .expect("a rect");
+    assert!(face.emission.b > 1.0, "the panel should still be lit");
+    assert_eq!(border.finish.emission, Color::BLACK, "the ring should be matte");
+}
+
+#[test]
+fn a_stroke_colour_that_is_not_paint_is_repaired_like_any_other() {
+    // `fill:` was checked and `stroke:` was not, so the one colour in the
+    // language that could reach the display list above the albedo ceiling was
+    // the one the primer's own path example uses.
+    let w = warnings(r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(1.5px, #ffffff) }"#);
+    assert!(w.contains("more than fell on it"), "{w}");
+    assert!(w.contains("reflectance"), "{w}");
+    let quiet = warnings(r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(1.5px, #aaaaaa) }"#);
+    assert!(quiet.is_empty(), "a real reflectance was complained about: {quiet}");
+}
+
+#[test]
+fn an_outline_that_is_neither_two_things_nor_three_says_what_it_takes() {
+    let e = error(r#"scene 40 x 40 { stack pin:0 albedo:#202020 border:(1px) }"#);
+    assert!(e.contains("`border` is a width and a colour"), "{e}");
+    assert!(e.contains("for a lit one"), "the shape of the lit form should be shown: {e}");
+    let e = error(
+        r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(1px, #aaaaaa, #4fc3f7, 2) }"#,
+    );
+    assert!(e.contains("`stroke` is a width and a colour"), "{e}");
 }
 
 #[test]
@@ -479,7 +598,7 @@ fn a_misspelled_material_shades_as_though_none_were_asked_for() {
     let mut of = |src: &str| {
         let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
         let s = scene(&doc, 0.0);
-        s.display.cmds.iter().find_map(|c| c.physical().map(|p| p.material)).expect("a surface")
+        s.display.cmds.iter().find_map(|c| c.finishes().next().map(|f| f.material)).expect("a surface")
     };
     assert_eq!(of(typo), of(spelt), "a misspelled material did not fall back to the lens");
 }
@@ -582,7 +701,7 @@ scene 100 x 100 albedo:chassis {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
-    let lit = s.display.cmds.iter().filter(|c| c.physical().is_some_and(|p| p.emission.r + p.emission.g + p.emission.b > 0.0));
+    let lit = s.display.cmds.iter().filter(|c| c.finishes().any(|f| f.emits()));
     assert_eq!(lit.count(), 1, "the named emission should light");
 }
 

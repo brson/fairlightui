@@ -223,16 +223,19 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                 // a change in brightness the eye reads immediately.
                 b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
                     b.leaf(
-                        {
-                            let lamp = theme::indicator(
+                        Node::rounded(
+                            Style::stack().size(46.0, 12.0),
+                            theme::indicator(
                                 theme::ACCENT_GR
                                     .at(if clipping { Emission::ALARM } else { Emission::DIM }),
-                                elevation::BUTTON,
-                                Profile::Bevel(1.0),
-                            );
-                            Node::rounded(Style::stack().size(46.0, 12.0), lamp.window, 3.0)
-                                .surface(lamp.surface)
-                        },
+                            ),
+                            3.0,
+                        )
+                        .surface(Surface {
+                            elevation: elevation::BUTTON,
+                            profile: Profile::Bevel(1.0),
+                            ..Surface::FLAT
+                        }),
                     );
                 });
 

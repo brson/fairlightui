@@ -39,7 +39,12 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// 3: `Physical::emissive`, a scalar multiplying the primitive's own colour,
 /// became `Physical::emission`, a colour of its own. A surface reflects and
 /// emits independently now, so the two cannot share a slot.
-pub const VERSION: u16 = 3;
+///
+/// 4: albedo, material and emission left `Physical` for a `Finish` per drawn
+/// surface. A command that draws two -- a rect with a border, a path with a
+/// fill and a stroke -- carries two, so what a decoder must read is no longer
+/// one set of terms per command.
+pub const VERSION: u16 = 4;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -152,7 +157,7 @@ mod tests {
             );
             b.leaf(
                 Node::fill(Style::stack().at(4.0, 30.0).size(20.0, 6.0), Color::hex(0x4fc3f7))
-                    .surface(Surface::FLAT.with_emission(Color::hex(0x4fc3f7).scale(6.0))),
+                    .emission(Color::hex(0x4fc3f7).scale(6.0)),
             );
             b.leaf(Node::path(
                 Style::stack().at(50.0, 4.0).size(10.0, 10.0),
@@ -171,7 +176,10 @@ mod tests {
                     .as_slice(),
                     Color::hex(0x9898a8),
                 )
-                .stroked(Stroke::new(Color::WHITE, 1.0)),
+                // A lit outline over an unlit interior: the one pairing that
+                // does not fit in the node's single emission, so the one a
+                // round trip could lose without any other field noticing.
+                .stroked(Stroke::new(Color::WHITE, 1.0).with_emission(Color::hex(0x4fc3f7).scale(6.0))),
             );
             // More columns than the box is wide, so the file has to carry the
             // series rather than the geometry: a decoder that resolved it early
@@ -237,7 +245,7 @@ mod tests {
             .cmds
             .iter()
             .filter_map(|c| match c {
-                Cmd::Rect { physical, .. } => Some(physical.emission),
+                Cmd::Rect { finish, .. } => Some(finish.emission),
                 _ => None,
             })
             .collect();
@@ -297,8 +305,13 @@ mod tests {
             _ => None,
         });
         let (fill, stroke) = both.expect("the filled path vanished");
-        assert_eq!(fill, Brush::Solid(Color::hex(0x9898a8)));
+        assert_eq!(fill.albedo, Brush::Solid(Color::hex(0x9898a8)));
         assert_eq!(stroke.width, 1.0);
+        // A finish per surface, so a lit outline over an unlit interior is two
+        // different payloads in one command -- the pairing a decoder cannot
+        // reconstruct from anything else, and so the one worth pinning.
+        assert!(stroke.finish.emission.b > 1.0, "{:?}", stroke.finish.emission);
+        assert_eq!(fill.emission, Color::BLACK, "the interior gained a light");
         // And a stroke-only path is still stroke-only rather than gaining one.
         assert!(b.display.cmds.iter().any(|c| matches!(c, Cmd::Path { fill: None, .. })));
     }
@@ -317,15 +330,19 @@ mod tests {
         s.display.cmds.push(Cmd::Rect {
             rect: Rect::new(0.0, 0.0, 1.0, 1.0),
             radius: Corners::ZERO,
-            brush: Brush::Solid(Color::linear(6.0, 3.0, 0.5, 1.0)),
+            finish: Finish::new(Color::linear(6.0, 3.0, 0.5, 1.0))
+                .with_emission(Color::linear(12.0, 6.0, 1.0, 1.0)),
             border: None,
             physical: Physical::default(),
             id: None,
         });
         let b = from_bytes(&to_bytes(&s).unwrap()).unwrap();
         match b.display.cmds.last().unwrap() {
-            Cmd::Rect { brush: Brush::Solid(c), .. } => {
+            Cmd::Rect { finish, .. } => {
+                let c = finish.solid();
                 assert_eq!((c.r, c.g, c.b), (6.0, 3.0, 0.5));
+                let e = finish.emission;
+                assert_eq!((e.r, e.g, e.b), (12.0, 6.0, 1.0));
             }
             other => panic!("{other:?}"),
         }

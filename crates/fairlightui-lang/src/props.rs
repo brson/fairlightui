@@ -297,17 +297,7 @@ impl Props {
 
     pub fn opt_emission(&self, name: &str) -> Result<Option<Emission>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        match &e.value {
-            Value::Emission(m) => Ok(Some(*m)),
-            // A hex literal in an emission position defaults to the indicator
-            // strength, per the language doc's `emission:#4fc3f7`.
-            Value::Hex(v) => Ok(Some(Emission::hex(*v))),
-            Value::Albedo(a) => Ok(Some(Emission {
-                chroma: a.color(),
-                strength: Emission::INDICATOR,
-            })),
-            _ => Err(self.wrong(e, "a colour")),
-        }
+        emission_of(&e.value).map(Some).ok_or_else(|| self.wrong(e, "a colour"))
     }
 
     // -- surface ----------------------------------------------------------
@@ -526,6 +516,22 @@ fn dim_of(v: &Value) -> Option<Dim> {
     match v {
         Value::Num(x, Unit::Pct) => Some(Dim::Pct(x / 100.0)),
         Value::Num(x, _) => Some(Dim::Px(*x)),
+        _ => None,
+    }
+}
+
+/// A colour in a *light* position, wherever one is written.
+///
+/// Shared by `emission:` and by the third element of a `border:` or `stroke:`
+/// tuple, so an outline's light and an element's are read by the same rules
+/// rather than by two that can drift.
+pub fn emission_of(v: &Value) -> Option<Emission> {
+    match v {
+        Value::Emission(m) => Some(*m),
+        // A hex literal in an emission position defaults to the indicator
+        // strength, per the language doc's `emission:#4fc3f7`.
+        Value::Hex(h) => Some(Emission::hex(*h)),
+        Value::Albedo(a) => Some(Emission { chroma: a.color(), strength: Emission::INDICATOR }),
         _ => None,
     }
 }

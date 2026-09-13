@@ -41,6 +41,11 @@ struct Instance {
     @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
     @location(9) grain: vec4<f32>,         // see `grain_vector`
     @location(10) emission: vec4<f32>,     // premultiplied light this makes
+    // The band's own three terms -- a lit ring on an unlit face, a brushed rim
+    // on a plastic one. `w` of each carries the band's grain strength and
+    // angle; see `border_grain_of`.
+    @location(11) border_emission: vec4<f32>,
+    @location(12) border_material: vec4<f32>,
 };
 
 struct RectOut {
@@ -58,6 +63,8 @@ struct RectOut {
     @location(10) screen: vec2<f32>,
     @location(11) grain: vec4<f32>,
     @location(12) emission: vec4<f32>,
+    @location(13) border_emission: vec4<f32>,
+    @location(14) border_material: vec4<f32>,
 };
 
 // Unit quad, two triangles, expanded from the vertex index.
@@ -97,6 +104,8 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     out.clip = inst.clip;
     out.grain = inst.grain;
     out.emission = inst.emission;
+    out.border_emission = inst.border_emission;
+    out.border_material = inst.border_material;
     out.screen = px;
     return out;
 }
@@ -233,6 +242,24 @@ fn unmix3(v: vec3<f32>, coverage: f32, cleared: f32) -> vec3<f32> {
 // alpha the blender will weight by. Shared rather than copied, because the
 // deferred pass unmixes the grain by the *albedo* target's coverage and the two
 // have to be the same number to the bit.
+// The band's grain, rebuilt from the two lanes it travels in.
+//
+// Strength and angle are the band's own; the centre a radial grain turns about
+// is the rect's, which both surfaces share. Four varyings for two numbers is
+// what the downlevel limit could not pay for.
+fn border_grain_of(in: RectOut) -> vec4<f32> {
+    return vec4<f32>(in.border_material.w, in.border_emission.w, in.grain.z, in.grain.w);
+}
+
+// Whether this fragment is in the border band rather than on the face.
+//
+// Both rect passes ask, because the band is a surface of its own: the grain
+// pass writes the band's grain where the colour pass writes the band's albedo,
+// and a rim of brushed metal on a plastic face needs them to agree.
+fn in_border(in: RectOut, d: f32) -> bool {
+    return in.grad.w > 0.0 && d > -in.grad.w;
+}
+
 fn rect_alpha(in: RectOut) -> f32 {
     if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
         || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
@@ -250,7 +277,7 @@ fn rect_alpha(in: RectOut) -> f32 {
         let s = clamp(dot(in.local - half, in.grad.xy) / extent + 0.5, 0.0, 1.0);
         alpha = mix(in.color_a.a, in.color_b.a, s);
     }
-    if (in.grad.w > 0.0 && d > -in.grad.w) {
+    if (in_border(in, d)) {
         alpha = in.border_color.a;
     }
     return alpha * coverage;
@@ -259,8 +286,13 @@ fn rect_alpha(in: RectOut) -> f32 {
 @fragment
 fn rect_grain_fs(in: RectOut) -> GrainTargets {
     let a = rect_alpha(in);
+    let half = in.size * 0.5;
+    var grain = in.grain;
+    if (in_border(in, sd_round_rect(in.local - half, half, in.radius))) {
+        grain = border_grain_of(in);
+    }
     var out: GrainTargets;
-    out.aniso = vec4<f32>(grain_vector(in.grain, in.screen), 0.0, a);
+    out.aniso = vec4<f32>(grain_vector(grain, in.screen), 0.0, a);
     return out;
 }
 
@@ -294,10 +326,19 @@ fn rect_fs(in: RectOut) -> RectTargets {
         color = mix(in.color_a, in.color_b, t);
     }
 
-    // Border, drawn inside the edge.
-    let border_w = in.grad.w;
-    if (border_w > 0.0 && d > -border_w) {
+    // Border, drawn inside the edge. It is a second surface on this rect, so
+    // every term of it swaps: what it reflects, what it is made of, and what
+    // it makes.
+    var emission = in.emission.rgb;
+    var roughness = in.surface.y;
+    var metallic = in.misc.z;
+    var specular = in.misc.w;
+    if (in_border(in, d)) {
         color = in.border_color;
+        emission = in.border_emission.rgb;
+        roughness = in.border_material.x;
+        metallic = in.border_material.y;
+        specular = in.border_material.z;
     }
 
     // Distance inward from the edge, which is what every profile shapes on.
@@ -331,9 +372,9 @@ fn rect_fs(in: RectOut) -> RectTargets {
     let a = color.a * coverage;
     var out: RectTargets;
     out.albedo = vec4<f32>(color.rgb, a);
-    out.gbuffer = vec4<f32>(elevation, in.surface.y, in.misc.y, a);
-    out.material = vec4<f32>(in.misc.z, in.misc.w, 0.0, a);
-    out.emission = vec4<f32>(in.emission.rgb, a);
+    out.gbuffer = vec4<f32>(elevation, roughness, in.misc.y, a);
+    out.material = vec4<f32>(metallic, specular, 0.0, a);
+    out.emission = vec4<f32>(emission, a);
     return out;
 }
 

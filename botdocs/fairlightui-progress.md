@@ -1876,6 +1876,85 @@ rounds a uniform struct up on its own, and Rust does neither. A macro emits
 both now, with a const assertion on the size and a test that every
 `globals.` in the shader names a field that exists.
 
+## A node draws two surfaces, and they were sharing one set of terms
+
+`Surface` carried `material` and `emission` alongside `elevation`, `profile`
+and `dim`, so they were per node. Most nodes draw one surface and nothing
+noticed. Two do not: a rect with a `border:` draws a face and a band, and a
+path with a `fill:` and a `stroke:` draws an interior and an outline. Those
+pairs shared one material and one emission, which put three things out of
+reach -- a lit ring around an unlit panel, a matte pointer over a dial that
+glows, a brushed rim on a plastic face.
+
+Nothing downstream required it. The deferred pass has albedo, G-buffer,
+material and emission targets and every fragment already carries its own; the
+per-node-ness was where the fields happened to be put while emission was still
+a scalar on the node's one colour.
+
+**The line is how `flatten` treats a field.** `elevation` accumulates down the
+tree and `dim` multiplies down it, so both describe a node and everything under
+it. `profile` shapes the whole box -- a border band rides the same dome as the
+face it rims, and a path ignores relief entirely. `albedo`, `material` and
+`emission` are read once, at the surface carrying them, and passed straight
+through. So the last three became a `Finish`, one per drawn surface, and
+`Surface` kept the first three.
+
+**Material came along because the invariant is over the pair.**
+`is_plausible_pairing` exists because a metal's base colour *is* its specular
+reflectance, so a dark base with `metallic` above a half is not a surface that
+exists -- and only the two together say so. They lived in different structs, so
+the check could only run where something happened to hold both. `theme`'s own
+table was already written as triples of name, colour and material.
+
+`Indicator` dissolved into this. It was a struct holding a window colour and a
+surface, because the pair had to be returned together and nothing could carry
+both; `theme::indicator(e) -> Finish` is the same decision as one value, and
+the hazard its doc warned about -- forgetting the window and getting a bright
+disc -- stops being expressible. `From<Emission> for Finish` is deliberately
+absent for the same reason: a silent conversion would have to guess how dark
+the window is.
+
+### A bordered rect is one instance, so it carries two of everything
+
+The band is resolved per fragment from the same signed distance that
+antialiases the outline. Splitting it into a second instance would mean drawing
+the shape twice and blending the seam, so the band's albedo, material, emission
+and grain ride along on the rect instance and the fragment shader swaps all of
+them together. Paths and glyphs cost nothing: a fill, each stroke band and each
+glyph were already separate instances reading their own terms.
+
+That hit `max_inter_stage_shader_variables`, which is 15 and was already at 13.
+The band's grain is what packs: a grain is a strength, an angle, and the centre
+a radial one turns about, and the centre is the *rect's* -- both surfaces share
+it. So strength and angle travel in the spare lane of `border_material` and
+`border_emission`, and the shader rebuilds the vector with the face's centre.
+
+### Two things the language was quietly getting wrong
+
+**A stroke's colour was never range-checked.** `fill:` ran its hex through
+`Albedo::coerced_hex` and `stroke:` did not, so the one paint colour in the
+language that could reach the display list above the 0.9 ceiling was the one
+the primer's own path example used: `stroke:(1.5px, #ffffff)`.
+
+**An outline had nowhere to say what it emits.** It does now, as a third tuple
+element -- `border:(1px, #4a4a4a, #4fc3f7)`, `stroke:(2px, #808080, #4fc3f7)`
+-- read by exactly the rules `emission:` is read by, so a hex there is the
+indicator's 6x and `#000000` is a lamp that is off. A third element rather than
+an emitter in the colour position, because a colour position is reflectance
+everywhere else in the language and `stroke:(1.5px, theme.accent_output)`
+already means a line the colour of the accent. `emission:` and `material:` on
+the element cover every surface it draws, which is what the node-level fields
+used to mean and what a lamp lit all over wants.
+
+### It changed nothing on screen
+
+Which is the point of a refactor that adds a capability. The Rust demo scene,
+the Rust showcase, the mixer and `showcase.fui` all render pixel-for-pixel
+identical to the commit before, checked with `--png` and `compare -metric AE`.
+The compressor's snapshots moved only in field order: `mat=` and `emit=` now
+print next to the colour they belong to instead of at the end of the line,
+which is the whole change stated in one diff.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

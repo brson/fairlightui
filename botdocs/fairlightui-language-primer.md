@@ -101,7 +101,7 @@ Three drawing leaves:
 
 ```
 text "RESPONSE" size:9px weight:700 tracking:1.0 albedo:theme.text_label
-path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #ffffff) cap:round
+path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #aaaaaa) cap:round
 columns data:model.waveform albedo:theme.text_label h:80
 ```
 
@@ -110,13 +110,17 @@ one is an error rather than a no-op, because a colour with nowhere to go looks
 exactly like a colour that worked. `fill:` paints the interior, `stroke:` is a
 width and a colour together, and a path needs at least one of them.
 
-`emission:` works on a path like anywhere else, hue included: a path is
-coloured by `fill:` and `stroke:` and *lit* by its emission, so
-`stroke:(2px, #808080) emission:#4fc3f7` is a grey line with a cyan glow. It
-used to carry only a strength, applied to whatever the stroke happened to be,
-because emission was a scalar and a path had no slot for a second colour.
+`emission:` works on a path like anywhere else, hue included, and it lights
+every surface the path draws: `stroke:(2px, #808080) emission:#4fc3f7` is a
+grey line with a cyan glow. Where the interior and the outline want *different*
+light, the stroke takes its own as a third element — `stroke:(2px, #808080,
+#4fc3f7)` glows over a `fill:` that stays dark, and `#000000` there is a matte
+line on a path that glows. A `border:` on a `stack` reads the same way.
+
 Everything else a surface has — `material:`, `elevation:`, `profile:`, `dim:` —
-works on a path the way it does anywhere else.
+works on a path the way it does anywhere else. `material:` covers every surface
+the element draws, as `emission:` does; `elevation:`, `profile:` and `dim:`
+belong to the box rather than to any one surface of it.
 
 And eight widgets from `fairlightui-widgets`:
 
@@ -164,7 +168,7 @@ parent's inner box.
 | element | its own properties |
 | --- | --- |
 | `text` | a positional string, or `text:`; `size` (type, default 12), `weight` (400), `tracking` (0), `align`, `valign` |
-| `path` | `d`, `fill`, `stroke:(width, colour)`, `cap`. Needs a fill, a stroke, or both |
+| `path` | `d`, `fill`, `stroke:(width, colour)` or `(width, colour, light)`, `cap`. Needs a fill, a stroke, or both |
 | `columns` | `data` |
 | `panel` | `inset` (flag) |
 | `knob` | `id` (required), `label`, `accent`, `value`, `size` (100), `range` |
@@ -567,7 +571,8 @@ element, and nothing but this list tells the two apart.
 
 **A property value is one expression.** Multi-value forms are tuples:
 `border:(1px, #4a4a4a)`, `stroke:(1.5px, theme.accent_output)`, `size:(40, 40)`,
-`padding:(8, 4)`.
+`padding:(8, 4)`. An outline takes an optional third element, the light it
+makes: `border:(1px, #4a4a4a, #4fc3f7)`.
 
 **An element takes at most one positional argument, before every property.**
 `text "A" text "B"` is two elements only because of that rule.
@@ -590,7 +595,9 @@ in that one; if a surface looks wrong and nothing failed, read the warnings.
 
 No user-defined components, no functions of your own, no imports, no
 gradients (`albedo:` and `emission:` make solids), no per-corner radii, no text
-overflow or elision, and no animation beyond `t` with `sin` and `cos`. A
+overflow or elision, no material of its own for a border or a stroke (its
+*light* has a third tuple element; its material does not), and no animation
+beyond `t` with `sin` and `cos`. A
 document is a *view*; anything that wants more belongs in Rust, computed into
 the model before the document sees it.
 

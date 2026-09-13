@@ -425,8 +425,8 @@ fn a_hot_meter_emits_more_light_than_white() {
         .cmds
         .iter()
         .filter_map(|c| match c {
-            Cmd::Rect { physical, .. } if physical.material == theme::material::LENS => {
-                Some(physical.emission.r.max(physical.emission.g).max(physical.emission.b))
+            Cmd::Rect { finish, .. } if finish.material == theme::material::LENS => {
+                Some(finish.emission.r.max(finish.emission.g).max(finish.emission.b))
             }
             _ => None,
         })

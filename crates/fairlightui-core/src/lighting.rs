@@ -308,8 +308,8 @@ pub fn is_plausible_pairing(base: Color, material: &Material) -> bool {
 /// tidier and would silently darken every palette in the tree by 3.14.
 ///
 /// `emission` is the light the surface makes, from
-/// [`Surface::emission`](crate::surface::Surface::emission). It is added to
-/// the reflected term rather than replacing it, so a dark window with a lamp
+/// [`Finish::emission`](crate::finish::Finish::emission). It is added to the
+/// reflected term rather than replacing it, so a dark window with a lamp
 /// behind it is one surface rather than two.
 pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &Lighting) -> Color {
     let spec = flat_specular(material, light);

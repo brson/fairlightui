@@ -7,12 +7,14 @@
 //!
 //! # What the display list commits to, and what it does not
 //!
-//! A command is a brush and a [`Physical`], and that is all. Nothing here
-//! names a tone curve, a headroom, a nit, a colour space or a transfer
-//! function, and this module depends on neither [`crate::lighting`] nor
-//! [`crate::output`]. A renderer is free to light in HDR and tone map, to
-//! light in low dynamic range and clamp, or to ignore [`Physical`] entirely
-//! and blit flat colours — see `two_renderers_can_read_the_same_list`.
+//! This module depends on neither [`crate::lighting`] nor [`crate::output`]. A
+//! renderer is free to light in HDR and tone map, to light in low dynamic
+//! range and clamp, or to ignore the physical plane entirely and blit flat
+//! colours — see `two_renderers_can_read_the_same_list`.
+//!
+//! A command is a [`Finish`] per surface it draws and a [`Physical`], and that
+//! is all. Nothing here names a tone curve, a headroom, a nit, a colour space
+//! or a transfer function.
 //!
 //! Two commitments are real, and neither is about HDR:
 //!
@@ -21,7 +23,7 @@
 //! 2. **Colour is albedo, so lighting is expected to happen.** A renderer that
 //!    does not multiply by irradiance will produce a flat, contrastless image
 //!    in which the intended near-blacks sit at mid grey, because the darkness
-//!    is meant to come from dim light rather than dark paint. `emissive` has
+//!    is meant to come from dim light rather than dark paint. `emission` has
 //!    the same character: multiples of diffuse white presuppose a reference
 //!    white to be a multiple of.
 //!
@@ -33,6 +35,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::color::{Brush, Color};
+use crate::finish::Finish;
 use crate::geom::{Corners, Rect, Size};
 use crate::layout::Layout;
 use crate::node::{Border, Column, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree};
@@ -42,24 +45,19 @@ use crate::text::TextSpec;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// A primitive's resolved physical description.
+/// A command's resolved relief: where its box sits and how it is shaped.
+///
+/// What the surfaces are made of and what they emit is not here — that is a
+/// [`Finish`] per drawn surface, because a command with a border or a stroke
+/// draws two of them. This is the part that is one per command, and the part
+/// that composes down the tree.
 ///
 /// `elevation` is absolute here, accumulated from every ancestor, whereas the
-/// [`Surface`] on a node holds a delta. Material does not inherit: elevation is
-/// a displacement and composes, a material is a property of one surface and
-/// does not.
+/// [`Surface`] on a node holds a delta.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Physical {
     pub elevation: f32,
     pub profile: Profile,
-    pub material: MaterialId,
-    /// Light this primitive produces, in the same linear units as everything
-    /// else. Black for an ordinary surface. Premultiplied chroma by strength.
-    ///
-    /// A request, not a promise: a renderer decides what its display can
-    /// actually pay, typically through
-    /// [`OutputTransform::grant_emission`](crate::output::OutputTransform::grant_emission).
-    pub emission: Color,
     /// Accumulated radiance multiplier, 1.0 for full brightness. See
     /// [`Surface::dim`].
     ///
@@ -72,16 +70,7 @@ pub struct Physical {
 
 impl Default for Physical {
     fn default() -> Self {
-        // Zero, matching `Surface::FLAT`: an ordinary surface makes no light.
-        // This read 1.0 while emission was a multiplier on a material term,
-        // which would now mean a default primitive glows at diffuse white.
-        Physical {
-            elevation: 0.0,
-            profile: Profile::Flat,
-            material: MaterialId::DEFAULT,
-            emission: Color::BLACK,
-            dim: 1.0,
-        }
+        Physical { elevation: 0.0, profile: Profile::Flat, dim: 1.0 }
     }
 }
 
@@ -96,7 +85,7 @@ pub enum Cmd {
     Rect {
         rect: Rect,
         radius: Corners,
-        brush: Brush,
+        finish: Finish,
         border: Option<Border>,
         physical: Physical,
         id: Option<Id>,
@@ -104,14 +93,14 @@ pub enum Cmd {
     Text {
         rect: Rect,
         spec: TextSpec,
-        color: Color,
+        finish: Finish,
         physical: Physical,
         id: Option<Id>,
     },
     Path {
         rect: Rect,
         cmds: Arc<[PathCmd]>,
-        fill: Option<Brush>,
+        fill: Option<Finish>,
         stroke: Option<Stroke>,
         physical: Physical,
         id: Option<Id>,
@@ -129,7 +118,7 @@ pub enum Cmd {
     Columns {
         rect: Rect,
         values: Arc<[Column]>,
-        brush: Brush,
+        finish: Finish,
         physical: Physical,
         id: Option<Id>,
     },
@@ -159,9 +148,26 @@ impl Cmd {
         }
     }
 
-    /// The surface description this command carries, or `None` for clip
-    /// markers. The companion to [`Cmd::rect`] and [`Cmd::id`], for consumers
-    /// that want the physical plane without matching on the kind.
+    /// Every surface this command draws, in draw order: one for most
+    /// primitives, two where a rect has a border or a path has both a fill and
+    /// a stroke.
+    ///
+    /// The companion to [`Cmd::physical`], and the reason a renderer can ask
+    /// "does this frame contain a brushed material" without knowing which
+    /// primitive would carry it.
+    pub fn finishes(&self) -> impl Iterator<Item = Finish> {
+        let pair = match self {
+            Cmd::Rect { finish, border, .. } => (Some(*finish), border.map(|b| b.finish)),
+            Cmd::Text { finish, .. } | Cmd::Columns { finish, .. } => (Some(*finish), None),
+            Cmd::Path { fill, stroke, .. } => (*fill, stroke.map(|s| s.finish)),
+            Cmd::PushClip(_) | Cmd::PopClip => (None, None),
+        };
+        pair.0.into_iter().chain(pair.1)
+    }
+
+    /// The relief this command carries, or `None` for clip markers. The
+    /// companion to [`Cmd::rect`] and [`Cmd::id`], for consumers that want the
+    /// physical plane without matching on the kind.
     pub fn physical(&self) -> Option<Physical> {
         match self {
             Cmd::Rect { physical, .. }
@@ -324,30 +330,30 @@ impl DisplayList {
                 Cmd::PopClip => {
                     let _ = writeln!(s, "{pad}end-clip");
                 }
-                Cmd::Rect { rect, radius, brush, border, physical, id } => {
-                    let _ = write!(s, "{pad}rect {} {}", rect_str(rect), brush_str(brush));
+                Cmd::Rect { rect, radius, finish, border, physical, id } => {
+                    let _ = write!(s, "{pad}rect {} {}", rect_str(rect), finish_str(finish));
                     if !radius.is_zero() {
                         let _ = write!(s, " r={}", corners_str(radius));
                     }
                     if let Some(b) = border {
-                        let _ = write!(s, " border={}/{}", f(b.width), brush_str(&b.brush));
+                        let _ = write!(s, " border={}/{}", f(b.width), finish_str(&b.finish));
                     }
                     let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
                 }
-                Cmd::Text { rect, spec, color, physical, id } => {
+                Cmd::Text { rect, spec, finish, physical, id } => {
                     let _ = writeln!(
                         s,
-                        "{pad}text {} {:?} size={} w={}{}{}{}",
+                        "{pad}text {} {:?} size={} w={} {}{}{}",
                         rect_str(rect),
                         spec.text.as_str(),
                         f(spec.font.size),
                         spec.font.weight,
-                        color_str(color),
+                        finish_str(finish),
                         phys_str(physical),
                         id_str(id)
                     );
                 }
-                Cmd::Columns { rect, values, brush, physical, id } => {
+                Cmd::Columns { rect, values, finish, physical, id } => {
                     // The series as data, plus how many it resolves to here.
                     // Printing the expanded rects instead would bury a frame's
                     // real content under 800 near-identical lines.
@@ -357,7 +363,7 @@ impl DisplayList {
                         rect_str(rect),
                         values.len(),
                         column_rects(*rect, values).count(),
-                        brush_str(brush),
+                        finish_str(finish),
                         phys_str(physical),
                         id_str(id)
                     );
@@ -365,10 +371,10 @@ impl DisplayList {
                 Cmd::Path { rect, cmds, fill, stroke, physical, id } => {
                     let _ = write!(s, "{pad}path {} segs={}", rect_str(rect), cmds.len());
                     if let Some(b) = fill {
-                        let _ = write!(s, " fill={}", brush_str(b));
+                        let _ = write!(s, " fill={}", finish_str(b));
                     }
                     if let Some(st) = stroke {
-                        let _ = write!(s, " stroke={}/{}", f(st.width), brush_str(&st.brush));
+                        let _ = write!(s, " stroke={}/{}", f(st.width), finish_str(&st.finish));
                     }
                     let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
                 }
@@ -426,6 +432,22 @@ fn brush_str(b: &Brush) -> String {
     }
 }
 
+/// One surface: its albedo, and whatever else it says about itself.
+///
+/// Material and emission print only when they are not the default, so a plain
+/// painted rect snapshots as one colour and nothing else, and every line that
+/// carries more says which surface it belongs to by position.
+fn finish_str(fin: &Finish) -> String {
+    let mut s = brush_str(&fin.albedo);
+    if fin.material != MaterialId::DEFAULT {
+        let _ = write!(s, " mat={}", fin.material.0);
+    }
+    if fin.emits() {
+        let _ = write!(s, " emit={}", emit_str(fin.emission));
+    }
+    s
+}
+
 fn phys_str(p: &Physical) -> String {
     let mut s = String::new();
     if p.elevation != 0.0 {
@@ -444,14 +466,11 @@ fn phys_str(p: &Physical) -> String {
     if p.dim != 1.0 {
         let _ = write!(s, " dim={}", f(p.dim));
     }
-    if p.material != MaterialId::DEFAULT {
-        let _ = write!(s, " mat={}", p.material.0);
-    }
-    let e = p.emission;
-    if e.r > 0.0 || e.g > 0.0 || e.b > 0.0 {
-        let _ = write!(s, " emit=({} {} {})", f(e.r), f(e.g), f(e.b));
-    }
     s
+}
+
+fn emit_str(e: Color) -> String {
+    format!("({} {} {})", f(e.r), f(e.g), f(e.b))
 }
 
 fn id_str(id: &Option<Id>) -> String {
@@ -491,8 +510,6 @@ fn emit(
     let physical = Physical {
         elevation: parent_elevation + node.surface.elevation,
         profile: node.surface.profile,
-        material: node.surface.material,
-        emission: node.surface.emission,
         dim: parent_dim * node.surface.dim,
     };
 
@@ -528,33 +545,33 @@ fn emit(
 fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList) {
     match &node.paint {
         Paint::None => {}
-        Paint::Fill { brush, radius, border } => {
-            let invisible = brush.is_invisible() && border.is_none();
+        Paint::Fill { finish, radius, border } => {
+            let invisible = finish.is_invisible() && border.is_none();
             if !invisible {
                 out.cmds.push(Cmd::Rect {
                     rect,
                     radius: radius.clamped_to(rect.size()),
-                    brush: *brush,
+                    finish: *finish,
                     border: *border,
                     physical,
                     id: node.id,
                 });
             }
         }
-        Paint::Text { spec, color } => {
-            if !spec.text.is_empty() && color.a > 0.0 {
+        Paint::Text { spec, finish } => {
+            if !spec.text.is_empty() && !finish.is_invisible() {
                 out.cmds.push(Cmd::Text {
                     rect,
                     spec: spec.clone(),
-                    color: *color,
+                    finish: *finish,
                     physical,
                     id: node.id,
                 });
             }
         }
         Paint::Path { cmds, fill, stroke } => {
-            let fill = fill.filter(|b| !b.is_invisible());
-            let stroke = stroke.filter(|s| !s.brush.is_invisible());
+            let fill = fill.filter(|f| !f.is_invisible());
+            let stroke = stroke.filter(|s| !s.finish.is_invisible());
             if !cmds.is_empty() && (fill.is_some() || stroke.is_some()) {
                 out.cmds.push(Cmd::Path {
                     rect,
@@ -566,12 +583,12 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                 });
             }
         }
-        Paint::Columns { values, brush } => {
-            if !values.is_empty() && !brush.is_invisible() {
+        Paint::Columns { values, finish } => {
+            if !values.is_empty() && !finish.is_invisible() {
                 out.cmds.push(Cmd::Columns {
                     rect,
                     values: values.clone(),
-                    brush: *brush,
+                    finish: *finish,
                     physical,
                     id: node.id,
                 });
@@ -625,14 +642,15 @@ mod tests {
 
     #[test]
     fn material_does_not_inherit() {
+        // It is a property of one drawn surface, so it neither accumulates
+        // like elevation nor passes to a child the way a parent's dim does.
         let mut table = crate::surface::MaterialTable::new();
         let metal = table.push(crate::surface::Material { name: "metal".into(), ..Default::default() });
         let dl = run(
             |b| {
                 b.leaf(Node::fill(Style::inset_fill(0.0), Color::WHITE));
             },
-            Node::fill(Style::stack().fill(), Color::BLACK)
-                .surface(Surface::FLAT.with_material(metal)),
+            Node::fill(Style::stack().fill(), Color::BLACK).material(metal),
             50.0,
             50.0,
         );
@@ -640,7 +658,7 @@ mod tests {
             .cmds
             .iter()
             .filter_map(|c| match c {
-                Cmd::Rect { physical, .. } => Some(physical.material),
+                Cmd::Rect { finish, .. } => Some(finish.material),
                 _ => None,
             })
             .collect();
@@ -747,8 +765,8 @@ mod tests {
 
     #[test]
     fn a_default_primitive_makes_no_light() {
-        assert_eq!(Physical::default().emission, Color::BLACK);
-        assert_eq!(Physical::default().emission, Surface::FLAT.emission);
+        assert_eq!(Finish::default().emission, Color::BLACK);
+        assert!(!Finish::new(Color::WHITE).emits());
     }
 
     #[test]
@@ -761,7 +779,7 @@ mod tests {
             |b| {
                 b.leaf(
                     Node::fill(Style::inset_fill(0.0), Color::hex(0x4fc3f7))
-                        .surface(Surface::FLAT.with_emission(Color::WHITE.scale(6.0))),
+                        .emission(Color::WHITE.scale(6.0)),
                 );
             },
             Node::new(Style::stack().fill()),
@@ -769,25 +787,21 @@ mod tests {
             10.0,
         );
 
-        let brush_of = |c: &Cmd| match c {
-            Cmd::Rect { brush: Brush::Solid(col), .. } => *col,
-            _ => panic!("expected a solid rect"),
-        };
-        let physical_of = |c: &Cmd| match c {
-            Cmd::Rect { physical, .. } => *physical,
+        let finish_of = |c: &Cmd| match c {
+            Cmd::Rect { finish, .. } => *finish,
             _ => panic!("expected a rect"),
         };
 
         // Consumer A: no lighting, no tone curve, no notion of dynamic range.
-        let flat = brush_of(&dl.cmds[0]);
+        let fin = finish_of(&dl.cmds[0]);
+        let flat = fin.solid();
         assert!(!flat.is_over_white());
 
         // Consumer B: the same command, lit.
-        let p = physical_of(&dl.cmds[0]);
         let lit = crate::lighting::shade_flat(
             flat,
             &crate::surface::Material::default(),
-            p.emission,
+            fin.emission,
             &crate::lighting::Lighting::STUDIO,
         );
         assert!(lit.is_over_white(), "the lit reading should exceed white: {lit:?}");
@@ -1049,5 +1063,36 @@ mod tests {
              rect (0.00, 0.00) 20.00x20.00 #101014\n\
              rect (4.00, 4.00) 12.00x8.00 #4fc3f7 r=2.00\n"
         );
+    }
+
+    #[test]
+    fn each_surface_snapshots_its_own_light() {
+        // The snapshot is per surface because the model is: a panel that glows
+        // behind a border that does not is one line, and reading it has to
+        // show which half is which.
+        let lamp = Color::hex(0x4fc3f7).scale(2.0);
+        let dl = run(
+            |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(2.0, 2.0).size(6.0, 6.0), Color::hex(0x202020))
+                        .emission(lamp)
+                        .bordered(Border::new(1.0, Color::hex(0x4a4a4a))),
+                );
+                b.leaf(Node::path(
+                    Style::stack().at(10.0, 2.0).size(6.0, 6.0),
+                    [PathCmd::MoveTo(0.0, 0.0), PathCmd::LineTo(1.0, 1.0)].as_slice(),
+                    Stroke::new(Color::hex(0xaaaaaa), 1.5).with_emission(lamp),
+                ));
+            },
+            Node::new(Style::stack().fill()),
+            20.0,
+            20.0,
+        );
+        let snap = dl.snapshot();
+        // The panel glows and its unlit border says nothing.
+        assert!(snap.contains("#202020 emit=(0.16 1.09 1.86)"), "{snap}");
+        assert!(snap.contains("border=1.00/#4a4a4a\n"), "{snap}");
+        // And the stroke carries the light its node does not.
+        assert!(snap.contains("stroke=1.50/#aaaaaa emit=(0.16 1.09 1.86)"), "{snap}");
     }
 }

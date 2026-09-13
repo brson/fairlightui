@@ -296,21 +296,21 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                         for i in 0..8 {
                             let k = (i as f32 + 1.0) / 4.0;
                             b.leaf(
-                                Node::rounded(
-                                    Style::stack().size(22.0, 22.0),
-                                    theme::lens(theme::ACCENT_INPUT),
-                                    4.0,
-                                )
                                 // Multiples of diffuse white, straddling what
                                 // SDR can pay for. Sweeping multiples of
                                 // INDICATOR instead put every swatch far above
                                 // the clamp, so all eight came out identical --
                                 // truthful, but it read as a broken gradient.
-                                .surface(theme::emissive(
-                                    theme::ACCENT_INPUT.at(k),
-                                    elevation::BUTTON,
-                                    Profile::Bevel(2.0),
-                                )),
+                                Node::rounded(
+                                    Style::stack().size(22.0, 22.0),
+                                    theme::indicator(theme::ACCENT_INPUT.at(k)),
+                                    4.0,
+                                )
+                                .surface(Surface {
+                                    elevation: elevation::BUTTON,
+                                    profile: Profile::Bevel(2.0),
+                                    ..Surface::FLAT
+                                }),
                             );
                         }
                     });
@@ -328,12 +328,12 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                             (Albedo::unchecked(theme::BARE_METAL), material::BARE_ALUMINIUM),
                         ] {
                             b.leaf(
-                                Node::rounded(Style::stack().size(22.0, 22.0), albedo, 11.0)
-                                    .surface(theme::reflective(
-                                        mat,
-                                        elevation::KNOB,
-                                        Profile::Dome,
-                                    )),
+                                Node::rounded(
+                                    Style::stack().size(22.0, 22.0),
+                                    theme::reflective(albedo, mat),
+                                    11.0,
+                                )
+                                .surface(Surface::dome(elevation::KNOB)),
                             );
                         }
                     });

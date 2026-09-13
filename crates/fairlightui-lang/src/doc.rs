@@ -327,7 +327,7 @@ impl Document {
                 a.color(),
             );
         }
-        root.surface = build::surface_of(&root_props, fairlightui_core::color::Color::BLACK)?;
+        root.surface = build::surface_of(&root_props)?;
         self.drain(&root_props);
 
         builder.build(root, |b| {

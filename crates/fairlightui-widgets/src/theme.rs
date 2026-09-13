@@ -201,9 +201,14 @@ pub fn label_font(size: f32) -> Font {
     Font { family: Str::Static("Inter"), size, weight: 400, letter_spacing: 0.0 }
 }
 
-/// A reflective surface: what it is made of and how it is shaped.
-pub fn reflective(mat: MaterialId, elevation: f32, profile: Profile) -> Surface {
-    Surface { elevation, profile, material: mat, ..Surface::FLAT }
+/// Paint of a given material, making no light: an ordinary surface.
+///
+/// It took an elevation and a profile while material lived on the node. Those
+/// belong to the box rather than to any one surface of it, so they go on
+/// [`Node::surface`](fairlightui_core::node::Node::surface) now and this
+/// answers the question it is actually named for.
+pub fn reflective(albedo: impl Into<Brush>, mat: MaterialId) -> Finish {
+    Finish::new(albedo).with_material(mat)
 }
 
 /// How much of its own hue an indicator's window returns when no light is
@@ -225,33 +230,30 @@ pub fn lens(e: Emission) -> Color {
     e.chroma.scale(LENS_ALBEDO)
 }
 
-/// An indicator: the window and the light behind it, which are one decision.
+/// An indicator: the window and the light behind it, which are one decision
+/// and are now one value.
 ///
-/// [`lens`] and [`emissive`] are the two halves and both are needed, so asking
-/// for them separately is asking to forget one -- and forgetting the window is
-/// silent, because an `Emission` converts to a `Brush` of its own chroma and
-/// what you get is a bright disc instead of a dark one. Ask for the pair.
+/// This used to be a `struct Indicator` holding a colour and a surface,
+/// because the window was the node's albedo and the light was on the node's
+/// surface and nothing carried both. Both halves are terms of a [`Finish`],
+/// so the pair that had to be returned together *is* the return value, and
+/// forgetting the window is no longer a thing that can be done: an `Emission`
+/// has no conversion to a finish precisely so that this call is the way.
 ///
 /// The strength of `e` reaches the light and not the window, since a lens is
 /// as dark as it is whatever is behind it, so a driven indicator and an idle
 /// one differ in exactly one place.
-pub struct Indicator {
-    /// The window's albedo, for the node's colour.
-    pub window: Color,
-    /// The surface, carrying the light.
-    pub surface: Surface,
+pub fn indicator(e: Emission) -> Finish {
+    emissive(lens(e), e)
 }
 
-pub fn indicator(e: Emission, elevation: f32, profile: Profile) -> Indicator {
-    Indicator { window: lens(e), surface: emissive(e, elevation, profile) }
-}
-
-/// The light an indicator makes, without its window.
+/// A lit surface with an albedo that is not a tint of its light.
 ///
-/// A primitive of [`indicator`], for the cases that genuinely have their own
-/// albedo -- a lit face over a colour that is not a tint of it.
-pub fn emissive(e: Emission, elevation: f32, profile: Profile) -> Surface {
-    Surface { elevation, profile, material: material::LENS, emission: e.radiance(), ..Surface::FLAT }
+/// [`indicator`] is this with the window it almost always wants. Reach here
+/// when the face is genuinely its own colour -- a legend over a coloured
+/// panel, a meter bar over its track.
+pub fn emissive(albedo: impl Into<Brush>, e: Emission) -> Finish {
+    Finish::new(albedo).with_material(material::LENS).with_emission(e.radiance())
 }
 
 #[cfg(test)]
@@ -281,10 +283,26 @@ mod tests {
 
     #[test]
     fn no_material_carries_emission() {
-        // Emission is a property of a node, not of a substance: the same lens
-        // serves an idle indicator and a clipping alarm.
-        assert_eq!(emissive(ACCENT_INPUT, 0.0, Profile::Flat).material, material::LENS);
-        assert_eq!(reflective(material::PLASTIC, 0.0, Profile::Flat).emission, Color::BLACK);
+        // The two sit side by side on a finish rather than one inside the
+        // other: the same lens serves an idle indicator and a clipping alarm,
+        // and a plastic panel makes no light whatever it is painted.
+        assert_eq!(emissive(BG_PANEL, ACCENT_INPUT).material, material::LENS);
+        assert_eq!(reflective(BG_PANEL, material::PLASTIC).emission, Color::BLACK);
+    }
+
+    #[test]
+    fn an_indicator_is_a_dark_window_and_a_light_in_one_value() {
+        // The pair that used to be a struct because nothing could hold both.
+        // Forgetting the window is what made an indicator read as a sticker,
+        // and it cannot be forgotten from here.
+        let lit = indicator(ACCENT_INPUT);
+        let window = lit.solid();
+        assert!(window.b < ACCENT_INPUT.chroma.b, "the window is not a tint of the lamp");
+        assert!(lit.emission.b > 1.0, "the lamp is not lit: {:?}", lit.emission);
+        assert_eq!(lit.material, material::LENS);
+        // And the drive reaches the light alone, so an idle indicator and a
+        // driven one differ in exactly one place.
+        assert_eq!(indicator(ACCENT_INPUT.scaled(0.1)).solid(), window);
     }
 
     #[test]

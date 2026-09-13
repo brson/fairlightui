@@ -222,7 +222,7 @@ Three drawing leaves, covering the rest of the paint vocabulary:
 
 ```
 text "RESPONSE" size:9px weight:700 tracking:1.0 albedo:theme.text_label
-path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #ffffff) cap:round
+path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, #aaaaaa) cap:round
 columns data:model.waveform albedo:theme.text_label
 ```
 
@@ -240,15 +240,18 @@ And the widget registry, which is the whole of `fairlightui-widgets` today:
 | `heading` | `heading` |
 
 The property vocabulary maps one-to-one onto `Style`, `Paint` and `Surface`,
-which is what keeps the language from inventing a second model of anything:
+which is what keeps the language from inventing a second model of anything.
+`albedo`, `emission` and `material` describe a *surface* and land in a
+`Finish`; `elevation`, `profile` and `dim` describe the box and land on the
+node's `Surface`. See §3.4.
 
 **Layout** — `w` `h` `size` `min_w` `min_h` `max_w` `max_h` `at` `pin` `pin_x`
 `margin` `padding` `gap` `align` `justify` `grow` `shrink` `wrap` `aspect`
 `square` `place_x` `place_y` `clip` `visible`
 
-**Paint** — `albedo` `emission` `radius` `border`
+**Paint** — `albedo` `emission` `material` `radius` `border`
 
-**Surface** — `material` `elevation` `profile` `dim`
+**Surface** — `elevation` `profile` `dim`
 
 **Semantics** — `role` `label` `travel` `wheel`, for a control assembled by hand
 rather than taken from the registry.
@@ -335,7 +338,45 @@ emission:#4fc3f7                       // a hex literal defaults to 6x
 that a muted channel's indicator goes out with it. It multiplies down the tree.
 Greying out is `dim:0.4`, never a paler colour.
 
-### 3.4 The four top-level blocks
+### 3.4 An element with two surfaces
+
+Most elements draw one surface, and `albedo:`, `emission:` and `material:`
+describe it. Two draw a second: a `stack` with a `border:`, and a `path` with
+both a `fill:` and a `stroke:`. The band and the outline are surfaces in their
+own right — a lit ring around an unlit panel, a matte pointer over a dial that
+glows — so they take a light of their own as a third element:
+
+```
+stack albedo:#202020 border:(1px, #4a4a4a, theme.accent_input)   // lit ring
+path d:"M 0,0.5 L 1,0.5" fill:#202020 stroke:(6px, #aaaaaa, #4fc3f7)
+```
+
+The third element reads exactly as `emission:` does, so a hex there is the
+indicator's 6x and `theme.accent_input * 0.35` is the same lamp turned down.
+`#000000` is a lamp that is off, which is how a matte outline is written on an
+element that glows.
+
+Said nothing, an outline is an ordinary surface: it reflects its colour and
+makes no light of its own. What lights *both* is the element's `emission:`,
+which is applied to every surface it draws — a lamp is lit all over, and that
+is the common case:
+
+```
+stack albedo:#202020 border:(1px, #4a4a4a) emission:theme.accent_input
+```
+
+`material:` works the same way and has no per-outline form yet: it covers every
+surface the element draws. A brushed rim on a plastic face is expressible in
+Rust — each `Finish` carries its own material — and needs a fourth tuple
+element here, which nothing has yet asked for.
+
+**A colour position is always reflectance.** An emitter written in one
+contributes its chroma and nothing else, so `stroke:(1.5px,
+theme.accent_output)` is a line the colour of the accent rather than a lamp.
+The light is `emission:` or the third element, which is the one place a drive
+is read.
+
+### 3.5 The four top-level blocks
 
 **`lighting`** is the rig, and it is evaluated per frame like everything else.
 
@@ -365,7 +406,7 @@ lighting {
 ```
 
 Every one of those is a magnitude already, so switching a layer off is zeroing
-it and there is nothing to add to the renderer. It is also a *read*: §3.5's
+it and there is nothing to add to the renderer. It is also a *read*: §3.6's
 rule that the model has exactly one writer is untouched. `showcase.fui`'s
 SHADING row is six buttons and this block.
 
@@ -463,7 +504,7 @@ gestures work with no Rust. A document without one is a picture — still laid
 out, still hit-tested, but nothing to write to. An application that supplies its
 own model omits the block and binds against that instead (§8.1).
 
-### 3.5 Binding: the one rule about data
+### 3.6 Binding: the one rule about data
 
 > **`bind:` names the model slot a control reads for its display and writes when
 > the user acts. Nothing else in a document writes anything.**
@@ -500,7 +541,7 @@ right description of a numeric field and used to be inexpressible.
 id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the
 slot is where the value lives. `cfg[i]` is `Id::new("cfg").indexed(i)`.
 
-### 3.6 `for`, `if` and `let`
+### 3.7 `for`, `if` and `let`
 
 ```
 for name in list { ... }
@@ -737,7 +778,7 @@ The SHADING row is here too, and so is a fifth page the Rust demo does not
 have: RIG, which is every field of the rig on a slider with a strip of
 specimens — relief, metal, emitters, steps — to watch while they move. It took
 no new vocabulary, which is the point of it; it is the `slider` page four uses,
-bound to slots §3.4's `lighting` block reads. Both are the reason the rig is
+bound to slots §3.5's `lighting` block reads. Both are the reason the rig is
 evaluated per frame: six buttons write six slots, the `lighting` block reads them, and
 switching a layer off is zeroing a magnitude the rig already had. With all six
 off the frame goes dark rather than flat -- with no key and no ambient there is
@@ -753,6 +794,10 @@ open edges rather than oversights:
   reaches `Brush::Linear`.
 - **Per-corner radii and elided text.** `radius:` is uniform, and a `text` has
   no `overflow`.
+- **A material per outline.** A `Finish` carries one, so a brushed rim on a
+  plastic face is expressible in Rust; the tuple has no fourth element for it.
+  Its light does have a third (§3.4), because a lit ring is a thing the
+  showcase actually wanted and a brushed one is not, yet.
 
 One thing it needs that a widget cannot give it: a `button` lights when its slot
 holds its value, and a toggle whose payload is `not` its slot therefore never
@@ -782,7 +827,7 @@ Four smaller things it settled by being written:
   `align_on_a_text_is_where_the_glyphs_sit`.
 - **`normalize` stopped being a no-op.** It confirmed the default while a rig
   was fixed; a rig that reads the model is not fixed, and then it decides
-  whether switching the key off goes dark or the ambient takes over. §3.4.
+  whether switching the key off goes dark or the ambient takes over. §3.5.
 
 #### The comma, and why it is not optional
 
@@ -841,11 +886,15 @@ path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
      h:80
 
 path d:"M 0,1 L 0.5,0 L 1,1 Z"
-     fill:theme.text_label stroke:(1px, #ffffff)
+     fill:theme.text_label stroke:(1px, #aaaaaa)
      size:(10, 10)
 ```
 
 Supported commands are `M`, `L`, `Q`, `C` and `Z`, matching `PathCmd`.
+
+The interior and the outline are two surfaces, so the stroke takes a light of
+its own as a third element and the fill keeps the element's — §3.4. That is how
+a waveform's line glows over a body that does not.
 
 **`columns`** is a min/max series, and it is the one place where the obvious
 choice is the expensive one:
@@ -863,7 +912,8 @@ curves that are genuinely curves.
 
 Relief applies to both, and to text. A filled path can be engraved and a
 waveform can sit proud of its inset, which is easy to forget for anything that
-is not a rectangle.
+is not a rectangle. Relief is the node's, unlike paint and light: a stroke sits
+on the plane its path sits on.
 
 ---
 
@@ -933,7 +983,7 @@ impl App for Plugin {
 }
 ```
 
-The document changes not at all between those two, which is the point of §3.5.
+The document changes not at all between those two, which is the point of §3.6.
 
 ### 8.2 The widget registry
 
@@ -1094,7 +1144,7 @@ with `min`/`max` as the range — which is why `demo.rs` calls `to_range` at the
 slider call sites and passes `m.input` raw to the knob. In Rust that is a
 two-line inconsistency. In a document it is a rule to memorise per widget.
 Every control should take a normalized value plus a display range, which is the
-mapping the widgets already do internally. §3.5 assumes this.
+mapping the widgets already do internally. §3.6 assumes this.
 
 **`Albedo::hex` panics rather than reporting.** It is `const fn`, so its range
 check is a compile error in Rust and a runtime panic otherwise, which is exactly

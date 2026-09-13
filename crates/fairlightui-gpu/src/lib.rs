@@ -16,6 +16,7 @@
 use bytemuck::{Pod, Zeroable};
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::display::{column_rects, Cmd, DisplayList, Physical};
+use fairlightui_core::finish::Finish;
 use fairlightui_core::path;
 use fairlightui_core::geom::{Corners, Rect};
 use fairlightui_core::node::Border;
@@ -204,6 +205,19 @@ struct Instance {
     grain: [f32; 4],
     /// Light this primitive makes: premultiplied rgb, one spare.
     emission: [f32; 4],
+    /// The band's own three terms, for the same reason: a bordered rect is one
+    /// instance drawing two surfaces, so it carries two of everything the
+    /// shading needs. Equal to the face's where there is no border.
+    ///
+    /// The spare lane of each carries the band's grain, which is two numbers
+    /// rather than four: a radial grain turns about the rect's centre, and the
+    /// two surfaces share a rect. `w` here is its strength, `w` on
+    /// `border_emission` its angle, and the shader rebuilds the vector with
+    /// the centre out of `grain`. A fifteenth varying is one past what the
+    /// downlevel limit allows, and the centre is the part that is genuinely
+    /// not per-surface.
+    border_emission: [f32; 4],
+    border_material: [f32; 4],
 }
 
 /// Every full-resolution attachment a frame needs, kept between frames.
@@ -364,6 +378,12 @@ fn rgba(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
 
+/// An emission for an instance slot: rgb and a spare, because light has no
+/// alpha — coverage is carried by the primitive that makes it.
+fn light(c: Color) -> [f32; 4] {
+    [c.r, c.g, c.b, 0.0]
+}
+
 /// A material's three numbers, resolved here rather than in the shader.
 ///
 /// The G-buffer used to carry the `MaterialId` and the shader looked it up.
@@ -426,14 +446,14 @@ fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
             Cmd::PopClip => {
                 clip.pop();
             }
-            Cmd::Rect { rect, radius, brush, border, physical, .. } => {
+            Cmd::Rect { rect, radius, finish, border, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 if region.intersect(rect).is_empty() {
                     continue;
                 }
-                out.push(rect_instance(*rect, *radius, brush, *border, physical, region, mats));
+                out.push(rect_instance(*rect, *radius, finish, *border, physical, region, mats));
             }
-            Cmd::Columns { rect, values, brush, physical, .. } => {
+            Cmd::Columns { rect, values, finish, physical, .. } => {
                 // Expanded here, not at flatten, because the count depends on
                 // device pixels and the fit has already been applied. A zoomed
                 // series therefore gains columns rather than widening them,
@@ -446,7 +466,7 @@ fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
                     if region.intersect(&r).is_empty() {
                         continue;
                     }
-                    out.push(rect_instance(r, Corners::ZERO, brush, None, physical, region, mats));
+                    out.push(rect_instance(r, Corners::ZERO, finish, None, physical, region, mats));
                 }
             }
             Cmd::Text { .. } | Cmd::Path { .. } => {}
@@ -457,48 +477,50 @@ fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
 
 /// One rounded-rect instance. Shared so a column series produces exactly what
 /// an ordinary rect does rather than a near-copy that can drift from it.
+///
+/// A bordered rect is *one* instance with two finishes: the band is resolved
+/// per fragment from the same signed distance that antialiases the outline, so
+/// splitting it into a second instance would mean drawing the shape twice and
+/// blending the seam. That is why the border's three terms ride along here
+/// rather than being another draw.
 fn rect_instance(
     rect: Rect,
     radius: Corners,
-    brush: &Brush,
+    finish: &Finish,
     border: Option<Border>,
     physical: &Physical,
     region: Rect,
     mats: &MaterialTable,
 ) -> Instance {
     let (kind, param) = profile_kind(physical.profile);
-    let (roughness, metallic, specular) = material_of(mats, physical.material);
-    let grain = grain_of(mats.get(physical.material), centre_of(rect));
-    let (color_a, color_b, grad_dir, is_grad) = match brush {
-        Brush::Solid(c) => (rgba(*c), rgba(*c), [0.0, 0.0], 0.0),
+    let (roughness, metallic, specular) = material_of(mats, finish.material);
+    let grain = grain_of(mats.get(finish.material), centre_of(rect));
+    let (color_a, color_b, grad_dir, is_grad) = match finish.albedo {
+        Brush::Solid(c) => (rgba(c), rgba(c), [0.0, 0.0], 0.0),
         Brush::Linear { angle_deg, from, to } => {
             // CSS convention: 0 points up, 90 right.
             let a = angle_deg.to_radians();
-            (rgba(*from), rgba(*to), [a.sin(), -a.cos()], 1.0)
+            (rgba(from), rgba(to), [a.sin(), -a.cos()], 1.0)
         }
     };
-    let (bw, bc) = match border {
-        Some(b) => (
-            b.width,
-            match b.brush {
-                Brush::Solid(c) => rgba(c),
-                Brush::Linear { from, .. } => rgba(from),
-            },
-        ),
-        None => (0.0, [0.0; 4]),
-    };
+    // The band's own surface, or the face's again where there is no band.
+    let band = border.map(|b| b.finish).unwrap_or(*finish);
+    let (b_roughness, b_metallic, b_specular) = material_of(mats, band.material);
+    let band_grain = grain_of(mats.get(band.material), centre_of(rect));
     Instance {
         rect: [rect.x, rect.y, rect.w, rect.h],
         radius: radius_array(radius),
         color_a,
         color_b,
-        grad: [grad_dir[0], grad_dir[1], is_grad, bw],
-        border_color: bc,
+        grad: [grad_dir[0], grad_dir[1], is_grad, border.map_or(0.0, |b| b.width)],
+        border_color: rgba(band.solid()),
         surface: [physical.elevation, roughness, physical.dim, kind],
         misc: [param, physical.dim, metallic, specular],
         grain,
         clip: [region.x, region.y, region.w, region.h],
-        emission: [physical.emission.r, physical.emission.g, physical.emission.b, 0.0],
+        emission: light(finish.emission),
+        border_emission: [band.emission.r, band.emission.g, band.emission.b, band_grain[1]],
+        border_material: [b_roughness, b_metallic, b_specular, band_grain[0]],
     }
 }
 
@@ -521,19 +543,19 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
             Cmd::PopClip => {
                 clip.pop();
             }
-            Cmd::Text { rect, color, physical, .. } => {
+            Cmd::Text { rect, finish, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
-                let (roughness, metallic, specular) = material_of(mats, physical.material);
+                let (roughness, metallic, specular) = material_of(mats, finish.material);
                 per_cmd[i] = Some((
                     region,
-                    rgba(*color),
+                    rgba(finish.solid()),
                     // `w` carried `profile_kind` and no glyph, stroke or fill
                     // shader ever read it. It carries the dim factor now,
                     // which they do.
                     [physical.elevation, roughness, physical.dim, 0.0],
                     [metallic, specular, 0.0, 0.0],
-                    grain_of(mats.get(physical.material), centre_of(*rect)),
-                    [physical.emission.r, physical.emission.g, physical.emission.b, 0.0],
+                    grain_of(mats.get(finish.material), centre_of(*rect)),
+                    light(finish.emission),
                 ));
             }
             _ => {}
@@ -607,22 +629,28 @@ fn build_strokes(
             Cmd::Path { rect, cmds, fill, stroke, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 let polys = path::flatten(cmds, *rect, path::TOLERANCE);
-                // `w` is the dim factor; see the note in `build_glyphs`.
-                let (roughness, metallic, specular) = material_of(mats, physical.material);
-                let surface =
-                    [physical.elevation, roughness, physical.dim, 0.0];
-                let material = [metallic, specular, 0.0, 0.0];
-                let grain = grain_of(mats.get(physical.material), centre_of(*rect));
-                let emission =
-                    [physical.emission.r, physical.emission.g, physical.emission.b, 0.0];
+                // The interior and the outline are two surfaces and two
+                // instances, so each reads its own finish and the pairing
+                // costs nothing. `w` on `surface` is the dim factor; see the
+                // note in `build_glyphs`.
+                let shading = |fin: &Finish| {
+                    let (roughness, metallic, specular) = material_of(mats, fin.material);
+                    (
+                        [physical.elevation, roughness, physical.dim, 0.0],
+                        [metallic, specular, 0.0, 0.0],
+                        grain_of(mats.get(fin.material), centre_of(*rect)),
+                        light(fin.emission),
+                    )
+                };
 
-                if let Some(brush) = fill {
+                if let Some(fin) = fill {
                     // Filled first: a shape is filled and then stroked, and the
                     // stroke pass runs after this one.
                     let closed = path::fill_segments(&polys);
                     if let Some(quad) = segment_bounds(&closed, 1.0)
                         && !region.intersect(&quad).is_empty()
                     {
+                        let (surface, material, grain, emission) = shading(fin);
                         fills.push(StrokeInst {
                             rect: [quad.x, quad.y, quad.w, quad.h],
                             range: [
@@ -631,10 +659,7 @@ fn build_strokes(
                                 0.0,
                                 0.0,
                             ],
-                            color: match brush {
-                                Brush::Solid(c) => rgba(*c),
-                                Brush::Linear { from, .. } => rgba(*from),
-                            },
+                            color: rgba(fin.solid()),
                             surface,
                             clip: [region.x, region.y, region.w, region.h],
                             material,
@@ -656,10 +681,8 @@ fn build_strokes(
                 if region.intersect(&quad).is_empty() {
                     continue;
                 }
-                let color = match stroke.brush {
-                    Brush::Solid(c) => rgba(c),
-                    Brush::Linear { from, .. } => rgba(from),
-                };
+                let color = rgba(stroke.finish.solid());
+                let (surface, material, grain, emission) = shading(&stroke.finish);
                 band_stroke(&these, quad, pad, &mut segs, &mut bands);
                 for &(rect, first, count) in &bands {
                     if region.intersect(&rect).is_empty() {
@@ -1108,7 +1131,7 @@ impl Renderer {
         });
 
         // Instance layout mirrors `Instance`, eight vec4s.
-        let attrs: Vec<wgpu::VertexAttribute> = (0..11)
+        let attrs: Vec<wgpu::VertexAttribute> = (0..13)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
@@ -1844,7 +1867,7 @@ impl Renderer {
         // full-resolution output or a single zero texel. Both are the same
         // question, so it is asked once.
         let grained = frame.display.cmds.iter().any(|c| {
-            c.physical().is_some_and(|p| frame.materials.get(p.material).anisotropy > 0.0)
+            c.finishes().any(|f| frame.materials.get(f.material).anisotropy > 0.0)
         });
         let albedo = &targets.albedo;
         let gbuffer = &targets.gbuffer;
@@ -2516,9 +2539,9 @@ mod tests {
         list.cmds.push(Cmd::Rect {
             rect: Rect::new(0.0, 0.0, 64.0, 64.0),
             radius: Corners::ZERO,
-            brush: Brush::Solid(Color::linear(0.5, 0.5, 0.5, 1.0)),
+            finish: Finish::new(Color::linear(0.5, 0.5, 0.5, 1.0)).with_material(material),
             border: None,
-            physical: Physical { material, ..Default::default() },
+            physical: Physical::default(),
             id: None,
         });
         list

@@ -1,10 +1,10 @@
 //! Physical surface description: the plane that makes this toolkit worth building.
 //!
-//! Every drawing primitive carries a `Surface` alongside its color. The
-//! renderer writes it to a G-buffer and a deferred pass computes lighting from
-//! it, so depth and material response are computed rather than painted.
+//! Every drawing primitive carries a [`Finish`](crate::finish::Finish) and its
+//! node carries a [`Surface`]. The renderer writes both to a G-buffer and a
+//! deferred pass computes lighting from them, so depth and material response
+//! are computed rather than painted.
 
-use crate::color::Color;
 use crate::text::Str;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -56,37 +56,27 @@ impl MaterialId {
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// The physical description of a primitive's surface.
+/// How a node's box sits and is shaped: the part of the physical description
+/// that belongs to the node rather than to any one surface it draws.
+///
+/// **What is not here.** Paint, material and emission moved to
+/// [`Finish`](crate::finish::Finish), which sits next to each brush. The line
+/// between the two is how `flatten` treats a field: these three describe a
+/// node and compose down the tree, those three are read once at the surface
+/// that carries them. A node with a border or a stroke draws two surfaces and
+/// therefore has two finishes; it still has one of these.
 ///
 /// `elevation` is a delta in logical pixels relative to the parent's plane and
 /// accumulates down the tree, so a panel raises its whole group and a knob
 /// inside it raises further. This mirrors the additive accumulation the
 /// existing height-map renderer already does in the framebuffer.
+///
+/// `profile` shapes the whole box, which is why it stayed: a border band rides
+/// the same dome as the face it rims, and a path ignores relief altogether.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Surface {
     pub elevation: f32,
     pub profile: Profile,
-    pub material: MaterialId,
-    /// Light this surface produces, in the same linear units as everything
-    /// else. Black for an ordinary surface.
-    ///
-    /// Emission belongs here and not on the material because a material
-    /// describes how a surface *responds* to light, and emission is light it
-    /// *makes*. Keeping them apart means an indicator's lens can be the glossy
-    /// plastic it actually is, and one lens serves every brightness rather
-    /// than needing a material per level.
-    ///
-    /// **A colour, and independent of the node's own.** It was a scalar, and
-    /// the colour emitted was the node's albedo scaled by it — so a surface
-    /// was paint or light and could not be both, and a dark window with a
-    /// bright lamp behind it was not expressible at all. That single colour
-    /// serving two roles is what `LENS_REFLECTANCE` existed to paper over: it
-    /// synthesised a plausible dark albedo for an emitter, because there was
-    /// no albedo to read. There is one now, so it does not.
-    ///
-    /// Premultiplied: chroma times strength, which is the form that survives
-    /// the G-buffer's blender. `Emission::radiance` produces it.
-    pub emission: Color,
     /// How far this surface and everything under it is turned down, 1.0 for
     /// full brightness.
     ///
@@ -115,13 +105,7 @@ impl Default for Surface {
 }
 
 impl Surface {
-    pub const FLAT: Surface = Surface {
-        elevation: 0.0,
-        profile: Profile::Flat,
-        material: MaterialId::DEFAULT,
-        emission: Color::BLACK,
-        dim: 1.0,
-    };
+    pub const FLAT: Surface = Surface { elevation: 0.0, profile: Profile::Flat, dim: 1.0 };
 
     pub fn raised(elevation: f32) -> Self {
         Surface { elevation, ..Surface::FLAT }
@@ -131,23 +115,9 @@ impl Surface {
         Surface { elevation, profile: Profile::Dome, ..Surface::FLAT }
     }
 
-    /// Drive this surface's emission, in multiples of diffuse white.
-    pub fn with_emission(self, emission: Color) -> Self {
-        Surface { emission, ..self }
-    }
-
-    /// Whether this surface makes any light of its own.
-    pub fn emits(&self) -> bool {
-        self.emission.r > 0.0 || self.emission.g > 0.0 || self.emission.b > 0.0
-    }
-
     /// Turn this surface and everything under it down to `dim` of full.
     pub fn dimmed(self, dim: f32) -> Self {
         Surface { dim, ..self }
-    }
-
-    pub fn with_material(self, material: MaterialId) -> Self {
-        Surface { material, ..self }
     }
 
     pub fn with_profile(self, profile: Profile) -> Self {
@@ -161,7 +131,8 @@ impl Surface {
 ///
 /// This is purely about *response*: emission is not here, because a material
 /// describes what a surface does with light that arrives, and emission is
-/// light it makes. That lives on [`Surface::emissive`].
+/// light it makes. The two sit side by side on
+/// [`Finish`](crate::finish::Finish) rather than inside one another.
 ///
 /// Kept in a table indexed by [`MaterialId`] so the tuning surface is one table
 /// rather than parameters scattered through every widget. The id is an

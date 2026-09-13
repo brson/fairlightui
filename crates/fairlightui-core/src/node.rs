@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use crate::color::{Brush, Color};
+use crate::color::Color;
+use crate::finish::Finish;
 use crate::geom::Corners;
 use crate::semantics::Semantics;
-use crate::surface::Surface;
+use crate::surface::{MaterialId, Surface};
 use crate::text::TextSpec;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -400,32 +401,67 @@ pub enum LineCap {
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// A stroke description.
+/// A stroke description: a surface in its own right, plus how wide it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Stroke {
-    pub brush: Brush,
+    /// What the line is: its paint, its material and the light it makes.
+    ///
+    /// Its own, not the node's. A path's outline and its interior are two
+    /// surfaces, so a grey pointer over a dial that glows is one node.
+    pub finish: Finish,
     pub width: f32,
     pub cap: LineCap,
 }
 
 impl Stroke {
-    pub fn new(color: Color, width: f32) -> Self {
-        Stroke { brush: Brush::Solid(color), width, cap: LineCap::Butt }
+    pub fn new(finish: impl Into<Finish>, width: f32) -> Self {
+        Stroke { finish: finish.into(), width, cap: LineCap::Butt }
     }
 
     pub fn cap(mut self, cap: LineCap) -> Self {
         self.cap = cap;
         self
     }
+
+    /// Drive the line's emission. `Color::BLACK` is a matte line on a node
+    /// whose other surfaces glow.
+    pub fn with_emission(mut self, emission: Color) -> Self {
+        self.finish = self.finish.with_emission(emission);
+        self
+    }
+
+    pub fn with_material(mut self, material: MaterialId) -> Self {
+        self.finish = self.finish.with_material(material);
+        self
+    }
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// A border drawn inside the node's box.
+/// A border drawn inside the node's box: the second surface a rect can have,
+/// with a finish of its own for the same reason a [`Stroke`] has one.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Border {
     pub width: f32,
-    pub brush: Brush,
+    pub finish: Finish,
+}
+
+impl Border {
+    pub fn new(width: f32, finish: impl Into<Finish>) -> Self {
+        Border { width, finish: finish.into() }
+    }
+
+    /// Drive the band's emission, so a lit ring around an unlit panel is one
+    /// node. See [`Stroke::with_emission`].
+    pub fn with_emission(mut self, emission: Color) -> Self {
+        self.finish = self.finish.with_emission(emission);
+        self
+    }
+
+    pub fn with_material(mut self, material: MaterialId) -> Self {
+        self.finish = self.finish.with_material(material);
+        self
+    }
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -443,19 +479,27 @@ pub enum PathCmd {
 }
 
 /// What a node draws in its own box, before its children.
+///
+/// Each drawn surface carries a [`Finish`] — paint, material and the light it
+/// makes, which are three terms of the rendering equation and not three ways
+/// of spelling one colour. A node with a border or a stroke draws two, and
+/// they are independent: a lit ring on an unlit panel, a brushed rim on a
+/// plastic face. What the node itself carries is
+/// [`Surface`]: where its box sits and how it is
+/// shaped.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum Paint {
     /// Draws nothing; the node exists for layout or grouping only.
     #[default]
     None,
-    Fill { brush: Brush, radius: Corners, border: Option<Border> },
-    Text { spec: TextSpec, color: Color },
+    Fill { finish: Finish, radius: Corners, border: Option<Border> },
+    Text { spec: TextSpec, finish: Finish },
     /// A path, filled and/or stroked.
     ///
     /// Both are optional and independent, as in SVG and in the `.slint`
     /// sources: `sample_list.slint` fills its waveform thumbnails without a
     /// stroke, and the knob's pointer strokes without a fill.
-    Path { cmds: Arc<[PathCmd]>, fill: Option<Brush>, stroke: Option<Stroke> },
+    Path { cmds: Arc<[PathCmd]>, fill: Option<Finish>, stroke: Option<Stroke> },
     /// A column series: one rectangle per column, from normalized data.
     ///
     /// The geometry is a pure function of the node's resolved rect and the
@@ -473,7 +517,7 @@ pub enum Paint {
     /// the columns are twice as wide rather than twice as many. Pinned by
     /// `a_zoomed_series_keeps_its_columns_rather_than_gaining_detail`; the fix
     /// is a `Cmd::Columns` the renderer expands after the fit.
-    Columns { values: Arc<[Column]>, brush: Brush },
+    Columns { values: Arc<[Column]>, finish: Finish },
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -510,19 +554,19 @@ impl Node {
         Node { style, ..Default::default() }
     }
 
-    pub fn fill(style: Style, brush: impl Into<Brush>) -> Self {
+    pub fn fill(style: Style, finish: impl Into<Finish>) -> Self {
         Node {
             style,
-            paint: Paint::Fill { brush: brush.into(), radius: Corners::ZERO, border: None },
+            paint: Paint::Fill { finish: finish.into(), radius: Corners::ZERO, border: None },
             ..Default::default()
         }
     }
 
-    pub fn rounded(style: Style, brush: impl Into<Brush>, radius: f32) -> Self {
+    pub fn rounded(style: Style, finish: impl Into<Finish>, radius: f32) -> Self {
         Node {
             style,
             paint: Paint::Fill {
-                brush: brush.into(),
+                finish: finish.into(),
                 radius: Corners::uniform(radius),
                 border: None,
             },
@@ -531,9 +575,9 @@ impl Node {
     }
 
     /// Text is paint on a surface, so its colour is an albedo. A lit legend
-    /// passes the emitter's chroma and carries the strength on its surface.
-    pub fn text(style: Style, spec: TextSpec, color: impl Into<Color>) -> Self {
-        Node { style, paint: Paint::Text { spec, color: color.into() }, ..Default::default() }
+    /// passes the emitter's chroma and the light it makes in one [`Finish`].
+    pub fn text(style: Style, spec: TextSpec, finish: impl Into<Finish>) -> Self {
+        Node { style, paint: Paint::Text { spec, finish: finish.into() }, ..Default::default() }
     }
 
     pub fn path(style: Style, cmds: impl Into<Arc<[PathCmd]>>, stroke: Stroke) -> Self {
@@ -550,7 +594,7 @@ impl Node {
     pub fn filled_path(
         style: Style,
         cmds: impl Into<Arc<[PathCmd]>>,
-        fill: impl Into<Brush>,
+        fill: impl Into<Finish>,
     ) -> Self {
         Node {
             style,
@@ -571,10 +615,14 @@ impl Node {
     ///
     /// Pass every column the data has; how many are actually drawn is decided
     /// against the resolved width, which only the engine knows.
-    pub fn columns(style: Style, values: impl Into<Arc<[Column]>>, brush: impl Into<Brush>) -> Self {
+    pub fn columns(
+        style: Style,
+        values: impl Into<Arc<[Column]>>,
+        finish: impl Into<Finish>,
+    ) -> Self {
         Node {
             style,
-            paint: Paint::Columns { values: values.into(), brush: brush.into() },
+            paint: Paint::Columns { values: values.into(), finish: finish.into() },
             ..Default::default()
         }
     }
@@ -599,21 +647,64 @@ impl Node {
         self
     }
 
-    /// Replace the fill brush, keeping radius and border.
-    pub fn paint_fill(mut self, brush: impl Into<Brush>) -> Self {
-        let brush = brush.into();
+    /// Replace the fill's finish, keeping radius and border.
+    pub fn paint_fill(mut self, finish: impl Into<Finish>) -> Self {
+        let finish = finish.into();
         self.paint = match self.paint {
-            Paint::Fill { radius, border, .. } => Paint::Fill { brush, radius, border },
-            _ => Paint::Fill { brush, radius: Corners::ZERO, border: None },
+            Paint::Fill { radius, border, .. } => Paint::Fill { finish, radius, border },
+            _ => Paint::Fill { finish, radius: Corners::ZERO, border: None },
         };
         self
     }
 
-    pub fn border(mut self, width: f32, brush: impl Into<Brush>) -> Self {
+    pub fn border(self, width: f32, finish: impl Into<Finish>) -> Self {
+        self.bordered(Border::new(width, finish))
+    }
+
+    /// The same, for a border that carries more than a width and a colour —
+    /// a light or a material of its own.
+    pub fn bordered(mut self, b: Border) -> Self {
         if let Paint::Fill { border, .. } = &mut self.paint {
-            *border = Some(Border { width, brush: brush.into() });
+            *border = Some(b);
         }
         self
+    }
+
+    /// Drive the emission of **every** surface this node draws.
+    ///
+    /// The common case, and what the node's single emission used to mean: a
+    /// lamp is lit all over. Give one outline a light of its own with
+    /// [`Border::with_emission`] or [`Stroke::with_emission`] *after* this,
+    /// since this writes over what they hold.
+    pub fn emission(mut self, emission: Color) -> Self {
+        for f in self.finishes_mut() {
+            *f = f.with_emission(emission);
+        }
+        self
+    }
+
+    /// The same for material: what every surface this node draws is made of.
+    pub fn material(mut self, material: MaterialId) -> Self {
+        for f in self.finishes_mut() {
+            *f = f.with_material(material);
+        }
+        self
+    }
+
+    /// Every finish this node draws with, in the order they are drawn.
+    pub fn finishes_mut(&mut self) -> impl Iterator<Item = &mut Finish> {
+        let (body, outline) = match &mut self.paint {
+            Paint::None => (None, None),
+            Paint::Fill { finish, border, .. } => {
+                (Some(finish), border.as_mut().map(|b| &mut b.finish))
+            }
+            Paint::Text { finish, .. } => (Some(finish), None),
+            Paint::Path { fill, stroke, .. } => {
+                (fill.as_mut(), stroke.as_mut().map(|s| &mut s.finish))
+            }
+            Paint::Columns { finish, .. } => (Some(finish), None),
+        };
+        body.into_iter().chain(outline)
     }
 }
 
@@ -693,6 +784,48 @@ impl Iterator for ChildIter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nodes_emission_reaches_every_surface_it_draws() {
+        // What the node's single `emission` used to mean, kept as one call
+        // because "the whole lamp is lit" is the common case. It is a
+        // convenience over the finishes, not a field: nothing inherits.
+        let lit = Color::WHITE.scale(6.0);
+        let mut node = Node::fill(Style::stack(), Color::hex(0x202020))
+            .bordered(Border::new(1.0, Color::hex(0x4a4a4a)))
+            .emission(lit);
+        assert_eq!(node.finishes_mut().count(), 2);
+        assert!(node.finishes_mut().all(|f| f.emission == lit));
+
+        // And the outline gets the last word when it is given after.
+        let node = node.bordered(Border::new(1.0, Color::hex(0x4a4a4a)));
+        let Paint::Fill { finish, border, .. } = &node.paint else { panic!("a fill") };
+        assert_eq!(finish.emission, lit, "the face lost its light");
+        assert_eq!(border.expect("a border").finish.emission, Color::BLACK);
+    }
+
+    #[test]
+    fn a_path_with_no_fill_has_one_finish_and_it_is_the_strokes() {
+        let mut node = Node::path(
+            Style::stack(),
+            [PathCmd::MoveTo(0.0, 0.0), PathCmd::LineTo(1.0, 1.0)].as_slice(),
+            Stroke::new(Color::WHITE, 1.0),
+        );
+        assert_eq!(node.finishes_mut().count(), 1);
+        let node = node.material(MaterialId(3));
+        let Paint::Path { stroke, .. } = &node.paint else { panic!("a path") };
+        assert_eq!(stroke.expect("a stroke").finish.material, MaterialId(3));
+    }
+
+    #[test]
+    fn a_node_that_paints_nothing_has_no_finishes() {
+        let mut node = Node::new(Style::stack());
+        assert_eq!(node.finishes_mut().count(), 0);
+        // And asking it to emit is a no-op rather than a panic: a group node
+        // is a layout box and makes no light because it draws no surface.
+        let node = node.emission(Color::WHITE);
+        assert_eq!(node.paint, Paint::None);
+    }
 
     #[test]
     fn ids_are_stable_and_distinct() {

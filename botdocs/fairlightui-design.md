@@ -351,9 +351,9 @@ pub struct Node {
 
 pub enum Paint {
     None,
-    Fill  { brush: Brush, radius: Corners, border: Option<Border> },
-    Text  { run: TextRunId, color: Color },
-    Path  { path: PathId, stroke: Stroke },
+    Fill  { finish: Finish, radius: Corners, border: Option<Border> },
+    Text  { run: TextRunId, finish: Finish },
+    Path  { path: PathId, fill: Option<Finish>, stroke: Stroke },
     Image { tex: TextureId },
 }
 
@@ -365,18 +365,30 @@ pub enum Brush { Solid(Color), Linear { from: Color, to: Color, angle: f32 } }
 pub struct Albedo(Color);                                  // up to 0.9
 pub struct Emission { chroma: Color, strength: f32 }        // multiples of white
 
+// What one drawn surface is. A node draws two whenever it has a border or a
+// stroke, and those are independent: a lit ring on an unlit panel, a brushed
+// rim on a plastic face. `Border` and `Stroke` each carry one.
+pub struct Finish {
+    pub albedo:   Brush,       // what it returns
+    pub material: MaterialId,  // index into the material LUT
+    pub emission: Color,       // light it makes, black for an ordinary surface
+}
+
+// What the node's *box* is: the fields that compose down the tree, plus the
+// one that shapes the whole shape. Paint, material and emission were here
+// while emission was a scalar on the node's one colour; they describe a
+// surface rather than a box, so they left.
 pub struct Surface {
     pub elevation: f32,        // logical px, relative to the parent plane
     pub profile:   Profile,    // how elevation varies across the shape
-    pub material:  MaterialId, // index into the material LUT
-    pub emissive:  f32,        // light produced, 0 for an ordinary surface
     pub dim:       f32,        // radiance multiplier, 1.0 for full brightness
 }
 
 pub enum Profile { Flat, Dome, Bevel(f32), Groove(f32) }
 
 // How a surface *responds* to light. Emission is not here: that is light the
-// surface makes, and it belongs to the node.
+// surface makes. The two sit side by side in a `Finish` rather than one inside
+// the other, which is also what lets one lens serve every brightness.
 pub struct Material {
     pub name:      &'static str,
     pub roughness: f32,  // 0 mirror, 1 diffuse
@@ -426,18 +438,18 @@ practice.
 ### 3.2 Display list
 
 The layering line, since it is easy to assume the wrong one. A command is a
-brush and a `Physical`, and nothing in the display list names a tone curve, a
-headroom, a nit, a colour space or a transfer function — `display.rs` depends
-on neither `lighting` nor `output`. A renderer may light in HDR and tone map,
-light in low dynamic range and clamp, or ignore `Physical` entirely and blit
-flat colours.
+`Finish` per surface it draws and a `Physical`, and nothing in the display list
+names a tone curve, a headroom, a nit, a colour space or a transfer function —
+`display.rs` depends on neither `lighting` nor `output`. A renderer may light
+in HDR and tone map, light in low dynamic range and clamp, or ignore `Physical`
+entirely and blit flat colours.
 
 Two commitments are real, and neither is about HDR. Colour is **unbounded
 linear light** rather than an encoded value, which any renderer doing
 arithmetic wants anyway. And colour is **albedo**, so lighting is expected to
 happen: a renderer that never multiplies by irradiance produces a flat,
 contrastless image whose intended near-blacks sit at mid grey, because the
-darkness is meant to come from dim light rather than dark paint. `emissive`
+darkness is meant to come from dim light rather than dark paint. `emission`
 has the same character — multiples of diffuse white presuppose a reference
 white.
 

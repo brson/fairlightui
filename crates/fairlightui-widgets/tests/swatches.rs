@@ -21,19 +21,23 @@ fn srgb_hex(c: Color) -> String {
 }
 
 /// Author's value, then what the display gets, for both output transforms.
-fn row(name: &str, authored: Color, surface: Surface, table: &MaterialTable) -> String {
-    let mat: &Material = table.get(surface.material);
+///
+/// One [`Finish`] rather than a colour and a surface: the three things this
+/// row reports -- paint, material, light -- are the three a finish is.
+fn row(name: &str, fin: Finish, table: &MaterialTable) -> String {
+    let authored = fin.solid();
+    let mat: &Material = table.get(fin.material);
     let hdr_t = OutputTransform::Hdr { headroom: 4.0 };
     let sdr_t = OutputTransform::Sdr;
 
     // Each display grants the emitter what it can actually show.
-    let for_sdr = shade_flat(authored, mat, sdr_t.grant_emission_color(surface.emission), &Lighting::STUDIO);
-    let for_hdr = shade_flat(authored, mat, hdr_t.grant_emission_color(surface.emission), &Lighting::STUDIO);
+    let for_sdr = shade_flat(authored, mat, sdr_t.grant_emission_color(fin.emission), &Lighting::STUDIO);
+    let for_hdr = shade_flat(authored, mat, hdr_t.grant_emission_color(fin.emission), &Lighting::STUDIO);
     let sdr = sdr_t.apply(for_sdr);
     let hdr = hdr_t.apply(for_hdr);
 
-    let peak = surface.emission.r.max(surface.emission.g).max(surface.emission.b);
-    let granted = hdr_t.grant_emission_color(surface.emission);
+    let peak = fin.emission.r.max(fin.emission.g).max(fin.emission.b);
+    let granted = hdr_t.grant_emission_color(fin.emission);
     let over = if peak > 1.0 {
         format!("{peak:.1} -> {:.1}", granted.r.max(granted.g).max(granted.b))
     } else {
@@ -78,7 +82,7 @@ fn sheet() -> String {
         ("text-label", theme::TEXT_LABEL, material::PAINT),
         ("text-on-lit", theme::TEXT_ON_LIT, material::PAINT),
     ] {
-        let _ = writeln!(s, "  {}", row(name, a.color(), theme::reflective(m, 0.0, Profile::Flat), &t));
+        let _ = writeln!(s, "  {}", row(name, theme::reflective(a, m), &t));
     }
 
     let _ = writeln!(s, "\nemissive, at their default drive");
@@ -87,8 +91,7 @@ fn sheet() -> String {
         ("accent-gr", theme::ACCENT_GR),
         ("accent-output", theme::ACCENT_OUTPUT),
     ] {
-        let surf = theme::emissive(e, 0.0, Profile::Flat);
-        let _ = writeln!(s, "  {}", row(name, e.chroma, surf, &t));
+        let _ = writeln!(s, "  {}", row(name, theme::emissive(e.chroma, e), &t));
     }
 
     let _ = writeln!(s, "\nthe input accent across its drive range");
@@ -100,8 +103,7 @@ fn sheet() -> String {
         ("alarm", Emission::ALARM / Emission::INDICATOR),
     ] {
         let e = theme::ACCENT_INPUT.scaled(k);
-        let surf = theme::emissive(e, 0.0, Profile::Flat);
-        let _ = writeln!(s, "  {}", row(label, e.chroma, surf, &t));
+        let _ = writeln!(s, "  {}", row(label, theme::emissive(e.chroma, e), &t));
     }
 
     s

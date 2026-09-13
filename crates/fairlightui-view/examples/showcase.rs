@@ -286,17 +286,14 @@ fn layer_bar(b: Build<'_>, layers: &[bool; LAYERS.len()]) {
 /// eye reads them as the subject. An indicator says "this is happening"; these
 /// say "this is switched on", which wants far less light.
 fn toggle(b: Build<'_>, id: Id, text: &'static str, on: bool) {
-    let (bg, surf): (Brush, Surface) = if on {
-        let lamp = theme::indicator(theme::ACCENT_INPUT.at(0.55), 1.0, Profile::Bevel(1.5));
-        (lamp.window.into(), lamp.surface)
+    let face: Finish = if on {
+        theme::indicator(theme::ACCENT_INPUT.at(0.55))
     } else {
-        (
-            theme::BG_INSET.into(),
-            theme::reflective(theme::material::PLASTIC, 1.0, Profile::Bevel(1.5)),
-        )
+        theme::reflective(theme::BG_INSET, theme::material::PLASTIC)
     };
+    let surf = Surface { elevation: 1.0, profile: Profile::Bevel(1.5), ..Surface::FLAT };
     b.child(
-        Node::rounded(Style::stack().size(58.0, 20.0), bg, 3.0)
+        Node::rounded(Style::stack().size(58.0, 20.0), face, 3.0)
             .id(id)
             .surface(surf)
             .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
@@ -408,12 +405,12 @@ fn shapes(b: Build<'_>, t: f32) {
                             .surface(lift),
                     );
                     b.leaf(
-                        Node::rounded(Style::stack().size(40.0, 40.0), theme::KNOB_SURFACE, 20.0)
-                            .surface(theme::reflective(
-                                theme::material::ANODISED,
-                                4.0,
-                                Profile::Dome,
-                            )),
+                        Node::rounded(
+                            Style::stack().size(40.0, 40.0),
+                            theme::reflective(theme::KNOB_SURFACE, theme::material::ANODISED),
+                            20.0,
+                        )
+                        .surface(Surface::dome(4.0)),
                     );
                 });
                 label(b, "square, rounded, circle", 7.0);
@@ -546,8 +543,11 @@ fn shapes(b: Build<'_>, t: f32) {
                     // each carrying this surface. So it emits and blooms
                     // exactly as a rect does, which
                     // `a_column_series_emits_and_blooms_like_a_rect` pins.
-                    Node::columns(Style::stack().grow(1.0), values, theme::lens(theme::ACCENT_INPUT))
-                        .surface(theme::emissive(theme::ACCENT_INPUT.at(1.8), 0.0, Profile::Flat)),
+                    Node::columns(
+                        Style::stack().grow(1.0),
+                        values,
+                        theme::indicator(theme::ACCENT_INPUT.at(1.8)),
+                    ),
                 );
                 label(b, "the engine picks the count from the width it is given", 7.0);
             });
@@ -587,9 +587,11 @@ fn shapes(b: Build<'_>, t: f32) {
                     Node::path(
                         Style::stack().grow(1.0),
                         Arc::from(cmds),
-                        Stroke::new(theme::lens(theme::ACCENT_OUTPUT), 1.5),
-                    )
-                    .surface(theme::emissive(theme::ACCENT_OUTPUT.at(2.5), 0.0, Profile::Flat)),
+                        // The line is its own surface, so its window and its
+                        // light are one value on the stroke rather than a
+                        // colour here and an emission on the node.
+                        Stroke::new(theme::indicator(theme::ACCENT_OUTPUT.at(2.5)), 1.5),
+                    ),
                 );
                 label(b, "right for a curve, wrong for a waveform", 7.0);
             });
@@ -622,14 +624,10 @@ fn surface(b: Build<'_>, t: f32) {
                         b.leaf(
                             Node::rounded(
                                 Style::stack().size(44.0, 44.0),
-                                theme::KNOB_SURFACE,
+                                theme::reflective(theme::KNOB_SURFACE, theme::material::ANODISED),
                                 radius,
                             )
-                            .surface(theme::reflective(
-                                theme::material::ANODISED,
-                                elevation,
-                                profile,
-                            )),
+                            .surface(Surface { elevation, profile, ..Surface::FLAT }),
                         );
                     }
                 });
@@ -653,8 +651,12 @@ fn surface(b: Build<'_>, t: f32) {
                 row(b, 6.0, |b| {
                     for (m, hex) in dielectrics {
                         b.leaf(
-                            Node::rounded(Style::stack().size(36.0, 36.0), Color::hex(hex), 18.0)
-                                .surface(theme::reflective(m, 4.0, Profile::Dome)),
+                            Node::rounded(
+                                Style::stack().size(36.0, 36.0),
+                                theme::reflective(Color::hex(hex), m),
+                                18.0,
+                            )
+                            .surface(Surface::dome(4.0)),
                         );
                     }
                 });
@@ -669,8 +671,12 @@ fn surface(b: Build<'_>, t: f32) {
                 row(b, 6.0, |b| {
                     for (m, colour) in metals {
                         b.leaf(
-                            Node::rounded(Style::stack().size(36.0, 36.0), colour, 18.0)
-                                .surface(theme::reflective(m, 4.0, Profile::Dome)),
+                            Node::rounded(
+                                Style::stack().size(36.0, 36.0),
+                                theme::reflective(colour, m),
+                                18.0,
+                            )
+                            .surface(Surface::dome(4.0)),
                         );
                     }
                 });
@@ -703,10 +709,10 @@ fn surface(b: Build<'_>, t: f32) {
                         b.leaf(
                             Node::rounded(
                                 Style::stack().size(36.0, 36.0),
-                                theme::STEEL_METAL,
+                                theme::reflective(theme::STEEL_METAL, m),
                                 18.0,
                             )
-                            .surface(theme::reflective(m, 4.0, Profile::Dome)),
+                            .surface(Surface::dome(4.0)),
                         );
                     }
                 });
@@ -724,12 +730,17 @@ fn surface(b: Build<'_>, t: f32) {
                 row(b, 6.0, |b| {
                     for strength in [Emission::DIM, 2.0, Emission::INDICATOR, Emission::ALARM] {
                         b.leaf(
+                            // The face is the accent's own hue rather than a
+                            // dark window, which is what makes this a swatch
+                            // of the light and not of an indicator.
                             Node::rounded(
                                 Style::stack().size(38.0, 30.0),
-                                theme::ACCENT_INPUT,
+                                theme::emissive(
+                                    theme::ACCENT_INPUT.chroma,
+                                    theme::ACCENT_INPUT.at(strength),
+                                ),
                                 4.0,
-                            )
-                            .surface(theme::emissive(theme::ACCENT_INPUT.at(strength), 0.0, Profile::Flat)),
+                            ),
                         );
                     }
                 });
@@ -738,10 +749,12 @@ fn surface(b: Build<'_>, t: f32) {
                 b.leaf(
                     Node::rounded(
                         Style::stack().h(14.0),
-                        theme::ACCENT_OUTPUT,
+                        theme::emissive(
+                            theme::ACCENT_OUTPUT.chroma,
+                            theme::ACCENT_OUTPUT.at(0.3 + pulse * 8.0),
+                        ),
                         3.0,
-                    )
-                    .surface(theme::emissive(theme::ACCENT_OUTPUT.at(0.3 + pulse * 8.0), 0.0, Profile::Flat)),
+                    ),
                 );
                 label(b, "driven from the clock; the halo carries the top half", 7.0);
             });
@@ -792,26 +805,23 @@ fn surface(b: Build<'_>, t: f32) {
                                     b.leaf(
                                         Node::rounded(
                                             Style::stack().size(18.0, 18.0),
-                                            theme::KNOB_SURFACE,
+                                            theme::reflective(
+                                                theme::KNOB_SURFACE,
+                                                theme::material::ANODISED,
+                                            ),
                                             9.0,
                                         )
-                                        .surface(theme::reflective(
-                                            theme::material::ANODISED,
-                                            3.0,
-                                            Profile::Dome,
-                                        )),
+                                        .surface(Surface::dome(3.0)),
                                     );
                                     b.leaf(
                                         Node::rounded(
                                             Style::stack().size(40.0, 10.0),
-                                            theme::ACCENT_INPUT,
+                                            theme::emissive(
+                                                theme::ACCENT_INPUT.chroma,
+                                                theme::ACCENT_INPUT,
+                                            ),
                                             2.0,
-                                        )
-                                        .surface(theme::emissive(
-                                            theme::ACCENT_INPUT,
-                                            0.0,
-                                            Profile::Flat,
-                                        )),
+                                        ),
                                     );
                                     label(
                                         b,
@@ -977,10 +987,12 @@ fn layout_page(b: Build<'_>) {
                         b.leaf(
                             Node::rounded(
                                 Style::stack().at(30.0, 12.0).size(300.0, 40.0),
-                                theme::ACCENT_OUTPUT,
+                                theme::emissive(
+                                    theme::ACCENT_OUTPUT.chroma,
+                                    theme::ACCENT_OUTPUT.at(1.5),
+                                ),
                                 6.0,
-                            )
-                            .surface(theme::emissive(theme::ACCENT_OUTPUT.at(1.5), 0.0, Profile::Flat)),
+                            ),
                         );
                     },
                 );
