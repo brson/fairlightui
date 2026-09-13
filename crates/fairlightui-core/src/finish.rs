@@ -3,7 +3,7 @@
 //!
 //! # Why these three and not others
 //!
-//! [`Surface`](crate::surface::Surface) used to carry `material` and
+//! [`Surface`](crate::relief::Surface) used to carry `material` and
 //! `emission` as well, and the split was not a judgement about physics — it
 //! was where the fields happened to be put while emission was still a scalar
 //! multiplying a node's one colour. What separates them is how
@@ -34,7 +34,7 @@
 //! that exists — and only the pair says so. The pair is one value now.
 
 use crate::color::{Brush, Color};
-use crate::surface::MaterialId;
+use crate::material::MaterialId;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
@@ -48,7 +48,7 @@ pub struct Finish {
     /// range depends on `material`.
     pub albedo: Brush,
     /// What it is made of, as an index into the
-    /// [`MaterialTable`](crate::surface::MaterialTable).
+    /// [`MaterialTable`](crate::material::MaterialTable).
     pub material: MaterialId,
     /// Light this surface produces, in the same linear units as everything
     /// else, and black for an ordinary surface.

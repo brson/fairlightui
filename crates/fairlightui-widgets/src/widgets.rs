@@ -17,7 +17,7 @@ pub fn panel(b: Build<'_>, style: Style, inset: bool) -> NodeId {
     let elev = if inset { -elevation::PANEL } else { elevation::PANEL };
     b.child(
         Node::fill(style, theme::BG_PANEL).material(material::PLASTIC)
-        .surface(Surface { elevation: elev, profile: Profile::Bevel(2.0), ..Surface::FLAT }),
+        .relief(Relief { elevation: elev, profile: Profile::Bevel(2.0), ..Relief::FLAT }),
         |_| {},
     )
 }
@@ -32,7 +32,7 @@ pub fn panel_with(
     let elev = if inset { -elevation::PANEL } else { elevation::PANEL };
     b.child(
         Node::fill(style, theme::BG_PANEL).material(material::PLASTIC)
-        .surface(Surface { elevation: elev, profile: Profile::Bevel(2.0), ..Surface::FLAT }),
+        .relief(Relief { elevation: elev, profile: Profile::Bevel(2.0), ..Relief::FLAT }),
         f,
     )
 }
@@ -89,7 +89,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                     Node::rounded(Style::stack().size(size, size), theme::KNOB_SURFACE, size / 2.0)
                         .id(k.id)
                         .material(material::ANODISED)
-                        .surface(Surface { elevation: elevation::KNOB, profile: Profile::Dome, ..Surface::FLAT })
+                        .relief(Relief { elevation: elevation::KNOB, profile: Profile::Dome, ..Relief::FLAT })
                         .semantics(
                             Semantics::new(Role::Knob)
                                 .label(k.label.clone())
@@ -156,7 +156,7 @@ pub fn meter_bar(
     let level = level.clamp(0.0, 1.0);
     b.child(
         Node::fill(Style::stack().w(width).grow(0.0), theme::BG.darker(0.5)).material(MaterialId::DEFAULT)
-        .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Surface::FLAT }),
+        .relief(Relief { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Relief::FLAT }),
         |b| {
             // Pinning the fill to the top or the bottom is what makes a
             // gain-reduction meter grow downward and a level meter upward.
@@ -180,7 +180,7 @@ pub fn meter_bar(
             // display the output transform rolls it off; given headroom it
             // simply is brighter than the panel around it.
             let lamp = theme::indicator(accent.scaled(0.25 + level * 0.75));
-            b.leaf(Node::fill(style, lamp).surface(Surface::raised(elevation::TRACK)));
+            b.leaf(Node::fill(style, lamp).relief(Relief::raised(elevation::TRACK)));
         },
     )
 }
@@ -285,7 +285,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                         track_h / 2.0,
                     )
                     .material(MaterialId::DEFAULT)
-                    .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Surface::FLAT }),
+                    .relief(Relief { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Relief::FLAT }),
                 );
 
                 // Detent dots. The Slint version could not give these ids, so
@@ -304,7 +304,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                                 Node::rounded(style, theme::BG_PANEL, rim / 2.0)
                                     .id(r.id.indexed(i))
                                     .material(material::PLASTIC)
-                                    .surface(Surface { elevation: elevation::DETENT_DOT, profile: Profile::Dome, ..Surface::FLAT }),
+                                    .relief(Relief { elevation: elevation::DETENT_DOT, profile: Profile::Dome, ..Relief::FLAT }),
                                 |b| {
                                     let inset = (rim - dot) / 2.0;
                                     b.leaf(Node::rounded(
@@ -401,7 +401,7 @@ fn travelling_thumb(b: Build<'_>, t: ThumbSpec) {
             let lamp = theme::indicator(t.color.scaled(0.4));
             b.leaf(
                 Node::rounded(style, lamp, t.size / 2.0)
-                    .surface(Surface::dome(elevation::SLIDER_THUMB)),
+                    .relief(Relief::dome(elevation::SLIDER_THUMB)),
             );
         },
     );
@@ -451,7 +451,7 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
                     track_h / 2.0,
                 )
                 .material(MaterialId::DEFAULT)
-                .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Surface::FLAT }),
+                .relief(Relief { elevation: elevation::TRACK, profile: Profile::Groove(1.0), ..Relief::FLAT }),
             );
 
             travelling_thumb(
@@ -503,16 +503,16 @@ pub fn toolbar_button(
     } else {
         theme::reflective(theme::BG_INSET, material::PLASTIC)
     };
-    let relief = Surface {
+    let relief = Relief {
         elevation: elevation::BUTTON,
         profile: Profile::Bevel(1.5),
-        ..Surface::FLAT
+        ..Relief::FLAT
     };
     let fg = if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL };
     b.child(
         Node::rounded(Style::stack().size(60.0 * s, 28.0 * s), face, 4.0 * s)
             .id(id)
-            .surface(relief)
+            .relief(relief)
             .semantics(Semantics::new(Role::Button).label(text.clone()).actions(Actions::ACTIVATE)),
         |b| {
             b.leaf(Node::text(

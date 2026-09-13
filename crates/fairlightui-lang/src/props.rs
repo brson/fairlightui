@@ -10,7 +10,8 @@ use std::cell::RefCell;
 use fairlightui_core::lighting::ALBEDO_CEILING;
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, Emission, OutOfRange};
-use fairlightui_core::surface::{MaterialId, MaterialTable, Profile};
+use fairlightui_core::material::{MaterialId, MaterialTable};
+use fairlightui_core::relief::{Profile};
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Str, TextAlign, TextValign};
 
@@ -310,10 +311,19 @@ impl Props {
     /// there is nothing better for a typo to become.
     pub fn opt_material(&self, name: &str) -> Result<Option<MaterialId>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        let text = match &e.value {
+        self.material_value(&e.value, e.span)
+    }
+
+    /// The same, for a material named somewhere other than a property of its
+    /// own -- inside a finish literal, so far.
+    ///
+    /// Shared so that a name that misses the table is repaired and reported by
+    /// the same words wherever it was written.
+    pub fn material_value(&self, v: &Value, span: Span) -> Result<Option<MaterialId>, Diag> {
+        let text = match v {
             Value::Name(n) => n.to_string(),
             Value::Str(s) => s.as_str().to_string(),
-            _ => return Err(self.wrong(e, "a material name")),
+            _ => return Err(Diag::new(span, format!("expected a material name, found {}", v.kind()))),
         };
         if let Some(m) = self.materials.find(&text) {
             return Ok(Some(m));
@@ -324,7 +334,7 @@ impl Props {
         // keeps the fallback in one place -- an emitter still gets its lens,
         // which is the material it would have had had nobody typed anything.
         self.warn(
-            Diag::warning(e.span, format!("no material named `{text}`"))
+            Diag::warning(span, format!("no material named `{text}`"))
                 .did_you_mean(&text, self.materials.iter().map(|m| m.name.to_string()))
                 .note(
                     "shading it as though no `material:` were given, so the rest of the \

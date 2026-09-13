@@ -155,10 +155,10 @@ fn main_view(
         });
 
         b.child(
-            Node::fill(Style::stack().grow(1.0), theme::BG_INSET).surface(Surface {
+            Node::fill(Style::stack().grow(1.0), theme::BG_INSET).relief(Relief {
                 elevation: elevation::METER_INSET,
                 profile: Profile::Groove(2.0),
-                ..Surface::FLAT
+                ..Relief::FLAT
             }),
             |b| {
                 b.child(

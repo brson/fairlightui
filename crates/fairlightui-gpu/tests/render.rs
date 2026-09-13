@@ -6,7 +6,7 @@
 
 use fairlightui_core::prelude::*;
 use fairlightui_core::output::{ootf, OOTF_UNITY};
-use fairlightui_core::surface::{Grain, Material, MaterialId, MaterialTable};
+use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_gpu::{Frame, Image, Renderer};
 
 const W: u32 = 64;
@@ -53,10 +53,10 @@ macro_rules! gpu_test {
 }
 
 /// A scene with a single full-viewport rect of the given colour and surface.
-fn one_rect(finish: impl Into<Finish>, surface: Surface) -> DisplayList {
+fn one_rect(finish: impl Into<Finish>, surface: Relief) -> DisplayList {
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
-        b.leaf(Node::fill(Style::inset_fill(0.0), finish).surface(surface));
+        b.leaf(Node::fill(Style::inset_fill(0.0), finish).relief(surface));
     });
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
@@ -237,7 +237,7 @@ fn centre_linear_as(
 fn a_float_surface_carries_the_same_picture_as_an_srgb_one() {
     gpu_test!(r, {
         for hex in [0x4fc3f7u32, 0x101014, 0xc0c0c0] {
-            let scene = one_rect(Color::hex(hex), Surface::FLAT);
+            let scene = one_rect(Color::hex(hex), Relief::FLAT);
             let srgb = shot(&mut r, &scene, OutputTransform::Sdr).pixel(W / 2, H / 2);
             let linear = centre_linear(&mut r, &scene, 1.0);
             let encoded =
@@ -262,7 +262,7 @@ fn a_float_surface_carries_the_same_picture_as_an_srgb_one() {
 #[test]
 fn the_white_anchor_scales_the_output_and_leaves_the_curve_alone() {
     gpu_test!(r, {
-        let scene = one_rect(Color::hex(0x4fc3f7), Surface::FLAT);
+        let scene = one_rect(Color::hex(0x4fc3f7), Relief::FLAT);
         let plain = centre_linear(&mut r, &scene, 1.0);
         let lifted = centre_linear(&mut r, &scene, 2.5);
         for c in 0..3 {
@@ -290,7 +290,7 @@ fn the_cpu_preview_predicts_the_gpu() {
             let cpu = OutputTransform::Sdr
                 .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), Color::BLACK, &Lighting::STUDIO))
                 .to_srgb8();
-            let img = shot(&mut r, &one_rect(a, Surface::FLAT), OutputTransform::Sdr);
+            let img = shot(&mut r, &one_rect(a, Relief::FLAT), OutputTransform::Sdr);
             let gpu = img.pixel(W / 2, H / 2);
             assert!(
                 diff(cpu, gpu) <= 1,
@@ -312,7 +312,7 @@ fn the_default_gamma_renders_bit_for_bit_what_no_gamma_did() {
     gpu_test!(r, {
         for hex in [0x000000u32, 0x020202, 0x343434, 0x9898a8, 0xe0e0e0] {
             let a = Color::hex(hex);
-            let list = one_rect(a, Surface::FLAT);
+            let list = one_rect(a, Relief::FLAT);
             let base = shot(&mut r, &list, OutputTransform::Sdr);
             let same = shot_with_gamma(&mut r, &list, OutputTransform::Sdr, 1.0);
             assert_eq!(
@@ -338,14 +338,14 @@ fn a_pooled_target_carries_nothing_from_the_frame_before() {
         let mats = materials();
         let brushed = BRUSHED[0];
         let colour = Color::hex(0xb8b8b8);
-        let plain = one_rect(colour, Surface::FLAT);
+        let plain = one_rect(colour, Relief::FLAT);
 
         // The plain frame with nothing before it, from a renderer that has
         // only ever drawn plain frames.
         let alone = shot(&mut r, &plain, OutputTransform::Sdr).pixel(W / 2, H / 2);
 
         // Now dirty the grain buffer, then draw the plain frame again.
-        let _ = shot(&mut r, &one_rect(Finish::new(colour).with_material(brushed), Surface::FLAT), OutputTransform::Sdr);
+        let _ = shot(&mut r, &one_rect(Finish::new(colour).with_material(brushed), Relief::FLAT), OutputTransform::Sdr);
         let after = shot(&mut r, &plain, OutputTransform::Sdr).pixel(W / 2, H / 2);
 
         assert_eq!(alone, after, "a plain frame inherited the grain of the one before it");
@@ -375,7 +375,7 @@ fn the_two_hdr_rolloffs_agree() {
                 // eight bits would hide exactly the range this exists for.
                 let gpu = centre_linear_as(
                     &mut r,
-                    &one_rect(Finish::new(a).with_emission(a.scale(strength)), Surface::FLAT),
+                    &one_rect(Finish::new(a).with_emission(a.scale(strength)), Relief::FLAT),
                     1.0,
                     rig,
                     t,
@@ -409,7 +409,7 @@ fn the_two_ootfs_agree() {
                     .to_srgb8();
                 let img = shot_with_gamma(
                     &mut r,
-                    &one_rect(a, Surface::FLAT),
+                    &one_rect(a, Relief::FLAT),
                     OutputTransform::Sdr,
                     gamma,
                 );
@@ -432,7 +432,7 @@ fn gamma_darkens_a_midtone_and_holds_black() {
     // rather than in the arithmetic: raise it and the midtones come down,
     // lower it and they lift, and black is a fixed point either way.
     gpu_test!(r, {
-        let mid = one_rect(Color::hex(0x808080), Surface::FLAT);
+        let mid = one_rect(Color::hex(0x808080), Relief::FLAT);
         let at = |r: &mut Renderer, g: f32| {
             shot_with_gamma(r, &mid, OutputTransform::Sdr, g).pixel(W / 2, H / 2)[0]
         };
@@ -440,7 +440,7 @@ fn gamma_darkens_a_midtone_and_holds_black() {
         assert!(deepened < unity, "1.2 did not darken: {deepened} vs {unity}");
         assert!(lifted > unity, "0.8 did not lift: {lifted} vs {unity}");
 
-        let black = one_rect(Color::BLACK, Surface::FLAT);
+        let black = one_rect(Color::BLACK, Relief::FLAT);
         // Black has a specular sheen on the default material, so the fixed
         // point to check is the value, not zero: whatever it is, gamma must
         // not be what moves it.
@@ -471,7 +471,7 @@ fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
                 OutputTransform::Sdr.apply(shade_flat(colour, m, Color::BLACK, &Lighting::STUDIO)).to_srgb8();
             let img = shot(
                 &mut r,
-                &one_rect(Finish::new(colour).with_material(id), Surface::FLAT),
+                &one_rect(Finish::new(colour).with_material(id), Relief::FLAT),
                 OutputTransform::Sdr,
             );
             let gpu = img.pixel(W / 2, H / 2);
@@ -506,7 +506,7 @@ fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
     // the grain really is perpendicular, so those pixels must differ, or a
     // renderer ignoring the grain entirely would satisfy the first assertion.
     gpu_test!(r, {
-        let list = one_rect(Finish::new(Color::hex(0xb8b8b8)).with_material(TURNED), Surface::FLAT);
+        let list = one_rect(Finish::new(Color::hex(0xb8b8b8)).with_material(TURNED), Relief::FLAT);
         let img = shot(&mut r, &list, OutputTransform::Sdr);
         // A pixel's centre sits at a half integer, so the one diametrically
         // opposite `(x, y)` in a full-bleed rect is `(W - 1 - x, H - 1 - y)`.
@@ -534,7 +534,7 @@ fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
         // the one brushed along x. Without the half turn the two swap, which
         // turns a knob cap's ring into a starburst and nothing else notices.
         let mut at = |id| {
-            let list = one_rect(Finish::new(Color::hex(0xb8b8b8)).with_material(id), Surface::FLAT);
+            let list = one_rect(Finish::new(Color::hex(0xb8b8b8)).with_material(id), Relief::FLAT);
             shot(&mut r, &list, OutputTransform::Sdr).pixel(W / 2 + d, H / 2)
         };
         let (perpendicular, parallel) = (at(BRUSHED[2]), at(BRUSHED[0]));
@@ -560,7 +560,7 @@ fn an_albedo_arrives_close_to_itself_lifted_by_the_sheen() {
     // two on a light colour and up to eight on the darkest in the theme.
     gpu_test!(r, {
         for (hex, tolerance) in [(0x27272du32, 10), (0x3f3f3f, 6), (0x9898a8, 3), (0xc0c0c0, 3)] {
-            let img = shot(&mut r, &one_rect(Color::hex(hex), Surface::FLAT), OutputTransform::Sdr);
+            let img = shot(&mut r, &one_rect(Color::hex(hex), Relief::FLAT), OutputTransform::Sdr);
             let got = img.pixel(W / 2, H / 2);
             let want = [
                 ((hex >> 16) & 0xff) as u8,
@@ -581,10 +581,10 @@ fn an_albedo_arrives_close_to_itself_lifted_by_the_sheen() {
 fn an_emissive_surface_is_brighter_than_the_same_colour_unlit() {
     gpu_test!(r, {
         let c = Color::hex(0x9898a8);
-        let plain = shot(&mut r, &one_rect(c, Surface::FLAT), OutputTransform::Sdr);
+        let plain = shot(&mut r, &one_rect(c, Relief::FLAT), OutputTransform::Sdr);
         let lit = shot(
             &mut r,
-            &one_rect(Finish::new(c).with_material(MaterialId(1)).with_emission(Color::WHITE.scale(6.0)), Surface::FLAT),
+            &one_rect(Finish::new(c).with_material(MaterialId(1)).with_emission(Color::WHITE.scale(6.0)), Relief::FLAT),
             OutputTransform::Sdr,
         );
         let a = plain.pixel(W / 2, H / 2);
@@ -607,7 +607,7 @@ fn headroom_buys_a_brighter_emitter() {
             Finish::new(Color::hex(0x9898a8))
                 .with_material(MaterialId(1))
                 .with_emission(Color::WHITE.scale(6.0)),
-            Surface::FLAT,
+            Relief::FLAT,
         );
         let sdr = shot(&mut r, &list, OutputTransform::Sdr);
         let hdr = shot(&mut r, &list, OutputTransform::Hdr { headroom: 4.0 });
@@ -632,7 +632,7 @@ fn a_dome_catches_the_light_unevenly() {
             let tree = b.build(Node::new(Style::stack().fill()), |b| {
                 b.leaf(
                     Node::rounded(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x424648), 24.0)
-                        .surface(Surface { elevation: 6.0, profile, ..Surface::FLAT }),
+                        .relief(Relief { elevation: 6.0, profile, ..Relief::FLAT }),
                 );
             });
             let mut m = FixedMetrics::default();
@@ -1262,14 +1262,14 @@ fn a_thick_bar_is_unaffected_by_the_second_axis() {
 
 /// A scene with one column series filling the viewport.
 fn one_series(values: &[Column]) -> DisplayList {
-    series_on(values, Surface::FLAT, Color::WHITE)
+    series_on(values, Relief::FLAT, Color::WHITE)
 }
 
-fn series_on(values: &[Column], surface: Surface, colour: Color) -> DisplayList {
+fn series_on(values: &[Column], surface: Relief, colour: Color) -> DisplayList {
     let owned: Vec<Column> = values.to_vec();
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
-        b.leaf(Node::columns(Style::inset_fill(0.0), owned, colour).surface(surface));
+        b.leaf(Node::columns(Style::inset_fill(0.0), owned, colour).relief(surface));
     });
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
@@ -2028,11 +2028,11 @@ fn dimmed_panel(d: f32, child_dim: f32) -> DisplayList {
     let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
         b.child(
             Node::fill(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x9898a8))
-                .surface(Surface::FLAT.dimmed(d)),
+                .relief(Relief::FLAT.dimmed(d)),
             |b| {
                 b.leaf(
                     Node::fill(Style::stack().at(8.0, 8.0).size(16.0, 16.0), Color::hex(0x9898a8))
-                        .surface(Surface::FLAT.dimmed(child_dim)),
+                        .relief(Relief::FLAT.dimmed(child_dim)),
                 );
             },
         );
@@ -2129,7 +2129,7 @@ fn raised_slab() -> DisplayList {
     let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
         b.leaf(
             Node::fill(Style::stack().at(0.0, 24.0).size(64.0, 16.0), Color::hex(0x343434))
-                .surface(Surface::raised(5.0)),
+                .relief(Relief::raised(5.0)),
         );
     });
     let mut m = FixedMetrics::default();
@@ -2163,7 +2163,7 @@ fn ambient_occlusion_leaves_a_flat_surface_exactly_alone() {
     // construction -- and it is worth an assertion, because an AO that leaked
     // a constant would shift every colour in the theme.
     gpu_test!(r, {
-        let flat = one_rect(Color::hex(0x9898a8), Surface::raised(3.0));
+        let flat = one_rect(Color::hex(0x9898a8), Relief::raised(3.0));
         let off = shot_lit(&mut r, &flat, Lighting { ao_strength: 0.0, ..Lighting::STUDIO });
         let on = shot_lit(&mut r, &flat, Lighting::STUDIO);
         const { assert!(Lighting::STUDIO.ao_strength > 0.0, "the rig has AO off, so this proves nothing") };
@@ -2330,7 +2330,7 @@ fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
             let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
                 b.leaf(
                     Node::fill(Style::stack().at(0.0, 24.0).size(64.0, 16.0), Color::hex(0x343434))
-                        .surface(Surface::raised(5.0)),
+                        .relief(Relief::raised(5.0)),
                 );
                 b.leaf(
                     Node::fill(Style::stack().at(24.0, y).size(16.0, 5.0), Color::hex(0x9898a8))
@@ -2401,7 +2401,7 @@ fn upright_step() -> DisplayList {
     let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
         b.leaf(
             Node::fill(Style::stack().at(32.0, 0.0).size(32.0, 64.0), Color::hex(0x343434))
-                .surface(Surface::raised(5.0)),
+                .relief(Relief::raised(5.0)),
         );
     });
     let mut m = FixedMetrics::default();
@@ -2517,7 +2517,7 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
                     t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig)).to_srgb8();
                 let img = shot_lit_as(
                     &mut r,
-                    &one_rect(Finish::new(a).with_emission(a.scale(strength)), Surface::FLAT),
+                    &one_rect(Finish::new(a).with_emission(a.scale(strength)), Relief::FLAT),
                     rig,
                     t,
                 );

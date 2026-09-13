@@ -11,7 +11,7 @@ because it is the cheapest answer to "how big is this thing".
 
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 6930 | geometry, colour, `Surface`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
+| `fairlightui-core` | 6930 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
 | `fairlightui-gpu` | 2230 | wgpu renderer and shaders |
 | `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
 | `fairlightui-widgets` | 1020 | theme, materials, knob, meters, sliders, panel, button |
@@ -1936,15 +1936,41 @@ it. So strength and angle travel in the spare lane of `border_material` and
 language that could reach the display list above the 0.9 ceiling was the one
 the primer's own path example used: `stroke:(1.5px, #ffffff)`.
 
-**An outline had nowhere to say what it emits.** It does now, as a third tuple
-element -- `border:(1px, #4a4a4a, #4fc3f7)`, `stroke:(2px, #808080, #4fc3f7)`
--- read by exactly the rules `emission:` is read by, so a hex there is the
-indicator's 6x and `#000000` is a lamp that is off. A third element rather than
-an emitter in the colour position, because a colour position is reflectance
-everywhere else in the language and `stroke:(1.5px, theme.accent_output)`
-already means a line the colour of the accent. `emission:` and `material:` on
-the element cover every surface it draws, which is what the node-level fields
-used to mean and what a lamp lit all over wants.
+**A border and a stroke had nowhere to say what they are.** They take a whole
+finish now, where a colour is asked for: a record naming any of `albedo`,
+`emission` and `material`, which are the three words an element already uses
+for the same three things.
+
+```
+stack albedo:#202020 border:(1px, {albedo:#4a4a4a emission:theme.accent_input})
+path fill:#202020 stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 material:brushed-metal})
+```
+
+A record rather than more positional elements, because the third thing wanted a
+fourth behind it and `(1px, #4a4a4a, #4fc3f7, brushed-metal)` cannot be read.
+A field it leaves out is the element's -- field by field, so a band naming only
+its light is still made of whatever the element is made of -- and a bare colour
+stays paint and nothing else, which is what almost every border in every
+document is.
+
+An emitter written in a *colour* position still contributes its chroma and
+nothing else, because a colour position is reflectance everywhere in the
+language and `stroke:(1.5px, theme.accent_output)` already means a line the
+colour of the accent. `emission:` and `material:` on the element cover every
+surface it draws, which is what the node-level fields used to mean and what a
+lamp lit all over wants.
+
+### `Surface` is a `Relief`, and the module list says what each thing is
+
+Once paint, material and light had left, `Surface` held elevation, profile and
+dim -- a name describing what was no longer in it. It is `Relief` now, and the
+crate has one module per concept rather than one named after the struct that
+used to hold them all: `finish` for what a surface is, `relief` for where its
+box sits and how it is shaped, `material` for the table both index into.
+
+`dim` rides along in `Relief` because it inherits the way elevation does -- it
+is the other quantity a node hands its children -- rather than because it is
+relief.
 
 ### It changed nothing on screen
 
@@ -1993,7 +2019,7 @@ of `config_slider`, covered by its own snapshot, and mechanical.
 
 Scroll and virtualization (one feature, §2.2) unblocks `synth4-wt-app` and the
 browser. Then an image primitive if columns has not retired the need, animation,
-and text input. Subtree dimming was on this list and is built: `Surface::dim`
+and text input. Subtree dimming was on this list and is built: `Relief::dim`
 multiplies down the tree and `dim_turns_a_whole_subtree_down` covers it. M1d — the viewer as a tool, with file watch and
 hot reload, rig controls and a G-buffer inspector — remains unbuilt and would
 pay for itself during the pixel work.

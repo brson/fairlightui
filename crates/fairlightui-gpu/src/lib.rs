@@ -22,7 +22,8 @@ use fairlightui_core::geom::{Corners, Rect};
 use fairlightui_core::node::Border;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::output::OutputTransform;
-use fairlightui_core::surface::{Grain, Material, MaterialTable, Profile};
+use fairlightui_core::material::{Grain, Material, MaterialTable};
+use fairlightui_core::relief::{Profile};
 
 /// Colour and G-buffer are both float so nothing clamps before the output
 /// transform.
@@ -334,7 +335,7 @@ impl Targets {
 /// at the top of that file.
 fn shader_source() -> String {
     use fairlightui_core::output::{DESATURATION, START_COMPRESSION};
-    use fairlightui_core::surface::DIELECTRIC_F0;
+    use fairlightui_core::material::DIELECTRIC_F0;
 
     // `{:?}` on an f32 prints a literal that reads back to the same bits, which
     // is the whole point: an abbreviated decimal would reintroduce the drift.
@@ -397,7 +398,7 @@ fn light(c: Color) -> [f32; 4] {
 /// It also retires the 256-entry material uniform and its binding. The table's
 /// own cap survives, because a `MaterialId` is still one byte -- but nothing
 /// downstream of here reads that byte.
-fn material_of(t: &MaterialTable, id: fairlightui_core::surface::MaterialId) -> (f32, f32, f32) {
+fn material_of(t: &MaterialTable, id: fairlightui_core::material::MaterialId) -> (f32, f32, f32) {
     let m = t.get(id);
     (m.roughness, m.metallic, m.specular)
 }
@@ -2533,7 +2534,7 @@ mod tests {
         assert_eq!(&segs[..7], &[[9.0; 4]; 7], "the earlier path's segments moved");
     }
 
-    fn one_rect(material: fairlightui_core::surface::MaterialId) -> DisplayList {
+    fn one_rect(material: fairlightui_core::material::MaterialId) -> DisplayList {
         let mut list =
             DisplayList { viewport: fairlightui_core::geom::Size::new(64.0, 64.0), ..Default::default() };
         list.cmds.push(Cmd::Rect {
@@ -2555,7 +2556,7 @@ mod tests {
     /// differ by exactly that id.
     #[test]
     fn an_instance_carries_a_materials_numbers_and_not_its_id() {
-        use fairlightui_core::surface::Material;
+        use fairlightui_core::material::Material;
         use fairlightui_core::text::Str;
         let brushed = || Material {
             name: Str::Static("brushed"),

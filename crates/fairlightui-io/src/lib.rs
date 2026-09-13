@@ -24,7 +24,7 @@
 use fairlightui_core::display::DisplayList;
 use fairlightui_core::geom::Size;
 use fairlightui_core::lighting::Lighting;
-use fairlightui_core::surface::MaterialTable;
+use fairlightui_core::material::MaterialTable;
 use rmx::serde::{Deserialize, Serialize};
 
 /// File magic: "FLUI" and a byte that is not valid UTF-8 continuation, so a
@@ -137,14 +137,14 @@ mod tests {
     use fairlightui_core::color::Color;
     use fairlightui_core::display::Cmd;
     use fairlightui_core::prelude::*;
-    use fairlightui_core::surface::Material;
+    use fairlightui_core::material::Material;
 
     fn sample() -> Scene {
         let mut b = Builder::new();
         let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x27272d)), |b| {
             b.child(
                 Node::rounded(Style::stack().at(4.0, 4.0).size(40.0, 20.0), Color::hex(0x3f3f3f), 3.0)
-                    .surface(Surface::raised(1.0).with_profile(Profile::Bevel(2.0)))
+                    .relief(Relief::raised(1.0).with_profile(Profile::Bevel(2.0)))
                     .id(Id::new("panel"))
                     .semantics(Semantics::new(Role::Button).label("MAIN").actions(Actions::ACTIVATE)),
                 |b| {

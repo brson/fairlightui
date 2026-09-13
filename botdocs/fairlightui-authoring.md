@@ -19,11 +19,11 @@ Three things per element:
 
 ```rust
 Node::rounded(style, theme::reflective(theme::KNOB_SURFACE, material::ANODISED), size / 2.0)
-    .surface(Surface::dome(elevation::KNOB))
+    .relief(Relief::dome(elevation::KNOB))
 ```
 
 Colour, material and light travel together in a `Finish`, because they describe
-one *surface*; relief and dim go on the node's `Surface`, because they describe
+one *surface*; relief and dim go on the node's `Relief`, because they describe
 its box and compose down the tree. A node with a border or a stroke draws two
 surfaces and carries two finishes -- see §2.
 
@@ -251,11 +251,11 @@ slightly odd highlight.
 
 ```rust
 Node::rounded(style, theme::reflective(theme::KNOB_SURFACE, material::ANODISED), r)
-    .surface(Surface::dome(elevation::KNOB))
+    .relief(Relief::dome(elevation::KNOB))
 
 Node::fill(style, theme::indicator(theme::ACCENT_INPUT))
-    .surface(Surface { elevation: elevation::TRACK, profile: Profile::Groove(1.0),
-                       ..Surface::FLAT })
+    .relief(Relief { elevation: elevation::TRACK, profile: Profile::Groove(1.0),
+                     ..Relief::FLAT })
 ```
 
 - **`elevation`** — logical pixels above the parent's plane. It *accumulates*
@@ -350,7 +350,7 @@ budget. Numbers in `botdocs/report-gpu-stroking.md`.
 Paths are for curves that are genuinely curves — an EQ response, an ADSR
 envelope, an indicator line. Those are tens to hundreds of segments and cheap.
 
-**Relief applies to all of them.** A path and a column series carry a `Surface`
+**Relief applies to all of them.** A path and a column series carry a `Relief`
 like anything else, so a filled shape can be engraved or a waveform can sit
 proud of its inset. That is the point of the toolkit and it is easy to forget
 for anything that is not a rectangle. Relief is the node's; paint, material and

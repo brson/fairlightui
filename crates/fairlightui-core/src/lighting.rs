@@ -39,7 +39,7 @@
 //! a material fact made a poor rule about pixels.
 
 use crate::color::Color;
-use crate::surface::{Grain, Material};
+use crate::material::{Grain, Material};
 
 /// The brightest real material, roughly fresh snow.
 ///

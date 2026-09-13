@@ -6,7 +6,8 @@ use crate::color::Color;
 use crate::finish::Finish;
 use crate::geom::Corners;
 use crate::semantics::Semantics;
-use crate::surface::{MaterialId, Surface};
+use crate::material::{MaterialId};
+use crate::relief::{Relief};
 use crate::text::TextSpec;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -485,7 +486,7 @@ pub enum PathCmd {
 /// of spelling one colour. A node with a border or a stroke draws two, and
 /// they are independent: a lit ring on an unlit panel, a brushed rim on a
 /// plastic face. What the node itself carries is
-/// [`Surface`]: where its box sits and how it is
+/// [`Relief`]: where its box sits and how it is
 /// shaped.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum Paint {
@@ -544,7 +545,7 @@ impl Column {
 pub struct Node {
     pub style: Style,
     pub paint: Paint,
-    pub surface: Surface,
+    pub relief: Relief,
     pub semantics: Semantics,
     pub id: Option<Id>,
 }
@@ -632,13 +633,15 @@ impl Node {
         self
     }
 
-    pub fn surface(mut self, s: Surface) -> Self {
-        self.surface = s;
+    /// Where this node's box sits and how it is shaped. What it is *made of*
+    /// is a [`Finish`] per surface it draws.
+    pub fn relief(mut self, r: Relief) -> Self {
+        self.relief = r;
         self
     }
 
     pub fn elevation(mut self, e: f32) -> Self {
-        self.surface.elevation = e;
+        self.relief.elevation = e;
         self
     }
 

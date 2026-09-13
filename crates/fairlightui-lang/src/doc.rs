@@ -8,7 +8,7 @@ use fairlightui_core::geom::Size;
 use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Id, Layout, Node};
-use fairlightui_core::surface::{Grain, Material, MaterialTable};
+use fairlightui_core::material::{Grain, Material, MaterialTable};
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 use fairlightui_widgets::theme;
@@ -327,7 +327,7 @@ impl Document {
                 a.color(),
             );
         }
-        root.surface = build::surface_of(&root_props)?;
+        root.relief = build::relief_of(&root_props)?;
         self.drain(&root_props);
 
         builder.build(root, |b| {

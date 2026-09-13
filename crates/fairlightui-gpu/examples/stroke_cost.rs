@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use fairlightui_core::path;
 use fairlightui_core::prelude::*;
-use fairlightui_core::surface::MaterialTable;
+use fairlightui_core::material::MaterialTable;
 use fairlightui_gpu::{Frame, Renderer};
 
 /// A waveform-sized viewport: the wavetable editor's display is about this.

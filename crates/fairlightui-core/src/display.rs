@@ -40,7 +40,8 @@ use crate::geom::{Corners, Rect, Size};
 use crate::layout::Layout;
 use crate::node::{Border, Column, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
-use crate::surface::{MaterialId, Profile, Surface};
+use crate::material::{MaterialId};
+use crate::relief::{Profile, Relief};
 use crate::text::TextSpec;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -485,7 +486,7 @@ pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
     let mut out = DisplayList { viewport: layout.viewport(), ..Default::default() };
     if let Some(root) = tree.root() {
         let clip = Rect::from_size(layout.viewport());
-        emit(tree, layout, root, Surface::FLAT.elevation, Surface::FLAT.dim, clip, &mut out);
+        emit(tree, layout, root, Relief::FLAT.elevation, Relief::FLAT.dim, clip, &mut out);
     }
     out
 }
@@ -508,9 +509,9 @@ fn emit(
 
     let rect = layout.rect(id);
     let physical = Physical {
-        elevation: parent_elevation + node.surface.elevation,
-        profile: node.surface.profile,
-        dim: parent_dim * node.surface.dim,
+        elevation: parent_elevation + node.relief.elevation,
+        profile: node.relief.profile,
+        dim: parent_dim * node.relief.dim,
     };
 
     if !clip.intersect(&rect).is_empty() || rect.is_empty() {
@@ -644,8 +645,8 @@ mod tests {
     fn material_does_not_inherit() {
         // It is a property of one drawn surface, so it neither accumulates
         // like elevation nor passes to a child the way a parent's dim does.
-        let mut table = crate::surface::MaterialTable::new();
-        let metal = table.push(crate::surface::Material { name: "metal".into(), ..Default::default() });
+        let mut table = crate::material::MaterialTable::new();
+        let metal = table.push(crate::material::Material { name: "metal".into(), ..Default::default() });
         let dl = run(
             |b| {
                 b.leaf(Node::fill(Style::inset_fill(0.0), Color::WHITE));
@@ -800,7 +801,7 @@ mod tests {
         // Consumer B: the same command, lit.
         let lit = crate::lighting::shade_flat(
             flat,
-            &crate::surface::Material::default(),
+            &crate::material::Material::default(),
             fin.emission,
             &crate::lighting::Lighting::STUDIO,
         );

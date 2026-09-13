@@ -20,7 +20,7 @@
 
 use crate::display::{Cmd, DisplayList};
 use crate::geom::{Corners, Rect, Size};
-use crate::surface::Profile;
+use crate::relief::Profile;
 
 /// Where a display list's viewport lands inside a target of another size.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -240,10 +240,10 @@ mod tests {
         let tree = b.build(Node::new(Style::stack().fill()), |b| {
             b.leaf(
                 Node::rounded(Style::stack().at(10.0, 20.0).size(100.0, 50.0), Albedo::hex(0x3f3f3f), 8.0)
-                    .surface(Surface {
+                    .relief(Relief {
                         elevation: 4.0,
                         profile: Profile::Bevel(2.0),
-                        ..Surface::FLAT
+                        ..Relief::FLAT
                     }),
             );
             b.leaf(Node::text(

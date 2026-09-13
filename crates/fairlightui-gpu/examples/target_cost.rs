@@ -29,7 +29,8 @@ use fairlightui_core::geom::Size;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Node, Style};
 use fairlightui_core::output::OutputTransform;
-use fairlightui_core::surface::{MaterialTable, Profile, Surface};
+use fairlightui_core::material::{MaterialTable};
+use fairlightui_core::relief::{Profile, Relief};
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_core::layout;
 use fairlightui_core::build::Builder;
@@ -48,7 +49,7 @@ fn scene(n: usize, (w, h): (u32, u32)) -> DisplayList {
         for _ in 0..n {
             b.leaf(
                 Node::rounded(Style::stack().size(40.0, 40.0), Color::hex(0x9898a8), 20.0)
-                    .surface(Surface::dome(4.0).with_profile(Profile::Dome)),
+                    .relief(Relief::dome(4.0).with_profile(Profile::Dome)),
             );
         }
     });

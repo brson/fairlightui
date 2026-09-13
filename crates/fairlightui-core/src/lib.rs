@@ -43,13 +43,14 @@ pub mod hit;
 pub mod interact;
 pub mod layout;
 pub mod lighting;
+pub mod material;
 pub mod node;
 pub mod path;
 pub mod output;
+pub mod relief;
 pub mod paint_kind;
 pub mod semantics;
 pub mod ui;
-pub mod surface;
 pub mod text;
 
 /// The names most UI code needs.
@@ -73,7 +74,8 @@ pub mod prelude {
     pub use crate::semantics::{
         Actions, Control, Extent, Role, Semantics, Travel, KNOB_TRAVEL, WHEEL_STEP,
     };
-    pub use crate::surface::{Material, MaterialId, MaterialTable, Profile, Surface};
+    pub use crate::material::{Material, MaterialId, MaterialTable};
+    pub use crate::relief::{Profile, Relief};
     pub use crate::text::{FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign};
     pub use crate::{display, layout};
 }

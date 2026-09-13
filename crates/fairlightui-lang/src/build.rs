@@ -1,4 +1,4 @@
-//! The element vocabulary: properties onto `Style`, `Paint`, `Surface` and
+//! The element vocabulary: properties onto `Style`, `Paint`, `Relief` and
 //! `Semantics`, and the widget registry on top of them.
 //!
 //! The property names map one-to-one onto the toolkit's own fields, which is
@@ -15,7 +15,8 @@ use fairlightui_core::node::{
     Style,
 };
 use fairlightui_core::semantics::{Actions, Role, Semantics};
-use fairlightui_core::surface::Surface;
+use fairlightui_core::material::{MaterialId};
+use fairlightui_core::relief::{Relief};
 use fairlightui_core::text::{Font, Str, TextSpec};
 use fairlightui_widgets::theme;
 use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
@@ -217,36 +218,12 @@ fn paint_colour(p: &Props) -> Result<(Option<Brush>, Color), Diag> {
     Ok((albedo, emission))
 }
 
-/// `material:` and `emission:`, which describe surfaces rather than boxes and
-/// so are applied to every surface the element draws.
-///
-/// An element usually draws one. Where it draws two -- a `stack` with a
-/// `border:`, a `path` with a `fill:` and a `stroke:` -- these are what they
-/// have in common, and the third element of the outline's tuple is where they
-/// differ. Written this way round rather than as an inheritance rule because
-/// nothing inherits: the sweep happens here, at build time, and what reaches
-/// the display list is two finishes that each say what they are.
-fn finished(node: Node, p: &Props, emission: Color) -> Result<Node, Diag> {
-    // An emitter's default material is the lens, which is what makes an idle
-    // indicator a dark tinted window rather than a flat colour.
-    let material = match p.opt_material("material")? {
-        Some(m) => Some(m),
-        None if makes_light(emission) => Some(theme::material::LENS),
-        None => None,
-    };
-    let node = match material {
-        Some(m) => node.material(m),
-        None => node,
-    };
-    Ok(node.emission(emission))
-}
-
 /// Where the element's box sits and how it is shaped.
 ///
-/// The other half of the old `Surface` -- material and emission -- describes
-/// surfaces rather than boxes and is applied to each of them by `finished`.
-pub fn surface_of(p: &Props) -> Result<Surface, Diag> {
-    let mut s = Surface::FLAT;
+/// The other half of what `Surface` used to be -- material and emission --
+/// describes surfaces rather than boxes, and each surface settles its own.
+pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
+    let mut s = Relief::FLAT;
     s.elevation = p.f32_or("elevation", 0.0)?;
     if let Some(pr) = p.opt_profile("profile")? {
         s.profile = pr;
@@ -293,55 +270,137 @@ fn corners(p: &Props) -> Result<Corners, Diag> {
     })
 }
 
-fn border_of(p: &Props) -> Result<Option<(Border, Option<Color>)>, Diag> {
+fn border_of(p: &Props, elem: Stated) -> Result<Option<Border>, Diag> {
     let Some(v) = p.raw("border") else { return Ok(None) };
     let span = p.span_of("border").unwrap_or(p.span);
-    Ok(Some(outline_of(p, v, span, "border")?))
+    let (width, albedo, stated) = outline_of(p, v, span, "border")?;
+    Ok(Some(Border { width, finish: settle(albedo, stated, elem) }))
 }
 
-/// A `(width, colour)` or `(width, colour, light)` tuple, which is how a
-/// border and a stroke are both written.
+/// What a surface says about itself, where it is not the whole of what it is.
 ///
-/// The third element is what makes an outline a surface of its own: a lit ring
-/// around an unlit panel, or a matte pointer over a dial that glows. It is
-/// separate from the colour rather than folded into it because the colour
-/// position is reflectance everywhere else in the language, and an emitter
-/// written there still means its hue -- `stroke:(1.5px, theme.accent_output)`
-/// is a line the colour of the accent, not a lamp.
+/// A border or a stroke names as much of its finish as it cares to and takes
+/// the rest from the element it belongs to. `None` is "said nothing", which is
+/// not the same as saying black: an unlit band on a lit panel is a decision and
+/// has to be written.
+#[derive(Clone, Copy, Default)]
+struct Stated {
+    material: Option<MaterialId>,
+    emission: Option<Color>,
+}
+
+impl Stated {
+    /// The element's own `material:` and `emission:`, which every surface it
+    /// draws starts from.
+    fn of(p: &Props) -> Result<Self, Diag> {
+        Ok(Stated {
+            material: p.opt_material("material")?,
+            emission: p.opt_emission("emission")?.map(|e| e.radiance()),
+        })
+    }
+}
+
+/// Settle one surface's material and light: what it said for itself, else what
+/// its element said, else the default.
 ///
-/// Returns the outline and the light it stated, which the caller applies after
-/// the element's own `emission:` so that the more specific one wins.
+/// The lens is the default *for an emitter*, which is what makes an idle
+/// indicator a dark tinted window rather than a flat colour. It applies per
+/// surface, so a lit ring on an anodised panel is a lens ring on an anodised
+/// face rather than either one twice.
+fn settle(albedo: Brush, own: Stated, elem: Stated) -> Finish {
+    let emission = own.emission.or(elem.emission).unwrap_or(Color::BLACK);
+    let material = own.material.or(elem.material).unwrap_or(if makes_light(emission) {
+        theme::material::LENS
+    } else {
+        MaterialId::DEFAULT
+    });
+    Finish { albedo, material, emission }
+}
+
+/// A `(width, colour)` tuple, which is how a border and a stroke are both
+/// written, where the colour may be a whole finish rather than only paint.
+///
+/// The long form is a record with the property names an element uses for the
+/// same three things, so nothing new has to be learned to write it:
+///
+/// ```text
+/// border:(1px, #4a4a4a)
+/// border:(1px, {albedo:#4a4a4a emission:#4fc3f7 material:brushed-metal})
+/// ```
+///
+/// A bare colour is paint and nothing else, which is what almost every border
+/// in every document is. The record is what makes the second surface a surface:
+/// a lit ring around an unlit panel, a matte pointer over a dial that glows, a
+/// brushed rim on a plastic face. Each field it leaves out is the element's.
 fn outline_of(
     p: &Props,
     v: &Value,
     span: Span,
     name: &str,
-) -> Result<(Border, Option<Color>), Diag> {
+) -> Result<(f32, Brush, Stated), Diag> {
     let bad = || {
-        Diag::new(
-            span,
-            format!("`{name}` is a width and a colour, and may add a light of its own"),
+        Diag::new(span, format!("`{name}` is a width and a colour, as `(1px, #4a4a4a)`")).note(
+            "for a surface of its own, the colour is a finish: \
+             `(1px, {albedo:#4a4a4a emission:#4fc3f7})`",
         )
-        .note(format!("`{name}:(1px, #4a4a4a)`, or `{name}:(1px, #4a4a4a, #4fc3f7)` for a lit one"))
     };
     let Value::List(xs) = v else { return Err(bad()) };
-    if xs.len() < 2 || xs.len() > 3 {
+    if xs.len() != 2 {
         return Err(bad());
     }
     let width = xs[0].as_num().ok_or_else(bad)?;
-    let brush = match &xs[1] {
+    let (albedo, stated) = finish_value(p, &xs[1], span, name)?;
+    Ok((width, albedo, stated))
+}
+
+/// A colour, or a record naming any of `albedo`, `emission` and `material`.
+fn finish_value(
+    p: &Props,
+    v: &Value,
+    span: Span,
+    name: &str,
+) -> Result<(Brush, Stated), Diag> {
+    let Value::Record(fields) = v else {
+        return Ok((colour_value(p, v, span, name)?, Stated::default()));
+    };
+    let mut albedo = None;
+    let mut stated = Stated::default();
+    for (key, value) in fields.iter() {
+        match key.as_str() {
+            "albedo" => albedo = Some(colour_value(p, value, span, "albedo")?),
+            "material" => stated.material = p.material_value(value, span)?,
+            "emission" => {
+                let e = crate::props::emission_of(value).ok_or_else(|| {
+                    Diag::new(span, "`emission` in a finish is a colour")
+                })?;
+                stated.emission = Some(e.radiance());
+            }
+            other => {
+                return Err(Diag::new(
+                    span,
+                    format!("a finish has no `{other}`"),
+                )
+                .did_you_mean(other, ["albedo", "emission", "material"].map(String::from))
+                .note("available: albedo emission material"));
+            }
+        }
+    }
+    // A surface that emits and names no paint is a lamp behind a black window,
+    // which is what `emission:` alone means on an element too.
+    Ok((albedo.unwrap_or(Brush::Solid(Color::BLACK)), stated))
+}
+
+/// A colour in a paint position: reflectance, whatever kind of value carries it.
+///
+/// An emitter contributes its chroma here as it does anywhere else a colour is
+/// asked for. Its drive is a light, and a light has its own place to go.
+fn colour_value(p: &Props, v: &Value, span: Span, name: &str) -> Result<Brush, Diag> {
+    Ok(match v {
         Value::Albedo(a) => Brush::Solid(a.color()),
-        // An emitter's chroma, as anywhere else a colour is asked for. Its
-        // drive is a light and belongs in the third element.
         Value::Emission(e) => Brush::Solid(e.chroma),
         Value::Hex(h) => Brush::Solid(coerced(p, span, *h, name).color()),
-        _ => return Err(bad()),
-    };
-    let light = match xs.get(2) {
-        None => None,
-        Some(v) => Some(crate::props::emission_of(v).ok_or_else(bad)?.radiance()),
-    };
-    Ok((Border { width, finish: Finish::new(brush) }, light))
+        _ => return Err(Diag::new(span, format!("`{name}` is a colour, found {}", v.kind()))),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +415,7 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     };
     let style = style_of(p, layout)?;
     let (albedo, emission) = paint_colour(p)?;
+    let elem = Stated::of(p)?;
 
     let mut node = Node::new(style);
     // An element that emits is drawn even with no `albedo:`, as a black surface
@@ -364,23 +424,15 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     // be separated, so `emission:` alone implied a paint and this branch was
     // reached either way.
     let emits = makes_light(emission);
-    let border = border_of(p)?;
     if albedo.is_some() || emits {
         let brush = albedo.unwrap_or(Brush::Solid(Color::BLACK));
         node.paint = Paint::Fill {
-            finish: Finish::new(brush),
+            finish: settle(brush, Stated::default(), elem),
             radius: corners(p)?,
-            border: border.map(|(b, _)| b),
+            border: border_of(p, elem)?,
         };
     }
-    node.surface = surface_of(p)?;
-    node = finished(node, p, emission)?;
-    // After the sweep, so a band that named its own light keeps it.
-    if let Some((_, Some(light))) = border
-        && let Paint::Fill { border: Some(b), .. } = &mut node.paint
-    {
-        b.finish = b.finish.with_emission(light);
-    }
+    node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);
@@ -416,7 +468,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         .or(p.opt_str("text")?)
         .ok_or_else(|| Diag::new(p.span, "`text` needs something to say"))?;
 
-    let (albedo, emission) = paint_colour(p)?;
+    let (albedo, _) = paint_colour(p)?;
     let brush = albedo.unwrap_or(Brush::Solid(theme::TEXT_LABEL.color()));
 
     let spec = TextSpec {
@@ -426,9 +478,9 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         valign: p.opt_valign("valign")?.unwrap_or_default(),
         ..Default::default()
     };
-    let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, brush);
-    node.surface = surface_of(p)?;
-    node = finished(node, p, emission)?;
+    let mut node =
+        Node::text(style_of_typeset(p, Layout::Stack)?, spec, settle(brush, Stated::default(), Stated::of(p)?));
+    node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);
@@ -446,32 +498,33 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         .opt_str("d")?
         .ok_or_else(|| Diag::new(p.span, "`path` needs a `d`"))?;
     let cmds = parse_path(d.as_str(), span)?;
+    let elem = Stated::of(p)?;
 
-    // A colour position is reflectance, here as everywhere: an emitter written
-    // in one contributes its hue, and the light it makes is `emission:` for
-    // the whole element or the third element of the stroke's tuple for the
-    // outline alone.
+    // The interior is a surface like the outline is, so it takes a finish in
+    // the same two forms: a colour, or a record naming as much as it wants.
     let fill = match p.raw("fill") {
-        Some(Value::Albedo(a)) => Some(Brush::Solid(a.color())),
-        Some(Value::Emission(e)) => Some(Brush::Solid(e.chroma)),
-        Some(Value::Hex(h)) => {
-            let span = p.span_of("fill").unwrap_or(p.span);
-            Some(Brush::Solid(coerced(p, span, *h, "fill").color()))
-        }
-        Some(_) => return Err(Diag::new(p.span_of("fill").unwrap_or(p.span), "`fill` is a colour")),
         None => None,
+        Some(v) => {
+            let fspan = p.span_of("fill").unwrap_or(p.span);
+            let (albedo, stated) = finish_value(p, v, fspan, "fill")?;
+            Some(settle(albedo, stated, elem))
+        }
     };
 
-    let (stroke, stroke_light) = match p.raw("stroke") {
-        None => (None, None),
+    let stroke = match p.raw("stroke") {
+        None => None,
         Some(v) => {
             let sspan = p.span_of("stroke").unwrap_or(p.span);
-            let (outline, light) = outline_of(p, v, sspan, "stroke")?;
-            let mut s = Stroke { finish: outline.finish, width: outline.width, cap: LineCap::default() };
+            let (width, albedo, stated) = outline_of(p, v, sspan, "stroke")?;
+            let mut s = Stroke {
+                finish: settle(albedo, stated, elem),
+                width,
+                cap: LineCap::default(),
+            };
             if let Some(c) = p.opt_cap("cap")? {
                 s = s.cap(c);
             }
-            (Some(s), light)
+            Some(s)
         }
     };
 
@@ -491,20 +544,13 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         .note("`fill:#3f3f3f` paints the interior, `stroke:(1.5px, #3f3f3f)` the outline"));
     }
     let mut node = Node::new(style_of(p, Layout::Stack)?);
-    node.paint = Paint::Path { cmds, fill: fill.map(Finish::new), stroke };
     // `emission:` covers both surfaces, which is what a path that glows all
-    // over wants and what the old node-level emission did. A stroke that named
-    // a light of its own says so afterwards, and the interior keeps this one:
-    // `stroke:(1.5px, #aaaaaa, #4fc3f7)` is a grey line with a cyan glow over
-    // a fill that stays as dark as it was painted.
-    let emission = p.opt_emission("emission")?.map(|e| e.radiance()).unwrap_or(Color::BLACK);
-    node.surface = surface_of(p)?;
-    node = finished(node, p, emission)?;
-    if let Some(light) = stroke_light
-        && let Paint::Path { stroke: Some(s), .. } = &mut node.paint
-    {
-        s.finish = s.finish.with_emission(light);
-    }
+    // over wants and what the node's single emission used to mean. Either
+    // surface overrides it by naming its own, so
+    // `fill:#202020 stroke:(1.5px, {albedo:#aaaaaa emission:#4fc3f7})` is a
+    // grey line with a cyan glow over an interior that stays dark.
+    node.paint = Paint::Path { cmds, fill, stroke };
+    node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);
@@ -619,11 +665,11 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
         }
     }
 
-    let (albedo, emission) = paint_colour(p)?;
+    let (albedo, _) = paint_colour(p)?;
     let brush = albedo.unwrap_or(Brush::Solid(theme::TEXT_LABEL.color()));
-    let mut node = Node::columns(style_of(p, Layout::Stack)?, values, brush);
-    node.surface = surface_of(p)?;
-    node = finished(node, p, emission)?;
+    let finish = settle(brush, Stated::default(), Stated::of(p)?);
+    let mut node = Node::columns(style_of(p, Layout::Stack)?, values, finish);
+    node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id("id")? {
         node.id = Some(id);

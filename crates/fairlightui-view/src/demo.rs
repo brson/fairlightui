@@ -176,10 +176,10 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
 
                 // Middle: meters in a recess.
                 b.child(
-                    Node::fill(Style::stack().grow(1.0), theme::BG_INSET).surface(Surface {
+                    Node::fill(Style::stack().grow(1.0), theme::BG_INSET).relief(Relief {
                         elevation: elevation::METER_INSET,
                         profile: Profile::Groove(2.0),
-                        ..Surface::FLAT
+                        ..Relief::FLAT
                     }),
                     |b| {
                         b.child(
@@ -306,10 +306,10 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                     theme::indicator(theme::ACCENT_INPUT.at(k)),
                                     4.0,
                                 )
-                                .surface(Surface {
+                                .relief(Relief {
                                     elevation: elevation::BUTTON,
                                     profile: Profile::Bevel(2.0),
-                                    ..Surface::FLAT
+                                    ..Relief::FLAT
                                 }),
                             );
                         }
@@ -333,7 +333,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
                                     theme::reflective(albedo, mat),
                                     11.0,
                                 )
-                                .surface(Surface::dome(elevation::KNOB)),
+                                .relief(Relief::dome(elevation::KNOB)),
                             );
                         }
                     });

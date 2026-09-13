@@ -18,7 +18,7 @@
 //! key light, occlusion in a crease, specular on the metal, and emission.
 
 use fairlightui_core::prelude::*;
-use fairlightui_core::surface::{Grain, Material, MaterialTable};
+use fairlightui_core::material::{Grain, Material, MaterialTable};
 
 // ---------------------------------------------------------------------------
 // Reflective surfaces
@@ -87,7 +87,7 @@ pub const ACCENT_OUTPUT: Emission = Emission::hex(0xaed581);
 /// The indices must match the order [`standard_materials`] builds them in,
 /// which `material_ids_match_the_table` asserts.
 pub mod material {
-    use fairlightui_core::surface::MaterialId;
+    use fairlightui_core::material::MaterialId;
 
     pub const DEFAULT: MaterialId = MaterialId(0);
     pub const RUBBER: MaterialId = MaterialId(1);

@@ -276,11 +276,12 @@ rendered pixels.
 
 So every node carries **two parallel metadata planes**:
 
-- `Surface` — physical: elevation, profile, material.
+- physical: a `Finish` per drawn surface — albedo, material, emission — and a
+  `Relief` for the box: elevation, profile, dim.
 - `Semantics` — meaning: role, value, available actions.
 
 One tree walk; different consumers read different planes. The renderer and
-material pass read `Surface`; AccessKit, the UX-audit harness, and host
+material pass read the physical one; AccessKit, the UX-audit harness, and host
 automation read `Semantics`. Adding `Semantics` now costs a struct field.
 Retrofitting it costs a rewrite of every widget. It is in the MVP data model
 even though no MVP consumer reads it.
@@ -325,7 +326,7 @@ even though no MVP consumer reads it.
   Widget functions              fn view(&State, &mut Builder)
         |  build into arena, per frame
         v
-  Node arena ............  Style + Paint + Surface + Semantics + Id
+  Node arena ............  Style + Paint + Relief + Semantics + Id
         |  taffy  (text measured via parley)
         v
   Laid-out arena ........  absolute rects
@@ -344,7 +345,7 @@ even though no MVP consumer reads it.
 pub struct Node {
     pub style:     Style,             // taffy subset
     pub paint:     Paint,
-    pub surface:   Surface,
+    pub relief:    Relief,
     pub semantics: Semantics,
     pub id:        Option<Id>,
 }
@@ -377,8 +378,8 @@ pub struct Finish {
 // What the node's *box* is: the fields that compose down the tree, plus the
 // one that shapes the whole shape. Paint, material and emission were here
 // while emission was a scalar on the node's one colour; they describe a
-// surface rather than a box, so they left.
-pub struct Surface {
+// surface rather than a box, so they left, and the name went with them.
+pub struct Relief {
     pub elevation: f32,        // logical px, relative to the parent plane
     pub profile:   Profile,    // how elevation varies across the shape
     pub dim:       f32,        // radiance multiplier, 1.0 for full brightness
@@ -467,16 +468,19 @@ boundary ever needs to advertise that, they split out.
 
 ```rust
 pub enum Cmd {
-    Rect   { rect: Rect, radius: Corners, brush: Brush,
-             border: Option<Border>, surface: Surface, id: Option<Id> },
-    Glyphs { origin: Point, run: TextRunId, color: Color,
-             surface: Surface, id: Option<Id> },
-    Path   { rect: Rect, path: PathId, stroke: Stroke,
-             surface: Surface, id: Option<Id> },
-    Image  { rect: Rect, tex: TextureId, surface: Surface, id: Option<Id> },
+    Rect   { rect: Rect, radius: Corners, finish: Finish,
+             border: Option<Border>, physical: Physical, id: Option<Id> },
+    Glyphs { origin: Point, run: TextRunId, finish: Finish,
+             physical: Physical, id: Option<Id> },
+    Path   { rect: Rect, path: PathId, fill: Option<Finish>, stroke: Stroke,
+             physical: Physical, id: Option<Id> },
+    Image  { rect: Rect, tex: TextureId, physical: Physical, id: Option<Id> },
     PushClip(Rect),
     PopClip,
 }
+
+// `Physical` is a `Relief` with the tree already walked: elevation absolute
+// rather than a delta, dim multiplied down.
 ```
 
 Ordered back-to-front, absolute coordinates, no transforms to resolve. It is
@@ -879,7 +883,7 @@ per-primitive material metadata without forking it.
 
 ```
 crates/
-  fairlightui-core/      Node, Surface, Semantics, display list, taffy,
+  fairlightui-core/      Node, Finish, Relief, Semantics, display list, taffy,
                          hit-test, interactions, lighting, output transforms.
                          No GPU, no windowing, no font.
   fairlightui-io/        the scene file: display list, materials, rig.

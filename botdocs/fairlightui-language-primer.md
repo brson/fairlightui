@@ -112,15 +112,22 @@ width and a colour together, and a path needs at least one of them.
 
 `emission:` works on a path like anywhere else, hue included, and it lights
 every surface the path draws: `stroke:(2px, #808080) emission:#4fc3f7` is a
-grey line with a cyan glow. Where the interior and the outline want *different*
-light, the stroke takes its own as a third element — `stroke:(2px, #808080,
-#4fc3f7)` glows over a `fill:` that stays dark, and `#000000` there is a matte
-line on a path that glows. A `border:` on a `stack` reads the same way.
+grey line with a cyan glow. Where the interior and the line want *different*
+light — or different substance — the stroke takes a whole finish in place of
+its colour:
 
-Everything else a surface has — `material:`, `elevation:`, `profile:`, `dim:` —
-works on a path the way it does anywhere else. `material:` covers every surface
-the element draws, as `emission:` does; `elevation:`, `profile:` and `dim:`
-belong to the box rather than to any one surface of it.
+```
+path d:"M 0,0.5 L 1,0.5" fill:#202020
+     stroke:(2px, {albedo:#808080 emission:#4fc3f7 material:brushed-metal})
+```
+
+Each field it leaves out is the element's, so a finish naming only `emission`
+is still made of whatever the element is. `#000000` there is a lamp that is
+off, which is a matte line on a path that glows. A `border:` on a `stack` reads
+the same way.
+
+`elevation:`, `profile:` and `dim:` belong to the box rather than to any one
+surface of it, and work on a path as they do anywhere else.
 
 And eight widgets from `fairlightui-widgets`:
 
@@ -137,9 +144,9 @@ Those fourteen names are the whole element vocabulary. Anything else is
 `margin` `padding` `gap` `align` `justify` `grow` `shrink` `wrap` `aspect`
 `square` `place_x` `place_y` `clip` `visible`
 
-**Paint** — `albedo` `emission` `radius` `border`
+**Paint** — `albedo` `emission` `material` `radius` `border`
 
-**Surface** — `material` `elevation` `profile` `dim`
+**Relief** — `elevation` `profile` `dim`
 
 **Semantics** — `role` `label` `travel` `wheel` `id` `bind`
 
@@ -168,7 +175,7 @@ parent's inner box.
 | element | its own properties |
 | --- | --- |
 | `text` | a positional string, or `text:`; `size` (type, default 12), `weight` (400), `tracking` (0), `align`, `valign` |
-| `path` | `d`, `fill`, `stroke:(width, colour)` or `(width, colour, light)`, `cap`. Needs a fill, a stroke, or both |
+| `path` | `d`, `fill`, `stroke:(width, colour)`, `cap`. Either colour may be a finish record. Needs a fill, a stroke, or both |
 | `columns` | `data` |
 | `panel` | `inset` (flag) |
 | `knob` | `id` (required), `label`, `accent`, `value`, `size` (100), `range` |
@@ -571,8 +578,9 @@ element, and nothing but this list tells the two apart.
 
 **A property value is one expression.** Multi-value forms are tuples:
 `border:(1px, #4a4a4a)`, `stroke:(1.5px, theme.accent_output)`, `size:(40, 40)`,
-`padding:(8, 4)`. An outline takes an optional third element, the light it
-makes: `border:(1px, #4a4a4a, #4fc3f7)`.
+`padding:(8, 4)`. Where a tuple asks for a colour, a record naming any of
+`albedo`, `emission` and `material` may be given instead:
+`border:(1px, {albedo:#4a4a4a emission:#4fc3f7})`.
 
 **An element takes at most one positional argument, before every property.**
 `text "A" text "B"` is two elements only because of that rule.
@@ -595,9 +603,7 @@ in that one; if a surface looks wrong and nothing failed, read the warnings.
 
 No user-defined components, no functions of your own, no imports, no
 gradients (`albedo:` and `emission:` make solids), no per-corner radii, no text
-overflow or elision, no material of its own for a border or a stroke (its
-*light* has a third tuple element; its material does not), and no animation
-beyond `t` with `sin` and `cos`. A
+overflow or elision, and no animation beyond `t` with `sin` and `cos`. A
 document is a *view*; anything that wants more belongs in Rust, computed into
 the model before the document sees it.
 

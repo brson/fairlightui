@@ -114,7 +114,7 @@ fn layer_id(i: usize) -> Id {
 /// the renderer resolves an id to its numbers when it builds instances, so what
 /// a material is worth no longer depends on where it sits.
 mod demo_material {
-    use fairlightui_core::surface::{Grain, Material, MaterialId, MaterialTable};
+    use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
     use fairlightui_core::text::Str;
     use fairlightui_widgets::theme;
 
@@ -291,11 +291,11 @@ fn toggle(b: Build<'_>, id: Id, text: &'static str, on: bool) {
     } else {
         theme::reflective(theme::BG_INSET, theme::material::PLASTIC)
     };
-    let surf = Surface { elevation: 1.0, profile: Profile::Bevel(1.5), ..Surface::FLAT };
+    let surf = Relief { elevation: 1.0, profile: Profile::Bevel(1.5), ..Relief::FLAT };
     b.child(
         Node::rounded(Style::stack().size(58.0, 20.0), face, 3.0)
             .id(id)
-            .surface(surf)
+            .relief(surf)
             .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
         |b| {
             b.leaf(Node::text(
@@ -395,14 +395,14 @@ fn shapes(b: Build<'_>, t: f32) {
                     // invisible until something lights its edges -- which is
                     // the argument for the whole toolkit, so it may as well be
                     // the first thing on the page.
-                    let lift = Surface::raised(3.0).with_profile(Profile::Bevel(2.0));
+                    let lift = Relief::raised(3.0).with_profile(Profile::Bevel(2.0));
                     b.leaf(
                         Node::fill(Style::stack().size(40.0, 40.0), theme::BG_PANEL)
-                            .surface(lift),
+                            .relief(lift),
                     );
                     b.leaf(
                         Node::rounded(Style::stack().size(40.0, 40.0), theme::BG_PANEL, 8.0)
-                            .surface(lift),
+                            .relief(lift),
                     );
                     b.leaf(
                         Node::rounded(
@@ -410,7 +410,7 @@ fn shapes(b: Build<'_>, t: f32) {
                             theme::reflective(theme::KNOB_SURFACE, theme::material::ANODISED),
                             20.0,
                         )
-                        .surface(Surface::dome(4.0)),
+                        .relief(Relief::dome(4.0)),
                     );
                 });
                 label(b, "square, rounded, circle", 7.0);
@@ -627,7 +627,7 @@ fn surface(b: Build<'_>, t: f32) {
                                 theme::reflective(theme::KNOB_SURFACE, theme::material::ANODISED),
                                 radius,
                             )
-                            .surface(Surface { elevation, profile, ..Surface::FLAT }),
+                            .relief(Relief { elevation, profile, ..Relief::FLAT }),
                         );
                     }
                 });
@@ -656,7 +656,7 @@ fn surface(b: Build<'_>, t: f32) {
                                 theme::reflective(Color::hex(hex), m),
                                 18.0,
                             )
-                            .surface(Surface::dome(4.0)),
+                            .relief(Relief::dome(4.0)),
                         );
                     }
                 });
@@ -676,7 +676,7 @@ fn surface(b: Build<'_>, t: f32) {
                                 theme::reflective(colour, m),
                                 18.0,
                             )
-                            .surface(Surface::dome(4.0)),
+                            .relief(Relief::dome(4.0)),
                         );
                     }
                 });
@@ -712,7 +712,7 @@ fn surface(b: Build<'_>, t: f32) {
                                 theme::reflective(theme::STEEL_METAL, m),
                                 18.0,
                             )
-                            .surface(Surface::dome(4.0)),
+                            .relief(Relief::dome(4.0)),
                         );
                     }
                 });
@@ -766,11 +766,11 @@ fn surface(b: Build<'_>, t: f32) {
                 // sits at the sum. Occlusion is what makes that legible.
                 b.child(
                     Node::rounded(Style::stack().grow(1.0), theme::BG.color(), 4.0)
-                        .surface(Surface::raised(2.0).with_profile(Profile::Bevel(3.0))),
+                        .relief(Relief::raised(2.0).with_profile(Profile::Bevel(3.0))),
                     |b| {
                         b.child(
                             Node::rounded(Style::inset_fill(14.0), theme::BG_PANEL.color(), 4.0)
-                                .surface(Surface::raised(3.0).with_profile(Profile::Bevel(3.0))),
+                                .relief(Relief::raised(3.0).with_profile(Profile::Bevel(3.0))),
                             |b| {
                                 b.leaf(
                                     Node::rounded(
@@ -778,8 +778,8 @@ fn surface(b: Build<'_>, t: f32) {
                                         theme::KNOB_SURFACE.color(),
                                         4.0,
                                     )
-                                    .surface(
-                                        Surface::raised(4.0).with_profile(Profile::Bevel(3.0)),
+                                    .relief(
+                                        Relief::raised(4.0).with_profile(Profile::Bevel(3.0)),
                                     ),
                                 );
                             },
@@ -793,8 +793,8 @@ fn surface(b: Build<'_>, t: f32) {
                 for (i, d) in [1.0f32, 0.55, 0.3].iter().enumerate() {
                     b.child(
                         Node::rounded(Style::stack().h(28.0), theme::BG_PANEL.color(), 4.0)
-                            .surface(
-                                Surface::raised(1.5)
+                            .relief(
+                                Relief::raised(1.5)
                                     .with_profile(Profile::Bevel(2.0))
                                     .dimmed(*d),
                             ),
@@ -811,7 +811,7 @@ fn surface(b: Build<'_>, t: f32) {
                                             ),
                                             9.0,
                                         )
-                                        .surface(Surface::dome(3.0)),
+                                        .relief(Relief::dome(3.0)),
                                     );
                                     b.leaf(
                                         Node::rounded(
@@ -855,7 +855,7 @@ fn surface(b: Build<'_>, t: f32) {
                                     theme::BG_PANEL,
                                     3.0,
                                 )
-                                .surface(Surface::raised(h)),
+                                .relief(Relief::raised(h)),
                             );
                         }
                     },
@@ -872,19 +872,19 @@ fn layout_page(b: Build<'_>) {
     // Raised and bevelled, because a panel-coloured block on a panel is
     // invisible until its edges catch the key. The first version of this page
     // was four cells of nothing.
-    let lift = Surface::raised(2.5).with_profile(Profile::Bevel(2.0));
+    let lift = Relief::raised(2.5).with_profile(Profile::Bevel(2.0));
     let block = move |b: Build<'_>, w: f32, h: f32| {
         b.leaf(
-            Node::rounded(Style::stack().size(w, h), theme::BG_PANEL, 2.0).surface(lift),
+            Node::rounded(Style::stack().size(w, h), theme::BG_PANEL, 2.0).relief(lift),
         );
     };
     b.child(Node::new(Style::column().pin(0.0).gap(10.0)), |b| {
         b.child(Node::new(Style::row().gap(10.0).h(150.0)), |b| {
             cell(b, "GROW", 200.0, |b| {
                 b.child(Node::new(Style::row().gap(4.0).h(24.0)), |b| {
-                    b.leaf(Node::rounded(Style::stack().w(30.0), theme::BG, 2.0).surface(lift));
-                    b.leaf(Node::rounded(Style::stack().grow(1.0), theme::BG_PANEL, 2.0).surface(lift));
-                    b.leaf(Node::rounded(Style::stack().grow(2.0), theme::BG_PANEL, 2.0).surface(lift));
+                    b.leaf(Node::rounded(Style::stack().w(30.0), theme::BG, 2.0).relief(lift));
+                    b.leaf(Node::rounded(Style::stack().grow(1.0), theme::BG_PANEL, 2.0).relief(lift));
+                    b.leaf(Node::rounded(Style::stack().grow(2.0), theme::BG_PANEL, 2.0).relief(lift));
                 });
                 label(b, "fixed, 1fr, 2fr", 7.0);
             });
@@ -895,10 +895,10 @@ fn layout_page(b: Build<'_>) {
                 b.child(Node::new(Style::row().gap(4.0).h(24.0)), |b| {
                     b.leaf(
                         Node::rounded(Style::stack().w(140.0).shrink(1.0), theme::BG_PANEL, 2.0)
-                            .surface(lift),
+                            .relief(lift),
                     );
                     b.leaf(
-                        Node::rounded(Style::stack().w(70.0), theme::BG, 2.0).surface(lift),
+                        Node::rounded(Style::stack().w(70.0), theme::BG, 2.0).relief(lift),
                     );
                 });
                 label(b, "only what offers to shrink does", 7.0);
@@ -917,11 +917,11 @@ fn layout_page(b: Build<'_>) {
                 row(b, 8.0, |b| {
                     b.leaf(
                         Node::rounded(Style::stack().w(46.0).square(), theme::BG_PANEL, 3.0)
-                            .surface(lift),
+                            .relief(lift),
                     );
                     b.leaf(
                         Node::rounded(Style::stack().h(30.0).aspect(2.5), theme::BG_PANEL, 3.0)
-                            .surface(lift),
+                            .relief(lift),
                     );
                 });
                 label(b, "one dimension given, the other derived", 7.0);

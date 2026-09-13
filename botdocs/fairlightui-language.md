@@ -239,11 +239,11 @@ And the widget registry, which is the whole of `fairlightui-widgets` today:
 | `button` | `toolbar_button` |
 | `heading` | `heading` |
 
-The property vocabulary maps one-to-one onto `Style`, `Paint` and `Surface`,
+The property vocabulary maps one-to-one onto `Style`, `Paint` and `Relief`,
 which is what keeps the language from inventing a second model of anything.
 `albedo`, `emission` and `material` describe a *surface* and land in a
 `Finish`; `elevation`, `profile` and `dim` describe the box and land on the
-node's `Surface`. See §3.4.
+node's `Relief`. See §3.4.
 
 **Layout** — `w` `h` `size` `min_w` `min_h` `max_w` `max_h` `at` `pin` `pin_x`
 `margin` `padding` `gap` `align` `justify` `grow` `shrink` `wrap` `aspect`
@@ -251,7 +251,7 @@ node's `Surface`. See §3.4.
 
 **Paint** — `albedo` `emission` `material` `radius` `border`
 
-**Surface** — `elevation` `profile` `dim`
+**Relief** — `elevation` `profile` `dim`
 
 **Semantics** — `role` `label` `travel` `wheel`, for a control assembled by hand
 rather than taken from the registry.
@@ -342,38 +342,42 @@ Greying out is `dim:0.4`, never a paler colour.
 
 Most elements draw one surface, and `albedo:`, `emission:` and `material:`
 describe it. Two draw a second: a `stack` with a `border:`, and a `path` with
-both a `fill:` and a `stroke:`. The band and the outline are surfaces in their
-own right — a lit ring around an unlit panel, a matte pointer over a dial that
-glows — so they take a light of their own as a third element:
+both a `fill:` and a `stroke:`. The band and the line are surfaces in their own
+right, so where a colour is asked for they take a whole finish instead — a
+record naming any of the same three things:
 
 ```
-stack albedo:#202020 border:(1px, #4a4a4a, theme.accent_input)   // lit ring
-path d:"M 0,0.5 L 1,0.5" fill:#202020 stroke:(6px, #aaaaaa, #4fc3f7)
+stack albedo:#202020 border:(1px, {albedo:#4a4a4a emission:theme.accent_input})
+path d:"M 0,0.5 L 1,0.5"
+     fill:#202020
+     stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 material:brushed-metal})
 ```
 
-The third element reads exactly as `emission:` does, so a hex there is the
-indicator's 6x and `theme.accent_input * 0.35` is the same lamp turned down.
-`#000000` is a lamp that is off, which is how a matte outline is written on an
-element that glows.
+That is a lit ring around an unlit panel, and a brushed line that glows over an
+interior that does not. `emission` in a finish reads exactly as `emission:`
+does, so a hex is the indicator's 6x, `theme.accent_input * 0.35` is the same
+lamp turned down, and `#000000` is a lamp that is off — which is how a matte
+band is written on an element that glows.
 
-Said nothing, an outline is an ordinary surface: it reflects its colour and
-makes no light of its own. What lights *both* is the element's `emission:`,
-which is applied to every surface it draws — a lamp is lit all over, and that
-is the common case:
+**A bare colour is paint and nothing else**, which is what almost every border
+and stroke in every document is:
+
+```
+stack albedo:#202020 border:(1px, #4a4a4a)
+```
+
+**What a finish leaves out is the element's.** Field by field, not all or
+nothing: a band that names only its light is still made of whatever the element
+is made of. So the common case — a lamp lit all over — stays one property:
 
 ```
 stack albedo:#202020 border:(1px, #4a4a4a) emission:theme.accent_input
 ```
 
-`material:` works the same way and has no per-outline form yet: it covers every
-surface the element draws. A brushed rim on a plastic face is expressible in
-Rust — each `Finish` carries its own material — and needs a fourth tuple
-element here, which nothing has yet asked for.
-
 **A colour position is always reflectance.** An emitter written in one
 contributes its chroma and nothing else, so `stroke:(1.5px,
 theme.accent_output)` is a line the colour of the accent rather than a lamp.
-The light is `emission:` or the third element, which is the one place a drive
+`emission:`, and the `emission` field of a finish, are the only places a drive
 is read.
 
 ### 3.5 The four top-level blocks
@@ -794,10 +798,8 @@ open edges rather than oversights:
   reaches `Brush::Linear`.
 - **Per-corner radii and elided text.** `radius:` is uniform, and a `text` has
   no `overflow`.
-- **A material per outline.** A `Finish` carries one, so a brushed rim on a
-  plastic face is expressible in Rust; the tuple has no fourth element for it.
-  Its light does have a third (§3.4), because a lit ring is a thing the
-  showcase actually wanted and a brushed one is not, yet.
+- **Gradients on a border or a stroke.** A finish literal's `albedo` is a
+  colour, and `Brush::Linear` has no spelling anywhere in the language.
 
 One thing it needs that a widget cannot give it: a `button` lights when its slot
 holds its value, and a toggle whose payload is `not` its slot therefore never
@@ -892,9 +894,9 @@ path d:"M 0,1 L 0.5,0 L 1,1 Z"
 
 Supported commands are `M`, `L`, `Q`, `C` and `Z`, matching `PathCmd`.
 
-The interior and the outline are two surfaces, so the stroke takes a light of
-its own as a third element and the fill keeps the element's — §3.4. That is how
-a waveform's line glows over a body that does not.
+The interior and the line are two surfaces, so either can be given a whole
+finish where a colour is asked for and the other keeps the element's — §3.4.
+That is how a waveform's line glows over a body that does not.
 
 **`columns`** is a min/max series, and it is the one place where the obvious
 choice is the expensive one:

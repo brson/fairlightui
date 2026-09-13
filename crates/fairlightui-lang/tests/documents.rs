@@ -483,7 +483,8 @@ fn a_stroke_can_glow_while_the_path_it_outlines_does_not() {
     // was painted.
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
-        r#"path pin:0 d:"M 0.1,0.5 L 0.9,0.5" fill:#202020 stroke:(6px, #aaaaaa, em_ring)"#,
+        r#"path pin:0 d:"M 0.1,0.5 L 0.9,0.5" fill:#202020
+                 stroke:(6px, {albedo:#aaaaaa emission:em_ring})"#,
     );
     let (fill, stroke) = cmds
         .iter()
@@ -505,7 +506,8 @@ fn a_stroke_can_glow_while_the_path_it_outlines_does_not() {
 fn a_border_can_glow_while_the_panel_it_rings_does_not() {
     // The same case on a rect, and it has to be the same answer.
     use fairlightui_core::display::Cmd;
-    let cmds = lit_outline("stack pin:0 albedo:#202020 border:(2px, #4a4a4a, em_ring)");
+    let cmds =
+        lit_outline("stack pin:0 albedo:#202020 border:(2px, {albedo:#4a4a4a emission:em_ring})");
     let (face, border) = cmds
         .iter()
         .find_map(|c| match c {
@@ -543,8 +545,9 @@ fn an_outline_can_state_that_it_does_not_glow() {
     // outline's own light is read after the element's, so the more specific
     // one wins -- and `#000000` in a light position is a lamp that is off.
     use fairlightui_core::display::Cmd;
-    let cmds =
-        lit_outline("stack pin:0 albedo:#202020 border:(2px, #4a4a4a, #000000) emission:em_ring");
+    let cmds = lit_outline(
+        "stack pin:0 albedo:#202020 border:(2px, {albedo:#4a4a4a emission:#000000}) emission:em_ring",
+    );
     let (face, border) = cmds
         .iter()
         .find_map(|c| match c {
@@ -569,14 +572,64 @@ fn a_stroke_colour_that_is_not_paint_is_repaired_like_any_other() {
 }
 
 #[test]
-fn an_outline_that_is_neither_two_things_nor_three_says_what_it_takes() {
-    let e = error(r#"scene 40 x 40 { stack pin:0 albedo:#202020 border:(1px) }"#);
-    assert!(e.contains("`border` is a width and a colour"), "{e}");
-    assert!(e.contains("for a lit one"), "the shape of the lit form should be shown: {e}");
-    let e = error(
-        r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(1px, #aaaaaa, #4fc3f7, 2) }"#,
+fn an_outline_that_is_not_a_width_and_a_colour_says_what_it_takes() {
+    for src in [
+        r#"scene 40 x 40 { stack pin:0 albedo:#202020 border:(1px) }"#,
+        r#"scene 40 x 40 { stack pin:0 albedo:#202020 border:(1px, #4a4a4a, #4fc3f7) }"#,
+    ] {
+        let e = error(src);
+        assert!(e.contains("`border` is a width and a colour"), "{e}");
+        assert!(e.contains("the colour is a finish"), "the long form should be shown: {e}");
+    }
+}
+
+#[test]
+fn a_finish_names_the_three_things_a_surface_is() {
+    // The same three words an element uses, so the long form needs nothing new
+    // learned. A band can be a different substance from the face it rims.
+    use fairlightui_core::display::Cmd;
+    let cmds = lit_outline(
+        "stack pin:0 albedo:#202020 material:matte-plastic \
+         border:(2px, {albedo:#4a4a4a material:brushed-metal emission:em_ring})",
     );
-    assert!(e.contains("`stroke` is a width and a colour"), "{e}");
+    let (face, border) = cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Rect { finish, border, .. } => Some((*finish, border.expect("a border"))),
+            _ => None,
+        })
+        .expect("a rect");
+    assert_ne!(border.finish.material, face.material, "the rim is the same substance as the face");
+    assert!(border.finish.emission.b > 1.0);
+    assert_eq!(face.emission, Color::BLACK);
+}
+
+#[test]
+fn a_finish_takes_what_it_does_not_name_from_its_element() {
+    // Each field, not the whole thing: a band that states only its light is
+    // still made of whatever the element is made of.
+    use fairlightui_core::display::Cmd;
+    let cmds = lit_outline(
+        "stack pin:0 albedo:#202020 material:brushed-metal \
+         border:(2px, {albedo:#4a4a4a emission:em_ring})",
+    );
+    let (face, border) = cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Rect { finish, border, .. } => Some((*finish, border.expect("a border"))),
+            _ => None,
+        })
+        .expect("a rect");
+    assert_eq!(border.finish.material, face.material, "the rim lost the element's material");
+}
+
+#[test]
+fn a_finish_field_that_is_not_one_of_the_three_says_which_are() {
+    let e = error(
+        r#"scene 40 x 40 { stack pin:0 albedo:#202020 border:(1px, {albedo:#4a4a4a glow:#4fc3f7}) }"#,
+    );
+    assert!(e.contains("a finish has no `glow`"), "{e}");
+    assert!(e.contains("available: albedo emission material"), "{e}");
 }
 
 #[test]

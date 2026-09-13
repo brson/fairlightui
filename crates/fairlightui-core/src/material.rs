@@ -1,47 +1,16 @@
-//! Physical surface description: the plane that makes this toolkit worth building.
+//! What a surface is made of: the table of materials, and the grain a brushed
+//! one is combed into.
 //!
-//! Every drawing primitive carries a [`Finish`](crate::finish::Finish) and its
-//! node carries a [`Surface`]. The renderer writes both to a G-buffer and a
-//! deferred pass computes lighting from them, so depth and material response
-//! are computed rather than painted.
+//! A material is *response* and nothing else -- what a surface does with the
+//! light that arrives. What it returns is its albedo and what it makes is its
+//! emission, and all three sit side by side in a
+//! [`Finish`](crate::finish::Finish). Where the surface sits and how it is
+//! shaped is a [`Relief`](crate::relief::Relief).
+//!
+//! Kept as a table indexed by [`MaterialId`] so the tuning surface is one
+//! table rather than parameters scattered through every widget.
 
 use crate::text::Str;
-
-#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// How elevation varies across a shape's interior.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Profile {
-    /// Constant elevation across the whole shape.
-    #[default]
-    Flat,
-    /// Highest at the center, falling to the base plane at the edge.
-    ///
-    /// This is what makes a knob a knob: one circle replaces the six nested
-    /// gradient rings that were previously used to fake the same shading.
-    Dome,
-    /// Flat on top with a ramp of the given width, in logical pixels, at the edge.
-    ///
-    /// **The sign of the elevation is what makes this read as raised or sunk**,
-    /// not the choice of profile. Positive and the ramp rises inward, so the
-    /// top edge turns away from the key and goes dark: outset. Negative and it
-    /// falls inward, lighting the top edge, which is what the eye reads as a
-    /// recess.
-    Bevel(f32),
-    /// A bevel sunk so that its rim is twice as deep as its floor: an
-    /// undercut recess.
-    ///
-    /// The doc here used to read "inverted bevel", which is not what it
-    /// computes — the ramp rises inward exactly as a bevel's does, so at any
-    /// size where the ramp is visible it shades like a raised edge inside a
-    /// dark surround, which reads as neither one thing nor the other. It is
-    /// used at one logical pixel on meter and slider tracks, where what shows
-    /// is the dark line of the undercut and the ramp is too small to read.
-    ///
-    /// For something that should simply look inset, use a [`Profile::Bevel`]
-    /// with a negative elevation.
-    Groove(f32),
-}
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
@@ -52,77 +21,6 @@ pub struct MaterialId(pub u8);
 impl MaterialId {
     /// The default material, entry zero, which every table must define.
     pub const DEFAULT: MaterialId = MaterialId(0);
-}
-
-#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// How a node's box sits and is shaped: the part of the physical description
-/// that belongs to the node rather than to any one surface it draws.
-///
-/// **What is not here.** Paint, material and emission moved to
-/// [`Finish`](crate::finish::Finish), which sits next to each brush. The line
-/// between the two is how `flatten` treats a field: these three describe a
-/// node and compose down the tree, those three are read once at the surface
-/// that carries them. A node with a border or a stroke draws two surfaces and
-/// therefore has two finishes; it still has one of these.
-///
-/// `elevation` is a delta in logical pixels relative to the parent's plane and
-/// accumulates down the tree, so a panel raises its whole group and a knob
-/// inside it raises further. This mirrors the additive accumulation the
-/// existing height-map renderer already does in the framebuffer.
-///
-/// `profile` shapes the whole box, which is why it stayed: a border band rides
-/// the same dome as the face it rims, and a path ignores relief altogether.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Surface {
-    pub elevation: f32,
-    pub profile: Profile,
-    /// How far this surface and everything under it is turned down, 1.0 for
-    /// full brightness.
-    ///
-    /// **A multiplier on radiance, not on paint.** Dimming by scaling the
-    /// colour is the obvious thing and it is wrong here: a dielectric's
-    /// specular sheen is a few percent of the key whatever its albedo, so it
-    /// does not scale with the paint and becomes a larger share as the surface
-    /// darkens. Measured on this theme, `#27272d` dimmed to 0.4 that way comes
-    /// out 49% too bright — dark rows read as barely dimmed, which is the one
-    /// direction that defeats the purpose.
-    ///
-    /// It is also not alpha. Compositing an already-lit subtree against
-    /// whatever is behind it is a different operation from turning it down, and
-    /// this pipeline lights *after* the primitives are drawn.
-    ///
-    /// Multiplies down the tree, so a dimmed control inside a dimmed row is
-    /// dimmed once by each. Diffuse, specular and emission all scale together —
-    /// a muted row's indicator should go out with it.
-    pub dim: f32,
-}
-
-impl Default for Surface {
-    fn default() -> Self {
-        Surface::FLAT
-    }
-}
-
-impl Surface {
-    pub const FLAT: Surface = Surface { elevation: 0.0, profile: Profile::Flat, dim: 1.0 };
-
-    pub fn raised(elevation: f32) -> Self {
-        Surface { elevation, ..Surface::FLAT }
-    }
-
-    pub fn dome(elevation: f32) -> Self {
-        Surface { elevation, profile: Profile::Dome, ..Surface::FLAT }
-    }
-
-    /// Turn this surface and everything under it down to `dim` of full.
-    pub fn dimmed(self, dim: f32) -> Self {
-        Surface { dim, ..self }
-    }
-
-    pub fn with_profile(self, profile: Profile) -> Self {
-        Surface { profile, ..self }
-    }
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]

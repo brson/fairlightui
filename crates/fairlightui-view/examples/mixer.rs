@@ -231,10 +231,10 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                             ),
                             3.0,
                         )
-                        .surface(Surface {
+                        .relief(Relief {
                             elevation: elevation::BUTTON,
                             profile: Profile::Bevel(1.0),
-                            ..Surface::FLAT
+                            ..Relief::FLAT
                         }),
                     );
                 });

@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 
 use fairlightui_core::prelude::*;
-use fairlightui_core::surface::{Material, MaterialTable};
+use fairlightui_core::material::{Material, MaterialTable};
 use fairlightui_test::assert_snapshot;
 use fairlightui_widgets::theme::{self, material};
 
