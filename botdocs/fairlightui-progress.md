@@ -1430,18 +1430,18 @@ one material at four polishes.
 | material | rough | metal | spec | brightest | range |
 | --- | --- | --- | --- | --- | --- |
 | default | 0.6 | 0 | 0.5 | 86 | 61 |
-| anodised-aluminium | 0.4 | 0 | 0.5 | 123 | 98 |
-| matte-plastic | 0.75 | 0 | 0.5 | 78 | 54 |
-| satin-paint | 0.55 | 0 | 0.5 | 90 | 66 |
+| anodised_aluminium | 0.4 | 0 | 0.5 | 123 | 98 |
+| matte_plastic | 0.75 | 0 | 0.5 | 78 | 54 |
+| satin_paint | 0.55 | 0 | 0.5 | 90 | 66 |
 | lens | 0.15 | 0 | 0.6 | **253** | 228 |
-| bare-aluminium | 0.25 | **1** | 0.5 | **255** | 221 |
+| bare_aluminium | 0.25 | **1** | 0.5 | **255** | 221 |
 
 Only the two axes that actually move something — very low roughness, or
 metallic — produced a distinct surface. So five were added at the ends of those
 axes: `rubber` (0.92 rough, 0.35 specular, below the ordinary 4%, which is what
-makes it read as dead rather than merely rough), `gloss-lacquer` and `glass`
-(coatings, which `specular`'s own doc allows above 4%), and `cast-metal` and
-`polished-metal`.
+makes it read as dead rather than merely rough), `gloss_lacquer` and `glass`
+(coatings, which `specular`'s own doc allows above 4%), and `cast_metal` and
+`polished_metal`.
 
 **Metal colour was the biggest thing going unused.** A metal's base colour *is*
 its specular reflectance, so gold, copper and chromium look nothing alike — and
@@ -1459,7 +1459,7 @@ like every other, so a partly covered edge pixel gets an id **between** the two
 materials. There is no average of "rubber" and "glass". With the old table it
 never mattered — the dielectrics were 0 to 4 and the sole metal was 5, so no
 pair in use straddled anything. A rubber dome at id 6 on a plastic panel at id 2
-crossed **id 5, bare-aluminium**, and a metal has no diffuse term, so the dark
+crossed **id 5, bare_aluminium**, and a metal has no diffuse term, so the dark
 rubber colour read as specular reflectance came out near black.
 
 Isolated by rendering the same dome at ids 2, 3 and 6 over the same panel: only
@@ -1853,7 +1853,7 @@ had no anisotropic material, which was safe only while its attachment was
 freshly allocated. It always runs now and only its draws are conditional.
 Writing that test found a second one -- the skip asked whether the material
 *table* held anything anisotropic, and the standard table always has
-`brushed-metal`, so the condition was a constant and the skip never happened.
+`brushed_metal`, so the condition was a constant and the skip never happened.
 
 ### Also built
 
@@ -1944,11 +1944,11 @@ for the same three things.
 
 ```
 stack albedo:#202020 border:(1px, {albedo:#4a4a4a emission:theme.accent_input})
-path fill:#202020 stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 material:brushed-metal})
+path fill:#202020 stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 material:brushed_metal})
 ```
 
 A record rather than more positional elements, because the third thing wanted a
-fourth behind it and `(1px, #4a4a4a, #4fc3f7, brushed-metal)` cannot be read.
+fourth behind it and `(1px, #4a4a4a, #4fc3f7, brushed_metal)` cannot be read.
 A field it leaves out is the element's -- field by field, so a band naming only
 its light is still made of whatever the element is made of -- and a bare colour
 stays paint and nothing else, which is what almost every border in every
@@ -2000,7 +2000,7 @@ had three different opinions about what to do with one.
 quantity of light and nothing else. What draws takes a `finish`:
 
     {albedo:#3f3f3f}                            paint, and nothing else
-    {albedo:#c8c8c8 material:polished-metal}    a colour and what it is made of
+    {albedo:#c8c8c8 material:polished_metal}    a colour and what it is made of
     {albedo:#0a0a0a emission:#4fc3f7 * 6}       a dark window with a lamp behind it
     indicator(#4fc3f7)                          the window, the lens and the lamp
 

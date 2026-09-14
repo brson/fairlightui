@@ -81,13 +81,13 @@ lighting {
 // materials join the standard table rather than replacing it.
 //
 // The angle is in radians, which is what `Grain::Linear` holds: 1.5708 is the
-// quarter turn from `brushed-metal`. With the key overhead a dome's highlight
+// quarter turn from `brushed_metal`. With the key overhead a dome's highlight
 // is already a band across the top, so a grain that runs the same way
 // lengthens something the eye has nothing to compare against; one at right
 // angles pulls it down the face instead.
 materials {
-    grain-weak   { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.45 grain: linear(1.5708) }
-    grain-strong { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.85 grain: linear(1.5708) }
+    grain_weak   { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.45 grain: linear(1.5708) }
+    grain_strong { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.85 grain: linear(1.5708) }
 }
 
 // A metal's colour *is* its specular reflectance, and the measured values are
@@ -253,7 +253,7 @@ scene 900 x 560 finish:theme.bg_backdrop {
         panel h:34px {
             row pin:5 gap:5 align:stretch {
                 for (i, name) in pages {
-                    button id:page[i] bind:model.page value:i text:name
+                    button id:page[i] bind:model.page value:i label:name
                 }
             }
         }
@@ -275,7 +275,7 @@ scene 900 x 560 finish:theme.bg_backdrop {
                     for (i, l) in layers {
                         button id:layer[i] bind:model[l.slot]
                                value:not model[l.slot] active:model[l.slot]
-                               text:l.name
+                               label:l.name
                     }
                 }
 
@@ -308,7 +308,7 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                               elevation:3px profile:bevel(2px)
                                         stack size:(40, 40) radius:8px finish:theme.bg_panel
                                               elevation:3px profile:bevel(2px)
-                                        stack size:(40, 40) radius:20px finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                        stack size:(40, 40) radius:20px finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
                                                elevation:4px profile:dome
                                     }
                                     text "square, rounded, circle" size:7px valign:center
@@ -431,7 +431,7 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                             { p: bevel(4px)  e: -4  r: 5  },
                                             { p: groove(2px) e: -1  r: 5  },
                                         ] {
-                                            stack size:(44, 44) radius:s.r finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                            stack size:(44, 44) radius:s.r finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
                                                   
                                                   elevation:s.e profile:s.p
                                         }
@@ -456,9 +456,9 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                     row gap:6 align:center {
                                         for d in [
                                             { m: rubber             c: #2f2f31 },
-                                            { m: matte-plastic      c: #4a5568 },
-                                            { m: anodised-aluminium c: #6b6b6b },
-                                            { m: gloss-lacquer      c: #8a3f3a },
+                                            { m: matte_plastic      c: #4a5568 },
+                                            { m: anodised_aluminium c: #6b6b6b },
+                                            { m: gloss_lacquer      c: #8a3f3a },
                                             { m: glass              c: #2b3a3f },
                                         ] {
                                             stack size:(36, 36) radius:18px finish:{albedo:d.c material:d.m}
@@ -469,11 +469,11 @@ scene 900 x 560 finish:theme.bg_backdrop {
 
                                     row gap:6 align:center {
                                         for d in [
-                                            { m: cast-metal      c: aluminium.albedo },
-                                            { m: bare-aluminium  c: aluminium.albedo },
-                                            { m: polished-metal  c: steel.albedo     },
-                                            { m: polished-metal  c: gold.albedo      },
-                                            { m: polished-metal  c: copper.albedo    },
+                                            { m: cast_metal      c: aluminium.albedo },
+                                            { m: bare_aluminium  c: aluminium.albedo },
+                                            { m: polished_metal  c: steel.albedo     },
+                                            { m: polished_metal  c: gold.albedo      },
+                                            { m: polished_metal  c: copper.albedo    },
                                         ] {
                                             stack size:(36, 36) radius:18px finish:{albedo:d.c material:d.m}
                                                   elevation:4px profile:dome
@@ -491,8 +491,8 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                     // is resolved about the centre and closes
                                     // into the arc a lathe leaves.
                                     row gap:6 align:center {
-                                        for m in [bare-aluminium, grain-weak, grain-strong,
-                                                  brushed-metal, turned-metal] {
+                                        for m in [bare_aluminium, grain_weak, grain_strong,
+                                                  brushed_metal, turned_metal] {
                                             stack size:(36, 36) radius:18px finish:{albedo:steel.albedo material:m}
                                                   elevation:4px profile:dome
                                         }
@@ -567,7 +567,7 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                               elevation:1.5px profile:bevel(2px) dim:r.d {
                                             row pin:5 gap:8 align:center {
                                                 stack size:(18, 18) radius:9px
-                                                      finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                                      finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
                                                       
                                                       elevation:3px profile:dome
                                                 stack size:(40, 10) radius:2px
@@ -891,7 +891,7 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                             { p: groove(2px) e: -1  d: 5  },
                                         ] {
                                             stack size:(44, 44) radius:r.d
-                                                  finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+                                                  finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
                                                   
                                                   elevation:r.e profile:r.p
                                         }
@@ -902,9 +902,9 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                 column gap:4 align:center {
                                     row gap:6 {
                                         for m in [
-                                            { c: aluminium.albedo mat: bare-aluminium },
-                                            { c: steel.albedo     mat: polished-metal },
-                                            { c: gold.albedo      mat: turned-metal   },
+                                            { c: aluminium.albedo mat: bare_aluminium },
+                                            { c: steel.albedo     mat: polished_metal },
+                                            { c: gold.albedo      mat: turned_metal   },
                                         ] {
                                             stack size:(44, 44) radius:22px finish:{albedo:m.c material:m.mat}
                                                   elevation:4px profile:dome

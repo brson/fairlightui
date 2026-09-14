@@ -651,12 +651,14 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     // `value` here is what an activation *writes*, not what the control shows:
     // "activate" carries no value of its own. That is what makes a tab row
     // three buttons bound to one slot, each writing its own index.
-    const OWN: &[&str] = &["text", "value", "scale", "active"];
+    // `label`, as on every other control. It was `text:` here and `label:` on
+    // the knob and the sliders, which is two names for a label.
+    const OWN: &[&str] = &["label", "value", "scale", "active"];
     // The payload was resolved from the AST by the document, since what it
     // writes is a slot's business rather than the widget's. Claiming it keeps
     // it from reading as a property the button does not have.
     p.claim("value");
-    let text = p.arg_str().or(p.opt_str("text")?).unwrap_or_default();
+    let text = p.arg_str().or(p.opt_str("label")?).unwrap_or_default();
     let active = match p.raw("active") {
         Some(Value::Bool(v)) => *v,
         Some(_) => return Err(Diag::new(p.span_of("active").unwrap_or(p.span), "`active` is true or false")),

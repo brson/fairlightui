@@ -740,7 +740,7 @@ mod tests {
         assert_eq!(p.opt_material("material").unwrap(), None, "a typo should not pick a surface");
         let ws = p.take_warnings();
         assert_eq!(ws.len(), 1, "{ws:?}");
-        assert!(ws[0].notes.iter().any(|n| n.contains("matte-plastic")), "{:?}", ws[0].notes);
+        assert!(ws[0].notes.iter().any(|n| n.contains("matte_plastic")), "{:?}", ws[0].notes);
         assert!(ws[0].notes.iter().any(|n| n.contains("did you mean")), "{:?}", ws[0].notes);
     }
 

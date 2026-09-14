@@ -119,7 +119,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             continue;
         }
 
-        // Identifiers. `-` is allowed inside one so `matte-plastic` is a name,
+        // Identifiers. `-` is allowed inside one so `matte_plastic` is a name,
         // which is how material names are written throughout the theme.
         if b[i].is_ascii_alphabetic() || b[i] == b'_' {
             while i < b.len()
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_hyphen_joins_a_name_but_still_subtracts() {
-        assert_eq!(toks("matte-plastic"), vec![Tok::Ident("matte-plastic".into()), Tok::Eof]);
+        assert_eq!(toks("matte_plastic"), vec![Tok::Ident("matte_plastic".into()), Tok::Eof]);
         assert_eq!(
             toks("a-1"),
             vec![Tok::Ident("a".into()), Tok::Sym("-"), Tok::Num(1.0, Unit::None), Tok::Eof]

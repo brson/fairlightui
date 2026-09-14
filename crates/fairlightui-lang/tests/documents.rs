@@ -60,7 +60,7 @@ fn a_document_material_joins_the_standard_table() {
     assert_eq!(t.get(machined).metallic, 1.0);
     assert_eq!(t.get(machined).anisotropy, 0.6);
     // And the standard ones are still there.
-    assert!(t.find("matte-plastic").is_some());
+    assert!(t.find("matte_plastic").is_some());
 }
 
 #[test]
@@ -600,8 +600,8 @@ fn a_finish_names_the_three_things_a_surface_is() {
     // learned. A band can be a different substance from the face it rims.
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
-        "stack pin:0 finish:{albedo:#202020 material:matte-plastic} \
-         border:(2px, {albedo:#4a4a4a material:brushed-metal emission:em_ring.emission})",
+        "stack pin:0 finish:{albedo:#202020 material:matte_plastic} \
+         border:(2px, {albedo:#4a4a4a material:brushed_metal emission:em_ring.emission})",
     );
     let (face, border) = cmds
         .iter()
@@ -621,8 +621,8 @@ fn a_finish_takes_what_it_does_not_name_from_its_element() {
     // still made of whatever the element is made of.
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
-        "stack pin:0 finish:{albedo:#202020 material:brushed-metal} \
-         border:(2px, {albedo:#4a4a4a material:brushed-metal emission:em_ring.emission})",
+        "stack pin:0 finish:{albedo:#202020 material:brushed_metal} \
+         border:(2px, {albedo:#4a4a4a material:brushed_metal emission:em_ring.emission})",
     );
     let (face, border) = cmds
         .iter()
@@ -647,7 +647,7 @@ fn a_finish_field_that_is_not_one_of_the_three_says_which_are() {
 fn a_misspelled_material_is_repaired_and_reported() {
     let w = warnings("scene 100 x 100 { stack size:(10, 10) finish:{albedo:#3f3f3f material:anodized-aluminium} }");
     assert!(w.contains("no material named `anodized-aluminium`"), "{w}");
-    assert!(w.contains("did you mean `anodised-aluminium`"), "{w}");
+    assert!(w.contains("did you mean `anodised_aluminium`"), "{w}");
     assert!(w.contains("warning:"), "{w}");
     assert!(w.contains("available:"), "{w}");
 }
@@ -755,7 +755,7 @@ fn a_palette_names_surfaces_rather_than_colours() {
         "t.fui",
         r#"
 palette {
-    chassis: { albedo:#343434 material:matte-plastic }
+    chassis: { albedo:#343434 material:matte_plastic }
     warning: indicator(#ff8a65)
 }
 scene 100 x 100 finish:chassis {
@@ -794,7 +794,7 @@ fn size_on_text_is_the_type_not_the_box() {
     // swatch sheet's finish names ran into each other.
     let doc = Document::parse(
         "t.fui",
-        r#"scene 400 x 100 { text "anodised-aluminium" size:6px }"#,
+        r#"scene 400 x 100 { text "anodised_aluminium" size:6px }"#,
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
@@ -954,7 +954,7 @@ fn a_rig_field_may_read_the_model() {
 model { key: true }
 lighting { key_intensity: if model.key { 1.05 } else { 0 } }
 scene 100 x 40 finish:theme.bg {
-    button id:sw bind:model.key value:not model.key text:"KEY"
+    button id:sw bind:model.key value:not model.key label:"KEY"
 }
 "#;
     let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));

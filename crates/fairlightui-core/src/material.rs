@@ -60,7 +60,7 @@ pub struct Material {
     pub specular: f32,
     /// How much the microfacets are combed into a grain, from 0 for none to 1.
     ///
-    /// This is the brushed-metal dial. `roughness` says how big the highlight
+    /// This is the brushed_metal dial. `roughness` says how big the highlight
     /// is; this says how much of that size is spent along [`Material::grain`]
     /// instead of across it, so the round blob becomes a streak while covering
     /// the same area. 0.9 is the practical ceiling and reads as strongly

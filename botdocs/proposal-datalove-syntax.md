@@ -297,8 +297,8 @@ Four things to notice, because they are the whole proposal:
 Today:
 
 ```
-let materials = ["matte-plastic", "satin-paint", "anodised-aluminium",
-                 "gloss-lacquer", "machined", "rubbery"]
+let materials = ["matte_plastic", "satin_paint", "anodised_aluminium",
+                 "gloss_lacquer", "machined", "rubbery"]
 
 let profiles = [
     { name: "flat"   p: flat },
@@ -376,7 +376,7 @@ scene {
 - **Every `text` names its content.** `text m` is `text { content = m }` and
   `text "FINISH"` is `text { content = "FINISH" }`, which is the same member
   shape as every other line in the file.
-- **The material names are snake_case.** `matte-plastic` is three tokens to
+- **The material names are snake_case.** `matte_plastic` is three tokens to
   bcts. This is the change that touches the most files and is worth doing on
   its own, first.
 
@@ -491,7 +491,7 @@ row gap:8 align:center {
           elevation:3px profile:bevel(2px)
     stack size:(40, 40) radius:8px finish:theme.bg_panel
           elevation:3px profile:bevel(2px)
-    stack size:(40, 40) radius:20px finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+    stack size:(40, 40) radius:20px finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
            elevation:4px profile:dome
 }
 text "square, rounded, circle" size:7px valign:center
@@ -711,7 +711,7 @@ be told it is not, and the `#rrggbb` every designer knows survives.
 
 | written | lexes as | consequence |
 | --- | --- | --- |
-| `matte-plastic` | `Word` `Sigil(Minus)` `Word` | **rename the material table to snake_case** |
+| `matte_plastic` | `Word` `Sigil(Minus)` `Word` | **rename the material table to snake_case** |
 | `0 .. 8` | `Sigil::DotDot` | ranges unchanged |
 | `50%` | `Word` `Sigil::Percent` | lexes, but outside `eat_number`; `50pct` is a suffix like the rest — see above |
 | `// …` | a `Comment` token | in the stream, not skipped; `split` drops it from groups |

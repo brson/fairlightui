@@ -164,7 +164,7 @@ Comments are `//` to end of line and `/* */`.
 | string | `"ATK"`, `"{db} dB"` | `{}` interpolates an expression |
 | bool | `true`, `false` | |
 | colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
-| finish | `{albedo:#3f3f3f material:matte-plastic}` | one surface: what it reflects, what it is made of, what light it makes |
+| finish | `{albedo:#3f3f3f material:matte_plastic}` | one surface: what it reflects, what it is made of, what light it makes |
 | range | `0.01 .. 200`, `-36db .. 36db` | a value, so it can sit in a table |
 | list | `[1, 2, 3]`, `["MAIN", "CONFIG"]` | the comma separates elements, and is required |
 | record | `{ label: "ATK" unit: "ms" }` | fields by name |
@@ -177,7 +177,7 @@ What draws takes a **finish** — a surface, whole:
 ```
 {albedo:#3f3f3f}                            paint, and nothing else
 {albedo:#0a0a0a emission:#4fc3f7 * 6}       a dark window with a lamp behind it
-{albedo:#c8c8c8 material:polished-metal}    a colour and what it is made of
+{albedo:#c8c8c8 material:polished_metal}    a colour and what it is made of
 indicator(#4fc3f7)                          the window, the lens and the lamp
 ```
 
@@ -230,7 +230,7 @@ Any of them can paint, so a "panel" and a "layout box" are the same thing:
 
 ```
 stack w:200 h:40 radius:4px elevation:1px profile:bevel(2px)
-      finish:{albedo:#3f3f3f material:matte-plastic}
+      finish:{albedo:#3f3f3f material:matte_plastic}
       border:(1px, {albedo:#4a4a4a})
 ```
 
@@ -329,7 +329,7 @@ announces itself correctly and sweeps over 120 px because it said so:
 
 ```
 stack size:(40, 40) radius:20px elevation:4px profile:dome
-      finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+      finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
       id:cutoff bind:model.cutoff
       role:knob travel:vertical(120px) wheel:0.02
 ```
@@ -371,7 +371,7 @@ exactly as the first is:
 stack finish:{albedo:#202020} border:(1px, theme.accent_input)
 path d:"M 0,0.5 L 1,0.5"
      fill:{albedo:#202020}
-     stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 * 6 material:brushed-metal})
+     stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 * 6 material:brushed_metal})
 ```
 
 That is a lit ring around an unlit panel, and a brushed line that glows over an
@@ -486,7 +486,7 @@ and an indicator is a window and a lamp:
 
 ```
 palette {
-    chassis:  { albedo:#343434 material:matte-plastic }
+    chassis:  { albedo:#343434 material:matte_plastic }
     recess:   { albedo:#2b2b31 }
     warning:  indicator(#ff8a65)
 }
@@ -678,7 +678,7 @@ scene 840 x 340 finish:theme.bg_backdrop {
     // A row of mode buttons, one lit. Three buttons, one slot, one index each.
     row at:(6, 300) gap:4 {
         for (i, name) in ["MAIN", "CONFIG", "FX"] {
-            button id:btn[i] bind:model.tab value:i text:name
+            button id:btn[i] bind:model.tab value:i label:name
         }
     }
 }
@@ -717,8 +717,8 @@ materials {
     rubbery  { roughness: 0.92 specular: 0.35 }
 }
 
-let materials = ["matte-plastic", "satin-paint", "anodised-aluminium",
-                 "gloss-lacquer", "machined", "rubbery"]
+let materials = ["matte_plastic", "satin_paint", "anodised_aluminium",
+                 "gloss_lacquer", "machined", "rubbery"]
 
 let profiles = [
     { name: "flat"   p: flat },

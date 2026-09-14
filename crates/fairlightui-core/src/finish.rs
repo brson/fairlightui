@@ -26,7 +26,7 @@
 //! A node draws more than one surface whenever it has a border or a stroke,
 //! and those used to share the node's single material and single emission.
 //! A lit ring around an unlit panel, a matte pointer over a dial that glows,
-//! a brushed-metal rim on a plastic face: each is one node with two finishes.
+//! a brushed_metal rim on a plastic face: each is one node with two finishes.
 //!
 //! [`is_plausible_pairing`](crate::lighting::is_plausible_pairing) is the
 //! other half of the argument. A metal's base colour *is* its specular

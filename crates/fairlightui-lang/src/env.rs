@@ -150,7 +150,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 return Ok(Value::num(env.t));
             }
             // Anything else is a bare name whose meaning the receiving property
-            // decides: `dome`, `own`, `center`, `matte-plastic`. Undefined
+            // decides: `dome`, `own`, `center`, `matte_plastic`. Undefined
             // variables therefore cannot be caught here -- they surface where
             // the name fails to mean anything, which is the property.
             Ok(Value::Name(Arc::from(n.as_str())))

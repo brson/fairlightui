@@ -131,38 +131,38 @@ pub fn standard_materials() -> MaterialTable {
 
     // Dielectrics, roughest first. `default` is pinned at id 0 by the table.
     t.push(Material { name: Str::Static("rubber"), roughness: 0.92, metallic: 0.0, specular: 0.35, ..Default::default() });
-    t.push(Material { name: Str::Static("matte-plastic"), roughness: 0.75, metallic: 0.0, specular: 0.5, ..Default::default() });
-    t.push(Material { name: Str::Static("satin-paint"), roughness: 0.55, metallic: 0.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("matte_plastic"), roughness: 0.75, metallic: 0.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("satin_paint"), roughness: 0.55, metallic: 0.0, specular: 0.5, ..Default::default() });
     // Anodising grows an oxide layer, and the oxide is what you see, not the
     // metal under it. Flagging this metallic with a dark base colour described
     // a metal seventeen times too dark to exist.
-    t.push(Material { name: Str::Static("anodised-aluminium"), roughness: 0.4, metallic: 0.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("anodised_aluminium"), roughness: 0.4, metallic: 0.0, specular: 0.5, ..Default::default() });
     // An indicator's window. Glossy, because a lens is, and emission is a
     // property of the node rather than of this.
     t.push(Material { name: Str::Static("lens"), roughness: 0.15, metallic: 0.0, specular: 0.6, ..Default::default() });
     // Coatings: `specular`'s own doc allows these to sit higher than the
     // ordinary 4%, and low roughness with high reflectance is what a lacquered
     // panel looks like.
-    t.push(Material { name: Str::Static("gloss-lacquer"), roughness: 0.08, metallic: 0.0, specular: 0.85, ..Default::default() });
+    t.push(Material { name: Str::Static("gloss_lacquer"), roughness: 0.08, metallic: 0.0, specular: 0.85, ..Default::default() });
     t.push(Material { name: Str::Static("glass"), roughness: 0.04, metallic: 0.0, specular: 1.0, ..Default::default() });
 
     // Metals, roughest first. What colour a metal is belongs to the node -- its
     // base colour *is* its specular reflectance -- so these say only how
     // polished it is. See `BARE_METAL`, `GOLD_METAL` and friends.
-    t.push(Material { name: Str::Static("cast-metal"), roughness: 0.62, metallic: 1.0, specular: 0.5, ..Default::default() });
-    t.push(Material { name: Str::Static("bare-aluminium"), roughness: 0.25, metallic: 1.0, specular: 0.5, ..Default::default() });
-    t.push(Material { name: Str::Static("polished-metal"), roughness: 0.06, metallic: 1.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("cast_metal"), roughness: 0.62, metallic: 1.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("bare_aluminium"), roughness: 0.25, metallic: 1.0, specular: 0.5, ..Default::default() });
+    t.push(Material { name: Str::Static("polished_metal"), roughness: 0.06, metallic: 1.0, specular: 0.5, ..Default::default() });
 
     // Brushed and turned. `anisotropy` spends the highlight's width along the
     // grain rather than adding to it, so these are the same metal as
-    // `bare-aluminium` with the lobe stretched -- which is what the difference
+    // `bare_aluminium` with the lobe stretched -- which is what the difference
     // between a bead-blasted panel and a brushed one actually is.
     //
     // 0.85 rather than 1.0: the last of the range compresses the lobe hard
     // enough that the streak thins to a line and the surface stops reading as
     // metal at all.
     t.push(Material {
-        name: Str::Static("brushed-metal"),
+        name: Str::Static("brushed_metal"),
         roughness: 0.3,
         metallic: 1.0,
         specular: 0.5,
@@ -170,7 +170,7 @@ pub fn standard_materials() -> MaterialTable {
         grain: Grain::Linear(0.0),
     });
     t.push(Material {
-        name: Str::Static("turned-metal"),
+        name: Str::Static("turned_metal"),
         roughness: 0.3,
         metallic: 1.0,
         specular: 0.5,
@@ -265,18 +265,18 @@ mod tests {
         // The consts exist so widgets need no `&Materials` parameter; this is
         // what keeps them honest.
         let t = standard_materials();
-        assert_eq!(t.find("anodised-aluminium"), Some(material::ANODISED));
-        assert_eq!(t.find("matte-plastic"), Some(material::PLASTIC));
-        assert_eq!(t.find("satin-paint"), Some(material::PAINT));
+        assert_eq!(t.find("anodised_aluminium"), Some(material::ANODISED));
+        assert_eq!(t.find("matte_plastic"), Some(material::PLASTIC));
+        assert_eq!(t.find("satin_paint"), Some(material::PAINT));
         assert_eq!(t.find("lens"), Some(material::LENS));
-        assert_eq!(t.find("bare-aluminium"), Some(material::BARE_ALUMINIUM));
+        assert_eq!(t.find("bare_aluminium"), Some(material::BARE_ALUMINIUM));
         assert_eq!(t.find("rubber"), Some(material::RUBBER));
-        assert_eq!(t.find("gloss-lacquer"), Some(material::GLOSS_LACQUER));
+        assert_eq!(t.find("gloss_lacquer"), Some(material::GLOSS_LACQUER));
         assert_eq!(t.find("glass"), Some(material::GLASS));
-        assert_eq!(t.find("polished-metal"), Some(material::POLISHED_METAL));
-        assert_eq!(t.find("cast-metal"), Some(material::CAST_METAL));
-        assert_eq!(t.find("brushed-metal"), Some(material::BRUSHED_METAL));
-        assert_eq!(t.find("turned-metal"), Some(material::TURNED_METAL));
+        assert_eq!(t.find("polished_metal"), Some(material::POLISHED_METAL));
+        assert_eq!(t.find("cast_metal"), Some(material::CAST_METAL));
+        assert_eq!(t.find("brushed_metal"), Some(material::BRUSHED_METAL));
+        assert_eq!(t.find("turned_metal"), Some(material::TURNED_METAL));
         assert_eq!(t.get(material::DEFAULT).name.as_str(), "default");
         assert_eq!(t.len(), 13);
     }
@@ -312,7 +312,7 @@ mod tests {
         // sits lower, which is what makes it read as dead rather than merely
         // rough. Naming the exceptions keeps the rule: anything else drifting
         // off 4% is a mistake rather than a decision.
-        const COATINGS: [&str; 3] = ["rubber", "gloss-lacquer", "glass"];
+        const COATINGS: [&str; 3] = ["rubber", "gloss_lacquer", "glass"];
         let t = standard_materials();
         for m in t.iter().filter(|m| m.metallic < 0.5) {
             if COATINGS.contains(&m.name.as_str()) {

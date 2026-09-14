@@ -32,7 +32,7 @@ pub enum Value {
     List(Arc<[Value]>),
     Record(Arc<[(String, Value)]>),
     /// A bare identifier that named no binding: `dome`, `own`, `center`,
-    /// `matte-plastic`. What it means is the receiving property's business.
+    /// `matte_plastic`. What it means is the receiving property's business.
     Name(Arc<str>),
     /// A bare name subscripted, which is only ever an id: §3.5 defines
     /// `cfg[i]` as `Id::new("cfg").indexed(i)`. Kept distinct from a list

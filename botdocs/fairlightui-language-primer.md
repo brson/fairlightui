@@ -115,7 +115,7 @@ line can differ in any of their three terms:
 
 ```
 path d:"M 0,0.5 L 1,0.5" fill:{albedo:#202020}
-     stroke:(2px, {albedo:#808080 emission:#4fc3f7 * 6 material:brushed-metal})
+     stroke:(2px, {albedo:#808080 emission:#4fc3f7 * 6 material:brushed_metal})
 ```
 
 That is a brushed line that glows over an interior that does not. Nothing is
@@ -179,7 +179,7 @@ parent's inner box.
 | `response_slider` | `id` (required), `value`, `scale` |
 | `meter` | `accent`, `level`, `top_down`, `width` (24) |
 | `stereo_meter` | `label`, `accent`, `left`, `right`, `top_down`, `marks`, `scale` |
-| `button` | a positional string, or `text:`; `id` (required), `value`, `active`, `scale` |
+| `button` | a positional string, or `label:`; `id` (required), `value`, `active`, `scale` |
 | `heading` | a positional string, or `text:`; `size` (9), `tracking` (1.0), `albedo` |
 
 `path`'s `d` is an SVG-ish string in a normalized 0-to-1 viewbox mapped onto the
@@ -211,7 +211,7 @@ costs most of a 60 Hz budget.
 | range | `0.01 .. 200`, `-36db .. 36db` |
 | list | `[1, 2, 3]`, `(40, 40)` |
 | record | `{ label: "ATK" unit: "ms" }` |
-| name | `dome`, `own`, `center`, `matte-plastic`, `input` |
+| name | `dome`, `own`, `center`, `matte_plastic`, `input` |
 
 A unit survives arithmetic if either side carried one, so `size * 1.28` stays
 pixels and `(i + 1) / 4` stays a bare number.
@@ -242,7 +242,7 @@ whole.
 
 ```
 {albedo:#3f3f3f}                            paint, and nothing else
-{albedo:#c8c8c8 material:polished-metal}    a colour and what it is made of
+{albedo:#c8c8c8 material:polished_metal}    a colour and what it is made of
 {albedo:#0a0a0a emission:#4fc3f7 * 6}       a dark window with a lamp behind it
 indicator(#4fc3f7)                          the window, the lens and the lamp
 ```
@@ -310,7 +310,7 @@ their place. See §6's warning about metals.
 
 ```
 palette {
-    chassis: { albedo:#343434 material:matte-plastic }
+    chassis: { albedo:#343434 material:matte_plastic }
     warning: indicator(#ff8a65)
 }
 ```
@@ -327,17 +327,17 @@ A finish's `material` takes a bare name from the table. **The standard table, in
 | --- | --- | --- | --- | --- |
 | `default` | 0.60 | 0 | 0.50 | what a finish that names none gets |
 | `rubber` | 0.92 | 0 | 0.35 | |
-| `matte-plastic` | 0.75 | 0 | 0.50 | |
-| `satin-paint` | 0.55 | 0 | 0.50 | |
-| `anodised-aluminium` | 0.40 | 0 | 0.50 | a dielectric on purpose: the oxide is what you see, not the metal under it |
+| `matte_plastic` | 0.75 | 0 | 0.50 | |
+| `satin_paint` | 0.55 | 0 | 0.50 | |
+| `anodised_aluminium` | 0.40 | 0 | 0.50 | a dielectric on purpose: the oxide is what you see, not the metal under it |
 | `lens` | 0.15 | 0 | 0.60 | an indicator's window; the default for an emitter |
-| `gloss-lacquer` | 0.08 | 0 | 0.85 | |
+| `gloss_lacquer` | 0.08 | 0 | 0.85 | |
 | `glass` | 0.04 | 0 | 1.00 | |
-| `cast-metal` | 0.62 | 1 | 0.50 | |
-| `bare-aluminium` | 0.25 | 1 | 0.50 | |
-| `polished-metal` | 0.06 | 1 | 0.50 | |
-| `brushed-metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `linear(0)` |
-| `turned-metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `radial` — what a lathe leaves on a knob cap |
+| `cast_metal` | 0.62 | 1 | 0.50 | |
+| `bare_aluminium` | 0.25 | 1 | 0.50 | |
+| `polished_metal` | 0.06 | 1 | 0.50 | |
+| `brushed_metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `linear(0)` |
+| `turned_metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `radial` — what a lathe leaves on a knob cap |
 
 Thirteen names. A misspelling is a diagnostic that lists all of them.
 
@@ -506,7 +506,7 @@ announce; `travel` is how a gesture reaches the value.
 
 ```
 stack size:(40, 40) radius:20px elevation:4px profile:dome
-      finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+      finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
       id:cutoff bind:model.cutoff
       role:knob travel:vertical(120px) wheel:0.02
 ```
@@ -596,7 +596,7 @@ or a record, the same as `finish:` does.
 `text "A" text "B"` is two elements only because of that rule.
 
 **An undefined name is not an error where you wrote it.** A bare identifier
-evaluates to itself, because that is how `dome`, `own` and `matte-plastic`
+evaluates to itself, because that is how `dome`, `own` and `matte_plastic`
 reach the property that interprets them. A misspelled `let` name therefore
 surfaces as "no material named `anodissed`" or as a wrong-kind error at the
 property, not as "no such variable".

@@ -96,7 +96,7 @@ scene 840 x 340 finish:theme.bg_backdrop {
     // A row of mode buttons, one lit. Three buttons, one slot, one index each.
     row at:(6, 300) gap:4 {
         for (i, name) in ["MAIN", "CONFIG", "FX"] {
-            button id:btn[i] bind:model.tab value:i text:name
+            button id:btn[i] bind:model.tab value:i label:name
         }
     }
 }

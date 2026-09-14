@@ -132,7 +132,7 @@ mod demo_material {
     pub fn table() -> MaterialTable {
         let mut t = theme::standard_materials();
         let weak = Material {
-            name: Str::Static("grain-weak"),
+            name: Str::Static("grain_weak"),
             roughness: 0.3,
             metallic: 1.0,
             specular: 0.5,
@@ -140,7 +140,7 @@ mod demo_material {
             grain: Grain::Linear(std::f32::consts::FRAC_PI_2),
         };
         let strong = Material {
-            name: Str::Static("grain-strong"),
+            name: Str::Static("grain_strong"),
             anisotropy: 0.85,
             ..weak.clone()
         };

@@ -17,8 +17,8 @@ materials {
     rubbery  { roughness: 0.92 specular: 0.35 }
 }
 
-let materials = ["matte-plastic", "satin-paint", "anodised-aluminium",
-                 "gloss-lacquer", "machined", "rubbery"]
+let materials = ["matte_plastic", "satin_paint", "anodised_aluminium",
+                 "gloss_lacquer", "machined", "rubbery"]
 
 let profiles = [
     { name: "flat"   p: flat },

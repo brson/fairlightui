@@ -188,7 +188,7 @@ they write over what it holds.
 Three numbers do the work, and a fourth for surfaces with a grain.
 
 ```rust
-Material { name: "anodised-aluminium", roughness: 0.4, metallic: 0.0, specular: 0.5,
+Material { name: "anodised_aluminium", roughness: 0.4, metallic: 0.0, specular: 0.5,
            ..Default::default() }
 ```
 
@@ -214,7 +214,7 @@ adding any, so a brushed surface has a streak where a bead-blasted one has a
 blob, and neither is brighter than the other.
 
 ```rust
-Material { name: "brushed-metal", roughness: 0.3, metallic: 1.0, specular: 0.5,
+Material { name: "brushed_metal", roughness: 0.3, metallic: 1.0, specular: 0.5,
            anisotropy: 0.85, grain: Grain::Linear(0.0) }
 ```
 
@@ -322,8 +322,8 @@ change with `UPDATE_SNAPSHOTS=1`.
 ```
 name             authored  sdr       hdr(4x)   drive       material
 ------------------------------------------------------------------
-  bg-panel         #3f3f3f   #3f3f3f   #3f3f3f   -           matte-plastic
-  knob-surface     #424648   #424648   #424648   -           anodised-aluminium
+  bg-panel         #3f3f3f   #3f3f3f   #3f3f3f   -           matte_plastic
+  knob-surface     #424648   #424648   #424648   -           anodised_aluminium
   accent-input     #4fc3f7   #64c7f7   #9fffff   6.0 -> 4.3  lens
 ```
 
