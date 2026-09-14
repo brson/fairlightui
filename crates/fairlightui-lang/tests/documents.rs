@@ -65,7 +65,7 @@ fn a_document_material_joins_the_standard_table() {
 
 #[test]
 fn dim_turns_a_whole_subtree_down() {
-    // The second emission row is `dim:0.4`, and `dim` multiplies down the
+    // The second emission row is `dim = 0.4`, and `dim` multiplies down the
     // tree, so the swatches inside it inherit it.
     let doc = open("swatches.fui");
     let s = scene(&doc, 0.0);
@@ -187,7 +187,7 @@ fn dragging_the_knob_writes_the_model_and_the_next_frame_follows() {
 
 #[test]
 fn a_computed_slot_name_routes_the_write() {
-    // `bind:model[p.slot]` inside a `for`: the fourth slider must write
+    // `bind = model[p.slot]` inside a `for`: the fourth slider must write
     // `ratio` and nothing else.
     let mut doc = open("compressor.fui");
     let mut ui = Ui::new();
@@ -206,7 +206,7 @@ fn a_computed_slot_name_routes_the_write() {
 
 #[test]
 fn a_tab_row_is_three_buttons_one_slot_and_an_index_each() {
-    // §3.5's claim: `bind:model.tab value:i` is the entire mechanism, with no
+    // §3.5's claim: `bind = model.tab` and `value = i` is the entire mechanism, with no
     // callback anywhere.
     let mut doc = open("compressor.fui");
     let mut ui = Ui::new();
@@ -271,10 +271,12 @@ fn an_unbound_control_cannot_be_dragged() {
     let doc = Document::parse(
         "t.fui",
         r#"
-model { a: 0.25 }
-scene 200 x 200 {
-    column pin:0 {
-        knob id:shown value:(model.a * 2) label:"SHOWN"
+model { a = 0.25 }
+scene {
+    size = (200px, 200px)
+    column {
+        pin = 0px
+        knob { id = shown; value = model.a * 2; label = "SHOWN" }
     }
 }
 "#,
@@ -337,9 +339,13 @@ fn an_albedo_outside_the_physical_range_is_repaired_and_reported() {
     // The range still holds -- an impossible colour never reaches the display
     // list -- but the frame draws, because a document under edit is worth more
     // than a strict refusal.
-    let w = warnings("scene 100 x 100 { stack finish:{albedo:#ff8a65} }");
+    let src = "scene { size = (100px, 100px); stack { finish = { albedo = #ff8a65 } } }";
+    let w = warnings(src);
     assert!(w.contains("more than fell on it"), "{w}");
-    assert!(w.contains("t.fui:1:32: warning:"), "{w}");
+    // The span is the finish the colour was written in, which is where the
+    // author edits.
+    let col = src.rfind('{').unwrap() + 1;
+    assert!(w.contains(&format!("t.fui:1:{col}: warning:")), "{w}");
     assert!(w.contains("^^^^^^^"), "{w}");
 }
 
@@ -347,11 +353,12 @@ fn an_albedo_outside_the_physical_range_is_repaired_and_reported() {
 fn an_out_of_range_albedo_names_the_hex_that_would_have_worked() {
     // The author's next act is to edit the number, so the number is in the
     // message and pasting it back in has to leave nothing to warn about.
-    let w = warnings("scene 100 x 100 { stack finish:{albedo:#ff8a65} }");
+    let w = warnings("scene { size = (100px, 100px); stack { finish = { albedo = #ff8a65 } } }");
     assert!(w.contains("lightest hex that passes"), "{w}");
     let at = w.find("passes at this hue is #").expect("a suggestion") + "passes at this hue is #".len();
     let hex = &w[at..at + 6];
-    let fixed = format!("scene 100 x 100 {{ stack finish:{{albedo:#{hex}}} }}");
+    let fixed =
+        format!("scene {{ size = (100px, 100px); stack {{ finish = {{ albedo = #{hex} }} }} }}");
     assert_eq!(warnings(&fixed), "", "#{hex} was suggested but is not itself accepted");
 }
 
@@ -359,7 +366,7 @@ fn an_out_of_range_albedo_names_the_hex_that_would_have_worked() {
 fn a_black_albedo_is_drawn_as_black_and_says_nothing() {
     // No floor: what is authored is what reaches the display list, all the way
     // down. The tone curve is the identity here, so this is also the pixel.
-    let doc = Document::parse("t.fui", "scene 100 x 100 { stack size:(10, 10) finish:{albedo:#000000} }")
+    let doc = Document::parse("t.fui", "scene { size = (100px, 100px); stack { size = (10px, 10px); finish = { albedo = #000000 } } }")
         .unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
     let painted = s.display.cmds.iter().filter(|c| c.physical().is_some()).count();
@@ -370,7 +377,7 @@ fn a_black_albedo_is_drawn_as_black_and_says_nothing() {
 #[test]
 fn a_repaired_albedo_still_paints_the_element() {
     // The point of the warning over the error: the scene is there to look at.
-    let doc = Document::parse("t.fui", "scene 100 x 100 { stack size:(10, 10) finish:{albedo:#ff8a65} }")
+    let doc = Document::parse("t.fui", "scene { size = (100px, 100px); stack { size = (10px, 10px); finish = { albedo = #ff8a65 } } }")
         .unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
     let painted = s.display.cmds.iter().filter(|c| c.physical().is_some()).count();
@@ -379,7 +386,8 @@ fn a_repaired_albedo_still_paints_the_element() {
 
 #[test]
 fn a_repaired_albedo_is_reported_once_however_many_frames_it_survives() {
-    let doc = Document::parse("t.fui", "scene 100 x 100 { stack finish:{albedo:#ff8a65} }")
+    let doc =
+        Document::parse("t.fui", "scene { size = (100px, 100px); stack { finish = { albedo = #ff8a65 } } }")
         .unwrap_or_else(|e| panic!("{e}"));
     let mut m = FixedMetrics::default();
     for _ in 0..3 {
@@ -396,24 +404,28 @@ fn the_rig_has_no_gamma_because_gamma_is_not_the_documents_business() {
     // The OOTF is a property of the room the screen is in. A document that
     // could set it would carry its author's desk to every other machine, so
     // it lives on the viewer (`--gamma`) and the rig refuses to know about it.
-    let e = error("lighting { gamma: 1.2 }\nscene 10 x 10 { }");
+    let e = error("lighting { gamma = 1.2 }\nscene { size = (10px, 10px) }");
     assert!(e.contains("the rig has no `gamma`"), "{e}");
     // And not under the other name it might plausibly be reached for.
-    let e = error("lighting { ootf: 1.2 }\nscene 10 x 10 { }");
+    let e = error("lighting { ootf = 1.2 }\nscene { size = (10px, 10px) }");
     assert!(e.contains("the rig has no `ootf`"), "{e}");
 }
 
 #[test]
 fn a_surface_can_be_both_paint_and_light() {
+    const LIT_STACK: &str = "scene { size = (40px, 40px)
+        stack { pin = 0px; finish = { albedo = #0a0a0a, emission = #4fc3f7 * 6 } } }";
     // It could not be, for as long as emission was a scalar multiplying the
     // node's one colour: there was a single slot and two claimants, so the
     // language refused the pair. They are separate terms of the rendering
     // equation now and both are read, which is what a dark window with a lamp
     // behind it needs.
     for src in [
-        "scene 40 x 40 { stack pin:0 finish:{albedo:#0a0a0a emission:#4fc3f7 * 6} }",
-        "scene 40 x 40 { stack pin:0 finish:{emission:#4fc3f7 * 6 albedo:#0a0a0a} }",
-        "scene 40 x 40 { text \"hi\" finish:{albedo:#0a0a0a emission:#4fc3f7 * 6} }",
+        LIT_STACK,
+        "scene { size = (40px, 40px)
+                 stack { pin = 0px; finish = { emission = #4fc3f7 * 6, albedo = #0a0a0a } } }",
+        "scene { size = (40px, 40px)
+                 text { content = \"hi\"; finish = { albedo = #0a0a0a, emission = #4fc3f7 * 6 } } }",
     ] {
         Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{src}\n{e}"));
     }
@@ -425,8 +437,9 @@ fn a_surface_can_be_both_paint_and_light() {
         let s = d.scene(0.0, &mut m).unwrap();
         s.display.cmds.iter().find_map(|c| c.finishes().next()).expect("a surface")
     };
-    let lit = of("scene 40 x 40 { stack pin:0 finish:{albedo:#0a0a0a emission:#4fc3f7 * 6} }");
-    let dark = of("scene 40 x 40 { stack pin:0 finish:{albedo:#0a0a0a} }");
+    let lit = of(LIT_STACK);
+    let dark =
+        of("scene { size = (40px, 40px); stack { pin = 0px; finish = { albedo = #0a0a0a } } }");
     assert!(lit.emission.b > 1.0, "the lamp is not lit: {:?}", lit.emission);
     assert_eq!(dark.emission.b, 0.0, "an unlit window should make no light");
     // And the paint is untouched by the light, which is what two terms means.
@@ -435,25 +448,29 @@ fn a_surface_can_be_both_paint_and_light() {
 
 #[test]
 fn albedo_on_a_path_is_refused_rather_than_ignored() {
-    // A path is coloured by `fill:` and `stroke:`, so an albedo had nowhere to
+    // A path is coloured by `fill` and `stroke`, so an albedo had nowhere to
     // go and was accepted and dropped -- which looks exactly like working.
     let e = error(
-        r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(2px, {albedo:#808080}) finish:{albedo:#802020} }"#,
+        r#"scene { size = (40px, 40px)
+                 path { pin = 0px; d = "M 0,0 L 1,1"
+                        stroke = (2px, { albedo = #808080 }); finish = { albedo = #802020 } } }"#,
     );
-    assert!(e.contains("painted by `fill:` and `stroke:`"), "{e}");
+    assert!(e.contains("painted by `fill` and `stroke`"), "{e}");
     assert!(e.contains("^^^^^^^"), "it should point at the colour: {e}");
 }
 
 #[test]
 fn an_emission_hue_on_a_path_is_the_colour_it_glows() {
-    // It was not, and could not be: a path is coloured by `fill:` and
-    // `stroke:`, so the one emission slot could carry a strength and nothing
+    // It was not, and could not be: a path is coloured by `fill` and
+    // `stroke`, so the one emission slot could carry a strength and nothing
     // else, and the hue an author wrote was read and discarded. Emission is a
     // term of its own now, so a grey line can glow cyan.
     let mut m = FixedMetrics::default();
     let mut of = |hue: &str| {
         let src = format!(
-            r#"scene 40 x 40 {{ path pin:0 d:"M 0,0.5 L 1,0.5" stroke:(6px, {{albedo:#808080 emission:{hue} * 6}}) }}"#
+            r#"scene {{ size = (40px, 40px)
+                     path {{ pin = 0px; d = "M 0,0.5 L 1,0.5"
+                             stroke = (6px, {{ albedo = #808080, emission = {hue} * 6 }}) }} }}"#
         );
         let d = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
         let s = d.scene(0.0, &mut m).unwrap();
@@ -469,9 +486,9 @@ fn an_emission_hue_on_a_path_is_the_colour_it_glows() {
 fn lit_outline(shape: &str) -> Vec<fairlightui_core::display::Cmd> {
     let src = format!(
         "palette {{\n\
-         \x20   em_ring: indicator(#4fc3f7)\n\
+         \x20   em_ring = indicator(#4fc3f7)\n\
          }}\n\
-         scene 40 x 40 {{ {shape} }}"
+         scene {{ size = (40px, 40px)\n{shape}\n}}"
     );
     let d = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let mut m = FixedMetrics::default();
@@ -485,8 +502,8 @@ fn a_stroke_can_glow_while_the_path_it_outlines_does_not() {
     // was painted.
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
-        r#"path pin:0 d:"M 0.1,0.5 L 0.9,0.5" fill:{albedo:#202020}
-                 stroke:(6px, {albedo:#aaaaaa emission:em_ring.emission})"#,
+        r#"path { pin = 0px; d = "M 0.1,0.5 L 0.9,0.5"; fill = { albedo = #202020 }
+                  stroke = (6px, { albedo = #aaaaaa, emission = em_ring.emission }) }"#,
     );
     let (fill, stroke) = cmds
         .iter()
@@ -509,7 +526,10 @@ fn a_border_can_glow_while_the_panel_it_rings_does_not() {
     // The same case on a rect, and it has to be the same answer.
     use fairlightui_core::display::Cmd;
     let cmds =
-        lit_outline("stack pin:0 finish:{albedo:#202020} border:(2px, {albedo:#4a4a4a emission:em_ring.emission})");
+        lit_outline(
+            "stack { pin = 0px; finish = { albedo = #202020 }
+                     border = (2px, { albedo = #4a4a4a, emission = em_ring.emission }) }",
+        );
     let (face, border) = cmds
         .iter()
         .find_map(|c| match c {
@@ -527,7 +547,7 @@ fn an_elements_emission_covers_every_surface_it_draws() {
     // over, and an emitter with a border must not grow a dark rim now that the
     // band has a finish of its own.
     use fairlightui_core::display::Cmd;
-    let cmds = lit_outline("stack pin:0 finish:em_ring border:(2px, em_ring)");
+    let cmds = lit_outline("stack { pin = 0px; finish = em_ring; border = (2px, em_ring) }");
     let (face, border) = cmds
         .iter()
         .find_map(|c| match c {
@@ -547,9 +567,8 @@ fn an_outline_can_state_that_it_does_not_glow() {
     // outline's own light is read after the element's, so the more specific
     // one wins -- and `#000000` in a light position is a lamp that is off.
     use fairlightui_core::display::Cmd;
-    let cmds = lit_outline(
-        "stack pin:0 finish:em_ring border:(2px, {albedo:#4a4a4a})",
-    );
+    let cmds =
+        lit_outline("stack { pin = 0px; finish = em_ring; border = (2px, { albedo = #4a4a4a }) }");
     let (face, border) = cmds
         .iter()
         .find_map(|c| match c {
@@ -565,19 +584,24 @@ fn an_outline_can_state_that_it_does_not_glow() {
 fn a_bare_colour_cannot_paint_a_stroke_either() {
     // The rule holds in every slot, which is the point of having one: a colour
     // says nothing about what it is for, and a line is a surface like any
-    // other. `stroke:(1.5px, #ffffff)` was the one paint colour in the
+    // other. `stroke = (1.5px, #ffffff)` was the one paint colour in the
     // language that reached the display list above the albedo ceiling, because
     // it was never read as an albedo at all.
-    let e = error(r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(1.5px, #ffffff) }"#);
+    let e = error(
+        r#"scene { size = (40px, 40px)
+                 path { pin = 0px; d = "M 0,0 L 1,1"; stroke = (1.5px, #ffffff) } }"#,
+    );
     assert!(e.contains("bare colour"), "{e}");
 
     // Said as a finish, it is paint, and paint has a ceiling.
     let w = warnings(
-        r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(1.5px, {albedo:#ffffff}) }"#,
+        r#"scene { size = (40px, 40px)
+                 path { pin = 0px; d = "M 0,0 L 1,1"; stroke = (1.5px, { albedo = #ffffff }) } }"#,
     );
     assert!(w.contains("more than fell on it"), "{w}");
     let quiet = warnings(
-        r#"scene 40 x 40 { path pin:0 d:"M 0,0 L 1,1" stroke:(1.5px, {albedo:#aaaaaa}) }"#,
+        r#"scene { size = (40px, 40px)
+                 path { pin = 0px; d = "M 0,0 L 1,1"; stroke = (1.5px, { albedo = #aaaaaa }) } }"#,
     );
     assert!(quiet.is_empty(), "a real reflectance was complained about: {quiet}");
 }
@@ -585,12 +609,15 @@ fn a_bare_colour_cannot_paint_a_stroke_either() {
 #[test]
 fn an_outline_that_is_not_a_width_and_a_colour_says_what_it_takes() {
     for src in [
-        r#"scene 40 x 40 { stack pin:0 finish:{albedo:#202020} border:(1px) }"#,
-        r#"scene 40 x 40 { stack pin:0 finish:{albedo:#202020} border:(1px, {albedo:#4a4a4a}, 2) }"#,
+        r#"scene { size = (40px, 40px)
+                 stack { pin = 0px; finish = { albedo = #202020 }; border = (1px) } }"#,
+        r#"scene { size = (40px, 40px)
+                 stack { pin = 0px; finish = { albedo = #202020 }
+                         border = (1px, { albedo = #4a4a4a }, 2) } }"#,
     ] {
         let e = error(src);
         assert!(e.contains("`border` is a width and a finish"), "{e}");
-        assert!(e.contains("albedo:"), "the written-out form should be shown: {e}");
+        assert!(e.contains("albedo ="), "the written-out form should be shown: {e}");
     }
 }
 
@@ -600,8 +627,9 @@ fn a_finish_names_the_three_things_a_surface_is() {
     // learned. A band can be a different substance from the face it rims.
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
-        "stack pin:0 finish:{albedo:#202020 material:matte_plastic} \
-         border:(2px, {albedo:#4a4a4a material:brushed_metal emission:em_ring.emission})",
+        "stack { pin = 0px; finish = { albedo = #202020, material = matte_plastic }
+                 border = (2px, { albedo = #4a4a4a, material = brushed_metal,
+                                  emission = em_ring.emission }) }",
     );
     let (face, border) = cmds
         .iter()
@@ -621,8 +649,9 @@ fn a_finish_takes_what_it_does_not_name_from_its_element() {
     // still made of whatever the element is made of.
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
-        "stack pin:0 finish:{albedo:#202020 material:brushed_metal} \
-         border:(2px, {albedo:#4a4a4a material:brushed_metal emission:em_ring.emission})",
+        "stack { pin = 0px; finish = { albedo = #202020, material = brushed_metal }
+                 border = (2px, { albedo = #4a4a4a, material = brushed_metal,
+                                  emission = em_ring.emission }) }",
     );
     let (face, border) = cmds
         .iter()
@@ -637,7 +666,9 @@ fn a_finish_takes_what_it_does_not_name_from_its_element() {
 #[test]
 fn a_finish_field_that_is_not_one_of_the_three_says_which_are() {
     let e = error(
-        r#"scene 40 x 40 { stack pin:0 finish:{albedo:#202020} border:(1px, {albedo:#4a4a4a glow:#4fc3f7}) }"#,
+        r#"scene { size = (40px, 40px)
+                 stack { pin = 0px; finish = { albedo = #202020 }
+                         border = (1px, { albedo = #4a4a4a, glow = #4fc3f7 }) } }"#,
     );
     assert!(e.contains("a finish has no `glow`"), "{e}");
     assert!(e.contains("`albedo`, `emission` and `material`"), "{e}");
@@ -645,8 +676,12 @@ fn a_finish_field_that_is_not_one_of_the_three_says_which_are() {
 
 #[test]
 fn a_misspelled_material_is_repaired_and_reported() {
-    let w = warnings("scene 100 x 100 { stack size:(10, 10) finish:{albedo:#3f3f3f material:anodized-aluminium} }");
-    assert!(w.contains("no material named `anodized-aluminium`"), "{w}");
+    let w = warnings(
+        "scene { size = (100px, 100px)
+                 stack { size = (10px, 10px)
+                         finish = { albedo = #3f3f3f, material = anodized_aluminium } } }",
+    );
+    assert!(w.contains("no material named `anodized_aluminium`"), "{w}");
     assert!(w.contains("did you mean `anodised_aluminium`"), "{w}");
     assert!(w.contains("warning:"), "{w}");
     assert!(w.contains("available:"), "{w}");
@@ -656,8 +691,10 @@ fn a_misspelled_material_is_repaired_and_reported() {
 fn a_misspelled_material_shades_as_though_none_were_asked_for() {
     // A typo should cost the author the material they named and nothing else,
     // so the surface falls back to what a finish that named none gets.
-    let named = "scene 100 x 100 { stack size:(10, 10) finish:{albedo:#0a0a0a} }";
-    let typo = "scene 100 x 100 { stack size:(10, 10) finish:{albedo:#0a0a0a material:lense} }";
+    let named = "scene { size = (100px, 100px)
+                 stack { size = (10px, 10px); finish = { albedo = #0a0a0a } } }";
+    let typo = "scene { size = (100px, 100px)
+                 stack { size = (10px, 10px); finish = { albedo = #0a0a0a, material = lense } } }";
     let of = |src: &str| {
         let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
         let s = scene(&doc, 0.0);
@@ -668,30 +705,34 @@ fn a_misspelled_material_shades_as_though_none_were_asked_for() {
 
 #[test]
 fn an_unknown_property_names_the_element_and_lists_the_real_ones() {
-    let e = error(r#"scene 100 x 100 { knob id:k bind:model.x unit:"ms" }"#);
+    let e = error(r#"scene { size = (100px, 100px); knob { id = k; bind = model.x; unit = "ms" } }"#);
     assert!(e.contains("no model slot named `x`") || e.contains("has no property"), "{e}");
-    let e = error("model { x: 0.5 }\nscene 100 x 100 { knob id:k bind:model.x nope:1 }");
+    let e = error(
+        "model { x = 0.5 }\nscene { size = (100px, 100px); knob { id = k; bind = model.x; nope = 1 } }",
+    );
     assert!(e.contains("`knob` has no property `nope`"), "{e}");
     assert!(e.contains("available:"), "{e}");
 }
 
 #[test]
 fn a_misspelled_slot_suggests_the_real_one() {
-    let e = error("model { attack: 0.1 }\nscene 100 x 100 { slider id:s bind:model.attak }");
+    let e = error(
+        "model { attack = 0.1 }\nscene { size = (100px, 100px); slider { id = s; bind = model.attak } }",
+    );
     assert!(e.contains("no model slot named `attak`"), "{e}");
     assert!(e.contains("did you mean `attack`?"), "{e}");
 }
 
 #[test]
 fn a_misspelled_element_suggests_the_real_one() {
-    let e = error("scene 100 x 100 { colunm { } }");
+    let e = error("scene { size = (100px, 100px); colunm { } }");
     assert!(e.contains("`colunm` is not an element"), "{e}");
     assert!(e.contains("did you mean `column`?"), "{e}");
 }
 
 #[test]
 fn a_control_without_an_id_says_why_it_needs_one() {
-    let e = error("model { x: 0.5 }\nscene 100 x 100 { knob bind:model.x }");
+    let e = error("model { x = 0.5 }\nscene { size = (100px, 100px); knob { bind = model.x } }");
     assert!(e.contains("`knob` needs an `id`"), "{e}");
     assert!(e.contains("holds onto"), "{e}");
 }
@@ -711,9 +752,10 @@ fn a_broken_frame_keeps_the_last_good_picture() {
             "t.fui",
             r#"
 let xs = ["a", "b"]
-scene 100 x 100 {
-    stack size:(10, 10) finish:{albedo:#3f3f3f}
-    text "{xs[floor(t)]}"
+scene {
+    size = (100px, 100px)
+    stack { size = (10px, 10px); finish = { albedo = #3f3f3f } }
+    text { content = "{xs[floor(t)]}" }
 }
 "#,
         )
@@ -755,11 +797,13 @@ fn a_palette_names_surfaces_rather_than_colours() {
         "t.fui",
         r#"
 palette {
-    chassis: { albedo:#343434 material:matte_plastic }
-    warning: indicator(#ff8a65)
+    chassis = { albedo = #343434, material = matte_plastic }
+    warning = indicator(#ff8a65)
 }
-scene 100 x 100 finish:chassis {
-    stack size:(10, 10) finish:warning elevation:1px
+scene {
+    size = (100px, 100px)
+    finish = chassis
+    stack { size = (10px, 10px); finish = warning; elevation = 1px }
 }
 "#,
     )
@@ -777,13 +821,16 @@ scene 100 x 100 finish:chassis {
 fn a_palette_colour_that_is_not_paint_is_corrected_where_it_is_written() {
     // Once, not at each use: the entry is resolved when the palette binds, so
     // an impossible reflectance is reported at the line that wrote it.
-    let w = warnings("palette { oops: {albedo:#ff8a65} }\nscene 10 x 10 { }");
+    let w = warnings("palette { oops = { albedo = #ff8a65 } }\nscene { size = (10px, 10px) }");
     assert!(w.contains("more than fell on it"), "{w}");
     assert!(w.contains("`emission`"), "{w}");
     assert!(w.contains("warning:"), "{w}");
     // The same colour as a light is not a mistake at all: there is no ceiling
     // on how bright a lamp is.
-    assert_eq!(warnings("palette { ok: {emission:#ff8a65 * 6} }\nscene 10 x 10 { }"), "");
+    assert_eq!(
+        warnings("palette { ok = { emission = #ff8a65 * 6 } }\nscene { size = (10px, 10px) }"),
+        ""
+    );
 }
 
 #[test]
@@ -794,7 +841,7 @@ fn size_on_text_is_the_type_not_the_box() {
     // swatch sheet's finish names ran into each other.
     let doc = Document::parse(
         "t.fui",
-        r#"scene 400 x 100 { text "anodised_aluminium" size:6px }"#,
+        r#"scene { size = (400px, 100px); text { content = "anodised_aluminium"; size = 6px } }"#,
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
@@ -951,10 +998,12 @@ fn a_rig_field_may_read_the_model() {
     // Which is the whole of what the SHADING row needs, and a read rather than
     // a write: the model still has exactly one writer.
     let src = r#"
-model { key: true }
-lighting { key_intensity: if model.key { 1.05 } else { 0 } }
-scene 100 x 40 finish:theme.bg {
-    button id:sw bind:model.key value:not model.key label:"KEY"
+model { key = true }
+lighting { key_intensity = if model.key { 1.05 } else { 0 } }
+scene {
+    size = (100px, 40px)
+    finish = theme.bg
+    button { id = sw; bind = model.key; value = not model.key; label = "KEY" }
 }
 "#;
     let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
@@ -974,7 +1023,9 @@ scene 100 x 40 finish:theme.bg {
 fn a_rig_typo_is_still_caught_at_load() {
     // The rig is evaluated per frame now, so without the seed pass a
     // misspelled field would wait until the first frame to say so.
-    let Err(e) = Document::parse("t.fui", "lighting { ambeint: 0.2 }\nscene 10 x 10 {}") else {
+    let Err(e) =
+        Document::parse("t.fui", "lighting { ambeint = 0.2 }\nscene { size = (10px, 10px) }")
+    else {
         panic!("a misspelled rig field should not load");
     };
     assert!(e.contains("the rig has no `ambeint`"), "{e}");
@@ -988,13 +1039,13 @@ fn normalize_rebalances_the_key_against_the_ambient() {
     // it is the difference between switching the key off and going dark, and
     // switching it off while the ambient takes over the exposure.
     let rig = |src: &str| {
-        Document::parse("t.fui", format!("lighting {{ {src} }}\nscene 10 x 10 {{}}"))
+        Document::parse("t.fui", format!("lighting {{ {src} }}\nscene {{ size = (10px, 10px) }}"))
             .unwrap_or_else(|e| panic!("{e}"))
     };
-    let on = rig("key_intensity: 2 ambient: 0.5 normalize");
+    let on = rig("key_intensity = 2; ambient = 0.5; normalize");
     assert!((on.lighting().flat_irradiance() - 1.0).abs() < 1e-6);
 
-    let off = rig("key_intensity: 2 ambient: 0.5");
+    let off = rig("key_intensity = 2; ambient = 0.5");
     assert!(off.lighting().flat_irradiance() > 1.5, "{}", off.lighting().flat_irradiance());
     assert_eq!(off.lighting().ambient, 0.5, "left alone, the numbers are the ones written");
 }
@@ -1170,8 +1221,8 @@ fn a_baseline_series_straddles_its_baseline() {
     // sample draws above it and a negative below. Written the other way round
     // every positive column asked for a negative height and collapsed to
     // `MIN_COLUMN_SPAN`, which made half of a waveform a hairline.
-    let src = "scene 100 x 100 finish:theme.bg { \
-               columns data:[0.8, -0.8] w:80px h:80px finish:theme.text_label }";
+    let src = "scene { size = (100px, 100px); finish = theme.bg
+                 columns { data = [0.8, -0.8]; w = 80px; h = 80px; finish = theme.text_label } }";
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let mut m = FixedMetrics::default();
     let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
@@ -1198,7 +1249,8 @@ fn align_on_a_text_is_where_the_glyphs_sit() {
     // it can only mean the text. Read as a layout property, `align:right` was
     // an error offering `stretch start center end` on an element that cannot
     // have children.
-    let src = r#"scene 100 x 40 finish:theme.bg { text "156K" w:34px align:right }"#;
+    let src = r#"scene { size = (100px, 40px); finish = theme.bg
+                 text { content = "156K"; w = 34px; align = right } }"#;
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let mut m = FixedMetrics::default();
     let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));

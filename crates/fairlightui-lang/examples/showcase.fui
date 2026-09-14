@@ -39,9 +39,8 @@
 //
 //   * The gradient cell. `albedo:` and `emission:` make a solid brush; there
 //     is no property that reaches `Brush::Linear`.
-//   * Per-corner radii and elided text. `radius:` is uniform, and a `text` has
+//   * Per-corner radii and elided text. `radius` is uniform, and a `text` has
 //     no `overflow`, so the RECTANGLES and TEXT cells show what is reachable.
-
 // The rig, and the SHADING row's other half. Each of these is switched by a
 // slot the row writes, and zero rather than a flag because every one of them
 // is already a magnitude: there is nothing to add to the renderer to make them
@@ -62,18 +61,15 @@
 // taken out and put back without losing where its slider was. Zero is zero
 // either way; a switch is a one-click A/B and a slider is the magnitude.
 lighting {
-    key_azimuth:     lerp(-180, 180, model.az)
-    key_elevation:   lerp(10, 90, model.elev)
-    key_intensity:   if model.key    { lerp(0, 2, model.key_i) }     else { 0 }
-    ambient:         if model.amb    { lerp(0, 0.5, model.amb_i) }   else { 0 }
-    specular:        if model.spec   { lerp(0, 2, model.spec_i) }    else { 0 }
-    relief:          if model.relief { lerp(0, 2, model.relief_i) }  else { 0 }
-    ao_strength:     if model.ao     { lerp(0, 1.5, model.ao_i) }    else { 0 }
-    bloom_strength:  if model.bloom  { lerp(0, 0.5, model.bloom_i) } else { 0 }
-    ao_radius:       lerp(0, 8, model.ao_r)
-    bloom_threshold: lerp(0, 2, model.bloom_t)
-    bloom_radius:    lerp(0, 48, model.bloom_r)
-    exposure:        lerp(0, 2, model.exposure)
+    key_azimuth = lerp(-180deg, 180deg, model.az); key_elevation = lerp(10deg, 90deg, model.elev)
+    key_intensity = if model.key { lerp(0, 2, model.key_i) } else { 0 }
+    ambient = if model.amb { lerp(0, 0.5, model.amb_i) } else { 0 }
+    specular = if model.spec { lerp(0, 2, model.spec_i) } else { 0 }
+    relief = if model.relief { lerp(0, 2, model.relief_i) } else { 0 }
+    ao_strength = if model.ao { lerp(0, 1.5, model.ao_i) } else { 0 }
+    bloom_strength = if model.bloom { lerp(0, 0.5, model.bloom_i) } else { 0 }
+    ao_radius = lerp(0px, 8px, model.ao_r); bloom_threshold = lerp(0, 2, model.bloom_t)
+    bloom_radius = lerp(0px, 48px, model.bloom_r); exposure = lerp(0, 2, model.exposure)
 }
 
 // Materials the theme has no reason to carry, so the grain row can show a
@@ -86,96 +82,85 @@ lighting {
 // lengthens something the eye has nothing to compare against; one at right
 // angles pulls it down the face instead.
 materials {
-    grain_weak   { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.45 grain: linear(1.5708) }
-    grain_strong { roughness: 0.3 metallic: 1.0 specular: 0.5 anisotropy: 0.85 grain: linear(1.5708) }
+    grain_weak = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.45, grain = linear(90deg) }
+    grain_strong = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = linear(90deg) }
+}
+
+palette {
+    steel = { albedo = #c8c8c8 }
+    aluminium = { albedo = #c2c2c2 }
+    gold = { albedo = #d8b45a }
+    copper = { albedo = #c07850 }
 }
 
 // A metal's colour *is* its specular reflectance, and the measured values are
 // brighter than any paint -- `albedo:#ffc75a` is refused, which is the whole
 // point of the two-kind colour model. `theme` has no name for them yet, so
 // these are the closest legal approximations and they are deliberately dark.
-palette {
-    steel:     { albedo:#c8c8c8 }
-    aluminium: { albedo:#c2c2c2 }
-    gold:      { albedo:#d8b45a }
-    copper:    { albedo:#c07850 }
-}
-
 // The state the document owns. The tab row writes `page`, page four writes the
 // control values, and the SHADING row writes the six switches the rig reads.
 model {
-    page:   0
-    gain:   0.5
-    atk:    0.3
-    rel:    0.55
-    knee:   0.7
-    ratio:  0.45
-    detent: 0.5
-
-    // The rig, normalized. Every one of these is `Lighting::STUDIO`'s value
-    // divided by the top of the range the slider is labelled in, which is the
-    // arithmetic a document does instead of carrying units into the model.
-    az:       0.4306      // -25 degrees, of -180 .. 180
-    elev:     0.5625      //  55 degrees, of  10 .. 90
-    key_i:    0.5255      //  1.05x, of 0 .. 2
-    amb_i:    0.28        //  14%,   of 0 .. 50
-    exposure: 0.5         //  1.0x,  of 0 .. 2
-    spec_i:   0.5         //  1.0x,  of 0 .. 2
-    relief_i: 0.5         //  1.0x,  of 0 .. 2
-    ao_i:     0.4667      //  0.7x,  of 0 .. 1.5
-    ao_r:     0.2875      //  2.3px, of 0 .. 8
-    bloom_i:  0.22        //  11%,   of 0 .. 50
-    bloom_t:  0.5         //  1.0x,  of 0 .. 2
-    bloom_r:  0.3333      //  16px,  of 0 .. 48
-
-    key:    true
-    amb:    true
-    spec:   true
-    relief: true
-    ao:     true
-    bloom:  true
+    page = 0
+    gain = 0.5
+    atk = 0.3
+    rel = 0.55
+    knee = 0.7
+    ratio = 0.45
+    detent = 0.5
+    az = 0.4306
+    elev = 0.5625
+    key_i = 0.5255
+    amb_i = 0.28
+    exposure = 0.5
+    spec_i = 0.5
+    relief_i = 0.5
+    ao_i = 0.4667
+    ao_r = 0.2875
+    bloom_i = 0.22
+    bloom_t = 0.5
+    bloom_r = 0.3333
+    key = true
+    amb = true
+    spec = true
+    relief = true
+    ao = true
+    bloom = true
 }
 
-let pages = ["SHAPES", "SURFACE", "LAYOUT", "CONTROLS", "RIG"]
+// The rig, normalized. Every one of these is `Lighting::STUDIO`'s value
+// divided by the top of the range the slider is labelled in, which is the
+// arithmetic a document does instead of carrying units into the model.
+// -25 degrees, of -180 .. 180
+//  55 degrees, of  10 .. 90
+//  1.05x, of 0 .. 2
+//  14%,   of 0 .. 50
+//  1.0x,  of 0 .. 2
+//  1.0x,  of 0 .. 2
+//  1.0x,  of 0 .. 2
+//  0.7x,  of 0 .. 1.5
+//  2.3px, of 0 .. 8
+//  11%,   of 0 .. 50
+//  1.0x,  of 0 .. 2
+//  16px,  of 0 .. 48
+let pages = ("SHAPES", "SURFACE", "LAYOUT", "CONTROLS", "RIG")
 
 // One switch per layer of the shading chain, with what it does, so the row can
 // say what is missing rather than only which button is up.
-let layers = [
-    { slot: "key",    name: "KEY",    does: "the directional light" },
-    { slot: "amb",    name: "AMB",    does: "the fill that stops a face going black" },
-    { slot: "spec",   name: "SPEC",   does: "the sheen every dielectric has" },
-    { slot: "relief", name: "RELIEF", does: "normals from the elevation field" },
-    { slot: "ao",     name: "AO",     does: "occlusion in the creases" },
-    { slot: "bloom",  name: "BLOOM",  does: "glow past diffuse white" },
-]
+let layers = ({ slot = "key", name = "KEY", does = "the directional light" }, { slot = "amb", name = "AMB", does = "the fill that stops a face going black" }, { slot = "spec", name = "SPEC", does = "the sheen every dielectric has" }, { slot = "relief", name = "RELIEF", does = "normals from the elevation field" }, { slot = "ao", name = "AO", does = "occlusion in the creases" }, { slot = "bloom", name = "BLOOM", does = "glow past diffuse white" })
 
 // How many are off, which a document counts the only way it can: there is no
 // fold, so the six are added up as written.
-let off = (if model.key    { 0 } else { 1 })
-        + (if model.amb    { 0 } else { 1 })
-        + (if model.spec   { 0 } else { 1 })
-        + (if model.relief { 0 } else { 1 })
-        + (if model.ao     { 0 } else { 1 })
-        + (if model.bloom  { 0 } else { 1 })
+let off = if model.key { 0 } else { 1 } + if model.amb { 0 } else { 1 } + if model.spec { 0 } else { 1 } + if model.relief { 0 } else { 1 } + if model.ao { 0 } else { 1 } + if model.bloom { 0 } else { 1 }
 
 // Which one, when it is one. An `if` in a value position must produce a value
 // either way, so this is a ladder of them rather than an `else if` chain --
 // `else if` is an *item*, and a caption is a value.
-let missing =
-    if not model.key    { layers[0].does } else {
-    if not model.amb    { layers[1].does } else {
-    if not model.spec   { layers[2].does } else {
-    if not model.relief { layers[3].does } else {
-    if not model.ao     { layers[4].does } else {
-                          layers[5].does }}}}}
+let missing = if not model.key { layers[0].does } else { if not model.amb { layers[1].does } else { if not model.spec { layers[2].does } else { if not model.relief { layers[3].does } else { if not model.ao { layers[4].does } else { layers[5].does } } } } }
 
 // Says what is missing, out of the table the row is built from. All off is not
 // "flat paint": with no key and no ambient there is no light at all, and what
 // is left is only the things that make their own.
-let caption =
-    if off == 0 { "switch a layer off to see what it was doing" } else {
-    if off == 6 { "no light at all; only what makes its own" } else {
-    if off == 1 { "without " + missing } else { format(off, " layers off") }}}
+let caption = if off == 0 { "switch a layer off to see what it was doing" } else { if off == 6 { "no light at all; only what makes its own" } else { if off == 1 { "without " + missing } else { format(off, " layers off") } } }
 
 // A deterministic stand-in for a signal, used by both the column series and
 // the stroked path so the two can be compared on the same data. A document
@@ -187,210 +172,294 @@ let caption =
 // why an element that is a bare `-` is refused: written without them,
 // `0.02 -0.05` is one element and a subtraction, the list comes out half as
 // long as it reads, and the waveform is noise with nothing to point at.
-let wave = [
-     0.00,  0.01,  0.02,  0.05,  0.06,  0.07,  0.05,  0.02, -0.02, -0.05, -0.06, -0.05, -0.01,  0.07,  0.16,  0.26,
-     0.33,  0.36,  0.35,  0.28,  0.18,  0.06, -0.04, -0.11, -0.11, -0.06,  0.05,  0.19,  0.33,  0.44,  0.49,  0.46,
-     0.35,  0.17, -0.03, -0.23, -0.37, -0.44, -0.41, -0.30, -0.13,  0.05,  0.21,  0.29,  0.28,  0.16, -0.03, -0.28,
-    -0.52, -0.71, -0.81, -0.81, -0.69, -0.49, -0.25, -0.03,  0.12,  0.18,  0.13, -0.02, -0.24, -0.48, -0.68, -0.79,
-    -0.79, -0.67, -0.45, -0.19,  0.09,  0.31,  0.43,  0.45,  0.35,  0.17, -0.04, -0.24, -0.37, -0.40, -0.32, -0.15,
-     0.09,  0.34,  0.55,  0.69,  0.73,  0.66,  0.51,  0.31,  0.11, -0.05, -0.14, -0.13, -0.04,  0.12,  0.29,  0.45,
-     0.56,  0.59,  0.54,  0.42,  0.25,  0.08, -0.07, -0.17, -0.21, -0.17, -0.09,  0.01,  0.11,  0.19,  0.22,  0.20,
-     0.14,  0.05, -0.05, -0.13, -0.18, -0.20, -0.18, -0.14, -0.09, -0.04,  0.00,  0.02,  0.02,  0.01, -0.00, -0.01,
-]
+let wave = (0, 0.01, 0.02, 0.05, 0.06, 0.07, 0.05, 0.02, -0.02, -0.05, -0.06, -0.05, -0.01, 0.07, 0.16, 0.26, 0.33, 0.36, 0.35, 0.28, 0.18, 0.06, -0.04, -0.11, -0.11, -0.06, 0.05, 0.19, 0.33, 0.44, 0.49, 0.46, 0.35, 0.17, -0.03, -0.23, -0.37, -0.44, -0.41, -0.3, -0.13, 0.05, 0.21, 0.29, 0.28, 0.16, -0.03, -0.28, -0.52, -0.71, -0.81, -0.81, -0.69, -0.49, -0.25, -0.03, 0.12, 0.18, 0.13, -0.02, -0.24, -0.48, -0.68, -0.79, -0.79, -0.67, -0.45, -0.19, 0.09, 0.31, 0.43, 0.45, 0.35, 0.17, -0.04, -0.24, -0.37, -0.4, -0.32, -0.15, 0.09, 0.34, 0.55, 0.69, 0.73, 0.66, 0.51, 0.31, 0.11, -0.05, -0.14, -0.13, -0.04, 0.12, 0.29, 0.45, 0.56, 0.59, 0.54, 0.42, 0.25, 0.08, -0.07, -0.17, -0.21, -0.17, -0.09, 0.01, 0.11, 0.19, 0.22, 0.2, 0.14, 0.05, -0.05, -0.13, -0.18, -0.2, -0.18, -0.14, -0.09, -0.04, 0, 0.02, 0.02, 0.01, -0, -0.01)
 
 // The same signal at 64 points. A `d` is a string and a document has no way to
 // build one from `wave`, so it is written out too; `+` joins the pieces so it
 // can be read four lines at a time.
-let wave_path =
-    "M 0.000,0.500 L 0.016,0.487 L 0.032,0.468 L 0.048,0.475 L 0.063,0.510 L 0.079,0.533 L 0.095,0.497 L 0.111,0.408 L 0.127,0.329 L 0.143,0.334 L 0.159,0.428 L 0.175,0.534 L 0.190,0.550 L 0.206,0.447 L 0.222,0.305 L 0.238,0.257 "
-  + "L 0.254,0.369 L 0.270,0.571 L 0.286,0.709 L 0.302,0.676 L 0.317,0.507 L 0.333,0.365 L 0.349,0.396 L 0.365,0.605 L 0.381,0.837 L 0.397,0.909 L 0.413,0.765 L 0.429,0.531 L 0.444,0.409 L 0.460,0.504 L 0.476,0.734 L 0.492,0.894 "
-  + "L 0.508,0.833 L 0.524,0.586 L 0.540,0.340 L 0.556,0.280 L 0.571,0.429 L 0.587,0.633 L 0.603,0.697 L 0.619,0.549 L 0.635,0.299 L 0.651,0.143 L 0.667,0.191 L 0.683,0.383 L 0.698,0.548 L 0.714,0.550 L 0.730,0.402 L 0.746,0.243 "
-  + "L 0.762,0.213 L 0.778,0.335 L 0.794,0.508 L 0.810,0.601 L 0.825,0.563 L 0.841,0.458 L 0.857,0.393 L 0.873,0.423 L 0.889,0.514 L 0.905,0.588 L 0.921,0.593 L 0.937,0.546 L 0.952,0.501 L 0.968,0.490 L 0.984,0.501 L 1.000,0.500"
+let wave_path = "M 0.000,0.500 L 0.016,0.487 L 0.032,0.468 L 0.048,0.475 L 0.063,0.510 L 0.079,0.533 L 0.095,0.497 L 0.111,0.408 L 0.127,0.329 L 0.143,0.334 L 0.159,0.428 L 0.175,0.534 L 0.190,0.550 L 0.206,0.447 L 0.222,0.305 L 0.238,0.257 " + "L 0.254,0.369 L 0.270,0.571 L 0.286,0.709 L 0.302,0.676 L 0.317,0.507 L 0.333,0.365 L 0.349,0.396 L 0.365,0.605 L 0.381,0.837 L 0.397,0.909 L 0.413,0.765 L 0.429,0.531 L 0.444,0.409 L 0.460,0.504 L 0.476,0.734 L 0.492,0.894 " + "L 0.508,0.833 L 0.524,0.586 L 0.540,0.340 L 0.556,0.280 L 0.571,0.429 L 0.587,0.633 L 0.603,0.697 L 0.619,0.549 L 0.635,0.299 L 0.651,0.143 L 0.667,0.191 L 0.683,0.383 L 0.698,0.548 L 0.714,0.550 L 0.730,0.402 L 0.746,0.243 " + "L 0.762,0.213 L 0.778,0.335 L 0.794,0.508 L 0.810,0.601 L 0.825,0.563 L 0.841,0.458 L 0.857,0.393 L 0.873,0.423 L 0.889,0.514 L 0.905,0.588 L 0.921,0.593 L 0.937,0.546 L 0.952,0.501 L 0.968,0.490 L 0.984,0.501 L 1.000,0.500"
 
 // `theme.accent_input` is an indicator, which is six times diffuse white, so a
 // named strength is written as a fraction of it: `* (0.5 / 6)` is Emission::DIM
 // and `* (12 / 6)` is Emission::ALARM. The row is here rather than in the page
 // because a `let` at document scope is in scope everywhere.
-let drives = [0.5, 2, 6, 12]
+let drives = (0.5, 2, 6, 12)
 
 // The four config sliders on page four. `slot` is the model slot each one
 // reads and writes; `max` is the top of the range it is *labelled* in. Every
 // control takes a normalized value and a display range and does the mapping
 // itself, so the slot holds 0..1 and only the readout is in milliseconds.
-let params = [
-    { slot: "atk"   label: "ATK"   unit: "ms" max: 100 },
-    { slot: "rel"   label: "REL"   unit: "ms" max: 500 },
-    { slot: "knee"  label: "KNEE"  unit: "dB" max: 24  },
-    { slot: "ratio" label: "RATIO" unit: ":1" max: 20  },
-]
+let params = ({ slot = "atk", label = "ATK", unit = "ms", max = 100 }, { slot = "rel", label = "REL", unit = "ms", max = 500 }, { slot = "knee", label = "KNEE", unit = "dB", max = 24 }, { slot = "ratio", label = "RATIO", unit = ":1", max = 20 })
 
 // Meters are outputs, not controls, so they run off the clock. A plugin
 // replaces these with a read from its own model.
-let meters = [
-    { label: "IN"  accent: theme.accent_input  down: false
-      left:  clamp(0.5 + 0.42 * sin(t * 1.1), 0, 1)
-      right: clamp(0.5 + 0.42 * sin(t * 1.1 + 0.4), 0, 1) },
-    { label: "GR"  accent: theme.accent_gr     down: true
-      left:  clamp(0.5 + 0.42 * sin(t * 1.1 + 2.1), 0, 1)
-      right: clamp(0.5 + 0.42 * sin(t * 1.1 + 2.5), 0, 1) },
-    { label: "OUT" accent: theme.accent_output down: false
-      left:  clamp(0.5 + 0.42 * sin(t * 1.1 + 4.2), 0, 1)
-      right: clamp(0.5 + 0.42 * sin(t * 1.1 + 4.6), 0, 1) },
-]
+let meters = ({ label = "IN", accent = theme.accent_input, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4), 0, 1) }, { label = "GR", accent = theme.accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5), 0, 1) }, { label = "OUT", accent = theme.accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6), 0, 1) })
 
-let db_scale = [
-    { text: "+20" at: 0.0 },
-    { text: "-20" at: 0.5 },
-    { text: "-60" at: 1.0 },
-]
+let db_scale = ({ text = "+20", at = 0 }, { text = "-20", at = 0.5 }, { text = "-60", at = 1 })
 
-scene 900 x 560 finish:theme.bg_backdrop {
-    column pin:12 gap:10 {
+scene {
+    size = (900px, 560px)
+    finish = theme.bg_backdrop
+
+    column {
+        pin = 12px; gap = 10px
 
         // The tab row. Four buttons, one slot, one index each: that is the
         // entire mechanism, and it is also what makes the current tab look
         // pressed, since a button lights when its slot already holds its value.
-        panel h:34px {
-            row pin:5 gap:5 align:stretch {
+        panel {
+            h = 34px
+
+            row {
+                pin = 5px; gap = 5px; align = stretch
+
                 for (i, name) in pages {
-                    button id:page[i] bind:model.page value:i label:name
+                    button { id = page[i]; bind = model.page; value = i; label = name }
                 }
             }
         }
-
         // One button per layer of the shading chain, each writing the negation
         // of the slot it reads, which is the whole of a toggle. `active:` is
         // what says which way round it looks: a tab lights when its slot holds
         // its value, and a toggle whose payload is `not` its slot never does.
-        panel h:30px {
-            row pin:5 gap:5 align:center {
-                text "SHADING" w:52px size:7px weight:700 tracking:0.8 valign:center
+        panel {
+            h = 30px
 
+            row {
+                pin = 5px; gap = 5px; align = center
+
+                text {
+                    content = "SHADING"; w = 52px; size = 7px; weight = 700
+                    tracking = 0.8px; valign = center
+                }
                 // Dimmed as a row, because six lit accents is a lot of glare
                 // from something that is chrome rather than content: with
                 // bloom on they wash the top of the frame and the eye reads
                 // them as the subject. An indicator says "this is happening";
                 // these say "this is switched on", which wants far less light.
-                row gap:5 dim:0.55 {
+                row {
+                    gap = 5px; dim = 0.55
+
                     for (i, l) in layers {
-                        button id:layer[i] bind:model[l.slot]
-                               value:not model[l.slot] active:model[l.slot]
-                               label:l.name
+                        button {
+                            id = layer[i]; bind = model[l.slot]; value = not model[l.slot]
+                            active = model[l.slot]; label = l.name
+                        }
                     }
                 }
-
-                stack grow:1
-
-                text caption w:280px size:7px align:right valign:center
+                stack { grow = 1 }
+                text { content = caption; w = 280px; size = 7px; align = right; valign = center }
             }
         }
-
-        stack grow:1 {
+        stack {
+            grow = 1
 
             // ---------------------------------------------------------------
             // Page 1: shapes
             // ---------------------------------------------------------------
             if model.page == 0 {
-                column pin:0 gap:10 {
-                    row gap:10 h:150px {
+                column {
+                    pin = 0px; gap = 10px
 
-                        column w:240px gap:6 {
-                            text "RECTANGLES" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
+                    row {
+                        gap = 10px; h = 150px
+
+                        column {
+                            w = 240px; gap = 6px
+
+                            text {
+                                content = "RECTANGLES"; h = 10px; size = 7px; weight = 700
+                                tracking = 0.8px
+                            }
+                            panel {
+                                inset; grow = 1
+
+                                column {
+                                    pin = 8px; gap = 6px
+
                                     // Raised, because a panel-coloured shape on
                                     // a panel is invisible until something
                                     // lights its edges -- which is the argument
                                     // for the whole toolkit, so it may as well
                                     // be the first thing on the page.
-                                    row gap:8 align:center {
-                                        stack size:(40, 40) finish:theme.bg_panel
-                                              elevation:3px profile:bevel(2px)
-                                        stack size:(40, 40) radius:8px finish:theme.bg_panel
-                                              elevation:3px profile:bevel(2px)
-                                        stack size:(40, 40) radius:20px finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
-                                               elevation:4px profile:dome
+                                    row {
+                                        gap = 8px; align = center
+
+                                        stack {
+                                            size = (40px, 40px); finish = theme.bg_panel
+                                            elevation = 3px; profile = bevel(2px)
+                                        }
+                                        stack {
+                                            size = (40px, 40px); radius = 8px
+                                            finish = theme.bg_panel; elevation = 3px
+                                            profile = bevel(2px)
+                                        }
+                                        stack {
+                                            size = (40px, 40px); radius = 20px
+                                            finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+                                            elevation = 4px; profile = dome
+                                        }
                                     }
-                                    text "square, rounded, circle" size:7px valign:center
+                                    text {
+                                        content = "square, rounded, circle"; size = 7px
+                                        valign = center
+                                    }
                                     // A border is a width and a colour, and it
                                     // is drawn inside the radius.
-                                    stack w:88px h:26px radius:6px finish:theme.bg
-                                          border:(1px, theme.text_label)
-                                    text "uniform radius, border" size:7px valign:center
+                                    stack {
+                                        w = 88px; h = 26px; radius = 6px; finish = theme.bg
+                                        border = (1px, theme.text_label)
+                                    }
+                                    text {
+                                        content = "uniform radius, border"; size = 7px
+                                        valign = center
+                                    }
                                 }
                             }
                         }
+                        column {
+                            w = 260px; gap = 6px
 
-                        column w:260px gap:6 {
-                            text "TEXT" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    text "Weights 400 / 700" size:11px
-                                    text "TRACKED CAPS" size:9px weight:700 tracking:2.0
+                            text {
+                                content = "TEXT"; h = 10px; size = 7px; weight = 700
+                                tracking = 0.8px
+                            }
+                            panel {
+                                inset; grow = 1
+
+                                column {
+                                    pin = 8px; gap = 6px
+
+                                    text { content = "Weights 400 / 700"; size = 11px }
+                                    text {
+                                        content = "TRACKED CAPS"; size = 9px; weight = 700
+                                        tracking = 2px
+                                    }
                                     // A string interpolates an expression, so a
                                     // legend can read the model without a
                                     // format call in Rust.
-                                    text "gain is {model.gain}, and t is {round(t)}" size:8px
-                                    row gap:4 {
-                                        text "BD_808.wav" size:8px grow:1 shrink:1
-                                        text "156K" size:8px w:34px align:right
+                                    text {
+                                        content = "gain is {model.gain}, and t is {round(t)}"
+                                        size = 8px
                                     }
-                                    text "interpolated; right-aligned column" size:7px valign:center
+                                    row {
+                                        gap = 4px
+
+                                        text {
+                                            content = "BD_808.wav"; size = 8px; grow = 1
+                                            shrink = 1
+                                        }
+                                        text {
+                                            content = "156K"; size = 8px; w = 34px
+                                            align = right
+                                        }
+                                    }
+                                    text {
+                                        content = "interpolated; right-aligned column"
+                                        size = 7px; valign = center
+                                    }
                                 }
                             }
                         }
+                        column {
+                            w = 320px; gap = 6px
 
-                        column w:320px gap:6 {
-                            text "PATHS" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
+                            text {
+                                content = "PATHS"; h = 10px; size = 7px; weight = 700
+                                tracking = 0.8px
+                            }
+                            panel {
+                                inset; grow = 1
+
+                                column {
+                                    pin = 8px; gap = 6px
+
                                     // Stroked, filled, and both on one path,
                                     // then a cubic to show that flattening
                                     // happens after the fit.
-                                    row gap:10 align:center {
-                                        path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
-                                             stroke:(2px, theme.text_label) cap:round
-                                        path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
-                                             fill:theme.knob_surface
+                                    row {
+                                        gap = 10px; align = center
+
+                                        path {
+                                            size = (50px, 50px)
+                                            d = "M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
+                                            stroke = (2px, theme.text_label); cap = round
+                                        }
+                                        path {
+                                            size = (50px, 50px)
+                                            d = "M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
+                                            fill = theme.knob_surface
+                                        }
                                         // The accent's window as paint rather
                                         // than the whole accent: this cell is
                                         // about geometry, and the cell below
                                         // is the one that glows.
-                                        path size:(50, 50) d:"M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
-                                             fill:theme.knob_surface
-                                             stroke:(1.5px, {albedo:theme.accent_output.albedo})
-                                        path size:(80, 50)
-                                             d:"M 0.02,0.85 C 0.35,0.85 0.3,0.1 0.6,0.15 C 0.85,0.2 0.8,0.8 0.98,0.6"
-                                             stroke:(2px, {albedo:theme.accent_input.albedo}) cap:round
+                                        path {
+                                            size = (50px, 50px)
+                                            d = "M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
+                                            fill = theme.knob_surface
+                                            stroke = (1.5px, { albedo = theme.accent_output.albedo })
+                                        }
+                                        path {
+                                            size = (80px, 50px)
+                                            d = "M 0.02,0.85 C 0.35,0.85 0.3,0.1 0.6,0.15 C 0.85,0.2 0.8,0.8 0.98,0.6"
+                                            stroke = (2px, { albedo = theme.accent_input.albedo })
+                                            cap = round
+                                        }
                                     }
-                                    text "stroke, fill, both, and a cubic" size:7px valign:center
+                                    text {
+                                        content = "stroke, fill, both, and a cubic"
+                                        size = 7px; valign = center
+                                    }
                                 }
                             }
                         }
                     }
+                    row {
+                        gap = 10px; grow = 1
 
-                    row gap:10 grow:1 {
+                        column {
+                            w = 520px; gap = 6px
 
-                        column w:520px gap:6 {
-                            text "COLUMN SERIES -- 128 SAMPLES, ONE COMMAND" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
+                            text {
+                                content = "COLUMN SERIES -- 128 SAMPLES, ONE COMMAND"
+                                h = 10px; size = 7px; weight = 700; tracking = 0.8px
+                            }
+                            panel {
+                                inset; grow = 1
+
+                                column {
+                                    pin = 8px; gap = 6px
+
                                     // A series is not its own primitive by the
                                     // time it reaches the GPU: it expands into
                                     // one rect instance per column, each
                                     // carrying this surface, so it emits and
                                     // blooms exactly as a rect does.
-                                    columns data:wave grow:1
-                                            finish:theme.accent_input * (1.8 / 6)
-                                    text "the engine picks the count from the width it is given" size:7px valign:center
+                                    columns {
+                                        data = wave; grow = 1
+                                        finish = theme.accent_input * (1.8 / 6)
+                                    }
+                                    text {
+                                        content = "the engine picks the count from the width it is given"
+                                        size = 7px; valign = center
+                                    }
                                 }
                             }
                         }
+                        column {
+                            grow = 1; gap = 6px
 
-                        column grow:1 gap:6 {
-                            text "THE SAME DATA AS A PATH" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
+                            text {
+                                content = "THE SAME DATA AS A PATH"; h = 10px; size = 7px
+                                weight = 700; tracking = 0.8px
+                            }
+                            panel {
+                                inset; grow = 1
+
+                                column {
+                                    pin = 8px; gap = 6px
+
                                     // 2.5 where the series next door needs only
                                     // 1.8 for a matching halo, and the
                                     // difference is the mip chain rather than
@@ -398,539 +467,943 @@ scene 900 x 560 finish:theme.bg_backdrop {
                                     // times and a 1.5px stroke is gone after
                                     // two, so its glow has to come from the
                                     // broad levels. Same size, different shape.
-                                    path d:wave_path grow:1
-                                         stroke:(1.5px, theme.accent_output * (2.5 / 6))
-                                    text "right for a curve, wrong for a waveform" size:7px valign:center
+                                    path {
+                                        d = wave_path; grow = 1
+                                        stroke = (1.5px, theme.accent_output * (2.5 / 6))
+                                    }
+                                    text {
+                                        content = "right for a curve, wrong for a waveform"
+                                        size = 7px; valign = center
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            } else {
+                // ---------------------------------------------------------------
+                // Page 2: surface
+                // ---------------------------------------------------------------
+                if model.page == 1 {
+                    column {
+                        pin = 0px; gap = 10px
 
-            // ---------------------------------------------------------------
-            // Page 2: surface
-            // ---------------------------------------------------------------
-            } else if model.page == 1 {
-                column pin:0 gap:10 {
-                    row gap:10 h:190px {
+                        row {
+                            gap = 10px; h = 190px
 
-                        column w:300px gap:6 {
-                            text "PROFILE" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // The third and fourth are the same profile
-                                    // at opposite signs, because that is what
-                                    // decides whether a thing reads as raised
-                                    // or sunk. The sign lives on `elevation`:
-                                    // a bevel with a negative one is a recess.
-                                    row gap:8 align:center {
-                                        for s in [
-                                            { p: flat        e:  3  r: 5  },
-                                            { p: dome        e:  6  r: 22 },
-                                            { p: bevel(4px)  e:  4  r: 5  },
-                                            { p: bevel(4px)  e: -4  r: 5  },
-                                            { p: groove(2px) e: -1  r: 5  },
-                                        ] {
-                                            stack size:(44, 44) radius:s.r finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
-                                                  
-                                                  elevation:s.e profile:s.p
+                            column {
+                                w = 300px; gap = 6px
+
+                                text {
+                                    content = "PROFILE"; h = 10px; size = 7px; weight = 700
+                                    tracking = 0.8px
+                                }
+                                panel {
+                                    inset; grow = 1
+
+                                    column {
+                                        pin = 8px; gap = 6px
+
+                                        // The third and fourth are the same profile
+                                        // at opposite signs, because that is what
+                                        // decides whether a thing reads as raised
+                                        // or sunk. The sign lives on `elevation`:
+                                        // a bevel with a negative one is a recess.
+                                        row {
+                                            gap = 8px; align = center
+
+                                            for s in ({ p = flat, e = 3px, r = 5px }, { p = dome, e = 6px, r = 22px }, { p = bevel(4px), e = 4px, r = 5px }, { p = bevel(4px), e = -4px, r = 5px }, { p = groove(2px), e = -1px, r = 5px }) {
+                                                stack {
+                                                    size = (44px, 44px); radius = s.r
+                                                    finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+                                                    elevation = s.e; profile = s.p
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "flat, dome, bevel up, bevel down, groove"
+                                            size = 7px; valign = center
+                                        }
+                                        text {
+                                            content = "the RIG tab moves the key that makes them legible"
+                                            size = 7px; valign = center
                                         }
                                     }
-                                    text "flat, dome, bevel up, bevel down, groove" size:7px valign:center
-                                    text "the RIG tab moves the key that makes them legible" size:7px valign:center
+                                }
+                            }
+                            column {
+                                w = 320px; gap = 6px
+
+                                text {
+                                    content = "MATERIAL"; h = 10px; size = 7px; weight = 700
+                                    tracking = 0.8px
+                                }
+                                panel {
+                                    inset; grow = 1
+
+                                    column {
+                                        pin = 8px; gap = 6px
+
+                                        // Two rows, because the interesting axis is
+                                        // not the same in both. A dielectric's
+                                        // colour is its diffuse albedo, so it is
+                                        // half the appearance; a metal's colour
+                                        // *is* its specular reflectance, so the
+                                        // metals differ by colour and the material
+                                        // only says how polished each is.
+                                        row {
+                                            gap = 6px; align = center
+
+                                            for d in ({ m = rubber, c = #2f2f31 }, { m = matte_plastic, c = #4a5568 }, { m = anodised_aluminium, c = #6b6b6b }, { m = gloss_lacquer, c = #8a3f3a }, { m = glass, c = #2b3a3f }) {
+                                                stack {
+                                                    size = (36px, 36px); radius = 18px
+                                                    finish = { albedo = d.c, material = d.m }
+                                                    elevation = 4px; profile = dome
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "rubber, plastic, anodised, lacquer, glass"
+                                            size = 7px; valign = center
+                                        }
+                                        row {
+                                            gap = 6px; align = center
+
+                                            for d in ({ m = cast_metal, c = aluminium.albedo }, { m = bare_aluminium, c = aluminium.albedo }, { m = polished_metal, c = steel.albedo }, { m = polished_metal, c = gold.albedo }, { m = polished_metal, c = copper.albedo }) {
+                                                stack {
+                                                    size = (36px, 36px); radius = 18px
+                                                    finish = { albedo = d.c, material = d.m }
+                                                    elevation = 4px; profile = dome
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "cast, bare, polished steel, gold, copper"
+                                            size = 7px; valign = center
+                                        }
+                                        // The grain. Every swatch is the same metal
+                                        // at the same roughness, so the only thing
+                                        // that differs is how the lobe is spent:
+                                        // anisotropy trades width across the grain
+                                        // for width along it. The last two are why
+                                        // a direction is carried at all -- a linear
+                                        // grain is a straight streak, a radial one
+                                        // is resolved about the centre and closes
+                                        // into the arc a lathe leaves.
+                                        row {
+                                            gap = 6px; align = center
+
+                                            for m in (bare_aluminium, grain_weak, grain_strong, brushed_metal, turned_metal) {
+                                                stack {
+                                                    size = (36px, 36px); radius = 18px
+                                                    finish = { albedo = steel.albedo, material = m }
+                                                    elevation = 4px; profile = dome
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "grain: none, weak, strong, at right angles, turned"
+                                            size = 7px; valign = center
+                                        }
+                                    }
+                                }
+                            }
+                            column {
+                                grow = 1; gap = 6px
+
+                                text {
+                                    content = "EMISSION -- HDR"; h = 10px; size = 7px
+                                    weight = 700; tracking = 0.8px
+                                }
+                                panel {
+                                    inset; grow = 1
+
+                                    column {
+                                        pin = 8px; gap = 6px
+
+                                        // The *named* strengths, which is what an
+                                        // author writes. On an SDR panel the tone
+                                        // curve flattens everything past 1.0, so
+                                        // bloom is what gives them back: the light
+                                        // the display refuses to pay as intensity
+                                        // it spends on area, so the alarm has a
+                                        // wider halo than the indicator.
+                                        row {
+                                            gap = 6px; align = center
+
+                                            for d in drives {
+                                                stack {
+                                                    size = (38px, 30px); radius = 4px
+                                                    finish = theme.accent_input * (d / 6)
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "dim, 2x, indicator, alarm -- 0.5, 2, 6, 12"
+                                            size = 7px; valign = center
+                                        }
+                                        stack {
+                                            h = 14px; radius = 3px
+                                            finish = theme.accent_output * ((0.3 + (0.5 + 0.5 * sin(t * 1.6rad)) * 8) / 6)
+                                        }
+                                        text {
+                                            content = "driven from the clock; the halo carries the top half"
+                                            size = 7px; valign = center
+                                        }
+                                    }
                                 }
                             }
                         }
+                        row {
+                            gap = 10px; grow = 1
 
-                        column w:320px gap:6 {
-                            text "MATERIAL" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // Two rows, because the interesting axis is
-                                    // not the same in both. A dielectric's
-                                    // colour is its diffuse albedo, so it is
-                                    // half the appearance; a metal's colour
-                                    // *is* its specular reflectance, so the
-                                    // metals differ by colour and the material
-                                    // only says how polished each is.
-                                    row gap:6 align:center {
-                                        for d in [
-                                            { m: rubber             c: #2f2f31 },
-                                            { m: matte_plastic      c: #4a5568 },
-                                            { m: anodised_aluminium c: #6b6b6b },
-                                            { m: gloss_lacquer      c: #8a3f3a },
-                                            { m: glass              c: #2b3a3f },
-                                        ] {
-                                            stack size:(36, 36) radius:18px finish:{albedo:d.c material:d.m}
-                                                  elevation:4px profile:dome
+                            column {
+                                w = 260px; gap = 6px
+
+                                text {
+                                    content = "ELEVATION ACCUMULATES"; h = 10px; size = 7px
+                                    weight = 700; tracking = 0.8px
+                                }
+                                panel {
+                                    inset; grow = 1
+
+                                    column {
+                                        pin = 8px; gap = 6px
+
+                                        // Each box is raised relative to its
+                                        // parent, so the innermost sits at the sum.
+                                        // Occlusion is what makes that legible.
+                                        stack {
+                                            grow = 1; radius = 4px; finish = theme.bg
+                                            elevation = 2px; profile = bevel(3px)
+
+                                            stack {
+                                                pin = 14px; radius = 4px
+                                                finish = theme.bg_panel; elevation = 3px
+                                                profile = bevel(3px)
+
+                                                stack {
+                                                    pin = 14px; radius = 4px
+                                                    finish = theme.knob_surface
+                                                    elevation = 4px; profile = bevel(3px)
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "2 + 3 + 4 px, and the shadows each casts"
+                                            size = 7px; valign = center
                                         }
                                     }
-                                    text "rubber, plastic, anodised, lacquer, glass" size:7px valign:center
-
-                                    row gap:6 align:center {
-                                        for d in [
-                                            { m: cast_metal      c: aluminium.albedo },
-                                            { m: bare_aluminium  c: aluminium.albedo },
-                                            { m: polished_metal  c: steel.albedo     },
-                                            { m: polished_metal  c: gold.albedo      },
-                                            { m: polished_metal  c: copper.albedo    },
-                                        ] {
-                                            stack size:(36, 36) radius:18px finish:{albedo:d.c material:d.m}
-                                                  elevation:4px profile:dome
-                                        }
-                                    }
-                                    text "cast, bare, polished steel, gold, copper" size:7px valign:center
-
-                                    // The grain. Every swatch is the same metal
-                                    // at the same roughness, so the only thing
-                                    // that differs is how the lobe is spent:
-                                    // anisotropy trades width across the grain
-                                    // for width along it. The last two are why
-                                    // a direction is carried at all -- a linear
-                                    // grain is a straight streak, a radial one
-                                    // is resolved about the centre and closes
-                                    // into the arc a lathe leaves.
-                                    row gap:6 align:center {
-                                        for m in [bare_aluminium, grain_weak, grain_strong,
-                                                  brushed_metal, turned_metal] {
-                                            stack size:(36, 36) radius:18px finish:{albedo:steel.albedo material:m}
-                                                  elevation:4px profile:dome
-                                        }
-                                    }
-                                    text "grain: none, weak, strong, at right angles, turned" size:7px valign:center
                                 }
                             }
-                        }
+                            column {
+                                w = 300px; gap = 6px
 
-                        column grow:1 gap:6 {
-                            text "EMISSION -- HDR" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // The *named* strengths, which is what an
-                                    // author writes. On an SDR panel the tone
-                                    // curve flattens everything past 1.0, so
-                                    // bloom is what gives them back: the light
-                                    // the display refuses to pay as intensity
-                                    // it spends on area, so the alarm has a
-                                    // wider halo than the indicator.
-                                    row gap:6 align:center {
-                                        for d in drives {
-                                            stack size:(38, 30) radius:4px
-                                                  finish:theme.accent_input * (d / 6)
+                                text {
+                                    content = "SUBTREE DIMMING"; h = 10px; size = 7px
+                                    weight = 700; tracking = 0.8px
+                                }
+                                panel {
+                                    inset; grow = 1
+
+                                    column {
+                                        pin = 8px; gap = 6px
+
+                                        // `dim` multiplies down the tree, so a
+                                        // muted channel's indicator goes out with
+                                        // it. Greying out is a dim, never a paler
+                                        // colour.
+                                        for r in ({ label = "ACTIVE", d = 1 }, { label = "MUTED", d = 0.55 }, { label = "DISABLED", d = 0.3 }) {
+                                            stack {
+                                                h = 28px; radius = 4px
+                                                finish = theme.bg_panel; elevation = 1.5px
+                                                profile = bevel(2px); dim = r.d
+
+                                                row {
+                                                    pin = 5px; gap = 8px; align = center
+
+                                                    stack {
+                                                        size = (18px, 18px); radius = 9px
+                                                        finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+                                                        elevation = 3px; profile = dome
+                                                    }
+                                                    stack {
+                                                        size = (40px, 10px); radius = 2px
+                                                        finish = theme.accent_input
+                                                    }
+                                                    text {
+                                                        content = r.label; size = 8px
+                                                        valign = center
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "one line dims the row, its knob and its lamp"
+                                            size = 7px; valign = center
                                         }
                                     }
-                                    text "dim, 2x, indicator, alarm -- 0.5, 2, 6, 12" size:7px valign:center
-                                    stack h:14px radius:3px
-                                          finish:theme.accent_output * ((0.3 + (0.5 + 0.5 * sin(t * 1.6)) * 8) / 6)
-                                    text "driven from the clock; the halo carries the top half" size:7px valign:center
+                                }
+                            }
+                            column {
+                                grow = 1; gap = 6px
+
+                                text {
+                                    content = "OCCLUSION"; h = 10px; size = 7px
+                                    weight = 700; tracking = 0.8px
+                                }
+                                panel {
+                                    inset; grow = 1
+
+                                    column {
+                                        pin = 8px; gap = 6px
+
+                                        // Steps of increasing height against a flat
+                                        // ground, so the shadow lengthens with what
+                                        // casts it.
+                                        row {
+                                            grow = 1; gap = 16px; justify = center
+                                            align = center
+
+                                            for e in (1px, 3px, 7px, 12px) {
+                                                stack {
+                                                    size = (38px, 76px); radius = 3px
+                                                    finish = theme.bg_panel; elevation = e
+                                                }
+                                            }
+                                        }
+                                        text {
+                                            content = "shadow length follows the step, and the key"
+                                            size = 7px; valign = center
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                } else {
+                    // ---------------------------------------------------------------
+                    // Page 3: layout
+                    // ---------------------------------------------------------------
+                    if model.page == 2 {
+                        column {
+                            pin = 0px; gap = 10px
 
-                    row gap:10 grow:1 {
+                            row {
+                                gap = 10px; h = 150px
 
-                        column w:260px gap:6 {
-                            text "ELEVATION ACCUMULATES" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // Each box is raised relative to its
-                                    // parent, so the innermost sits at the sum.
-                                    // Occlusion is what makes that legible.
-                                    stack grow:1 radius:4px finish:theme.bg
-                                          elevation:2px profile:bevel(3px) {
-                                        stack pin:14 radius:4px finish:theme.bg_panel
-                                              elevation:3px profile:bevel(3px) {
-                                            stack pin:14 radius:4px finish:theme.knob_surface
-                                                  elevation:4px profile:bevel(3px)
-                                        }
+                                column {
+                                    w = 210px; gap = 6px
+
+                                    text {
+                                        content = "GROW"; h = 10px; size = 7px; weight = 700
+                                        tracking = 0.8px
                                     }
-                                    text "2 + 3 + 4 px, and the shadows each casts" size:7px valign:center
-                                }
-                            }
-                        }
+                                    panel {
+                                        inset; grow = 1
 
-                        column w:300px gap:6 {
-                            text "SUBTREE DIMMING" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // `dim` multiplies down the tree, so a
-                                    // muted channel's indicator goes out with
-                                    // it. Greying out is a dim, never a paler
-                                    // colour.
-                                    for r in [
-                                        { label: "ACTIVE"   d: 1.0  },
-                                        { label: "MUTED"    d: 0.55 },
-                                        { label: "DISABLED" d: 0.3  },
-                                    ] {
-                                        stack h:28px radius:4px finish:theme.bg_panel
-                                              elevation:1.5px profile:bevel(2px) dim:r.d {
-                                            row pin:5 gap:8 align:center {
-                                                stack size:(18, 18) radius:9px
-                                                      finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
-                                                      
-                                                      elevation:3px profile:dome
-                                                stack size:(40, 10) radius:2px
-                                                      finish:theme.accent_input
-                                                text r.label size:8px valign:center
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            row {
+                                                gap = 4px; h = 24px
+
+                                                stack {
+                                                    w = 30px; radius = 2px
+                                                    finish = theme.bg; elevation = 2.5px
+                                                    profile = bevel(2px)
+                                                }
+                                                stack {
+                                                    grow = 1; radius = 2px
+                                                    finish = theme.bg_panel
+                                                    elevation = 2.5px; profile = bevel(2px)
+                                                }
+                                                stack {
+                                                    grow = 2; radius = 2px
+                                                    finish = theme.bg_panel
+                                                    elevation = 2.5px; profile = bevel(2px)
+                                                }
+                                            }
+                                            text {
+                                                content = "fixed, 1fr, 2fr"; size = 7px
+                                                valign = center
                                             }
                                         }
                                     }
-                                    text "one line dims the row, its knob and its lamp" size:7px valign:center
                                 }
-                            }
-                        }
+                                column {
+                                    w = 210px; gap = 6px
 
-                        column grow:1 gap:6 {
-                            text "OCCLUSION" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // Steps of increasing height against a flat
-                                    // ground, so the shadow lengthens with what
-                                    // casts it.
-                                    row grow:1 gap:16 justify:center align:center {
-                                        for e in [1, 3, 7, 12] {
-                                            stack size:(38, 76) radius:3px
-                                                  finish:theme.bg_panel elevation:e
+                                    text {
+                                        content = "SHRINK"; h = 10px; size = 7px
+                                        weight = 700; tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            // Default is 0, unlike CSS: a control that
+                                            // asks for a size means it. The first box
+                                            // gives way; the second does not.
+                                            row {
+                                                gap = 4px; h = 24px
+
+                                                stack {
+                                                    w = 140px; shrink = 1; radius = 2px
+                                                    finish = theme.bg_panel
+                                                    elevation = 2.5px; profile = bevel(2px)
+                                                }
+                                                stack {
+                                                    w = 70px; radius = 2px
+                                                    finish = theme.bg; elevation = 2.5px
+                                                    profile = bevel(2px)
+                                                }
+                                            }
+                                            text {
+                                                content = "only what offers to shrink does"
+                                                size = 7px; valign = center
+                                            }
                                         }
                                     }
-                                    text "shadow length follows the step, and the key" size:7px valign:center
                                 }
-                            }
-                        }
-                    }
-                }
+                                column {
+                                    w = 210px; gap = 6px
 
-            // ---------------------------------------------------------------
-            // Page 3: layout
-            // ---------------------------------------------------------------
-            } else if model.page == 2 {
-                column pin:0 gap:10 {
-                    row gap:10 h:150px {
-
-                        column w:210px gap:6 {
-                            text "GROW" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    row gap:4 h:24px {
-                                        stack w:30px radius:2px finish:theme.bg
-                                              elevation:2.5px profile:bevel(2px)
-                                        stack grow:1 radius:2px finish:theme.bg_panel
-                                              elevation:2.5px profile:bevel(2px)
-                                        stack grow:2 radius:2px finish:theme.bg_panel
-                                              elevation:2.5px profile:bevel(2px)
+                                    text {
+                                        content = "WRAP"; h = 10px; size = 7px; weight = 700
+                                        tracking = 0.8px
                                     }
-                                    text "fixed, 1fr, 2fr" size:7px valign:center
-                                }
-                            }
-                        }
+                                    panel {
+                                        inset; grow = 1
 
-                        column w:210px gap:6 {
-                            text "SHRINK" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // Default is 0, unlike CSS: a control that
-                                    // asks for a size means it. The first box
-                                    // gives way; the second does not.
-                                    row gap:4 h:24px {
-                                        stack w:140px shrink:1 radius:2px finish:theme.bg_panel
-                                              elevation:2.5px profile:bevel(2px)
-                                        stack w:70px radius:2px finish:theme.bg
-                                              elevation:2.5px profile:bevel(2px)
-                                    }
-                                    text "only what offers to shrink does" size:7px valign:center
-                                }
-                            }
-                        }
+                                        column {
+                                            pin = 8px; gap = 6px
 
-                        column w:210px gap:6 {
-                            text "WRAP" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    row wrap gap:4 {
-                                        for i in 0 .. 9 {
-                                            stack size:(50, 18) radius:2px finish:theme.bg_panel
-                                                  elevation:2.5px profile:bevel(2px)
+                                            row {
+                                                wrap; gap = 4px
+
+                                                for i in 0 .. 9 {
+                                                    stack {
+                                                        size = (50px, 18px); radius = 2px
+                                                        finish = theme.bg_panel
+                                                        elevation = 2.5px
+                                                        profile = bevel(2px)
+                                                    }
+                                                }
+                                            }
+                                            text {
+                                                content = "a new line rather than an overflow"
+                                                size = 7px; valign = center
+                                            }
                                         }
                                     }
-                                    text "a new line rather than an overflow" size:7px valign:center
                                 }
-                            }
-                        }
+                                column {
+                                    grow = 1; gap = 6px
 
-                        column grow:1 gap:6 {
-                            text "ASPECT" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    row gap:8 align:center {
-                                        stack w:46px square radius:3px finish:theme.bg_panel
-                                              elevation:2.5px profile:bevel(2px)
-                                        stack h:30px aspect:2.5 radius:3px finish:theme.bg_panel
-                                              elevation:2.5px profile:bevel(2px)
+                                    text {
+                                        content = "ASPECT"; h = 10px; size = 7px
+                                        weight = 700; tracking = 0.8px
                                     }
-                                    text "one dimension given, the other derived" size:7px valign:center
-                                }
-                            }
-                        }
-                    }
+                                    panel {
+                                        inset; grow = 1
 
-                    row gap:10 grow:1 {
+                                        column {
+                                            pin = 8px; gap = 6px
 
-                        column w:260px gap:6 {
-                            text "ANCHOR -- CENTRED ON A FRACTION, CLAMPED" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    // The tick-column idiom: the engine knows
-                                    // the parent's height and the label's, so
-                                    // the document declares neither.
-                                    stack grow:1 {
-                                        for m in [
-                                            { text: "0"    at: 0.0  },
-                                            { text: "-12"  at: 0.25 },
-                                            { text: "-24"  at: 0.5  },
-                                            { text: "-48"  at: 0.8  },
-                                            { text: "-inf" at: 1.0  },
-                                        ] {
-                                            text m.text at:(0, 0) w:100% place_y:m.at
-                                                 size:8px align:center
+                                            row {
+                                                gap = 8px; align = center
+
+                                                stack {
+                                                    w = 46px; square; radius = 3px
+                                                    finish = theme.bg_panel
+                                                    elevation = 2.5px; profile = bevel(2px)
+                                                }
+                                                stack {
+                                                    h = 30px; aspect = 2.5; radius = 3px
+                                                    finish = theme.bg_panel
+                                                    elevation = 2.5px; profile = bevel(2px)
+                                                }
+                                            }
+                                            text {
+                                                content = "one dimension given, the other derived"
+                                                size = 7px; valign = center
+                                            }
                                         }
                                     }
-                                    text "the ends sit flush, not half outside" size:7px valign:center
+                                }
+                            }
+                            row {
+                                gap = 10px; grow = 1
+
+                                column {
+                                    w = 260px; gap = 6px
+
+                                    text {
+                                        content = "ANCHOR -- CENTRED ON A FRACTION, CLAMPED"
+                                        h = 10px; size = 7px; weight = 700; tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            // The tick-column idiom: the engine knows
+                                            // the parent's height and the label's, so
+                                            // the document declares neither.
+                                            stack {
+                                                grow = 1
+
+                                                for m in ({ text = "0", at = 0 }, { text = "-12", at = 0.25 }, { text = "-24", at = 0.5 }, { text = "-48", at = 0.8 }, { text = "-inf", at = 1 }) {
+                                                    text {
+                                                        content = m.text; at = (0px, 0px)
+                                                        w = 100pct; place_y = m.at
+                                                        size = 8px; align = center
+                                                    }
+                                                }
+                                            }
+                                            text {
+                                                content = "the ends sit flush, not half outside"
+                                                size = 7px; valign = center
+                                            }
+                                        }
+                                    }
+                                }
+                                column {
+                                    w = 300px; gap = 6px
+
+                                    text {
+                                        content = "ALIGN AND JUSTIFY"; h = 10px; size = 7px
+                                        weight = 700; tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            for j in (start, center, space_between) {
+                                                stack {
+                                                    h = 24px; radius = 2px
+                                                    finish = theme.bg_backdrop
+
+                                                    row {
+                                                        pin = 3px; gap = 4px; justify = j
+                                                        align = center
+
+                                                        for i in 0 .. 3 {
+                                                            stack {
+                                                                size = (30px, 12px)
+                                                                radius = 2px
+                                                                finish = theme.bg_panel
+                                                                elevation = 2.5px
+                                                                profile = bevel(2px)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            text {
+                                                content = "start, centre, space-between"
+                                                size = 7px; valign = center
+                                            }
+                                        }
+                                    }
+                                }
+                                column {
+                                    grow = 1; gap = 6px
+
+                                    text {
+                                        content = "CLIP"; h = 10px; size = 7px; weight = 700
+                                        tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            stack {
+                                                grow = 1; clip; radius = 4px
+                                                finish = theme.bg_backdrop
+
+                                                // Deliberately larger than its parent.
+                                                stack {
+                                                    at = (30px, 12px); size = (300px, 40px)
+                                                    radius = 6px
+                                                    finish = theme.accent_output * (1.5 / 6)
+                                                }
+                                            }
+                                            text {
+                                                content = "clipped to the box, and hit-tested to it too"
+                                                size = 7px; valign = center
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                    } else {
+                        // ---------------------------------------------------------------
+                        // Page 4: controls
+                        // ---------------------------------------------------------------
+                        if model.page == 3 {
+                            row {
+                                pin = 0px; gap = 10px
 
-                        column w:300px gap:6 {
-                            text "ALIGN AND JUSTIFY" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    for j in [start, center, space_between] {
-                                        stack h:24px radius:2px finish:theme.bg_backdrop {
-                                            row pin:3 gap:4 justify:j align:center {
-                                                for i in 0 .. 3 {
-                                                    stack size:(30, 12) radius:2px
-                                                          finish:theme.bg_panel
-                                                          elevation:2.5px profile:bevel(2px)
+                                column {
+                                    w = 165px; gap = 6px
+
+                                    text {
+                                        content = "KNOB"; h = 10px; size = 7px; weight = 700
+                                        tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            row {
+                                                grow = 1; justify = center
+
+                                                knob {
+                                                    id = gain; bind = model.gain
+                                                    label = "INPUT"
+                                                    accent = theme.accent_input; size = 96px
+                                                    range = -36db .. 36db
+                                                }
+                                            }
+                                            text {
+                                                content = "drag, shift for fine, wheel to nudge"
+                                                size = 7px; valign = center
+                                            }
+                                        }
+                                    }
+                                }
+                                column {
+                                    w = 240px; gap = 6px
+
+                                    text {
+                                        content = "SLIDERS"; h = 10px; size = 7px
+                                        weight = 700; tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            // One `for` over a table of parameters. The
+                                            // slot is computed, so four sliders read and
+                                            // write four different places from one line.
+                                            column {
+                                                grow = 1; gap = 2px
+
+                                                for (i, p) in params {
+                                                    slider {
+                                                        id = cfg[i]; bind = model[p.slot]
+                                                        label = p.label; unit = p.unit
+                                                        range = 0 .. p.max
+                                                    }
+                                                }
+                                            }
+                                            text {
+                                                content = "the whole track is the target, not the thumb"
+                                                size = 7px; valign = center
+                                            }
+                                        }
+                                    }
+                                }
+                                column {
+                                    w = 165px; gap = 6px
+
+                                    text {
+                                        content = "DETENTED"; h = 10px; size = 7px
+                                        weight = 700; tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        column {
+                                            pin = 8px; gap = 6px
+
+                                            column {
+                                                grow = 1; justify = center
+
+                                                response_slider {
+                                                    id = detent; bind = model.detent
+                                                }
+                                            }
+                                            text {
+                                                content = "dots are nodes with ids, not painted marks"
+                                                size = 7px; valign = center
+                                            }
+                                        }
+                                    }
+                                }
+                                column {
+                                    grow = 1; gap = 6px
+
+                                    text {
+                                        content = "METERS -- DRIVEN, NOT PAINTED"; h = 10px
+                                        size = 7px; weight = 700; tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        row {
+                                            pin = 8px; gap = 4px
+
+                                            for m in meters {
+                                                stereo_meter {
+                                                    label = m.label; accent = m.accent
+                                                    left = m.left; right = m.right
+                                                    top_down = m.down; marks = db_scale
                                                 }
                                             }
                                         }
                                     }
-                                    text "start, centre, space-between" size:7px valign:center
                                 }
                             }
-                        }
+                        } else {
+                            // ---------------------------------------------------------------
+                            // Page 5: the rig
+                            //
+                            // Every field of `lighting`, on a slider, plus something to look at
+                            // while they move. Nothing here is a rig control in the sense of a
+                            // widget that knows about light: each one is the `slider` page four
+                            // uses, bound to a slot the `lighting` block reads. That is the
+                            // whole mechanism, and it is why this page took no new vocabulary.
+                            // ---------------------------------------------------------------
+                            column {
+                                pin = 0px; gap = 10px
 
-                        column grow:1 gap:6 {
-                            text "CLIP" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:6 {
-                                    stack grow:1 clip radius:4px finish:theme.bg_backdrop {
-                                        // Deliberately larger than its parent.
-                                        stack at:(30, 12) size:(300, 40) radius:6px
-                                              finish:theme.accent_output * (1.5 / 6)
-                                    }
-                                    text "clipped to the box, and hit-tested to it too" size:7px valign:center
-                                }
-                            }
-                        }
-                    }
-                }
+                                row {
+                                    gap = 10px; h = 150px
 
-            // ---------------------------------------------------------------
-            // Page 4: controls
-            // ---------------------------------------------------------------
-            } else if model.page == 3 {
-                row pin:0 gap:10 {
+                                    column {
+                                        w = 290px; gap = 6px
 
-                    column w:165px gap:6 {
-                        text "KNOB" h:10px size:7px weight:700 tracking:0.8
-                        panel inset grow:1 {
-                            column pin:8 gap:6 {
-                                row grow:1 justify:center {
-                                    knob id:gain bind:model.gain label:"INPUT"
-                                         accent:theme.accent_input size:96px
-                                         range:-36db .. 36db
-                                }
-                                text "drag, shift for fine, wheel to nudge" size:7px valign:center
-                            }
-                        }
-                    }
+                                        text {
+                                            content = "KEY"; h = 10px; size = 7px
+                                            weight = 700; tracking = 0.8px
+                                        }
+                                        panel {
+                                            inset; grow = 1
 
-                    column w:240px gap:6 {
-                        text "SLIDERS" h:10px size:7px weight:700 tracking:0.8
-                        panel inset grow:1 {
-                            column pin:8 gap:6 {
-                                // One `for` over a table of parameters. The
-                                // slot is computed, so four sliders read and
-                                // write four different places from one line.
-                                column grow:1 gap:2 {
-                                    for (i, p) in params {
-                                        slider id:cfg[i] bind:model[p.slot]
-                                               label:p.label unit:p.unit
-                                               range:0 .. p.max
-                                    }
-                                }
-                                text "the whole track is the target, not the thumb" size:7px valign:center
-                            }
-                        }
-                    }
+                                            column {
+                                                pin = 8px; gap = 2px
 
-                    column w:165px gap:6 {
-                        text "DETENTED" h:10px size:7px weight:700 tracking:0.8
-                        panel inset grow:1 {
-                            column pin:8 gap:6 {
-                                column grow:1 justify:center {
-                                    response_slider id:detent bind:model.detent
-                                }
-                                text "dots are nodes with ids, not painted marks" size:7px valign:center
-                            }
-                        }
-                    }
-
-                    column grow:1 gap:6 {
-                        text "METERS -- DRIVEN, NOT PAINTED" h:10px size:7px weight:700 tracking:0.8
-                        panel inset grow:1 {
-                            row pin:8 gap:4 {
-                                for m in meters {
-                                    stereo_meter label:m.label accent:m.accent
-                                                 left:m.left right:m.right
-                                                 top_down:m.down marks:db_scale
-                                }
-                            }
-                        }
-                    }
-                }
-
-            // ---------------------------------------------------------------
-            // Page 5: the rig
-            //
-            // Every field of `lighting`, on a slider, plus something to look at
-            // while they move. Nothing here is a rig control in the sense of a
-            // widget that knows about light: each one is the `slider` page four
-            // uses, bound to a slot the `lighting` block reads. That is the
-            // whole mechanism, and it is why this page took no new vocabulary.
-            // ---------------------------------------------------------------
-            } else {
-                column pin:0 gap:10 {
-                    row gap:10 h:150px {
-
-                        column w:290px gap:6 {
-                            text "KEY" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:2 {
-                                    slider id:az bind:model.az
-                                           label:"AZ" unit:"deg" range:-180 .. 180
-                                    slider id:elev bind:model.elev
-                                           label:"EL" unit:"deg" range:10 .. 90
-                                    slider id:key_i bind:model.key_i
-                                           label:"LEVEL" unit:"x" range:0 .. 2
-                                    stack grow:1
-                                    // Raking is what makes relief read, and the
-                                    // frame dims as the key drops because a flat
-                                    // surface receives it by the sine of its
-                                    // elevation. This rig does not renormalize,
-                                    // for the SHADING row's sake, so that shows.
-                                    text "0 lights from above, 90 from the right" size:7px valign:center
-                                }
-                            }
-                        }
-
-                        column w:290px gap:6 {
-                            text "FILL AND TONE" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:2 {
-                                    slider id:amb_i bind:model.amb_i
-                                           label:"AMB" unit:"%" range:0 .. 50
-                                    slider id:exposure bind:model.exposure
-                                           label:"EXP" unit:"x" range:0 .. 2
-                                    slider id:spec_i bind:model.spec_i
-                                           label:"SPEC" unit:"x" range:0 .. 2
-                                    slider id:relief_i bind:model.relief_i
-                                           label:"RELIEF" unit:"x" range:0 .. 2
-                                    stack grow:1
-                                    text "relief 0 faces every normal front" size:7px valign:center
-                                }
-                            }
-                        }
-
-                        column grow:1 gap:6 {
-                            text "OCCLUSION AND BLOOM" h:10px size:7px weight:700 tracking:0.8
-                            panel inset grow:1 {
-                                column pin:8 gap:2 {
-                                    slider id:ao_i bind:model.ao_i
-                                           label:"AO" unit:"x" range:0 .. 1.5
-                                    slider id:ao_r bind:model.ao_r
-                                           label:"AO R" unit:"px" range:0 .. 8
-                                    slider id:bloom_i bind:model.bloom_i
-                                           label:"BLOOM" unit:"%" range:0 .. 50
-                                    slider id:bloom_t bind:model.bloom_t
-                                           label:"THRESH" unit:"x" range:0 .. 2
-                                    slider id:bloom_r bind:model.bloom_r
-                                           label:"BLM R" unit:"px" range:0 .. 48
-                                }
-                            }
-                        }
-                    }
-
-                    // The specimens. Four groups, each the shortest thing that
-                    // answers one of the sliders above: relief for the key and
-                    // the normals, metal for the specular, emitters for the
-                    // bloom, and steps for the occlusion.
-                    column grow:1 gap:6 {
-                        text "WHAT THEY ACT ON" h:10px size:7px weight:700 tracking:0.8
-                        panel inset grow:1 {
-                            row pin:10 gap:10 align:center justify:space_between {
-
-                                column gap:4 align:center {
-                                    row gap:6 {
-                                        for r in [
-                                            { p: flat        e:  3  d: 5  },
-                                            { p: dome        e:  6  d: 22 },
-                                            { p: bevel(4px)  e:  4  d: 5  },
-                                            { p: bevel(4px)  e: -4  d: 5  },
-                                            { p: groove(2px) e: -1  d: 5  },
-                                        ] {
-                                            stack size:(44, 44) radius:r.d
-                                                  finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
-                                                  
-                                                  elevation:r.e profile:r.p
+                                                slider {
+                                                    id = az; bind = model.az; label = "AZ"
+                                                    unit = "deg"; range = -180 .. 180
+                                                }
+                                                slider {
+                                                    id = elev; bind = model.elev
+                                                    label = "EL"; unit = "deg"
+                                                    range = 10 .. 90
+                                                }
+                                                slider {
+                                                    id = key_i; bind = model.key_i
+                                                    label = "LEVEL"; unit = "x"
+                                                    range = 0 .. 2
+                                                }
+                                                stack { grow = 1 }
+                                                // Raking is what makes relief read, and the
+                                                // frame dims as the key drops because a flat
+                                                // surface receives it by the sine of its
+                                                // elevation. This rig does not renormalize,
+                                                // for the SHADING row's sake, so that shows.
+                                                text {
+                                                    content = "0 lights from above, 90 from the right"
+                                                    size = 7px; valign = center
+                                                }
+                                            }
                                         }
                                     }
-                                    text "relief, and the key that shows it" size:7px
-                                }
+                                    column {
+                                        w = 290px; gap = 6px
 
-                                column gap:4 align:center {
-                                    row gap:6 {
-                                        for m in [
-                                            { c: aluminium.albedo mat: bare_aluminium },
-                                            { c: steel.albedo     mat: polished_metal },
-                                            { c: gold.albedo      mat: turned_metal   },
-                                        ] {
-                                            stack size:(44, 44) radius:22px finish:{albedo:m.c material:m.mat}
-                                                  elevation:4px profile:dome
+                                        text {
+                                            content = "FILL AND TONE"; h = 10px; size = 7px
+                                            weight = 700; tracking = 0.8px
+                                        }
+                                        panel {
+                                            inset; grow = 1
+
+                                            column {
+                                                pin = 8px; gap = 2px
+
+                                                slider {
+                                                    id = amb_i; bind = model.amb_i
+                                                    label = "AMB"; unit = "%"
+                                                    range = 0 .. 50
+                                                }
+                                                slider {
+                                                    id = exposure; bind = model.exposure
+                                                    label = "EXP"; unit = "x"
+                                                    range = 0 .. 2
+                                                }
+                                                slider {
+                                                    id = spec_i; bind = model.spec_i
+                                                    label = "SPEC"; unit = "x"
+                                                    range = 0 .. 2
+                                                }
+                                                slider {
+                                                    id = relief_i; bind = model.relief_i
+                                                    label = "RELIEF"; unit = "x"
+                                                    range = 0 .. 2
+                                                }
+                                                stack { grow = 1 }
+                                                text {
+                                                    content = "relief 0 faces every normal front"
+                                                    size = 7px; valign = center
+                                                }
+                                            }
                                         }
                                     }
-                                    text "specular" size:7px
-                                }
+                                    column {
+                                        grow = 1; gap = 6px
 
-                                column gap:4 align:center {
-                                    row gap:6 {
-                                        for d in drives {
-                                            stack size:(38, 44) radius:4px
-                                                  finish:theme.accent_input * (d / 6)
+                                        text {
+                                            content = "OCCLUSION AND BLOOM"; h = 10px
+                                            size = 7px; weight = 700; tracking = 0.8px
+                                        }
+                                        panel {
+                                            inset; grow = 1
+
+                                            column {
+                                                pin = 8px; gap = 2px
+
+                                                slider {
+                                                    id = ao_i; bind = model.ao_i
+                                                    label = "AO"; unit = "x"
+                                                    range = 0 .. 1.5
+                                                }
+                                                slider {
+                                                    id = ao_r; bind = model.ao_r
+                                                    label = "AO R"; unit = "px"
+                                                    range = 0 .. 8
+                                                }
+                                                slider {
+                                                    id = bloom_i; bind = model.bloom_i
+                                                    label = "BLOOM"; unit = "%"
+                                                    range = 0 .. 50
+                                                }
+                                                slider {
+                                                    id = bloom_t; bind = model.bloom_t
+                                                    label = "THRESH"; unit = "x"
+                                                    range = 0 .. 2
+                                                }
+                                                slider {
+                                                    id = bloom_r; bind = model.bloom_r
+                                                    label = "BLM R"; unit = "px"
+                                                    range = 0 .. 48
+                                                }
+                                            }
                                         }
                                     }
-                                    text "bloom, past diffuse white" size:7px
                                 }
+                                // The specimens. Four groups, each the shortest thing that
+                                // answers one of the sliders above: relief for the key and
+                                // the normals, metal for the specular, emitters for the
+                                // bloom, and steps for the occlusion.
+                                column {
+                                    grow = 1; gap = 6px
 
-                                column gap:4 align:center {
-                                    row gap:10 align:center {
-                                        for e in [1, 4, 9, 14] {
-                                            stack size:(26, 44) radius:3px
-                                                  finish:theme.bg_panel elevation:e
+                                    text {
+                                        content = "WHAT THEY ACT ON"; h = 10px; size = 7px
+                                        weight = 700; tracking = 0.8px
+                                    }
+                                    panel {
+                                        inset; grow = 1
+
+                                        row {
+                                            pin = 10px; gap = 10px; align = center
+                                            justify = space_between
+
+                                            column {
+                                                gap = 4px; align = center
+
+                                                row {
+                                                    gap = 6px
+
+                                                    for r in ({ p = flat, e = 3px, d = 5px }, { p = dome, e = 6px, d = 22px }, { p = bevel(4px), e = 4px, d = 5px }, { p = bevel(4px), e = -4px, d = 5px }, { p = groove(2px), e = -1px, d = 5px }) {
+                                                        stack {
+                                                            size = (44px, 44px)
+                                                            radius = r.d
+                                                            finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+                                                            elevation = r.e; profile = r.p
+                                                        }
+                                                    }
+                                                }
+                                                text {
+                                                    content = "relief, and the key that shows it"
+                                                    size = 7px
+                                                }
+                                            }
+                                            column {
+                                                gap = 4px; align = center
+
+                                                row {
+                                                    gap = 6px
+
+                                                    for m in ({ c = aluminium.albedo, mat = bare_aluminium }, { c = steel.albedo, mat = polished_metal }, { c = gold.albedo, mat = turned_metal }) {
+                                                        stack {
+                                                            size = (44px, 44px)
+                                                            radius = 22px
+                                                            finish = { albedo = m.c, material = m.mat }
+                                                            elevation = 4px; profile = dome
+                                                        }
+                                                    }
+                                                }
+                                                text { content = "specular"; size = 7px }
+                                            }
+                                            column {
+                                                gap = 4px; align = center
+
+                                                row {
+                                                    gap = 6px
+
+                                                    for d in drives {
+                                                        stack {
+                                                            size = (38px, 44px)
+                                                            radius = 4px
+                                                            finish = theme.accent_input * (d / 6)
+                                                        }
+                                                    }
+                                                }
+                                                text {
+                                                    content = "bloom, past diffuse white"
+                                                    size = 7px
+                                                }
+                                            }
+                                            column {
+                                                gap = 4px; align = center
+
+                                                row {
+                                                    gap = 10px; align = center
+
+                                                    for e in (1px, 4px, 9px, 14px) {
+                                                        stack {
+                                                            size = (26px, 44px)
+                                                            radius = 3px
+                                                            finish = theme.bg_panel
+                                                            elevation = e
+                                                        }
+                                                    }
+                                                }
+                                                text {
+                                                    content = "occlusion, and what casts it"
+                                                    size = 7px
+                                                }
+                                            }
                                         }
                                     }
-                                    text "occlusion, and what casts it" size:7px
                                 }
                             }
                         }
@@ -938,10 +1411,13 @@ scene 900 x 560 finish:theme.bg_backdrop {
                 }
             }
         }
+        row {
+            h = 16px; gap = 8px; align = center
 
-        row h:16px gap:8 align:center {
-            text "drag a knob or slider, click a tab, wheel over a control"
-                 size:8px valign:center
+            text {
+                content = "drag a knob or slider, click a tab, wheel over a control"
+                size = 8px; valign = center
+            }
         }
     }
 }

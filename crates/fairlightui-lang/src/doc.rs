@@ -7,7 +7,7 @@ use fairlightui_core::display;
 use fairlightui_core::geom::Size;
 use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
-use fairlightui_core::node::{Id, Layout, Node};
+use fairlightui_core::node::{Dim, Id, Layout, Node};
 use fairlightui_core::material::{Grain, Material, MaterialTable};
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
@@ -17,7 +17,7 @@ use crate::ast;
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::env::{Env, Model, eval};
-use crate::lex::Unit;
+use crate::unit::Unit;
 use crate::props::{Entry, Props};
 use crate::value::Value;
 
@@ -57,6 +57,15 @@ pub struct Document {
     /// Mistakes that were repaired rather than raised, each kept until the
     /// host asks for it and never offered twice.
     warnings: RefCell<Warnings>,
+}
+
+/// What to say about a number written in the wrong unit, or none.
+fn unit_wanted(p: &ast::Prop, wanted: &str, had: Unit) -> Diag {
+    let had = match had {
+        Unit::None => "a bare number".to_string(),
+        other => format!("in {}", other.as_str()),
+    };
+    Diag::new(p.value.span, format!("`{}` is {wanted}, and this is {had}", p.name))
 }
 
 impl Document {
@@ -153,9 +162,21 @@ impl Document {
                         m.grain = match &v {
                             Value::Name(n) if &**n == "radial" => Grain::Radial,
                             Value::Name(n) if &**n == "linear" => Grain::Linear(0.0),
-                            Value::Call(n, a) if &**n == "linear" => {
-                                Grain::Linear(a.first().and_then(Value::as_num).unwrap_or(0.0))
-                            }
+                            Value::Call(n, a) if &**n == "linear" => match a.first() {
+                                Some(Value::Num(x, u)) if u.is_angle() => {
+                                    Grain::Linear(u.to_radians(*x))
+                                }
+                                Some(Value::Num(_, u)) => {
+                                    return Err(unit_wanted(p, "an angle, as `90deg`", *u));
+                                }
+                                None => Grain::Linear(0.0),
+                                _ => {
+                                    return Err(Diag::new(
+                                        p.value.span,
+                                        "a grain's direction is an angle",
+                                    ));
+                                }
+                            },
                             _ => {
                                 return Err(Diag::new(
                                     p.value.span,
@@ -205,7 +226,7 @@ impl Document {
             // Resolved here rather than at each use so that a colour outside
             // the physical range is reported once, where it is written.
             let v = eval(e, env)?;
-            let props = self.props("palette", e.span, &[], &[], env)?;
+            let props = self.props("palette", e.span, &[], env)?;
             let f = props.finish_value(&v, e.span, name)?;
             self.drain(&props);
             env.push(name, Value::Finish(f));
@@ -217,10 +238,19 @@ impl Document {
         Ok(())
     }
 
+    /// A scene's own size, which is a length in pixels: a fraction of the
+    /// parent is meaningless when there is no parent.
+    fn viewport_px(d: Dim, span: Span) -> Result<f32, Diag> {
+        match d {
+            Dim::Px(v) => Ok(v),
+            _ => Err(Diag::new(span, "a `scene`'s size is in pixels")),
+        }
+    }
+
     /// The rig this frame is lit by.
     ///
     /// Evaluated per frame against the same scope the tree gets, so a field
-    /// may read the model: `key_intensity: if model.key { 1.05 } else { 0 }`
+    /// may read the model: `key_intensity = if model.key { 1.05 } else { 0 }`
     /// is a switch on the shading chain, written in the document rather than
     /// built into the host. That is a *read*, so the model still has exactly
     /// one writer.
@@ -234,23 +264,36 @@ impl Document {
         let mut normalize = false;
         for p in &self.ast.lighting {
             let v = eval(&p.value, env)?;
-            let num = || {
-                v.as_num()
-                    .ok_or_else(|| Diag::new(p.value.span, format!("`{}` is a number", p.name)))
+            // A rig field is a bare number, an angle or a length, and which
+            // it is is not something a reader should have to remember.
+            let num = || match &v {
+                Value::Num(x, Unit::None) => Ok(*x),
+                Value::Num(_, u) => Err(unit_wanted(p, "a number with no unit", *u)),
+                _ => Err(Diag::new(p.value.span, format!("`{}` is a number", p.name))),
+            };
+            let degrees = || match &v {
+                Value::Num(x, u) if u.is_angle() => Ok(u.to_radians(*x).to_degrees()),
+                Value::Num(_, u) => Err(unit_wanted(p, "an angle, as `55deg`", *u)),
+                _ => Err(Diag::new(p.value.span, format!("`{}` is an angle", p.name))),
+            };
+            let pixels = || match &v {
+                Value::Num(x, Unit::Px) => Ok(*x),
+                Value::Num(_, u) => Err(unit_wanted(p, "a length, as `2px`", *u)),
+                _ => Err(Diag::new(p.value.span, format!("`{}` is a length", p.name))),
             };
             match p.name.as_str() {
-                "key_azimuth" => rig.key_azimuth_deg = num()?,
-                "key_elevation" => rig.key_elevation_deg = num()?,
+                "key_azimuth" => rig.key_azimuth_deg = degrees()?,
+                "key_elevation" => rig.key_elevation_deg = degrees()?,
                 "key_intensity" => rig.key_intensity = num()?,
                 "ambient" => rig.ambient = num()?,
                 "exposure" => rig.exposure = num()?,
                 "specular" => rig.specular = num()?,
                 "relief" => rig.relief = num()?,
                 "ao_strength" => rig.ao_strength = num()?,
-                "ao_radius" => rig.ao_radius = num()?,
+                "ao_radius" => rig.ao_radius = pixels()?,
                 "bloom_strength" => rig.bloom_strength = num()?,
                 "bloom_threshold" => rig.bloom_threshold = num()?,
-                "bloom_radius" => rig.bloom_radius = num()?,
+                "bloom_radius" => rig.bloom_radius = pixels()?,
                 // Rebalance the key and the ambient so a flat surface returns
                 // its albedo unchanged, which is what lets a palette be picked
                 // by eye. `Lighting::STUDIO` already is, so on a rig written in
@@ -297,12 +340,21 @@ impl Document {
         // something a document can drive.
         let lighting = self.rig(&env)?;
 
-        let w = eval(&scene.width, &env)?.as_num().unwrap_or(0.0);
-        let h = eval(&scene.height, &env)?.as_num().unwrap_or(0.0);
-
         let mut builder = Builder::new();
         let mut err = None;
-        let root_props = self.props("scene", scene.span, &scene.props, &[], &env)?;
+        let root_props = self.props("scene", scene.span, &scene.props, &env)?;
+        // The scene is an element like any other, so the size it declares is a
+        // property rather than a header. `scene 840 x 340` was a special form
+        // in the grammar and is `size = (840px, 340px)` now.
+        let (w, h) = match root_props.opt_pair("size")? {
+            Some((w, h)) => {
+                (Self::viewport_px(w, scene.span)?, Self::viewport_px(h, scene.span)?)
+            }
+            None => {
+                return Err(Diag::new(scene.span, "a `scene` declares its `size`")
+                    .note("`scene { size = (840px, 340px) }`"));
+            }
+        };
         let root_style = build::style_of(&root_props, Layout::Stack)?.fill();
         let mut root = Node::new(root_style);
         if let Some(f) = root_props.opt_finish("finish")? {
@@ -331,7 +383,7 @@ impl Document {
     ///
     /// A registry widget declares its own `Actions` -- the Rust `knob` is
     /// always adjustable, because in Rust a caller who builds one means it.
-    /// In a document the question is settled by whether a `bind:` named a slot
+    /// In a document the question is settled by whether a `bind` named a slot
     /// to write, and that cannot be known while the widget is being built:
     /// `bind` sits on the element, the actions sit on a node several levels
     /// inside it. So it is decided here, over the finished tree, in one place.
@@ -408,17 +460,13 @@ impl Document {
                 .note(format!("available: {}", build::ELEMENTS.join(" "))));
         };
 
-        // `bind:` is resolved from the AST rather than the value, because what
+        // `bind` is resolved from the AST rather than the value, because what
         // is wanted is the slot's *name* and evaluating it would give its
-        // contents. This is the whole data model: `bind:` names the slot a
+        // contents. This is the whole data model: `bind` names the slot a
         // control reads for its display and writes when the user acts.
         let bound = self.bind_of(e, env)?;
 
-        let mut args = Vec::with_capacity(e.args.len());
-        for a in &e.args {
-            args.push((eval(a, env)?, a.span));
-        }
-        let props = self.props(&e.name, e.span, &e.props, &args, env)?;
+        let props = self.props(&e.name, e.span, &e.props, env)?;
 
         // Recording the binding before building means a widget that fails
         // still leaves nothing behind, since the whole frame is discarded.
@@ -454,7 +502,7 @@ impl Document {
         }
     }
 
-    /// Resolve `bind:` to a slot name and the value it holds.
+    /// Resolve `bind` to a slot name and the value it holds.
     fn bind_of(&self, e: &ast::Element, env: &Env<'_>) -> Result<Bound, Diag> {
         let Some(prop) = e.props.iter().find(|p| p.name == "bind") else {
             return Ok(Bound::default());
@@ -481,7 +529,7 @@ impl Document {
             }
             _ => {
                 return Err(Diag::new(prop.value.span, "`bind` names a model slot")
-                    .note("it is written `bind:model.attack` or `bind:model[p.slot]`"));
+                    .note("it is written `bind = model.attack` or `bind = model[p.slot]`"));
             }
         };
 
@@ -490,7 +538,7 @@ impl Document {
                 .did_you_mean(&slot, self.model.names().map(str::to_string))
         })?;
 
-        // `value:` on an activatable control is the payload an activation
+        // `value` on an activatable control is the payload an activation
         // writes, not what the control displays -- "activate" carries none.
         let payload = match e.props.iter().find(|p| p.name == "value") {
             Some(p) if e.name == "button" => Some(eval(&p.value, env)?),
@@ -505,7 +553,6 @@ impl Document {
         element: &str,
         span: Span,
         props: &[ast::Prop],
-        args: &[(Value, Span)],
         env: &Env<'_>,
     ) -> Result<Props, Diag> {
         let mut entries = Vec::with_capacity(props.len());
@@ -517,8 +564,7 @@ impl Document {
                 span: p.value.span,
             });
         }
-        let out =
-            Props::new(element, span, entries, args.to_vec(), self.materials.clone());
+        let out = Props::new(element, span, entries, self.materials.clone());
         // `bind` is the document's business rather than the element's, so it
         // is marked read before the element ever sees the bag.
         out.claim("bind");

@@ -1,0 +1,88 @@
+//! What a number is measured in.
+//!
+//! A number in a position that has a unit writes it, and a number in a
+//! position that has none must not: `w = 200px` and `grow = 1`, never the
+//! other way round. A bare number used to mean logical pixels wherever a
+//! length was wanted, which is a rule a reader has to carry rather than
+//! something a line tells them.
+//!
+//! Units survive arithmetic — `100px * 1.28` is `128px` — so a computed length
+//! carries its unit from whichever operand had one and nothing has to be
+//! written on it.
+
+/// The suffix written onto a number's digits.
+///
+/// [`Unit::None`] is a quantity with no unit at all: a share, a ratio, a font
+/// weight, a normalized position. It is not "pixels by default".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unit {
+    None,
+    Px,
+    Pct,
+    Db,
+    Deg,
+    /// Radians, for an angle written the way `sin` and `cos` read one.
+    Rad,
+}
+
+impl Unit {
+    /// The suffix a literal was written with, or `None` for a word that is not
+    /// a unit this language knows.
+    pub fn from_suffix(s: &str) -> Option<Unit> {
+        Some(match s {
+            "px" => Unit::Px,
+            "pct" => Unit::Pct,
+            "db" => Unit::Db,
+            "deg" => Unit::Deg,
+            "rad" => Unit::Rad,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Unit::None => "",
+            Unit::Px => "px",
+            Unit::Pct => "pct",
+            Unit::Db => "db",
+            Unit::Deg => "deg",
+            Unit::Rad => "rad",
+        }
+    }
+
+    /// Whether this is a length, which is what a box's measurements take.
+    pub fn is_length(self) -> bool {
+        matches!(self, Unit::Px | Unit::Pct)
+    }
+
+    pub fn is_angle(self) -> bool {
+        matches!(self, Unit::Deg | Unit::Rad)
+    }
+
+    /// The angle in radians, which is what every trigonometric function and
+    /// the renderer's grain want.
+    pub fn to_radians(self, v: f32) -> f32 {
+        match self {
+            Unit::Deg => v * std::f32::consts::PI / 180.0,
+            _ => v,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_suffix_that_is_not_a_unit_is_not_one() {
+        assert_eq!(Unit::from_suffix("px"), Some(Unit::Px));
+        assert_eq!(Unit::from_suffix("em"), None);
+    }
+
+    #[test]
+    fn a_right_angle_is_a_right_angle_either_way() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        assert!((Unit::Deg.to_radians(90.0) - quarter).abs() < 1e-6);
+        assert!((Unit::Rad.to_radians(quarter) - quarter).abs() < 1e-6);
+    }
+}

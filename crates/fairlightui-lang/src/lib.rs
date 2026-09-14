@@ -8,9 +8,9 @@ pub mod build;
 pub mod diag;
 pub mod doc;
 pub mod env;
-pub mod lex;
 pub mod parse;
 pub mod props;
+pub mod unit;
 pub mod value;
 
 pub use doc::{Document, Hosted};

@@ -9,13 +9,13 @@ use fairlightui_widgets::theme;
 
 use crate::ast::{Expr, ExprKind};
 use crate::diag::{Diag, Span};
-use crate::lex::Unit;
+use crate::unit::Unit;
 use crate::value::{Value, format_num};
 
 /// The state a document owns, or the state an application binds it against.
 ///
 /// A flat map of slot name to value. The document is the single writer through
-/// `bind:`, and nothing else in a document writes anything.
+/// `bind`, and nothing else in a document writes anything.
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     slots: Vec<(String, Value)>,
@@ -263,14 +263,26 @@ fn number(e: &Expr, env: &Env<'_>) -> Result<f32, Diag> {
     v.as_num().ok_or_else(|| Diag::new(e.span, format!("expected a number, found {}", v.kind())))
 }
 
+/// An angle in radians, however it was written.
+///
+/// A bare number is refused: an angle has a unit, and which one it was meant
+/// to be in is the whole question.
+fn angle(e: &Expr, env: &Env<'_>) -> Result<f32, Diag> {
+    match eval(e, env)? {
+        Value::Num(v, u) if u.is_angle() => Ok(u.to_radians(v)),
+        Value::Num(..) => Err(Diag::new(e.span, "this is an angle, so it wants `deg` or `rad`")),
+        other => Err(Diag::new(e.span, format!("expected an angle, found {}", other.kind()))),
+    }
+}
+
 fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Value, Diag> {
     // Short-circuit before evaluating the right side.
-    if op == "&&" || op == "||" {
+    if op == "and" || op == "or" {
         let a = eval(l, env)?;
         let a = a
             .as_bool()
             .ok_or_else(|| Diag::new(l.span, format!("expected true or false, found {}", a.kind())))?;
-        if (op == "&&" && !a) || (op == "||" && a) {
+        if (op == "and" && !a) || (op == "or" && a) {
             return Ok(Value::Bool(a));
         }
         let b = eval(r, env)?;
@@ -388,7 +400,23 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
         return Ok(Value::Call(Arc::from(name), Arc::from(vs?)));
     }
 
+    let vs: Vec<Value> = args.iter().map(|a| eval(a, env)).collect::<Result<_, _>>()?;
     let n: Vec<f32> = args.iter().map(|a| number(a, env)).collect::<Result<_, _>>()?;
+    // A function that picks or blends between numbers gives back what they
+    // were measured in: `lerp(-180deg, 180deg, t)` is an angle, and the rig
+    // that reads it says so. The two that are not measurements say so below.
+    let unit = vs
+        .iter()
+        .find_map(|v| match v {
+            Value::Num(_, u) if *u != Unit::None => Some(*u),
+            _ => None,
+        })
+        .unwrap_or(Unit::None);
+    let unit = match name {
+        // A ratio and a root are not in the units of what went in.
+        "sin" | "cos" | "sqrt" => Unit::None,
+        _ => unit,
+    };
     let want = |k: usize| -> Result<(), Diag> {
         if n.len() == k {
             Ok(())
@@ -396,7 +424,8 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             Err(Diag::new(span, format!("`{name}` takes {k} arguments, given {}", n.len())))
         }
     };
-    Ok(Value::num(match name {
+    Ok(Value::Num(
+        match name {
         "lerp" => {
             want(3)?;
             n[0] + (n[1] - n[0]) * n[2]
@@ -425,20 +454,25 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             want(1)?;
             n[0].round()
         }
+        // An angle, in whatever unit it was written. `deg` is a unit rather
+        // than a tag now, so the conversion belongs to whoever consumes the
+        // number instead of being written out at the call site.
         "sin" => {
             want(1)?;
-            n[0].sin()
+            angle(&args[0], env)?.sin()
         }
         "cos" => {
             want(1)?;
-            n[0].cos()
+            angle(&args[0], env)?.cos()
         }
         "sqrt" => {
             want(1)?;
             n[0].sqrt()
         }
         _ => unreachable!("checked against FUNCTIONS"),
-    }))
+        },
+        unit,
+    ))
 }
 
 #[cfg(test)]
@@ -547,7 +581,7 @@ mod tests {
     fn conditionals_choose_without_evaluating_the_other_side() {
         // The other arm would fail if it were evaluated, which is the point.
         assert_eq!(ev("if true { 1 } else { nope.field }").as_num(), Some(1.0));
-        assert!(matches!(ev("false && nope.field"), Value::Bool(false)));
+        assert!(matches!(ev("false and nope.field"), Value::Bool(false)));
     }
 
     #[test]

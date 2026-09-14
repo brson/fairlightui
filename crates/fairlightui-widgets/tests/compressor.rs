@@ -91,7 +91,7 @@ fn view(state: &State, viewport: Size) -> (Builder, f32) {
             Node::fill(Style::column().at(dx, dy).size(dev_w, dev_h).gap(1.0 * s).clip(), theme::BG),
             |b| {
                 // The view stack. All three modes are built; only one is
-                // visible. Slint needed `visible:` rather than `if` to keep
+                // visible. Slint needed `visible` rather than `if` to keep
                 // element ids reachable; here ids are values, so this is
                 // simply which subtree is drawn.
                 b.child(Node::new(Style::stack().grow(1.0)), |b| {

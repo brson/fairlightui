@@ -18,7 +18,7 @@ use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Str, TextAlign, TextValign};
 
 use crate::diag::{Diag, Span};
-use crate::lex::Unit;
+use crate::unit::Unit;
 use crate::value::{Value, format_num};
 
 /// The warning for a colour brighter than a surface can be, and the number
@@ -60,7 +60,6 @@ pub struct Entry {
 
 pub struct Props {
     pub entries: Vec<Entry>,
-    pub args: Vec<(Value, Span)>,
     /// The element's own name and span, for errors about the element itself.
     pub element: String,
     pub span: Span,
@@ -77,13 +76,11 @@ impl Props {
         element: impl Into<String>,
         span: Span,
         entries: Vec<Entry>,
-        args: Vec<(Value, Span)>,
         materials: MaterialTable,
     ) -> Self {
         let used = RefCell::new(vec![false; entries.len()]);
         Props {
             entries,
-            args,
             element: element.into(),
             span,
             used,
@@ -149,10 +146,18 @@ impl Props {
 
     // -- scalars ----------------------------------------------------------
 
+    /// A number with no unit: a share, a ratio, a weight, a position in a
+    /// range. A unit here is as wrong as a missing one on a length.
     pub fn opt_f32(&self, name: &str) -> Result<Option<f32>, Diag> {
-        match self.find(name) {
-            None => Ok(None),
-            Some(e) => e.value.as_num().map(Some).ok_or_else(|| self.wrong(e, "a number")),
+        let Some(e) = self.find(name) else { return Ok(None) };
+        match &e.value {
+            Value::Num(v, Unit::None) => Ok(Some(*v)),
+            Value::Num(_, u) => Err(Diag::new(
+                e.span,
+                format!("`{name}` is a number with no unit, and this is in {}", u.as_str()),
+            )
+            .note(format!("write it as a bare number: `{name} = 1`"))),
+            _ => Err(self.wrong(e, "a number")),
         }
     }
 
@@ -162,6 +167,47 @@ impl Props {
 
     pub fn req_f32(&self, name: &str) -> Result<f32, Diag> {
         self.opt_f32(name)?.ok_or_else(|| self.missing(name, "a number"))
+    }
+
+    /// A length in logical pixels.
+    ///
+    /// The unit is written, always. A bare number used to mean pixels here,
+    /// which is a rule a reader has to carry rather than something the line
+    /// tells them, and it made `grow = 1` and `gap = 1` look alike.
+    pub fn opt_len(&self, name: &str) -> Result<Option<f32>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        match &e.value {
+            Value::Num(v, Unit::Px) => Ok(Some(*v)),
+            Value::Num(_, u) => Err(self.wrong_unit(name, e.span, *u)),
+            _ => Err(self.wrong(e, "a length")),
+        }
+    }
+
+    pub fn len_or(&self, name: &str, default: f32) -> Result<f32, Diag> {
+        Ok(self.opt_len(name)?.unwrap_or(default))
+    }
+
+    /// An angle, in radians, however it was written.
+    pub fn opt_angle(&self, name: &str) -> Result<Option<f32>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        match &e.value {
+            Value::Num(v, u) if u.is_angle() => Ok(Some(u.to_radians(*v))),
+            Value::Num(_, u) => Err(Diag::new(
+                e.span,
+                format!("`{name}` is an angle, and this is {}", written_as(*u)),
+            )
+            .note("an angle is written `55deg` or `1.5rad`")),
+            _ => Err(self.wrong(e, "an angle")),
+        }
+    }
+
+    pub fn angle_or(&self, name: &str, default: f32) -> Result<f32, Diag> {
+        Ok(self.opt_angle(name)?.unwrap_or(default))
+    }
+
+    fn wrong_unit(&self, name: &str, span: Span, had: Unit) -> Diag {
+        Diag::new(span, format!("`{name}` is a length, and this is {}", written_as(had)))
+            .note(format!("write the unit: `{name} = 8px`"))
     }
 
     pub fn bool_or(&self, name: &str, default: bool) -> Result<bool, Diag> {
@@ -176,7 +222,7 @@ impl Props {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::Str(s) => Ok(Some(s.clone())),
-                // A bare name reads as its own text, so `text:MAIN` works and
+                // A bare name reads as its own text, so `text = MAIN` works and
                 // a `for` over a list of names needs no quoting.
                 Value::Name(n) => Ok(Some(Str::from(n.to_string()))),
                 Value::Num(v, _) => Ok(Some(Str::from(format_num(*v)))),
@@ -189,15 +235,6 @@ impl Props {
         Ok(self.opt_str(name)?.unwrap_or_default())
     }
 
-    /// The element's single positional argument, if it has one.
-    pub fn arg_str(&self) -> Option<Str> {
-        match self.args.first() {
-            Some((Value::Str(s), _)) => Some(s.clone()),
-            Some((Value::Name(n), _)) => Some(Str::from(n.to_string())),
-            Some((Value::Num(v, _), _)) => Some(Str::from(format_num(*v))),
-            _ => None,
-        }
-    }
 
     // -- lengths ----------------------------------------------------------
 
@@ -210,16 +247,21 @@ impl Props {
         }
     }
 
-    /// One, two or four edge lengths: `padding:6`, `padding:(8, 4)`,
-    /// `pin:(6, 6, 6, 0)`.
+    /// One, two or four edge lengths: `padding = 6px`, `padding = (8px, 4px)`,
+    /// `pin = (6px, 6px, 6px, 0px)`.
     pub fn opt_edges(&self, name: &str) -> Result<Option<Edges>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
+        let px = |v: &Value| match v {
+            Value::Num(x, Unit::Px) => Ok(*x),
+            Value::Num(_, u) => Err(self.wrong_unit(name, e.span, *u)),
+            _ => Err(self.wrong(e, "edge lengths")),
+        };
         let n: Vec<f32> = match &e.value {
-            Value::Num(v, _) => vec![*v],
+            Value::Num(..) => vec![px(&e.value)?],
             Value::List(xs) => {
                 let mut out = Vec::with_capacity(xs.len());
                 for x in xs.iter() {
-                    out.push(x.as_num().ok_or_else(|| self.wrong(e, "edge lengths"))?);
+                    out.push(px(x)?);
                 }
                 out
             }
@@ -238,7 +280,7 @@ impl Props {
         }))
     }
 
-    /// A pair, for `size:(40, 40)`.
+    /// A pair, for `size = (40px, 40px)`.
     pub fn opt_pair(&self, name: &str) -> Result<Option<(Dim, Dim)>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
@@ -247,7 +289,7 @@ impl Props {
                 let b = dim_of(&xs[1]).ok_or_else(|| self.wrong(e, "two lengths"))?;
                 Ok(Some((a, b)))
             }
-            // `size:40` is a square, which is what every knob call site means.
+            // `size = 40px` is a square, which is what every knob call site means.
             Value::Num(..) => {
                 let d = dim_of(&e.value).expect("a number is a length");
                 Ok(Some((d, d)))
@@ -280,7 +322,7 @@ impl Props {
     }
 
     /// The same, for a finish written somewhere other than a property of its
-    /// own: inside a `border:` or `stroke:` tuple.
+    /// own: inside a `border` or `stroke` tuple.
     pub fn finish_value(&self, v: &Value, span: Span, name: &str) -> Result<Finish, Diag> {
         match v {
             Value::Finish(f) => Ok(*f),
@@ -392,7 +434,7 @@ impl Props {
             Diag::warning(span, format!("no material named `{text}`"))
                 .did_you_mean(&text, self.materials.iter().map(|m| m.name.to_string()))
                 .note(
-                    "shading it as though no `material:` were given, so the rest of the \
+                    "shading it as though no `material` were given, so the rest of the \
                      scene still shows",
                 )
                 .note(format!(
@@ -411,7 +453,7 @@ impl Props {
         let Some(e) = self.find(name) else { return Ok(None) };
         let bad = || {
             Diag::new(e.span, format!("`{name}` is flat, dome, bevel(w) or groove(w)"))
-                .note("the sign lives on `elevation`: a bevel with a negative elevation is a recess")
+                .note("the sign lives on `elevation` a bevel with a negative elevation is a recess")
         };
         match &e.value {
             Value::Name(n) => match &**n {
@@ -420,7 +462,18 @@ impl Props {
                 _ => Err(bad()),
             },
             Value::Call(n, args) => {
-                let w = args.first().and_then(Value::as_num).ok_or_else(bad)?;
+                // The ramp is a length, so it writes `px` like every other.
+                let w = match args.first() {
+                    Some(Value::Num(v, Unit::Px)) => *v,
+                    Some(Value::Num(_, u)) => {
+                        return Err(Diag::new(
+                            e.span,
+                            format!("a profile's width is a length, and this is {}", written_as(*u)),
+                        )
+                        .note("write the unit: `bevel(2px)`"));
+                    }
+                    _ => return Err(bad()),
+                };
                 match &**n {
                     "bevel" => Ok(Some(Profile::Bevel(w))),
                     "groove" => Ok(Some(Profile::Groove(w))),
@@ -473,7 +526,7 @@ impl Props {
         })
     }
 
-    /// `travel:vertical(200px)` / `travel:horizontal(own)`, plus `wheel:`.
+    /// `travel = vertical(200px)` / `travel = horizontal(own)`, plus `wheel`.
     ///
     /// Declared rather than inferred from the role, which is what lets a
     /// hand-assembled control announce itself correctly and still have a feel
@@ -492,7 +545,14 @@ impl Props {
                 let Value::Call(axis, args) = &e.value else { return Err(bad()) };
                 let extent = match args.first() {
                     Some(Value::Name(n)) if &**n == "own" => Extent::Own,
-                    Some(Value::Num(v, _)) => Extent::Px(*v),
+                    Some(Value::Num(v, Unit::Px)) => Extent::Px(*v),
+                    Some(Value::Num(_, u)) => {
+                        return Err(Diag::new(
+                            e.span,
+                            format!("a travel is a length, and this is {}", written_as(*u)),
+                        )
+                        .note("write the unit: `travel = vertical(120px)`"));
+                    }
                     _ => return Err(bad()),
                 };
                 match &**axis {
@@ -577,11 +637,20 @@ impl Props {
     }
 }
 
+/// A length, which writes its unit: `200px`, or `50pct` of the parent.
 fn dim_of(v: &Value) -> Option<Dim> {
     match v {
         Value::Num(x, Unit::Pct) => Some(Dim::Pct(x / 100.0)),
-        Value::Num(x, _) => Some(Dim::Px(*x)),
+        Value::Num(x, Unit::Px) => Some(Dim::Px(*x)),
         _ => None,
+    }
+}
+
+/// How to describe the unit a number was written with, in a complaint.
+fn written_as(u: Unit) -> String {
+    match u {
+        Unit::None => "a bare number".to_string(),
+        other => format!("in {}", other.as_str()),
     }
 }
 
@@ -600,7 +669,7 @@ mod tests {
                 span: Span::default(),
             })
             .collect();
-        Props::new("stack", Span::default(), entries, Vec::new(), standard_materials())
+        Props::new("stack", Span::default(), entries, standard_materials())
     }
 
     #[test]
@@ -611,25 +680,29 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_number_in_a_length_position_is_pixels() {
+    fn a_bare_number_in_a_length_position_is_refused() {
         let p = props(vec![("w", Value::num(200.0))]);
-        assert_eq!(p.opt_dim("w").unwrap(), Some(Dim::Px(200.0)));
+        let d = p.opt_dim("w").unwrap_err();
+        assert!(d.message.contains("expects a length"), "{}", d.message);
     }
 
     #[test]
     fn edges_take_one_two_or_four() {
-        let one = props(vec![("padding", Value::num(6.0))]);
+        let px = |v: f32| Value::Num(v, Unit::Px);
+        let one = props(vec![("padding", px(6.0))]);
         assert_eq!(one.opt_edges("padding").unwrap(), Some(Edges::all(6.0)));
         let two = props(vec![(
             "padding",
-            Value::List(std::sync::Arc::from(vec![Value::num(8.0), Value::num(4.0)])),
+            Value::List(std::sync::Arc::from(vec![px(8.0), px(4.0)])),
         )]);
         assert_eq!(two.opt_edges("padding").unwrap(), Some(Edges::xy(8.0, 4.0)));
         let three = props(vec![(
             "pin",
-            Value::List(std::sync::Arc::from(vec![Value::num(1.0), Value::num(2.0), Value::num(3.0)])),
+            Value::List(std::sync::Arc::from(vec![px(1.0), px(2.0), px(3.0)])),
         )]);
         assert!(three.opt_edges("pin").is_err());
+        let bare = props(vec![("padding", Value::num(6.0))]);
+        assert!(bare.opt_edges("padding").is_err());
     }
 
     /// A finish literal, as the parser would hand one over.
@@ -702,14 +775,16 @@ mod tests {
     fn profiles_and_their_widths() {
         let p = props(vec![
             ("a", Value::Name("dome".into())),
-            ("b", Value::Call("bevel".into(), std::sync::Arc::from(vec![Value::num(2.0)]))),
-            ("c", Value::Call("groove".into(), std::sync::Arc::from(vec![Value::num(1.0)]))),
+            ("b", Value::Call("bevel".into(), std::sync::Arc::from(vec![Value::Num(2.0, Unit::Px)]))),
+            ("c", Value::Call("groove".into(), std::sync::Arc::from(vec![Value::Num(1.0, Unit::Px)]))),
             ("d", Value::Name("domed".into())),
+            ("e", Value::Call("bevel".into(), std::sync::Arc::from(vec![Value::num(2.0)]))),
         ]);
         assert_eq!(p.opt_profile("a").unwrap(), Some(Profile::Dome));
         assert_eq!(p.opt_profile("b").unwrap(), Some(Profile::Bevel(2.0)));
         assert_eq!(p.opt_profile("c").unwrap(), Some(Profile::Groove(1.0)));
         assert!(p.opt_profile("d").is_err());
+        assert!(p.opt_profile("e").is_err());
     }
 
     #[test]

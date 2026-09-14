@@ -6,12 +6,15 @@ authors = ["Brian Anderson <andersrb@gmail.com>"]
 edition = "2024"
 description = "The .fui document language for fairlightui"
 
-# No parser dependency, on purpose. fairlightui-core has exactly one dependency
-# and this is a reusable toolkit, so a KDL or RON crate in that graph is a real
-# cost -- and expressions are the core of this language,
-# which every general-purpose format makes second-class strings with error
-# offsets that must be mapped back through the host format.
+# `bcts` is a token and brace toolkit rather than a document format: it lexes,
+# it matches braces with recovery, and it splits a brace's contents into lines.
+# It has no opinion above that, so the expressions -- which are the core of this
+# language, and which every general-purpose format makes second-class strings
+# with offsets to map back -- stay ours. See
+# `botdocs/proposal-datalove-syntax.md`.
 [dependencies]
+bcts = "0.6"
+salsa = "0.28.2"
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-widgets = { path = "../fairlightui-widgets" }
 fairlightui-io = { path = "../fairlightui-io" }

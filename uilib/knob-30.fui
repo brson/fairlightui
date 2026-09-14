@@ -9,7 +9,7 @@
 // needs beyond that -- ring, detent -- goes on top of this.
 
 model {
-    pos: 0.35
+    pos = 0.35
 }
 
 // The pointer, in the geometry the Rust `knob` widget uses: a 300 degree sweep
@@ -17,61 +17,55 @@ model {
 // of the path's own box.
 //
 // A top-level `let` is evaluated every frame against the model, so these three
-// follow the value with nothing reactive behind them. `sin` and `cos` take
-// radians, and `deg` is only a tag on a literal rather than a conversion, so
-// the conversion is written out.
-let angle = (-240 + model.pos * 300) * 0.0174532925
+// follow the value with nothing reactive behind them. `sin` and `cos` take an
+// angle, and `deg` is a unit rather than a tag, so there is no conversion to
+// write out.
+let angle = -240deg + model.pos * 300deg
 let inner = 0.21
 let outer = 0.42
 
 lighting {
-    key_azimuth:   -25deg
-    key_elevation: 55deg
-    key_intensity: 1.05
-    ambient:       0.2
-    exposure:      1.0
-    ao_strength: 0.2
-    ao_radius: 1.0
-    bloom_strength: 0.11
-    bloom_threshold: 1.0
-    bloom_radius: 1.0
+    key_azimuth = -25deg
+    key_elevation = 55deg
+    key_intensity = 1.05
+    ambient = 0.2
+    exposure = 1.0
+    ao_strength = 0.2; ao_radius = 1px
+    bloom_strength = 0.11; bloom_threshold = 1.0; bloom_radius = 1px
     normalize
+}
+
+materials {
+    mat_felt = { roughness = 1.0, metallic = 0.0, specular = 0.0 }
+    mat_control = { roughness = 1.0, metallic = 0.1, specular = 0.5 }
 }
 
 // A palette is a table of surfaces: each entry says what a thing is made of
 // as well as what colour it is, because those are one decision.
 palette {
-    background: { albedo:#020202 material:mat_felt }
-    control:    { albedo:#707070 material:mat_control }
-    pointer:    { albedo:#aaaaaa }
+    background = { albedo = #020202, material = mat_felt }
+    control = { albedo = #707070, material = mat_control }
+    pointer = { albedo = #aaaaaa }
 }
 
-materials {
-    mat_felt {
-        roughness: 1.0
-        metallic: 0.0
-        specular: 0.0
+scene {
+    size = (30px, 30px)
+    finish = background
+
+    stack {
+        size = (30px, 30px); radius = 15px
+        finish = control
+        elevation = 2px; profile = bevel(1px)
+        id = pos; bind = model.pos
+        role = knob; travel = vertical(120px); wheel = 0.02
+
+        // `pin = 0px` fills the parent, and a path's `d` is in a 0-to-1 box
+        // over whatever it is given, so the arithmetic is resolution-free: the
+        // same string draws the same pointer at any cell size.
+        path {
+            pin = 0px
+            d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
+            stroke = (1.5px, pointer); cap = round
+        }
     }
-    mat_control {
-        roughness: 1.0
-        metallic: 0.1
-        specular: 0.5
-    }
-}
-
-scene 30 x 30 finish:background {
-    stack size:(30, 30) radius:15px
-          finish:control
-          elevation:2px profile:bevel(1px)
-          id:pos bind:model.pos
-          role:knob travel:vertical(120px) wheel:0.02 {
-
-              // `pin:0` fills the parent, and a path's `d` is in a 0-to-1 box over
-              // whatever it is given, so the arithmetic is resolution-free: the same
-              // string draws the same pointer at any cell size.
-              path pin:0
-                   d:"M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
-                   stroke:(1.5px, pointer) cap:round
-
-          }
 }

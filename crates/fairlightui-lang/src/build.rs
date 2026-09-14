@@ -21,9 +21,10 @@ use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
 
 use crate::diag::{Diag, Span};
 use crate::props::Props;
+use crate::unit::Unit;
 use crate::value::Value;
 
-/// What a `bind:` resolved to, plus the values that follow from it.
+/// What a `bind` resolved to, plus the values that follow from it.
 #[derive(Clone, Debug, Default)]
 pub struct Bound {
     /// The model slot this control reads and writes.
@@ -104,12 +105,12 @@ pub fn style_of(p: &Props, layout: Layout) -> Result<Style, Diag> {
 /// `text "RESPONSE" size:9px` is nine-point type, not a nine-pixel box. The
 /// property is genuinely overloaded -- §3.3 lists `size` under Layout and then
 /// uses it for type in every example -- and this is where the two readings are
-/// separated. A `text` that wants a box says `w:` and `h:`.
+/// separated. A `text` that wants a box says `w` and `h`.
 ///
 /// `align` is overloaded the same way and settled the same way. On a container
 /// it is how the children sit across the axis; on a `text` it is how the
 /// glyphs sit in the box, and a leaf with no children has no other reading.
-/// Left as a layout property it made `align:right` an error naming the four
+/// Left as a layout property it made `align = right` an error naming the four
 /// settings a *row* has, on an element that cannot be a row.
 pub fn style_of_typeset(p: &Props, layout: Layout) -> Result<Style, Diag> {
     style_inner(p, layout, false)
@@ -166,7 +167,7 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     if let Some(pad) = p.opt_edges("padding")? {
         s.padding = pad;
     }
-    s.gap = p.f32_or("gap", 0.0)?;
+    s.gap = p.len_or("gap", 0.0)?;
     if boxy
         && let Some(a) = p.opt_align("align")?
     {
@@ -201,7 +202,7 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
 /// describes surfaces rather than boxes, and each surface settles its own.
 pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
     let mut s = Relief::FLAT;
-    s.elevation = p.f32_or("elevation", 0.0)?;
+    s.elevation = p.len_or("elevation", 0.0)?;
     if let Some(pr) = p.opt_profile("profile")? {
         s.profile = pr;
     }
@@ -216,7 +217,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     }
     let control = p.control()?;
     sem.control = control;
-    // Interactivity follows from bindability: a control with no `bind:`
+    // Interactivity follows from bindability: a control with no `bind`
     // declares no SET_VALUE, so the router will not grab it.
     if b.slot.is_some() {
         sem.actions = if b.payload.is_some() { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
@@ -226,7 +227,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
 }
 
 fn corners(p: &Props) -> Result<Corners, Diag> {
-    Ok(match p.opt_f32("radius")? {
+    Ok(match p.opt_len("radius")? {
         Some(r) => Corners::uniform(r),
         None => Corners::ZERO,
     })
@@ -242,13 +243,20 @@ fn corners(p: &Props) -> Result<Corners, Diag> {
 fn outline_of(p: &Props, v: &Value, span: Span, name: &str) -> Result<(f32, Finish), Diag> {
     let bad = || {
         Diag::new(span, format!("`{name}` is a width and a finish, as `(1px, theme.bg_panel)`"))
-            .note("written out, a finish is `{albedo:#4a4a4a emission:#4fc3f7 material:lens}`")
+            .note("written out, a finish is `{ albedo = #4a4a4a, emission = #4fc3f7, material = lens }`")
     };
     let Value::List(xs) = v else { return Err(bad()) };
     if xs.len() != 2 {
         return Err(bad());
     }
-    let width = xs[0].as_num().ok_or_else(bad)?;
+    let width = match &xs[0] {
+        Value::Num(v, Unit::Px) => *v,
+        Value::Num(..) => {
+            return Err(Diag::new(span, format!("`{name}`'s width is a length"))
+                .note(format!("write the unit: `{name} = (1px, theme.bg_panel)`")));
+        }
+        _ => return Err(bad()),
+    };
     Ok((width, p.finish_value(&xs[1], span, name)?))
 }
 
@@ -271,7 +279,7 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     };
     let style = style_of(p, layout)?;
     let mut node = Node::new(style);
-    // A `finish:` is what makes a layout box a painted one, and a `border:`
+    // A `finish` is what makes a layout box a painted one, and a `border`
     // does too: a band with nothing inside it is a frame, which is a thing
     // people draw.
     let finish = p.opt_finish("finish")?;
@@ -306,17 +314,16 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
 fn font_of(p: &Props, default_size: f32) -> Result<Font, Diag> {
     Ok(Font {
         family: Str::Static("Inter"),
-        size: p.f32_or("size", default_size)?,
+        size: p.len_or("size", default_size)?,
         weight: p.f32_or("weight", 400.0)? as u16,
-        letter_spacing: p.f32_or("tracking", 0.0)?,
+        letter_spacing: p.len_or("tracking", 0.0)?,
     })
 }
 
 fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["size", "weight", "tracking", "align", "valign", "text"];
+    const OWN: &[&str] = &["size", "weight", "tracking", "align", "valign", "content"];
     let content = p
-        .arg_str()
-        .or(p.opt_str("text")?)
+        .opt_str("content")?
         .ok_or_else(|| Diag::new(p.span, "`text` needs something to say"))?;
 
     let finish = p
@@ -369,13 +376,13 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         return Err(Diag::new(p.span, "a `path` needs a `fill`, a `stroke`, or both"));
     }
 
-    // A path's two surfaces are its `fill:` and its `stroke:`, so a `finish:`
+    // A path's two surfaces are its `fill` and its `stroke`, so a `finish`
     // would have nowhere to go. It was accepted and silently discarded once,
     // which reads exactly like working.
     if p.has("finish") {
         return Err(Diag::new(
             p.span_of("finish").unwrap_or(p.span),
-            "a `path` is painted by `fill:` and `stroke:`, not `finish:`",
+            "a `path` is painted by `fill` and `stroke`, not `finish`",
         )
         .note("each is a surface of its own: the interior, and the line around it"));
     }
@@ -552,7 +559,7 @@ fn knob(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         label: p.str_or_default("label")?,
         accent,
         value,
-        size: p.f32_or("size", 100.0)?,
+        size: p.len_or("size", 100.0)?,
         min_db,
         max_db,
     };
@@ -603,7 +610,7 @@ fn meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<
     let accent = p.opt_finish("accent")?.unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
     let level = p.f32_or("level", 0.0)?;
     let top_down = p.bool_or("top_down", false)?;
-    let width = p.f32_or("width", 24.0)?;
+    let width = p.len_or("width", 24.0)?;
     if let Some(d) = p.unused(&[COMMON, OWN].concat()) {
         return Err(d);
     }
@@ -651,14 +658,14 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     // `value` here is what an activation *writes*, not what the control shows:
     // "activate" carries no value of its own. That is what makes a tab row
     // three buttons bound to one slot, each writing its own index.
-    // `label`, as on every other control. It was `text:` here and `label:` on
+    // `label`, as on every other control. It was `text` here and `label` on
     // the knob and the sliders, which is two names for a label.
     const OWN: &[&str] = &["label", "value", "scale", "active"];
     // The payload was resolved from the AST by the document, since what it
     // writes is a slot's business rather than the widget's. Claiming it keeps
     // it from reading as a property the button does not have.
     p.claim("value");
-    let text = p.arg_str().or(p.opt_str("label")?).unwrap_or_default();
+    let text = p.opt_str("label")?.unwrap_or_default();
     let active = match p.raw("active") {
         Some(Value::Bool(v)) => *v,
         Some(_) => return Err(Diag::new(p.span_of("active").unwrap_or(p.span), "`active` is true or false")),
@@ -673,16 +680,15 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
 }
 
 fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["size", "tracking", "text"];
+    const OWN: &[&str] = &["size", "tracking", "content"];
     let text = p
-        .arg_str()
-        .or(p.opt_str("text")?)
+        .opt_str("content")?
         .ok_or_else(|| Diag::new(p.span, "`heading` needs something to say"))?;
     let finish = p
         .opt_finish("finish")?
         .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
-    let size = p.f32_or("size", 9.0)?;
-    let tracking = p.f32_or("tracking", 1.0)?;
+    let size = p.len_or("size", 9.0)?;
+    let tracking = p.len_or("tracking", 1.0)?;
     if let Some(d) = p.unused(&[COMMON, OWN].concat()) {
         return Err(d);
     }

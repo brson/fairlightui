@@ -200,7 +200,7 @@ pub struct Style {
     /// Whether this node clips its descendants to its own box.
     pub clip: bool,
     /// A hidden node is laid out but produces no drawing commands, matching
-    /// how `visible:` is used in the compressor UI to keep element ids in
+    /// how `visible` is used in the compressor UI to keep element ids in
     /// scope across mode switches.
     pub visible: bool,
 }

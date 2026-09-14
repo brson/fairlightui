@@ -4,7 +4,7 @@
 //! the file rather than an offset in a re-parsed string.
 
 use crate::diag::Span;
-use crate::lex::Unit;
+use crate::unit::Unit;
 
 #[derive(Clone, Debug)]
 pub struct Document {
@@ -23,14 +23,12 @@ pub struct Document {
 
 #[derive(Clone, Debug)]
 pub struct Scene {
-    pub width: Expr,
-    pub height: Expr,
     pub props: Vec<Prop>,
     pub body: Vec<Item>,
     pub span: Span,
 }
 
-/// One `name: value` pair. A bare name is `: true`, so `clip` and `square`
+/// One `name = value` member. A bare name is `= true`, so `clip` and `square`
 /// read as flags.
 #[derive(Clone, Debug)]
 pub struct Prop {
@@ -63,8 +61,6 @@ pub enum Item {
 #[derive(Clone, Debug)]
 pub struct Element {
     pub name: String,
-    /// Positional arguments, as in `text "RESPONSE"` and `heading "IN"`.
-    pub args: Vec<Expr>,
     pub props: Vec<Prop>,
     pub body: Vec<Item>,
     pub span: Span,

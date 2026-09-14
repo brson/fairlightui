@@ -10,7 +10,7 @@ use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::finish::Finish;
 use fairlightui_core::text::Str;
 
-use crate::lex::Unit;
+use crate::unit::Unit;
 
 #[derive(Clone, Debug)]
 pub enum Value {
