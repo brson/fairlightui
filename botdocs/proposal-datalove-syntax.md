@@ -481,7 +481,7 @@ sits inside two layout braces that exist only to centre it. It was six lines
 and is now eight. A widget written on one line — the `button` above — is
 unchanged in length and reads better for the `=`.
 
-### 2.4 `showcase.fui`, the deepest cell: what this costs
+### 2.4 `showcase.fui`, the deepest cell: what this costs, and why it is paid
 
 Today, at nine levels of nesting:
 
@@ -522,13 +522,58 @@ stack {
 }
 ```
 
-This is the argument against, and it should be read before agreeing. Every
+This is the argument against, and it was worth reading before agreeing. Every
 element gains two braces; at this depth each is 30-odd columns from the margin
 already. The mitigations are real but partial: a short element fits on one line
-(`stack { … }`), a two-line element closes on its own last line, and the
-`;` groups what the old spaces grouped. What is gained here is not brevity —
-it is that a reader can tell where an element's properties end without counting
+(`stack { … }`), a two-line element closes on its own last line, and the `;`
+groups what the old spaces grouped. What is gained here is not brevity — it is
+that a reader can tell where an element's properties end without counting
 indentation, and that the parser can too.
+
+**Decided: the depth is accepted.** Not because it is free but because it is
+the wrong thing to fix here, and two things fix it properly later.
+
+#### What eventually answers it, and is not proposed now
+
+**Components in their own files.** Nine levels is a single file doing the work
+of several, and the real complaint is that `showcase.fui` has no way to say
+"this cell lives over there". The language doc already names it twice — "the
+case a `for` cannot express is the same subtree appearing in two unrelated
+places. When a document has that, this is the first thing to add", and "the one
+that will bite a component library first is imports: two documents cannot share
+a `lighting` block or a `palette`". Extracting a cell to its own file takes its
+nesting with it, and what is left behind is one line.
+
+Worth recording because it is the reason to stop worrying about §2.4, and
+because **bcts already carries the machinery**: `module_graph` has interned
+`ModuleId`s keyed by path, `Module`s over a `Source` each, a dependency-ordered
+`ModuleGraph` and a builder for it, and `package2`/`package_resolve2` above
+them. The thing that eventually makes deep nesting somebody else's problem is
+sitting in the crate this proposal already depends on. Designing it is a
+separate piece of work with scoping and parameters in it, and none of that
+belongs here.
+
+**A short form for a childless element.** `text { content = "x"; size = 7px }`
+is a brace around an element that has no children, and the braces are doing
+nothing but ending the property list — which the *line* already does:
+
+```
+row {
+    gap = 8px
+    text content = "square, rounded, circle", size = 7px
+}
+```
+
+A fifth member form, `name` followed by properties rather than by `=` or `{`,
+running to the end of its line. It is unambiguous for the same reason
+everything else here is: the separator is the line — and §2.6's checker
+refuses that block, correctly, with `not a property, element or flag: text
+content = "square, rounded, circle"`, because §1 has four forms and this is a
+fifth. That is the first draft's
+Option A surviving as a per-element choice rather than as the whole language,
+and it is cheap to add later precisely because nothing about §1 has to change
+to allow it. Not now: one shape at a time, and the brace form is the one that
+has to be right.
 
 ### 2.5 A finish, written both ways
 
@@ -569,9 +614,14 @@ ok   finish, twice    6 properties,  2 elements, 0 flags, 0 content, 0 forms
 
 125 properties across all of them — five of which are a `content` — 33
 elements, 3 flags, 10 keyword forms, and nothing the rule could not name. Not
-one member failed to start with a name, which is the whole of §1's fourth row
-going away. The checker is 150 lines over `TokenStreamExt`, which is the size
-of the thing being proposed.
+one member failed to start with a name, which is the whole of §1's old fourth
+row going away. The checker is 150 lines over `TokenStreamExt`, which is the
+size of the thing being proposed.
+
+One block above is deliberately *not* in that list: §2.4's short form, which
+the checker rejects because it is a fifth member kind and this proposal has
+four. That it fails is the evidence that it is future work rather than
+something already allowed by accident.
 
 A second pass reads `eat_number` on every property whose name is in §1's unit
 table, both ways round — a length without `px` or `pct`, a scalar with any
@@ -901,12 +951,15 @@ Rust-side and would otherwise be noise inside the second.
    The document tests are the harness for the middle two, and they are
    converted first so there is something to run against.
 
-The only part with a real decision left in it is §2.4 — whether the braces are
-worth what they cost at nine levels of nesting. That is a question about
-reading the examples, not about sequencing, and it wants answering before step
-2 rather than during it.
+Nothing in either step is waiting on a decision. §2.4's — whether the braces
+are worth what they cost at nine levels of nesting — is made: they are, and
+the depth is a modularity problem to be solved by modularity.
 
 ## 9. Still open
+
+Three questions, and none of them blocks §8. Deliberately *not* in this list:
+the typechecker (§6), components in their own files and the short element form
+(§2.4) — those are named, sized and postponed rather than undecided.
 
 - **Whether the viewer should mark damaged elements**, now that §6 decides to
   draw them. A dropped property leaves an element at its default, which is
@@ -914,9 +967,11 @@ reading the examples, not about sequencing, and it wants answering before step
   one does not. The elements are in the tree with their ids and the diagnostics
   carry spans, so a tint or an outline costs little; whether it helps or turns
   every edit into a light show is a question for someone looking at it.
-- **What the typechecker becomes**, whenever it is taken up. §6 punts it and
-  names the shape: a schema per element, checked once, with the units from §1
-  as its first five types.
 - **Whether datalove eventually wants a UI layer**, in which case the element
   form in §1 is the part worth getting right, because it is the one thing here
   that datalit has no construct for.
+- **Whether a document's modules are datalove's modules.** §2.4 postpones
+  components to their own files and notes that bcts's `module_graph` is already
+  there. If `.fui` files become modules in that graph, they are the same kind
+  of thing as a `.dfm`, and whatever import syntax datalove settles on is the
+  one to take rather than to invent.
