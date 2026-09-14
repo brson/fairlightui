@@ -11,9 +11,11 @@ way datalove reads a table between braces.
 Everything measured below was run against `bcts 0.6.0` from crates.io, and the
 output is pasted verbatim.
 
-Two things the first draft left open are decided here: numbers write their
-units (§1), and a document that is half-written is **drawn** rather than
-withheld (§6).
+Three things are decided here that earlier drafts left open: numbers write
+their units (§1), every member starts with a name so a `text` says
+`content = ` (§1), and a document that is half-written is **drawn** rather than
+withheld (§6). There is no migration: the parser is thrown away and the
+documents are converted in bulk (§7).
 
 ## What changed since the first draft
 
@@ -46,20 +48,22 @@ scene {
         pin = 12px; gap = 10px
         clip
 
-        text { "SHAPES"; size = 7px; weight = 700 }
+        text { content = "SHAPES"; size = 7px; weight = 700 }
     }
 }
 ```
 
-Five kinds of member, told apart by what follows the first token:
+Four kinds of member, told apart by what follows the first token:
 
 | written | is | example |
 | --- | --- | --- |
-| `name = value` | a property | `gap = 10` |
+| `name = value` | a property | `gap = 10px` |
 | `name { … }` | a child element | `column { … }` |
 | `name` alone | a flag | `clip` |
-| a string or a number alone | positional content | `"SHAPES"` |
 | `let` / `for` / `if` | a binding, a repeat, a branch | `for m in materials { … }` |
+
+Every member starts with a name. There is no positional member: a `text`'s
+string is `content = "SHAPES"` like any other property.
 
 **A property whose value is a brace is still a property**, because it has the
 `=`: `finish = { albedo = #3f3f3f, material = matte_plastic }` is a record and
@@ -129,18 +133,31 @@ let angle = -240deg + model.pos * 300deg
 The second is that `grain: linear(1.5708)` — a right angle, written in radians
 as a bare float — becomes `linear(90deg)`.
 
-### Why a bare name is a flag and a bare string is content
+### Why `content` is written out
 
-Flags and text content both want to be written bare, and a single word can only
-be one of them. Counted over the four checked-in documents: 37 flag uses
-(`clip`, `inset`, `square`, `wrap`, `top_down`, `normalize`), 73 `text`
-elements — of which exactly **two** pass a bare name rather than a string or a
-field access (`text m`, `text caption`).
+An earlier draft of this section let a bare string be a `text`'s content, so
+that `text { "SHAPES" }` worked. That needs a bare *name* to mean something
+else — a flag — and then `text { m }`, where the string is computed, is a flag
+named `m` rather than the content. The two collide in exactly two places across
+the four documents, and two places is two places.
 
-So a bare *name* is a flag, a bare *string or number* is content, and the two
-cases that collide are written `content = m`. They are caught rather than
-silent: an element that has no flag by that name says so, and can suggest the
-property.
+So there is no positional member. Every member starts with a name, a bare name
+is a flag and nothing else, and a `text` says `content = `:
+
+```
+text { content = "SHAPES"; size = 7px; weight = 700 }
+text { content = m; size = 6px }
+```
+
+It costs seven characters in each of the 73 `text` elements the documents
+contain, and buys the fourth row of the table above going away. The
+alternative was a rule keyed on token kind, which is mechanical and total and
+still a rule someone has to know.
+
+**Adjacent, and worth doing at the same time:** `button` calls its string
+`text:` while `knob` and `slider` call theirs `label:`. Two names for a label.
+Make them all `label`, and let `content` belong to the two elements — `text`
+and `heading` — whose whole job is the string.
 
 ---
 
@@ -329,7 +346,8 @@ scene {
     column {
         pin = 16px; gap = 14px
 
-        text { "FINISH"; size = 7px; weight = 700; tracking = 1px; finish = theme.text_label }
+        text { content = "FINISH"; size = 7px; weight = 700; tracking = 1px
+               finish = theme.text_label }
 
         row {
             gap = 8px
@@ -355,9 +373,9 @@ scene {
   commas inside the line and nothing at the end of it, and the record list runs
   one per line with no commas at all. Both are the same rule; neither needs the
   dangling `,` the current grammar requires and the `profiles` list writes.
-- **`text m` became `text { content = m }`**, which is one of the two places in
-  the whole corpus where a bare name was the content. Everywhere else the
-  content is a string or a field access and stays bare.
+- **Every `text` names its content.** `text m` is `text { content = m }` and
+  `text "FINISH"` is `text { content = "FINISH" }`, which is the same member
+  shape as every other line in the file.
 - **The material names are snake_case.** `matte-plastic` is three tokens to
   bcts. This is the change that touches the most files and is worth doing on
   its own, first.
@@ -496,7 +514,7 @@ row {
         elevation = 4px; profile = dome
     }
 }
-text { "square, rounded, circle"; size = 7px; valign = center }
+text { content = "square, rounded, circle"; size = 7px; valign = center }
 stack {
     w = 88px; h = 26px; radius = 6px
     finish = theme.bg
@@ -536,22 +554,24 @@ value exactly as it applies inside an element.
 
 Not as a figure of speech. Every proposed-syntax block above was extracted from
 this file, run through `bcts 0.6.0`, and walked by the rule §1 states — a
-member is `name = value`, `name { … }`, a bare flag name, a bare literal, or a
-`let`/`for`/`if` form, with `split_lines` then `split_commas` deciding where one
-ends:
+member is `name = value`, `name { … }`, a bare flag name, or a
+`let`/`for`/`if` form, with `split_lines` then `split_commas` deciding where
+one ends:
 
 ```
-ok   knob-30         43 properties, 7 elements, 1 flags, 0 content, 3 forms
-ok   swatches         9 properties, 4 elements, 0 flags, 1 content, 3 forms
-ok   compressor      26 properties, 9 elements, 1 flags, 0 content, 2 forms
-ok   showcase cell   25 properties, 6 elements, 0 flags, 1 content, 0 forms
-ok   finish, twice    6 properties, 2 elements, 0 flags, 0 content, 0 forms
-ok   §1's sketch      6 properties, 3 elements, 1 flags, 1 content, 0 forms
+ok   §1's sketch      7 properties,  3 elements, 1 flags, 1 content, 0 forms
+ok   knob-30         43 properties,  7 elements, 1 flags, 0 content, 3 forms
+ok   swatches        10 properties,  4 elements, 0 flags, 1 content, 3 forms
+ok   compressor      26 properties,  9 elements, 1 flags, 0 content, 2 forms
+ok   showcase cell   26 properties,  6 elements, 0 flags, 1 content, 0 forms
+ok   finish, twice    6 properties,  2 elements, 0 flags, 0 content, 0 forms
 ```
 
-115 properties, 31 elements, 3 flags, 3 bare contents, 8 keyword forms, and
-nothing the rule could not name. The checker is 150 lines over
-`TokenStreamExt`, which is the size of the thing being proposed.
+125 properties across all of them — five of which are a `content` — 33
+elements, 3 flags, 10 keyword forms, and nothing the rule could not name. Not
+one member failed to start with a name, which is the whole of §1's fourth row
+going away. The checker is 150 lines over `TokenStreamExt`, which is the size
+of the thing being proposed.
 
 A second pass reads `eat_number` on every property whose name is in §1's unit
 table, both ways round — a length without `px` or `pct`, a scalar with any
@@ -678,11 +698,7 @@ fn parse_members<'db>(
 fn parse_member<'db>(db, text, line) -> Member<'db> {
     let mut s = Stream::new(db, line, text);
 
-    // A string or a number alone is content.
-    if s.peek_is_literal() {
-        return Member::Content { value: parse_value(&mut s) };
-    }
-
+    // Every member starts with a name.
     let Some(name) = s.eat_name() else { … };
 
     if s.eat_sigil(Sigil::Equals) {
@@ -836,53 +852,59 @@ their ids, and the diagnostics carry spans.
 
 ## 7. What it costs
 
-- **Every document rewritten.** Four files, 1198 lines. The material rename
-  touches a fifth thing — `fairlightui-widgets`'s table, and every name in the
-  docs. The units pass touches every length in every document and doc, which
-  is the single most common thing written in them.
-- **Both language docs rewritten**, ~1900 lines between them, plus every
-  example in them. The extraction harness from the last doc sweep runs each
-  fenced block through the viewer, so this is checkable rather than hopeful.
-- **~1100 lines of `lex.rs` and `parse.rs` go**, and a members-and-values
-  parser comes back. The report puts the remaining work below the first draft's
-  estimate: the numeric reassembly, the adjacency checks, the line splitting and
-  the rendering are all written.
+There is no migration path and none is wanted. The parser is thrown away, the
+four documents are converted in bulk, and nothing reads the old syntax
+afterwards — so the cost is one conversion rather than a sequence of them, and
+the language does not have to hold two shapes at once at any point.
+
+- **`lex.rs` and `parse.rs` are deleted** — 1130 lines — and a members-and-values
+  parser over `TokenStreamExt` replaces them. `props.rs`, `build.rs` and
+  `doc.rs` keep their shape and change where they read from.
+- **The four documents are converted**, 1198 lines. Mechanically, mostly: `:`
+  becomes `=`, every element gains a brace, every length gains a unit, every
+  `text` gains `content = `. Worth a script for the first three and eyes on the
+  result, since the indentation is what changes most.
+- **Both language docs are rewritten**, ~1900 lines between them. The
+  extraction harness runs every fenced block through the viewer, so this is
+  checkable rather than hopeful — and this proposal's own examples are checked
+  the same way (§2.6).
+- **~60 document tests change their source strings**, and the `error(src)`
+  helper becomes `--strict` (§6).
 - **salsa 0.28 enters the graph**, with a `Database` the document front end
   holds. `fairlightui-core` is untouched; this is all `fairlightui-lang`.
 - **Diagnostics change hands.** Ours render carets from byte offsets and carry
   the `did_you_mean` and `available:` notes the tests assert on; bcts's
   `Diagnostic` carries labels, notes, helps and suggestions, so those survive
-  as notes, and `bcts::diagnostics!` wants one phase where datalove has five.
+  as notes.
+
+What is *not* a cost, because there is no back-compat: no dual parsing, no
+deprecation window, no flag to select a syntax, and no period during which a
+document means two things.
 
 ## 8. Staging
 
-1. **Rename the materials to snake_case.** One commit, no syntax change,
-   touches the widget table and every document and doc that names a material.
-2. **Require the unit.** Also no syntax change: `dim_of` stops reading a
-   unitless number as pixels, the scalar readers stop ignoring a unit that was
-   written, and `sin`/`cos` take an angle. Independent of everything else here
-   and worth doing on its own — it is the rule with the most lines behind it
-   and the least machinery.
-3. **`:` → `=`, `<`/`>` → `.<`/`.>`, `&&`/`||` → `and`/`or`.** Forced together
-   by the lexer, and they are the whole of the family resemblance. Hand-written
-   parser still.
-4. **Braces around properties, newline-separated** — the shape in §1 and §2.
-   Still the hand-written parser, which means teaching it `split_lines`'
-   rule: this is the step that proves the shape is right before the parser is
-   replaced under it.
-5. **Scopes and `--strict`** (§6). `Document::scene` returns a scene and a list
-   of diagnostics; `--strict` restores today's refusal and the tests take it.
-   Do this *before* the parser swap, not after: the tests have to be converted
-   to strict either way, and doing it while the parser is still the known one
-   keeps two changes from failing at once.
-6. **Swap the lexer and parser for bcts.** No syntax change; the tests from
-   steps 3, 4 and 5 hold it honest. Brace and member recovery arrive here, and
-   land on the scope machinery step 5 already built.
+Two landings, and the split is not about caution — it is that the first one is
+Rust-side and would otherwise be noise inside the second.
 
-Steps 1, 2 and 3 stand alone. Step 4 is the one to reconsider after reading
-§2.4. Step 5 is worth doing on its own merits whatever happens to the parser —
-it is the difference between a stale picture and a live one, and it needs
-nothing from bcts. Step 6 is cheaper after 4 and 5 and possible without either.
+1. **Rename the materials to snake_case**, and `button`'s `text:` to `label:`.
+   Touches `fairlightui-widgets`'s table, the four documents, and every doc
+   that names a material. No syntax change; the current parser still runs.
+
+2. **Replace the front end.** bcts in, `lex.rs` and `parse.rs` out, the shape
+   in §1, units required (§1), scopes and `--strict` (§6), the four documents
+   and both language docs converted. One landing, because every part of it
+   invalidates the same tests and there is no value in a tree that parses half
+   of a syntax.
+
+   Within it the order of work is: parser and member shape → the property
+   readers, which is where units and scopes live → the documents → the docs.
+   The document tests are the harness for the middle two, and they are
+   converted first so there is something to run against.
+
+The only part with a real decision left in it is §2.4 — whether the braces are
+worth what they cost at nine levels of nesting. That is a question about
+reading the examples, not about sequencing, and it wants answering before step
+2 rather than during it.
 
 ## 9. Still open
 
@@ -895,8 +917,6 @@ nothing from bcts. Step 6 is cheaper after 4 and 5 and possible without either.
 - **What the typechecker becomes**, whenever it is taken up. §6 punts it and
   names the shape: a schema per element, checked once, with the units from §1
   as its first five types.
-- **Whether `text { "X" }` should keep its bare content** at all, or whether
-  `content =` everywhere is worth two more characters for one less rule.
 - **Whether datalove eventually wants a UI layer**, in which case the element
   form in §1 is the part worth getting right, because it is the one thing here
   that datalit has no construct for.
