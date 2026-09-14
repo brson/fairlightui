@@ -11,6 +11,10 @@ way datalove reads a table between braces.
 Everything measured below was run against `bcts 0.6.0` from crates.io, and the
 output is pasted verbatim.
 
+Two things the first draft left open are decided here: numbers write their
+units (§1), and a document that is half-written is **drawn** rather than
+withheld (§6).
+
 ## What changed since the first draft
 
 | first draft said | now |
@@ -737,9 +741,100 @@ stack <BraceOpen closed=true>
 
 Today the viewer keeps the last good frame, because a file is unbalanced for as
 long as someone is typing a block and our parser has nothing to hand back. This
-is the capability we do not have and cannot cheaply build.
+is the capability we do not have and cannot cheaply build — and §6 is what it
+is for.
 
-## 6. What it costs
+## 6. Drawing what was understood
+
+The first draft left this open and the second draft is deciding it: **draw the
+partial document.** A frame that is missing a property is a better answer than
+a frame from thirty seconds ago, and the language already works this way
+wherever it has bothered to.
+
+### It is already the policy, in three places
+
+`opt_albedo` pulls an impossible colour back to the ceiling and reports it;
+`opt_material` shades a misspelled name as though none were given and reports
+that; a palette entry out of range is repaired where it is written. Three call
+sites, and two tests that exist to pin the behaviour —
+`a_repaired_albedo_still_paints_the_element` and
+`a_misspelled_material_shades_as_though_none_were_asked_for`.
+
+Against those three: **113 `return Err` and `?` exits** across `build.rs`,
+`props.rs` and `doc.rs`, every one of which costs the whole picture. A
+misspelled material keeps drawing and a misspelled *property* does not, and
+nothing about the two mistakes justifies the difference.
+
+### A diagnostic has a scope
+
+Not a severity — a scope. What it costs is what it damaged:
+
+| damage | scope | what is drawn |
+| --- | --- | --- |
+| a colour out of range, a name that matches no material | **value** | the repaired value; the element is whole |
+| a property whose value is the wrong kind, or a name no element has | **property** | the element without it, at its default |
+| an element with no name, a `path` with no `d`, an unknown element | **element** | its siblings; the subtree is gone |
+| the file will not read, there is no `scene` | **frame** | the last good picture, as today |
+
+Only the last row loses the frame, and it is the row that has nothing to draw.
+
+### The shape in §1 is what makes this cheap
+
+A member is a line. A line that does not parse is one member, and the next line
+is where parsing resumes — the separator is also the resynchronisation point,
+which is the thing hand-written recovery normally has to guess at. Under a
+comma-separated property run there is no such point: a bad property runs into
+the next one and the parser has to decide how much to throw away.
+
+So the three layers each recover at their own grain, and none of them invents
+a rule for it:
+
+- the **bracer** recovers braces, measured in §5: a half-typed element still
+  yields its subtree, with the unclosed span recorded;
+- **`split_lines`** recovers members: the bad line is dropped, the rest of the
+  brace is read;
+- the **property readers** recover values, which is what the three existing
+  call sites already do.
+
+### What the viewer does
+
+`Document::scene` returns `Result<Scene, String>` today, so the host has one
+bit and the last-good-frame path is its only move. It becomes a scene *and* a
+list of diagnostics; `DocumentApp` keeps its fallback for the frame scope and
+prints the rest, which it already does for warnings and already deduplicates so
+a broken file reports once rather than sixty times a second.
+
+**And a `--strict` flag, which is not optional.** If every local mistake
+becomes a warning, the document tests stop catching anything: `error(src)` in
+`tests/documents.rs` asserts on a `Result::Err` in dozens of places. Strict
+turns the first diagnostic of any scope back into a failed frame. Tests and CI
+run strict; the viewer does not. That way the suite keeps its teeth and the
+person editing a file keeps their picture.
+
+### What is deliberately not here
+
+**A typechecker.** Each property still checks itself where it is read, with the
+same dynamic `Value` it reads today — the change is that the check carries a
+scope instead of a `?`. Punted, and worth naming so the boundary is clear: a
+real overhaul would give each element a declared schema, check it once before
+anything is built, and let types flow through expressions rather than through
+one `match` per reader. §1's units rule is the first thing such a checker would
+want, since `px`, `pct`, `deg`, `db` and "no unit" are five types the language
+now writes down and still checks one property at a time.
+
+Nothing in this section depends on that, and none of it is wasted by it: the
+scopes are where the diagnostics get emitted either way.
+
+### The honest risk
+
+A document that draws wrongly and prints a warning is easier to ignore than one
+that refuses to draw. That is the whole cost, and `--strict` is the whole
+mitigation — plus the fact that a dropped property leaves an element at its
+default, which is usually visible. Whether the viewer should *mark* the damaged
+elements is a separate and cheap question: they are still in the tree, with
+their ids, and the diagnostics carry spans.
+
+## 7. What it costs
 
 - **Every document rewritten.** Four files, 1198 lines. The material rename
   touches a fifth thing — `fairlightui-widgets`'s table, and every name in the
@@ -759,7 +854,7 @@ is the capability we do not have and cannot cheaply build.
   `Diagnostic` carries labels, notes, helps and suggestions, so those survive
   as notes, and `bcts::diagnostics!` wants one phase where datalove has five.
 
-## 7. Staging
+## 8. Staging
 
 1. **Rename the materials to snake_case.** One commit, no syntax change,
    touches the widget table and every document and doc that names a material.
@@ -775,18 +870,31 @@ is the capability we do not have and cannot cheaply build.
    Still the hand-written parser, which means teaching it `split_lines`'
    rule: this is the step that proves the shape is right before the parser is
    replaced under it.
-5. **Swap the lexer and parser for bcts.** No syntax change; the tests from
-   steps 3 and 4 hold it honest. Recovery arrives here.
+5. **Scopes and `--strict`** (§6). `Document::scene` returns a scene and a list
+   of diagnostics; `--strict` restores today's refusal and the tests take it.
+   Do this *before* the parser swap, not after: the tests have to be converted
+   to strict either way, and doing it while the parser is still the known one
+   keeps two changes from failing at once.
+6. **Swap the lexer and parser for bcts.** No syntax change; the tests from
+   steps 3, 4 and 5 hold it honest. Brace and member recovery arrive here, and
+   land on the scope machinery step 5 already built.
 
 Steps 1, 2 and 3 stand alone. Step 4 is the one to reconsider after reading
-§2.4. Step 5 is worth doing whether or not 4 happens, and is cheaper if it
-does.
+§2.4. Step 5 is worth doing on its own merits whatever happens to the parser —
+it is the difference between a stale picture and a live one, and it needs
+nothing from bcts. Step 6 is cheaper after 4 and 5 and possible without either.
 
-## 8. Still open
+## 9. Still open
 
-- **Whether to draw a partially-typed document.** Recovery gives us a tree with
-  a hole in it. A hole may be worse than the last good frame, and then recovery
-  buys better diagnostics and nothing else. Unanswered in both documents.
+- **Whether the viewer should mark damaged elements**, now that §6 decides to
+  draw them. A dropped property leaves an element at its default, which is
+  usually visible and sometimes not — `gap` going to zero reads, `dim` going to
+  one does not. The elements are in the tree with their ids and the diagnostics
+  carry spans, so a tint or an outline costs little; whether it helps or turns
+  every edit into a light show is a question for someone looking at it.
+- **What the typechecker becomes**, whenever it is taken up. §6 punts it and
+  names the shape: a schema per element, checked once, with the units from §1
+  as its first five types.
 - **Whether `text { "X" }` should keep its bare content** at all, or whether
   `content =` everywhere is worth two more characters for one less rule.
 - **Whether datalove eventually wants a UI layer**, in which case the element
