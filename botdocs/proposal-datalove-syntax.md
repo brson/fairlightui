@@ -1,259 +1,708 @@
-# Proposal: move `.fui` onto datalove's syntax and bcts's parser
+# Proposal: `.fui` on datalove's syntax and bcts's brace tree
 
-**Status: proposal.** Nothing here is built. It asks for two decisions — the
-surface syntax, and the parser underneath it — which are separable but cheapest
-together, because both rewrite every document.
+**Status: proposal, second draft.** Nothing here is built.
 
-The measurements below are real: `bcts 0.5.0` from crates.io, run against
-`.fui`-shaped input, output pasted verbatim.
+The first draft was written against bcts 0.5.0 and offered two syntax options.
+`brson/datalove:botdocs/report-fairlightui-on-bcts.md` answered it, bcts 0.6.0
+was released for it, and the choice is made: **Option B — every element's
+properties inside its own braces — with a line-oriented property parser**, the
+way datalove reads a table between braces.
 
----
+Everything measured below was run against `bcts 0.6.0` from crates.io, and the
+output is pasted verbatim.
 
-## 1. Why
+## What changed since the first draft
 
-**One family.** `.fui` and datalove are the same author's languages and they do
-not look alike. `.fui` writes `prop:value` juxtaposed with spaces; datalove
-writes `field = value` separated by commas. `.fui` records are
-`{ label: "ATK" unit: "ms" }`; datalit's are `{ label = "ATK", unit = "ms" }`.
-Nothing about a UI document requires the difference — it is where the two
-languages happened to be written.
+| first draft said | now |
+| --- | --- |
+| "`and or not` — already matches" | **wrong.** `.fui` has `&&` and `\|\|` today (`parse.rs:427`); only `not` is a word. `&&` lexes as an `Error`, `\|\|` as two `Pipe` sigils |
+| `<` `>` → `.<` `.>`, one row of a table | **understated.** `<` is `Sigil::AngleOpen`: `if a < b {` opens a branch that eats the rest of the file. Measured below |
+| `0 .. 8` "unchanged" | unchecked. It was two `Dot` tokens in 0.5.0; `..` is `Sigil::DotDot` now |
+| `%` needs adding upstream (open question) | done, `Sigil::Percent`. `50%` and `50pct` both lex; free choice |
+| `#3f3f3f` "joined on adjacency" — how? | `glued_right()`, from `TreeToken::span` and `prev_end`/`peek_next` |
+| `1.5px` "the parser reassembles" | `parser_util::eat_number` returns digits, fraction, exponent and **suffix** |
+| "spans and diagnostics get rebuilt" as a cost | mostly written: `bcts::diagnostics!`, `DiagnosticBuilder`, `render::render_diagnostics` |
+| both options need commas between properties | **no.** `split::split_lines` makes the newline a separator, which is why the shape below is possible at all |
 
-**One parser, and someone else maintains it.** `fairlightui-lang` hand-rolls
-278 lines of lexer and 852 of parser, and its `Cargo.toml` explains at length
-why it took no dependency: KDL and RON make expressions second-class strings.
-That argument does not apply to bcts, which is a *token and brace* toolkit with
-no opinion about grammar above the brace tree — expressions stay ours.
-
-**Error recovery we do not have.** The viewer keeps the last good frame when a
-document does not parse (`a_broken_frame_keeps_the_last_good_picture`). That is
-the right fallback and a poor experience: a file is unbalanced for as long as
-someone is typing a block, and for all of that time the window is stale. bcts's
-bracer recovers from unbalanced braces and hands the parser a tree anyway.
+The remaining bcts-side work is none. What follows is the `.fui` side.
 
 ---
 
-## 2. What bcts gives us, measured
+## 1. The shape
 
-The pipeline is five tracked steps:
-
-```
-Source  →  source_map::basic_source_map  →  Chunk
-        →  lexer::lex_chunk              →  ChunkLex     (Word | Sigil | String | Comment | Whitespace | Error)
-        →  bracer::bracer                →  Bracer       (a brace tree, plus what it had to repair)
-        →  bracer.iter(db)               →  TreeToken::{ Token, Branch { sigil, open, close, inner } }
-        →  our parser over parser_util::{TokenStream, TokenStreamExt}
-```
-
-`TokenStreamExt` is the part we would otherwise write again: `peek_sigil`,
-`eat_sigil`, `peek_word`, `eat_word`, `eat_branch`, `eat_name`, plus numeric
-helpers (`is_numeric_literal`, `is_decimal_run`, `float_exponent`,
-`eat_exponent_tail`).
-
-### Recovery, both directions
-
-An unclosed brace. Note `closed=false` on the branch, the recorded error, and
-that the children are still there:
+A document is a sequence of **members**. A brace holds members. That is the
+whole of it:
 
 ```
-input:   stack size = (30, 30), finish = control {
-             path d = "M 0,0 L 1,1", stroke = (1.5px, pointer)
+scene {
+    size = (900, 560)
+    finish = theme.bg_backdrop
 
-errors:          [(20..44, BraceOpen)]
-    Word "stack"  Word "size"  Sigil(Equals)
-    branch ParenOpen closed=true
-      Word "30"  Sigil(Comma)  Word "30"
-    ...
-    branch BraceOpen closed=false
-      Word "path"  Word "d"  Sigil(Equals)  String "\"M 0,0 L 1,1\""
-      ...
+    column {
+        pin = 12; gap = 10
+        clip
+
+        text { "SHAPES"; size = 7px; weight = 700 }
+    }
+}
 ```
 
-A stray close. It is dropped from the tree and recorded:
+Five kinds of member, told apart by what follows the first token:
+
+| written | is | example |
+| --- | --- | --- |
+| `name = value` | a property | `gap = 10` |
+| `name { … }` | a child element | `column { … }` |
+| `name` alone | a flag | `clip` |
+| a string or a number alone | positional content | `"SHAPES"` |
+| `let` / `for` / `if` | a binding, a repeat, a branch | `for m in materials { … }` |
+
+**A property whose value is a brace is still a property**, because it has the
+`=`: `finish = { albedo = #3f3f3f, material = matte_plastic }` is a record and
+`path { … }` is a child. One character tells them apart, and it is the same
+character that tells them apart in datalit.
+
+**Members are separated by a newline, a `;`, or a `,`** — the same three, at
+every level, inside every kind of brace. A blank line separates nothing and is
+nobody's mistake; a `;` or a `,` with nothing before it is an error with a
+span, and bcts writes the complaint.
+
+That one rule does the work three different mechanisms do today: the property
+run, the record's optional commas, and the list's required ones.
+
+### Why a bare name is a flag and a bare string is content
+
+Flags and text content both want to be written bare, and a single word can only
+be one of them. Counted over the four checked-in documents: 37 flag uses
+(`clip`, `inset`, `square`, `wrap`, `top_down`, `normalize`), 73 `text`
+elements — of which exactly **two** pass a bare name rather than a string or a
+field access (`text m`, `text caption`).
+
+So a bare *name* is a flag, a bare *string or number* is content, and the two
+cases that collide are written `content = m`. They are caught rather than
+silent: an element that has no flag by that name says so, and can suggest the
+property.
+
+---
+
+## 2. Worked examples
+
+### 2.1 `uilib/knob-30.fui`, complete
+
+Today, 78 lines:
 
 ```
-input:   stack w = 50pct, gap = 1.5px }
+model {
+    pos: 0.35
+}
 
-removed closes:  [(104, BraceClose)]
-errors:          [(104..105, BraceClose)]
+let angle = (-240 + model.pos * 300) * 0.0174532925
+let inner = 0.21
+let outer = 0.42
+
+lighting {
+    key_azimuth:   -25deg
+    key_elevation: 55deg
+    key_intensity: 1.05
+    ambient:       0.2
+    exposure:      1.0
+    ao_strength: 0.2
+    ao_radius: 1.0
+    bloom_strength: 0.11
+    bloom_threshold: 1.0
+    bloom_radius: 1.0
+    normalize
+}
+
+palette {
+    background: { albedo:#020202 material:mat_felt }
+    control:    { albedo:#707070 material:mat_control }
+    pointer:    { albedo:#aaaaaa }
+}
+
+materials {
+    mat_felt {
+        roughness: 1.0
+        metallic: 0.0
+        specular: 0.0
+    }
+    mat_control {
+        roughness: 1.0
+        metallic: 0.1
+        specular: 0.5
+    }
+}
+
+scene 30 x 30 finish:background {
+    stack size:(30, 30) radius:15px
+          finish:control
+          elevation:2px profile:bevel(1px)
+          id:pos bind:model.pos
+          role:knob travel:vertical(120px) wheel:0.02 {
+
+              path pin:0
+                   d:"M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
+                   stroke:(1.5px, pointer) cap:round
+
+          }
+}
 ```
 
-So a document that is unbalanced mid-edit still yields a tree with a span for
-the complaint. Whether we *draw* a partially-typed document is a separate call
-— it may well be worse than the last good frame — but today we cannot choose.
+Proposed:
 
-### Incrementality, and the cost of it
+```
+model {
+    pos = 0.35
+}
 
-bcts is salsa-based: `Source` is a `#[salsa::input]`, everything downstream is
-`#[salsa::tracked]`, and text is interned. Re-lexing an unchanged chunk is a
-cache hit. Our documents are 100–950 lines and parse in well under a
-millisecond, so **incrementality is not the reason to do this** — it is a side
-effect we would inherit along with salsa 0.28 and the `Database` handle
-threaded through the whole front end.
+let angle = (-240 + model.pos * 300) * 0.0174532925
+let inner = 0.21
+let outer = 0.42
 
-`bcts` is published (0.5.0), depends on `rmx`, `salsa`, `serde` and
-`enum-iterator`, and pins the same `rustmax 0.0.10` this workspace already
-declares. It is a normal crates.io dependency, not a vendoring exercise.
+lighting {
+    key_azimuth = -25deg
+    key_elevation = 55deg
+    key_intensity = 1.05
+    ambient = 0.2
+    exposure = 1.0
+    ao_strength = 0.2; ao_radius = 1.0
+    bloom_strength = 0.11; bloom_threshold = 1.0; bloom_radius = 1.0
+    normalize
+}
+
+materials {
+    mat_felt = { roughness = 1.0, metallic = 0.0, specular = 0.0 }
+    mat_control = { roughness = 1.0, metallic = 0.1, specular = 0.5 }
+}
+
+palette {
+    background = { albedo = #020202, material = mat_felt }
+    control = { albedo = #707070, material = mat_control }
+    pointer = { albedo = #aaaaaa }
+}
+
+scene {
+    size = (30, 30)
+    finish = background
+
+    stack {
+        size = (30, 30); radius = 15px
+        finish = control
+        elevation = 2px; profile = bevel(1px)
+        id = pos; bind = model.pos
+        role = knob; travel = vertical(120px); wheel = 0.02
+
+        path {
+            pin = 0
+            d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
+            stroke = (1.5px, pointer); cap = round
+        }
+    }
+}
+```
+
+Four things to notice, because they are the whole proposal:
+
+- **`materials` gained an `=` and lost a nesting style.** `mat_felt { … }` was
+  a child-shaped thing that was really a named value; `mat_felt = { … }` says
+  so, and now reads identically to the `palette` entry three lines below it.
+  Today those two blocks are written differently for no reason.
+- **`scene 30 x 30 finish:background` became properties.** The `N x N` header
+  was a special form in the grammar. It is `size = (30, 30)` now.
+- **`;` keeps the line count.** One property per line is the default and the
+  documents get longer without it; `elevation = 2px; profile = bevel(1px)` is
+  the same grouping the original made with spaces.
+- **The property run's indentation problem is gone.** The original aligns
+  continuation lines under `stack size:` by hand, and the alignment is load
+  bearing to a reader and invisible to the parser. Braces make it structural.
+
+### 2.2 `swatches.fui`: lists, records, `for`, and a computed name
+
+Today:
+
+```
+let materials = ["matte-plastic", "satin-paint", "anodised-aluminium",
+                 "gloss-lacquer", "machined", "rubbery"]
+
+let profiles = [
+    { name: "flat"   p: flat },
+    { name: "dome"   p: dome },
+    { name: "bevel"  p: bevel(3px) },
+    { name: "groove" p: groove(2px) },
+]
+
+scene 560 x 300 finish:theme.bg_backdrop {
+    column pin:16 gap:14 {
+        text "FINISH" size:7px weight:700 tracking:1.0 finish:theme.text_label
+        row gap:8 {
+            for m in materials {
+                column gap:4 align:center {
+                    stack size:(40, 40) radius:20px
+                          finish:{albedo:theme.knob_surface.albedo material:m}
+                          elevation:4px profile:dome
+                    text m size:6px finish:theme.text_label
+                }
+            }
+        }
+    }
+}
+```
+
+Proposed:
+
+```
+let materials = [
+    "matte_plastic", "satin_paint", "anodised_aluminium"
+    "gloss_lacquer", "machined", "rubbery"
+]
+
+let profiles = [
+    { name = "flat",   p = flat }
+    { name = "dome",   p = dome }
+    { name = "bevel",  p = bevel(3px) }
+    { name = "groove", p = groove(2px) }
+]
+
+scene {
+    size = (560, 300)
+    finish = theme.bg_backdrop
+
+    column {
+        pin = 16; gap = 14
+
+        text { "FINISH"; size = 7px; weight = 700; tracking = 1.0; finish = theme.text_label }
+
+        row {
+            gap = 8
+            for m in materials {
+                column {
+                    gap = 4; align = center
+
+                    stack {
+                        size = (40, 40); radius = 20px
+                        finish = { albedo = theme.knob_surface.albedo, material = m }
+                        elevation = 4px; profile = dome
+                    }
+                    text { content = m; size = 6px; finish = theme.text_label }
+                }
+            }
+        }
+    }
+}
+```
+
+- **The lists lose their trailing commas and keep their commas.** A line break
+  separates, and so does a `,` — the string list runs three to a line with
+  commas inside the line and nothing at the end of it, and the record list runs
+  one per line with no commas at all. Both are the same rule; neither needs the
+  dangling `,` the current grammar requires and the `profiles` list writes.
+- **`text m` became `text { content = m }`**, which is one of the two places in
+  the whole corpus where a bare name was the content. Everywhere else the
+  content is a string or a field access and stays bare.
+- **The material names are snake_case.** `matte-plastic` is three tokens to
+  bcts. This is the change that touches the most files and is worth doing on
+  its own, first.
+
+### 2.3 `compressor.fui`: widgets, bindings, ranges
+
+Today:
+
+```
+scene 840 x 340 finish:theme.bg_backdrop {
+    row w:840 h:340 gap:1 clip finish:theme.bg {
+        panel w:200 {
+            column pin:0 justify:center {
+                row justify:center {
+                    knob id:input
+                         bind:model.input
+                         label:"INPUT"
+                         accent:theme.accent_input
+                         size:100px
+                         range:-36db .. 36db
+                }
+            }
+        }
+
+        stack grow:1 finish:theme.bg_inset elevation:-1px profile:groove(2px) {
+            row pin:0 gap:8 padding:6 justify:center {
+                for m in meters {
+                    stereo_meter label:m.label accent:m.accent
+                                 left:m.level right:m.level * 0.92
+                                 top_down:m.down marks:db_scale
+                }
+            }
+        }
+    }
+
+    row at:(6, 300) gap:4 {
+        for (i, name) in ["MAIN", "CONFIG", "FX"] {
+            button id:btn[i] bind:model.tab value:i text:name
+        }
+    }
+}
+```
+
+Proposed:
+
+```
+scene {
+    size = (840, 340)
+    finish = theme.bg_backdrop
+
+    row {
+        w = 840; h = 340; gap = 1
+        clip
+        finish = theme.bg
+
+        panel {
+            w = 200
+            column {
+                pin = 0; justify = center
+                row {
+                    justify = center
+                    knob {
+                        id = input
+                        bind = model.input
+                        label = "INPUT"
+                        accent = theme.accent_input
+                        size = 100px
+                        range = -36db .. 36db
+                    }
+                }
+            }
+        }
+
+        stack {
+            grow = 1
+            finish = theme.bg_inset
+            elevation = -1px; profile = groove(2px)
+
+            row {
+                pin = 0; gap = 8; padding = 6; justify = center
+                for m in meters {
+                    stereo_meter {
+                        label = m.label; accent = m.accent
+                        left = m.level; right = m.level * 0.92
+                        top_down = m.down; marks = db_scale
+                    }
+                }
+            }
+        }
+    }
+
+    row {
+        at = (6, 300); gap = 4
+        for (i, name) in ["MAIN", "CONFIG", "FX"] {
+            button { id = btn[i]; bind = model.tab; value = i; text = name }
+        }
+    }
+}
+```
+
+The knob is the honest case: six properties, one per line, inside a brace that
+sits inside two layout braces that exist only to centre it. It was six lines
+and is now eight. A widget written on one line — the `button` above — is
+unchanged in length and reads better for the `=`.
+
+### 2.4 `showcase.fui`, the deepest cell: what this costs
+
+Today, at nine levels of nesting:
+
+```
+row gap:8 align:center {
+    stack size:(40, 40) finish:theme.bg_panel
+          elevation:3px profile:bevel(2px)
+    stack size:(40, 40) radius:8px finish:theme.bg_panel
+          elevation:3px profile:bevel(2px)
+    stack size:(40, 40) radius:20px finish:{albedo:theme.knob_surface.albedo material:anodised-aluminium}
+           elevation:4px profile:dome
+}
+text "square, rounded, circle" size:7px valign:center
+stack w:88px h:26px radius:6px finish:theme.bg
+      border:(1px, theme.text_label)
+```
+
+Proposed:
+
+```
+row {
+    gap = 8; align = center
+
+    stack { size = (40, 40); finish = theme.bg_panel; elevation = 3px; profile = bevel(2px) }
+    stack { size = (40, 40); radius = 8px; finish = theme.bg_panel
+            elevation = 3px; profile = bevel(2px) }
+    stack {
+        size = (40, 40); radius = 20px
+        finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+        elevation = 4px; profile = dome
+    }
+}
+text { "square, rounded, circle"; size = 7px; valign = center }
+stack {
+    w = 88px; h = 26px; radius = 6px
+    finish = theme.bg
+    border = (1px, theme.text_label)
+}
+```
+
+This is the argument against, and it should be read before agreeing. Every
+element gains two braces; at this depth each is 30-odd columns from the margin
+already. The mitigations are real but partial: a short element fits on one line
+(`stack { … }`), a two-line element closes on its own last line, and the
+`;` groups what the old spaces grouped. What is gained here is not brevity —
+it is that a reader can tell where an element's properties end without counting
+indentation, and that the parser can too.
+
+### 2.5 A finish, written both ways
+
+The record and the element now read the same, which is the point of the `=`:
+
+```
+stack {
+    finish = { albedo = #3f3f3f, material = matte_plastic }
+}
+
+stack {
+    finish = {
+        albedo = #3f3f3f
+        material = matte_plastic
+    }
+}
+```
+
+Both parse — measured. The second is the line-oriented rule applying inside a
+value exactly as it applies inside an element.
+
+### 2.6 These examples parse
+
+Not as a figure of speech. Every proposed-syntax block above was extracted from
+this file, run through `bcts 0.6.0`, and walked by the rule §1 states — a
+member is `name = value`, `name { … }`, a bare flag name, a bare literal, or a
+`let`/`for`/`if` form, with `split_lines` then `split_commas` deciding where one
+ends:
+
+```
+ok   knob-30         43 properties, 7 elements, 1 flags, 0 content, 3 forms
+ok   swatches         9 properties, 4 elements, 0 flags, 1 content, 3 forms
+ok   compressor      26 properties, 9 elements, 1 flags, 0 content, 2 forms
+ok   showcase cell   25 properties, 6 elements, 0 flags, 1 content, 0 forms
+ok   finish, twice    6 properties, 2 elements, 0 flags, 0 content, 0 forms
+ok   §1's sketch      6 properties, 3 elements, 1 flags, 1 content, 0 forms
+```
+
+115 properties, 31 elements, 3 flags, 3 bare contents, 8 keyword forms, and
+nothing the rule could not name. The checker is 150 lines over
+`TokenStreamExt`, which is the size of the thing being proposed.
 
 ---
 
 ## 3. What the lexer forces
 
-These are not preferences. bcts's lexer decides them, and each needs an answer
-before the syntax is settled. All measured:
+Measured against 0.6.0. The first is the one that decides the staging.
+
+### `<` and `>` are braces
+
+```
+input:   x = if model.gain < 0.5 { 1 } else { 0 }
+
+errors: [(10..47, AngleOpen)]
+x = if model . gain <AngleOpen closed=false>
+```
+
+The `<` opens a branch and swallows the rest of the document. There is no
+gradual adoption: `.<` and `.>` land in the same commit as `:` → `=`, or
+nothing parses. With them:
+
+```
+input:   x = if model.gain .< 0.5 { 1 } else { 0 }
+         y = a and b or not c
+
+x = if model . gain .< 0 . 5 <BraceOpen closed=true> else <BraceOpen closed=true>
+y = a and b or not c
+```
+
+`&&` is an `Error` token and `||` is two `Pipe` sigils, so `and` and `or` come
+in the same commit. `(|`, `{|`, `[|` and `<|` are earmuff-brace opens, so a `(`
+written against a `|` is a bracket — worth knowing before someone writes a
+closure-ish thing.
+
+### Numbers keep their units
+
+`parser_util::eat_number` on one property per line:
+
+```
+a = 1.5px    neg=false digits="1"  frac=Some("5") suffix=Some("px")  float=true
+b = 50pct    neg=false digits="50" frac=None      suffix=Some("pct") float=false
+c = -25deg   neg=true  digits="25" frac=None      suffix=Some("deg") float=false
+d = 0.35     neg=false digits="0"  frac=Some("35") suffix=None       float=true
+e = -36db    neg=true  digits="36" frac=None      suffix=Some("db")  float=false
+```
+
+Every unit the language has survives, in the field named for it. `1 . 5` — a
+number written with spaces — is answered by `Number::complaint()`, in the words
+datalove uses, which is one fewer dialect of the same complaint.
+
+### Colours are a pair, and adjacency is evidence
+
+```
+f = #3f3f3f    colour #3f3f3f glued=true
+g = # 3f3f3f   colour #3f3f3f glued=false
+```
+
+`#` is `Sigil::Hash` and the digits are a `Word`; `glued_right()` says whether
+they were written against each other. So `#3f3f3f` is a colour, `# 3f3f3f` can
+be told it is not, and the `#rrggbb` every designer knows survives.
+
+### The rest
 
 | written | lexes as | consequence |
 | --- | --- | --- |
-| `0.14` | `Word "0"` `Sigil(Dot)` `Word "14"` | the parser reassembles decimals, as datalove's does |
-| `1.5px` | `Word "1"` `Sigil(Dot)` `Word "5px"` | the unit rides on the fractional part |
-| `-25deg` | `Sigil(Minus)` `Word "25deg"` | sign is a token; unchanged from today in effect |
-| `#3f3f3f` | `Sigil(Hash)` `Word "3f3f3f"` | a colour is a two-token pair, joined on adjacency |
-| `matte-plastic` | `Word "matte"` `Sigil(Minus)` `Word "plastic"` | **hyphens do not survive** |
-| `50%` | `Word "50"` `Error "%"` | **`%` alone is not a sigil** |
-| `.<` | `Sigil(DotLess)` | datalove's comparison operators are free |
-| `// comment` | `Comment` token | comments are in the stream, not skipped |
-
-Three of those want decisions:
-
-**Hyphens.** `matte-plastic`, `anodised-aluminium`, `bare-aluminium`,
-`gloss-lacquer`, `polished-metal`, `brushed-metal`, `turned-metal`,
-`cast-metal`. Datalove identifiers are `alpha { alpha | digit | "_" }`, so the
-consistent answer is `matte_plastic`, and the material table renames. The
-alternative is rejoining `Word - Word` on adjacency, which reintroduces exactly
-the kind of special case this repo has spent the day removing.
-**Recommend: snake_case, and rename the table.**
-
-**Percent.** `w:50%` has no lexing. Options: `50pct`, or fractions (`w = 0.5`
-with the meaning "of the parent", which collides with `w = 0.5` meaning half a
-pixel), or `%` added to bcts's sigil set upstream.
-**Recommend: `pct`, as a unit suffix beside `px`, `deg` and `db`** — it is one
-more word in the same position as the units the language already has.
-
-**Colours.** `#3f3f3f` survives as a pair, and `#` is otherwise datalove's
-global-heap sigil, which a UI document has no use for. It works. The
-alternative is `0x3f3f3f`, which is *more* datalove — hex integers already look
-like that — and loses the thing every designer recognises.
-**Recommend: keep `#rrggbb`, joined on adjacency.**
+| `matte-plastic` | `Word` `Sigil(Minus)` `Word` | **rename the material table to snake_case** |
+| `0 .. 8` | `Sigil::DotDot` | ranges unchanged |
+| `50%` | `Sigil::Percent` | `%` or `pct`, free choice; `pct` reads beside `px` and `deg` |
+| `// …` | a `Comment` token | in the stream, not skipped; `split` drops it from groups |
 
 ---
 
-## 4. The surface syntax
+## 4. The parser
 
-Two options. Both replace `:` with `=` and require commas between properties;
-they differ in whether an element's children live in the same braces as its
-properties.
+`split_lines` at each brace level, then the members:
 
-### Option A — properties become datalit fields
+```rust
+fn parse_members<'db>(
+    db: &'db dyn bcts::Db,
+    text: Text<'db>,
+    tokens: impl IntoIterator<Item = TreeToken<'db>>,
+) -> Vec<Member<'db>> {
+    let groups = split::split_lines(db, tokens);
 
-```
-stack size = (30, 30), radius = 15px, finish = control {
-    path pin = 0,
-         d = "M {x},{y} L {x2},{y2}",
-         stroke = (1.5px, pointer),
-         cap = round
+    // A `;` with nothing before it separates nothing.
+    for written in split::stray_delimiters(&groups) {
+        split::stray_delimiter_error(db, text, &written, "properties")
+            .code("U010")
+            .emit_parse();
+    }
+
+    split::nonempty_groups(groups)
+        .into_iter()
+        .flat_map(|line| split::split_commas(line, 1))
+        .filter(|g| !g.is_empty())
+        .map(|g| parse_member(db, text, g.tokens))
+        .collect()
+}
+
+fn parse_member<'db>(db, text, line) -> Member<'db> {
+    let mut s = Stream::new(db, line, text);
+
+    // A string or a number alone is content.
+    if s.peek_is_literal() {
+        return Member::Content { value: parse_value(&mut s) };
+    }
+
+    let Some(name) = s.eat_name() else { … };
+
+    if s.eat_sigil(Sigil::Equals) {
+        return Member::Property { name, value: parse_value(&mut s) };
+    }
+    if let Some(inner) = s.eat_branch(Sigil::BraceOpen) {
+        return Member::Element { name, members: parse_members(db, text, inner) };
+    }
+    if s.peek().is_none() {
+        return Member::Flag { name };
+    }
+    …
 }
 ```
 
-Everything inside a `{ … }` that is not an element is `field = value,` — datalit
-struct syntax exactly. The element head keeps its current shape.
+`eat_name`, `eat_sigil`, `eat_branch`, `glued_right` and `eat_number` are
+`TokenStreamExt`. `Stream` implements six methods — `db`, `peek`, `peek_next`,
+`next`, `prev_end`, `source_text` — over a `Vec<TreeToken>`; datalove's two
+parsers each have one worth copying.
 
-### Option B — the document is one value
+Values keep our own precedence-climbing expression parser. bcts has no opinion
+above the brace tree, which is why it is a fit where a document format is not.
+
+## 5. Recovery, which is the reason to do this at all
+
+An element left open mid-edit, two levels deep:
 
 ```
-stack {
-    size = (30, 30),
-    radius = 15px,
-    finish = control,
+input:   column {
+             gap = 10
 
-    path {
-        pin = 0,
-        d = "M {x},{y} L {x2},{y2}",
-        stroke = (1.5px, pointer),
-        cap = round,
-    },
-}
+             stack {
+                 finish = theme.bg_panel
+
+errors: [(2..22, BraceOpen), (12..22, BraceOpen)]
+column <BraceOpen closed=false>
+  gap = 10
+  stack <BraceOpen closed=false>
+    finish = theme . bg_panel
 ```
 
-An element is a name and one brace. Inside, named entries are properties and
-bare entries are children — a datalit struct extended with positional members.
-The whole document becomes a single value with one delimiter, one separator and
-one assignment, which is the shape datalit already has.
+Both unclosed braces are recorded with spans, and **the tree is still there** —
+`column` contains `gap` and `stack`, `stack` contains its finish. A stray `}`
+is dropped and recorded in `removed_closes` the same way. A stray `;`:
 
-**Recommend B.** It is the one that makes a `.fui` document *be* a datalove
-value rather than resemble one, and it removes a wart the language doc already
-confesses to. Today:
+```
+input:   stack {
+             gap = 10;; radius = 4px
+         }
 
-> **Flags come from a closed list** — `clip`, `square`, `wrap`, `top_down`,
-> `normalize`, `inset` — and adding one means adding it to the parser. Inside
-> an element's property run a bare identifier is otherwise ambiguous with the
-> start of a sibling.
+STRAY `;` at 21..22
+stack <BraceOpen closed=true>
+  gap = 10
+  radius = 4px
+```
 
-With commas, `clip` followed by `,` is a flag and `text` not preceded by one is
-a sibling; the closed list is unnecessary under A and meaningless under B,
-where every member is comma-separated regardless. B costs a brace and a comma
-per element, and the showcase nests ten deep, so it is a real cost in a real
-file — read `crates/fairlightui-lang/examples/showcase.fui` before choosing.
+Today the viewer keeps the last good frame, because a file is unbalanced for as
+long as someone is typing a block and our parser has nothing to hand back. This
+is the capability we do not have and cannot cheaply build.
 
-### The rest, under either option
+## 6. What it costs
 
-| today | proposed | note |
-| --- | --- | --- |
-| `text "RESPONSE" size:7px` | `text { "RESPONSE", size = 7px }` | the positional string becomes the first bare member — under A, `text "RESPONSE" size = 7px` |
-| `{ label: "ATK" unit: "ms" }` | `{ label = "ATK", unit = "ms" }` | datalit struct |
-| `[0.1, -0.2]` | unchanged | datalit list |
-| `for p in params { }` | unchanged | datalove has no `for`; braces stay |
-| `if a < b { } else { }` | `if a .< b { } else { }` | `.<` `.>`; `<=` `>=` `==` `!=` unchanged |
-| `and or not` | unchanged | already matches |
-| `bevel(2px)` | unchanged | reads as a call in both languages |
-| `0 .. 8`, `-36db .. 36db` | unchanged | |
-| `let x = expr` | unchanged, and may gain `let x: type = expr` | types are optional and unused today |
+- **Every document rewritten.** Four files, 1198 lines. The material rename
+  touches a fifth thing — `fairlightui-widgets`'s table, and every name in the
+  docs.
+- **Both language docs rewritten**, ~1900 lines between them, plus every
+  example in them. The extraction harness from the last doc sweep runs each
+  fenced block through the viewer, so this is checkable rather than hopeful.
+- **~1100 lines of `lex.rs` and `parse.rs` go**, and a members-and-values
+  parser comes back. The report puts the remaining work below the first draft's
+  estimate: the numeric reassembly, the adjacency checks, the line splitting and
+  the rendering are all written.
+- **salsa 0.28 enters the graph**, with a `Database` the document front end
+  holds. `fairlightui-core` is untouched; this is all `fairlightui-lang`.
+- **Diagnostics change hands.** Ours render carets from byte offsets and carry
+  the `did_you_mean` and `available:` notes the tests assert on; bcts's
+  `Diagnostic` carries labels, notes, helps and suggestions, so those survive
+  as notes, and `bcts::diagnostics!` wants one phase where datalove has five.
 
-**Not proposed:** `end stack` blocks. Datalove closes *statement* blocks with
-`end fun`; its *data* is braced, and a UI tree is data. Ten levels of
-`end stack` would be unreadable and unlike datalit both.
+## 7. Staging
 
----
+1. **Rename the materials to snake_case.** One commit, no syntax change,
+   touches the widget table and every document and doc that names a material.
+2. **`:` → `=`, `<`/`>` → `.<`/`.>`, `&&`/`||` → `and`/`or`.** Forced together
+   by the lexer, and they are the whole of the family resemblance. Hand-written
+   parser still.
+3. **Braces around properties, newline-separated** — the shape in §1 and §2.
+   Still the hand-written parser, which means teaching it `split_lines`'
+   rule: this is the step that proves the shape is right before the parser is
+   replaced under it.
+4. **Swap the lexer and parser for bcts.** No syntax change; the tests from
+   steps 2 and 3 hold it honest. Recovery arrives here.
 
-## 5. What it costs
+Steps 1 and 2 stand alone. Step 3 is the one to reconsider after reading §2.4.
+Step 4 is worth doing whether or not 3 happens, and is cheaper if it does.
 
-- **Every document rewritten again.** Four files, 1198 lines, the second such
-  rewrite in a day. The material rename touches them a third time.
-- **The docs rewritten again.** `fairlightui-language.md` (~1200 lines),
-  the primer, and every example in both — the extraction harness from the last
-  doc sweep makes this checkable rather than hopeful.
-- **~500 lines of `lex.rs` and `parse.rs` deleted**, and a comparable amount
-  written against `TokenStreamExt`. Not obviously a net win in line count; the
-  win is the brace recovery and not having two lexers in the family.
-- **salsa 0.28 enters the graph**, along with a `Database` that the document
-  front end has to hold and hand to every parse. `fairlightui-core`'s
-  one-dependency property is untouched — this is all in `fairlightui-lang`.
-- **Spans and diagnostics get rebuilt.** `diag.rs` (256 lines) renders carets
-  from byte offsets today; bcts has its own `diagnostic::DiagnosticBuilder` and
-  `source_map`. Either we adapt ours to bcts's spans or adopt theirs. Ours
-  produce the `did_you_mean` and `available:` notes the tests assert on, so
-  adopting theirs is not free.
+## 8. Still open
 
-## 6. Staging
-
-1. **Rename the materials** to snake_case, on its own. One commit, no syntax
-   change, unblocks everything else.
-2. **`:` → `=` plus commas**, keeping the hand-written lexer and parser. This
-   is Option A, and it is where most of the family resemblance lives. Documents
-   and docs move once.
-3. **Swap the lexer and parser for bcts**, no syntax change. The tests written
-   in step 2 hold it honest.
-4. **Option B**, if it is wanted, once the parser is a brace tree and the
-   change is mostly in how the tree is walked.
-
-Steps 1–2 are worth doing whether or not 3 happens. Step 3 is worth doing
-whether or not 4 does.
-
-## 7. Open questions
-
-- Is the brace-recovery tree worth *drawing*? A partially-typed element renders
-  as a hole in the frame; the last good picture may be the kinder answer, and
-  then recovery buys only better diagnostics.
-- `%` upstream: is adding a bare `%` sigil to bcts acceptable, given datalove
-  has `%{` for maps and `+%` for wrapping arithmetic?
-- Does datalove want a `.fui`-shaped thing eventually — a UI written in
-  datalove rather than a sibling language? If so, this proposal is the halfway
-  house and the tree extension in Option B is the part worth getting right.
+- **Whether to draw a partially-typed document.** Recovery gives us a tree with
+  a hole in it. A hole may be worse than the last good frame, and then recovery
+  buys better diagnostics and nothing else. Unanswered in both documents.
+- **`%` or `pct`.** Both lex.
+- **Whether `text { "X" }` should keep its bare content** at all, or whether
+  `content =` everywhere is worth two more characters for one less rule.
+- **Whether datalove eventually wants a UI layer**, in which case the element
+  form in §1 is the part worth getting right, because it is the one thing here
+  that datalit has no construct for.
