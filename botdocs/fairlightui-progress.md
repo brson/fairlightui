@@ -12,7 +12,7 @@ because it is the cheapest answer to "how big is this thing".
 | Crate | Lines | Contents |
 | --- | --- | --- |
 | `fairlightui-core` | 8520 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
-| `fairlightui-lang` | 4370 | the document language: lexer, parser, evaluator, element vocabulary, diagnostics |
+| `fairlightui-lang` | 4380 | the document language: parser over `bcts`, evaluator, element vocabulary, diagnostics |
 | `fairlightui-gpu` | 3850 | wgpu renderer and shaders |
 | `fairlightui-view` | 1460 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
 | `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
@@ -20,7 +20,7 @@ because it is the cheapest answer to "how big is this thing".
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
 | `fairlightui-io` | 390 | the scene file format |
 
-**575 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
+**555 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
 entire default dependency tree is still one crate: taffy.
 
 The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
@@ -2045,6 +2045,93 @@ becoming visible:
 - **The showcase's paths cell** drew its triangle and cubic in the accent's raw
   chroma, which is 0.93 linear and not paint. It draws them in the accent's
   window colour instead, which is what the Rust showcase always did.
+
+## The front end is bcts, and adjacency separates nothing
+
+The language had two rules that only a parser could hold. **A bare identifier
+was a flag or the start of a sibling**, and the only thing telling them apart
+was a closed list of six words -- `clip`, `square`, `wrap`, `top_down`,
+`normalize`, `inset` -- so adding a flag meant editing the parser. And **a
+list's elements were separated by adjacency as well as by commas**, so
+`[0.02 -0.05]` was one element holding a subtraction: a hundred and twenty-eight
+waveform samples came out as sixty-odd and the picture was noise with nothing to
+point at.
+
+Both are the same rule, and it is gone. **A member starts with a name**, and
+what follows it says which of five kinds it is:
+
+    name = value     a property
+    name { … }       a child element
+    name             a flag
+    let name = expr  a binding
+    for … / if …     a repeat, a branch
+
+Members are separated by a newline, a `;` or a `,` -- the same three at every
+level, inside every kind of brace -- and nothing is separated by adjacency.
+There are no positional members left: a `text`'s string is `content = "…"` and a
+scene's size is `size = (840px, 340px)`, so the two places the old grammar had
+an argument before the properties are properties now.
+
+`gap = 8px radius = 4px` is therefore an error that says so, where `gap:8
+radius:4` once parsed and `[0.02 -0.05]` once silently lost half a waveform. The
+error a document author makes most often is the one the format is least able to
+catch, so the rule that catches it is worth the braces it costs.
+
+### bcts does the lexing and the braces, and nothing above that
+
+`bcts` 0.6 is a token and brace toolkit rather than a document format: `Source`
+to `Chunk` to `ChunkLex` to `Bracer`, then `split_lines`, `split_commas` and
+`parser_util::eat_number` over the brace tree. The expression grammar above it
+is unchanged from the hand-written parser it replaces -- which was the point of
+choosing a toolkit rather than KDL or RON, since expressions are the core of
+this language and a general-purpose format makes them second-class strings.
+
+What it buys, beyond four hundred lines of lexer deleted:
+
+- **Braces are matched once**, by a matcher that recovers. An unclosed `{` still
+  yields its subtree and a stray `}` is dropped, both with a span. Nothing above
+  reads that partial tree yet -- displaying a half-typed document is §6 of
+  `botdocs/proposal-datalove-syntax.md` and still ahead -- but the tree a
+  half-typed document produces is there.
+- **Adjacency is read off spans.** `#3f3f3f` is a `#` glued to a word and
+  `bevel(2px)` is a name glued to a parenthesis, so whitespace never has to
+  reach the parser to say that two tokens touch.
+- **A number carries its suffix**, which is what made units cheap.
+
+### A number that has a unit writes it
+
+`w = 200px`, never `w = 200`. A bare number used to mean logical pixels wherever
+a length was wanted, which is a rule a reader carries rather than something the
+line tells them, and it made `grow = 1` and `gap = 1` look alike. A length
+position refuses a bare number and a bare-number position refuses a unit, each
+naming the property and the fix.
+
+The five units are `px`, `pct`, `db`, `deg` and `rad`, and a unit is a value
+rather than a tag, so it survives arithmetic: `100px * 1.28` is `128px` and
+`-240deg + model.pos * 300deg` is an angle. That is what let `sin` and `cos`
+start taking an angle and refusing a bare number, which is a real bug class
+closed -- `knob-30.fui` computes its pointer as `cos(-240deg + model.pos *
+300deg)` and the first conversion of the file read those degrees as radians and
+drew the pointer 100 degrees out. The type caught it; nothing else would have.
+
+`&&`, `||` and `!` became `and`, `or` and `not`, and `<` and `>` became `.<` and
+`.>` because a bare `<` opens a bracket to the brace matcher and would swallow
+the rest of the file.
+
+### The check that a syntax change is a syntax change
+
+All four checked-in documents were converted in bulk by a throwaway printer over
+the old AST, then fixed by hand where a unit had to be chosen. `showcase.fui`
+renders pixel-for-pixel identical on all five of its pages and the other three
+on their one. The showcase went from 943 lines to 1423, which is the cost of the
+braces and is the thing modularity is for.
+
+Two diagnostics improved while the examples for the docs were being generated
+from the real code rather than written by hand, which is the argument for doing
+it that way: `did you mean \`radius\`?` under `no property \`radius\`` was a
+suggestion of distance zero, and the unit error now names the author's own
+number -- `write the unit: \`radius = 15px\`` -- because retyping it with the
+unit on the end is the whole of the fix.
 
 ## What stands between this and a plugin
 

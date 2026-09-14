@@ -154,7 +154,9 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
         let value = expr(&mut s)?;
         // A record or a child block may follow on the same line, but nothing
         // else: `gap = 8px radius = 4px` is two members run together.
-        s.expect_end(&format!("`{name} = …`"))?;
+        s.expect_end(&format!("`{name} = …`")).map_err(|d| {
+            d.note("a newline, a `;` or a `,` separates one member from the next")
+        })?;
         return Ok(Member::Prop(Prop { name, value, name_span }));
     }
 

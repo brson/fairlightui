@@ -157,6 +157,9 @@ fn closest(got: &str, options: impl IntoIterator<Item = String>) -> Option<Strin
             let d = distance(got, &o);
             (d, o)
         })
+        // "did you mean `radius`?" under "no property `radius`" is what a
+        // list that holds the word itself produces, and it reads as a taunt.
+        .filter(|(d, _)| *d > 0)
         .filter(|(d, _)| *d <= budget)
         .min_by_key(|(d, o)| (*d, o.clone()))
         .map(|(_, o)| o)

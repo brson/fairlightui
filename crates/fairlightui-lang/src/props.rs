@@ -178,7 +178,7 @@ impl Props {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
             Value::Num(v, Unit::Px) => Ok(Some(*v)),
-            Value::Num(_, u) => Err(self.wrong_unit(name, e.span, *u)),
+            Value::Num(v, u) => Err(self.wrong_unit(name, e.span, *v, *u)),
             _ => Err(self.wrong(e, "a length")),
         }
     }
@@ -205,9 +205,11 @@ impl Props {
         Ok(self.opt_angle(name)?.unwrap_or(default))
     }
 
-    fn wrong_unit(&self, name: &str, span: Span, had: Unit) -> Diag {
+    /// The note names the author's own number, because retyping it with the
+    /// unit on the end is the whole of the fix.
+    fn wrong_unit(&self, name: &str, span: Span, v: f32, had: Unit) -> Diag {
         Diag::new(span, format!("`{name}` is a length, and this is {}", written_as(had)))
-            .note(format!("write the unit: `{name} = 8px`"))
+            .note(format!("write the unit: `{name} = {}px`", format_num(v)))
     }
 
     pub fn bool_or(&self, name: &str, default: bool) -> Result<bool, Diag> {
@@ -253,7 +255,7 @@ impl Props {
         let Some(e) = self.find(name) else { return Ok(None) };
         let px = |v: &Value| match v {
             Value::Num(x, Unit::Px) => Ok(*x),
-            Value::Num(_, u) => Err(self.wrong_unit(name, e.span, *u)),
+            Value::Num(v, u) => Err(self.wrong_unit(name, e.span, *v, *u)),
             _ => Err(self.wrong(e, "edge lengths")),
         };
         let n: Vec<f32> = match &e.value {

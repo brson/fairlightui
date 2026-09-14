@@ -3,7 +3,7 @@
 `.fui`: a text format that describes a fairlightui interface, loaded and
 reloaded by the viewer without a Rust compile.
 
-**Built, L0 through L5.** `crates/fairlightui-lang`, about 2600 lines with
+**Built, L0 through L5.** `crates/fairlightui-lang`, about 5600 lines with
 tests. Both worked examples in this document are checked in at
 `crates/fairlightui-lang/examples/`, together with `showcase.fui` (§5.1), and
 all three are exercised end to end by `tests/documents.rs` — parsed, evaluated,
@@ -17,9 +17,8 @@ fairlightui-view compressor.fui --dump out.flui
 ```
 
 Where the built language departs from what is described below, the text says
-so at the point of departure. Three places: property values are a single
-expression (§3.3), bare flags come from a closed list (§3.3), and `travel`
-joined the vocabulary after `Control` did (§3.3).
+so at the point of departure. One place: a document that does not parse is
+refused whole rather than drawn as far as it got (§9).
 
 ---
 
@@ -30,7 +29,7 @@ UI. It is not `.flui`, which is the binary transport for an already-rendered
 scene and sits *below* the widgets. One is what you write; the other is what the
 renderer eats.
 
-```
+```text
 compressor.fui --parse--> AST --eval(model, t)--> Tree
                                                    |
                                           layout::solve
@@ -57,7 +56,7 @@ graph, no change tracking and no invalidation, because there is nothing to
 invalidate. This is affordable, and it is measured rather than assumed —
 `cargo run --release -p fairlightui-view --example stages`:
 
-```
+```text
  sliders   build us  layout us flatten us       cmds
       32         14        166          7        129
      128         59        592         25        513
@@ -84,12 +83,19 @@ This is a whole program. There is no Rust.
 ```
 // mine.fui
 
-model { gain: 0.5 }
+model { gain = 0.5 }
 
-scene 200 x 200 finish:theme.bg {
-    column pin:0 justify:center align:center {
-        knob id:gain bind:model.gain label:"GAIN"
-             accent:theme.accent_input size:100px range:-36db .. 36db
+scene {
+    size = (200px, 200px)
+    finish = theme.bg
+
+    column {
+        pin = 0px; justify = center; align = center
+
+        knob {
+            id = gain; bind = model.gain; label = "GAIN"
+            accent = theme.accent_input; size = 100px; range = -36db .. 36db
+        }
     }
 }
 ```
@@ -113,43 +119,60 @@ Roughly thirty lines and a crate.
 
 ### 3.1 Grammar
 
-```
-document   := toplevel*
-toplevel   := lighting | materials | palette | model | let | scene
+```text
+document   := member*
+member     := prop | element | flag | let | for | if
+sep        := NEWLINE | ';' | ','
 
-lighting   := 'lighting'  '{' prop* '}'
-materials  := 'materials' '{' (IDENT '{' prop* '}')* '}'
-palette    := 'palette'   '{' (IDENT ':' expr)* '}'
-model      := 'model'     '{' (IDENT ':' literal)* '}'
+prop       := IDENT '=' expr
+element    := IDENT '{' (member sep)* '}'
+flag       := IDENT
 let        := 'let' IDENT '=' expr
-scene      := 'scene' expr 'x' expr prop* block
-
-item       := element | control | let
-element    := IDENT arg* prop* block?
-arg        := expr
-prop       := IDENT (':' expr)?          // a bare name is `: true`
-block      := '{' item* '}'
-
-control    := 'if' expr block ('else' (block | control))?
-            | 'for' pattern 'in' expr block
+for        := 'for' pattern 'in' expr '{' (member sep)* '}'
+if         := 'if' expr '{' (member sep)* '}' ('else' ('{' (member sep)* '}' | if))?
 pattern    := IDENT | '(' IDENT ',' IDENT ')'
 
 expr       := literal | path | call | list | record | range
-            | unary | binary | '(' expr ')'
+            | unary | binary | cond | '(' expr ')'
 path       := IDENT ('.' IDENT | '[' expr ']')*
-call       := IDENT '(' (expr (',' expr)*)? ')'
-list       := '[' (expr ',')* expr? ']'  // the comma is required
-record     := '{' (IDENT ':' expr)* '}'
+call       := IDENT '(' (expr ',')* expr? ')'
+list       := '[' (expr ',')* expr? ']' | '(' expr (',' expr)+ ')'
+record     := '{' (IDENT '=' expr sep)* '}'
 range      := expr '..' expr
-literal    := number | dimension | string | bool | color
-dimension  := number ('px' | '%' | 'db' | 'deg')
-color      := '#' hex6
+cond       := 'if' expr '{' expr '}' 'else' '{' expr '}'
+unary      := ('-' | 'not') expr
+binary     := expr op expr
+op         := 'or' | 'and' | '==' | '!=' | '.<' | '<=' | '.>' | '>='
+            | '+' | '-' | '*' | '/'
+literal    := number | string | bool | colour
+number     := DIGITS ('px' | 'pct' | 'db' | 'deg' | 'rad')?
+colour     := '#' hex6
 ```
 
-Recursive descent, hand written, no parser dependency. Every node carries a
-span, because the whole point of a bespoke grammar rather than KDL or RON is
-that an error in an expression points at a character in the file the author just
-typed, rather than at an offset in a re-parsed string.
+**A member starts with a name, always**, and what follows the name says which
+of the five it is. There are no positional members: a `text`'s string is
+`content = "…"` like any other property, and a scene's size is `size =
+(840px, 340px)`. That is what lets a bare name be a flag anywhere, with no
+closed list of them, and it is what lets a line end a member.
+
+The five top-level names -- `lighting`, `materials`, `palette`, `model` and
+`scene` -- are elements whose contents the document knows how to read. A `let`
+is the sixth member a document may hold.
+
+`.<` and `.>` are the comparisons. A bare `<` opens a bracket to the brace
+matcher and would swallow the rest of the file, so the dot is the escape and
+`<=` and `>=` need none.
+
+The front end is `bcts`, which lexes, matches braces and splits a brace's
+contents into lines, and has no opinion above that. Everything from a member's
+shape upward is `crates/fairlightui-lang/src/parse.rs`, and every node carries
+a span, because the whole point of a grammar of one's own rather than KDL or
+RON is that an error in an expression points at a character in the file the
+author just typed rather than at an offset in a re-parsed string.
+
+Braces are matched once, before the parser runs, by a matcher that recovers:
+an unclosed `{` still yields its subtree and a stray `}` is dropped, both with
+a span. Nothing above reads that partial tree yet -- see §9.
 
 Comments are `//` to end of line and `/* */`.
 
@@ -157,28 +180,49 @@ Comments are `//` to end of line and `/* */`.
 
 | kind | written | notes |
 | --- | --- | --- |
-| number | `4`, `0.85`, `-1` | |
-| length | `200`, `200px`, `50%` | a bare number in a length position is logical pixels; `%` is a fraction of the parent's inner box |
+| number | `4`, `0.85`, `-1` | a quantity with no unit: a share, a ratio, a weight |
+| length | `200px`, `50pct` | `pct` is a fraction of the parent's inner box |
 | decibels | `-36db` | for ranges that are labelled in dB |
-| angle | `55deg` | lighting only |
+| angle | `55deg`, `1.5rad` | lighting, grain, and `sin`/`cos` |
 | string | `"ATK"`, `"{db} dB"` | `{}` interpolates an expression |
 | bool | `true`, `false` | |
 | colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
-| finish | `{albedo:#3f3f3f material:matte_plastic}` | one surface: what it reflects, what it is made of, what light it makes |
+| finish | `{ albedo = #3f3f3f, material = matte_plastic }` | one surface: what it reflects, what it is made of, what light it makes |
 | range | `0.01 .. 200`, `-36db .. 36db` | a value, so it can sit in a table |
-| list | `[1, 2, 3]`, `["MAIN", "CONFIG"]` | the comma separates elements, and is required |
-| record | `{ label: "ATK" unit: "ms" }` | fields by name |
-| name | `input`, `cfg[i]` | an identifier in an `id:` position |
+| list | `[1, 2, 3]`, `(40px, 40px)` | brackets or parentheses; the comma separates |
+| record | `{ label = "ATK", unit = "ms" }` | fields by name |
+| name | `input`, `cfg[i]` | an identifier in an `id` position |
+
+**A number that has a unit writes it.** `w = 200px`, never `w = 200`, and
+`grow = 1`, never `grow = 1px`. A bare number used to mean logical pixels
+wherever a length was wanted, which is a rule a reader has to carry rather than
+something the line tells them, and it made `grow = 1` and `gap = 1` look alike.
+A length position refuses a bare number and a bare-number position refuses a
+unit, each by name:
+
+```text
+knob-30.fui:56:39: error: `radius` is a length, and this is a bare number
+   |
+56 |         size = (30px, 30px); radius = 15
+   |                                       ^^
+   = note: write the unit: `radius = 15px`
+```
+
+A unit is a value rather than a tag, so it survives arithmetic: `100px * 1.28`
+is `128px`, `-240deg + model.pos * 300deg` is an angle, and `sin(t * 0.6rad)`
+needs no conversion written on it. `sin` and `cos` take an angle and refuse a
+bare number, which is what makes `cos(-240deg + model.pos * 300deg)` mean what
+it reads as.
 
 **A colour cannot paint.** `#3f3f3f` says nothing about what it is for, and a
 hex is as good a lamp as it is a paint, so nothing that draws will take one.
 What draws takes a **finish** — a surface, whole:
 
-```
-{albedo:#3f3f3f}                            paint, and nothing else
-{albedo:#0a0a0a emission:#4fc3f7 * 6}       a dark window with a lamp behind it
-{albedo:#c8c8c8 material:polished_metal}    a colour and what it is made of
-indicator(#4fc3f7)                          the window, the lens and the lamp
+```text
+{ albedo = #3f3f3f }                          paint, and nothing else
+{ albedo = #0a0a0a, emission = #4fc3f7 * 6 }  a dark window, a lamp behind it
+{ albedo = #c8c8c8, material = polished_metal }  a colour and what it is made of
+indicator(#4fc3f7)                            the window, the lens and the lamp
 ```
 
 Each field names one term of the surface, and that is what decides how a colour
@@ -187,7 +231,7 @@ bound; `emission` is the light itself and has none. Both, either or neither: a
 dark window with a bright lamp behind it is one surface and not two.
 
 The bound is one-sided. Nothing returns more light than fell on it, so 0.9 is a
-real ceiling, and there is nothing below — `{albedo:#000000}` is piano black,
+real ceiling, and there is nothing below — `{ albedo = #000000 }` is piano black,
 not an error. A lamp has no ceiling at all, which is what `* 6` is doing above:
 six times the light a diffuse white surface returns.
 
@@ -197,18 +241,20 @@ frame over one colour costs the author the picture. So the literal is pulled to
 the nearest reflectance that exists, and the difference is reported as a
 warning naming the hex that would not have needed one:
 
-```
-compressor.fui:34:21: warning: #ff8a65 returns 1.0000 of the light that hits
-    it, which is more than fell on it: no surface reflects above 0.9, about
-    fresh snow
-
-   34 |         warning: {albedo:#ff8a65}
-      |                           ^^^^^^^
+```text
+compressor.fui:34:15: warning: #ff8a65 returns 1.0000 of the light that hits it,
+    which is more than fell on it: no surface reflects above 0.9, about fresh snow
+   |
+34 |     warning = { albedo = #ff8a65 }
+   |               ^^^^^^^^^^^^^^^^^^^^
    = note: the lightest hex that passes at this hue is #f38360; write that or darker
    = note: drawing it as #f38360 so the rest of the scene still shows
    = note: `albedo` is reflectance; a light this bright goes in `emission`,
            where there is no ceiling
 ```
+
+The span is the finish the colour was written in, which is the thing the author
+edits.
 
 The clamp preserves hue, so the substitute is the author's own colour at the
 nearest possible brightness rather than a stand-in. Each distinct warning is
@@ -222,24 +268,29 @@ the host started, is in scope everywhere.
 
 Four structural elements, which are the layout modes plus a synonym:
 
-```
+```text
 row       column       stack       scene
 ```
 
 Any of them can paint, so a "panel" and a "layout box" are the same thing:
 
-```
-stack w:200 h:40 radius:4px elevation:1px profile:bevel(2px)
-      finish:{albedo:#3f3f3f material:matte_plastic}
-      border:(1px, {albedo:#4a4a4a})
+```fui
+stack {
+    w = 200px; h = 40px; radius = 4px
+    elevation = 1px; profile = bevel(2px)
+    finish = { albedo = #3f3f3f, material = matte_plastic }
+    border = (1px, { albedo = #4a4a4a })
+}
 ```
 
 Three drawing leaves, covering the rest of the paint vocabulary:
 
-```
-text "RESPONSE" size:9px weight:700 tracking:1.0 finish:theme.text_label
-path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1" stroke:(1.5px, {albedo:#aaaaaa}) cap:round
-columns data:model.waveform finish:theme.text_label
+```fui
+text { content = "RESPONSE"; size = 9px; weight = 700; tracking = 1px
+       finish = theme.text_label }
+path { d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
+       stroke = (1.5px, { albedo = #aaaaaa }); cap = round }
+columns { data = model.waveform; finish = theme.text_label }
 ```
 
 And the widget registry, which is the whole of `fairlightui-widgets` today:
@@ -273,26 +324,19 @@ and `dim` describe the box and land on the node's `Relief`. See §3.4.
 rather than taken from the registry.
 
 A property with no value is `true`, so `clip`, `square`, `wrap` and `top_down`
-read as flags. Edge quantities take one, two or four numbers:
-`padding:6`, `padding:(8, 4)`, `pin:(6, 6, 6, 0)`.
+read as flags. Edge quantities take one, two or four lengths:
+`padding = 6px`, `padding = (8px, 4px)`, `pin = (6px, 6px, 6px, 0px)`.
 
-> **As built, two corrections.**
->
-> **Flags come from a closed list** — `clip`, `square`, `wrap`, `top_down`,
-> `normalize`, `inset` — and adding one means adding it to the parser. Inside
-> an element's property run a bare identifier is otherwise ambiguous with the
-> start of a sibling: in `stack profile:dome` followed by `text m`, the `text`
-> begins a sibling; in `row clip gap:4`, the `clip` is a flag. Nothing tells
-> them apart but knowing which names are flags. The alternative is making
-> newlines significant, which is worse.
->
-> **A property value is one expression**, so the multi-value forms are written
-> as tuples: `border:(1px, #4a4a4a)` and `stroke:(1.5px, theme.accent_output)`,
-> matching the `size:(40, 40)` and `padding:(8, 4)` this document already used.
-> The juxtaposed spellings shown below and in §6 contradict §3.1's own grammar,
-> which says `prop := IDENT (':' expr)?`, and they are genuinely ambiguous:
-> after `profile:dome`, a following `text` is either a second value or the next
-> element, and only a tuple settles it.
+Members are separated by a newline, a `;` or a `,` — the same three at every
+level, inside every kind of brace — so an element's properties may run down the
+page or along a line, and the choice is only ever about reading:
+
+```fui
+column {
+    pin = 8px; gap = 6px; align = center
+    text { content = "GAIN"; size = 7px }
+}
+```
 
 `role` is the `Role` enum spelled in snake case — `knob`, `slider`, `button`,
 `meter`, `label`, `group`, and the post-MVP `checkbox`, `text_field`,
@@ -306,10 +350,10 @@ reads it to pick a minimum size.)
 declares. `travel` takes an axis and a distance, in the same call form
 `profile` uses:
 
-```
-travel:vertical(200px)     // value rises as the pointer moves up, over 200px
-travel:horizontal(own)     // ... moves right, over this node's own width
-wheel:0.05                 // one notch, as a fraction of the range
+```fui
+travel = vertical(200px)   // value rises as the pointer moves up, over 200px
+travel = horizontal(own)   // ... moves right, over this node's own width
+wheel = 0.05               // one notch, as a fraction of the range
 ```
 
 Vertical rises upward and horizontal rises rightward; there is no inverted
@@ -327,11 +371,14 @@ feel had to *say* it was a knob and a control with a novel feel could not exist
 at all. `role` and `travel` are independent, so this is a rotary control that
 announces itself correctly and sweeps over 120 px because it said so:
 
-```
-stack size:(40, 40) radius:20px elevation:4px profile:dome
-      finish:{albedo:theme.knob_surface.albedo material:anodised_aluminium}
-      id:cutoff bind:model.cutoff
-      role:knob travel:vertical(120px) wheel:0.02
+```fui
+stack {
+    size = (40px, 40px); radius = 20px
+    elevation = 4px; profile = dome
+    finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+    id = cutoff; bind = model.cutoff
+    role = knob; travel = vertical(120px); wheel = 0.02
+}
 ```
 
 Omitting `travel` is meaningful rather than an oversight: the value is still
@@ -345,11 +392,11 @@ Scaling a finish scales its **light** and leaves its paint alone, because
 that is what driving an indicator from a signal does — a lens is as dark as it
 is whatever sits behind it:
 
-```
-finish:theme.accent_input              // the accent, lit
-finish:theme.accent_input * 0.35       // the same lamp, turned down
-finish:indicator(#4fc3f7)              // a lamp of your own, at the same drive
-finish:{emission:#4fc3f7 * 6}          // written out: six times diffuse white
+```fui
+finish = theme.accent_input            // the accent, lit
+finish = theme.accent_input * 0.35     // the same lamp, turned down
+finish = indicator(#4fc3f7)            // a lamp of your own, at the same drive
+finish = { emission = #4fc3f7 * 6 }    // written out: six times diffuse white
 ```
 
 `indicator(c)` is the one shorthand, and it earns its place: an indicator is a
@@ -358,20 +405,23 @@ means getting three numbers right. Everything else is the record.
 
 `dim` turns a whole subtree down — diffuse, specular and emission together — so
 that a muted channel's indicator goes out with it. It multiplies down the tree.
-Greying out is `dim:0.4`, never a paler colour.
+Greying out is `dim = 0.4`, never a paler colour.
 
 ### 3.4 An element with two surfaces
 
-Most elements draw one, and `finish:` is it. Two draw a second: a `stack` with
-a `border:`, and a `path`, whose `fill:` and `stroke:` are its interior and its
+Most elements draw one, and `finish` is it. Two draw a second: a `stack` with
+a `border`, and a `path`, whose `fill` and `stroke` are its interior and its
 line. Every one of those slots takes a finish, so a second surface is described
 exactly as the first is:
 
-```
-stack finish:{albedo:#202020} border:(1px, theme.accent_input)
-path d:"M 0,0.5 L 1,0.5"
-     fill:{albedo:#202020}
-     stroke:(6px, {albedo:#aaaaaa emission:#4fc3f7 * 6 material:brushed_metal})
+```fui
+stack { finish = { albedo = #202020 }; border = (1px, theme.accent_input) }
+path {
+    d = "M 0,0.5 L 1,0.5"
+    fill = { albedo = #202020 }
+    stroke = (6px, { albedo = #aaaaaa, emission = #4fc3f7 * 6,
+                     material = brushed_metal })
+}
 ```
 
 That is a lit ring around an unlit panel, and a brushed line that glows over an
@@ -379,20 +429,20 @@ interior that does not. Nothing is inherited and nothing is shared: two
 surfaces, two finishes, each saying what it is. A lamp that is lit all over says
 so twice, or names the same finish twice.
 
-A `border:` and a `stroke:` are a width and a finish, because the width is the
+A `border` and a `stroke` are a width and a finish, because the width is the
 one thing about a band that is not a property of its surface.
 
 ### 3.5 The four top-level blocks
 
 **`lighting`** is the rig, and it is evaluated per frame like everything else.
 
-```
+```fui
 lighting {
-    key_azimuth:   -25deg    // 0 lights from above, 90 from the right
-    key_elevation: 55deg     // 90 is head-on and flattens every bevel
-    key_intensity: 1.05
-    ambient:       0.14
-    exposure:      1.0
+    key_azimuth = -25deg     // 0 lights from above, 90 from the right
+    key_elevation = 55deg    // 90 is head-on and flattens every bevel
+    key_intensity = 1.05
+    ambient = 0.14
+    exposure = 1.0
     normalize                // keep flat irradiance at exactly 1.0
 }
 ```
@@ -404,10 +454,10 @@ The full set: `key_azimuth` `key_elevation` `key_intensity` `ambient`
 **A rig field may read the model**, which is what makes the shading chain
 something a document drives rather than something a host wires up:
 
-```
+```fui
 lighting {
-    key_intensity: if model.key { 1.0509 } else { 0 }
-    ambient:       if model.amb { 0.14 }   else { 0 }
+    key_intensity = if model.key { 1.0509 } else { 0 }
+    ambient = if model.amb { 0.14 } else { 0 }
 }
 ```
 
@@ -421,16 +471,21 @@ is: twelve `slider`s bound to twelve slots, with the ranges spelled out in the
 rig rather than carried into the model. Nothing about a `slider` knows it is
 moving a light:
 
-```
-model  { az: 0.4306  elev: 0.5625 }
+```fui
+model { az = 0.4306; elev = 0.5625 }
+
 lighting {
-    key_azimuth:   lerp(-180, 180, model.az)
-    key_elevation: lerp(10, 90, model.elev)
+    key_azimuth = lerp(-180deg, 180deg, model.az)
+    key_elevation = lerp(10deg, 90deg, model.elev)
 }
 
-slider id:az   bind:model.az   label:"AZ" unit:"deg" range:-180 .. 180
-slider id:elev bind:model.elev label:"EL" unit:"deg" range:10 .. 90
+slider { id = az;   bind = model.az;   label = "AZ"; unit = "deg"; range = -180 .. 180 }
+slider { id = elev; bind = model.elev; label = "EL"; unit = "deg"; range = 10 .. 90 }
 ```
+
+The rig's angles are angles, so the ends of the sweep are written `-180deg`
+and `180deg` and `lerp` hands back an angle. The slider's own `range` is what
+its readout is labelled with and is a plain pair of numbers.
 
 A rig field is a number and the property decides what it means, so the slot
 holds 0..1 like every other control's and the document does the mapping. A
@@ -454,7 +509,7 @@ Three things follow from the rig moving per frame:
   out. `Lighting::STUDIO`'s numbers are normalized as written.
 - **A bad value can arrive late.** A misspelled *field* is still a load error,
   because the block is evaluated once at load against the model's initial
-  values -- but `key_intensity: model.x * -1` is fine until a slider crosses
+  values -- but `key_intensity = model.x * -1` is fine until a slider crosses
   zero, and then it is a broken frame like any other: the diagnostic draws over
   the last good picture (§9).
 - **`Document::lighting()` is the seed, not the answer.** It is the rig at
@@ -472,23 +527,26 @@ Unlike the rig, the table is resolved once and cannot read the model. A
 material id is baked into the display list, so the table is identity rather
 than value, and there is nothing sensible for a frame to vary.
 
-```
+```fui
 materials {
-    machined   { roughness: 0.35  metallic: 1.0  anisotropy: 0.6  grain: radial }
-    soft_touch { roughness: 0.88  specular: 0.4 }
+    machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
+    soft_touch = { roughness = 0.88, specular = 0.4 }
 }
 ```
+
+A material is a record, written the way a palette entry is, because that is
+what it is: a named value in a table.
 
 **`palette`** names finishes, so a document does not repeat itself. A palette
 is a table of *surfaces* rather than of colours, which is what a design system
 actually is: the panel colour and the plastic it is made of are one decision,
 and an indicator is a window and a lamp:
 
-```
+```fui
 palette {
-    chassis:  { albedo:#343434 material:matte_plastic }
-    recess:   { albedo:#2b2b31 }
-    warning:  indicator(#ff8a65)
+    chassis = { albedo = #343434, material = matte_plastic }
+    recess = { albedo = #2b2b31 }
+    warning = indicator(#ff8a65)
 }
 ```
 
@@ -506,12 +564,12 @@ on its own cannot paint.
 **`model`** declares the state the document owns and its initial values. The
 type comes from the literal.
 
-```
+```fui
 model {
-    input:   0.5
-    attack:  0.12
-    tab:     0
-    bypass:  false
+    input = 0.5
+    attack = 0.12
+    tab = 0
+    bypass = false
 }
 ```
 
@@ -522,52 +580,63 @@ own model omits the block and binds against that instead (§8.1).
 
 ### 3.6 Binding: the one rule about data
 
-> **`bind:` names the model slot a control reads for its display and writes when
+> **`bind` names the model slot a control reads for its display and writes when
 > the user acts. Nothing else in a document writes anything.**
 
 That is the whole data model. Three consequences worth stating:
 
-```
-knob   id:input  bind:model.input                  // reads and writes model.input
-slider id:cfg[i] bind:model[p.slot]                // the slot can be computed
-button id:btn[i] bind:model.tab value:i            // activation writes `i` to model.tab
-button id:byp    bind:model.bypass value:not model.bypass    // a toggle
-meter  level:model.meters.in                       // no bind, so read-only
-knob   value:(model.a * model.b)                   // displays; cannot be dragged
+```fui
+knob   { id = input;  bind = model.input }      // reads and writes model.input
+slider { id = cfg[i]; bind = model[p.slot] }    // the slot can be computed
+button { id = btn[i]; bind = model.tab; value = i }   // activation writes `i`
+button { id = byp; bind = model.bypass; value = not model.bypass }   // a toggle
+meter  { level = model.meters.in }              // no bind, so read-only
+knob   { value = model.a * model.b }            // displays; cannot be dragged
 ```
 
-**A button needs `value:` as well**, because "activate" does not carry one. This
+**A button needs `value` as well**, because "activate" does not carry one. This
 is what makes a tab row work: three buttons bound to the same slot, each writing
 its own index, and each lighting when the slot equals it. Radio groups and
 toggles both fall out, and neither needs a callback.
 
-**Interactivity follows from bindability.** A control with no `bind:` declares
+**Interactivity follows from bindability.** A control with no `bind` declares
 no `Actions::SET_VALUE` in its semantics, so the router will not grab it. A
 read-only knob showing a computed value is not a special widget; it is a knob
 that was not bound.
 
 For a registry widget that is the whole story, since a `knob` carries its own
 `Control` and a `slider` carries its own. A control assembled by hand needs
-both halves — `bind:` for what it writes, `travel:` for how a gesture reaches
+both halves — `bind` for what it writes, `travel` for how a gesture reaches
 it — and they are genuinely separate questions. A bound node with no travel is
 settable by the host and by the keyboard but not by dragging, which is the
 right description of a numeric field and used to be inexpressible.
 
-**`id:` is identity, `bind:` is storage,** and they are separate on purpose. The
+**`id` is identity, `bind` is storage,** and they are separate on purpose. The
 id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the
 slot is where the value lives. `cfg[i]` is `Id::new("cfg").indexed(i)`.
 
 ### 3.7 `for`, `if` and `let`
 
-```
-for name in list { ... }
-for (i, name) in list { ... }      // index and item
-for i in 0 .. 8 { ... }            // a range is iterable
+```fui
+for name in list { text { content = name } }
+for (i, name) in list { text { content = name } }   // index and item
+for i in 0 .. 8 { stack { w = 4px } }               // a range is iterable
 
-if model.tab == 0 { ... } else if model.tab == 1 { ... } else { ... }
+if model.tab == 0 {
+    text { content = "MAIN" }
+} else if model.tab == 1 {
+    text { content = "CONFIG" }
+} else {
+    text { content = "FX" }
+}
 
-let level = sin(t * 0.6) * 0.5 + 0.5
+let level = sin(t * 0.6rad) * 0.5 + 0.5
 ```
+
+`else` continues the member the `if` began, so it follows the closing brace on
+the same line. A newline there would end the `if` and start something new,
+which is the same rule every other member is under and the only place it is
+worth saying out loud.
 
 `let` binds a name to an expression at document or block scope. It is not a
 variable: there is no assignment, and the binding is re-evaluated every frame
@@ -583,109 +652,136 @@ what user-defined components would otherwise be needed for (§7).
 This is `crates/fairlightui-view/src/demo.rs` — 350 lines of Rust — as a
 document. It is the whole front panel, and everything in it is live.
 
-```
+```fui
 // compressor.fui
 
 lighting {
-    key_azimuth:   -25deg
-    key_elevation: 55deg
-    key_intensity: 1.05
-    ambient:       0.14
-    exposure:      1.0
+    key_azimuth = -25deg
+    key_elevation = 55deg
+    key_intensity = 1.05
+    ambient = 0.14
+    exposure = 1.0
     normalize
 }
 
 model {
-    input:    0.5
-    attack:   0.12
-    release:  0.12
-    knee:     0.2
-    ratio:    0.08
-    response: 0.5
-    tab:      0
+    input = 0.5
+    attack = 0.12
+    release = 0.12
+    knee = 0.2
+    ratio = 0.08
+    response = 0.5
+    tab = 0
 }
 
 let db_scale = [
-    { text: "+20" at: 0.0  },
-    { text: "0"   at: 0.25 },
-    { text: "-20" at: 0.5  },
-    { text: "-40" at: 0.75 },
-    { text: "-60" at: 1.0  },
+    { text = "+20", at = 0.0  }
+    { text = "0",   at = 0.25 }
+    { text = "-20", at = 0.5  }
+    { text = "-40", at = 0.75 }
+    { text = "-60", at = 1.0  }
 ]
 
 let params = [
-    { slot: "attack"  label: "ATK"   unit: "ms" range: 0.01 .. 200  },
-    { slot: "release" label: "REL"   unit: "ms" range: 10   .. 2000 },
-    { slot: "knee"    label: "KNEE"  unit: "dB" range: 0    .. 30   },
-    { slot: "ratio"   label: "RATIO" unit: ":1" range: 1    .. 40   },
+    { slot = "attack",  label = "ATK",   unit = "ms", range = 0.01 .. 200  }
+    { slot = "release", label = "REL",   unit = "ms", range = 10   .. 2000 }
+    { slot = "knee",    label = "KNEE",  unit = "dB", range = 0    .. 30   }
+    { slot = "ratio",   label = "RATIO", unit = ":1", range = 1    .. 40   }
 ]
 
 // Meters are outputs, not controls, so they run off the clock until something
 // drives them. A plugin replaces this with a read from its own model.
-let level = sin(t * 0.6) * 0.5 + 0.5
+//
+// `sin` takes an angle, so the clock is turned into one: `rad` is a unit like
+// any other, and it survives the multiplication.
+let level = sin(t * 0.6rad) * 0.5 + 0.5
 
 let meters = [
-    { label: "IN"  accent: theme.accent_input  level: level              down: false },
-    { label: "GR"  accent: theme.accent_gr     level: 1 - level * 0.6    down: true  },
-    { label: "OUT" accent: theme.accent_output level: level * 0.85 + 0.1 down: false },
+    { label = "IN",  accent = theme.accent_input,  level = level,              down = false }
+    { label = "GR",  accent = theme.accent_gr,     level = 1 - level * 0.6,    down = true  }
+    { label = "OUT", accent = theme.accent_output, level = level * 0.85 + 0.1, down = false }
 ]
 
-scene 840 x 340 finish:theme.bg_backdrop {
+scene {
+    size = (840px, 340px)
+    finish = theme.bg_backdrop
 
-    row w:840 h:340 gap:1 clip finish:theme.bg {
+    row {
+        w = 840px; h = 340px; gap = 1px
+        clip
+        finish = theme.bg
 
         // Left: a knob on a panel.
-        panel w:200 {
-            column pin:0 justify:center {
-                row justify:center {
-                    knob id:input
-                         bind:model.input
-                         label:"INPUT"
-                         accent:theme.accent_input
-                         size:100px
-                         range:-36db .. 36db
+        panel {
+            w = 200px
+            column {
+                pin = 0px; justify = center
+                row {
+                    justify = center
+                    knob {
+                        id = input
+                        bind = model.input
+                        label = "INPUT"
+                        accent = theme.accent_input
+                        size = 100px
+                        range = -36db .. 36db
+                    }
                 }
             }
         }
 
         // Middle: meters in a recess. The recess is a negative elevation and a
         // groove, not a darker colour.
-        stack grow:1 finish:theme.bg_inset elevation:-1px profile:groove(2px) {
-            row pin:0 gap:8 padding:6 justify:center {
+        stack {
+            grow = 1
+            finish = theme.bg_inset
+            elevation = -1px; profile = groove(2px)
+
+            row {
+                pin = 0px; gap = 8px; padding = 6px; justify = center
                 for m in meters {
-                    stereo_meter label:m.label accent:m.accent
-                                 left:m.level right:m.level * 0.92
-                                 top_down:m.down marks:db_scale
+                    stereo_meter {
+                        label = m.label; accent = m.accent
+                        left = m.level; right = m.level * 0.92
+                        top_down = m.down; marks = db_scale
+                    }
                 }
             }
         }
 
         // Right: a panel of response controls.
-        panel w:200 {
-            column pin:0 padding:8 gap:4 justify:center {
-                heading "RESPONSE" size:9px tracking:1.0
+        panel {
+            w = 200px
+            column {
+                pin = 0px; padding = 8px; gap = 4px; justify = center
+
+                heading { content = "RESPONSE"; size = 9px; tracking = 1px }
 
                 for (i, p) in params {
-                    slider id:cfg[i] bind:model[p.slot]
-                           label:p.label unit:p.unit range:p.range
+                    slider {
+                        id = cfg[i]; bind = model[p.slot]
+                        label = p.label; unit = p.unit; range = p.range
+                    }
                 }
 
-                response_slider id:resp bind:model.response
+                response_slider { id = resp; bind = model.response }
             }
         }
     }
 
     // A row of mode buttons, one lit. Three buttons, one slot, one index each.
-    row at:(6, 300) gap:4 {
+    row {
+        at = (6px, 300px); gap = 4px
         for (i, name) in ["MAIN", "CONFIG", "FX"] {
-            button id:btn[i] bind:model.tab value:i label:name
+            button { id = btn[i]; bind = model.tab; value = i; label = name }
         }
     }
 }
 ```
 
 Note what is absent: no `callback`, no `<=>`, no property declarations, no
-component signature, and no `apply` anywhere. `bind:model.tab value:i` is the
+component signature, and no `apply` anywhere. `bind = model.tab` with
+`value = i` is the
 entire mechanism by which a tab row switches tabs and looks pressed.
 
 The unported CONFIG and FX views are `if model.tab == 1 { ... }` around another
@@ -700,83 +796,108 @@ Palette and relief work is an edit-look loop, and today every iteration is a
 Rust rebuild. This document has no model, no controls and no bindings — it is
 the L0 slice of §12 — and it is enough to tune a theme.
 
-```
+```fui
 // swatches.fui
 
 lighting {
-    key_azimuth:   -25deg
-    key_elevation: 55deg
-    key_intensity: 1.05
-    ambient:       0.14
-    exposure:      1.0
+    key_azimuth = -25deg
+    key_elevation = 55deg
+    key_intensity = 1.05
+    ambient = 0.14
+    exposure = 1.0
     normalize
 }
 
 materials {
-    machined { roughness: 0.35 metallic: 1.0 anisotropy: 0.6 grain: radial }
-    rubbery  { roughness: 0.92 specular: 0.35 }
+    machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
+    rubbery = { roughness = 0.92, specular = 0.35 }
 }
 
-let materials = ["matte_plastic", "satin_paint", "anodised_aluminium",
-                 "gloss_lacquer", "machined", "rubbery"]
-
-let profiles = [
-    { name: "flat"   p: flat },
-    { name: "dome"   p: dome },
-    { name: "bevel"  p: bevel(3px) },
-    { name: "groove" p: groove(2px) },
+let materials = [
+    "matte_plastic", "satin_paint", "anodised_aluminium"
+    "gloss_lacquer", "machined", "rubbery"
 ]
 
-scene 560 x 300 finish:theme.bg_backdrop {
-    column pin:16 gap:14 {
+let profiles = [
+    { name = "flat",   p = flat }
+    { name = "dome",   p = dome }
+    { name = "bevel",  p = bevel(3px) }
+    { name = "groove", p = groove(2px) }
+]
 
-        text "FINISH" size:7px weight:700 tracking:1.0 finish:theme.text_label
-        row gap:8 {
+scene {
+    size = (560px, 300px)
+    finish = theme.bg_backdrop
+
+    column {
+        pin = 16px; gap = 14px
+
+        text { content = "FINISH"; size = 7px; weight = 700; tracking = 1px
+               finish = theme.text_label }
+        row {
+            gap = 8px
             for m in materials {
-                column gap:4 align:center {
+                column {
+                    gap = 4px; align = center
+
                     // One colour worn by six substances. `.albedo` reads that
                     // term off the theme's finish, which is the only way to
                     // take a colour out of one: a finish is the unit, and a
                     // colour on its own has no meaning until a field gives it
                     // one.
-                    stack size:(40, 40) radius:20px
-                          finish:{albedo:theme.knob_surface.albedo material:m}
-                          elevation:4px profile:dome
-                    text m size:6px finish:theme.text_label
+                    stack {
+                        size = (40px, 40px); radius = 20px
+                        finish = { albedo = theme.knob_surface.albedo, material = m }
+                        elevation = 4px; profile = dome
+                    }
+                    text { content = m; size = 6px; finish = theme.text_label }
                 }
             }
         }
 
-        text "RELIEF" size:7px weight:700 tracking:1.0 finish:theme.text_label
-        row gap:8 {
+        text { content = "RELIEF"; size = 7px; weight = 700; tracking = 1px
+               finish = theme.text_label }
+        row {
+            gap = 8px
             for r in profiles {
-                column gap:4 align:center {
-                    stack size:(40, 40) radius:6px finish:theme.bg_panel
-                          elevation:3px profile:r.p
-                    text r.name size:6px finish:theme.text_label
+                column {
+                    gap = 4px; align = center
+
+                    stack {
+                        size = (40px, 40px); radius = 6px
+                        finish = theme.bg_panel
+                        elevation = 3px; profile = r.p
+                    }
+                    text { content = r.name; size = 6px; finish = theme.text_label }
                 }
             }
         }
 
         // Multiples of diffuse white, straddling what SDR can pay for.
-        text "EMISSION 0.25x - 2x" size:7px weight:700 tracking:1.0
-             finish:theme.text_label
-        row gap:3 {
+        text { content = "EMISSION 0.25x - 2x"; size = 7px; weight = 700
+               tracking = 1px; finish = theme.text_label }
+        row {
+            gap = 3px
             for i in 0 .. 8 {
                 // Scaling a finish turns its lamp down and leaves its window
                 // alone, which is what driving an indicator from a signal is.
-                stack size:(22, 22) radius:4px
-                      finish:theme.accent_input * ((i + 1) / 4)
-                      elevation:1px profile:bevel(2px)
+                stack {
+                    size = (22px, 22px); radius = 4px
+                    finish = theme.accent_input * ((i + 1) / 4)
+                    elevation = 1px; profile = bevel(2px)
+                }
             }
         }
 
         // The same row, dimmed, which is what greying out is.
-        row gap:3 dim:0.4 {
+        row {
+            gap = 3px; dim = 0.4
             for i in 0 .. 8 {
-                stack size:(22, 22) radius:4px
-                      finish:theme.accent_input * ((i + 1) / 4)
-                      elevation:1px profile:bevel(2px)
+                stack {
+                    size = (22px, 22px); radius = 4px
+                    finish = theme.accent_input * ((i + 1) / 4)
+                    elevation = 1px; profile = bevel(2px)
+                }
             }
         }
     }
@@ -814,74 +935,68 @@ open edges rather than oversights:
 
 - **Gradients.** A finish's `albedo` is one colour, and nothing in the language
   reaches `Brush::Linear`.
-- **Per-corner radii and elided text.** `radius:` is uniform, and a `text` has
+- **Per-corner radii and elided text.** `radius` is uniform, and a `text` has
   no `overflow`.
 - **Gradients on a border or a stroke.** A finish literal's `albedo` is a
   colour, and `Brush::Linear` has no spelling anywhere in the language.
 
 One thing it needs that a widget cannot give it: a `button` lights when its slot
 holds its value, and a toggle whose payload is `not` its slot therefore never
-does, so the row says `active:model[l.slot]` out loud. Assembling the toggle by
-hand instead is not yet possible -- `bind:` plus `value:` only becomes an
+does, so the row says `active = model[l.slot]` out loud. Assembling the toggle
+by hand instead is not yet possible -- `bind` plus `value` only becomes an
 activation on a `button`, so a `stack` that wanted to be one would be adjustable
 rather than activatable.
 
 Four smaller things it settled by being written:
 
-- **The comma in a list is required**, and a list element that is a sum has to
-  be parenthesised. This is what §3.2's list row now says, and it used to say
-  the opposite. Writing a table of samples is what showed why: commas were
-  optional, so `[0.02 -0.05]` was one element holding a subtraction, a hundred
-  and twenty-eight samples came out as sixty-odd, and the waveform rendered as
-  noise with nothing to point at. See "the comma, and why it is not optional"
-  below.
+- **A separator is a separator, whatever it looks like.** A newline, a `;` and
+  a `,` all end a member, and `[0.02 -0.05]` is one element holding a
+  subtraction under every one of them. What used to be a rule about lists is
+  now a rule about members, and it applies the same way everywhere: two things
+  on one line need something between them. See "the separator, and why
+  juxtaposition is not one" below.
 
-- **A flat `data:` list is a series about the baseline**, so a positive sample
+- **A flat `data` list is a series about the baseline**, so a positive sample
   draws above the centre line and a negative below. The two bounds used to be
   emitted in declaration order, which meant every positive column asked for a
   negative height and collapsed to `MIN_COLUMN_SPAN`: half of a waveform was a
   hairline. `a_baseline_series_straddles_its_baseline`.
 - **`align` on a `text` is where the glyphs sit**, not where children sit. Read
-  as a layout property, `align:right` was an error offering `stretch start
+  as a layout property, `align = right` was an error offering `stretch start
   center end` on an element that cannot have children.
   `align_on_a_text_is_where_the_glyphs_sit`.
 - **`normalize` stopped being a no-op.** It confirmed the default while a rig
   was fixed; a rig that reads the model is not fixed, and then it decides
   whether switching the key off goes dark or the ambient takes over. §3.5.
 
-#### The comma, and why it is not optional
+#### The separator, and why juxtaposition is not one
 
-Juxtaposition and infix operators cannot both be separators. `[0.02 -0.05]` is
-either two samples or one subtraction, and every reading of it is a guess:
+Juxtaposition and infix operators cannot both separate. `[0.02 -0.05]` is
+either two samples or one subtraction, and every reading of it is a guess.
+Under the first parser the comma was optional, so a hundred and twenty-eight
+samples came out as sixty-odd and the waveform rendered as noise with nothing
+to point at.
 
-```
-showcase.fui:92:12: error: expected `,`, found a number
+The language settles it by having nothing be separated by adjacency at all.
+A member ends at a newline, a `;` or a `,`, and inside a list an element ends
+the same way, so `[0.02 -0.05]` is one element and `[0.02, -0.05]` is two --
+but the file says which, rather than the reader inferring it. The same rule
+reaches the thing that used to need its own: `gap = 8px radius = 4px` is two
+members run together and says so, where `gap:8 radius:4` once parsed.
+
+```text
+showcase.fui:92:23: error: `gap = …` ends here
    |
-92 |      0.00  0.01  0.02
-   |            ^^^^
-   = note: a comma separates one list element from the next: without it
-           `0.02 -0.05` is a subtraction rather than two numbers
+92 |     stack { gap = 8px radius = 4px }
+   |                       ^^^^^^
+   = note: a newline, a `;` or a `,` separates one member from the next
 ```
 
-The comma alone does not close it, which is worth knowing before reaching for
-the same fix elsewhere: `[0.02 -0.05]` needs no comma to parse, because the
-`-` glues the two into a single legal element. So **a list element that is a
-bare `+` or `-` is refused** and has to be parenthesised — `[(0.02 - 0.05)]`
-for the difference, `[0.02, -0.05]` for the pair. Nothing else in the language
-reads a list, so nothing else can catch it downstream: the list simply comes
-out shorter than it was written.
+A call's arguments still take the comma, so `clamp(0.5 + 0.42 * sin(t * 1rad),
+0, 1)` stays readable, and every function is arity-checked -- "`clamp` takes 3
+arguments, given 2".
 
-Two places keep the older rule, and deliberately:
-
-- **A record's fields separate themselves.** `{ label: "ATK" unit: "ms" }` has
-  an `IDENT ':'` between every value and the next field, so juxtaposition is
-  unambiguous there. A comma is still accepted.
-- **A call's arguments take the comma but not the parenthesis rule**, so
-  `clamp(0.5 + 0.42 * sin(t), 0, 1)` stays readable. `f(a -b)` is still one
-  argument, but every function the language has is arity-checked — "`clamp`
-  takes 3 arguments, given 2" — and a tagged value like `bevel(2px)` takes one.
-
-> **As built.** This sheet said `560 x 260` until it was first laid out, and
+> **As built.** This sheet said `size = (560px, 260px)` until it was first laid out, and
 > its last row hung twelve pixels off the bottom. A declared viewport is the
 > size the host opens at, so content past the edge is simply lost; the
 > checked-in examples are now guarded by
@@ -900,14 +1015,18 @@ Two leaves need more than a property list.
 convention `PathCmd` already uses and which is mapped onto the node's resolved
 rect. Fill and stroke are independent, as in SVG:
 
-```
-path d:"M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
-     stroke:(1.5px, theme.accent_output) cap:round
-     h:80
+```fui
+path {
+    d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
+    stroke = (1.5px, theme.accent_output); cap = round
+    h = 80px
+}
 
-path d:"M 0,1 L 0.5,0 L 1,1 Z"
-     fill:theme.text_label stroke:(1px, {albedo:#aaaaaa})
-     size:(10, 10)
+path {
+    d = "M 0,1 L 0.5,0 L 1,1 Z"
+    fill = theme.text_label; stroke = (1px, { albedo = #aaaaaa })
+    size = (10px, 10px)
+}
 ```
 
 Supported commands are `M`, `L`, `Q`, `C` and `Z`, matching `PathCmd`.
@@ -919,12 +1038,12 @@ That is how a waveform's line glows over a body that does not.
 **`columns`** is a min/max series, and it is the one place where the obvious
 choice is the expensive one:
 
-```
-columns data:model.waveform finish:theme.text_label h:80 elevation:1px
+```fui
+columns { data = model.waveform; finish = theme.text_label; h = 80px; elevation = 1px }
 ```
 
 `data` is a flat list of numbers, taken as a baseline series, or a list of
-`{ lo hi }` records for an envelope. The engine decides how many columns to draw
+`{ lo = …, hi = … }` records for an envelope. The engine decides how many columns to draw
 from the width it ends up with, so the cost is flat in sample count. The same
 data as a stroked path is linear in points and a 4096-sample frame costs most of
 a 60 Hz budget. **A waveform is a column series, not a path**; paths are for
@@ -971,12 +1090,17 @@ machines are not, and if they are ever wanted they are a property of the model.
 A new crate, `fairlightui-lang`, depending on `fairlightui-core` and
 `fairlightui-widgets`; `fairlightui-view` depends on it. No cycles.
 
-It carries **no parser dependency**. `fairlightui-core` has exactly one
-dependency today and the toolkit is meant to move to its own repository, so a
-KDL or RON crate in that graph is a real cost — and the deciding argument is
-anyway that expressions are the core of this language and every general-purpose
-format makes them second-class strings with error offsets that must be mapped
-back through the host format.
+It carries **no document-format dependency**. Expressions are the core of this
+language and every general-purpose format — KDL, RON — makes them second-class
+strings with error offsets that must be mapped back through the host format,
+so the grammar is this repository's.
+
+What it does depend on is `bcts`, which is a *token and brace* toolkit rather
+than a format: it lexes, matches braces and splits a brace's contents into
+lines, and stops there. The grammar above it is unchanged by its arrival. What
+it buys is that brace matching is done once, by something that recovers from
+the unmatched ones, and that a number's unit suffix and two tokens' adjacency
+are read off spans rather than reconstructed.
 
 Hosting is one line, and a document is an `App` like any other:
 
@@ -995,7 +1119,7 @@ impl App for Plugin {
         self.doc.eval(&self.params, t, metrics)
     }
     fn apply(&mut self, action: Action) {
-        // `slot` is the `bind:` path the document declared for this control.
+        // `slot` is the `bind` path the document declared for this control.
         if let Some(slot) = self.doc.slot_of(action.id()) {
             self.params.write(slot, action);   // begin/end bracket the host gesture
         }
@@ -1035,16 +1159,19 @@ each returning a diagnostic that names the property and points at it.
 
 Two shapes, both of which must point at source:
 
-```
+```text
 compressor.fui:52:13: error: `knob` has no property `unit`
-   52 |             unit: "ms"
-      |             ^^^^
-      = note: a knob renders its readout in dB; `range` sets the labelled range
-      = note: available: id bind label accent value size range
+   |
+52 |             unit = "ms"
+   |             ^^^^
+   = note: a knob renders its readout in dB; `range` sets the labelled range
+   = note: available: id bind label accent value size range
 
-compressor.fui:61:24: error: no model slot named `attak`
-   61 |         slider bind:model.attak
-      |                            ^^^^^ did you mean `attack`?
+compressor.fui:61:29: error: no model slot named `attak`
+   |
+61 |     slider { id = s; bind = model.attak }
+   |                             ^^^^^^^^^^^
+   = note: did you mean `attack`?
 ```
 
 ---
@@ -1111,7 +1238,7 @@ let natural = app.scene(0.0, &mut metrics).display.viewport;   // view/src/lib.r
 let fit = Fit::contain(self.natural, target);                  // view/src/lib.rs:532
 ```
 
-Edit `scene 840 x 340` to another size and the window will not resize: the new
+Edit a scene's `size` to another one and the window will not resize: the new
 viewport is letterboxed into the old one and everything silently shrinks.
 `Host` needs to re-read `scene.display.viewport` each frame and update `natural`
 when it changes. Small, belongs in `fairlightui-view` rather than in the
@@ -1189,9 +1316,9 @@ in `crates/fairlightui-lang/tests/documents.rs`.
 | --- | --- | --- |
 | **L0** | Parser, `lighting`/`materials`/`palette`, structural elements and drawing leaves, literal values only. No expressions, no model, no widgets. | **Discharges M1d** — "a palette or rig change is visible without a rebuild". §5's document renders and reloads. Two or three days, and it needs only the `Str` fix from §11. |
 | L1 | The widget registry and the property bag. | The compressor renders from a `.fui` with every value a literal. |
-| L2 | Expressions, `let`, `t`, the `model` block and `bind:` reads. | Values track the model and the meters move. |
+| L2 | Expressions, `let`, `t`, the `model` block and `bind` reads. | Values track the model and the meters move. |
 | L3 | `for` and `if`. | The four config sliders are a loop; the tab row is a loop; CONFIG and FX are an `if`. |
-| L4 | Writes: `SetValue` into the bound slot, `Activate` with `value:`. | §4's document is fully interactive with no Rust at all. |
+| L4 | Writes: `SetValue` into the bound slot, `Activate` with `value`. | §4's document is fully interactive with no Rust at all. |
 | L5 | mtime reload, error overlay, viewport tracking. | Save the file and see the change; a typo shows a message rather than a crash or a blank window. |
 
 Rough size, in lines: lexer and parser with spans ~600, values and evaluation
@@ -1217,7 +1344,7 @@ the three improve the Rust API on their own merits.
   struct could come later as a derive, checked at load rather than at compile
   time. Leaning dynamic; nothing yet forces the question.
 - **Should an edit resize a live window, or only re-fit it?** §9 requires the
-  viewport to be re-read per frame either way. Whether growing `scene 840 x 340`
+  viewport to be re-read per frame either way. Whether growing a scene's `size`
   should grow the window is a judgement nobody has had to make.
 - **How does a document reach a real signal?** §4's meters run off `t`. A
   plugin's meters come from the audio thread, so a document needs read-only

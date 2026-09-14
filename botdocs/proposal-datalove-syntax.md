@@ -955,6 +955,19 @@ Nothing in either step is waiting on a decision. §2.4's — whether the braces
 are worth what they cost at nine levels of nesting — is made: they are, and
 the depth is a modularity problem to be solved by modularity.
 
+> **Both landed.** Step one is `abd214c`; step two is the commit after it,
+> with one thing held back: **§6's scopes and `--strict` are not built**. A
+> document that fails to parse or to evaluate is still refused whole, as it
+> was, rather than drawn as far as it was understood. The brace matcher
+> recovers and hands over the partial tree — that half is there — but nothing
+> above it reads one, and the `error(src)` helper in `tests/documents.rs` is
+> unchanged. §6 is the next piece of this proposal to build, and it is
+> independent of everything else in it.
+>
+> The four documents render pixel-for-pixel identical, all five showcase pages
+> included. `showcase.fui` went from 943 lines to 1423, which is the brace cost
+> §2.4 priced and accepted.
+
 ## 9. Still open
 
 Three questions, and none of them blocks §8. Deliberately *not* in this list:
