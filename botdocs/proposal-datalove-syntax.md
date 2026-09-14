@@ -18,7 +18,7 @@ output is pasted verbatim.
 | "`and or not` — already matches" | **wrong.** `.fui` has `&&` and `\|\|` today (`parse.rs:427`); only `not` is a word. `&&` lexes as an `Error`, `\|\|` as two `Pipe` sigils |
 | `<` `>` → `.<` `.>`, one row of a table | **understated.** `<` is `Sigil::AngleOpen`: `if a < b {` opens a branch that eats the rest of the file. Measured below |
 | `0 .. 8` "unchanged" | unchecked. It was two `Dot` tokens in 0.5.0; `..` is `Sigil::DotDot` now |
-| `%` needs adding upstream (open question) | done, `Sigil::Percent`. `50%` and `50pct` both lex; free choice |
+| `%` needs adding upstream (open question) | done, `Sigil::Percent` — but `50pct` is the one that arrives as a unit, §3 |
 | `#3f3f3f` "joined on adjacency" — how? | `glued_right()`, from `TreeToken::span` and `prev_end`/`peek_next` |
 | `1.5px` "the parser reassembles" | `parser_util::eat_number` returns digits, fraction, exponent and **suffix** |
 | "spans and diagnostics get rebuilt" as a cost | mostly written: `bcts::diagnostics!`, `DiagnosticBuilder`, `render::render_diagnostics` |
@@ -35,11 +35,11 @@ whole of it:
 
 ```
 scene {
-    size = (900, 560)
+    size = (900px, 560px)
     finish = theme.bg_backdrop
 
     column {
-        pin = 12; gap = 10
+        pin = 12px; gap = 10px
         clip
 
         text { "SHAPES"; size = 7px; weight = 700 }
@@ -69,6 +69,61 @@ span, and bcts writes the complaint.
 
 That one rule does the work three different mechanisms do today: the property
 run, the record's optional commas, and the list's required ones.
+
+### Every number that has a unit writes it
+
+`w = 200` is two hundred logical pixels, and says so nowhere. The language doc
+covers it with a sentence — "a bare number in a length position is logical
+pixels" — which is a rule a reader has to carry rather than something a line
+tells them. Under this proposal a number in a position that has a unit **must**
+write it, and a number in a position that has none **must not**:
+
+```
+w = 200px          gap = 8px           pin = 0px          radius = 6px
+size = (40px, 40px)                    at = (6px, 300px)  padding = 6px
+key_azimuth = -25deg                   range = -36db .. 36db
+w = 50pct          grow = 1            weight = 700       dim = 0.4
+```
+
+The positions divide cleanly, because the toolkit already knows which is which:
+
+| unit | positions |
+| --- | --- |
+| `px` | `w` `h` `size` `min_w` `min_h` `max_w` `max_h` `at` `pin` `pin_x` `margin` `padding` `gap` `radius` `elevation` `tracking`, the widths in `bevel()` `groove()` `vertical()` `border` `stroke`, and `ao_radius` and `bloom_radius`, which `Lighting::scaled`'s own doc calls logical pixels |
+| `pct` | the same length positions, where a fraction of the parent is meant |
+| `deg`, `rad` | `key_azimuth` `key_elevation`, and the angle in `grain: linear()` |
+| `db` | the ends of a `range` |
+| none | `grow` `shrink` `aspect` `dim` `scale` `weight` `place_x` `place_y` `wheel` `value` `level` `left` `right`, every material term, and every intensity in the rig |
+
+Both halves are checked. `grow = 1px` is as wrong as `w = 200`, and both are
+worth a diagnostic that names the position rather than the value.
+
+**Zero is not exempt.** CSS lets `0` stand for `0px` and this deliberately does
+not: `pin = 0px`. An exemption that applies to one value of one type is the
+shape of rule this repo has spent its time removing.
+
+Units already survive arithmetic — `100px * 1.28` evaluates to `128px` today —
+so a computed length carries its unit from whichever operand had one, and
+`gap = GAP * s` needs nothing written on it.
+
+**Two things fall out.** The first is that `deg` stops being a tag. `knob-30`
+currently writes
+
+```
+// `sin` and `cos` take radians, and `deg` is only a tag on a literal rather
+// than a conversion, so the conversion is written out.
+let angle = (-240 + model.pos * 300) * 0.0174532925
+```
+
+where a number that carries `deg` can be converted by the function that
+consumes it:
+
+```
+let angle = -240deg + model.pos * 300deg
+```
+
+The second is that `grain: linear(1.5708)` — a right angle, written in radians
+as a bare float — becomes `linear(90deg)`.
 
 ### Why a bare name is a flag and a bare string is content
 
@@ -155,7 +210,7 @@ model {
     pos = 0.35
 }
 
-let angle = (-240 + model.pos * 300) * 0.0174532925
+let angle = -240deg + model.pos * 300deg
 let inner = 0.21
 let outer = 0.42
 
@@ -165,8 +220,8 @@ lighting {
     key_intensity = 1.05
     ambient = 0.2
     exposure = 1.0
-    ao_strength = 0.2; ao_radius = 1.0
-    bloom_strength = 0.11; bloom_threshold = 1.0; bloom_radius = 1.0
+    ao_strength = 0.2; ao_radius = 1px
+    bloom_strength = 0.11; bloom_threshold = 1.0; bloom_radius = 1px
     normalize
 }
 
@@ -182,18 +237,18 @@ palette {
 }
 
 scene {
-    size = (30, 30)
+    size = (30px, 30px)
     finish = background
 
     stack {
-        size = (30, 30); radius = 15px
+        size = (30px, 30px); radius = 15px
         finish = control
         elevation = 2px; profile = bevel(1px)
         id = pos; bind = model.pos
         role = knob; travel = vertical(120px); wheel = 0.02
 
         path {
-            pin = 0
+            pin = 0px
             d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
             stroke = (1.5px, pointer); cap = round
         }
@@ -264,22 +319,22 @@ let profiles = [
 ]
 
 scene {
-    size = (560, 300)
+    size = (560px, 300px)
     finish = theme.bg_backdrop
 
     column {
-        pin = 16; gap = 14
+        pin = 16px; gap = 14px
 
-        text { "FINISH"; size = 7px; weight = 700; tracking = 1.0; finish = theme.text_label }
+        text { "FINISH"; size = 7px; weight = 700; tracking = 1px; finish = theme.text_label }
 
         row {
-            gap = 8
+            gap = 8px
             for m in materials {
                 column {
-                    gap = 4; align = center
+                    gap = 4px; align = center
 
                     stack {
-                        size = (40, 40); radius = 20px
+                        size = (40px, 40px); radius = 20px
                         finish = { albedo = theme.knob_surface.albedo, material = m }
                         elevation = 4px; profile = dome
                     }
@@ -346,18 +401,18 @@ Proposed:
 
 ```
 scene {
-    size = (840, 340)
+    size = (840px, 340px)
     finish = theme.bg_backdrop
 
     row {
-        w = 840; h = 340; gap = 1
+        w = 840px; h = 340px; gap = 1px
         clip
         finish = theme.bg
 
         panel {
-            w = 200
+            w = 200px
             column {
-                pin = 0; justify = center
+                pin = 0px; justify = center
                 row {
                     justify = center
                     knob {
@@ -378,7 +433,7 @@ scene {
             elevation = -1px; profile = groove(2px)
 
             row {
-                pin = 0; gap = 8; padding = 6; justify = center
+                pin = 0px; gap = 8px; padding = 6px; justify = center
                 for m in meters {
                     stereo_meter {
                         label = m.label; accent = m.accent
@@ -391,7 +446,7 @@ scene {
     }
 
     row {
-        at = (6, 300); gap = 4
+        at = (6px, 300px); gap = 4px
         for (i, name) in ["MAIN", "CONFIG", "FX"] {
             button { id = btn[i]; bind = model.tab; value = i; text = name }
         }
@@ -426,13 +481,13 @@ Proposed:
 
 ```
 row {
-    gap = 8; align = center
+    gap = 8px; align = center
 
-    stack { size = (40, 40); finish = theme.bg_panel; elevation = 3px; profile = bevel(2px) }
-    stack { size = (40, 40); radius = 8px; finish = theme.bg_panel
+    stack { size = (40px, 40px); finish = theme.bg_panel; elevation = 3px; profile = bevel(2px) }
+    stack { size = (40px, 40px); radius = 8px; finish = theme.bg_panel
             elevation = 3px; profile = bevel(2px) }
     stack {
-        size = (40, 40); radius = 20px
+        size = (40px, 40px); radius = 20px
         finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
         elevation = 4px; profile = dome
     }
@@ -494,6 +549,20 @@ ok   §1's sketch      6 properties, 3 elements, 1 flags, 1 content, 0 forms
 nothing the rule could not name. The checker is 150 lines over
 `TokenStreamExt`, which is the size of the thing being proposed.
 
+A second pass reads `eat_number` on every property whose name is in §1's unit
+table, both ways round — a length without `px` or `pct`, a scalar with any
+unit, an angle without `deg` or `rad`. Every example above passes, and the pass
+is not vacuous:
+
+```
+BAD  gap = 8            gap = <no unit> wants px
+     grow = 1px         grow = <px> wants no unit
+     key_azimuth = -25  key_azimuth = <no unit> wants deg
+```
+
+That check is worth keeping whatever happens to the syntax. It is the rule in
+§1 written down once, against a table the language already has in `props.rs`.
+
 ---
 
 ## 3. What the lexer forces
@@ -505,7 +574,7 @@ Measured against 0.6.0. The first is the one that decides the staging.
 ```
 input:   x = if model.gain < 0.5 { 1 } else { 0 }
 
-errors: [(10..47, AngleOpen)]
+errors: [(10..30, AngleOpen)]
 x = if model . gain <AngleOpen closed=false>
 ```
 
@@ -531,16 +600,27 @@ closure-ish thing.
 `parser_util::eat_number` on one property per line:
 
 ```
-a = 1.5px    neg=false digits="1"  frac=Some("5") suffix=Some("px")  float=true
-b = 50pct    neg=false digits="50" frac=None      suffix=Some("pct") float=false
-c = -25deg   neg=true  digits="25" frac=None      suffix=Some("deg") float=false
-d = 0.35     neg=false digits="0"  frac=Some("35") suffix=None       float=true
-e = -36db    neg=true  digits="36" frac=None      suffix=Some("db")  float=false
+w       = 200px   neg=false digits="200" frac=None      suffix=Some("px")
+gap     = 8px     neg=false digits="8"   frac=None      suffix=Some("px")
+radius  = 1.5px   neg=false digits="1"   frac=Some("5") suffix=Some("px")
+azimuth = -25deg  neg=true  digits="25"  frac=None      suffix=Some("deg")
+low     = -36db   neg=true  digits="36"  frac=None      suffix=Some("db")
+grow    = 1       neg=false digits="1"   frac=None      suffix=None
+dim     = 0.4     neg=false digits="0"   frac=Some("4") suffix=None
+half    = 50%     neg=false digits="50"  frac=None      suffix=None
 ```
 
-Every unit the language has survives, in the field named for it. `1 . 5` — a
-number written with spaces — is answered by `Number::complaint()`, in the words
-datalove uses, which is one fewer dialect of the same complaint.
+Every unit the language has arrives in the field named for it, and a number
+with none arrives with none — which is what makes §1's rule checkable in one
+place rather than at each property. `1 . 5` — a number written with spaces — is
+answered by `Number::complaint()`, in the words datalove uses, which is one
+fewer dialect of the same complaint.
+
+**This settles `%` against `pct`.** Look at the last line: `50%` comes back
+with `suffix=None`, because `%` is `Sigil::Percent` and not letters written
+onto the digits. It would need the colour's adjacency check, as its own case,
+to mean anything. `50pct` arrives in the `suffix` field beside `px`, `deg` and
+`db`, and costs the reader one character. Take `pct`.
 
 ### Colours are a pair, and adjacency is evidence
 
@@ -559,7 +639,7 @@ be told it is not, and the `#rrggbb` every designer knows survives.
 | --- | --- | --- |
 | `matte-plastic` | `Word` `Sigil(Minus)` `Word` | **rename the material table to snake_case** |
 | `0 .. 8` | `Sigil::DotDot` | ranges unchanged |
-| `50%` | `Sigil::Percent` | `%` or `pct`, free choice; `pct` reads beside `px` and `deg` |
+| `50%` | `Word` `Sigil::Percent` | lexes, but outside `eat_number`; `50pct` is a suffix like the rest — see above |
 | `// …` | a `Comment` token | in the stream, not skipped; `split` drops it from groups |
 
 ---
@@ -628,14 +708,14 @@ An element left open mid-edit, two levels deep:
 
 ```
 input:   column {
-             gap = 10
+             gap = 10px
 
              stack {
                  finish = theme.bg_panel
 
 errors: [(2..22, BraceOpen), (12..22, BraceOpen)]
 column <BraceOpen closed=false>
-  gap = 10
+  gap = 10px
   stack <BraceOpen closed=false>
     finish = theme . bg_panel
 ```
@@ -646,12 +726,12 @@ is dropped and recorded in `removed_closes` the same way. A stray `;`:
 
 ```
 input:   stack {
-             gap = 10;; radius = 4px
+             gap = 10px;; radius = 4px
          }
 
-STRAY `;` at 21..22
+STRAY `;` at 23..24
 stack <BraceOpen closed=true>
-  gap = 10
+  gap = 10px
   radius = 4px
 ```
 
@@ -663,7 +743,8 @@ is the capability we do not have and cannot cheaply build.
 
 - **Every document rewritten.** Four files, 1198 lines. The material rename
   touches a fifth thing — `fairlightui-widgets`'s table, and every name in the
-  docs.
+  docs. The units pass touches every length in every document and doc, which
+  is the single most common thing written in them.
 - **Both language docs rewritten**, ~1900 lines between them, plus every
   example in them. The extraction harness from the last doc sweep runs each
   fenced block through the viewer, so this is checkable rather than hopeful.
@@ -682,25 +763,30 @@ is the capability we do not have and cannot cheaply build.
 
 1. **Rename the materials to snake_case.** One commit, no syntax change,
    touches the widget table and every document and doc that names a material.
-2. **`:` → `=`, `<`/`>` → `.<`/`.>`, `&&`/`||` → `and`/`or`.** Forced together
+2. **Require the unit.** Also no syntax change: `dim_of` stops reading a
+   unitless number as pixels, the scalar readers stop ignoring a unit that was
+   written, and `sin`/`cos` take an angle. Independent of everything else here
+   and worth doing on its own — it is the rule with the most lines behind it
+   and the least machinery.
+3. **`:` → `=`, `<`/`>` → `.<`/`.>`, `&&`/`||` → `and`/`or`.** Forced together
    by the lexer, and they are the whole of the family resemblance. Hand-written
    parser still.
-3. **Braces around properties, newline-separated** — the shape in §1 and §2.
+4. **Braces around properties, newline-separated** — the shape in §1 and §2.
    Still the hand-written parser, which means teaching it `split_lines`'
    rule: this is the step that proves the shape is right before the parser is
    replaced under it.
-4. **Swap the lexer and parser for bcts.** No syntax change; the tests from
-   steps 2 and 3 hold it honest. Recovery arrives here.
+5. **Swap the lexer and parser for bcts.** No syntax change; the tests from
+   steps 3 and 4 hold it honest. Recovery arrives here.
 
-Steps 1 and 2 stand alone. Step 3 is the one to reconsider after reading §2.4.
-Step 4 is worth doing whether or not 3 happens, and is cheaper if it does.
+Steps 1, 2 and 3 stand alone. Step 4 is the one to reconsider after reading
+§2.4. Step 5 is worth doing whether or not 4 happens, and is cheaper if it
+does.
 
 ## 8. Still open
 
 - **Whether to draw a partially-typed document.** Recovery gives us a tree with
   a hole in it. A hole may be worse than the last good frame, and then recovery
   buys better diagnostics and nothing else. Unanswered in both documents.
-- **`%` or `pct`.** Both lex.
 - **Whether `text { "X" }` should keep its bare content** at all, or whether
   `content =` everywhere is worth two more characters for one less rule.
 - **Whether datalove eventually wants a UI layer**, in which case the element
