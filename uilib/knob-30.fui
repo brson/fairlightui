@@ -30,22 +30,41 @@ lighting {
     key_intensity = 1.05
     ambient = 0.2
     exposure = 1.0
-    ao_strength = 0.2; ao_radius = 1px
-    bloom_strength = 0.11; bloom_threshold = 1.0; bloom_radius = 1px
+    ao_strength = 0.2
+    ao_radius = 1px
+    bloom_strength = 0.11
+    bloom_threshold = 1.0
+    bloom_radius = 1px
     normalize
 }
 
 materials {
-    mat_felt = { roughness = 1.0, metallic = 0.0, specular = 0.0 }
-    mat_control = { roughness = 1.0, metallic = 0.1, specular = 0.5 }
+    mat_felt = {
+        roughness = 1.0
+        metallic = 0.0
+        specular = 0.0
+    }
+    mat_control = {
+        roughness = 1.0
+        metallic = 0.1
+        specular = 0.5
+    }
 }
 
-// A palette is a table of surfaces: each entry says what a thing is made of
+// A palette is a table of finishes: each entry says what a thing is made of
 // as well as what colour it is, because those are one decision.
 palette {
-    background = { albedo = #020202, material = mat_felt }
-    control = { albedo = #707070, material = mat_control }
-    pointer = { albedo = #aaaaaa }
+    background = {
+        albedo = #020202
+        material = mat_felt
+    }
+    control = {
+        albedo = #707070
+        material = mat_control
+    }
+    pointer = {
+        albedo = #aaaaaa
+    }
 }
 
 scene {
@@ -53,11 +72,16 @@ scene {
     finish = background
 
     stack {
-        size = (30px, 30px); radius = 15px
+        size = (30px, 30px)
+        radius = 15px
         finish = control
-        elevation = 2px; profile = bevel(1px)
-        id = pos; bind = model.pos
-        role = knob; travel = vertical(120px); wheel = 0.02
+        elevation = 1px
+        profile = bevel(1px)
+        id = pos
+        bind = model.pos
+        role = knob
+        travel = vertical(120px)
+        wheel = 0.02
 
         // `pin = 0px` fills the parent, and a path's `d` is in a 0-to-1 box
         // over whatever it is given, so the arithmetic is resolution-free: the
@@ -65,7 +89,8 @@ scene {
         path {
             pin = 0px
             d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
-            stroke = (1.5px, pointer); cap = round
+            stroke = (1.5px, pointer)
+            cap = round
         }
     }
 }
