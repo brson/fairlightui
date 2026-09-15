@@ -1,0 +1,512 @@
+# A check pass, and a document that draws anyway
+
+Two changes that only make sense together:
+
+1. **One pass that checks what can be checked without running the document**,
+   in one place, against one declared schema — rather than thirty getters each
+   discovering their own property's type at the moment they read it.
+2. **Most failures become warnings that recover**, by dropping to the schema's
+   declared default, with `--strict` turning them back into errors so the test
+   suite keeps its teeth.
+
+§6 of `botdocs/proposal-datalove-syntax.md` designed the second half and
+deliberately punted the first, naming exactly what it would need: "a declared
+schema, check it once before anything is built, and let types flow through
+expressions rather than through one `match` per reader." Neither half is built.
+This proposal is both, because the schema is what gives a recovering property
+something to recover *to*.
+
+---
+
+## 1. What is wrong now
+
+Types are checked at the moment a value is read and nowhere else. A property's
+type is not written down anywhere; it is implied by which getter `build.rs`
+happens to call:
+
+```rust
+s.gap = p.len_or("gap", 0.0)?;        // `gap` is a length defaulting to 0px
+s.grow = p.f32_or("grow", 0.0)?;      // `grow` is a bare number defaulting to 0
+```
+
+That is the only declaration there is. Four consequences, each verified against
+the tree as it stands.
+
+### 1.1 A branch nobody took is never checked
+
+```fui
+model { page = 0 }
+scene {
+    size = (10px, 10px)
+    if model.page == 1 { stack { w = nonsense_here; radius = 4 } }
+}
+```
+
+Loads clean and draws. `nonsense_here` names nothing and `radius = 4` is a bare
+number in a length position, which is an error the moment the page is turned to
+— and only then. The same holds for a `for` body over a list that happens to be
+empty. `showcase.fui` has five pages behind one `if`, which is why
+`every_page_of_the_showcase_fits_the_size_it_declares` has to click through all
+five: there is no other way to find out whether page four parses.
+
+### 1.2 Mixed units are silently wrong
+
+```fui
+stack { w = 10px + 5deg; h = 20px }
+```
+
+Draws twenty pixels wide by fifteen. `env.rs` takes the unit from whichever
+operand had one, so an angle added to a length yields a length and the `deg` is
+thrown away without a word. `50pct + 10px` is the same: `60pct`, which is not a
+quantity that exists. Confirmed by rendering `w = 10px + 5deg` and `w = 15px`
+and comparing — zero differing pixels.
+
+Units are the language's sharpest type, since §1 of the syntax proposal made
+every unit written. They are also the only one nothing checks across an
+operator.
+
+### 1.3 An unread property reads as a property that does not exist
+
+`radius` is in `COMMON`, so every element has it — but `corners()` is only
+called when the element paints:
+
+```
+knob-30.fui:56:30: error: `stack` has no property `radius`
+```
+
+That is the message for a `stack` with a `radius` and no `finish`. The property
+exists; nothing read it; `unused()` concluded it was unknown. The check is
+"which names did no getter touch", which is the wrong question whenever a
+getter is behind an `if`.
+
+### 1.4 The same table is written out four times
+
+The property vocabulary lives in four places that have to agree by hand:
+
+| where | what |
+| --- | --- |
+| `build.rs` `COMMON` + per-element `OWN` | 36 + 38 names, for `unused()` only |
+| `build.rs` call sites | the type and the default, one `p.len_or(...)` each |
+| `props.rs` | 23 getters, each a `match` over `Value` |
+| `doc.rs` `rig()` and `prepare()` | the 12 rig fields and 5 material fields, with their own `num`/`degrees`/`pixels` helpers |
+
+`doc.rs:262` re-implements `opt_f32`, `opt_angle` and `opt_len` as three
+closures because the rig is not an element and does not have a `Props`. They
+have drifted already: the rig says "`ao_radius` is a length, as `2px`" and
+`props.rs` says "`ao_radius` is a length, and this is a bare number".
+
+One more asymmetry, found while writing this: `theme.bg_panel.material` is an
+error — `Value::field` answers to `albedo` and `emission` but not `material` —
+while `finish = { material = ... }` accepts one. Nothing declares the shape of
+a finish in one place either.
+
+---
+
+## 2. The one place: a schema
+
+A table, in a new `schema.rs`, declaring for every property what it is called,
+what it accepts, whether it is required, and what it falls back to.
+
+```rust
+pub struct PropSpec {
+    pub name: &'static str,
+    pub demand: Demand,
+    pub default: Default_,
+}
+
+pub struct ElementSpec {
+    pub name: &'static str,
+    pub own: &'static [PropSpec],
+    /// Named in the element's own error, e.g. `path` wants a fill or a stroke.
+    pub needs: &'static [Requirement],
+}
+```
+
+Written out, the shape of it:
+
+```rust
+pub const COMMON: &[PropSpec] = &[
+    prop("w",         Demand::Dim,      Default_::Inherit),
+    prop("gap",       Demand::Length,   Default_::Len(0.0)),
+    prop("grow",      Demand::Ratio,    Default_::Num(0.0)),
+    prop("padding",   Demand::Edges,    Default_::Edges(Edges::ZERO)),
+    prop("align",     Demand::OneOf(ALIGNS), Default_::Name("stretch")),
+    prop("profile",   Demand::Profile,  Default_::Name("flat")),
+    prop("finish",    Demand::Finish,   Default_::None),
+    prop("clip",      Demand::Bool,     Default_::Bool(false)),
+    // ... 36 of them
+];
+
+pub const KNOB: ElementSpec = ElementSpec {
+    name: "knob",
+    own: &[
+        prop("id",     Demand::Ident,  Default_::Required),
+        prop("label",  Demand::Str,    Default_::Str("")),
+        prop("accent", Demand::Finish, Default_::ThemeAccent),
+        prop("value",  Demand::Ratio,  Default_::FromBinding),
+        prop("size",   Demand::Length, Default_::Len(100.0)),
+        prop("range",  Demand::Range,  Default_::Range(0.0, 1.0)),
+    ],
+    needs: &[],
+};
+```
+
+`lighting`, `materials` and the fields of a finish are `ElementSpec`s too, with
+no children. That is what collapses `doc.rs`'s two hand-written tables.
+
+**The schema is the source of truth, not a second copy of it.** The getters
+stop choosing the type and start looking it up:
+
+```rust
+// today: the call site decides, and the schema does not exist
+s.gap = p.len_or("gap", 0.0)?;
+
+// after: the schema decides, and the call site asks for what it knows it gets
+s.gap = p.length("gap");
+```
+
+`p.length` still returns `f32` and still cannot fail, because by the time
+`build.rs` runs, the check pass has either confirmed the value or replaced it
+with the declared default. That is the structural point: **the readers get
+simpler, not duplicated**, and the 113 `?` exits in `build.rs`, `props.rs` and
+`doc.rs` that §6 counted mostly stop existing.
+
+### 2.1 `Demand`, and why it is not `Ty`
+
+A property does not want "a value of type T". It wants one of a small number of
+*shapes*, several of which admit more than one type:
+
+```rust
+pub enum Demand {
+    Ratio,                       // a bare number: grow, dim, weight, place_x
+    Length,                      // px only
+    Dim,                         // px or pct
+    Angle,                       // deg or rad
+    Decibels,
+    Str, Bool, Ident, Colour, Finish, Range,
+    Pair(&'static Demand),       // size, at, pin_x
+    Edges,                       // 1, 2 or 4 lengths
+    OneOf(&'static [&'static str]),      // align, justify, cap, role
+    Tagged(&'static [TagSpec]),  // profile: flat | dome | bevel(len) | groove(len)
+    Travel,                      // vertical(len | own) | horizontal(...)
+    List(&'static Demand),
+    Records(&'static [PropSpec]),// marks: [{ text = Str, at = Ratio }]
+}
+```
+
+Fourteen shapes covering ninety-odd properties. `Demand` is what the author is
+told when they get it wrong, which is why it is spelled in the language's terms
+(`Edges`, `Travel`) rather than the value representation's.
+
+### 2.2 `Ty`, what an expression is known to be
+
+```rust
+pub enum Ty {
+    Num(UnitOf),          // UnitOf::Known(Unit) | UnitOf::Unknown
+    Str, Bool, Colour, Finish, Range,
+    List(Box<Ty>),
+    Record(Vec<(String, Ty)>),
+    Ident,                // a bare name that resolved to nothing
+    Tagged(String, Vec<Ty>),
+    /// Not decidable here. Never the subject of a diagnostic.
+    Unknown,
+}
+```
+
+`Unknown` is the load-bearing variant. **A checker that reports something it is
+not sure of is worse than no checker**, because the first false positive on a
+document that draws correctly is the end of anyone reading its output. Every
+rule is written so that `Unknown` on either side yields silence.
+
+### 2.3 The relation between them
+
+```rust
+fn accepts(d: &Demand, t: &Ty) -> Verdict     // Fits | Refuses(Diag) | DontKnow
+```
+
+One function, ninety properties, and it is where every "is a length, and this
+is a bare number" message now lives — once, instead of at each getter.
+
+---
+
+## 3. What the pass can know
+
+The static environment is richer than it first looks, because the document
+declares most of its own vocabulary.
+
+| source | what is known |
+| --- | --- |
+| `model { x = 0.5 }` | `x: Num(None)` — the initialiser is a literal, so the slot's type is |
+| `theme.bg_panel` | `Finish` — a closed table of ten |
+| `palette { c = ... }` | inferred from the entry, which is an expression over the above |
+| `let` | inferred in order, so a later one sees an earlier |
+| `for x in xs` | the element type of `xs`, when `xs` is a literal list or a range |
+| `for (i, x)` | `i: Num(None)` |
+| `t` | `Num(None)` |
+| `lerp(a, b, k)` | `Num(u)` where `u` is the first known non-`None` unit among the arguments — the rule `env.rs` already implements |
+| `sin`, `cos`, `sqrt` | `Num(None)` regardless of input, and their argument must be an `Angle` for the first two |
+| `if c { a } else { b }` | the join of the arms; `Unknown` if they disagree |
+| `p.slot` | the field's type, when `p`'s type is a `Record` |
+| `model[expr]` | the join of every model slot, or `Unknown` if they differ |
+
+The interesting one is `for`. `compressor.fui` writes
+
+```fui
+let params = [
+    { slot = "attack",  label = "ATK", unit = "ms", range = 0.01 .. 200 }
+    { slot = "release", label = "REL", unit = "ms", range = 10   .. 2000 }
+]
+
+for (i, p) in params {
+    slider { id = cfg[i]; bind = model[p.slot]; label = p.label; range = p.range }
+}
+```
+
+The list is a literal of records with identical fields, so `p` is
+`Record { slot: Str, label: Str, unit: Str, range: Range }` and every property
+in the body is checkable without running the loop once. A table with one row's
+`range` misspelled `rnage` is caught at load rather than at the row.
+
+### 3.1 Units become real
+
+With `Ty::Num(UnitOf)` flowing through `Binary`, the rule stops being "take the
+first unit that is not `None`" and becomes a check:
+
+| | today | with the pass |
+| --- | --- | --- |
+| `10px * 1.28` | `12.8px` | `12.8px` |
+| `10px + 5px` | `15px` | `15px` |
+| `10px + 5deg` | `15px`, silently | refused: a length and an angle |
+| `50pct + 10px` | `60pct`, silently | refused: two lengths in different units |
+| `10px * 2px` | `20px` | refused: a length times a length is an area |
+| `model.x * 300deg` | `Num(deg)` | `Num(deg)` |
+
+Multiplication and division keep the asymmetric rule — a quantity times a bare
+number is that quantity — because that is what `size * 1.28` and
+`(i + 1) / 4` mean and both are in the checked-in documents.
+
+`pct` and `px` are worth a word: they are both lengths and they cannot be
+added, because a percentage is of a parent box the expression has no access to.
+Refusing the sum is the honest answer; today's answer is a number in the wrong
+unit.
+
+---
+
+## 4. What it cannot know, and what stays dynamic
+
+The pass is strictly additive. The runtime readers stay, thinner, because these
+are not decidable at load:
+
+- **A list's length**, when the list is computed. `padding` takes one, two or
+  four lengths; `padding = model.pads` is a `List(Num(px))` of unknown length.
+- **A name's membership**, when the name is computed. `for m in materials` over
+  a list of strings gives `material = m` a perfectly good `Str`, and whether
+  each string is in the material table is a runtime question. This is already a
+  warning that recovers, and stays one.
+- **A colour's magnitude.** The 0.9 albedo ceiling on a computed colour. Also
+  already a warning that recovers.
+- **Whether an `id` is unique**, across a `for` whose length is unknown.
+- **Arithmetic that is fine until it is not** — `key_intensity = model.x * -1`
+  is `Num(None)` whatever `model.x` holds, and negative only sometimes. §3.5 of
+  the language doc already names this case.
+
+So the shape is two layers, and the division is principled rather than
+pragmatic: **the static pass owns shape, the runtime owns magnitude and
+membership.**
+
+---
+
+## 5. Recovery
+
+§6 of the syntax proposal established the scopes. They survive unchanged, and
+the schema is what makes the second row implementable:
+
+| damage | scope | what is drawn |
+| --- | --- | --- |
+| a colour out of range, a name matching no material | value | the repaired value; the element is whole |
+| a property whose value is the wrong shape, or a name no element has | **property** | the element without it, **at the schema's default** |
+| a missing required property, an unknown element | element | its siblings; the subtree is gone |
+| the file will not read, there is no `scene` | frame | the last good picture, as today |
+
+### 5.1 The replacement value is the declared default
+
+This is the question the user asked and the schema answers it: when
+`radius = 4` is refused, the element is built with `Default_::Len(0.0)` — the
+same value it would have had if the property were absent. Nothing invents a
+number, and nothing needs a second table of fallbacks, because the defaults are
+already in the schema for the absent case.
+
+Three defaults are not constants and the schema says so rather than hiding it:
+`Default_::Inherit` (a `Dim` the layout decides), `Default_::FromBinding` (a
+control's `value`, which comes from its `bind` when unwritten), and
+`Default_::Required` (there is no default; the damage is element-scope).
+
+### 5.2 Marking the damage
+
+§6 left this open. With the pass in hand it is cheap and I would build it
+behind a flag rather than by default: `--mark-damage` tints every element that
+lost a property. The argument for it is §6's own honest risk — "a document that
+draws wrongly and prints a warning is easier to ignore than one that refuses to
+draw" — and the argument against making it the default is that a document under
+edit is *usually* damaged somewhere, and a permanently magenta screen is
+ignored as thoroughly as a warning is.
+
+### 5.3 `--strict`
+
+Strict turns every diagnostic of any scope back into a failed load. Three notes
+on what changes from §6's sketch:
+
+- **It fails at load with all of them, not at the first.** A static pass has no
+  reason to stop early, so a document with five mistakes reports five. Today
+  `Document::parse` returns `Result<_, String>` and the viewer prints one, then
+  another on the next save.
+- **Tests run strict.** `tests/documents.rs` uses `error(src)` fifteen times,
+  `warnings(src)` thirteen and `Document::parse` nineteen; the first becomes
+  `parse_strict` and the second stays lax, which is the split those helpers
+  already draw.
+- **The viewer runs lax**, which is the point of the whole exercise.
+
+---
+
+## 6. What the diagnostics look like
+
+The messages are the ones that exist, moved. What is new is that they arrive at
+load, all at once, and say what was drawn instead:
+
+```text
+showcase.fui:517:83: warning: `radius` is a length, and this is a bare number
+    |
+517 |         size = (44px, 44px); radius = s.r
+    |                                       ^^^
+    = note: write the unit: `radius = 5px`
+    = note: drawing this `stack` with no radius, which is the default
+    = note: `s.r` is a bare number, from `{ p = flat, e = 3px, r = 5 }` at line 515
+```
+
+The third note is the one a per-property reader cannot produce: the pass knows
+where the type came from, because it inferred it through the `for` and the
+record. That is the ordinary payoff of inference over a reader and it is worth
+more than the error itself.
+
+The unit case:
+
+```text
+panel.fui:12:14: warning: `w` is a length, and this adds an angle to one
+   |
+12 |     w = 10px + 5deg
+   |         ^^^^^^^^^^^
+   = note: `10px` is a length and `5deg` is an angle
+   = note: drawing this `stack` with no width, which the layout decides
+```
+
+And the branch nobody took:
+
+```text
+showcase.fui:341:22: warning: `nonsense_here` is not a name in scope
+    |
+341 |     if model.page == 1 { stack { w = nonsense_here } }
+    |                                      ^^^^^^^^^^^^^
+    = note: this is inside `if model.page == 1`, which is false at load
+```
+
+That last note matters: a warning about a branch the author cannot see is
+confusing unless it says why they cannot see it.
+
+---
+
+## 7. What it costs
+
+- **`schema.rs`, ~250 lines**, of which ~95 are the declarations themselves:
+  36 common, 38 element-own, 12 rig, 5 material, 3 finish. Mostly transcription
+  from the `OWN` lists and the `p.x_or(...)` call sites that already encode it.
+- **`check.rs`, ~500 lines**: inference over `ExprKind` (12 variants), the
+  static environment, the walk over `Item`, and `accepts`.
+- **`props.rs` shrinks.** Twenty-three getters become a handful of accessors
+  over an already-checked bag. Net negative, probably −200.
+- **`build.rs` loses most of its `?`.** The `unused()` call in each of the
+  fourteen constructors goes, replaced by one schema-driven check.
+- **`doc.rs` loses `rig()`'s three closures and `prepare()`'s material match**,
+  both becoming `ElementSpec`s.
+- **`tests/documents.rs`**: fifteen `error(src)` call sites become strict; a
+  new test file for the pass itself.
+- **Nothing in `fairlightui-core` moves.** This is all `fairlightui-lang`.
+
+Net roughly +400 lines against a crate of 4400, and one new module in the
+dependency order `parse → check → build`.
+
+### The honest risks
+
+**A false positive ends the feature.** The mitigation is `Ty::Unknown`
+short-circuiting every rule, plus an acceptance test that is not negotiable:
+the four checked-in documents produce zero diagnostics, and the showcase still
+renders pixel-for-pixel on all five pages.
+
+**A schema drifts from the readers if both survive.** The mitigation is that
+they must not both survive — if `build.rs` keeps calling `len_or("gap", 0.0)`
+alongside a schema entry for `gap`, there are two truths again within a month.
+The refactor of the getters is not optional garnish; it is the reason to do
+this at all. A test that walks every `ElementSpec` and asserts each property is
+read by its declared demand would pin it, and is cheap.
+
+**Inference over `for` can be wrong about heterogeneous tables.** A list whose
+records differ in shape must join to `Unknown` rather than to the first row's
+type. Worth a test per row of the join table.
+
+---
+
+## 8. Staging
+
+Four landings, each useful alone, and the first two have no behaviour change at
+all — which is what makes this safe to do incrementally rather than as one
+1000-line commit.
+
+1. **`schema.rs`, declared and asserted, nothing reading it.** A test walks
+   every element and checks the schema's names against `COMMON`/`OWN` and the
+   defaults against the `unwrap_or` at each call site. Pure addition; the
+   document tests do not move.
+
+2. **Drive the readers from the schema.** `props.rs` looks the demand up
+   instead of being told it; `doc.rs`'s rig and material tables become
+   `ElementSpec`s. Behaviour identical, diagnostics identical, four documents
+   pixel-identical. This is where the drift risk is closed, before anything
+   depends on the schema being right.
+
+3. **The pass, reporting only.** `check.rs` runs after parse and prints
+   diagnostics; nothing recovers and nothing is dropped, so a document that
+   loads today still loads. The acceptance bar is zero diagnostics on the four
+   documents, and the mixed-unit and untaken-branch cases in §1 producing one
+   each.
+
+4. **Recovery and `--strict`.** Scopes wired to the schema's defaults, tests
+   moved to strict, the viewer left lax. §6 of the syntax proposal is discharged
+   here.
+
+Between 3 and 4 the pass is already worth having: it is a linter, and a linter
+that finds `10px + 5deg` pays for itself the first time.
+
+---
+
+## 9. Still open
+
+- **Should the pass be a salsa query?** `bcts` brings salsa and the front end
+  already holds a `Database`. Per-frame the pass does not run at all, so the
+  incrementality buys nothing today; it would buy something for an editor
+  checking on keystroke. Not a reason to do it now, a reason not to design
+  against it.
+
+- **Should `Demand` know about `pct` resolution?** `w = 50pct` is a length
+  whose pixels only layout knows. The pass treats `pct` and `px` as distinct
+  units that both satisfy `Demand::Dim` and neither satisfies
+  `Demand::Length` — which is what `opt_len` and `opt_dim` already do. Whether
+  that distinction should have better names in the messages than "length" for
+  both is a wording question I have not settled.
+
+- **How much should the pass say about a `Record` it cannot join?** A
+  heterogeneous table is usually a mistake — a missing field in one row — and
+  the pass will have noticed the exact field and row. Reporting it is tempting
+  and is also how a checker starts generating noise about deliberately ragged
+  data. Leaning toward a note only when a *use* of the joined type fails.
+
+- **Does `theme.X.material` become legal?** It is an asymmetry today and the
+  schema makes a finish's three fields explicit, at which point answering to
+  all three is the obvious reading. Small, and not really part of this.
