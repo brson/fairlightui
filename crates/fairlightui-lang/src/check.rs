@@ -313,6 +313,12 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
         // The rest hand back what went in, measured the same way, which is
         // what `lerp(-180deg, 180deg, t)` being an angle depends on.
         _ => {
+            // An argument that is not a number leaves the result's unit
+            // undecidable: asserting "bare number" there is the one place this
+            // pass would report something it does not know, and it did.
+            if tys.iter().any(|t| !matches!(t, Ty::Num(_))) {
+                return Ty::Num(UnitOf::Unknown);
+            }
             let unit = tys.iter().find_map(|t| match t {
                 Ty::Num(UnitOf::Known(u)) if *u != Unit::None => Some(UnitOf::Known(*u)),
                 Ty::Num(UnitOf::Unknown) => Some(UnitOf::Unknown),
@@ -587,10 +593,11 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
         Want::Length => number(&[Unit::Px], "a length"),
         Want::Dim => number(&[Unit::Px, Unit::Pct], "a length"),
         Want::Angle => number(&[Unit::Deg, Unit::Rad], "an angle"),
+        // What `props::string` takes, and no less: a bare name reads as its
+        // own text, which is how `label = MAIN` works, and a number is
+        // formatted, which is how a readout is built without `format`.
         Want::Str => match ty {
-            // A bare name reads as its own text, which is how `label = MAIN`
-            // works and why this is not just `Ty::Str`.
-            Ty::Str | Ty::Ident(_) => Ok(()),
+            Ty::Str | Ty::Ident(_) | Ty::Num(_) => Ok(()),
             _ => no("a string"),
         },
         Want::Bool => match ty {
@@ -602,7 +609,11 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
             _ => no("a colour"),
         },
         Want::Finish => match ty {
-            Ty::Finish => Ok(()),
+            // A record *is* a finish written out. The literal case has a rule
+            // of its own above, which checks the fields; this is the one held
+            // in a `let` or read off a table, whose fields were checked where
+            // it was written.
+            Ty::Finish | Ty::Record(_) => Ok(()),
             Ty::Colour => Err(Diag::new(
                 span,
                 format!("`{name}` takes a finish, and this is a bare colour"),
@@ -630,13 +641,18 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
             Ty::Ident(_) | Ty::Str => Ok(()),
             _ => no("a material"),
         },
+        // `props::identifier` takes a string as readily as a name.
         Want::Ident => match ty {
-            Ty::Ident(_) => Ok(()),
+            Ty::Ident(_) | Ty::Str => Ok(()),
             _ => no("a name"),
         },
         Want::OneOf(names) => match ty {
             Ty::Ident(n) if names.contains(&n.as_str()) => Ok(()),
-            Ty::Ident(_) | Ty::Str => no(&format!("one of {}", names.join(", "))),
+            Ty::Ident(_) => no(&format!("one of {}", names.join(", "))),
+            // A string matches by its text, which this pass does not have --
+            // `for m in ["start", "center"] { row { justify = m } }` is the
+            // shape, and the reader checks the value when it has one.
+            Ty::Str => Ok(()),
             _ => no("a name"),
         },
         Want::Profile | Want::Travel | Want::Grain => match ty {

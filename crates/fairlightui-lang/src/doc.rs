@@ -587,7 +587,12 @@ impl Document {
             // now there is, and a binding for an id that never reached the
             // display list is a slot nothing can write.
             Ok(_) => {
+                // `bind` is claimed on every element, since the document
+                // resolves it rather than the element -- but only an element
+                // that can be routed to has an `id` to record it against.
+                // `meter`, `stereo_meter`, `panel` and `heading` have none.
                 if let Some(slot) = &bound.slot
+                    && props.declares("id")
                     && let Some(id) = props.opt_id("id")
                 {
                     self.bindings.borrow_mut().push((

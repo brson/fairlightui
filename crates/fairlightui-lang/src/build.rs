@@ -52,7 +52,7 @@ pub type Kids<'a> = &'a mut dyn FnMut(&mut Builder) -> Result<(), Diag>;
 /// first because they are what everything else is made of.
 pub fn lookup(name: &str) -> Option<Ctor> {
     Some(match name {
-        "row" | "column" | "stack" | "scene" => structural,
+        "row" | "column" | "stack" => structural,
         "text" => text,
         "path" => path,
         "columns" => columns,
@@ -727,7 +727,10 @@ mod tests {
         for name in ELEMENTS {
             assert!(lookup(name).is_some(), "{name} is documented but not registered");
         }
-        assert!(lookup("scene").is_some());
+        // A `scene` is a block and not an element: it cannot be nested, and
+        // resolving it here sent one through `structural`, which asks for a
+        // `radius` the scene's own schema does not declare.
+        assert!(lookup("scene").is_none());
         assert!(lookup("knobb").is_none());
     }
 }

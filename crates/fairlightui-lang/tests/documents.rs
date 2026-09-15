@@ -1461,3 +1461,96 @@ fn strict_refuses_what_the_placeholder_stands_in_for() {
         assert!(!e.is_empty());
     }
 }
+
+// ---------------------------------------------------------------------------
+// Things a review found: three crashes and five false positives
+// ---------------------------------------------------------------------------
+
+/// No document, however wrong, takes the process with it.
+///
+/// Each of these panicked. The first is the worst of them -- `size = 40` is
+/// the mistake a language that insists on units exists to catch, and it
+/// reached an `expect` in the pair reader.
+#[test]
+fn a_document_that_is_wrong_is_still_only_wrong() {
+    for src in [
+        // A number in a pair position that is not a length.
+        "scene { size = (100px, 100px); stack { size = 40 } }",
+        "scene { size = (100px, 100px); stack { at = 40 } }",
+        "scene { size = (100px, 100px); stack { pin_x = 3 } }",
+        "scene { size = (100px, 100px); stack { size = 40deg } }",
+        // `bind` on the four elements that have no `id` to record it against.
+        "model { x = 0.5 }\nscene { size = (60px, 60px); meter { bind = model.x } }",
+        "model { x = 0.5 }\nscene { size = (60px, 60px); stereo_meter { bind = model.x } }",
+        "model { x = 0.5 }\nscene { size = (60px, 60px); panel { bind = model.x } }",
+        // A `scene` is a block; nesting one sent it through `structural`.
+        "scene { size = (100px, 100px); scene { size = (10px, 10px) } }",
+    ] {
+        let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    }
+}
+
+/// A `bind` on an element with no `id` is accepted and routes nowhere.
+#[test]
+fn a_meter_may_read_a_slot_without_being_a_control() {
+    let src = "model { x = 0.5 }\nscene { size = (60px, 60px); meter { bind = model.x } }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+    assert!(s.display.semantics.is_empty(), "a meter is not a control: {:?}", s.display.semantics);
+}
+
+/// The check pass accepts everything the property readers accept.
+///
+/// A false positive is the worst thing this pass can do -- and under
+/// `--strict` it is not a warning but a refusal of a document that works.
+/// Every one of these rendered correctly and was reported anyway.
+#[test]
+fn the_check_pass_refuses_nothing_the_readers_take() {
+    for src in [
+        // `props::string` formats a number, and reads a bare name as its text.
+        r#"scene { size = (40px, 40px); text { content = 5 } }"#,
+        r#"scene { size = (40px, 40px); text { content = MAIN } }"#,
+        // `props::identifier` takes a string as readily as a name.
+        r#"scene { size = (40px, 40px); stack { id = "foo" } }"#,
+        // A setting matched by text, which is what a `for` over names is.
+        "let ms = [\"start\", \"center\"]\n\
+         scene { size = (40px, 40px); for m in ms { row { justify = m } } }",
+        // A finish held in a `let` is a record, and a record is a finish.
+        "let f = { albedo = #202020 }\nscene { size = (40px, 40px); stack { finish = f } }",
+        // A function over arguments whose types are undecidable has an
+        // undecidable unit, and must not claim otherwise.
+        "model { a = 1px, b = \"x\" }\nlet k = \"a\"\n\
+         scene { size = (40px, 40px); stack { w = max(model[k], model[k]) } }",
+        "model { a = 1px, b = \"x\" }\nlet k = \"a\"\n\
+         scene { size = (40px, 40px); stack { w = max(model[k], model[k]) + 4px } }",
+    ] {
+        let doc = Document::parse_strict("t.fui", src)
+            .unwrap_or_else(|e| panic!("refused a document that works:\n{src}\n{e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    }
+}
+
+/// And still refuses what it should.
+#[test]
+fn the_check_pass_still_catches_what_it_was_built_for() {
+    for (src, wanted) in [
+        ("scene { size = (40px, 40px); stack { w = 10px + 5deg } }", "not the same quantity"),
+        ("scene { size = (40px, 40px); row { justify = middle } }", "has no setting `middle`"),
+        (
+            "model { p = 0 }\nscene { size = (40px, 40px)\n  \
+             if model.p == 1 { stack { radius = 4 } } }",
+            "`radius` is a length",
+        ),
+        ("scene { size = (40px, 40px); stack { finish = { glow = #4fc3f7 } } }", "has no `glow`"),
+        ("scene { size = (40px, 40px); text { content = true } }", "`content` is a string"),
+        ("scene { size = (40px, 40px); stack { finish = #202020 } }", "bare colour"),
+    ] {
+        let Err(e) = Document::parse_strict("t.fui", src) else {
+            panic!("accepted a document that is wrong:\n{src}");
+        };
+        assert!(e.contains(wanted), "{src}\nwanted `{wanted}`, got:\n{e}");
+    }
+}

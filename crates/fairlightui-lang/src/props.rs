@@ -142,6 +142,16 @@ impl Props {
         Some(&self.entries[i])
     }
 
+    /// Whether this element's schema declares a property at all.
+    ///
+    /// Against `has`, which asks whether the *document* wrote one. A caller
+    /// that reads a property no element is guaranteed to have -- `id`, which
+    /// four of them do not -- asks this first, since reading one the schema
+    /// does not declare is a bug rather than a diagnostic.
+    pub fn declares(&self, name: &str) -> bool {
+        self.spec.is_some_and(|s| s.prop(name).is_some())
+    }
+
     pub fn has(&self, name: &str) -> bool {
         self.entries.iter().any(|e| e.name == name)
     }
@@ -628,11 +638,14 @@ impl Props {
                 let b = dim_of(&xs[1]).ok_or_else(|| self.wrong(e, "two lengths"))?;
                 Ok(Some((a, b)))
             }
-            // `size = 40px` is a square, which is what every knob call site means.
-            Value::Num(..) => {
-                let d = dim_of(&e.value).expect("a number is a length");
-                Ok(Some((d, d)))
-            }
+            // `size = 40px` is a square, which is what every knob call site
+            // means -- but a number is not automatically a length. `size = 40`
+            // is the mistake this language exists to catch, and it used to
+            // reach an `expect` here and take the process with it.
+            Value::Num(v, u) => match dim_of(&e.value) {
+                Some(d) => Ok(Some((d, d))),
+                None => Err(self.wrong_unit(name, e.span, *v, *u)),
+            },
             _ => Err(self.wrong(e, "two lengths")),
         }
     }
@@ -672,7 +685,7 @@ impl Props {
             )
             .note(
                 "a colour says nothing about what it is for; a finish says: \
-                 `{albedo:#3f3f3f}`, or `{emission:#4fc3f7 * 6}` for a light",
+                 `{ albedo = #3f3f3f }`, or `{ emission = #4fc3f7 * 6 }` for a light",
             )),
             _ => Err(Diag::new(span, format!("`{name}` takes a finish, found {}", v.kind()))),
         }
@@ -1077,7 +1090,7 @@ mod tests {
         let ws = p.take_warnings();
         let d = &ws[0];
         assert!(d.message.contains("bare colour"), "{}", d.message);
-        assert!(d.notes.iter().any(|n| n.contains("albedo:")), "{:?}", d.notes);
+        assert!(d.notes.iter().any(|n| n.contains("albedo = ")), "{:?}", d.notes);
     }
 
     #[test]
