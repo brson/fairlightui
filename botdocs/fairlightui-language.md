@@ -3,11 +3,12 @@
 `.fui`: a text format that describes a fairlightui interface, loaded and
 reloaded by the viewer without a Rust compile.
 
-**Built, L0 through L5.** `crates/fairlightui-lang`, about 7900 lines with
+**Built, L0 through L5.** `crates/fairlightui-lang`, about 9100 lines with
 tests. Both worked examples in this document are checked in at
-`crates/fairlightui-lang/examples/`, together with `showcase.fui` (§5.1), and
-all three are exercised end to end by `tests/documents.rs` — parsed, evaluated,
-laid out, and driven with synthetic gestures. `fairlightui-view` opens a `.fui`
+`crates/fairlightui-lang/examples/` — byte for byte, bar a header comment —
+together with `showcase.fui` (§5.1), and all three are exercised end to end by
+`tests/documents.rs`: parsed, evaluated, laid out, and driven with synthetic
+gestures. `uilib/knob-30.fui` is a fourth. `fairlightui-view` opens a `.fui`
 path directly.
 
 ```sh
@@ -17,8 +18,12 @@ fairlightui-view compressor.fui --dump out.flui
 ```
 
 Where the built language departs from what is described below, the text says
-so at the point of departure. One place: an element that cannot be built at all
-still costs the frame, where §8.4 says it should cost only its own subtree.
+so at the point of departure. The *language* has none left. What is outstanding
+is host and API, and each is marked where it is described: the error overlay of
+§9 is not built and a diagnostic goes to stderr instead, §8.2's extensible
+registry is a `match` rather than a table an application can add to, §8.1's
+host-owned model has no entry point, and §9's window still does not resize when
+a scene's `size` is edited.
 
 ---
 
@@ -221,13 +226,24 @@ same thing, and a measurement is scaled by a bare number:
 | --- | --- |
 | `10px * 1.28`, `(i + 1) / 4` | a length, and a bare number |
 | `10px + 5px`, `model.x * 300deg` | a length, and an angle |
+| `20px / 2px`, `20px / 2` | a bare number, and a length |
 | `10px + 5deg` | refused: a length and an angle |
 | `50pct + 10px` | refused: a percentage is of a box the expression cannot see |
 | `10px * 2px` | refused: an area is not a quantity this language has |
+| `2 / 20px`, `20px / 4deg` | refused: an inverse length is not one either |
 
 Before this was checked the rule was "take whichever unit is there", so
 `w = 10px + 5deg` laid out at fifteen pixels and threw the `deg` away without
 a word. See §8.3.
+
+**Division is the operator whose unit is neither of its operands'**, and it got
+the rule last. Like over like is a ratio, so `20px / 2px` is ten rather than ten
+pixels; a measurement over a bare number keeps its unit; and the other two cases
+have no answer to give. Taking "whichever unit is there" made `20px / 2px` ten
+*pixels* and `2 / 10px` a length, neither of which is a quantity anything
+downstream could have meant. The evaluator and the check pass carry this rule in
+the same words, because a pass that typed `20px / 2px` as a ratio while the
+evaluator made it a length would report a document that works.
 
 **A colour cannot paint.** `#3f3f3f` says nothing about what it is for, and a
 hex is as good a lamp as it is a paint, so nothing that draws will take one.
@@ -276,8 +292,10 @@ nearest possible brightness rather than a stand-in. Each distinct warning is
 printed once, not once per frame.
 
 Functions, and this list is closed: `lerp`, `clamp`, `min`, `max`, `abs`,
-`floor`, `round`, `sin`, `cos`, `sqrt`, `format`. `t`, the time in seconds since
-the host started, is in scope everywhere.
+`floor`, `round`, `sin`, `cos`, `sqrt`, `format`, `indicator`. Every one is
+arity-checked. `t`, the time in seconds since the host started, is in scope
+everywhere — which is also to say that `t` is not a name a document can use for
+anything else, and `id = t` is an id of however many seconds have passed.
 
 ### 3.3 Elements and properties
 
@@ -336,7 +354,15 @@ and `dim` describe the box and land on the node's `Relief`. See §3.4.
 **Relief** — `elevation` `profile` `dim`
 
 **Semantics** — `role` `label` `travel` `wheel`, for a control assembled by hand
-rather than taken from the registry.
+rather than taken from the registry, plus `id` and `bind`, which are §3.6's.
+
+Not every element reads all of it, and which it reads is declared rather than
+discovered: `text`, `path` and `columns` are not rounded rectangles, so `radius`
+and `border` are not theirs; a widget reads its own properties and none of the
+box; and `panel` is the exception in both directions, reading the whole layout
+vocabulary and no paint at all. The element says what it has, so the complaint
+about a name it does not have can list the names it does without contradicting
+itself.
 
 A property with no value is `true`, so `clip`, `square`, `wrap` and `top_down`
 read as flags. Edge quantities take one, two or four lengths:
@@ -353,8 +379,8 @@ column {
 }
 ```
 
-`role` is the `Role` enum spelled in snake case — `knob`, `slider`, `button`,
-`meter`, `label`, `group`, and the post-MVP `checkbox`, `text_field`,
+`role` is the `Role` enum spelled in snake case — `none`, `group`, `label`,
+`button`, `knob`, `slider`, `meter`, and the post-MVP `checkbox`, `text_field`,
 `scroll_area`, `list`, `list_item` that no widget builds yet. It is the
 accessibility vocabulary and nothing more: what a screen reader would announce,
 deciding nothing about how the control behaves. (Nothing consumes it that way
@@ -526,11 +552,13 @@ Three things follow from the rig moving per frame:
   the exposure, so the frame holds its brightness and the demonstration says
   nothing. A document that wants to *show* what a layer contributes leaves it
   out. `Lighting::STUDIO`'s numbers are normalized as written.
-- **A bad value can arrive late.** A misspelled *field* is still a load error,
-  because the block is evaluated once at load against the model's initial
-  values -- but `key_intensity = model.x * -1` is fine until a slider crosses
-  zero, and then it is a broken frame like any other: the diagnostic draws over
-  the last good picture (§9).
+- **A bad value can arrive late.** A misspelled *field* is caught at load,
+  because the block is evaluated once there against the model's initial values
+  -- but `key_intensity = model.x * -1` is fine until a slider crosses zero.
+  Either way it costs the field and not the frame: the rig is lit as though the
+  line were not there, and the complaint says which line that was. The rig is
+  the one block where every field has a default worth falling back to, which is
+  what makes this the right answer rather than a merciful one.
 - **`Document::lighting()` is the seed, not the answer.** It is the rig at
   `t = 0` with the initial model, which is what the document opens on and what
   a scene that never evaluated is lit by. The rig a frame was drawn with is on
@@ -929,14 +957,15 @@ good scene stays on screen.
 
 ### 5.1 The reference sheet, and the three things it cannot say
 
-`showcase.fui` is `fairlightui-view/examples/showcase.rs` — 1080 lines of Rust,
-every capability the toolkit has on four tabbed pages — as a document. It is
-the widest use the language has had, and the honest measure of it: the four
-pages are one `if` chain on one model slot, the tabs are four buttons bound to
-that slot, and every table on every page is a `for` over a list of records.
+`showcase.fui` is `fairlightui-view/examples/showcase.rs` — 1100 lines of Rust,
+every capability the toolkit has on four tabbed pages — as a document, with a
+fifth page of its own. It is the widest use the language has had, and the honest
+measure of it: the five pages are one `if` chain on one model slot, the tabs are
+five buttons bound to that slot, and every table on every page is a `for` over a
+list of records.
 `cargo run -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui`.
 
-The SHADING row is here too, and so is a fifth page the Rust demo does not
+The SHADING row is here too, and so is that fifth page the Rust demo does not
 have: RIG, which is every field of the rig on a slider with a strip of
 specimens — relief, metal, emitters, steps — to watch while they move. It took
 no new vocabulary, which is the point of it; it is the `slider` page four uses,
@@ -1124,10 +1153,17 @@ are read off spans rather than reconstructed.
 Hosting is one line, and a document is an `App` like any other:
 
 ```rust
+use fairlightui_view::document::DocumentApp;
+
 fn main() {
-    fairlightui_view::run(fairlightui_lang::Document::open("compressor.fui"))
+    fairlightui_view::run(DocumentApp::open("compressor.fui"))
 }
 ```
+
+`DocumentApp` is the reload loop and lives in the view crate, because it stats a
+file; `lang::Hosted` is the half that does not, and is what keeps the last good
+picture when a frame fails. A `Document` on its own is `scene(t, metrics)` and
+`apply(action)`, which is `App` bar the file.
 
 An application that owns its own state binds the document against that instead
 of the `model` block, which is the path a plugin takes:
@@ -1148,6 +1184,14 @@ impl App for Plugin {
 ```
 
 The document changes not at all between those two, which is the point of §3.6.
+
+> **As built.** The second of those is the shape, not the signature: there is no
+> `eval` taking a model, because a `Document` evaluates against the `Model` it
+> owns. `binding_of` is real and is what routes an intent to a slot and a
+> payload, and `Document::model` is public, so a host can write the slots it
+> owns before the frame reads them — but the argument that a document is
+> unchanged between the two paths is still an argument rather than a test. It is
+> what the plugin work will settle.
 
 ### 8.2 The widget registry
 
@@ -1171,9 +1215,19 @@ authors in `.fui`, which is the difference between a demo toy and something the
 wavetable editor could eventually use.
 
 `Props` is the other half, and it is where most of the work is: typed extraction
-with a span on every failure — `props.f32("value")`, `props.emission("accent")`,
-`props.id("id")`, `props.range("range")`, `props.control("travel", "wheel")` —
-each returning a diagnostic that names the property and points at it.
+with a span on every failure — `props.opt_f32("value")`,
+`props.opt_finish("accent")`, `props.opt_id("id")`, `props.opt_range("range")`,
+`props.control()` — each reporting a diagnostic that names the property and
+points at it, and each falling back to what `schema.rs` declares the default to
+be.
+
+> **As built.** `build::lookup` is a `match` on the name returning a `Ctor`, and
+> `Ctor` is `fn(&mut Builder, &Props, &Bound, Kids<'_>) -> Result<NodeId, Diag>`
+> — the bound slot and the children's builder are both wanted, and neither was
+> foreseen above. There is no `Registry` value, so an application cannot add a
+> widget yet; the table it would be built from exists, though, since
+> `schema::ELEMENTS` is what says which properties each name has and a test
+> holds it to the same order as `build::ELEMENTS`.
 
 ### 8.3 What is checked before anything is drawn
 
@@ -1196,8 +1250,7 @@ finish = if model.on { theme.accent_input } else { #202020 }
 
 is one diagnostic on `#202020` at load, rather than one on the whole
 conditional the first time the slot goes false. (Tagged `text` rather than
-`fui` because the harness that runs every `fui` block in this document would
-otherwise, quite correctly, report it.)
+`fui`, being a mistake rather than an example.)
 
 What it knows comes from the document. A `model` slot is typed by the literal
 it is declared with, `theme` is a closed table, a `let` is inferred in order,
@@ -1225,9 +1278,11 @@ drawn.
 | damage | scope | what is drawn |
 | --- | --- | --- |
 | a colour out of range, a name matching no material | value | the repaired value; the element is whole |
+| a field the rig or a material does not have, or one that will not read | field | the rest of the block; the frame is lit as though the line were not there |
 | a property whose value will not read, or a name no element has | property | the element without it, **at the schema's default** |
-| an element with no `content`, a `path` with no `d`, an unknown element | element | *the frame is lost — see below* |
-| the file will not parse, there is no `scene` | frame | the last good picture |
+| an element with no `content`, a `path` with no `d`, an unknown element, a property whose *expression* will not evaluate | element | a placeholder in the element's own box — see below |
+| a `let`, an `if` or a `for` that will not evaluate | item | its siblings: no binding, neither arm, or no repetitions |
+| the file will not parse, there is no `scene`, the scene's own `size` will not evaluate | frame | the last good picture |
 
 A document under edit is worth more than a strict refusal, and a frame missing
 a property is a better answer than a frame from thirty seconds ago. The
@@ -1247,10 +1302,23 @@ Warning: `radius` is a length, and this is a bare number
    | Note: drawing this `stack` without it, which is the default
 ```
 
-> **As built.** The third row is not built: keeping an element's siblings when
-> its subtree fails needs the builder to unwind a node it has already pushed,
-> so an element-scope failure still costs the frame as a frame-scope one does.
-> Everything above that row recovers.
+**Element scope is a placeholder, and it is marked.** Keeping an element's
+siblings looked like it needed the builder to unwind a node it had already
+pushed. It did not: the problem was that a container could fail *after*
+attaching one, so nothing fails after attaching any more, and every item in a
+block recovers on its own. A failed element is then simply a different node to
+attach, built from the properties that *did* read — a half-typed `text` still
+has its `w`, its `pin` and its place in a column — so the hole stands exactly
+where the element would have and a row of three with a broken middle has the
+same three rects as a row of three that is whole.
+
+It is *marked*, unlike every repair above it in the table, because a box that
+lost its `radius` is still a box while an element that could not be built is
+*not there* and nothing else on screen says so: a recess, in a red dark enough
+to be a surface that could exist. The reporter is subject to the rules it
+reports on.
+It carries no `id` and no `role`, because a hole is not a control and a gesture
+that landed on one would route to something nobody wrote.
 
 **`--strict` turns every scope back into a refusal**, and reports all of them
 rather than the first -- a pass that runs before anything is drawn has no
@@ -1282,6 +1350,26 @@ Warning: a length and an angle are not the same quantity
    | Note: `+` needs both sides measured the same way
 ```
 
+Two spans are also what a duplicate needs, and it is the one complaint where
+neither of them is wrong on its own:
+
+```text
+Warning: `radius` is written twice
+   ,-[panel.fui:12:41]
+   |
+12 |         stack { w = 20px; radius = 2px; radius = 4px }
+   |                           ^^^|^^        ^^^|^^ 
+   |                              `------------------ the one that is read
+   |                                            |   
+   |                                            `---- this one is discarded
+   | 
+   | Note: a property is read once, and the first is the one that counts
+```
+
+A property bag is a list of names by the time a reader sees it, and `find` takes
+the first — so this is the check pass's to report, being the only thing that
+sees the properties as they were written.
+
 Notes say what else is true and helps say what to do about it, which is rustc's
 split. An editor integration reads the `Diag` rather than this text: the spans
 and the messages are the interface, and the drawing is for a person at a
@@ -1293,25 +1381,38 @@ terminal.
 
 ### The retained thing is the AST
 
+It is retained in three pieces, split by what each of them knows about:
+
 ```rust
-pub struct Document {
+// fairlightui-view: the part that touches a file.
+pub struct DocumentApp {
     path: PathBuf,
-    /// Reparsed when the file's mtime moves, not per frame.
-    ast: RefCell<Ast>,
-    mtime: Cell<SystemTime>,
-    /// The last scene that evaluated cleanly, so a broken file can be
-    /// reported over the UI the user was looking at.
-    last: RefCell<Scene>,
-    error: RefCell<Option<Diagnostic>>,
-    model: RefCell<Model>,
+    hosted: RefCell<Hosted>,
+    mtime: Cell<Option<SystemTime>>,
+    /// The last message printed, so a broken file reports once rather than
+    /// sixty times a second.
+    reported: RefCell<Option<String>>,
+}
+
+// fairlightui-lang: the part that does not.
+pub struct Hosted {
+    pub doc: Document,
+    last: RefCell<Option<Scene>>,
+    error: RefCell<Option<String>>,
 }
 ```
 
-`scene()` stats the file, reparses only if it moved, then evaluates. Parsing a
-few kilobytes per frame would not actually hurt; parsing on change is the honest
-split, and it keeps a diagnostic stable across frames rather than recomputed.
-`RefCell` inside `scene(&self, ..)` is the pattern `SceneFile` already uses, so
-this is not a new shape.
+`Document` holds the AST, the source it was parsed from, the material table, the
+seed rig, the model and the bindings the last frame recorded. It never stats
+anything: `scene()` evaluates, and `DocumentApp::scene` stats the file first and
+replaces the whole `Hosted` when the mtime moved. Reparsing is therefore a
+*reload* rather than a patch, which is what makes the model start over — see the
+primer §1 — and it is why the diagnostic is stable across frames rather than
+recomputed.
+
+**A reload is a fresh `Document::open`.** Parsing a few kilobytes per frame would
+not actually hurt, but a document that is broken at startup should fail before a
+window opens, and that is the same code path.
 
 **Poll the mtime; do not add a watcher.** The host already runs an unthrottled
 redraw loop, a `stat` is microseconds, and `notify` costs a dependency, a thread
@@ -1322,13 +1423,13 @@ and the editor-writes-the-file-twice problem. If polling ever shows up in
 
 Two failure modes, handled the same way -- and most of what used to be a
 failure is not one any more, which §8.4 is about: a property that will not read
-costs the property. What is left here is the file.
+costs the property, and an element that will not build costs the element. What
+is left here is the file.
 
-- **Parse failed, or an element could not be built.** Keep the previous AST and
-  the previous scene, draw the diagnostic over it, and keep hit-testing the
-  previous display list so the UI stays live while the file is broken. In an
-  edit-look loop a syntax error is not an exception, and a viewer that dies on
-  a typo is unusable.
+- **Parse failed.** Keep the previous AST and the previous scene, report the
+  diagnostic, and keep hit-testing the previous display list so the UI stays
+  live while the file is broken. In an edit-look loop a syntax error is not an
+  exception, and a viewer that dies on a typo is unusable.
 - **The file was caught half-written.** The same, and `SceneFile` already
   demonstrates it for `.flui`: a torn read shows the last good scene for one
   frame rather than a flicker.
@@ -1343,15 +1444,22 @@ The overlay's own panel obeys the language's rules — a dark red like `#3a2020`
 not `#200000`, because that is not a possible surface. The error reporter being
 subject to the thing it reports on is a good sign.
 
+> **As built.** The overlay is not built. A diagnostic goes to stderr, printed
+> once rather than once a frame, and the window holds the last good picture with
+> nothing written on it — so a mistake made with the terminal out of sight looks
+> like a scene that stopped responding to the file. The `#3a2020` rule did land
+> anyway: it is what §8.4's placeholder is painted, which is the same argument
+> at element scope, and it is the reason the overlay is worth less than it was.
+
 ### One wrinkle to fix in the host
 
 `run_with` computes the window's natural size **once** and `Host` holds it for
 the process lifetime:
 
 ```rust
-let natural = app.scene(0.0, &mut metrics).display.viewport;   // view/src/lib.rs:239
+let natural = app.scene(0.0, &mut metrics).display.viewport;   // view/src/lib.rs, run_with
 ...
-let fit = Fit::contain(self.natural, target);                  // view/src/lib.rs:532
+let fit = Fit::contain(self.natural, target);                  // view/src/lib.rs, Host::redraw
 ```
 
 Edit a scene's `size` to another one and the window will not resize: the new
@@ -1381,10 +1489,12 @@ tests become usable by someone who does not build the toolkit.
 
 ---
 
-## 11. What has to change in the existing code first
+## 11. What had to change in the existing code first
 
 A document turns call-site conventions into published contracts. Four of them
-should not have been published as they stood; one is now fixed.
+should not have been published as they stood, and all four are now fixed. Kept
+because the *reasons* are the argument for the language's shape, and because
+three of them improved the Rust API on their own merits.
 
 **~~Sensitivity is inferred from `role`.~~ Done.** The router used to switch on
 the role enum to decide how far a drag had to travel, so a document could only
@@ -1394,31 +1504,34 @@ is descriptive, and §3.3's `travel` and `wheel` map onto it directly. This was
 the one item on the list that would have been baked into the *language* rather
 than into a widget signature, so it was the expensive one to leave.
 
-**Labels are `&'static str`.** `Knob::label`, `ConfigSlider::label` and `unit`,
-`StereoMeter::label` and its `marks: &[(&'static str, f32)]` all require a
-literal that outlives the program, and a document's strings are read at runtime.
-`Str` exists for exactly this and already avoids allocating for literals; the
-change is `&'static str` to `impl Into<Str>` across the widget structs plus an
-owned `marks`. Mechanical, and a hard prerequisite.
+**~~Labels are `&'static str`.~~ Done.** `Knob::label`, `ConfigSlider::label`
+and `unit`, `StereoMeter::label` and its `marks: &[(&'static str, f32)]` all
+required a literal that outlives the program, and a document's strings are read
+at runtime. They are `Str` now, and `marks` is an owned `Vec<(Str, f32)>`. `Str`
+was there for exactly this and does not allocate for a literal, so nothing was
+paid for it. Mechanical, and a hard prerequisite.
 
-**`value` means two different things.** `Knob::value` is normalized 0..1 with
-`min_db`/`max_db` only labelling it; `ConfigSlider::value` is in *display* units
-with `min`/`max` as the range — which is why `demo.rs` calls `to_range` at the
-slider call sites and passes `m.input` raw to the knob. In Rust that is a
-two-line inconsistency. In a document it is a rule to memorise per widget.
-Every control should take a normalized value plus a display range, which is the
-mapping the widgets already do internally. §3.6 assumes this.
+**~~`value` means two different things.~~ Done.** `Knob::value` was normalized
+0..1 with `min_db`/`max_db` only labelling it, while `ConfigSlider::value` was in
+*display* units with `min`/`max` as the range — which is why `demo.rs` called
+`to_range` at the slider call sites and passed `m.input` raw to the knob. In Rust
+that is a two-line inconsistency; in a document it is a rule to memorise per
+widget. Every control takes a normalized value and a display range now, which is
+the mapping the widgets already did internally, and it is what lets §3.6 say a
+bound slot holds 0..1 whatever the control is.
 
-**`Albedo::hex` panics rather than reporting.** It is `const fn`, so its range
-check is a compile error in Rust and a runtime panic otherwise, which is exactly
-what an interpreter must not do. `ALBEDO_CEILING` is public
-so the check is reproducible, but the message string lives inside `hex`.
-Add a `pub fn albedo_from_hex(u32) -> Result<Albedo, _>` that both paths share,
-or duplicate the wording and pin the agreement with a test — either is fine,
-drifting wording is not.
+**~~`Albedo::hex` panics rather than reporting.~~ Done.** It is `const fn`, so
+its range check is a compile error in Rust and a runtime panic otherwise, which
+is exactly what an interpreter must not do. There are three entry points now and
+they share one message: `hex` raises, `checked_hex` returns a `Result`, and
+`coerced_hex` clamps and hands back what it clamped, which is what §3.2's warning
+is built from. `the_two_range_checks_say_the_same_thing` is what keeps the
+wording from drifting.
 
-One smaller thing: `knob` formats its readout with `readout_of(db)` and has no
-`unit`, so nothing but a dB control can be a knob. Fine while the only UI is a
+One smaller thing is still open: `knob` formats its readout with `readout_of(db)`
+and has no `unit`, so nothing but a dB control can be a knob. That is why a
+`slider` takes a `unit` in a document and a `knob` does not — a difference the
+vocabulary has to carry because the widget does. Fine while the only UI is a
 compressor; not fine as a published vocabulary.
 
 ---
@@ -1437,28 +1550,41 @@ in `crates/fairlightui-lang/tests/documents.rs`.
 | L4 | Writes: `SetValue` into the bound slot, `Activate` with `value`. | §4's document is fully interactive with no Rust at all. |
 | L5 | mtime reload, error overlay, viewport tracking. | Save the file and see the change; a typo shows a message rather than a crash or a blank window. |
 
-Rough size, in lines: lexer and parser with spans ~600, values and evaluation
-~400, the property bag ~300, widget adapters ~400, the style vocabulary ~200,
-model and writes ~150, viewer integration ~200. About 2000 lines, one to two
-weeks, and **the parser is a fifth of it** — the registry and the property bag
-are where the work actually is.
+L5 is the one that landed short of its description: the reload is built and a
+typo does report rather than crash, but the message is on stderr and the
+viewport is still read once. §9 says so at both points.
 
-**This should not be next.** The one open unknown in the project is M4a —
-baseview pinned to `raw-window-handle` 0.5 against wgpu 24's 0.6 — and nothing
-ships until that is answered; after it, M4 is what the toolkit exists for. The
-sequencing that makes sense is: spike M4a, ship M4, build L0 during the pixel
-and palette work where it pays for itself immediately, and L1–L5 after the
-plugin is out. The §11 fixes are worth doing earlier regardless, since two of
-the three improve the Rust API on their own merits.
+The estimate was 2000 lines and one to two weeks, split as: lexer and parser
+with spans ~600, values and evaluation ~400, the property bag ~300, widget
+adapters ~400, the style vocabulary ~200, model and writes ~150, viewer
+integration ~200 — with **the parser a fifth of it** and the registry and the
+property bag where the work actually was. The shape of that was right and the
+size was not: it is about 9100 lines with tests, and the two largest files are
+the parser and the property bag, with the check pass a close third. `check.rs` is
+§8.3 and was proposed after the fact. The property bag came in at four times its
+estimate and the parser at twice, which is the same answer twice over: what costs
+the lines is not reading a document, it is what a reader says when the document
+is wrong.
+
+**And the sequencing was not followed.** This section used to say the language
+should not be next: spike M4a — baseview pinned to `raw-window-handle` 0.5
+against wgpu 24's 0.6 — ship the plugin, build L0 during the pixel and palette
+work, and leave L1 through L5 until after. L0 through L5 were built first and
+M4a is still the one open unknown in the project, which
+`botdocs/fairlightui-progress.md` records. Recorded here rather than quietly
+dropped, because the argument for the order was a good one and it lost anyway.
 
 ---
 
 ## 13. Open questions
 
-- **Is the model dynamic or typed?** Dynamic — a `Value` tree — keeps the loop
-  fast and needs no codegen, and is what §3.4 assumes. A typed binding to a Rust
-  struct could come later as a derive, checked at load rather than at compile
-  time. Leaning dynamic; nothing yet forces the question.
+- **~~Is the model dynamic or typed?~~ Dynamic.** A flat table of slot name to
+  `Value`, typed by the literal each slot is declared with, which keeps the loop
+  fast and needs no codegen and is what §3.6 assumes. The check pass gets what it
+  needs from the declaration, so "dynamic" costs less than it sounds: `for (i, p)
+  in params { slider { range = p.rnage } }` is caught at load. A typed binding to
+  a Rust struct could still come later as a derive, checked at load rather than
+  at compile time; nothing has asked for it.
 - **Should an edit resize a live window, or only re-fit it?** §9 requires the
   viewport to be re-read per frame either way. Whether growing a scene's `size`
   should grow the window is a judgement nobody has had to make.

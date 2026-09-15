@@ -36,11 +36,14 @@ cargo run -p fairlightui-view -- uilib/knob-30.fui --dump out.flui
 
 The window reloads when the file's mtime moves — polled, not watched — so the
 loop is: save, look. A mistake mid-edit is a normal state rather than an
-exception, and most of them do not stop the picture: **a property that will not
+exception, and almost none of them stop the picture: **a property that will not
 read is dropped and the element drawn without it**, at whatever it would have
-been had you not written the property. Only a file that will not parse, or an
-element that cannot be built at all, costs you the frame — then the window
-keeps the last good scene and stays live.
+been had you not written the property, and **an element that cannot be built at
+all leaves a marked hole where it would have stood**, taking the layout
+properties that did read with it so its siblings do not shuffle while you type.
+What is left to cost you the frame is a file that will not parse, a file with no
+`scene`, and the parts no subtree owns — the scene's own `size` is the one to
+watch. Then the window keeps the last good scene and stays live.
 
 Either way the complaint is printed **to the terminal**, once, not sixty times
 a second. The in-window error overlay described in
@@ -199,8 +202,11 @@ Those fourteen names are the whole element vocabulary. Anything else is
 
 **Semantics** — `role` `label` `travel` `wheel` `id` `bind`
 
-Understood by *structural elements and drawing leaves*. A widget builds its own
-subtree and reads only its own properties — see §10.
+Understood by *structural elements and drawing leaves*, less two: `text`, `path`
+and `columns` are not rounded rectangles, so `radius` and `border` are not
+theirs. A widget builds its own subtree and reads only its own properties — with
+`panel` the exception, which reads the layout vocabulary and nothing else, so a
+panel is laid out like a box and painted like a widget. See §11.
 
 | property | takes | notes |
 | --- | --- | --- |
@@ -235,7 +241,7 @@ the same error the other way round.
 | `meter` | `accent`, `level`, `top_down`, `width` (24px) |
 | `stereo_meter` | `label`, `accent`, `left`, `right`, `top_down`, `marks`, `scale` |
 | `button` | `label`; `id` (required), `value`, `active`, `scale` |
-| `heading` | `content`; `size` (9px), `tracking` (1px), `albedo` |
+| `heading` | `content`; `size` (9px), `tracking` (1px), `finish` |
 
 `text` and `heading` take their string as `content`, and `button` takes its as
 `label`, the same name every other control uses for one.
@@ -273,14 +279,21 @@ is a fraction of the scale and carries no unit.
 | name | `dome`, `own`, `center`, `matte_plastic`, `input` |
 
 The five units are `px`, `pct`, `db`, `deg` and `rad`, and a number that has
-one writes it. A unit survives arithmetic if either side carried one, so
-`size * 1.28` stays pixels, `-240deg + model.pos * 300deg` stays an angle, and
-`(i + 1) / 4` stays a bare number. `sin` and `cos` take an angle and refuse a
-bare number, which is why `sin(t * 0.6rad)` says `rad` rather than converting.
+one writes it. A unit survives a sum or a product if either side carried one, so
+`size * 1.28` stays pixels and `-240deg + model.pos * 300deg` stays an angle.
+`sin` and `cos` take an angle and refuse a bare number, which is why
+`sin(t * 0.6rad)` says `rad` rather than converting.
 
-Operators, loosest first: `..` then `or` `and`, then `==` `!=` `.<` `<=` `.>`
-`>=`, then `+` `-`, then `*` `/`, then unary `-` and `not`. `+` on two strings
-concatenates; `*` between an emitter and a number scales the emitter's drive.
+**Division has a rule of its own**, because a quotient's unit is not one of its
+operands'. Like over like is a ratio — `20px / 2px` is ten, not ten pixels — a
+measurement over a bare number keeps its unit, so `(i + 1) / 4` stays bare and
+`20px / 2` is `10px`, and anything else is refused: a bare number over a
+measurement is an inverse of it, and `20px / 4deg` is nothing at all.
+
+Operators, loosest first: `..`, then `or`, then `and`, then `==` `!=` `.<` `<=`
+`.>` `>=`, then `+` `-`, then `*` `/`, then unary `-` and `not`. `+` on two
+strings concatenates; `*` between an emitter and a number scales the emitter's
+drive.
 
 `.<` and `.>` are the two that look odd. A bare `<` opens a bracket to the
 brace matcher and would swallow the rest of the file, so the dot is the escape;
@@ -289,9 +302,11 @@ brace matcher and would swallow the rest of the file, so the dot is the escape;
 `if c { a } else { b }` is also an expression, and both arms are required.
 
 **The functions, and this list is closed:** `lerp` `clamp` `min` `max` `abs`
-`floor` `round` `sin` `cos` `sqrt` `format`. All are arity-checked. `format` is
-variadic and concatenates its arguments' display forms. `t`, the time in seconds
-since the host started, is in scope everywhere.
+`floor` `round` `sin` `cos` `sqrt` `format` `indicator`. All are arity-checked.
+`format` is variadic and concatenates its arguments' display forms, and
+`indicator` takes one colour and gives back a whole finish — §5. `t`, the time
+in seconds since the host started, is in scope everywhere, which also means `t`
+is not a name you can use for anything else.
 
 A call that names no function is a **tagged value** — `bevel(2px)`,
 `vertical(own)`, `linear(90deg)` — and the receiving property decides whether
@@ -484,7 +499,7 @@ else is a load error listing these.
 | --- | --- | --- |
 | `key_azimuth` | `-25deg` | clockwise from the top; 0 lights from above, 90 from the right |
 | `key_elevation` | `55deg` | 90 is head-on and flattens every bevel; low angles rake |
-| `key_intensity` | `1.0509` | irradiance from the key at a surface facing it squarely |
+| `key_intensity` | `1.0509038` | irradiance from the key at a surface facing it squarely |
 | `ambient` | `0.14` | uniform from every direction, so a surface facing away is not black |
 | `exposure` | `1.0` | overall gain after shading, the equivalent of a camera stop |
 | `specular` | `1.0` | multiplier on the material's own sheen; 0 leaves only diffuse |
@@ -657,6 +672,22 @@ A widget builds its own subtree and reads only its own properties; put it in a
 the widget does have, which for a `knob` is
 `accent bind id label range size value`.
 
+`panel` is the one that goes the other way: it reads the whole layout
+vocabulary — `panel { w = 200px }` is how the compressor's two side panels are
+sized — and none of the paint, relief or semantics, so `finish` on a panel is
+reported and dropped. What a panel is made of is the panel's business, and
+`inset` is the only choice it offers.
+
+**A property written twice is read once**, and the first is the one that counts.
+Both are underlined, one as the one that is read and one as the one that is
+discarded. This is the mistake an edit made by copying a line down the page
+produces, and nothing said so until it was pointed at.
+
+**An `else` goes on the same line as the `}` it follows.** A newline before it
+ends the `if`, and `else` on its own line is not a member of anything — it is
+its own diagnostic now, saying where an `else` goes, rather than an element by
+that name whose body was dropped.
+
 **Content past the declared viewport is lost.** A scene's `size` is what the
 host opens at; a row hanging twelve pixels off the bottom is gone, not scrolled
 to.
@@ -677,7 +708,8 @@ to catch an edit made from memory.
 
 **A sum is of two of the same thing.** `10px + 5deg` is refused rather than
 quietly becoming fifteen pixels, and so are `50pct + 10px` and `10px * 2px`.
-A measurement is scaled by a bare number and added to its own kind.
+A measurement is scaled by a bare number, divided by a bare number or by its own
+kind, and added to its own kind.
 
 **An undefined name is not an error where you wrote it.** A bare identifier
 evaluates to itself, because that is how `dome`, `own` and `matte_plastic`
@@ -701,11 +733,16 @@ loop bodies over empty lists — and it is the only thing that sees both sides
 of an operator at once. What it catches:
 
 - a length added to an angle, a percentage added to a length, a length times a
-  length;
+  length, a length divided by an angle;
 - a slot, a theme entry, a record field, a setting or a call form that does not
   exist;
-- a property the element does not have, and a value of the wrong shape,
-  wherever they are written.
+- a property the element does not have, a property written twice, a required
+  property that is missing, and a value of the wrong shape, wherever they are
+  written.
+
+A missing required property is decidable from the schema, so it is decidable for
+the pages nobody has turned to: `text` with no `content` on page four is
+reported when the file is opened, not when the tab is clicked.
 
 **While a frame is drawn**, the property readers catch what only a value can
 show: a colour brighter than any real surface, and a material name that missed
@@ -713,16 +750,26 @@ the table. Both of those are repaired and reported rather than refused.
 
 ### Nothing here stops the picture
 
-A property that will not read is dropped to the default it would have had if
-you had not written it, and the element is drawn. That is the whole rule, and
-the two cases either side of it are:
+A mistake costs what it damaged and no more. A property that will not read is
+dropped to the default it would have had if you had not written it; an element
+that cannot be built is a marked hole standing where it would have stood; and
+almost nothing reaches the frame:
 
 | what went wrong | what you get |
 | --- | --- |
 | a colour out of range, a material that is not in the table | the repaired value; the element is whole |
 | a property that will not read, a name the element does not have | the element without it, at its default |
-| a `text` with no `content`, a `path` with no `d`, an element nobody knows | the last good picture |
-| the file will not parse, or has no `scene` | the last good picture |
+| a rig field or a material field that will not read | the frame lit as though the line were not there |
+| a `text` with no `content`, a `path` with no `d`, an element nobody knows, a property whose *expression* will not evaluate | a placeholder in its place: a dark red recess, in the element's own box, routing nothing |
+| a `let`, an `if` or a `for` that will not evaluate | that item and nothing else: no binding, neither arm, no repetitions |
+| the file will not parse, or has no `scene`, or the scene's own `size` will not evaluate | the last good picture |
+
+The placeholder is marked, and deliberately: a box that merely lost its `radius`
+is still a box, but an element that is *not there* has nothing else on screen to
+say so. It is drawn as a recess in a red dark enough to be a surface that could
+exist, which is the rule the rest of the language is under. A gesture cannot
+land on one — a hole is not a control, and routing to it would route to
+something you did not write.
 
 ### `--strict`, which is for tests and not for you
 
@@ -766,4 +813,6 @@ All three are parsed, evaluated, laid out and driven with synthetic gestures by
 "is this still valid syntax".
 
 `uilib/` holds the controls being prototyped for this project's own design
-grid.
+grid. `knob-30.fui` is the fourth document the check pass is held silent
+against, so it is a worked example of a hand-assembled control as well as a
+knob.
