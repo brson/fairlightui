@@ -110,7 +110,7 @@ what it accepts, whether it is required, and what it falls back to.
 ```rust
 pub struct PropSpec {
     pub name: &'static str,
-    pub demand: Demand,
+    pub want: Want,
     pub default: Default_,
 }
 
@@ -126,26 +126,26 @@ Written out, the shape of it:
 
 ```rust
 pub const COMMON: &[PropSpec] = &[
-    prop("w",         Demand::Dim,      Default_::Inherit),
-    prop("gap",       Demand::Length,   Default_::Len(0.0)),
-    prop("grow",      Demand::Ratio,    Default_::Num(0.0)),
-    prop("padding",   Demand::Edges,    Default_::Edges(Edges::ZERO)),
-    prop("align",     Demand::OneOf(ALIGNS), Default_::Name("stretch")),
-    prop("profile",   Demand::Profile,  Default_::Name("flat")),
-    prop("finish",    Demand::Finish,   Default_::None),
-    prop("clip",      Demand::Bool,     Default_::Bool(false)),
+    prop("w",         Want::Dim,      Default_::Inherit),
+    prop("gap",       Want::Length,   Default_::Len(0.0)),
+    prop("grow",      Want::Ratio,    Default_::Num(0.0)),
+    prop("padding",   Want::Edges,    Default_::Edges(Edges::ZERO)),
+    prop("align",     Want::OneOf(ALIGNS), Default_::Name("stretch")),
+    prop("profile",   Want::Profile,  Default_::Name("flat")),
+    prop("finish",    Want::Finish,   Default_::None),
+    prop("clip",      Want::Bool,     Default_::Bool(false)),
     // ... 36 of them
 ];
 
 pub const KNOB: ElementSpec = ElementSpec {
     name: "knob",
     own: &[
-        prop("id",     Demand::Ident,  Default_::Required),
-        prop("label",  Demand::Str,    Default_::Str("")),
-        prop("accent", Demand::Finish, Default_::ThemeAccent),
-        prop("value",  Demand::Ratio,  Default_::FromBinding),
-        prop("size",   Demand::Length, Default_::Len(100.0)),
-        prop("range",  Demand::Range,  Default_::Range(0.0, 1.0)),
+        prop("id",     Want::Ident,  Default_::Required),
+        prop("label",  Want::Str,    Default_::Str("")),
+        prop("accent", Want::Finish, Default_::ThemeAccent),
+        prop("value",  Want::Ratio,  Default_::FromBinding),
+        prop("size",   Want::Length, Default_::Len(100.0)),
+        prop("range",  Want::Range,  Default_::Range(0.0, 1.0)),
     ],
     needs: &[],
 };
@@ -171,34 +171,34 @@ with the declared default. That is the structural point: **the readers get
 simpler, not duplicated**, and the 113 `?` exits in `build.rs`, `props.rs` and
 `doc.rs` that §6 counted mostly stop existing.
 
-### 2.1 `Demand`, and why it is not `Ty`
+### 2.1 Two vocabularies, and the judgment between them
 
-A property does not want "a value of type T". It wants one of a small number of
-*shapes*, several of which admit more than one type:
+A property does not want "a value of type T". It wants one of a small number
+of *shapes*, several of which admit more than one type. That is `Want`:
 
 ```rust
-pub enum Demand {
+pub enum Want {
     Ratio,                       // a bare number: grow, dim, weight, place_x
     Length,                      // px only
     Dim,                         // px or pct
     Angle,                       // deg or rad
     Decibels,
     Str, Bool, Ident, Colour, Finish, Range,
-    Pair(&'static Demand),       // size, at, pin_x
+    Pair(&'static Want),         // size, at, pin_x
     Edges,                       // 1, 2 or 4 lengths
-    OneOf(&'static [&'static str]),      // align, justify, cap, role
+    OneOf(&'static [&'static str]),     // align, justify, cap, role
     Tagged(&'static [TagSpec]),  // profile: flat | dome | bevel(len) | groove(len)
     Travel,                      // vertical(len | own) | horizontal(...)
-    List(&'static Demand),
+    List(&'static Want),
     Records(&'static [PropSpec]),// marks: [{ text = Str, at = Ratio }]
 }
 ```
 
-Fourteen shapes covering ninety-odd properties. `Demand` is what the author is
+Fourteen shapes covering ninety-odd properties. `Want` is what the author is
 told when they get it wrong, which is why it is spelled in the language's terms
 (`Edges`, `Travel`) rather than the value representation's.
 
-### 2.2 `Ty`, what an expression is known to be
+`Ty` is the other half — what an expression is known to be:
 
 ```rust
 pub enum Ty {
@@ -206,26 +206,86 @@ pub enum Ty {
     Str, Bool, Colour, Finish, Range,
     List(Box<Ty>),
     Record(Vec<(String, Ty)>),
-    Ident,                // a bare name that resolved to nothing
+    Ident(String),        // a bare name that resolved to nothing
     Tagged(String, Vec<Ty>),
     /// Not decidable here. Never the subject of a diagnostic.
     Unknown,
 }
 ```
 
-`Unknown` is the load-bearing variant. **A checker that reports something it is
-not sure of is worse than no checker**, because the first false positive on a
-document that draws correctly is the end of anyone reading its output. Every
-rule is written so that `Unknown` on either side yields silence.
+`Ty::Unknown` is the load-bearing variant. **A checker that reports something
+it is not sure of is worse than no checker**, because the first false positive
+on a document that draws correctly is the end of anyone reading its output.
+Every rule is written so that `Unknown` on either side yields silence.
 
-### 2.3 The relation between them
+### 2.2 The pass is bidirectional, and it has to be
+
+Two mutually recursive judgments, which is the shape `datalove-datalit` already
+uses on a sibling data language (§9):
 
 ```rust
-fn accepts(d: &Demand, t: &Ty) -> Verdict     // Fits | Refuses(Diag) | DontKnow
+fn synth(env: &Env, e: &Expr) -> Ty;                        // infer
+fn check(env: &Env, e: &Expr, w: &Want) -> Result<(), Diag>; // verify
 ```
 
-One function, ninety properties, and it is where every "is a length, and this
-is a bare number" message now lives — once, instead of at each getter.
+`check` has a rule per expression shape that can only be understood in a
+position, and falls back to synthesis for everything else — the standard
+subsumption rule, and the thing that keeps it small:
+
+```rust
+// check, last arm
+_ => satisfies(w, &synth(env, e)),
+```
+
+**This language cannot be checked by synthesis alone**, because four of its
+constructs have no type until a property receives them:
+
+- **A bare name.** `center`, `dome`, `own`, `matte_plastic`. Synthesis can say
+  no more than `Ident("center")`. What decides whether that is a word is the
+  `Want::OneOf` it lands in, and the message — "`align` is stretch, start,
+  center or end" — is a checking message with nowhere else to live.
+- **A tagged call.** `bevel(2px)`, `vertical(own)`, `linear(90deg)`. The tag
+  set, the arity and each argument's own `Want` all come from the position.
+- **A record literal in a paint position.** `{ albedo = #202020 }` synthesizes
+  to `Record { albedo: Colour }`; the property wants a `Finish`. Under
+  synthesis that needs a coercion relation `Record ≤ Finish`; under checking it
+  is one rule that validates the field names against `albedo`/`emission`/
+  `material` and checks each value against the field's own `Want`. "a finish
+  has no `glow`" is already that message, written by hand today.
+- **An empty list.** `data = []` has no element type until something asks.
+
+And one construct where checking is not required but is much better:
+
+```fui
+stack { pin = 0px; finish = if model.on { theme.accent_input } else { #202020 } }
+```
+
+With `model.on` true this loads, draws, and says nothing. With it false:
+
+```text
+z.fui:4:33: error: `finish` takes a finish, and this is a bare colour
+  |
+4 |     stack { pin = 0px; finish = if model.on { … } else { #202020 } }
+  |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Two things are wrong with that and checking fixes both. It arrives when the
+slot flips rather than at load — a synthesis-only pass would not help, since it
+would join `Finish` and `Colour`, get nothing, and stay quiet. And the span is
+the whole conditional, because the only thing that failed was a property reader
+looking at one already-evaluated value. Pushing `Want::Finish` into both arms
+refuses the second one *at* `#202020`, at load, whichever way the slot is
+pointing. Every `check` rule that recurses buys that: **the error lands on the
+sub-expression, not on the line.**
+
+### 2.3 Where the errors are written
+
+```rust
+fn satisfies(w: &Want, t: &Ty) -> Result<(), Diag>
+```
+
+One function, and it is where every "is a length, and this is a bare number"
+message now lives — once, instead of at each of twenty-three getters.
 
 ---
 
@@ -419,16 +479,21 @@ confusing unless it says why they cannot see it.
 - **`schema.rs`, ~250 lines**, of which ~95 are the declarations themselves:
   36 common, 38 element-own, 12 rig, 5 material, 3 finish. Mostly transcription
   from the `OWN` lists and the `p.x_or(...)` call sites that already encode it.
-- **`check.rs`, ~500 lines**: inference over `ExprKind` (12 variants), the
-  static environment, the walk over `Item`, and `accepts`.
+- **`check.rs` and `synth.rs`, ~600 lines**: the two judgments over `ExprKind`
+  (12 variants), the static environment, the walk over `Item`, and
+  `satisfies`. Bidirectionality is about a hundred lines more than
+  synthesize-and-compare would have been, and §2.2 is why it is worth them.
+- **`diag.rs` goes**, −259 lines, replaced by `bct::diagnostic` and
+  `bct::render` — no new dependency, since ariadne is already in the graph
+  under `bcts` (§9.1). Thirty lines of Levenshtein move down into `bcts`.
 - **`props.rs` shrinks.** Twenty-three getters become a handful of accessors
   over an already-checked bag. Net negative, probably −200.
 - **`build.rs` loses most of its `?`.** The `unused()` call in each of the
   fourteen constructors goes, replaced by one schema-driven check.
 - **`doc.rs` loses `rig()`'s three closures and `prepare()`'s material match**,
   both becoming `ElementSpec`s.
-- **`tests/documents.rs`**: fifteen `error(src)` call sites become strict; a
-  new test file for the pass itself.
+- **`tests/documents.rs`**: fifteen `error(src)` call sites become strict, and
+  every assertion on rendered text is rewritten once for the new renderer.
 - **Nothing in `fairlightui-core` moves.** This is all `fairlightui-lang`.
 
 Net roughly +400 lines against a crate of 4400, and one new module in the
@@ -446,7 +511,7 @@ they must not both survive — if `build.rs` keeps calling `len_or("gap", 0.0)`
 alongside a schema entry for `gap`, there are two truths again within a month.
 The refactor of the getters is not optional garnish; it is the reason to do
 this at all. A test that walks every `ElementSpec` and asserts each property is
-read by its declared demand would pin it, and is cheap.
+read by its declared want would pin it, and is cheap.
 
 **Inference over `for` can be wrong about heterogeneous tables.** A list whose
 records differ in shape must join to `Unknown` rather than to the first row's
@@ -456,26 +521,31 @@ type. Worth a test per row of the join table.
 
 ## 8. Staging
 
-Four landings, each useful alone, and the first two have no behaviour change at
+Five landings, each useful alone, and landings 1 and 2 have no behaviour change at
 all — which is what makes this safe to do incrementally rather than as one
 1000-line commit.
+
+0. **Adopt `bct::diagnostic` and `bct::render`.** Independent of everything
+   below, useful on its own, and the only landing that touches the existing
+   messages. Secondary labels and an accumulator are what §5.3 and §6 need, and
+   the dependency is already compiled. `did_you_mean` moves down into `bcts`.
 
 1. **`schema.rs`, declared and asserted, nothing reading it.** A test walks
    every element and checks the schema's names against `COMMON`/`OWN` and the
    defaults against the `unwrap_or` at each call site. Pure addition; the
    document tests do not move.
 
-2. **Drive the readers from the schema.** `props.rs` looks the demand up
+2. **Drive the readers from the schema.** `props.rs` looks the want up
    instead of being told it; `doc.rs`'s rig and material tables become
    `ElementSpec`s. Behaviour identical, diagnostics identical, four documents
    pixel-identical. This is where the drift risk is closed, before anything
    depends on the schema being right.
 
-3. **The pass, reporting only.** `check.rs` runs after parse and prints
-   diagnostics; nothing recovers and nothing is dropped, so a document that
-   loads today still loads. The acceptance bar is zero diagnostics on the four
-   documents, and the mixed-unit and untaken-branch cases in §1 producing one
-   each.
+3. **The pass, reporting only.** `synth.rs` and `check.rs` run after parse and
+   print diagnostics; nothing recovers and nothing is dropped, so a document
+   that loads today still loads. The acceptance bar is zero diagnostics on the
+   four documents, and the mixed-unit and untaken-branch cases in §1 producing
+   one each.
 
 4. **Recovery and `--strict`.** Scopes wired to the schema's defaults, tests
    moved to strict, the viewer left lax. §6 of the syntax proposal is discharged
@@ -486,20 +556,152 @@ that finds `10px + 5deg` pays for itself the first time.
 
 ---
 
-## 9. Still open
+## 9. Datalove's two typecheckers, and what to take from them
+
+`brson/datalove` has two, and they are worth different things.
+
+`datalove-datafun-tycheck` is 6900 lines for a *programming* language:
+functions, statements, modules, type parameters, ownership. Its type system has
+no overlap with a document language's beyond the primitives.
+
+`datalove-datalit/src/tycheck` is 1780 lines for a **data** language, which is
+what `.fui` is, and it is the one to read. Its module list is the design:
+
+```
+api.rs  check.rs  context.rs  synthesize.rs  types.rs
+```
+
+and its own doc comment states the reason: "The typechecker uses bidirectional
+typing: it can either synthesize a type from an expression or check an
+expression against an expected type."
+
+### 9.1 What to share: the diagnostics, and they are already paid for
+
+`diag.rs` is 259 lines and a strict subset of `bct::diagnostic`:
+
+| | `fairlightui-lang::diag` | `bct::diagnostic` |
+| --- | --- | --- |
+| severity | error, warning | error, warning |
+| message | one | one, plus a code |
+| spans | **one** | primary and secondary **labels, each with its own message** |
+| notes | yes | notes and helps, separately |
+| suggestions | no | `Suggestion`, with `insertion_suggestion` |
+| collecting many | no | salsa accumulators, via `diagnostics!` |
+| rendering | hand-rolled, 40 lines | ariadne, multi-source |
+| `did_you_mean` | **yes**, Levenshtein | no |
+
+The one that matters for this proposal is **secondary labels**. Every good
+diagnostic the check pass can produce wants two spans:
+
+```text
+panel.fui:12:9: warning: `w` is a length, and this adds an angle to one
+   |
+12 |     w = 10px + 5deg
+   |         ----   ^^^^ an angle
+   |         |
+   |         a length
+```
+
+`Diag` cannot say that; `bct::diagnostic` can. And the second one that matters
+is collecting many: §5.3's "fails at load with all of them, not at the first"
+wants an accumulator, which `diagnostics!` writes.
+
+**The cost is zero new dependencies.** `ariadne 0.4.1` is already in
+`fairlightui`'s graph — `cargo tree -p fairlightui-lang` shows it under `bcts`,
+which has depended on it since 0.6.0. The crate is compiled today and nothing
+in the tree calls it.
+
+Two caveats, neither fatal:
+
+- The rendered text changes, and `tests/documents.rs` asserts on it in a dozen
+  places — `^^^^^^^`, `did you mean`, `available:`. That is a mechanical edit
+  and the assertions get *better*, since a label carries its own message.
+- fairlightui's `did_you_mean` has no counterpart in bcts, and datalove wants
+  one: `datafun`'s `error_undefined_variable` offers no suggestion. **The
+  Levenshtein helper should move down into bcts**, which is thirty lines and
+  the one piece of genuine code flowing the other way.
+
+### 9.2 What to copy but not share: the skeleton
+
+The five-module split above, verbatim, including the file names, so that
+someone who has read one recognises the other. Specifically worth copying:
+
+- **`Context` owns the errors and looks spans up on demand.** Datalit's
+  `TypeContext` holds `db`, `source` and `errors: Vec<TypeError>`, and
+  `get_span` consults a separate span table rather than the AST carrying
+  spans. fairlightui's AST already carries spans, so this is simpler here —
+  but the "errors live in the context, not in the return type" part is the
+  bit worth taking, and it is what makes recovery expressible at all.
+- **The API takes an optional expected type.** `type_check_with_expected(db,
+  expr, resolved, Option<Type>)` is one entry point that picks checking or
+  synthesis. fairlightui's equivalent is `check_document`, with every property
+  entering in checking mode because every property has a `Want`.
+- **Rules are commented with their names.** `// Rule: Syn-List`,
+  `// Rule: Check-Some`. That is how the file stays readable at 400 lines of
+  `match`, and it costs nothing.
+
+### 9.3 What not to share: the type representations
+
+Datalit's `Type` has twenty-five variants — `U8` through `I64`, `Index`,
+`Offset`, `F32`, `F64`, `Int`, `Tensor`, `Table`, `Map`, `Set`, `Option`,
+`Result`, `Atom`, `Term`, `Enum`, `Data`, `Error`. `.fui` has none of those
+and needs three things datalit does not have: a unit on every number, a
+`Colour`/`Finish` distinction, and `Tagged`. The intersection is `Bool`,
+`String`, `List` and `AnonStruct`≈`Record` — four variants, none of which
+carries any logic worth extracting.
+
+A generic `bct::tycheck` offering a `Context` trait and a bidirectional driver
+would be about forty lines of trait and would make both languages read worse.
+Not worth it. **The sharing here is a shape, a diagnostic layer, and thirty
+lines of Levenshtein.**
+
+### 9.4 Where fairlightui would lead rather than follow
+
+**Recovery.** Neither datalove checker does what §5 asks for:
+
+- **datalit does not recover at all.** `add_error` is called exactly twice, in
+  `api.rs`, at the top; everything below is `?`. The first type error unwinds
+  the whole expression tree, so a document with five mistakes reports one.
+  There is no `Type::Unknown` and no poisoned value to carry on with.
+- **datafun recovers at the statement boundary.** `check_statement(ctx, stmt)`
+  returns `()` and the loop over a body calls it for every statement, so errors
+  accumulate one per statement. Its `RecoveryHint` is a *suggestion* — "insert
+  `@` here to widen" — not a continuation.
+
+So datafun already establishes that the recovery granularity is a per-language
+choice, and picks the statement. fairlightui's is finer — the property, which
+is §5's middle row — and finer is available here because a property has a
+declared default to fall back to and a statement does not.
+
+If it works, datalit is where it would be wanted next: it is a data language,
+and a data file with one bad field should not become no data file. That is the
+same argument as "a frame missing a property beats a frame from thirty seconds
+ago", one domain over.
+
+---
+
+## 10. Still open
 
 - **Should the pass be a salsa query?** `bcts` brings salsa and the front end
-  already holds a `Database`. Per-frame the pass does not run at all, so the
-  incrementality buys nothing today; it would buy something for an editor
-  checking on keystroke. Not a reason to do it now, a reason not to design
-  against it.
+  already holds a `Database`; datalit's `type_check` is `#[salsa::tracked]`.
+  Per-frame the pass does not run at all, so incrementality buys nothing today
+  — it would buy something for an editor checking on keystroke. Not a reason to
+  do it now, a reason not to design against it, and adopting `bct::diagnostic`
+  (§9.1) puts the accumulators in place either way.
 
-- **Should `Demand` know about `pct` resolution?** `w = 50pct` is a length
-  whose pixels only layout knows. The pass treats `pct` and `px` as distinct
-  units that both satisfy `Demand::Dim` and neither satisfies
-  `Demand::Length` — which is what `opt_len` and `opt_dim` already do. Whether
-  that distinction should have better names in the messages than "length" for
-  both is a wording question I have not settled.
+- **Should `Want` know about `pct` resolution?** `w = 50pct` is a length whose
+  pixels only layout knows. The pass treats `pct` and `px` as distinct units
+  that both satisfy `Want::Dim` and neither satisfies `Want::Length` — which is
+  what `opt_len` and `opt_dim` already do. Whether that distinction should have
+  better names in the messages than "length" for both is a wording question I
+  have not settled.
+
+- **Should a literal `0` take the unit of its position?** Bidirectionality
+  makes it possible — `check(Num(0, None), Want::Length)` could succeed, since
+  zero is zero in any unit. §1 of the syntax proposal says every unit is
+  written and I would keep it that way: `padding = 0` reading as `0px` is the
+  bare-number rule creeping back in one literal at a time. Worth naming because
+  the checker is where someone will be tempted.
 
 - **How much should the pass say about a `Record` it cannot join?** A
   heterogeneous table is usually a mistake — a missing field in one row — and
