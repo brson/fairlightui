@@ -350,17 +350,47 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         (_, Value::Num(_, u)) if *u != Unit::None => *u,
         _ => Unit::None,
     };
+    // Division is the one operator whose unit is not one of its operands'.
+    // Like over like is a ratio -- `20px / 2px` is ten, not ten pixels -- and
+    // a bare number over a measurement is an inverse of it, which is not a
+    // quantity this language has. Taking "whichever unit is there" gave a
+    // length for both.
+    if op == "/" {
+        let (Value::Num(_, p), Value::Num(_, q)) = (&a, &b) else {
+            return Err(Diag::new(span, "division takes two numbers"));
+        };
+        return match (p, q) {
+            (p, q) if p == q => Ok(Value::Num(x / y, Unit::None)),
+            (p, Unit::None) => Ok(Value::Num(x / y, *p)),
+            (p, q) => Err(Diag::new(
+                span,
+                format!("`{}` divided by `{}` is not a quantity this language has",
+                        written_unit(*p), written_unit(*q)),
+            )),
+        };
+    }
+
     Ok(match op {
         "+" => Value::Num(x + y, unit),
         "-" => Value::Num(x - y, unit),
         "*" => Value::Num(x * y, unit),
-        "/" => Value::Num(x / y, unit),
         "<" => Value::Bool(x < y),
         "<=" => Value::Bool(x <= y),
         ">" => Value::Bool(x > y),
         ">=" => Value::Bool(x >= y),
         _ => return Err(Diag::new(span, format!("`{op}` is not an operator"))),
     })
+}
+
+/// A unit as a reader thinks of it, for a message about arithmetic.
+fn written_unit(u: Unit) -> &'static str {
+    match u {
+        Unit::None => "a bare number",
+        Unit::Px => "a length",
+        Unit::Pct => "a percentage",
+        Unit::Db => "a level in dB",
+        Unit::Deg | Unit::Rad => "an angle",
+    }
 }
 
 fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, Diag> {

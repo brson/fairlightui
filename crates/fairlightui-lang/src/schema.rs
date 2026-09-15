@@ -747,6 +747,10 @@ mod tests {
     #[test]
     fn writing_a_default_is_the_same_as_leaving_it_out() {
         let mut checked = 0;
+        // Properties this harness cannot see move, listed rather than counted
+        // as covered. Shrinking it means a better harness, not a better
+        // schema.
+        let mut blind: Vec<String> = Vec::new();
         for spec in ELEMENTS {
             for p in spec.props() {
                 let written = match p.default {
@@ -770,11 +774,57 @@ mod tests {
                     "`{}`.`{}` defaults to `{written}` and does not draw like it",
                     spec.name, p.name
                 );
-                checked += 1;
+
+                // The half that was missing: a default that draws like its
+                // absence proves nothing unless a *different* value draws
+                // differently. Sixty-nine of these pairs could not fail --
+                // a `gap` on a stack that overlays, an `align` on the only
+                // child of a fill root, a `top_down` on a meter whose level
+                // is zero -- so the count above was counting comparisons
+                // rather than discriminating ones.
+                match other(&p) {
+                    // Nothing else to try: the value is the only one there is.
+                    None => blind.push(format!("{}.{}", spec.name, p.name)),
+                    Some(other) => {
+                        let changed =
+                            snapshot(&document_for(spec, &format!("{} = {other}", p.name)));
+                        match changed == without {
+                            true => blind.push(format!("{}.{}", spec.name, p.name)),
+                            false => checked += 1,
+                        }
+                    }
+                }
             }
         }
-        // A guard against the loop quietly checking nothing.
-        assert!(checked > 40, "only {checked} defaults were exercised");
+        // Pinned, so the blind spots cannot grow without someone saying so.
+        assert_eq!(
+            blind.len(),
+            72,
+            "the harness's blind spots moved:\n{blind:#?}"
+        );
+        assert!(checked >= 20, "only {checked} defaults were really exercised");
+    }
+
+    /// A value that is not the default, for checking the harness can see this
+    /// property at all.
+    fn other(p: &PropSpec) -> Option<String> {
+        Some(match p.default {
+            Default_::Ratio(v) => crate::value::format_num(v + 7.0),
+            Default_::Length(v) => format!("{}px", crate::value::format_num(v + 7.0)),
+            Default_::Bool(v) => (!v).to_string(),
+            Default_::Str(_) => "\"zz\"".to_string(),
+            Default_::Range(a, b) => format!(
+                "{} .. {}",
+                crate::value::format_num(a - 1.0),
+                crate::value::format_num(b + 1.0)
+            ),
+            Default_::Name(v) => match p.want {
+                Want::OneOf(names) => (*names.iter().find(|n| **n != v)?).to_string(),
+                Want::Profile => "groove(3px)".to_string(),
+                _ => return None,
+            },
+            _ => return None,
+        })
     }
 
     /// The picture a document draws, for comparing two of them.

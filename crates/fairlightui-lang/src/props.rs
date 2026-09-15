@@ -479,8 +479,14 @@ impl Props {
         }
     }
 
+    /// The sentence `check::satisfies` uses, word for word.
+    ///
+    /// Both report a value that will not read, and the warning bag counts a
+    /// complaint by where it points and what it says -- so agreeing is what
+    /// makes the two one rather than two.
     fn wrong(&self, e: &Entry, want: &str) -> Diag {
-        Diag::new(e.span, format!("`{}` expects {want}, found {}", e.name, e.value.kind()))
+        Diag::new(e.span, format!("`{}` is {want}, and this is {}", e.name, e.value.described()))
+            .about(e.value.described())
     }
 
     fn missing(&self, name: &str, want: &str) -> Diag {
@@ -497,8 +503,9 @@ impl Props {
             Value::Num(v, Unit::None) => Ok(Some(*v)),
             Value::Num(_, u) => Err(Diag::new(
                 e.span,
-                format!("`{name}` is a number with no unit, and this is in {}", u.as_str()),
+                format!("`{name}` is a number with no unit, and this is {}", written_as(*u)),
             )
+            .about(written_as(*u))
             .help(format!("write it as a bare number: `{name} = 1`"))),
             _ => Err(self.wrong(e, "a number")),
         }
@@ -971,10 +978,11 @@ fn dim_of(v: &Value) -> Option<Dim> {
 }
 
 /// How to describe the unit a number was written with, in a complaint.
+/// A number's unit, in the words `check::Ty::describe` uses for it.
 fn written_as(u: Unit) -> String {
     match u {
         Unit::None => "a bare number".to_string(),
-        other => format!("in {}", other.as_str()),
+        other => format!("a number in {}", other.as_str()),
     }
 }
 
@@ -1008,7 +1016,7 @@ mod tests {
         let p = props(vec![("w", Value::num(200.0))]);
         assert_eq!(p.opt_dim("w"), None, "a bare number is not a length");
         let ws = p.take_warnings();
-        assert!(ws[0].message.contains("expects a length"), "{:?}", ws[0].message);
+        assert!(ws[0].message.contains("is a length"), "{:?}", ws[0].message);
     }
 
     #[test]
@@ -1170,7 +1178,7 @@ mod tests {
         // A name the element does not have is the check pass's complaint now,
         // made at load rather than when the element is built.
         let ws = p.take_warnings();
-        assert!(ws.iter().any(|d| d.message.contains("expects a length")), "{ws:?}");
+        assert!(ws.iter().any(|d| d.message.contains("is a length")), "{ws:?}");
     }
 
     #[test]

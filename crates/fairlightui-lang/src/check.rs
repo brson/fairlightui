@@ -388,8 +388,24 @@ fn binary(
             (UnitOf::Known(p), UnitOf::Known(q)) => Ty::num(pick(*p, *q)),
             _ => Ty::Num(UnitOf::Unknown),
         },
+        // Like over like is a ratio; a measurement over a bare number is that
+        // measurement; a bare number over a measurement is an inverse of it,
+        // which is not a quantity this language has. `env::binary` divides by
+        // the same rule, and has to -- a pass that typed `20px / 2px` as a
+        // ratio while the evaluator made it a length would report a document
+        // that works.
         "/" => match (ux, uy) {
-            (UnitOf::Known(p), UnitOf::Known(q)) => Ty::num(pick(*p, *q)),
+            (UnitOf::Known(p), UnitOf::Known(q)) if p == q => Ty::num(Unit::None),
+            (UnitOf::Known(p), UnitOf::Known(Unit::None)) => Ty::num(*p),
+            (UnitOf::Known(p), UnitOf::Known(q)) => {
+                out.push(
+                    Diag::new(span, format!("{} divided by {} is not a quantity this language has", unit_of(*p), unit_of(*q)))
+                        .about(unit_of(*p))
+                        .and(b.span, unit_of(*q))
+                        .note("like over like is a ratio, and a measurement is scaled by a bare number"),
+                );
+                Ty::Num(UnitOf::Unknown)
+            }
             _ => Ty::Num(UnitOf::Unknown),
         },
         _ => Ty::Unknown,
@@ -627,7 +643,8 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
         },
         Want::Range => match ty {
             Ty::Range => Ok(()),
-            _ => no("a range"),
+            // `props::bounds`'s words, so the two count as one complaint.
+            _ => no("a range like `0 .. 1`"),
         },
         Want::Edges | Want::Pair => match ty {
             Ty::List(_) | Ty::Num(_) => Ok(()),
@@ -786,6 +803,20 @@ fn element_props(
                 d = d.note(because);
             }
             out.push(d);
+        }
+    }
+
+    // A property written twice is read once -- the first -- and the second
+    // said nothing and did nothing. Nowhere else can see this: by the time the
+    // readers run, the bag is a list they look names up in.
+    for (i, p) in props.iter().enumerate() {
+        if let Some(first) = props[..i].iter().find(|q| q.name == p.name) {
+            out.push(
+                Diag::new(p.name_span, format!("`{}` is written twice", p.name))
+                    .about("this one is discarded")
+                    .and(first.name_span, "the one that is read")
+                    .note("a property is read once, and the first is the one that counts"),
+            );
         }
     }
 

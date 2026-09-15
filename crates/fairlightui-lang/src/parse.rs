@@ -137,6 +137,15 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
     };
 
     match name.as_str() {
+        // An `else` begins no member. It continues the one the `if` began, so
+        // it follows the closing brace on the same line -- a newline, a `;` or
+        // a `,` before it ends the `if` and starts something new, and what
+        // started was read as an element called `else` whose body was dropped.
+        "else" => {
+            return Err(Diag::new(name_span, "an `else` continues the `if` above it")
+                .about("nothing opens here")
+                .note("it follows the `}` on the same line: `} else {`"));
+        }
         "let" => {
             let (binding, _) = s.name().ok_or_else(|| Diag::new(s.here(), "`let` needs a name"))?;
             s.want(Sigil::Equals, "`let` is `let name = value`")?;
@@ -632,21 +641,36 @@ fn string(raw: &str, span: Span) -> Result<Expr, Diag> {
     let body = raw.strip_prefix('"').unwrap_or(raw);
     let body = body.strip_suffix('"').unwrap_or(body);
 
+    // Where `body` starts in the file, so a hole's spans can be put back
+    // where the author wrote them. `parse_expr` reads the hole on its own and
+    // measures from zero, and a diagnostic about `{model.pge}` pointing at
+    // byte 8 of the file is worse than one with no span at all.
+    let open = span.start + (raw.len() - body.len()).min(1);
+
     let mut parts = vec![String::new()];
     let mut holes = Vec::new();
+    let mut at = open;
     let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
+        at += c.len_utf8();
         match c {
             '\\' => match chars.next() {
-                Some('n') => parts.last_mut().expect("checked by the caller").push('\n'),
-                Some('t') => parts.last_mut().expect("checked by the caller").push('\t'),
-                Some(other) => parts.last_mut().expect("checked by the caller").push(other),
+                Some(escaped) => {
+                    at += escaped.len_utf8();
+                    parts.last_mut().expect("checked by the caller").push(match escaped {
+                        'n' => '\n',
+                        't' => '\t',
+                        other => other,
+                    });
+                }
                 None => return Err(Diag::new(span, "a string ends with a `\\`")),
             },
             '{' => {
+                let start = at;
                 let mut depth = 1usize;
                 let mut inner = String::new();
                 for c in chars.by_ref() {
+                    at += c.len_utf8();
                     match c {
                         '{' => depth += 1,
                         '}' => {
@@ -662,13 +686,39 @@ fn string(raw: &str, span: Span) -> Result<Expr, Diag> {
                 if depth != 0 {
                     return Err(Diag::new(span, "an interpolation is not closed"));
                 }
-                holes.push(parse_expr(&inner).map_err(|d| Diag::new(span, d.message))?);
+                let mut hole = parse_expr(&inner)
+                    .map_err(|d| Diag::new(Span::new(start, at), d.message))?;
+                shift(&mut hole, start);
+                holes.push(hole);
                 parts.push(String::new());
             }
             _ => parts.last_mut().expect("checked by the caller").push(c),
         }
     }
     Ok(Expr::new(ExprKind::Str { parts, holes }, span))
+}
+
+/// Move every span in an expression `by` bytes, once it is known where the
+/// text it was parsed from sits in the file.
+fn shift(e: &mut Expr, by: usize) {
+    e.span = Span::new(e.span.start + by, e.span.end + by);
+    match &mut e.kind {
+        ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) | ExprKind::Name(_) => {}
+        ExprKind::Str { holes, .. } => holes.iter_mut().for_each(|h| shift(h, by)),
+        ExprKind::Field(b, _) => shift(b, by),
+        ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
+            shift(a, by);
+            shift(b, by);
+        }
+        ExprKind::Call(_, xs) | ExprKind::List(xs) => xs.iter_mut().for_each(|x| shift(x, by)),
+        ExprKind::Record(fs) => fs.iter_mut().for_each(|(_, v)| shift(v, by)),
+        ExprKind::Unary(_, x) => shift(x, by),
+        ExprKind::Cond(c, a, b) => {
+            shift(c, by);
+            shift(a, by);
+            shift(b, by);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -885,5 +935,258 @@ fn span_of(toks: &[TreeToken<'_>]) -> Span {
     match (toks.first(), toks.last()) {
         (Some(a), Some(b)) => Span::new(a.span().start, b.span().end),
         _ => Span::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shape a document parses to, as a readable line.
+    ///
+    /// Enough to tell a property from an element from a flag, and to see what
+    /// an expression associated to, without asserting on a `Debug` that would
+    /// change every time a field moves.
+    fn sketch(src: &str) -> String {
+        match parse(src) {
+            Err(d) => format!("error: {}", d.message),
+            Ok(doc) => {
+                let mut out = Vec::new();
+                for (name, e) in &doc.lets {
+                    out.push(format!("let {name} = {}", show(e)));
+                }
+                if let Some(s) = &doc.scene {
+                    out.push(format!("scene{{{}}}", items(&s.body)));
+                }
+                out.join(" ")
+            }
+        }
+    }
+
+    fn items(body: &[Item]) -> String {
+        body.iter()
+            .map(|i| match i {
+                Item::Element(e) => {
+                    let ps: Vec<String> =
+                        e.props.iter().map(|p| format!("{}={}", p.name, show(&p.value))).collect();
+                    format!("{}({}){{{}}}", e.name, ps.join(","), items(&e.body))
+                }
+                Item::Let(n, e) => format!("let {n}={}", show(e)),
+                Item::If { then, otherwise, .. } => {
+                    format!("if[{}][{}]", items(then), items(otherwise))
+                }
+                Item::For { binding, body, .. } => format!("for {binding}[{}]", items(body)),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn show(e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Num(v, u) => format!("{v}{}", u.as_str()),
+            ExprKind::Bool(b) => b.to_string(),
+            ExprKind::Hex(h) => format!("#{h:06x}"),
+            ExprKind::Name(n) => n.clone(),
+            ExprKind::Str { parts, holes } => {
+                let mut s = format!("\"{}", parts[0]);
+                for (h, p) in holes.iter().zip(&parts[1..]) {
+                    s.push_str(&format!("{{{}}}{p}", show(h)));
+                }
+                format!("{s}\"")
+            }
+            ExprKind::Field(b, n) => format!("{}.{n}", show(b)),
+            ExprKind::Index(b, i) => format!("{}[{}]", show(b), show(i)),
+            ExprKind::Call(n, xs) => {
+                format!("{n}({})", xs.iter().map(show).collect::<Vec<_>>().join(","))
+            }
+            ExprKind::List(xs) => {
+                format!("[{}]", xs.iter().map(show).collect::<Vec<_>>().join(","))
+            }
+            ExprKind::Record(fs) => format!(
+                "{{{}}}",
+                fs.iter().map(|(k, v)| format!("{k}={}", show(v))).collect::<Vec<_>>().join(",")
+            ),
+            ExprKind::Range(a, b) => format!("{}..{}", show(a), show(b)),
+            ExprKind::Unary(op, x) => format!("({op} {})", show(x)),
+            ExprKind::Binary(op, a, b) => format!("({} {op} {})", show(a), show(b)),
+            ExprKind::Cond(c, a, b) => format!("(if {} {} {})", show(c), show(a), show(b)),
+        }
+    }
+
+    fn expr(src: &str) -> String {
+        match parse_expr(src) {
+            Ok(e) => show(&e),
+            Err(d) => format!("error: {}", d.message),
+        }
+    }
+
+    // -- members -----------------------------------------------------------
+
+    #[test]
+    fn the_four_kinds_of_member() {
+        assert_eq!(
+            sketch("scene { size = (1px, 1px)\n  stack { w = 2px; clip; row { } } }"),
+            "scene{stack(w=2px,clip=true){row(){}}}"
+        );
+    }
+
+    #[test]
+    fn a_separator_is_a_newline_a_semicolon_or_a_comma() {
+        let one = "scene { size = (1px, 1px); stack { w = 1px; h = 2px } }";
+        for src in [
+            one,
+            "scene { size = (1px, 1px), stack { w = 1px, h = 2px } }",
+            "scene {\n size = (1px, 1px)\n stack {\n w = 1px\n h = 2px\n } }",
+            // Trailing separators end nothing and are nobody's mistake.
+            "scene { size = (1px, 1px); stack { w = 1px; h = 2px; } }",
+        ] {
+            assert_eq!(sketch(src), sketch(one), "{src}");
+        }
+        // Two members with nothing between them is the error this syntax
+        // exists to make possible.
+        assert!(sketch("scene { size = (1px, 1px); stack { w = 1px h = 2px } }")
+            .starts_with("error: `w = …` ends here"));
+        // And a separator with nothing before it separated nothing.
+        assert!(sketch("scene { ; size = (1px, 1px) }").contains("nothing before this"));
+    }
+
+    #[test]
+    fn an_else_follows_the_brace_on_the_same_line() {
+        let same = "model { p = 0 }\nscene { size = (1px,1px)\n  \
+                    if model.p == 0 { stack { } } else { row { } } }";
+        assert_eq!(sketch(same), "scene{if[stack(){}][row(){}]}");
+
+        // On its own line it began a member of its own, and was read as an
+        // element called `else` whose body was silently dropped.
+        for bad in [
+            "model { p = 0 }\nscene { size = (1px,1px)\n  \
+             if model.p == 0 { stack { } }\n  else { row { } } }",
+            "model { p = 0 }\nscene { size = (1px,1px)\n  \
+             if model.p == 0 { stack { } }; else { row { } } }",
+        ] {
+            assert!(sketch(bad).contains("an `else` continues the `if` above it"), "{bad}");
+        }
+    }
+
+    // -- expressions -------------------------------------------------------
+
+    #[test]
+    fn precedence_and_associativity() {
+        assert_eq!(expr("1 - 2 - 3"), "((1 - 2) - 3)");
+        assert_eq!(expr("2 * 3 + 4"), "((2 * 3) + 4)");
+        assert_eq!(expr("2 + 3 * 4"), "(2 + (3 * 4))");
+        assert_eq!(expr("a or b and c"), "(a or (b and c))");
+        assert_eq!(expr("a == b or c"), "((a == b) or c)");
+        // `.<` and `.>` are the comparisons, since a bare `<` is a bracket to
+        // the brace matcher and would swallow the rest of the file.
+        assert_eq!(expr("a .< b"), "(a < b)");
+        assert_eq!(expr("a .> b"), "(a > b)");
+        assert_eq!(expr("a <= b"), "(a <= b)");
+        assert_eq!(expr("not a and b"), "((not a) and b)");
+        assert_eq!(expr("(1 + 2) * 3"), "((1 + 2) * 3)");
+    }
+
+    #[test]
+    fn a_minus_is_a_sign_or_an_operator_by_what_precedes_it() {
+        assert_eq!(expr("-36db"), "-36db");
+        assert_eq!(expr("3 - 2"), "(3 - 2)");
+        assert_eq!(expr("3 -2"), "(3 - 2)");
+        assert_eq!(expr("-a"), "(- a)");
+        assert_eq!(expr("-36db .. 36db"), "-36db..36db");
+        assert_eq!(expr("0 .. 8"), "0..8");
+    }
+
+    #[test]
+    fn a_number_wears_its_unit_and_nothing_else() {
+        assert_eq!(expr("15px"), "15px");
+        assert_eq!(expr("1.5rad"), "1.5rad");
+        assert_eq!(expr("15"), "15");
+        // A space is not adjacency, so this is two things and not a length.
+        assert!(expr("1 px").starts_with("error:"));
+        assert!(expr("1em").starts_with("error:"));
+    }
+
+    #[test]
+    fn a_colour_is_six_digits_against_the_hash() {
+        assert_eq!(expr("#3f3f3f"), "#3f3f3f");
+        for bad in ["# 3f3f3f", "#3f3f3", "#ffffff0", "#gggggg"] {
+            assert!(expr(bad).starts_with("error:"), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn a_list_is_brackets_or_a_parenthesis_holding_more_than_one() {
+        assert_eq!(expr("[1, 2, 3]"), "[1,2,3]");
+        assert_eq!(expr("(1, 2)"), "[1,2]");
+        // One thing in parentheses is a grouping, not a list of one.
+        assert_eq!(expr("(1)"), "1");
+        assert_eq!(expr("[1]"), "[1]");
+        assert_eq!(expr("[]"), "[]");
+        assert_eq!(expr("{ a = 1, b = 2 }"), "{a=1,b=2}");
+    }
+
+    // -- strings -----------------------------------------------------------
+
+    #[test]
+    fn a_hole_is_an_expression_and_keeps_its_place_in_the_file() {
+        let src = "scene { size = (1px,1px)\n  text { content = \"x {model.pge} y\" } }";
+        let doc = parse(src).expect("it parses");
+        let Item::Element(t) = &doc.scene.as_ref().unwrap().body[0] else { panic!() };
+        let ExprKind::Str { parts, holes } = &t.props[0].value.kind else { panic!() };
+        assert_eq!(parts, &["x ", " y"]);
+        assert_eq!(holes.len(), 1);
+
+        // The hole is parsed on its own and measures from zero; without being
+        // put back, every diagnostic about it pointed at the top of the file.
+        let at = holes[0].span;
+        assert_eq!(&src[at.start..at.end], "model.pge", "the span is not where it was written");
+    }
+
+    #[test]
+    fn an_escape_inside_a_string_is_one_character() {
+        let src = "scene { size = (1px,1px)\n  text { content = \"a\\nb\\\"c\" } }";
+        let doc = parse(src).expect("it parses");
+        let Item::Element(t) = &doc.scene.as_ref().unwrap().body[0] else { panic!() };
+        let ExprKind::Str { parts, .. } = &t.props[0].value.kind else { panic!() };
+        assert_eq!(parts[0], "a\nb\"c");
+    }
+
+    #[test]
+    fn an_unclosed_hole_and_an_unclosed_brace_each_say_so() {
+        assert!(sketch("scene { size = (1px,1px)\n  text { content = \"a {b\" } }")
+            .contains("not closed"));
+        assert!(sketch("scene { size = (1px,1px)").contains("never closed"));
+        assert!(sketch("scene { size = (1px,1px) } }").contains("nothing open"));
+    }
+
+    // -- the blocks --------------------------------------------------------
+
+    #[test]
+    fn a_for_binds_one_name_or_an_index_and_a_name() {
+        assert_eq!(
+            sketch("scene { size = (1px,1px)\n  for x in [1] { stack { } } }"),
+            "scene{for x[stack(){}]}"
+        );
+        assert_eq!(
+            sketch("scene { size = (1px,1px)\n  for (i, x) in [1] { stack { } } }"),
+            "scene{for x[stack(){}]}"
+        );
+        assert!(sketch("scene { size = (1px,1px)\n  for (i) in [1] { } }").contains("`for` is"));
+    }
+
+    #[test]
+    fn a_top_level_name_that_is_not_a_block_says_so() {
+        let d = parse("lightng { }\nscene { size = (1px,1px) }").expect_err("not a block");
+        assert!(d.message.contains("`lightng` is not a top-level block"), "{}", d.message);
+        assert!(d.helps.iter().any(|h| h.contains("lighting")), "{:?}", d.helps);
+    }
+
+    /// A document with no `scene` parses; it is `Document::open` that will not
+    /// take it, since the scene is the only block that has to be there.
+    #[test]
+    fn a_document_with_no_scene_still_parses() {
+        let doc = parse("model { x = 1 }").expect("it parses");
+        assert!(doc.scene.is_none());
+        assert_eq!(doc.model.len(), 1);
     }
 }

@@ -1316,21 +1316,36 @@ fn a_property_that_will_not_read_costs_the_property_and_not_the_frame() {
 }
 
 /// Each mistake is reported once, however many readers notice it.
+///
+/// The check pass and the property readers both see a value that will not
+/// read, and a complaint is counted by where it points and what it says -- so
+/// the two have to use the same sentence, and the only thing that keeps them
+/// doing so is this. The earlier version of this test named two mistakes that
+/// happened to agree already, and would have passed while every other want
+/// double-reported, which every other want did.
 #[test]
-fn three_mistakes_are_three_complaints() {
-    let src = "scene {
-        size = (60px, 60px)
-        stack { w = 40px; radius = 4; nonesuch = 1; profile = chamfer(2px) }
-    }";
-    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
-    let mut m = FixedMetrics::default();
-    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
-
-    // The check pass and the property readers both see the profile and the
-    // radius; a complaint is deduplicated by where it points and what it
-    // says, so the two have to agree rather than each having its own words.
-    let ws = doc.take_warnings();
-    assert_eq!(ws.len(), 3, "{ws:#?}");
+fn one_mistake_is_one_complaint_whatever_the_want() {
+    for body in [
+        "stack { w = 5 }",                                   // Dim
+        "stack { grow = 5px }",                              // Ratio
+        "stack { finish = theme.bg_panel; radius = 4deg }",  // Length
+        r#"stack { gap = "x" }"#,                          // Length, wrong kind
+        "stack { dim = 4px }",                               // Ratio, wrong unit
+        "row { justify = middle }",                          // OneOf
+        "stack { profile = chamfer(1px) }",                  // Profile
+        "stack { finish = #202020 }",                        // Finish
+        "stack { clip = 4px }",                              // Bool
+        "knob { id = k; range = 4px }",                       // Range
+        "stack { nonesuch = 1 }",                            // not a property
+        "stack { radius = 4 }",                              // Length, no unit
+    ] {
+        let src = format!("scene {{ size = (40px, 40px)\n  {body} }}\n");
+        let doc = Document::parse("t.fui", &src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        let mut m = FixedMetrics::default();
+        let _ = doc.scene(0.0, &mut m);
+        let ws = doc.take_warnings();
+        assert_eq!(ws.len(), 1, "`{body}` was reported {} times:\n{}", ws.len(), ws.concat());
+    }
 }
 
 /// Strict refuses what lax repairs, and says everything at once.

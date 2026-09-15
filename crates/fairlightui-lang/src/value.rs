@@ -50,6 +50,20 @@ impl Value {
     }
 
     /// A short name for the kind, for "expected a number, found a list".
+    /// What this is, in the words a diagnostic uses.
+    ///
+    /// The same sentence `check::Ty::describe` produces for the type of the
+    /// expression that made it, because the check pass and the reader both
+    /// report a mismatch and a complaint is counted once only if the two say
+    /// the same thing.
+    pub fn described(&self) -> String {
+        match self {
+            Value::Num(_, Unit::None) => "a bare number".to_string(),
+            Value::Num(_, u) => format!("a number in {}", u.as_str()),
+            other => other.kind().to_string(),
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Value::Num(..) => "a number",
