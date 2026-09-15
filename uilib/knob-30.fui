@@ -27,14 +27,15 @@ let outer = 0.42
 lighting {
     key_azimuth = -25deg
     key_elevation = 55deg
-    key_intensity = 1.05
-    ambient = 0.2
+    key_intensity = 1.0
+    ambient = 0.1
     exposure = 1.0
     ao_strength = 0.0
-    ao_radius = 1px
-    bloom_strength = 0.11
+    ao_radius = 0.1px
+    bloom_strength = 0.5
     bloom_threshold = 1.0
     bloom_radius = 1px
+    relief = 1.0
     normalize
 }
 
@@ -55,7 +56,7 @@ materials {
 // as well as what colour it is, because those are one decision.
 palette {
     background = {
-        albedo = #020202
+        albedo = #121212
         material = mat_felt
     }
     control = {
@@ -63,13 +64,15 @@ palette {
         material = mat_control
     }
     pointer = {
-        albedo = #aaaaaa
+        albedo = #f0f0f0
+        emission = #aaaaaa
+        material = mat_control
     }
 }
 
 scene {
     size = (30px, 30px)
-    finish = background
+    finish = control
 
     stack {
         id = pos
@@ -81,7 +84,7 @@ scene {
         size = (30px, 30px)
         radius = 15px
         finish = control
-        elevation = 10px
+        elevation = 2px
         profile = bevel(1px)
 
         stack {
@@ -89,8 +92,8 @@ scene {
             margin = 1px
             radius = 14px
             finish = control
-            elevation = -10px
-            profile = dome
+            elevation = 1px
+            profile = dome(60deg)
 
             // `pin = 0px` fills the parent, and a path's `d` is in a 0-to-1 box
             // over whatever it is given, so the arithmetic is resolution-free: the
@@ -98,10 +101,10 @@ scene {
             path {
                 pin = 0px
                 elevation = -1px
-                
-                d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
                 stroke = (1.5px, pointer)
                 cap = round
+                
+                d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
             }
         }
     }
