@@ -755,16 +755,21 @@ fn a_broken_frame_keeps_the_last_good_picture() {
     // A document that evaluates cleanly at t=0 and runs off the end of its
     // list later, which is a genuine mid-frame failure rather than a
     // simulated one.
+    // The rig, because the set of things that cost a frame has shrunk: an
+    // element that will not build is drawn as a placeholder now, so what is
+    // left at frame scope is the parts no subtree owns. `lighting` is
+    // evaluated per frame like everything else, and running off the end of a
+    // list there is a genuine mid-frame failure rather than a simulated one.
     use fairlightui_lang::Hosted;
     let host = Hosted::new(
         Document::parse(
             "t.fui",
             r#"
-let xs = ["a", "b"]
+let xs = [0.14, 0.2]
+lighting { ambient = xs[floor(t)] }
 scene {
     size = (100px, 100px)
     stack { size = (10px, 10px); finish = { albedo = #3f3f3f } }
-    text { content = "{xs[floor(t)]}" }
 }
 "#,
         )
@@ -783,10 +788,13 @@ scene {
     // good picture stays on screen rather than the window going blank.
     assert_eq!(after.display.snapshot(), good.display.snapshot(), "the picture should hold");
 
-    // And it recovers, rather than latching.
+    // And it recovers, rather than latching. The display list is the same
+    // either side of the bad frame -- it is the rig that moved -- so what
+    // says the frame is a real one is the light it was drawn by.
     let recovered = host.frame(1.0, &mut m);
     assert!(host.error().is_none());
-    assert_ne!(recovered.display.snapshot(), good.display.snapshot());
+    assert_eq!(recovered.lighting.ambient, 0.2);
+    assert_eq!(good.lighting.ambient, 0.14);
 }
 
 #[test]
@@ -1351,5 +1359,105 @@ fn strict_says_nothing_about_the_checked_in_documents() {
         let doc = Document::open_strict(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let mut m = FixedMetrics::default();
         doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+/// An element that cannot be built costs its own subtree and nothing else.
+#[test]
+fn a_placeholder_stands_where_an_element_could_not_be_built() {
+    let row = |middle: &str| {
+        format!(
+            "scene {{ size = (100px, 40px); finish = theme.bg
+               row {{
+                 pin = 4px; gap = 4px
+                 stack {{ w = 24px; h = 24px; finish = theme.bg_panel }}
+                 {middle}
+                 stack {{ w = 24px; h = 24px; finish = theme.bg_panel }}
+               }} }}"
+        )
+    };
+    let rects = |src: &str| {
+        let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+        let s = scene(&doc, 0.0);
+        s.display
+            .cmds
+            .iter()
+            .filter_map(|c| c.rect())
+            .map(|r| (r.x, r.y, r.w, r.h))
+            .collect::<Vec<_>>()
+    };
+
+    // A `text` with no `content` cannot be built. Its box is its own -- the
+    // `w` and `h` read perfectly well -- so the placeholder stands exactly
+    // where it would have, and the sibling after it does not shuffle.
+    let whole = rects(&row("stack { w = 24px; h = 24px; finish = theme.bg_panel }"));
+    let damaged = rects(&row("text { w = 24px; h = 24px }"));
+    assert_eq!(whole, damaged, "the placeholder did not take the element's place");
+    assert_eq!(whole.len(), 4, "backdrop and three boxes: {whole:?}");
+}
+
+#[test]
+fn a_placeholder_is_marked_and_is_not_a_control() {
+    use fairlightui_core::display::Cmd;
+    let src = "model { x = 0.5 }
+        scene { size = (60px, 40px); finish = theme.bg
+          knob { bind = model.x } }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+
+    // Drawn, and visibly: an element that is *not there* has nothing else on
+    // screen to say so, unlike a box that merely lost a property.
+    let painted: Vec<_> = s
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { finish, rect, .. } => Some((finish.solid(), *rect)),
+            _ => None,
+        })
+        .collect();
+    let (mark, rect) = painted.last().expect("a placeholder");
+    assert_ne!(*mark, fairlightui_widgets::theme::BG.color(), "it is not the backdrop");
+    assert!(rect.w >= 8.0 && rect.h >= 8.0, "it should be findable: {rect:?}");
+
+    // And a gesture cannot land on it: a hole is not a control.
+    assert!(s.display.semantics.is_empty(), "{:?}", s.display.semantics);
+}
+
+/// The other two ways an element fails, and what is left.
+#[test]
+fn an_unknown_element_and_a_bad_expression_leave_their_siblings() {
+    for middle in [
+        "widgit { w = 10px }",
+        "stack { w = 10px; h = 10px; gap = nonesuch.field }",
+    ] {
+        let src = format!(
+            "scene {{ size = (100px, 40px)
+               row {{ pin = 4px
+                 stack {{ w = 10px; h = 10px; finish = theme.bg_panel }}
+                 {middle}
+               }} }}"
+        );
+        let doc = Document::parse("t.fui", &src).unwrap_or_else(|e| panic!("{middle}: {e}"));
+        let s = scene(&doc, 0.0);
+        let painted = s.display.cmds.iter().filter(|c| c.physical().is_some()).count();
+        assert!(painted >= 2, "`{middle}` took its sibling with it");
+        assert!(!doc.take_warnings().is_empty(), "`{middle}` said nothing");
+    }
+}
+
+/// Strict still refuses every one of them.
+#[test]
+fn strict_refuses_what_the_placeholder_stands_in_for() {
+    for src in [
+        "scene { size = (10px, 10px); text { w = 4px } }",
+        "scene { size = (10px, 10px); widgit { } }",
+        "model { x = 0.5 }\nscene { size = (10px, 10px); knob { bind = model.x } }",
+    ] {
+        assert!(Document::parse("t.fui", src).is_ok(), "lax should draw: {src}");
+        let Err(e) = Document::parse_strict("t.fui", src) else {
+            panic!("strict should refuse: {src}");
+        };
+        assert!(!e.is_empty());
     }
 }

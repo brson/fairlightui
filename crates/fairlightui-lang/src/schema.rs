@@ -84,7 +84,22 @@ pub enum Want {
 pub enum Default_ {
     /// There is none; the property is required and its absence is
     /// element-scope damage.
-    Required,
+    ///
+    /// Carries what to say about it, as a fragment the element's own name goes
+    /// in front of: "needs something to say" is `` `text` needs something to
+    /// say ``. The sentence lives here because two things say it -- the check
+    /// pass, at load, which is where a missing property is decidable, and the
+    /// reader that would have read it -- and a complaint spelled two ways is
+    /// reported twice.
+    Required {
+        /// The sentence, after the element's own name: "needs a `d`" is
+        /// `` `path` needs a `d` ``.
+        say: &'static str,
+        /// Why it is needed, or empty. A note rather than part of the
+        /// sentence, so the sentence stays the thing two reporters must agree
+        /// on word for word.
+        because: &'static str,
+    },
     /// Absent means absent: the element does without.
     None,
     Ratio(f32),
@@ -169,8 +184,8 @@ const fn element(
 
 /// One entry on a meter's scale.
 pub const MARK: &[PropSpec] = &[
-    prop("text", Want::Str, Default_::Required),
-    prop("at", Want::Ratio, Default_::Required),
+    prop("text", Want::Str, Default_::Required { say: "needs a `text`", because: "" }),
+    prop("at", Want::Ratio, Default_::Required { say: "needs an `at`", because: "" }),
 ];
 
 pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
@@ -250,7 +265,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
         "text",
         Reads::Without(&["radius", "border"]),
         &[
-            prop("content", Want::Str, Default_::Required),
+            prop("content", Want::Str, Default_::Required { say: "needs something to say", because: "" }),
             prop("weight", Want::Ratio, Default_::Ratio(400.0)),
             prop("tracking", Want::Length, Default_::Length(0.0)),
             prop("valign", Want::OneOf(VALIGNS), Default_::Name("top")),
@@ -266,7 +281,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
         "path",
         Reads::Without(&["radius", "border"]),
         &[
-            prop("d", Want::Str, Default_::Required),
+            prop("d", Want::Str, Default_::Required { say: "needs a `d`", because: "" }),
             prop("fill", Want::Finish, Default_::None),
             prop("stroke", Want::Outline, Default_::None),
             prop("cap", Want::OneOf(CAPS), Default_::Name("butt")),
@@ -277,7 +292,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             Default_::None,
         )],
     ),
-    element("columns", Reads::Without(&["radius", "border"]), &[prop("data", Want::List, Default_::Required)], &[]),
+    element("columns", Reads::Without(&["radius", "border"]), &[prop("data", Want::List, Default_::Required { say: "needs `data`", because: "" })], &[]),
     element("panel", Reads::Without(&[
             "finish", "radius", "border", "elevation", "profile", "dim",
             "role", "label", "travel", "wheel", "id",
@@ -291,7 +306,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop("range", Want::Range, Default_::Range(0.0, 1.0)),
         ],
         &[
-            prop("id", Want::Ident, Default_::Required),
+            prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
             prop("label", Want::Str, Default_::Str("")),
             prop("size", Want::Length, Default_::Length(100.0)),
         ],
@@ -306,7 +321,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop("scale", Want::Ratio, Default_::Ratio(1.0)),
         ],
         &[
-            prop("id", Want::Ident, Default_::Required),
+            prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
             prop("label", Want::Str, Default_::Str("")),
         ],
     ),
@@ -317,7 +332,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop("value", Want::Ratio, Default_::Binding),
             prop("scale", Want::Ratio, Default_::Ratio(1.0)),
         ],
-        &[prop("id", Want::Ident, Default_::Required)],
+        &[prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" })],
     ),
     element(
         "meter",
@@ -352,7 +367,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop("scale", Want::Ratio, Default_::Ratio(1.0)),
         ],
         &[
-            prop("id", Want::Ident, Default_::Required),
+            prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
             prop("label", Want::Str, Default_::Str("")),
         ],
     ),
@@ -360,7 +375,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
         "heading",
         Reads::Only(&["size", "finish", "bind"]),
         &[
-            prop("content", Want::Str, Default_::Required),
+            prop("content", Want::Str, Default_::Required { say: "needs something to say", because: "" }),
             prop("tracking", Want::Length, Default_::Length(1.0)),
         ],
         &[prop("size", Want::Length, Default_::Length(9.0))],
@@ -423,7 +438,7 @@ pub const SCENE: ElementSpec = ElementSpec {
     name: "scene",
     reads: Reads::Without(&["radius", "border", "role", "label", "travel", "wheel", "id", "bind"]),
     own: &[],
-    overrides: &[prop("size", Want::Pair, Default_::Required)],
+    overrides: &[prop("size", Want::Pair, Default_::Required { say: "declares its `size`", because: "`scene { size = (840px, 340px) }`" })],
 };
 
 /// The spec for an element, by name, or for the scene.
@@ -515,7 +530,7 @@ mod tests {
         for p in spec.props() {
             // `d` is a prefix of `dim`, so the name is compared whole.
             let written = extra.split(' ').next().unwrap_or("");
-            if matches!(p.default, Default_::Required) && written != p.name {
+            if matches!(p.default, Default_::Required { .. }) && written != p.name {
                 props.push_str(&format!("{} = {}; ", p.name, literal(&p)));
             }
         }
@@ -631,7 +646,7 @@ mod tests {
     fn the_four_controls_require_an_id() {
         let required: Vec<&str> = ELEMENTS
             .iter()
-            .filter(|e| matches!(e.prop("id").map(|p| p.default), Some(Default_::Required)))
+            .filter(|e| matches!(e.prop("id").map(|p| p.default), Some(Default_::Required { .. })))
             .map(|e| e.name)
             .collect();
         assert_eq!(required, ["knob", "slider", "response_slider", "button"]);
@@ -642,7 +657,7 @@ mod tests {
     fn a_required_property_has_no_default_to_take() {
         for spec in ELEMENTS {
             for p in spec.props() {
-                if !matches!(p.default, Default_::Required) {
+                if !matches!(p.default, Default_::Required { .. }) {
                     continue;
                 }
                 assert!(

@@ -691,7 +691,7 @@ pub fn document(ast: &ast::Document) -> Vec<Diag> {
     }
 
     if let Some(scene) = &ast.scene {
-        element_props(&scope, "scene", &scene.props, &mut out);
+        element_props(&scope, "scene", scene.span, &scene.props, &mut out);
         items(&mut scope, &scene.body, &mut out);
     }
     out
@@ -706,7 +706,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
                 scope.push(name, t);
             }
             Item::Element(e) => {
-                element_props(scope, &e.name, &e.props, out);
+                element_props(scope, &e.name, e.span, &e.props, out);
                 items(scope, &e.body, out);
             }
             // Both arms, which is the whole point: a page behind an `if` is
@@ -735,11 +735,44 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
     scope.truncate(mark);
 }
 
-fn element_props(scope: &Scope<'_>, element: &str, props: &[ast::Prop], out: &mut Vec<Diag>) {
-    // An element nobody knows is `build.rs`'s complaint, made where the
-    // element would have been built.
-    let Some(spec) = schema::element_spec(element) else { return };
+fn element_props(
+    scope: &Scope<'_>,
+    element: &str,
+    span: Span,
+    props: &[ast::Prop],
+    out: &mut Vec<Diag>,
+) {
+    let Some(spec) = schema::element_spec(element) else {
+        // An element nobody knows, said here as well as where it would have
+        // been built -- the same sentence, so the two count as one.
+        out.push(
+            Diag::new(span, format!("`{element}` is not an element"))
+                .about("not an element")
+                .did_you_mean(element, crate::build::ELEMENTS.iter().copied())
+                .note(format!("available: {}", crate::build::ELEMENTS.join(" "))),
+        );
+        return;
+    };
     let names = spec.names();
+
+    // A property with no default and nothing written is element-scope damage,
+    // and it is decidable here -- which means it is decidable for the pages
+    // nobody has turned to as well as the one on screen. The sentence is the
+    // schema's, so that this and the reader that would have read it say the
+    // same thing and are counted as one complaint.
+    for declared in spec.props() {
+        if let schema::Default_::Required { say, because } = declared.default
+            && !props.iter().any(|p| p.name == declared.name)
+        {
+            let mut d = Diag::new(span, format!("`{element}` {say}"))
+                .about(format!("`{}` is not written here", declared.name));
+            if !because.is_empty() {
+                d = d.note(because);
+            }
+            out.push(d);
+        }
+    }
+
     for p in props {
         match spec.prop(&p.name) {
             Some(declared) => check(scope, &p.value, &declared.want, &p.name, out),

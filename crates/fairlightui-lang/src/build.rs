@@ -14,7 +14,8 @@ use fairlightui_core::node::{
     Style,
 };
 use fairlightui_core::semantics::{Actions, Semantics};
-use fairlightui_core::relief::{Relief};
+use fairlightui_core::color::{Brush, Color};
+use fairlightui_core::relief::{Profile, Relief};
 use fairlightui_core::text::{Font, Str, TextSpec};
 use fairlightui_widgets::theme;
 use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
@@ -87,6 +88,63 @@ pub const ELEMENTS: &[&str] = &[
 // ---------------------------------------------------------------------------
 // Style, paint, surface, semantics
 // ---------------------------------------------------------------------------
+
+/// What is drawn where an element could not be built.
+///
+/// Element-scope damage, and the reason it is a node rather than a hole: a
+/// `text` whose `content` is half-typed still has a `w`, a `pin` and a place
+/// in a `column`, and those read perfectly well. Building the placeholder from
+/// the properties that *did* read puts it exactly where the element would have
+/// been, so its siblings do not shuffle on every keystroke and the picture does
+/// not jump when the content arrives.
+///
+/// `None` is for the two failures that happen before there is a bag to read:
+/// an element nobody knows, and a property whose expression will not evaluate.
+///
+/// Marked, and visibly. A missing property leaves a box that is still a box,
+/// and marking every one of those would paint a document under edit end to end
+/// -- but an element that could not be built is *not there*, and nothing else
+/// on screen says so. It is drawn as what it is: a recess, in a red dark enough
+/// to be a surface that could exist. The reporter obeys the language it
+/// reports on.
+pub fn placeholder(p: Option<&Props>) -> Node {
+    let spec = p.and_then(|p| crate::schema::element_spec(&p.element));
+    let mut style = match (p, spec) {
+        // A widget lays itself out and declares none of the box vocabulary,
+        // so there is nothing of its own to inherit -- and reading `w` off it
+        // would be reading a property its schema says it does not have.
+        (Some(p), Some(spec)) if spec.prop("w").is_some() => {
+            // `size` and `align` mean one thing on a box and another on a leaf
+            // whose whole job is a string, and the schema is where that is
+            // written down -- so ask it, rather than reading a `text`'s
+            // `align` as though it placed children.
+            let boxy = matches!(
+                spec.prop("size"),
+                Some(size) if size.want == crate::schema::Want::Pair
+            );
+            let style = match boxy {
+                true => style_of(p, Layout::Stack),
+                false => style_of_typeset(p, Layout::Stack),
+            };
+            style.unwrap_or_else(|_| Style::new(Layout::Stack))
+        }
+        _ => Style::new(Layout::Stack),
+    };
+    // Always findable. An element with no box of its own -- a widget, or one
+    // whose properties never evaluated -- would otherwise shrink to nothing
+    // and mark the damage with an invisible hole.
+    if style.min_width == Dim::Auto {
+        style.min_width = Dim::Px(8.0);
+    }
+    if style.min_height == Dim::Auto {
+        style.min_height = Dim::Px(8.0);
+    }
+    let mut node = Node::fill(style, Finish::new(Brush::Solid(Color::hex(0x3a2020))));
+    node.relief = Relief { elevation: -1.0, profile: Profile::Groove(1.0), dim: 1.0 };
+    // No id and no role: a hole is not a control, and a gesture that landed on
+    // one would be routed to something the author did not write.
+    node
+}
 
 pub fn style_of(p: &Props, layout: Layout) -> Result<Style, Diag> {
     style_inner(p, layout, true)

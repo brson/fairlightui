@@ -400,7 +400,6 @@ impl Document {
         let lighting = self.rig(&env)?;
 
         let mut builder = Builder::new();
-        let mut err = None;
         let root_props = self.props("scene", scene.span, &scene.props, &env)?;
         // The scene is an element like any other, so the size it declares is a
         // property rather than a header. `scene 840 x 340` was a special form
@@ -424,14 +423,7 @@ impl Document {
         // clean and the backdrop was quietly not what was asked for.
         self.drain(&root_props);
 
-        builder.build(root, |b| {
-            if let Err(e) = self.items(&scene.body, b, &mut env) {
-                err = Some(e);
-            }
-        });
-        if let Some(e) = err {
-            return Err(e);
-        }
+        builder.build(root, |b| self.items(&scene.body, b, &mut env));
         self.strip_unbound(builder.tree_mut());
 
         let tree = builder.tree();
@@ -466,93 +458,149 @@ impl Document {
     }
 
     /// Walk a block, which is where `let`, `if` and `for` live.
-    fn items(&self, items: &[ast::Item], b: &mut Builder, env: &mut Env<'_>) -> Result<(), Diag> {
+    /// Build a block's items, recovering from each on its own.
+    ///
+    /// Nothing here returns an error, and that is what makes element scope
+    /// work at all. An element that fails after its node is attached would
+    /// have to be unlinked from a tree that has no way to unlink anything --
+    /// so instead nothing fails after attaching: every item catches its own
+    /// failure, so the `kids` closure a container is given always succeeds,
+    /// so a container never fails once it has committed.
+    fn items(&self, items: &[ast::Item], b: &mut Builder, env: &mut Env<'_>) {
         let mark = env.mark();
         for item in items {
             match item {
-                ast::Item::Let(name, e) => {
-                    let v = eval(e, env)?;
-                    env.push(name, v);
-                }
+                ast::Item::Let(name, e) => match eval(e, env) {
+                    Ok(v) => env.push(name, v),
+                    // Unbound rather than bound to nothing: a later use is a
+                    // bare name, which the property that receives it reports
+                    // in its own terms.
+                    Err(d) => self.damaged(d, "leaving the name unbound"),
+                },
                 ast::Item::If { cond, then, otherwise } => {
-                    let c = eval(cond, env)?;
-                    let taken = c.as_bool().ok_or_else(|| {
-                        Diag::new(cond.span, format!("a condition is true or false, not {}", c.kind()))
-                    })?;
-                    self.items(if taken { then } else { otherwise }, b, env)?;
+                    match eval(cond, env).and_then(|c| {
+                        c.as_bool().ok_or_else(|| {
+                            Diag::new(
+                                cond.span,
+                                format!("a condition is true or false, not {}", c.kind()),
+                            )
+                        })
+                    }) {
+                        Ok(taken) => self.items(if taken { then } else { otherwise }, b, env),
+                        Err(d) => self.damaged(d, "drawing neither arm"),
+                    }
                 }
                 ast::Item::For { index, binding, seq, body, span } => {
-                    let s = eval(seq, env)?;
-                    let items: Vec<Value> = match &s {
-                        Value::List(xs) => xs.to_vec(),
+                    let each = eval(seq, env).and_then(|s| match &s {
+                        Value::List(xs) => Ok(xs.to_vec()),
                         // A range is iterable, which is what `for i in 0 .. 8`
                         // relies on. Half-open, as the loop reads.
                         Value::Range(lo, hi) => {
-                            (*lo as i64..*hi as i64).map(|i| Value::num(i as f32)).collect()
+                            Ok((*lo as i64..*hi as i64).map(|i| Value::num(i as f32)).collect())
                         }
-                        other => {
-                            return Err(Diag::new(
-                                *span,
-                                format!("`for` needs a list or a range, found {}", other.kind()),
-                            ));
+                        other => Err(Diag::new(
+                            *span,
+                            format!("`for` needs a list or a range, found {}", other.kind()),
+                        )),
+                    });
+                    match each {
+                        Err(d) => self.damaged(d, "drawing no repetitions"),
+                        Ok(items) => {
+                            for (i, v) in items.into_iter().enumerate() {
+                                let inner = env.mark();
+                                if let Some(ix) = index {
+                                    env.push(ix, Value::num(i as f32));
+                                }
+                                env.push(binding, v);
+                                self.items(body, b, env);
+                                env.truncate(inner);
+                            }
                         }
-                    };
-                    for (i, v) in items.into_iter().enumerate() {
-                        let inner = env.mark();
-                        if let Some(ix) = index {
-                            env.push(ix, Value::num(i as f32));
-                        }
-                        env.push(binding, v);
-                        self.items(body, b, env)?;
-                        env.truncate(inner);
                     }
                 }
-                ast::Item::Element(e) => self.element(e, b, env)?,
+                ast::Item::Element(e) => self.element(e, b, env),
             }
         }
         env.truncate(mark);
-        Ok(())
     }
 
-    fn element(&self, e: &ast::Element, b: &mut Builder, env: &mut Env<'_>) -> Result<(), Diag> {
+    /// Report damage that cost something, and say what was drawn instead.
+    fn damaged(&self, d: Diag, instead: &str) {
+        self.warn(d.lowered().note(instead));
+    }
+
+    /// Build one element, or a placeholder where it could not be built.
+    ///
+    /// Element-scope damage: what is lost is this subtree and not the frame.
+    /// The placeholder takes the element's own layout properties where there
+    /// are any, so the hole is the size and in the place the element would
+    /// have been -- see `build::placeholder`.
+    fn element(&self, e: &ast::Element, b: &mut Builder, env: &mut Env<'_>) {
         let Some(ctor) = build::lookup(&e.name) else {
-            return Err(Diag::new(e.span, format!("`{}` is not an element", e.name))
-                .did_you_mean(&e.name, build::ELEMENTS.iter().copied())
-                .note(format!("available: {}", build::ELEMENTS.join(" "))));
+            self.damaged(
+                Diag::new(e.span, format!("`{}` is not an element", e.name))
+                    .about("not an element")
+                    .did_you_mean(&e.name, build::ELEMENTS.iter().copied())
+                    .note(format!("available: {}", build::ELEMENTS.join(" "))),
+                "drawing a placeholder in its place",
+            );
+            b.leaf(build::placeholder(None));
+            return;
         };
 
         // `bind` is resolved from the AST rather than the value, because what
         // is wanted is the slot's *name* and evaluating it would give its
         // contents. This is the whole data model: `bind` names the slot a
         // control reads for its display and writes when the user acts.
-        let bound = self.bind_of(e, env)?;
+        let bound = match self.bind_of(e, env) {
+            Ok(b) => b,
+            Err(d) => {
+                self.damaged(d, "drawing a placeholder in its place");
+                b.leaf(build::placeholder(None));
+                return;
+            }
+        };
 
-        let props = self.props(&e.name, e.span, &e.props, env)?;
+        // Nothing to read the placeholder's own box off yet: a property whose
+        // expression will not evaluate takes the whole bag with it.
+        let props = match self.props(&e.name, e.span, &e.props, env) {
+            Ok(p) => p,
+            Err(d) => {
+                self.damaged(d, "drawing a placeholder in its place");
+                b.leaf(build::placeholder(None));
+                return;
+            }
+        };
 
-        // Recording the binding before building means a widget that fails
-        // still leaves nothing behind, since the whole frame is discarded.
-        if let Some(slot) = &bound.slot
-            && let Some(id) = props.opt_id("id")
-        {
-            self.bindings
-                .borrow_mut()
-                .push((id, Binding { slot: slot.clone(), payload: bound.payload.clone() }));
-        }
-
-        let mut inner: Result<(), Diag> = Ok(());
-        // The child closure borrows `env` mutably, so it is moved in and the
-        // error comes back out rather than being returned through the FnMut.
         let cell = RefCell::new(env);
         let mut kids = |b: &mut Builder| -> Result<(), Diag> {
             let mut env = cell.borrow_mut();
-            self.items(&e.body, b, &mut env)
+            self.items(&e.body, b, &mut env);
+            Ok(())
         };
         let out = ctor(b, &props, &bound, &mut kids);
         self.drain(&props);
-        if let Err(d) = out {
-            inner = Err(d);
+
+        match out {
+            // Recorded after the build rather than before it. While a failed
+            // element cost the whole frame there was nothing to leave behind;
+            // now there is, and a binding for an id that never reached the
+            // display list is a slot nothing can write.
+            Ok(_) => {
+                if let Some(slot) = &bound.slot
+                    && let Some(id) = props.opt_id("id")
+                {
+                    self.bindings.borrow_mut().push((
+                        id,
+                        Binding { slot: slot.clone(), payload: bound.payload.clone() },
+                    ));
+                }
+            }
+            Err(d) => {
+                self.damaged(d, "drawing a placeholder in its place");
+                b.leaf(build::placeholder(Some(&props)));
+            }
         }
-        inner
     }
 
     /// Move whatever the property bag repaired into the document's own list,

@@ -416,13 +416,19 @@ control's `value`, which comes from its `bind` when unwritten), and
 
 ### 5.2 Marking the damage
 
-§6 left this open. With the pass in hand it is cheap and I would build it
-behind a flag rather than by default: `--mark-damage` tints every element that
-lost a property. The argument for it is §6's own honest risk — "a document that
-draws wrongly and prints a warning is easier to ignore than one that refuses to
-draw" — and the argument against making it the default is that a document under
-edit is *usually* damaged somewhere, and a permanently magenta screen is
-ignored as thoroughly as a warning is.
+§6 left this open, and the answer turned out to depend on the scope.
+
+For **property** scope, marking should be behind a flag and off: a box that
+lost its `radius` is still a box, a document under edit is damaged somewhere
+most of the time, and a permanently magenta screen is ignored as thoroughly as
+a warning is.
+
+For **element** scope the argument inverts and marking is the default. An
+element that could not be built is *not there*, and nothing else on screen says
+so — the hole is the only evidence. So the placeholder is drawn as what it is,
+a recess in a red dark enough to be a surface that could exist, which is the
+same rule §9's error overlay is held to: the reporter obeys the language it
+reports on.
 
 ### 5.3 `--strict`
 
@@ -562,13 +568,19 @@ all — which is what makes this safe to do incrementally rather than as one
    documents and one each on §1's cases; it found a fifth thing on the way,
    which is in §1.2's family and was in `showcase.fui`.
 
-4. **Recovery and `--strict`.** *Done for the value and property scopes.* A
-   property that will not read is dropped to the schema's default and
-   reported; a name no element has is the same; `Document::parse_strict`
-   refuses both and reports all of them at once. Element scope -- dropping a
-   subtree and keeping its siblings -- is not built: it needs the builder to
-   unwind a node it has already pushed, which is a different problem from
-   this one. §6 of the syntax proposal is discharged except for that row.
+4. **Recovery and `--strict`.** *Done, all four scopes.* A property that will
+   not read is dropped to the schema's default and reported; a name no element
+   has is the same; an element that cannot be built at all is drawn as a
+   placeholder in its own box; and `Document::parse_strict` refuses all of it
+   and reports every one at once. §6 of the syntax proposal is discharged.
+
+   Element scope turned out not to need the builder to unwind anything. The
+   problem was that a container fails *after* attaching its node, and the fix
+   is that it no longer can: every item recovers on its own, so the `kids`
+   closure always succeeds. A placeholder is then just a different node to
+   attach, built from the properties that did read so it stands in the box the
+   element would have had -- which is better than dropping, since the siblings
+   do not shuffle on every keystroke.
 
 Between 3 and 4 the pass is already worth having: it is a linter, and a linter
 that finds `10px + 5deg` pays for itself the first time.

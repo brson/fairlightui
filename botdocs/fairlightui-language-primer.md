@@ -546,7 +546,7 @@ slider { id = cfg[i]; bind = model[p.slot] }    // the slot can be computed
 button { id = btn[i]; bind = model.tab; value = i }   // activation writes `i`
 button { id = byp; bind = model.bypass; value = not model.bypass }   // a toggle
 meter  { level = model.meters_in }              // no bind, so read-only
-knob   { value = model.a * model.b }            // displays; cannot be dragged
+knob   { id = ratio; value = model.a * model.b }   // displays; not dragged
 ```
 
 `id` is identity — what a gesture holds onto across frames — and `bind` is
