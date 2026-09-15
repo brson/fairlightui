@@ -13,7 +13,7 @@ use fairlightui_core::node::{
     Anchor, Border, Column, Dim, Layout, LineCap, Node, NodeId, Paint, PathCmd, Position, Stroke,
     Style,
 };
-use fairlightui_core::semantics::{Actions, Role, Semantics};
+use fairlightui_core::semantics::{Actions, Semantics};
 use fairlightui_core::relief::{Relief};
 use fairlightui_core::text::{Font, Str, TextSpec};
 use fairlightui_widgets::theme;
@@ -160,14 +160,10 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
         s.padding = pad;
     }
     s.gap = p.length("gap")?;
-    if boxy
-        && let Some(a) = p.opt_align("align")?
-    {
-        s.align = a;
+    if boxy {
+        s.align = p.align("align")?;
     }
-    if let Some(j) = p.opt_justify("justify")? {
-        s.justify = j;
-    }
+    s.justify = p.justify("justify")?;
     s.grow = p.ratio("grow")?;
     s.shrink = p.ratio("shrink")?;
     s.wrap = p.flag("wrap")?;
@@ -203,7 +199,7 @@ pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
 }
 
 pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
-    let mut sem = Semantics::new(p.opt_role("role")?.unwrap_or(Role::None));
+    let mut sem = Semantics::new(p.role("role")?);
     if let Some(l) = p.opt_str("label")? {
         sem.label = Some(l);
     }
@@ -325,8 +321,8 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     let spec = TextSpec {
         text: content,
         font: font_of(p)?,
-        align: p.opt_text_align("align")?.unwrap_or_default(),
-        valign: p.opt_valign("valign")?.unwrap_or_default(),
+        align: p.text_align("align")?,
+        valign: p.valign("valign")?,
         ..Default::default()
     };
     let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, finish);
@@ -360,11 +356,8 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     };
     // Read outside the match, for the same reason as `radius` above: a `cap`
     // on a path with no stroke caps nothing, and is still a `path`'s property.
-    let cap = p.opt_cap("cap")?;
-    let stroke = match (stroke, cap) {
-        (Some(s), Some(c)) => Some(s.cap(c)),
-        (s, _) => s,
-    };
+    let cap = p.cap("cap")?;
+    let stroke = stroke.map(|s| s.cap(cap));
 
     if fill.is_none() && stroke.is_none() {
         return Err(Diag::new(p.span, "a `path` needs a `fill`, a `stroke`, or both"));

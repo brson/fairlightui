@@ -18,7 +18,7 @@ use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Str, TextAlign, TextValign};
 
 use crate::diag::{Diag, Span};
-use crate::schema::{Default_, PropSpec};
+use crate::schema::{Default_, PropSpec, Want};
 use crate::unit::Unit;
 use crate::value::{Value, format_num};
 
@@ -47,6 +47,36 @@ pub fn out_of_range(span: Span, hex: u32, bad: OutOfRange) -> Diag {
         bad.nearest
     ))
     .note(format!("drawing it as #{:06x} so the rest of the scene still shows", bad.nearest))
+}
+
+/// One property's value, read the way its [`Want`] says to read it.
+///
+/// One variant per want, so that adding a want without teaching the readers
+/// what it means does not compile.
+#[derive(Clone, Debug)]
+pub enum Read {
+    Ratio(f32),
+    Length(f32),
+    Dim(Dim),
+    /// In radians, however it was written.
+    Angle(f32),
+    Pair(Dim, Dim),
+    Edges(Edges),
+    Str(Str),
+    Bool(bool),
+    Range(f32, f32),
+    Finish(Finish),
+    Profile(Profile),
+    Ident(Id),
+    /// The matched name, which the caller turns into whatever it means.
+    Setting(&'static str),
+    List(Vec<Value>),
+    /// `None` where the name missed the table, which is repaired and reported
+    /// rather than refused.
+    Material(Option<MaterialId>),
+    /// Whatever was written, for the two the document reads rather than the
+    /// element: `bind` and a button's `value`.
+    Raw(Value),
 }
 
 /// One evaluated property.
@@ -148,7 +178,211 @@ impl Props {
         )
     }
 
+
+    // -- optional, by declared want ------------------------------------------
+    //
+    // A property with no default: absent means absent. Each of these names the
+    // variant it expects, and the schema picks the reader, so a call site
+    // cannot ask for a length from something the schema calls a ratio.
+
+    pub fn opt_f32(&self, name: &str) -> Result<Option<f32>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Ratio(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_len(&self, name: &str) -> Result<Option<f32>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Length(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_dim(&self, name: &str) -> Result<Option<Dim>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Dim(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_pair(&self, name: &str) -> Result<Option<(Dim, Dim)>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Pair(a, b) => Some((a, b)),
+            _ => None,
+        })
+    }
+
+    pub fn opt_edges(&self, name: &str) -> Result<Option<Edges>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Edges(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_str(&self, name: &str) -> Result<Option<Str>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Str(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_range(&self, name: &str) -> Result<Option<(f32, f32)>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Range(a, b) => Some((a, b)),
+            _ => None,
+        })
+    }
+
+    pub fn opt_finish(&self, name: &str) -> Result<Option<Finish>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Finish(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_profile(&self, name: &str) -> Result<Option<Profile>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Profile(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_id(&self, name: &str) -> Result<Option<Id>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Ident(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_list(&self, name: &str) -> Result<Option<Vec<Value>>, Diag> {
+        self.expect(name, |r| match r {
+            Read::List(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_material(&self, name: &str) -> Result<Option<MaterialId>, Diag> {
+        self.expect(name, |r| match r {
+            Read::Material(v) => v,
+            _ => None,
+        })
+    }
+
+    /// Read by the declared want, and take the variant the caller expects.
+    ///
+    /// A read that comes back as something else is the schema and this file
+    /// disagreeing about what the property is, which is a bug here rather than
+    /// in a document.
+    fn expect<T>(
+        &self,
+        name: &str,
+        take: impl FnOnce(Read) -> Option<T>,
+    ) -> Result<Option<T>, Diag> {
+        let Some(read) = self.read_declared(name)? else { return Ok(None) };
+        let described = format!("{read:?}");
+        match take(read) {
+            Some(v) => Ok(Some(v)),
+            None => panic!("`{name}` was read as {described}, which is not what it is used as"),
+        }
+    }
+
     // -- the schema's answers ----------------------------------------------
+
+    /// One property's value, read the way the schema says it is read.
+    ///
+    /// The point of the enum is that [`Want`] means something. A `Want` that
+    /// were only a label on a table would be checked nowhere: the rule that a
+    /// length is pixels and not a percentage would still live in whichever
+    /// getter a call site happened to reach for, and a schema entry saying
+    /// `Want::Length` beside a call to `opt_dim` would be two answers to one
+    /// question. Here the `Want` picks the reader, so there is one.
+    ///
+    /// The check pass in `botdocs/proposal-static-check.md` is the other half
+    /// of the same idea, keyed by the same enum: this decides whether a
+    /// *value* satisfies a want, and that will decide whether a *type* does.
+    fn read(&self, want: Want, name: &str) -> Result<Option<Read>, Diag> {
+        Ok(Some(match want {
+            Want::Ratio => match self.bare_number(name)? {
+                Some(v) => Read::Ratio(v),
+                None => return Ok(None),
+            },
+            Want::Length => match self.pixels(name)? {
+                Some(v) => Read::Length(v),
+                None => return Ok(None),
+            },
+            Want::Dim => match self.dimension(name)? {
+                Some(v) => Read::Dim(v),
+                None => return Ok(None),
+            },
+            Want::Angle => match self.radians(name)? {
+                Some(v) => Read::Angle(v),
+                None => return Ok(None),
+            },
+            Want::Pair => match self.two_dims(name)? {
+                Some((a, b)) => Read::Pair(a, b),
+                None => return Ok(None),
+            },
+            Want::Edges => match self.edge_lengths(name)? {
+                Some(e) => Read::Edges(e),
+                None => return Ok(None),
+            },
+            Want::Str => match self.string(name)? {
+                Some(v) => Read::Str(v),
+                None => return Ok(None),
+            },
+            Want::Bool => match self.find(name) {
+                Some(e) => Read::Bool(
+                    e.value.as_bool().ok_or_else(|| self.wrong(e, "true or false"))?,
+                ),
+                None => return Ok(None),
+            },
+            Want::Range => match self.bounds(name)? {
+                Some((a, b)) => Read::Range(a, b),
+                None => return Ok(None),
+            },
+            Want::Finish => match self.finish_of(name)? {
+                Some(f) => Read::Finish(f),
+                None => return Ok(None),
+            },
+            Want::Profile => match self.profile_of(name)? {
+                Some(v) => Read::Profile(v),
+                None => return Ok(None),
+            },
+            Want::Ident => match self.identifier(name)? {
+                Some(v) => Read::Ident(v),
+                None => return Ok(None),
+            },
+            Want::OneOf(names) => match self.setting_of(name, names)? {
+                Some(v) => Read::Setting(v),
+                None => return Ok(None),
+            },
+            Want::List | Want::Records(_) => match self.values(name)? {
+                Some(v) => Read::List(v),
+                None => return Ok(None),
+            },
+            Want::Material => match self.find(name) {
+                Some(e) => Read::Material(self.material_value(&e.value, e.span)?),
+                None => return Ok(None),
+            },
+            // Read by something that needs more than one property, or more
+            // than the value, and reached through its own accessor.
+            Want::Colour | Want::Grain | Want::Outline | Want::Travel => {
+                panic!("`{name}` is {want:?}, which is read by its own accessor")
+            }
+            // The document's, not the element's.
+            Want::Slot | Want::Payload => return Ok(self.raw(name).map(|v| Read::Raw(v.clone()))),
+            Want::Refused(why) => match self.find(name) {
+                Some(e) => return Err(Diag::new(e.span, why).about("not painted this way")),
+                None => return Ok(None),
+            },
+        }))
+    }
+
+    /// The same, for the property's own declared want.
+    fn read_declared(&self, name: &str) -> Result<Option<Read>, Diag> {
+        self.read(self.declared(name).want, name)
+    }
 
     /// What the schema says this property is.
     ///
@@ -165,33 +399,75 @@ impl Props {
 
     /// A bare number, falling back to the schema's default.
     pub fn ratio(&self, name: &str) -> Result<f32, Diag> {
-        match self.declared(name).default {
-            Default_::Ratio(v) => Ok(self.opt_f32(name)?.unwrap_or(v)),
-            other => panic!("`{name}` is read as a number; the schema says {other:?}"),
+        match (self.read_declared(name)?, self.declared(name).default) {
+            (Some(Read::Ratio(v)), _) => Ok(v),
+            (None, Default_::Ratio(v)) => Ok(v),
+            (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
 
     /// A length in pixels, falling back to the schema's default.
     pub fn length(&self, name: &str) -> Result<f32, Diag> {
-        match self.declared(name).default {
-            Default_::Length(v) => Ok(self.opt_len(name)?.unwrap_or(v)),
-            other => panic!("`{name}` is read as a length; the schema says {other:?}"),
+        match (self.read_declared(name)?, self.declared(name).default) {
+            (Some(Read::Length(v)), _) => Ok(v),
+            (None, Default_::Length(v)) => Ok(v),
+            (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
 
     /// A flag, falling back to the schema's default.
     pub fn flag(&self, name: &str) -> Result<bool, Diag> {
-        match self.declared(name).default {
-            Default_::Bool(v) => Ok(self.bool_or(name, v)?),
-            other => panic!("`{name}` is read as a flag; the schema says {other:?}"),
+        match (self.read_declared(name)?, self.declared(name).default) {
+            (Some(Read::Bool(v)), _) => Ok(v),
+            (None, Default_::Bool(v)) => Ok(v),
+            (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
 
     /// A string, falling back to the schema's default.
     pub fn text(&self, name: &str) -> Result<Str, Diag> {
-        match self.declared(name).default {
-            Default_::Str(v) => Ok(self.opt_str(name)?.unwrap_or_else(|| Str::from(v))),
-            other => panic!("`{name}` is read as a string; the schema says {other:?}"),
+        match (self.read_declared(name)?, self.declared(name).default) {
+            (Some(Read::Str(v)), _) => Ok(v),
+            (None, Default_::Str(v)) => Ok(Str::from(v)),
+            (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
+        }
+    }
+
+    /// A property that is absent unless written, read by its declared want.
+    ///
+    /// The `opt_` family below are what the wants dispatch to; this is what a
+    /// caller uses when the schema already says which of them applies.
+    pub fn optional(&self, name: &str) -> Result<Option<Read>, Diag> {
+        self.read_declared(name)
+    }
+
+    /// The matched name of a setting, against the closed set the schema
+    /// declares for it.
+    fn setting_of(
+        &self,
+        name: &str,
+        names: &'static [&'static str],
+    ) -> Result<Option<&'static str>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let text = match &e.value {
+            Value::Name(n) => n.to_string(),
+            Value::Str(s) => s.as_str().to_string(),
+            _ => return Err(self.wrong(e, "a name")),
+        };
+        names.iter().find(|n| **n == text).copied().map(Some).ok_or_else(|| {
+            Diag::new(e.span, format!("`{name}` has no setting `{text}`"))
+                .about("not one of this property's settings")
+                .did_you_mean(&text, names.iter().copied())
+                .note(format!("available: {}", names.join(" ")))
+        })
+    }
+
+    /// A setting, falling back to the schema's default.
+    pub fn setting(&self, name: &str) -> Result<&'static str, Diag> {
+        match (self.read_declared(name)?, self.declared(name).default) {
+            (Some(Read::Setting(v)), _) => Ok(v),
+            (None, Default_::Name(v)) => Ok(v),
+            (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
 
@@ -207,7 +483,7 @@ impl Props {
 
     /// A number with no unit: a share, a ratio, a weight, a position in a
     /// range. A unit here is as wrong as a missing one on a length.
-    pub fn opt_f32(&self, name: &str) -> Result<Option<f32>, Diag> {
+    fn bare_number(&self, name: &str) -> Result<Option<f32>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
             Value::Num(v, Unit::None) => Ok(Some(*v)),
@@ -221,11 +497,11 @@ impl Props {
     }
 
     pub fn f32_or(&self, name: &str, default: f32) -> Result<f32, Diag> {
-        Ok(self.opt_f32(name)?.unwrap_or(default))
+        Ok(self.bare_number(name)?.unwrap_or(default))
     }
 
     pub fn req_f32(&self, name: &str) -> Result<f32, Diag> {
-        self.opt_f32(name)?.ok_or_else(|| self.missing(name, "a number"))
+        self.bare_number(name)?.ok_or_else(|| self.missing(name, "a number"))
     }
 
     /// A length in logical pixels.
@@ -233,7 +509,7 @@ impl Props {
     /// The unit is written, always. A bare number used to mean pixels here,
     /// which is a rule a reader has to carry rather than something the line
     /// tells them, and it made `grow = 1` and `gap = 1` look alike.
-    pub fn opt_len(&self, name: &str) -> Result<Option<f32>, Diag> {
+    fn pixels(&self, name: &str) -> Result<Option<f32>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
             Value::Num(v, Unit::Px) => Ok(Some(*v)),
@@ -243,11 +519,11 @@ impl Props {
     }
 
     pub fn len_or(&self, name: &str, default: f32) -> Result<f32, Diag> {
-        Ok(self.opt_len(name)?.unwrap_or(default))
+        Ok(self.pixels(name)?.unwrap_or(default))
     }
 
     /// An angle, in radians, however it was written.
-    pub fn opt_angle(&self, name: &str) -> Result<Option<f32>, Diag> {
+    fn radians(&self, name: &str) -> Result<Option<f32>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
             Value::Num(v, u) if u.is_angle() => Ok(Some(u.to_radians(*v))),
@@ -261,7 +537,7 @@ impl Props {
     }
 
     pub fn angle_or(&self, name: &str, default: f32) -> Result<f32, Diag> {
-        Ok(self.opt_angle(name)?.unwrap_or(default))
+        Ok(self.radians(name)?.unwrap_or(default))
     }
 
     /// The note names the author's own number, because retyping it with the
@@ -282,7 +558,7 @@ impl Props {
         }
     }
 
-    pub fn opt_str(&self, name: &str) -> Result<Option<Str>, Diag> {
+    fn string(&self, name: &str) -> Result<Option<Str>, Diag> {
         match self.find(name) {
             None => Ok(None),
             Some(e) => match &e.value {
@@ -297,7 +573,7 @@ impl Props {
     }
 
     pub fn str_or_default(&self, name: &str) -> Result<Str, Diag> {
-        Ok(self.opt_str(name)?.unwrap_or_default())
+        Ok(self.string(name)?.unwrap_or_default())
     }
 
 
@@ -305,7 +581,7 @@ impl Props {
 
     /// A length, where a bare number means logical pixels and `%` is a
     /// fraction of the parent's inner box.
-    pub fn opt_dim(&self, name: &str) -> Result<Option<Dim>, Diag> {
+    fn dimension(&self, name: &str) -> Result<Option<Dim>, Diag> {
         match self.find(name) {
             None => Ok(None),
             Some(e) => dim_of(&e.value).map(Some).ok_or_else(|| self.wrong(e, "a length")),
@@ -314,7 +590,7 @@ impl Props {
 
     /// One, two or four edge lengths: `padding = 6px`, `padding = (8px, 4px)`,
     /// `pin = (6px, 6px, 6px, 0px)`.
-    pub fn opt_edges(&self, name: &str) -> Result<Option<Edges>, Diag> {
+    fn edge_lengths(&self, name: &str) -> Result<Option<Edges>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         let px = |v: &Value| match v {
             Value::Num(x, Unit::Px) => Ok(*x),
@@ -346,7 +622,7 @@ impl Props {
     }
 
     /// A pair, for `size = (40px, 40px)`.
-    pub fn opt_pair(&self, name: &str) -> Result<Option<(Dim, Dim)>, Diag> {
+    fn two_dims(&self, name: &str) -> Result<Option<(Dim, Dim)>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
             Value::List(xs) if xs.len() == 2 => {
@@ -363,7 +639,7 @@ impl Props {
         }
     }
 
-    pub fn opt_range(&self, name: &str) -> Result<Option<(f32, f32)>, Diag> {
+    fn bounds(&self, name: &str) -> Result<Option<(f32, f32)>, Diag> {
         match self.find(name) {
             None => Ok(None),
             Some(e) => match &e.value {
@@ -381,7 +657,7 @@ impl Props {
     /// what it is for -- a hex is as good a lamp as it is a paint -- so it is
     /// not accepted here; it goes in a finish's `albedo` or `emission` field,
     /// which is where the language says which term it is.
-    pub fn opt_finish(&self, name: &str) -> Result<Option<Finish>, Diag> {
+    fn finish_of(&self, name: &str) -> Result<Option<Finish>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         self.finish_value(&e.value, e.span, name).map(Some)
     }
@@ -465,17 +741,6 @@ impl Props {
 
     // -- surface ----------------------------------------------------------
 
-    /// The named entry in the table, if the name is one.
-    ///
-    /// `None` means "shade this as though the property were absent", and covers
-    /// both the property being absent and its naming a material that does not
-    /// exist. The caller already knows what an unspecified surface gets, and
-    /// there is nothing better for a typo to become.
-    pub fn opt_material(&self, name: &str) -> Result<Option<MaterialId>, Diag> {
-        let Some(e) = self.find(name) else { return Ok(None) };
-        self.material_value(&e.value, e.span)
-    }
-
     /// The same, for a material named somewhere other than a property of its
     /// own -- inside a finish literal, so far.
     ///
@@ -514,7 +779,7 @@ impl Props {
     ///
     /// Sign lives on `elevation`, not here: a bevel with a negative elevation
     /// is a recess.
-    pub fn opt_profile(&self, name: &str) -> Result<Option<Profile>, Diag> {
+    fn profile_of(&self, name: &str) -> Result<Option<Profile>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         let bad = || {
             Diag::new(e.span, format!("`{name}` is flat, dome, bevel(w) or groove(w)"))
@@ -551,7 +816,7 @@ impl Props {
 
     // -- semantics --------------------------------------------------------
 
-    pub fn opt_id(&self, name: &str) -> Result<Option<Id>, Diag> {
+    fn identifier(&self, name: &str) -> Result<Option<Id>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
             Value::Name(n) => Ok(Some(Id::new(n))),
@@ -561,35 +826,6 @@ impl Props {
         }
     }
 
-    pub fn opt_role(&self, name: &str) -> Result<Option<Role>, Diag> {
-        let Some(e) = self.find(name) else { return Ok(None) };
-        let text = match &e.value {
-            Value::Name(n) => n.to_string(),
-            _ => return Err(self.wrong(e, "a role")),
-        };
-        const ROLES: &[(&str, Role)] = &[
-            ("none", Role::None),
-            ("group", Role::Group),
-            ("label", Role::Label),
-            ("button", Role::Button),
-            ("knob", Role::Knob),
-            ("slider", Role::Slider),
-            ("meter", Role::Meter),
-            ("checkbox", Role::Checkbox),
-            ("text_field", Role::TextField),
-            ("scroll_area", Role::ScrollArea),
-            ("list", Role::List),
-            ("list_item", Role::ListItem),
-        ];
-        ROLES.iter().find(|(n, _)| *n == text).map(|(_, r)| Some(*r)).ok_or_else(|| {
-            Diag::new(e.span, format!("`{text}` is not a role"))
-                .did_you_mean(&text, ROLES.iter().map(|(n, _)| *n))
-                .note(format!(
-                    "available: {}",
-                    ROLES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
-                ))
-        })
-    }
 
     /// `travel = vertical(200px)` / `travel = horizontal(own)`, plus `wheel`.
     ///
@@ -632,66 +868,78 @@ impl Props {
 
     // -- enumerations -----------------------------------------------------
 
-    pub fn opt_align(&self, name: &str) -> Result<Option<Align>, Diag> {
-        self.enumerated(name, &[
-            ("stretch", Align::Stretch),
-            ("start", Align::Start),
-            ("center", Align::Center),
-            ("end", Align::End),
-        ])
-    }
+    // -- settings ----------------------------------------------------------
+    //
+    // The closed sets live in the schema, so these turn the matched name into
+    // what it means and nothing else. Which names are legal, and the "has no
+    // setting" error that lists them, are `Want::OneOf`'s.
 
-    pub fn opt_justify(&self, name: &str) -> Result<Option<Justify>, Diag> {
-        self.enumerated(name, &[
-            ("start", Justify::Start),
-            ("center", Justify::Center),
-            ("end", Justify::End),
-            ("space_between", Justify::SpaceBetween),
-        ])
-    }
-
-    pub fn opt_text_align(&self, name: &str) -> Result<Option<TextAlign>, Diag> {
-        self.enumerated(name, &[
-            ("left", TextAlign::Left),
-            ("center", TextAlign::Center),
-            ("right", TextAlign::Right),
-        ])
-    }
-
-    pub fn opt_valign(&self, name: &str) -> Result<Option<TextValign>, Diag> {
-        self.enumerated(name, &[
-            ("top", TextValign::Top),
-            ("center", TextValign::Center),
-            ("bottom", TextValign::Bottom),
-        ])
-    }
-
-    pub fn opt_cap(&self, name: &str) -> Result<Option<LineCap>, Diag> {
-        self.enumerated(name, &[
-            ("butt", LineCap::Butt),
-            ("round", LineCap::Round),
-            ("square", LineCap::Square),
-        ])
-    }
-
-    fn enumerated<T: Copy>(&self, name: &str, table: &[(&str, T)]) -> Result<Option<T>, Diag> {
-        let Some(e) = self.find(name) else { return Ok(None) };
-        let text = match &e.value {
-            Value::Name(n) => n.to_string(),
-            Value::Str(s) => s.as_str().to_string(),
-            _ => return Err(self.wrong(e, "a name")),
-        };
-        table.iter().find(|(n, _)| *n == text).map(|(_, v)| Some(*v)).ok_or_else(|| {
-            Diag::new(e.span, format!("`{name}` has no setting `{text}`"))
-                .did_you_mean(&text, table.iter().map(|(n, _)| *n))
-                .note(format!(
-                    "available: {}",
-                    table.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
-                ))
+    pub fn align(&self, name: &str) -> Result<Align, Diag> {
+        Ok(match self.setting(name)? {
+            "stretch" => Align::Stretch,
+            "start" => Align::Start,
+            "center" => Align::Center,
+            "end" => Align::End,
+            other => unreachable!("`{other}` passed `Want::OneOf(ALIGNS)`"),
         })
     }
 
-    pub fn opt_list(&self, name: &str) -> Result<Option<Vec<Value>>, Diag> {
+    pub fn justify(&self, name: &str) -> Result<Justify, Diag> {
+        Ok(match self.setting(name)? {
+            "start" => Justify::Start,
+            "center" => Justify::Center,
+            "end" => Justify::End,
+            "space_between" => Justify::SpaceBetween,
+            other => unreachable!("`{other}` passed `Want::OneOf(JUSTIFIES)`"),
+        })
+    }
+
+    pub fn text_align(&self, name: &str) -> Result<TextAlign, Diag> {
+        Ok(match self.setting(name)? {
+            "left" => TextAlign::Left,
+            "center" => TextAlign::Center,
+            "right" => TextAlign::Right,
+            other => unreachable!("`{other}` passed `Want::OneOf(TEXT_ALIGNS)`"),
+        })
+    }
+
+    pub fn valign(&self, name: &str) -> Result<TextValign, Diag> {
+        Ok(match self.setting(name)? {
+            "top" => TextValign::Top,
+            "center" => TextValign::Center,
+            "bottom" => TextValign::Bottom,
+            other => unreachable!("`{other}` passed `Want::OneOf(VALIGNS)`"),
+        })
+    }
+
+    pub fn cap(&self, name: &str) -> Result<LineCap, Diag> {
+        Ok(match self.setting(name)? {
+            "butt" => LineCap::Butt,
+            "round" => LineCap::Round,
+            "square" => LineCap::Square,
+            other => unreachable!("`{other}` passed `Want::OneOf(CAPS)`"),
+        })
+    }
+
+    pub fn role(&self, name: &str) -> Result<Role, Diag> {
+        Ok(match self.setting(name)? {
+            "none" => Role::None,
+            "group" => Role::Group,
+            "label" => Role::Label,
+            "button" => Role::Button,
+            "knob" => Role::Knob,
+            "slider" => Role::Slider,
+            "meter" => Role::Meter,
+            "checkbox" => Role::Checkbox,
+            "text_field" => Role::TextField,
+            "scroll_area" => Role::ScrollArea,
+            "list" => Role::List,
+            "list_item" => Role::ListItem,
+            other => unreachable!("`{other}` passed `Want::OneOf(ROLES)`"),
+        })
+    }
+
+    fn values(&self, name: &str) -> Result<Option<Vec<Value>>, Diag> {
         match self.find(name) {
             None => Ok(None),
             Some(e) => match &e.value {
@@ -838,18 +1086,20 @@ mod tests {
 
     #[test]
     fn profiles_and_their_widths() {
-        let p = props(vec![
-            ("a", Value::Name("dome".into())),
-            ("b", Value::Call("bevel".into(), std::sync::Arc::from(vec![Value::Num(2.0, Unit::Px)]))),
-            ("c", Value::Call("groove".into(), std::sync::Arc::from(vec![Value::Num(1.0, Unit::Px)]))),
-            ("d", Value::Name("domed".into())),
-            ("e", Value::Call("bevel".into(), std::sync::Arc::from(vec![Value::num(2.0)]))),
-        ]);
-        assert_eq!(p.opt_profile("a").unwrap(), Some(Profile::Dome));
-        assert_eq!(p.opt_profile("b").unwrap(), Some(Profile::Bevel(2.0)));
-        assert_eq!(p.opt_profile("c").unwrap(), Some(Profile::Groove(1.0)));
-        assert!(p.opt_profile("d").is_err());
-        assert!(p.opt_profile("e").is_err());
+        // One bag per case: a property is read by the name the schema knows
+        // it by, so `profile` is the only name a profile can be written under.
+        let of = |v: Value| props(vec![("profile", v)]).opt_profile("profile");
+        let call = |n: &str, arg: Value| Value::Call(n.into(), std::sync::Arc::from(vec![arg]));
+
+        assert_eq!(of(Value::Name("dome".into())).unwrap(), Some(Profile::Dome));
+        assert_eq!(of(call("bevel", Value::Num(2.0, Unit::Px))).unwrap(), Some(Profile::Bevel(2.0)));
+        assert_eq!(
+            of(call("groove", Value::Num(1.0, Unit::Px))).unwrap(),
+            Some(Profile::Groove(1.0))
+        );
+        // Not a profile, and a width with no unit.
+        assert!(of(Value::Name("domed".into())).is_err());
+        assert!(of(call("bevel", Value::num(2.0))).is_err());
     }
 
     #[test]
@@ -876,8 +1126,11 @@ mod tests {
 
     #[test]
     fn an_unknown_material_falls_back_and_lists_the_real_ones() {
-        let p = props(vec![("material", Value::Name("mat-plastic".into()))]);
-        assert_eq!(p.opt_material("material").unwrap(), None, "a typo should not pick a surface");
+        // A material is a finish's field rather than an element's property,
+        // so it is read the way a finish reads it.
+        let p = props(vec![]);
+        let got = p.material_value(&Value::Name("mat-plastic".into()), Span::default());
+        assert_eq!(got.unwrap(), None, "a typo should not pick a surface");
         let ws = p.take_warnings();
         assert_eq!(ws.len(), 1, "{ws:?}");
         assert!(ws[0].notes.iter().any(|n| n.contains("matte_plastic")), "{:?}", ws[0].notes);
@@ -888,8 +1141,8 @@ mod tests {
     fn a_material_that_is_not_a_name_at_all_is_still_an_error() {
         // A typo has an obvious repair and a number in a material position does
         // not; guessing at one would be inventing a document.
-        let p = props(vec![("material", Value::num(4.0))]);
-        assert!(p.opt_material("material").is_err());
+        let p = props(vec![]);
+        assert!(p.material_value(&Value::num(4.0), Span::default()).is_err());
     }
 
     #[test]

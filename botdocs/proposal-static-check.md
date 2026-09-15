@@ -287,6 +287,12 @@ fn satisfies(w: &Want, t: &Ty) -> Result<(), Diag>
 One function, and it is where every "is a length, and this is a bare number"
 message now lives — once, instead of at each of twenty-three getters.
 
+> **As built.** Landing two gave `Want` its other half: `Props::read` is a
+> match on it, so `Want::Length` *means* the pixels-only reader rather than
+> labelling a table beside one. `satisfies` is the same shape over a `Ty`
+> instead of a `Value`, which is the reason it was worth insisting the want
+> pick the reader rather than merely agree with it.
+
 ---
 
 ## 3. What the pass can know
@@ -535,14 +541,13 @@ all — which is what makes this safe to do incrementally rather than as one
    defaults against the `unwrap_or` at each call site. Pure addition; the
    document tests do not move.
 
-2. **Drive the readers from the schema.** *Done for names and defaults; the
-   wants are still chosen at the call site.* `props.rs` looks the want up
+2. **Drive the readers from the schema.** *Done.* `props.rs` looks the want up
    instead of being told it; `doc.rs`'s rig and material tables become
    `ElementSpec`s. Behaviour identical, diagnostics identical, four documents
    pixel-identical. This is where the drift risk is closed, before anything
    depends on the schema being right.
 
-3. **The pass, reporting only.** `synth.rs` and `check.rs` run after parse and
+3. **The pass, reporting only.** *Next.* `synth.rs` and `check.rs` run after parse and
    print diagnostics; nothing recovers and nothing is dropped, so a document
    that loads today still loads. The acceptance bar is zero diagnostics on the
    four documents, and the mixed-unit and untaken-branch cases in §1 producing
