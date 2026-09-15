@@ -30,7 +30,7 @@ lighting {
     key_intensity = 1.05
     ambient = 0.2
     exposure = 1.0
-    ao_strength = 0.2
+    ao_strength = 0.0
     ao_radius = 1px
     bloom_strength = 0.11
     bloom_threshold = 1.0
@@ -72,25 +72,37 @@ scene {
     finish = background
 
     stack {
-        size = (30px, 30px)
-        radius = 15px
-        finish = control
-        elevation = 1px
-        profile = bevel(1px)
         id = pos
         bind = model.pos
         role = knob
         travel = vertical(120px)
         wheel = 0.02
 
-        // `pin = 0px` fills the parent, and a path's `d` is in a 0-to-1 box
-        // over whatever it is given, so the arithmetic is resolution-free: the
-        // same string draws the same pointer at any cell size.
-        path {
-            pin = 0px
-            d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
-            stroke = (1.5px, pointer)
-            cap = round
+        size = (30px, 30px)
+        radius = 15px
+        finish = control
+        elevation = 10px
+        profile = bevel(1px)
+
+        stack {
+            size = (28px, 28px)
+            margin = 1px
+            radius = 14px
+            finish = control
+            elevation = -10px
+            profile = dome
+
+            // `pin = 0px` fills the parent, and a path's `d` is in a 0-to-1 box
+            // over whatever it is given, so the arithmetic is resolution-free: the
+            // same string draws the same pointer at any cell size.
+            path {
+                pin = 0px
+                elevation = -1px
+                
+                d = "M {0.5 + cos(angle) * inner},{0.5 + sin(angle) * inner} L {0.5 + cos(angle) * outer},{0.5 + sin(angle) * outer}"
+                stroke = (1.5px, pointer)
+                cap = round
+            }
         }
     }
 }
