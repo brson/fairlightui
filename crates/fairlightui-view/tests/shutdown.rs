@@ -9,65 +9,139 @@
 //! Nothing in a normal test suite touches a shutdown path, so this spawns the
 //! real binary, renders a few frames and insists on a zero exit status.
 //!
-//! **These open real windows, so they are `#[ignore]`d.** Run them with
-//! `just test-window`, or `cargo test -p fairlightui-view -- --ignored`. A
-//! hidden window is not an option: an unmapped surface does not reach the
-//! faulting path, so a test using one would pass whether or not the bug was
-//! present. They skip where there is no display server rather than failing.
+//! # Why it needs a window, and why you do not see one
+//!
+//! A *hidden* window is no use: an unmapped surface never reaches the faulting
+//! path, so a test using one would pass whether or not the bug was there. What
+//! is wanted is a real window that is mapped and drawn to, and that nobody has
+//! to look at — which is a virtual display server rather than a hidden window.
+//! These run under `xvfb-run`, so they belong to the ordinary suite instead of
+//! being `#[ignore]`d out of it and forgotten.
+//!
+//! **The backend caveat, which is the whole reason this file exists.** Xvfb is
+//! X11, and the bug above was Wayland's. Under Xvfb these cover the X11
+//! teardown; the Wayland one needs a Wayland session, which is what
+//! `just test-window` is for — it sets `FAIRLIGHTUI_TEST_SESSION_DISPLAY` and
+//! these then use the display you are sitting in front of, window and all.
+//!
+//! Where there is no virtual server and no session, they skip rather than
+//! fail: a machine without a display server has nothing to say about this.
 
+use std::ffi::OsStr;
 use std::process::Command;
 
-fn has_display() -> bool {
+/// How the viewer is given something to open a window on.
+enum Display {
+    /// A virtual X server of our own, which nobody sees.
+    Virtual,
+    /// Whatever the person running the tests is looking at.
+    Session,
+    None,
+}
+
+impl Display {
+    fn name(&self) -> &'static str {
+        match self {
+            Display::Virtual => "a virtual X server",
+            Display::Session => "the session display",
+            Display::None => "nothing",
+        }
+    }
+}
+
+fn display() -> Display {
+    // Asking for the session is deliberate, and is the only way to reach the
+    // Wayland teardown these were written for.
+    if std::env::var_os("FAIRLIGHTUI_TEST_SESSION_DISPLAY").is_some() {
+        return match has_session() {
+            true => Display::Session,
+            false => Display::None,
+        };
+    }
+    match which("xvfb-run") {
+        true => Display::Virtual,
+        // No virtual server: fall back to the session rather than skipping, so
+        // that a developer without Xvfb still gets the coverage.
+        false if has_session() => Display::Session,
+        false => Display::None,
+    }
+}
+
+fn has_session() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some()
 }
 
-#[test]
-#[ignore = "opens a window; run with --ignored or `just test-window`"]
-fn the_viewer_exits_without_a_segfault() {
-    if !has_display() {
-        eprintln!("no display server; skipping");
-        return;
+fn which(program: &str) -> bool {
+    Command::new(program)
+        .arg("--help")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok()
+}
+
+/// Run the viewer, and hand back what it exited with and what it said.
+///
+/// `windowed` is false for the invocations that never open one -- `--dump`
+/// writes a file and returns -- so they do not pay for a display they do not
+/// use.
+fn viewer(args: &[&str], windowed: bool) -> Option<std::process::Output> {
+    let bin = env!("CARGO_BIN_EXE_fairlightui-view");
+    if windowed {
+        // Which of the three it took, so that `--nocapture` says whether this
+        // run covered the X11 teardown or the Wayland one. A test that quietly
+        // changes what it covers is worse than one that skips.
+        eprintln!("shutdown: opening a window on {}", display().name());
     }
+    let mut cmd = match (windowed, display()) {
+        (false, _) => Command::new(bin),
+        (true, Display::Virtual) => {
+            let mut c = Command::new("xvfb-run");
+            // `-a` takes the first free display number, so two of these can
+            // run at once without agreeing on one.
+            c.args(["-a", "--", bin]);
+            // Winit prefers Wayland wherever `WAYLAND_DISPLAY` is set, and
+            // would open on the desktop despite the X server we just made.
+            c.env_remove("WAYLAND_DISPLAY");
+            c
+        }
+        (true, Display::Session) => Command::new(bin),
+        (true, Display::None) => {
+            eprintln!("no display server and no xvfb-run; skipping");
+            return None;
+        }
+    };
+    cmd.args(args.iter().map(OsStr::new));
+    Some(cmd.output().expect("spawn the viewer"))
+}
+
+fn assert_clean(out: &std::process::Output, what: &str) {
+    assert!(
+        out.status.success(),
+        "the viewer exited with {:?} for {what}\nstderr:\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn the_viewer_exits_without_a_segfault() {
     for args in [vec!["--frames", "10"], vec!["--frames", "10", "--size", "320x200"]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_fairlightui-view"))
-            .args(&args)
-            .output()
-            .expect("spawn the viewer");
-        assert!(
-            out.status.success(),
-            "viewer exited with {:?} for {args:?}\nstderr:\n{}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let Some(out) = viewer(&args, true) else { return };
+        assert_clean(&out, &format!("{args:?}"));
     }
 }
 
 #[test]
-#[ignore = "opens a window; run with --ignored or `just test-window`"]
 fn the_viewer_exits_cleanly_after_loading_a_scene_file() {
-    if !has_display() {
-        eprintln!("no display server; skipping");
-        return;
-    }
-    let dir = std::env::temp_dir().join("fairlightui-shutdown-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let scene = dir.join("scene.flui");
+    let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+    let scene = dir.path().join("scene.flui");
+    let path = scene.to_str().expect("a utf-8 path");
 
-    let dumped = Command::new(env!("CARGO_BIN_EXE_fairlightui-view"))
-        .args(["--dump", scene.to_str().unwrap()])
-        .output()
-        .expect("spawn");
-    assert!(dumped.status.success(), "dump failed");
+    // The dump opens no window, so it needs no display.
+    let dumped = viewer(&["--dump", path], false).expect("the dump needs no display");
+    assert_clean(&dumped, "--dump");
 
-    let out = Command::new(env!("CARGO_BIN_EXE_fairlightui-view"))
-        .args([scene.to_str().unwrap(), "--frames", "10"])
-        .output()
-        .expect("spawn");
-    assert!(
-        out.status.success(),
-        "viewer exited with {:?}\nstderr:\n{}",
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let _ = std::fs::remove_file(&scene);
+    let Some(out) = viewer(&[path, "--frames", "10"], true) else { return };
+    assert_clean(&out, "loading a dumped scene");
 }

@@ -20,7 +20,7 @@ because it is the cheapest answer to "how big is this thing".
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
 | `fairlightui-io` | 390 | the scene file format |
 
-**586 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
+**610 tests, none ignored, clippy clean.** `fairlightui-core`'s
 entire default dependency tree is still one crate: taffy.
 
 The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
@@ -284,9 +284,15 @@ instance alive was tried and does nothing (20/20 still fail). Winit's
 sufficient on its own.
 
 `tests/shutdown.rs` spawns the real binary and insists on a zero exit status.
-It is `#[ignore]`d because it opens real windows -- `just test-window` runs
-it. A hidden window is not an alternative: an unmapped surface never reaches
-the faulting path, so a test using one passes whether or not the bug exists.
+A hidden window is not an alternative: an unmapped surface never reaches the
+faulting path, so a test using one passes whether or not the bug exists. What
+*is* an alternative is a window nobody has to look at, so it runs under
+`xvfb-run` and belongs to the ordinary suite rather than being `#[ignore]`d
+out of it.
+
+Xvfb is X11 and the bug was Wayland's, so the automatic run covers the X11
+teardown and `just test-window` covers the other, against the session display.
+Being explicit about which is why the test prints the one it took.
 
 **The loop is wrong for a plugin, though.** It calls `request_redraw` at the
 end of every frame under `ControlFlow::Poll`, so it redraws forever whether or

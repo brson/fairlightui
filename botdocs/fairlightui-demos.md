@@ -126,7 +126,7 @@ microseconds. The templates already in the tree:
 | The host's own plumbing | `fairlightui-view/tests/host.rs` |
 | Touch targets and legend sizes | `fairlightui_test::Audit` |
 | Pixels, offscreen on a real GPU | `fairlightui-view/tests/fit.rs` |
-| A real window | `just test-window` (`#[ignore]`d; they pop up) |
+| A real window | `fairlightui-view/tests/shutdown.rs`, under a virtual X server |
 
 The interaction pattern is worth copying: build the scene, feed `Ui::event` a
 `Vec` of events, apply what comes back, and assert that the *next* frame's

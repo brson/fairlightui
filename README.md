@@ -33,8 +33,8 @@ cargo run -p fairlightui-view -- panel.fui --zoom 3
 Two worked documents are checked in at `crates/fairlightui-lang/examples/`.
 
 ```sh
-just test         # the suite
-just test-window  # the two tests that open a real window
+just test         # the suite; the window tests run under a virtual X server
+just test-window  # the shutdown tests against your own display, Wayland included
 ```
 
 ## Documents

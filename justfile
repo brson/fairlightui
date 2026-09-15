@@ -13,10 +13,12 @@ test:
 test-mode:
     emacs -Q --batch -l fairlightui-mode-tests.el -f ert-run-tests-batch-and-exit
 
-# Tests that open real windows. Excluded from `just test` because they pop up
-# on the desktop; a hidden window does not reach the code they cover.
+# The shutdown tests against the display you are sitting in front of, window
+# and all. `just test` runs them too, under a virtual X server -- but the bug
+# they were written for is Wayland's, and Xvfb is X11, so the teardown that
+# actually broke is only covered here.
 test-window:
-    cargo test -p fairlightui-view -- --ignored
+    FAIRLIGHTUI_TEST_SESSION_DISPLAY=1 cargo test -p fairlightui-view --test shutdown
 
 # The demo scene, in a window.
 view:
