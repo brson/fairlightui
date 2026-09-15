@@ -8,6 +8,11 @@ default:
 test:
     cargo test --all
 
+# The emacs mode, against the checked-in documents. Not part of `just test`
+# because it wants an emacs, which the Rust toolchain does not.
+test-mode:
+    emacs -Q --batch -l fairlightui-mode-tests.el -f ert-run-tests-batch-and-exit
+
 # Tests that open real windows. Excluded from `just test` because they pop up
 # on the desktop; a hidden window does not reach the code they cover.
 test-window:
