@@ -480,12 +480,12 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // A record where a finish is wanted is a finish written out.
         (ExprKind::Record(fs), Want::Finish) => {
             for (field, value) in fs {
-                match schema::FINISH.iter().find(|p| p.name == *field) {
+                match schema::FINISH.iter().find(|p| p.name.name() == field) {
                     Some(p) => check(scope, value, &p.want, field, out),
                     None => out.push(
                         Diag::new(value.span, format!("a finish has no `{field}`"))
                             .about("not a term of a surface")
-                            .did_you_mean(field, schema::FINISH.iter().map(|p| p.name))
+                            .did_you_mean(field, schema::FINISH.iter().map(|p| p.name.name()))
                             .note("a finish is `albedo`, `emission` and `material`, in any order"),
                     ),
                 }
@@ -499,7 +499,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
                     ExprKind::Record(fs) => {
                         for declared in fields.iter() {
                             if matches!(declared.default, schema::Default_::Required { .. })
-                                && !fs.iter().any(|(k, _)| k == declared.name)
+                                && !fs.iter().any(|(k, _)| k == declared.name.name())
                             {
                                 out.push(
                                     Diag::new(x.span, format!("`{name}` needs `{}`", declared.name))
@@ -508,12 +508,12 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
                             }
                         }
                         for (field, value) in fs {
-                            match fields.iter().find(|p| p.name == *field) {
+                            match fields.iter().find(|p| p.name.name() == field) {
                                 Some(p) => check(scope, value, &p.want, field, out),
                                 None => out.push(
                                     Diag::new(value.span, format!("`{name}` has no `{field}`"))
                                         .about("not a field of one of these")
-                                        .did_you_mean(field, fields.iter().map(|p| p.name)),
+                                        .did_you_mean(field, fields.iter().map(|p| p.name.name())),
                                 ),
                             }
                         }
@@ -768,9 +768,9 @@ fn fields(
     missing: &str,
     out: &mut Vec<Diag>,
 ) {
-    let names: Vec<&str> = declared.iter().map(|s| s.name).collect();
+    let names: Vec<&str> = declared.iter().map(|s| s.name.name()).collect();
     for p in props {
-        match declared.iter().find(|s| s.name == p.name) {
+        match declared.iter().find(|s| s.name.name() == p.name) {
             Some(spec) => check(scope, &p.value, &spec.want, &p.name, out),
             // The same sentence `doc.rs` uses, so the two are one complaint.
             None => out.push(
@@ -851,7 +851,7 @@ fn element_props(
     // same thing and are counted as one complaint.
     for declared in spec.props() {
         if let schema::Default_::Required { say, because } = declared.default
-            && !props.iter().any(|p| p.name == declared.name)
+            && !props.iter().any(|p| p.name == declared.name.name())
         {
             let mut d = Diag::new(span, format!("`{element}` {say}"))
                 .about(format!("`{}` is not written here", declared.name));
@@ -877,7 +877,7 @@ fn element_props(
     }
 
     for p in props {
-        match spec.prop(&p.name) {
+        match schema::Prop::from_name(&p.name).and_then(|n| spec.prop(n)) {
             Some(declared) => check(scope, &p.value, &declared.want, &p.name, out),
             // A name the element does not have, caught here rather than at
             // the element, so that a misspelling on a page nobody has turned

@@ -8,11 +8,137 @@
 //! Those are the same knowledge written twice, in two forms neither of which
 //! can be checked before the frame that needs it.
 //!
-//! Nothing reads this yet. It is asserted against `build.rs` by the tests
-//! below, which is the whole of its job until the readers are moved onto it.
+//! The readers are on it now: `props.rs` asks this table what a property is
+//! before it reads one, and [`Prop`] is the name it asks with, so a reader and
+//! the schema can no longer disagree about a name without failing to compile.
 //! See `botdocs/proposal-static-check.md`.
 
 use crate::unit::Unit;
+
+/// Every property name the language has, as one closed set.
+///
+/// A property name used to be a `&'static str` in the tables and a literal at
+/// every reader, which made "does this element have a `gap`" a string search
+/// over [`COMMON`] -- run twice for each of the thirty-odd properties every
+/// element is asked for, so a scene of a few thousand nodes spent most of its
+/// time comparing short strings it had already compared. Interning them turns
+/// that into an array index, and it turns a reader asking for a name no
+/// element has from a panic at frame time into a name that does not compile.
+///
+/// The set is closed on purpose: a document cannot invent a property, so a
+/// name from one is either in here or it is the error that says so.
+macro_rules! props {
+    ($($variant:ident = $name:literal,)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[repr(u8)]
+        pub enum Prop { $($variant,)* }
+
+        impl Prop {
+            /// Every property, in declaration order, which is also id order.
+            pub const ALL: &'static [Prop] = &[$(Prop::$variant,)*];
+
+            /// The name a document writes.
+            pub const fn name(self) -> &'static str {
+                match self { $(Prop::$variant => $name,)* }
+            }
+
+            /// The property a document's name means, where it means one.
+            pub fn from_name(s: &str) -> Option<Prop> {
+                Some(match s { $($name => Prop::$variant,)* _ => return None })
+            }
+        }
+    };
+}
+
+props! {
+    Accent = "accent",
+    Active = "active",
+    Albedo = "albedo",
+    Align = "align",
+    Ambient = "ambient",
+    Anisotropy = "anisotropy",
+    AoRadius = "ao_radius",
+    AoStrength = "ao_strength",
+    Aspect = "aspect",
+    At = "at",
+    Bind = "bind",
+    BloomRadius = "bloom_radius",
+    BloomStrength = "bloom_strength",
+    BloomThreshold = "bloom_threshold",
+    Border = "border",
+    Cap = "cap",
+    Clip = "clip",
+    Content = "content",
+    D = "d",
+    Data = "data",
+    Dim = "dim",
+    Elevation = "elevation",
+    Emission = "emission",
+    Exposure = "exposure",
+    Fill = "fill",
+    Finish = "finish",
+    Gap = "gap",
+    Grain = "grain",
+    Grow = "grow",
+    H = "h",
+    Id = "id",
+    Inset = "inset",
+    Justify = "justify",
+    KeyAzimuth = "key_azimuth",
+    KeyElevation = "key_elevation",
+    KeyIntensity = "key_intensity",
+    Label = "label",
+    Left = "left",
+    Level = "level",
+    Margin = "margin",
+    Marks = "marks",
+    Material = "material",
+    MaxH = "max_h",
+    MaxW = "max_w",
+    Metallic = "metallic",
+    MinH = "min_h",
+    MinW = "min_w",
+    Normalize = "normalize",
+    Padding = "padding",
+    Pin = "pin",
+    PinX = "pin_x",
+    PlaceX = "place_x",
+    PlaceY = "place_y",
+    Profile = "profile",
+    Radius = "radius",
+    Range = "range",
+    Relief = "relief",
+    Right = "right",
+    Role = "role",
+    Roughness = "roughness",
+    Scale = "scale",
+    Shrink = "shrink",
+    Size = "size",
+    Specular = "specular",
+    Square = "square",
+    Stroke = "stroke",
+    Text = "text",
+    TopDown = "top_down",
+    Tracking = "tracking",
+    Travel = "travel",
+    Unit = "unit",
+    Valign = "valign",
+    Value = "value",
+    Visible = "visible",
+    W = "w",
+    Weight = "weight",
+    Wheel = "wheel",
+    Width = "width",
+    Wrap = "wrap",
+}
+
+/// A property prints as the name a document writes, which is what every
+/// message about one has always said.
+impl std::fmt::Display for Prop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
 
 /// What a property accepts.
 ///
@@ -123,12 +249,12 @@ pub enum Default_ {
 /// One property.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PropSpec {
-    pub name: &'static str,
+    pub name: Prop,
     pub want: Want,
     pub default: Default_,
 }
 
-const fn prop(name: &'static str, want: Want, default: Default_) -> PropSpec {
+const fn prop(name: Prop, want: Want, default: Default_) -> PropSpec {
     PropSpec { name, want, default }
 }
 
@@ -146,9 +272,9 @@ pub enum Reads {
     /// The whole vocabulary. A layout box is what the vocabulary is for.
     All,
     /// All but these. A `text` paints, but not a rounded rect.
-    Without(&'static [&'static str]),
+    Without(&'static [Prop]),
     /// Only these. A widget's own properties are nearly all of it.
-    Only(&'static [&'static str]),
+    Only(&'static [Prop]),
 }
 
 /// One element: the properties it adds, and the common ones it reads
@@ -184,8 +310,8 @@ const fn element(
 
 /// One entry on a meter's scale.
 pub const MARK: &[PropSpec] = &[
-    prop("text", Want::Str, Default_::Required { say: "needs a `text`", because: "" }),
-    prop("at", Want::Ratio, Default_::Required { say: "needs an `at`", because: "" }),
+    prop(Prop::Text, Want::Str, Default_::Required { say: "needs a `text`", because: "" }),
+    prop(Prop::At, Want::Ratio, Default_::Required { say: "needs an `at`", because: "" }),
 ];
 
 pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
@@ -214,42 +340,42 @@ pub const ROLES: &[&str] = &[
 
 /// In `build.rs`'s order, which is layout, paint, relief, semantics.
 pub const COMMON: &[PropSpec] = &[
-    prop("w", Want::Dim, Default_::Layout),
-    prop("h", Want::Dim, Default_::Layout),
-    prop("size", Want::Pair, Default_::Layout),
-    prop("min_w", Want::Dim, Default_::Layout),
-    prop("min_h", Want::Dim, Default_::Layout),
-    prop("max_w", Want::Dim, Default_::Layout),
-    prop("max_h", Want::Dim, Default_::Layout),
-    prop("at", Want::Pair, Default_::None),
-    prop("pin", Want::Edges, Default_::None),
-    prop("pin_x", Want::Pair, Default_::None),
-    prop("margin", Want::Edges, Default_::None),
-    prop("padding", Want::Edges, Default_::None),
-    prop("gap", Want::Length, Default_::Length(0.0)),
-    prop("align", Want::OneOf(ALIGNS), Default_::Name("stretch")),
-    prop("justify", Want::OneOf(JUSTIFIES), Default_::Name("start")),
-    prop("grow", Want::Ratio, Default_::Ratio(0.0)),
-    prop("shrink", Want::Ratio, Default_::Ratio(0.0)),
-    prop("wrap", Want::Bool, Default_::Bool(false)),
-    prop("aspect", Want::Ratio, Default_::None),
-    prop("square", Want::Bool, Default_::Bool(false)),
-    prop("place_x", Want::Ratio, Default_::None),
-    prop("place_y", Want::Ratio, Default_::None),
-    prop("clip", Want::Bool, Default_::Bool(false)),
-    prop("visible", Want::Bool, Default_::Bool(true)),
-    prop("finish", Want::Finish, Default_::None),
-    prop("radius", Want::Length, Default_::Length(0.0)),
-    prop("border", Want::Outline, Default_::None),
-    prop("elevation", Want::Length, Default_::Length(0.0)),
-    prop("profile", Want::Profile, Default_::Name("flat")),
-    prop("dim", Want::Ratio, Default_::Ratio(1.0)),
-    prop("role", Want::OneOf(ROLES), Default_::Name("none")),
-    prop("label", Want::Str, Default_::None),
-    prop("travel", Want::Travel, Default_::None),
-    prop("wheel", Want::Ratio, Default_::Ratio(0.0)),
-    prop("id", Want::Ident, Default_::None),
-    prop("bind", Want::Slot, Default_::None),
+    prop(Prop::W, Want::Dim, Default_::Layout),
+    prop(Prop::H, Want::Dim, Default_::Layout),
+    prop(Prop::Size, Want::Pair, Default_::Layout),
+    prop(Prop::MinW, Want::Dim, Default_::Layout),
+    prop(Prop::MinH, Want::Dim, Default_::Layout),
+    prop(Prop::MaxW, Want::Dim, Default_::Layout),
+    prop(Prop::MaxH, Want::Dim, Default_::Layout),
+    prop(Prop::At, Want::Pair, Default_::None),
+    prop(Prop::Pin, Want::Edges, Default_::None),
+    prop(Prop::PinX, Want::Pair, Default_::None),
+    prop(Prop::Margin, Want::Edges, Default_::None),
+    prop(Prop::Padding, Want::Edges, Default_::None),
+    prop(Prop::Gap, Want::Length, Default_::Length(0.0)),
+    prop(Prop::Align, Want::OneOf(ALIGNS), Default_::Name("stretch")),
+    prop(Prop::Justify, Want::OneOf(JUSTIFIES), Default_::Name("start")),
+    prop(Prop::Grow, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Shrink, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Wrap, Want::Bool, Default_::Bool(false)),
+    prop(Prop::Aspect, Want::Ratio, Default_::None),
+    prop(Prop::Square, Want::Bool, Default_::Bool(false)),
+    prop(Prop::PlaceX, Want::Ratio, Default_::None),
+    prop(Prop::PlaceY, Want::Ratio, Default_::None),
+    prop(Prop::Clip, Want::Bool, Default_::Bool(false)),
+    prop(Prop::Visible, Want::Bool, Default_::Bool(true)),
+    prop(Prop::Finish, Want::Finish, Default_::None),
+    prop(Prop::Radius, Want::Length, Default_::Length(0.0)),
+    prop(Prop::Border, Want::Outline, Default_::None),
+    prop(Prop::Elevation, Want::Length, Default_::Length(0.0)),
+    prop(Prop::Profile, Want::Profile, Default_::Name("flat")),
+    prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
+    prop(Prop::Label, Want::Str, Default_::None),
+    prop(Prop::Travel, Want::Travel, Default_::None),
+    prop(Prop::Wheel, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Id, Want::Ident, Default_::None),
+    prop(Prop::Bind, Want::Slot, Default_::None),
 ];
 
 // ---------------------------------------------------------------------------
@@ -263,122 +389,119 @@ pub const ELEMENTS: &[ElementSpec] = &[
     element("stack", Reads::All, &[], &[]),
     element(
         "text",
-        Reads::Without(&["radius", "border"]),
+        Reads::Without(&[Prop::Radius, Prop::Border]),
         &[
-            prop("content", Want::Str, Default_::Required { say: "needs something to say", because: "" }),
-            prop("weight", Want::Ratio, Default_::Ratio(400.0)),
-            prop("tracking", Want::Length, Default_::Length(0.0)),
-            prop("valign", Want::OneOf(VALIGNS), Default_::Name("top")),
+            prop(Prop::Content, Want::Str, Default_::Required { say: "needs something to say", because: "" }),
+            prop(Prop::Weight, Want::Ratio, Default_::Ratio(400.0)),
+            prop(Prop::Tracking, Want::Length, Default_::Length(0.0)),
+            prop(Prop::Valign, Want::OneOf(VALIGNS), Default_::Name("top")),
         ],
         &[
             // The type size, not the box: a `text` that wants a box says `w`.
-            prop("size", Want::Length, Default_::Length(12.0)),
+            prop(Prop::Size, Want::Length, Default_::Length(12.0)),
             // Where the glyphs sit, a leaf having no children to place.
-            prop("align", Want::OneOf(TEXT_ALIGNS), Default_::Name("left")),
+            prop(Prop::Align, Want::OneOf(TEXT_ALIGNS), Default_::Name("left")),
         ],
     ),
     element(
         "path",
-        Reads::Without(&["radius", "border"]),
+        Reads::Without(&[Prop::Radius, Prop::Border]),
         &[
-            prop("d", Want::Str, Default_::Required { say: "needs a `d`", because: "" }),
-            prop("fill", Want::Finish, Default_::None),
-            prop("stroke", Want::Outline, Default_::None),
-            prop("cap", Want::OneOf(CAPS), Default_::Name("butt")),
+            prop(Prop::D, Want::Str, Default_::Required { say: "needs a `d`", because: "" }),
+            prop(Prop::Fill, Want::Finish, Default_::None),
+            prop(Prop::Stroke, Want::Outline, Default_::None),
+            prop(Prop::Cap, Want::OneOf(CAPS), Default_::Name("butt")),
         ],
         &[prop(
-            "finish",
+            Prop::Finish,
             Want::Refused("a `path` is painted by `fill` and `stroke`, not `finish`"),
             Default_::None,
         )],
     ),
-    element("columns", Reads::Without(&["radius", "border"]), &[prop("data", Want::List, Default_::Required { say: "needs `data`", because: "" })], &[]),
-    element("panel", Reads::Without(&[
-            "finish", "radius", "border", "elevation", "profile", "dim",
-            "role", "label", "travel", "wheel", "id",
-        ]), &[prop("inset", Want::Bool, Default_::Bool(false))], &[]),
+    element("columns", Reads::Without(&[Prop::Radius, Prop::Border]), &[prop(Prop::Data, Want::List, Default_::Required { say: "needs `data`", because: "" })], &[]),
+    element("panel", Reads::Without(&[Prop::Finish, Prop::Radius, Prop::Border, Prop::Elevation, Prop::Profile, Prop::Dim, Prop::Role, Prop::Label, Prop::Travel, Prop::Wheel, Prop::Id]), &[prop(Prop::Inset, Want::Bool, Default_::Bool(false))], &[]),
     element(
         "knob",
-        Reads::Only(&["size", "label", "id", "bind"]),
+        Reads::Only(&[Prop::Size, Prop::Label, Prop::Id, Prop::Bind]),
         &[
-            prop("accent", Want::Finish, Default_::Theme),
-            prop("value", Want::Ratio, Default_::Binding),
-            prop("range", Want::Range, Default_::Range(0.0, 1.0)),
+            prop(Prop::Accent, Want::Finish, Default_::Theme),
+            prop(Prop::Value, Want::Ratio, Default_::Binding),
+            prop(Prop::Range, Want::Range, Default_::Range(0.0, 1.0)),
         ],
         &[
-            prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
-            prop("label", Want::Str, Default_::Str("")),
-            prop("size", Want::Length, Default_::Length(100.0)),
+            prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
+            prop(Prop::Label, Want::Str, Default_::Str("")),
+            prop(Prop::Size, Want::Length, Default_::Length(100.0)),
         ],
     ),
     element(
         "slider",
-        Reads::Only(&["label", "id", "bind"]),
+        Reads::Only(&[Prop::Label, Prop::Id, Prop::Bind]),
         &[
-            prop("unit", Want::Str, Default_::Str("")),
-            prop("value", Want::Ratio, Default_::Binding),
-            prop("range", Want::Range, Default_::Range(0.0, 1.0)),
-            prop("scale", Want::Ratio, Default_::Ratio(1.0)),
+            prop(Prop::Unit, Want::Str, Default_::Str("")),
+            prop(Prop::Value, Want::Ratio, Default_::Binding),
+            prop(Prop::Range, Want::Range, Default_::Range(0.0, 1.0)),
+            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
         ],
         &[
-            prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
-            prop("label", Want::Str, Default_::Str("")),
+            prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
+            prop(Prop::Label, Want::Str, Default_::Str("")),
         ],
     ),
     element(
         "response_slider",
-        Reads::Only(&["id", "bind"]),
+        Reads::Only(&[Prop::Id, Prop::Bind]),
         &[
-            prop("value", Want::Ratio, Default_::Binding),
-            prop("scale", Want::Ratio, Default_::Ratio(1.0)),
+            prop(Prop::Value, Want::Ratio, Default_::Binding),
+            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
         ],
-        &[prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" })],
+        &[prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" })],
     ),
     element(
         "meter",
-        Reads::Only(&["bind"]),
+        Reads::Only(&[Prop::Bind]),
         &[
-            prop("accent", Want::Finish, Default_::Theme),
-            prop("level", Want::Ratio, Default_::Ratio(0.0)),
-            prop("top_down", Want::Bool, Default_::Bool(false)),
-            prop("width", Want::Length, Default_::Length(24.0)),
+            prop(Prop::Accent, Want::Finish, Default_::Theme),
+            prop(Prop::Level, Want::Ratio, Default_::Ratio(0.0)),
+            prop(Prop::TopDown, Want::Bool, Default_::Bool(false)),
+            prop(Prop::Width, Want::Length, Default_::Length(24.0)),
         ],
         &[],
     ),
     element(
         "stereo_meter",
-        Reads::Only(&["label", "bind"]),
+        Reads::Only(&[Prop::Label, Prop::Bind]),
         &[
-            prop("accent", Want::Finish, Default_::Theme),
-            prop("left", Want::Ratio, Default_::Ratio(0.0)),
-            prop("right", Want::Ratio, Default_::Ratio(0.0)),
-            prop("top_down", Want::Bool, Default_::Bool(false)),
-            prop("marks", Want::Records(MARK), Default_::None),
-            prop("scale", Want::Ratio, Default_::Ratio(1.0)),
+            prop(Prop::Accent, Want::Finish, Default_::Theme),
+            prop(Prop::Left, Want::Ratio, Default_::Ratio(0.0)),
+            prop(Prop::Right, Want::Ratio, Default_::Ratio(0.0)),
+            prop(Prop::TopDown, Want::Bool, Default_::Bool(false)),
+            prop(Prop::Marks, Want::Records(MARK), Default_::None),
+            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
         ],
-        &[prop("label", Want::Str, Default_::Str(""))],
+        &[prop(Prop::Label, Want::Str, Default_::Str(""))],
     ),
     element(
         "button",
-        Reads::Only(&["label", "id", "bind"]),
+        Reads::Only(&[Prop::Label, Prop::Id, Prop::Bind]),
         &[
-            prop("value", Want::Payload, Default_::None),
-            prop("active", Want::Bool, Default_::None),
-            prop("scale", Want::Ratio, Default_::Ratio(1.0)),
+            prop(Prop::Value, Want::Payload, Default_::None),
+            prop(Prop::Active, Want::Bool, Default_::None),
+            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
         ],
         &[
-            prop("id", Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
-            prop("label", Want::Str, Default_::Str("")),
+            prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
+            prop(Prop::Label, Want::Str, Default_::Str("")),
         ],
     ),
     element(
         "heading",
-        Reads::Only(&["size", "finish", "bind"]),
+        Reads::Only(&[Prop::Size, Prop::Finish, Prop::Bind]),
         &[
-            prop("content", Want::Str, Default_::Required { say: "needs something to say", because: "" }),
-            prop("tracking", Want::Length, Default_::Length(1.0)),
+            prop(Prop::Content, Want::Str, Default_::Required { say: "needs something to say", because: "" }),
+            prop(Prop::Tracking, Want::Length, Default_::Length(1.0)),
         ],
-        &[prop("size", Want::Length, Default_::Length(9.0))],
+        &[prop(Prop::Size, Want::Length, Default_::Length(9.0))],
     ),
 ];
 
@@ -392,28 +515,28 @@ pub const ELEMENTS: &[ElementSpec] = &[
 /// document that omits `lighting` gets the studio rig, so a default here that
 /// disagreed would describe a rig nobody has. `key_intensity` did.
 pub const LIGHTING: &[PropSpec] = &[
-    prop("key_azimuth", Want::Angle, Default_::Angle(-25.0, Unit::Deg)),
-    prop("key_elevation", Want::Angle, Default_::Angle(55.0, Unit::Deg)),
-    prop("key_intensity", Want::Ratio, Default_::Ratio(1.0509038)),
-    prop("ambient", Want::Ratio, Default_::Ratio(0.14)),
-    prop("exposure", Want::Ratio, Default_::Ratio(1.0)),
-    prop("specular", Want::Ratio, Default_::Ratio(1.0)),
-    prop("relief", Want::Ratio, Default_::Ratio(1.0)),
-    prop("ao_strength", Want::Ratio, Default_::Ratio(0.7)),
-    prop("ao_radius", Want::Length, Default_::Length(2.3)),
-    prop("bloom_strength", Want::Ratio, Default_::Ratio(0.11)),
-    prop("bloom_threshold", Want::Ratio, Default_::Ratio(1.0)),
-    prop("bloom_radius", Want::Length, Default_::Length(16.0)),
-    prop("normalize", Want::Bool, Default_::Bool(false)),
+    prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-25.0, Unit::Deg)),
+    prop(Prop::KeyElevation, Want::Angle, Default_::Angle(55.0, Unit::Deg)),
+    prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0509038)),
+    prop(Prop::Ambient, Want::Ratio, Default_::Ratio(0.14)),
+    prop(Prop::Exposure, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::Specular, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::Relief, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::AoStrength, Want::Ratio, Default_::Ratio(0.7)),
+    prop(Prop::AoRadius, Want::Length, Default_::Length(2.3)),
+    prop(Prop::BloomStrength, Want::Ratio, Default_::Ratio(0.11)),
+    prop(Prop::BloomThreshold, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::BloomRadius, Want::Length, Default_::Length(16.0)),
+    prop(Prop::Normalize, Want::Bool, Default_::Bool(false)),
 ];
 
 /// A material's fields. `doc.rs::prepare` reads these with a `match` today.
 pub const MATERIAL: &[PropSpec] = &[
-    prop("roughness", Want::Ratio, Default_::Ratio(0.5)),
-    prop("metallic", Want::Ratio, Default_::Ratio(0.0)),
-    prop("specular", Want::Ratio, Default_::Ratio(0.5)),
-    prop("anisotropy", Want::Ratio, Default_::Ratio(0.0)),
-    prop("grain", Want::Grain, Default_::Name("none")),
+    prop(Prop::Roughness, Want::Ratio, Default_::Ratio(0.5)),
+    prop(Prop::Metallic, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Specular, Want::Ratio, Default_::Ratio(0.5)),
+    prop(Prop::Anisotropy, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Grain, Want::Grain, Default_::Name("none")),
 ];
 
 /// A finish's three fields.
@@ -423,9 +546,9 @@ pub const MATERIAL: &[PropSpec] = &[
 /// `finish = { material = ... }` is not. Written down once, that asymmetry has
 /// nowhere to hide.
 pub const FINISH: &[PropSpec] = &[
-    prop("albedo", Want::Colour, Default_::None),
-    prop("emission", Want::Colour, Default_::None),
-    prop("material", Want::Material, Default_::None),
+    prop(Prop::Albedo, Want::Colour, Default_::None),
+    prop(Prop::Emission, Want::Colour, Default_::None),
+    prop(Prop::Material, Want::Material, Default_::None),
 ];
 
 /// The scene, which is a block rather than an element and has a vocabulary
@@ -440,9 +563,25 @@ pub const FINISH: &[PropSpec] = &[
 /// was never called on it.
 pub const SCENE: ElementSpec = ElementSpec {
     name: "scene",
-    reads: Reads::Without(&["radius", "border", "role", "label", "travel", "wheel", "id", "bind"]),
+    reads: Reads::Without(&[]),
     own: &[],
-    overrides: &[prop("size", Want::Pair, Default_::Required { say: "declares its `size`", because: "`scene { size = (840px, 340px) }`" })],
+    overrides: &[prop(Prop::Size, Want::Pair, Default_::Required { say: "declares its `size`", because: "`scene { size = (840px, 340px) }`" })],
+};
+
+/// Where a [`Prop`] sits in [`COMMON`], or [`NOT_COMMON`].
+///
+/// The whole point of interning: "is this one of the common properties, and
+/// which" is an indexed load rather than a walk down a table of names.
+const NOT_COMMON: u8 = u8::MAX;
+
+const COMMON_INDEX: [u8; Prop::ALL.len()] = {
+    let mut table = [NOT_COMMON; Prop::ALL.len()];
+    let mut i = 0;
+    while i < COMMON.len() {
+        table[COMMON[i].name as usize] = i as u8;
+        i += 1;
+    }
+    table
 };
 
 /// The spec for an element, by name, or for the scene.
@@ -466,7 +605,7 @@ impl ElementSpec {
         out
     }
 
-    fn understands(&self, name: &str) -> bool {
+    fn understands(&self, name: Prop) -> bool {
         match self.reads {
             Reads::All => true,
             Reads::Without(names) => !names.contains(&name),
@@ -476,17 +615,26 @@ impl ElementSpec {
 
     /// Every name this element accepts, sorted, for an error's `available:`.
     pub fn names(&self) -> Vec<&'static str> {
-        let mut out: Vec<&'static str> = self.props().iter().map(|p| p.name).collect();
+        let mut out: Vec<&'static str> = self.props().iter().map(|p| p.name.name()).collect();
         out.sort_unstable();
         out.dedup();
         out
     }
 
-    pub fn prop(&self, name: &str) -> Option<PropSpec> {
-        if self.understands(name)
-            && let Some(c) = COMMON.iter().find(|c| c.name == name)
-        {
-            return Some(*self.overrides.iter().find(|o| o.name == name).unwrap_or(c));
+    /// What the schema says one property of this element is.
+    ///
+    /// This runs some fifty times per element built, so it is an index into
+    /// [`COMMON`] and two walks over slices that are usually empty, rather
+    /// than the search over every name it was when a name was a string.
+    pub fn prop(&self, name: Prop) -> Option<PropSpec> {
+        if self.understands(name) {
+            let i = COMMON_INDEX[name as usize];
+            if i != NOT_COMMON {
+                return match self.overrides.iter().find(|o| o.name == name) {
+                    Some(o) => Some(*o),
+                    None => Some(COMMON[i as usize]),
+                };
+            }
         }
         self.own.iter().find(|p| p.name == name).copied()
     }
@@ -525,7 +673,7 @@ mod tests {
 
     fn literal(p: &PropSpec) -> &'static str {
         match p.name {
-            "d" => "\"M 0,0 L 1,1\"",
+            Prop::D => "\"M 0,0 L 1,1\"",
             _ => sample(p.want),
         }
     }
@@ -539,7 +687,7 @@ mod tests {
         for p in spec.props() {
             // `d` is a prefix of `dim`, so the name is compared whole.
             let written = extra.split(' ').next().unwrap_or("");
-            if matches!(p.default, Default_::Required { .. }) && written != p.name {
+            if matches!(p.default, Default_::Required { .. }) && written != p.name.name() {
                 props.push_str(&format!("{} = {}; ", p.name, literal(&p)));
             }
         }
@@ -592,9 +740,62 @@ mod tests {
     fn a_vocabulary_holds_each_name_once() {
         for spec in ELEMENTS {
             let names = spec.names();
-            let mut all: Vec<&str> = spec.props().iter().map(|p| p.name).collect();
+            let mut all: Vec<&str> = spec.props().iter().map(|p| p.name.name()).collect();
             all.sort_unstable();
             assert_eq!(all.len(), names.len(), "`{}` declares a name twice", spec.name);
+        }
+    }
+
+    /// A name and its id are the same thing written two ways.
+    #[test]
+    fn a_property_round_trips_through_its_name() {
+        for p in Prop::ALL {
+            assert_eq!(Prop::from_name(p.name()), Some(*p), "`{p}` does not read back");
+        }
+    }
+
+    /// The table the whole interning rests on.
+    ///
+    /// A duplicate in [`COMMON`] would not fail to compile: the later entry
+    /// would take the earlier one's slot and the earlier one would be
+    /// unreachable, which is a property silently reading as something else.
+    #[test]
+    fn every_common_property_is_at_its_own_index() {
+        for (i, p) in COMMON.iter().enumerate() {
+            assert_eq!(
+                COMMON_INDEX[p.name as usize], i as u8,
+                "`{}` is not at its own index, so it is in `COMMON` twice",
+                p.name
+            );
+        }
+        for p in Prop::ALL {
+            let i = COMMON_INDEX[*p as usize];
+            assert!(
+                i == NOT_COMMON || COMMON[i as usize].name == *p,
+                "`{p}` indexes a different property"
+            );
+        }
+    }
+
+    /// The enum is the vocabulary, not a second one beside it.
+    ///
+    /// A name here that no table declares is a name no document can write and
+    /// no reader can read -- the same knowledge written twice, which is what
+    /// this file exists to stop.
+    #[test]
+    fn every_property_is_declared_by_some_table() {
+        let declared: Vec<Prop> = COMMON
+            .iter()
+            .chain(LIGHTING)
+            .chain(MATERIAL)
+            .chain(FINISH)
+            .chain(MARK)
+            .chain(SCENE.own.iter().chain(SCENE.overrides))
+            .chain(ELEMENTS.iter().flat_map(|e| e.own.iter().chain(e.overrides)))
+            .map(|p| p.name)
+            .collect();
+        for p in Prop::ALL {
+            assert!(declared.contains(p), "`{p}` is a name no table declares");
         }
     }
 
@@ -639,11 +840,11 @@ mod tests {
     fn an_override_wins_over_the_common_reading() {
         let text = element_spec("text").expect("`text`");
         // A box on a container, the type size on a `text`.
-        assert_eq!(text.prop("size").unwrap().want, Want::Length);
-        assert_eq!(COMMON.iter().find(|p| p.name == "size").unwrap().want, Want::Pair);
+        assert_eq!(text.prop(Prop::Size).unwrap().want, Want::Length);
+        assert_eq!(COMMON.iter().find(|p| p.name == Prop::Size).unwrap().want, Want::Pair);
         // The glyphs on a leaf, the children on a container.
-        assert_eq!(text.prop("align").unwrap().want, Want::OneOf(TEXT_ALIGNS));
-        assert_eq!(element_spec("row").unwrap().prop("align").unwrap().want, Want::OneOf(ALIGNS));
+        assert_eq!(text.prop(Prop::Align).unwrap().want, Want::OneOf(TEXT_ALIGNS));
+        assert_eq!(element_spec("row").unwrap().prop(Prop::Align).unwrap().want, Want::OneOf(ALIGNS));
     }
 
     /// A control's `id` is required and nothing else's is.
@@ -655,7 +856,7 @@ mod tests {
     fn the_four_controls_require_an_id() {
         let required: Vec<&str> = ELEMENTS
             .iter()
-            .filter(|e| matches!(e.prop("id").map(|p| p.default), Some(Default_::Required { .. })))
+            .filter(|e| matches!(e.prop(Prop::Id).map(|p| p.default), Some(Default_::Required { .. })))
             .map(|e| e.name)
             .collect();
         assert_eq!(required, ["knob", "slider", "response_slider", "button"]);
@@ -670,7 +871,7 @@ mod tests {
                     continue;
                 }
                 assert!(
-                    matches!(p.name, "id" | "content" | "d" | "data"),
+                    matches!(p.name, Prop::Id | Prop::Content | Prop::D | Prop::Data),
                     "`{}`.`{}` is required; is there really no default?",
                     spec.name,
                     p.name
@@ -686,7 +887,7 @@ mod tests {
     /// and has nowhere to hide once the three are written down together.
     #[test]
     fn a_finish_is_three_fields() {
-        let declared: Vec<&str> = FINISH.iter().map(|p| p.name).collect();
+        let declared: Vec<&str> = FINISH.iter().map(|p| p.name.name()).collect();
         assert_eq!(declared, ["albedo", "emission", "material"]);
     }
 
@@ -697,12 +898,12 @@ mod tests {
     /// prints, which is the only form they take today.
     #[test]
     fn the_rig_and_a_material_declare_their_fields() {
-        let rig: Vec<&str> = LIGHTING.iter().map(|p| p.name).collect();
+        let rig: Vec<&str> = LIGHTING.iter().map(|p| p.name.name()).collect();
         assert_eq!(rig.len(), 13);
         assert_eq!(rig[0], "key_azimuth");
         assert_eq!(rig[rig.len() - 1], "normalize");
 
-        let mat: Vec<&str> = MATERIAL.iter().map(|p| p.name).collect();
+        let mat: Vec<&str> = MATERIAL.iter().map(|p| p.name.name()).collect();
         assert_eq!(mat, ["roughness", "metallic", "specular", "anisotropy", "grain"]);
     }
 
@@ -853,7 +1054,7 @@ mod tests {
     fn the_rigs_defaults_are_the_studio_rig() {
         use fairlightui_core::lighting::Lighting;
         let studio = Lighting::STUDIO;
-        let of = |name: &str| match LIGHTING.iter().find(|p| p.name == name).map(|p| p.default) {
+        let of = |name: &str| match LIGHTING.iter().find(|p| p.name.name() == name).map(|p| p.default) {
             Some(Default_::Ratio(v)) | Some(Default_::Length(v)) => v,
             Some(Default_::Angle(v, _)) => v,
             other => panic!("`{name}` is declared {other:?}"),

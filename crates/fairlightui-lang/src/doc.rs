@@ -18,7 +18,7 @@ use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::env::{Env, Model, eval};
 use crate::unit::Unit;
-use crate::schema;
+use crate::schema::{self, Prop};
 use crate::props::{Entry, Props};
 use crate::value::Value;
 
@@ -190,10 +190,12 @@ impl Document {
                 // The vocabulary is `schema::MATERIAL`'s, and a name it does
                 // not have costs the field rather than the document: a table
                 // is edited a line at a time like everything else.
-                if !schema::MATERIAL.iter().any(|s| s.name == p.name) {
+                let field = Prop::from_name(&p.name)
+                    .filter(|f| schema::MATERIAL.iter().any(|s| s.name == *f));
+                let Some(field) = field else {
                     self.damaged(unknown_material_field(p), "leaving the field at its default");
                     continue;
-                }
+                };
                 let v = match eval(&p.value, &env) {
                     Ok(v) => v,
                     Err(d) => {
@@ -201,25 +203,25 @@ impl Document {
                         continue;
                     }
                 };
-                if p.name == "grain" {
+                if field == Prop::Grain {
                     match grain_of(&v, p.value.span) {
                         Ok(g) => m.grain = g,
                         Err(d) => self.damaged(d, "leaving the grain as it was"),
                     }
                     continue;
                 }
-                let x = match rig_number(schema::Want::Ratio, &v, &p.name, p.value.span) {
+                let x = match rig_number(schema::Want::Ratio, &v, field, p.value.span) {
                     Ok(x) => x,
                     Err(d) => {
                         self.damaged(d, "leaving the field at its default");
                         continue;
                     }
                 };
-                match p.name.as_str() {
-                    "roughness" => m.roughness = x,
-                    "metallic" => m.metallic = x,
-                    "specular" => m.specular = x,
-                    "anisotropy" => m.anisotropy = x,
+                match field {
+                    Prop::Roughness => m.roughness = x,
+                    Prop::Metallic => m.metallic = x,
+                    Prop::Specular => m.specular = x,
+                    Prop::Anisotropy => m.anisotropy = x,
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
@@ -308,7 +310,9 @@ impl Document {
         let mut rig = Lighting::STUDIO;
         let mut normalize = false;
         for p in &self.ast.lighting {
-            let Some(spec) = schema::LIGHTING.iter().find(|s| s.name == p.name) else {
+            let field = Prop::from_name(&p.name);
+            let Some(spec) = field.and_then(|f| schema::LIGHTING.iter().find(|s| s.name == f))
+            else {
                 self.damaged(unknown_rig_field(p), "lighting the frame as if it were not there");
                 continue;
             };
@@ -319,7 +323,7 @@ impl Document {
                     continue;
                 }
             };
-            if spec.name == "normalize" {
+            if spec.name == Prop::Normalize {
                 // Rebalance the key and the ambient so a flat surface returns
                 // its albedo unchanged, which is what lets a palette be picked
                 // by eye. `Lighting::STUDIO` already is, so on a rig written in
@@ -331,7 +335,7 @@ impl Document {
                 normalize = v.as_bool().unwrap_or(true);
                 continue;
             }
-            let x = match rig_number(spec.want, &v, &p.name, p.value.span) {
+            let x = match rig_number(spec.want, &v, spec.name, p.value.span) {
                 Ok(x) => x,
                 Err(d) => {
                     self.damaged(d, "leaving this field at its default");
@@ -339,18 +343,18 @@ impl Document {
                 }
             };
             match spec.name {
-                "key_azimuth" => rig.key_azimuth_deg = x,
-                "key_elevation" => rig.key_elevation_deg = x,
-                "key_intensity" => rig.key_intensity = x,
-                "ambient" => rig.ambient = x,
-                "exposure" => rig.exposure = x,
-                "specular" => rig.specular = x,
-                "relief" => rig.relief = x,
-                "ao_strength" => rig.ao_strength = x,
-                "ao_radius" => rig.ao_radius = x,
-                "bloom_strength" => rig.bloom_strength = x,
-                "bloom_threshold" => rig.bloom_threshold = x,
-                "bloom_radius" => rig.bloom_radius = x,
+                Prop::KeyAzimuth => rig.key_azimuth_deg = x,
+                Prop::KeyElevation => rig.key_elevation_deg = x,
+                Prop::KeyIntensity => rig.key_intensity = x,
+                Prop::Ambient => rig.ambient = x,
+                Prop::Exposure => rig.exposure = x,
+                Prop::Specular => rig.specular = x,
+                Prop::Relief => rig.relief = x,
+                Prop::AoStrength => rig.ao_strength = x,
+                Prop::AoRadius => rig.ao_radius = x,
+                Prop::BloomStrength => rig.bloom_strength = x,
+                Prop::BloomThreshold => rig.bloom_threshold = x,
+                Prop::BloomRadius => rig.bloom_radius = x,
                 other => unreachable!("`{other}` is in `schema::LIGHTING` and read nowhere"),
             }
         }
@@ -394,7 +398,7 @@ impl Document {
         // The scene is an element like any other, so the size it declares is a
         // property rather than a header. `scene 840 x 340` was a special form
         // in the grammar and is `size = (840px, 340px)` now.
-        let (w, h) = match root_props.opt_pair("size") {
+        let (w, h) = match root_props.opt_pair(Prop::Size) {
             Some((w, h)) => {
                 (Self::viewport_px(w, scene.span)?, Self::viewport_px(h, scene.span)?)
             }
@@ -405,7 +409,7 @@ impl Document {
         };
         let root_style = build::style_of(&root_props, Layout::Stack)?.fill();
         let mut root = Node::new(root_style);
-        if let Some(f) = root_props.opt_finish("finish") {
+        if let Some(f) = root_props.opt_finish(Prop::Finish) {
             root = Node::fill(build::style_of(&root_props, Layout::Stack)?.fill(), f);
         }
         root.relief = build::relief_of(&root_props)?;
@@ -581,8 +585,8 @@ impl Document {
                 // that can be routed to has an `id` to record it against.
                 // `meter`, `stereo_meter`, `panel` and `heading` have none.
                 if let Some(slot) = &bound.slot
-                    && props.declares("id")
-                    && let Some(id) = props.opt_id("id")
+                    && props.declares(Prop::Id)
+                    && let Some(id) = props.opt_id(Prop::Id)
                 {
                     self.bindings.borrow_mut().push((
                         id,
@@ -667,6 +671,7 @@ impl Document {
         let mut entries = Vec::with_capacity(props.len());
         for p in props {
             entries.push(Entry {
+                prop: Prop::from_name(&p.name),
                 name: p.name.clone(),
                 value: eval(&p.value, env)?,
                 name_span: p.name_span,
@@ -676,7 +681,7 @@ impl Document {
         let out = Props::new(element, span, entries, self.materials.clone());
         // `bind` is the document's business rather than the element's, so it
         // is marked read before the element ever sees the bag.
-        out.claim("bind");
+        out.claim(Prop::Bind);
         Ok(out)
     }
 
@@ -771,7 +776,7 @@ impl Hosted {
 /// holds; the sentences are `props`'s and `check::satisfies`'s, so that the
 /// same mistake written in a `lighting` block and in an element reads the same
 /// and is counted once.
-fn rig_number(want: schema::Want, v: &Value, name: &str, span: Span) -> Result<f32, Diag> {
+fn rig_number(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<f32, Diag> {
     let described = v.described();
     let no = |wanted: &str| {
         Err(Diag::new(span, format!("`{name}` is {wanted}, and this is {described}"))
@@ -793,7 +798,7 @@ fn rig_number(want: schema::Want, v: &Value, name: &str, span: Span) -> Result<f
 /// The complaint for a name the rig does not have, in one place because two
 /// things make it: this, and the check pass at load.
 fn unknown_rig_field(p: &ast::Prop) -> Diag {
-    let names: Vec<&str> = schema::LIGHTING.iter().map(|s| s.name).collect();
+    let names: Vec<&str> = schema::LIGHTING.iter().map(|s| s.name.name()).collect();
     Diag::new(p.name_span, format!("the rig has no `{}`", p.name))
         .about("not a field of the rig")
         .did_you_mean(&p.name, names.iter().copied())
@@ -818,7 +823,7 @@ fn grain_of(v: &Value, span: Span) -> Result<Grain, Diag> {
 
 /// The complaint for a name a material does not have.
 fn unknown_material_field(p: &ast::Prop) -> Diag {
-    let names: Vec<&str> = schema::MATERIAL.iter().map(|s| s.name).collect();
+    let names: Vec<&str> = schema::MATERIAL.iter().map(|s| s.name.name()).collect();
     Diag::new(p.name_span, format!("a material has no `{}`", p.name))
         .about("not a field of a material")
         .did_you_mean(&p.name, names.iter().copied())
