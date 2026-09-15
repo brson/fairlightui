@@ -21,8 +21,8 @@ test-window:
     FAIRLIGHTUI_TEST_SESSION_DISPLAY=1 cargo test -p fairlightui-view --test shutdown
 
 # The demo scene, in a window.
-view:
-    cargo run -p fairlightui-view
+view *args:
+    cargo run -p fairlightui-view -- {{args}}
 
 # A document, reloaded as it is saved.
 view-doc path:
