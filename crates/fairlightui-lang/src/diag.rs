@@ -4,24 +4,36 @@
 //! error in an expression names the property and underlines it, instead of
 //! giving an offset into a re-parsed string.
 //!
-//! # Why this is not `bct::diagnostic`
+//! # What is here and what is `bcts`
 //!
-//! It very nearly is, and the shape below is that one's: labelled spans, a
-//! primary and any number of secondaries, notes and helps kept apart. The
-//! Levenshtein behind `did_you_mean` *is* `bct::suggest`, which is where it
-//! now lives.
+//! The *drawing* is `bct::render`, and the shape handed to it is
+//! `bct::diagnostic::Diagnostic`: labelled spans, a primary and any number of
+//! secondaries, notes and helps kept apart. `did_you_mean` is
+//! `bct::suggest::closest`. None of that is worth a second implementation, and
+//! a defect in it is worth fixing where both languages get the fix.
 //!
-//! What stays here is the rendering, and the reason is one line of it. This
-//! prints `file:line:col: error: message`, which is rustc's shape and which
-//! every editor's compile mode knows how to jump to; `bct::render` puts the
-//! location inside a box, `,-[file:line:col]`, which reads better for a
-//! compiler printing to a terminal and which nothing jumps to. The loop this
-//! serves is save-and-look with the viewer's stderr in a compilation buffer,
-//! so the editor wins.
+//! What is here is [`Diag`], which is the same shape *without a database*.
+//! Every complaint in this crate is raised somewhere deep in a property reader
+//! that has a span and a string and no salsa handle -- about a hundred and
+//! fifty such places -- and threading one through them all to build a
+//! `Diagnostic` at the point of failure would be the tail wagging the dog.
+//! So a `Diag` is built from spans, and [`Diag::render`] is the one place that
+//! needs a database, which it makes and drops.
+//!
+//! An editor integration reads a `Diag` and not the text below it: the spans
+//! and the messages are the interface, and the rendering is for a person
+//! looking at a terminal.
+//!
+//! # Give a label something to say
+//!
+//! `Diag::new` files a label with no message, which ariadne draws as a caret
+//! run with a connector running out to nothing. Fine, but [`Diag::about`] is
+//! two words better every time, and the diagnostics that carry them read like
+//! rustc's rather than like an assertion failure.
 
 use bcts as bct;
 
-use std::fmt::Write as _;
+use std::path::Path;
 
 /// A half-open byte range in the source.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -50,15 +62,6 @@ pub enum Level {
     #[default]
     Error,
     Warning,
-}
-
-impl Level {
-    fn word(self) -> &'static str {
-        match self {
-            Level::Error => "error",
-            Level::Warning => "warning",
-        }
-    }
 }
 
 /// Where a label sits in the story the diagnostic tells.
@@ -162,61 +165,44 @@ impl Diag {
         }
     }
 
-    /// Render with the offending lines and a caret run under each span.
+    /// Draw it, with the source it points into.
     ///
-    /// The first line is `path:line:col: level: message`, which is what an
-    /// editor jumps to. Every label gets a row of its own rather than being
-    /// packed onto one, which costs a line and saves a layout engine.
+    /// `bct::render`, which is ariadne: the frame, the underlines and the
+    /// connectors are all its work. The database exists for the length of
+    /// this call, which is what lets everything above hold a plain `Diag`.
+    ///
+    /// Plain text, no colour, because what asks for a string is a test, a
+    /// log, or the window that will eventually draw this itself. A terminal
+    /// that wants colour takes the `Diagnostic` and renders it directly.
     pub fn render(&self, path: &str, src: &str) -> String {
-        let primary = self.span();
-        let (line_no, col, _) = locate(src, primary.start);
-        let widest = self
-            .labels
-            .iter()
-            .map(|l| locate(src, l.span.start).0.to_string().len())
-            .max()
-            .unwrap_or(1);
-        let pad = " ".repeat(widest);
+        let db = bct::Database::default();
+        let source = bct::input::Source::new(&db, src.to_string());
+        let text = bct::source_map::basic_source_map(&db, source).text(&db);
 
-        let mut out = String::new();
-        let _ = writeln!(out, "{path}:{line_no}:{col}: {}: {}", self.level.word(), self.message);
-        let _ = writeln!(out, "{pad} |");
-
-        let mut last_line = None;
+        let mut b = match self.level {
+            Level::Error => bct::diagnostic::DiagnosticBuilder::error(&db, &self.message),
+            Level::Warning => bct::diagnostic::DiagnosticBuilder::warning(&db, &self.message),
+        };
         for label in &self.labels {
-            let (line_no, col, line_start) = locate(src, label.span.start);
-            let line = src[line_start..].lines().next().unwrap_or("");
-            // The source line is quoted once however many labels sit on it.
-            if last_line != Some(line_no) {
-                let _ = writeln!(out, "{line_no:>widest$} | {line}");
-                last_line = Some(line_no);
-            }
-            // Clamp to the line: a span reaching past a newline (an
-            // unterminated string) would otherwise draw carets across the
-            // whole rest of the file.
-            let width = (label.span.end.min(line_start + line.len()))
-                .saturating_sub(label.span.start)
-                .max(1);
-            let caret = match label.mark {
-                Mark::Primary => "^",
-                Mark::Secondary => "-",
+            // Clamp to the source: a span reaching past the end (an
+            // unterminated string that ran to EOF) is not a range ariadne can
+            // quote.
+            let span = label.span.start.min(src.len())..label.span.end.min(src.len());
+            let ts = bct::text::TextSpan::new(text, span);
+            b = match label.mark {
+                Mark::Primary => b.primary_label(ts, &label.message),
+                Mark::Secondary => b.secondary_label(ts, &label.message),
             };
-            let _ = write!(out, "{pad} | {}{}", " ".repeat(col - 1), caret.repeat(width));
-            match label.message.is_empty() {
-                true => out.push('\n'),
-                false => {
-                    let _ = writeln!(out, " {}", label.message);
-                }
-            }
         }
-
         for note in &self.notes {
-            let _ = writeln!(out, "{pad} = note: {note}");
+            b = b.note(note);
         }
         for help in &self.helps {
-            let _ = writeln!(out, "{pad} = help: {help}");
+            b = b.help(help);
         }
-        out
+
+        let mut r = bct::render::Renderer::new();
+        r.to_string(&db, &b.build(), Path::new(path), Path::new(""))
     }
 }
 
@@ -250,57 +236,41 @@ impl Warnings {
     }
 }
 
-/// 1-based line and column, plus the byte offset the line starts at.
-fn locate(src: &str, offset: usize) -> (usize, usize, usize) {
-    let offset = offset.min(src.len());
-    let mut line_no = 1;
-    let mut line_start = 0;
-    for (i, b) in src.bytes().enumerate().take(offset) {
-        if b == b'\n' {
-            line_no += 1;
-            line_start = i + 1;
-        }
-    }
-    (line_no, src[line_start..offset].chars().count() + 1, line_start)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // What a `Diag` *is* is this crate's business and is asserted here. What
+    // it looks like drawn is `bct::render`'s, and is asserted there -- a test
+    // that pins the frame would be testing ariadne through two layers.
+
     #[test]
-    fn a_diagnostic_underlines_the_offending_run() {
-        let src = "scene 100 x 100 {\n    stack albedo:#ff8a65\n}\n";
+    fn a_diagnostic_carries_the_run_it_complains_about() {
+        let src = "scene {\n    stack { finish = { albedo = #ff8a65 } }\n}\n";
         let at = src.find("#ff8a65").unwrap();
         let d = Diag::new(Span::new(at, at + 7), "albedo is brighter than any real material");
-        let out = d.render("a.fui", src);
-        assert!(out.starts_with("a.fui:2:18: error: albedo is brighter"), "{out}");
-        assert!(out.contains("^^^^^^^"), "{out}");
-        // The caret line has to sit under the text it names, which is the one
-        // thing that makes this worth building rather than printing an offset.
-        let lines: Vec<&str> = out.lines().collect();
-        let text = lines[2].find("#ff8a65").unwrap();
-        let caret = lines[3].find('^').unwrap();
-        assert_eq!(text, caret, "{out}");
+
+        assert_eq!(d.level, Level::Error);
+        assert_eq!(d.span(), Span::new(at, at + 7));
+        assert_eq!(d.labels.len(), 1);
+        assert_eq!(d.labels[0].mark, Mark::Primary);
     }
 
     #[test]
-    fn notes_follow_the_caret() {
-        let d = Diag::new(Span::new(0, 1), "no").note("first").note("second");
-        let out = d.render("a.fui", "x\n");
-        assert!(out.contains("= note: first"), "{out}");
-        assert!(out.contains("= note: second"), "{out}");
-    }
+    fn a_second_span_is_secondary_and_the_first_stays_primary() {
+        // The case a single span could not state: a length here, an angle
+        // there, and neither of them alone says what went wrong.
+        let d = Diag::warning(Span::new(23, 27), "`w` is a length, and this adds an angle")
+            .about("an angle")
+            .and(Span::new(16, 20), "a length");
 
-    #[test]
-    fn a_near_miss_is_suggested_and_a_different_word_is_not() {
-        const SLOTS: &[&str] = &["attack", "release", "knee"];
-        let d = Diag::new(Span::default(), "x").did_you_mean("attak", SLOTS.iter().copied());
-        assert!(d.helps.iter().any(|h| h.contains("attack")), "{:?}", d.helps);
-        // `gain` is not a typo of anything here, and guessing would be worse
-        // than saying nothing.
-        let d = Diag::new(Span::default(), "x").did_you_mean("gain", SLOTS.iter().copied());
-        assert!(d.helps.is_empty(), "{:?}", d.helps);
+        assert_eq!(d.labels.len(), 2);
+        assert_eq!(d.labels[0].mark, Mark::Primary);
+        assert_eq!(d.labels[0].message, "an angle");
+        assert_eq!(d.labels[1].mark, Mark::Secondary);
+        assert_eq!(d.labels[1].message, "a length");
+        // The location a reader is sent to is the primary's.
+        assert_eq!(d.span(), Span::new(23, 27));
     }
 
     #[test]
@@ -308,59 +278,52 @@ mod tests {
         // rustc's split, and `bct::diagnostic`'s: a note says what else is
         // true, a help says what to do about it.
         let d = Diag::new(Span::new(0, 1), "no").note("this is why").help("try that");
-        let out = d.render("a.fui", "x\n");
-        assert!(out.contains("= note: this is why"), "{out}");
-        assert!(out.contains("= help: try that"), "{out}");
-        assert!(out.find("note:") < out.find("help:"), "{out}");
+        assert_eq!(d.notes, ["this is why"]);
+        assert_eq!(d.helps, ["try that"]);
     }
 
     #[test]
-    fn a_second_span_is_underlined_and_says_why() {
-        // The case `Diag` could not state: a length here, an angle there, and
-        // neither span alone says what went wrong.
-        let src = "stack {\n    w = 10px + 5deg\n}\n";
-        let angle = src.find("5deg").unwrap();
-        let length = src.find("10px").unwrap();
-        let d = Diag::warning(Span::new(angle, angle + 4), "`w` is a length, and this adds an angle")
-            .about("an angle")
-            .and(Span::new(length, length + 4), "a length");
-        let out = d.render("panel.fui", src);
-
-        // The location is the primary's, which is what an editor jumps to.
-        assert!(out.starts_with("panel.fui:2:16: warning: "), "{out}");
-        // Both runs are drawn, and told apart.
-        assert!(out.contains("^^^^ an angle"), "{out}");
-        assert!(out.contains("---- a length"), "{out}");
-        // The line is quoted once, however many labels sit on it.
-        assert_eq!(out.matches("w = 10px + 5deg").count(), 1, "{out}");
+    fn a_near_miss_is_suggested_and_a_different_word_is_not() {
+        const SLOTS: &[&str] = &["attack", "release", "knee"];
+        let d = Diag::new(Span::default(), "x").did_you_mean("attak", SLOTS.iter().copied());
+        assert_eq!(d.helps, ["did you mean `attack`?"]);
+        // `gain` is not a typo of anything here, and guessing would be worse
+        // than saying nothing.
+        let d = Diag::new(Span::default(), "x").did_you_mean("gain", SLOTS.iter().copied());
+        assert!(d.helps.is_empty(), "{:?}", d.helps);
     }
 
     #[test]
-    fn two_labels_on_two_lines_quote_both() {
-        let src = "a = 1\nb = 2\n";
-        let d = Diag::new(Span::new(0, 1), "these disagree")
-            .about("here")
-            .and(Span::new(6, 7), "and here");
-        let out = d.render("t.fui", src);
-        assert!(out.contains("1 | a = 1"), "{out}");
-        assert!(out.contains("2 | b = 2"), "{out}");
+    fn a_warning_says_so() {
+        assert_eq!(Diag::warning(Span::new(0, 1), "that is very dark").level, Level::Warning);
     }
 
     #[test]
-    fn the_gutter_is_wide_enough_for_the_widest_line_number() {
-        let src = "x\n".repeat(12);
-        let d = Diag::new(Span::new(0, 1), "first")
-            .and(Span::new(22, 23), "twelfth");
-        let out = d.render("t.fui", &src);
-        // A one-digit and a two-digit line number line up under one gutter.
-        assert!(out.contains("\n 1 | x"), "{out}");
-        assert!(out.contains("\n12 | x"), "{out}");
+    fn rendering_quotes_the_line_and_says_the_message() {
+        // A smoke test, not a format test: that the span, the source and the
+        // path reach the renderer at all.
+        let src = "scene {\n    radius = 15\n}\n";
+        let at = src.find("15").unwrap();
+        let out = Diag::new(Span::new(at, at + 2), "`radius` is a length")
+            .about("no unit")
+            .help("write the unit: `radius = 15px`")
+            .render("knob.fui", src);
+
+        assert!(out.contains("knob.fui"), "{out}");
+        assert!(out.contains("`radius` is a length"), "{out}");
+        assert!(out.contains("radius = 15"), "{out}");
+        assert!(out.contains("no unit"), "{out}");
+        assert!(out.contains("write the unit"), "{out}");
+        // Plain text: a string is read by a test, a log, or a window.
+        assert!(!out.contains('\u{1b}'), "{out}");
     }
 
     #[test]
-    fn a_warning_says_warning() {
-        let d = Diag::warning(Span::new(0, 1), "that is very dark");
-        assert!(d.render("a.fui", "x\n").starts_with("a.fui:1:1: warning: that is very dark"));
+    fn a_span_running_past_the_end_still_renders() {
+        // An unterminated string spans to EOF, which is not a range the
+        // renderer can quote unless it is clamped first.
+        let out = Diag::new(Span::new(2, 10_000), "unterminated").render("a.fui", "a\nbb\nccc\n");
+        assert!(out.contains("unterminated"), "{out}");
     }
 
     #[test]
@@ -383,14 +346,5 @@ mod tests {
         w.push(&Diag::warning(Span::new(0, 1), "too dark"), "a.fui", "xy\n");
         w.push(&Diag::warning(Span::new(1, 2), "too dark"), "a.fui", "xy\n");
         assert_eq!(w.take().len(), 2);
-    }
-
-    #[test]
-    fn a_span_running_past_the_line_does_not_bleed() {
-        let src = "a\nbb\nccc\n";
-        let d = Diag::new(Span::new(2, 100), "unterminated");
-        let out = d.render("a.fui", src);
-        assert!(out.contains("^^"), "{out}");
-        assert!(!out.contains("^^^"), "{out}");
     }
 }

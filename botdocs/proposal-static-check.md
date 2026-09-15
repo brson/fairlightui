@@ -525,11 +525,10 @@ Five landings, each useful alone, and landings 1 and 2 have no behaviour change 
 all — which is what makes this safe to do incrementally rather than as one
 1000-line commit.
 
-0. **Adopt `bct::diagnostic`'s shape.** *Done.* Independent of everything
-   below and useful on its own: `Diag` carries labelled spans and separates
-   notes from helps, and `did_you_mean` is `bct::suggest`'s. The renderer
-   stayed here -- see §9.1 for why, which is not what this proposal first
-   said.
+0. **Adopt `bct::diagnostic` and `bct::render`.** *Done.* Independent of
+   everything below and useful on its own: `Diag` carries labelled spans and
+   separates notes from helps, `did_you_mean` is `bct::suggest`'s, and the
+   drawing is `bct::render`'s. Two bugs in it fell out -- §9.1.
 
 1. **`schema.rs`, declared and asserted, nothing reading it.** *Done.* A test walks
    every element and checks the schema's names against `COMMON`/`OWN` and the
@@ -612,39 +611,37 @@ wants an accumulator, which `diagnostics!` writes.
 which has depended on it since 0.6.0. The crate is compiled today and nothing
 in the tree calls it.
 
-> **As built, and the proposal was wrong.** Landing zero is done and it took
-> the shape rather than the renderer. `Diag` gained labelled spans, primaries
-> and secondaries with their own messages, and notes kept apart from helps;
-> `did_you_mean` is `bct::suggest::closest` and the Levenshtein here is
-> deleted. The renderer stayed.
+> **As built.** Landing zero is done, and the renderer went with the rest.
+> `Diag` is `bct::diagnostic`'s shape without a database -- every complaint is
+> raised deep in a property reader that has a span and a string and no salsa
+> handle, about a hundred and fifty such places, so a `Diag` is built from
+> spans and `Diag::render` is the one place that needs a database, which it
+> makes and drops. `did_you_mean` is `bct::suggest::closest`. The drawing is
+> `bct::render`.
 >
-> Prototyping the switch is what settled it. `bct::render` writes the location
-> inside a box:
+> I nearly kept a private renderer over the frame's shape -- `,-[file:line:col]`
+> is not what an editor jumps to -- and that argument does not survive the
+> observation that an editor integration reads the structure and not the text.
+> The spans and the messages are the interface; the rendering is for a person
+> at a terminal, which is far too small a thing to fork over.
 >
-> ```text
-> Error: `radius` is a length, and this is a bare number
->    ,-[knob-30.fui:4:38]
-> ```
+> Adopting it found two silent holes in `bct::render`, both now fixed there:
 >
-> which reads well in a terminal and which **no editor's compile mode jumps
-> to**. `Diag::render` writes `knob-30.fui:4:38: error: ...`, which is rustc's
-> shape and which every one of them does. The loop this serves is save-and-look
-> with the viewer's stderr in a compilation buffer, and there is a
-> `fairlightui-mode.el` in this repository for exactly that loop, so the editor
-> wins.
+> - **A label with no message was not drawn at all** -- no underline, the
+>   source line quoted and left unmarked. ariadne renders a label only if it
+>   has a message, so `primary_span` and `secondary_span` had been no-ops since
+>   they were written. That is *most* diagnostics in a document language, where
+>   the headline has already said it.
+> - **Every note but the last was dropped**, and every help but the last.
+>   `Diagnostic` holds a `Vec` of each; ariadne's report holds one of each and
+>   `with_note` sets rather than appends. The out-of-range-albedo warning
+>   explains itself in three notes and was printing the third.
 >
-> Two lessons worth keeping. The capability wanted -- two labelled spans, and a
-> list of diagnostics rather than one -- is a property of the **data structure**
-> and was available without the renderer. And what is genuinely shareable
-> between a compiler and a document language turned out to be the shape and
-> thirty lines of edit distance; the rendering is language-specific in a way
-> this proposal did not credit, because what a diagnostic is *for* differs --
-> a compiler's is read in a terminal, a document language's is jumped to from
-> an editor and will eventually be drawn in a window.
->
-> `render` grew instead: one row of carets per label, `^` for a primary and `-`
-> for a secondary, each followed by its own message, and the source line quoted
-> once however many labels sit on it.
+> Neither would have been found by datalove, which supplies a message on every
+> label and rarely more than one note. That is the argument for sharing stated
+> better than the sharing itself: a second user is a second set of eyes on the
+> same code, and a private renderer would have left both bugs in place for the
+> language that does hit them.
 
 ### 9.2 What to copy but not share: the skeleton
 

@@ -343,10 +343,12 @@ fn an_albedo_outside_the_physical_range_is_repaired_and_reported() {
     let w = warnings(src);
     assert!(w.contains("more than fell on it"), "{w}");
     // The span is the finish the colour was written in, which is where the
-    // author edits.
+    // author edits. Naming the column is the point; the frame around it is
+    // `bct::render`'s and is asserted there.
     let col = src.rfind('{').unwrap() + 1;
-    assert!(w.contains(&format!("t.fui:1:{col}: warning:")), "{w}");
-    assert!(w.contains("^^^^^^^"), "{w}");
+    assert!(w.contains(&format!("t.fui:1:{col}")), "{w}");
+    assert!(w.contains('^'), "the run is not underlined: {w}");
+    assert!(w.to_lowercase().contains("warning"), "{w}");
 }
 
 #[test]
@@ -683,7 +685,7 @@ fn a_misspelled_material_is_repaired_and_reported() {
     );
     assert!(w.contains("no material named `anodized_aluminium`"), "{w}");
     assert!(w.contains("did you mean `anodised_aluminium`"), "{w}");
-    assert!(w.contains("warning:"), "{w}");
+    assert!(w.to_lowercase().contains("warning"), "{w}");
     assert!(w.contains("available:"), "{w}");
 }
 
@@ -824,7 +826,7 @@ fn a_palette_colour_that_is_not_paint_is_corrected_where_it_is_written() {
     let w = warnings("palette { oops = { albedo = #ff8a65 } }\nscene { size = (10px, 10px) }");
     assert!(w.contains("more than fell on it"), "{w}");
     assert!(w.contains("`emission`"), "{w}");
-    assert!(w.contains("warning:"), "{w}");
+    assert!(w.to_lowercase().contains("warning"), "{w}");
     // The same colour as a light is not a mistake at all: there is no ceiling
     // on how bright a lamp is.
     assert_eq!(
