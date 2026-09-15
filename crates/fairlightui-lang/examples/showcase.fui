@@ -193,7 +193,7 @@ let params = ({ slot = "atk", label = "ATK", unit = "ms", max = 100 }, { slot = 
 
 // Meters are outputs, not controls, so they run off the clock. A plugin
 // replaces these with a read from its own model.
-let meters = ({ label = "IN", accent = theme.accent_input, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4), 0, 1) }, { label = "GR", accent = theme.accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5), 0, 1) }, { label = "OUT", accent = theme.accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6), 0, 1) })
+let meters = ({ label = "IN", accent = theme.accent_input, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4rad), 0, 1) }, { label = "GR", accent = theme.accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5rad), 0, 1) }, { label = "OUT", accent = theme.accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6rad), 0, 1) })
 
 let db_scale = ({ text = "+20", at = 0 }, { text = "-20", at = 0.5 }, { text = "-60", at = 1 })
 

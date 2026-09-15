@@ -9,6 +9,7 @@ pub mod diag;
 pub mod doc;
 pub mod env;
 pub mod parse;
+pub mod check;
 pub mod props;
 pub mod schema;
 pub mod unit;

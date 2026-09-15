@@ -61,6 +61,13 @@ thrown away without a word. `50pct + 10px` is the same: `60pct`, which is not a
 quantity that exists. Confirmed by rendering `w = 10px + 5deg` and `w = 15px`
 and comparing — zero differing pixels.
 
+> **As built.** The pass found a live instance of this in `showcase.fui`:
+> `sin(t * 1.1rad + 0.4)`, five times over, adding a bare number to an angle
+> for a meter's phase offset. It drew correctly, because the runtime takes
+> whichever unit is there and that one was radians — which is to say the
+> document was right by accident and did not say what it meant. Written
+> `0.4rad` it is the same picture and now says so.
+
 Units are the language's sharpest type, since §1 of the syntax proposal made
 every unit written. They are also the only one nothing checks across an
 operator.
@@ -547,14 +554,16 @@ all — which is what makes this safe to do incrementally rather than as one
    pixel-identical. This is where the drift risk is closed, before anything
    depends on the schema being right.
 
-3. **The pass, reporting only.** *Next.* `synth.rs` and `check.rs` run after parse and
-   print diagnostics; nothing recovers and nothing is dropped, so a document
-   that loads today still loads. The acceptance bar is zero diagnostics on the
-   four documents, and the mixed-unit and untaken-branch cases in §1 producing
-   one each.
+3. **The pass, reporting only.** *Done,* as one `check.rs` rather than two
+   files -- this crate is flat and the split datalit wants at 1780 lines is
+   not worth it at 600. It runs after parse and files what it finds as
+   warnings; nothing recovers and nothing is dropped, so a document that
+   loaded yesterday loads today. The bar was zero diagnostics on the four
+   documents and one each on §1's cases; it found a fifth thing on the way,
+   which is in §1.2's family and was in `showcase.fui`.
 
-4. **Recovery and `--strict`.** Scopes wired to the schema's defaults, tests
-   moved to strict, the viewer left lax. §6 of the syntax proposal is discharged
+4. **Recovery and `--strict`.** *Next.* Scopes wired to the schema's defaults,
+   tests moved to strict, the viewer left lax. §6 of the syntax proposal is discharged
    here.
 
 Between 3 and 4 the pass is already worth having: it is a linter, and a linter

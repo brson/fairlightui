@@ -1,0 +1,939 @@
+//! What can be decided about a document without running it.
+//!
+//! Everything else in this crate checks a value at the moment it is read,
+//! which means a branch nobody took is never checked at all: `showcase.fui`
+//! has five pages behind one `if`, and page four's mistakes wait for the tab
+//! to be clicked. This walks the whole tree once, at load, and types the
+//! expressions rather than the values.
+//!
+//! # Bidirectional, and why it has to be
+//!
+//! Two judgments. [`synth`] infers a type from an expression; [`check`]
+//! verifies an expression against the [`Want`] a position declares, and falls
+//! back to synthesis for anything it has no rule of its own for -- the usual
+//! subsumption rule, and the thing that keeps it small.
+//!
+//! Synthesis alone cannot do it, because four of this language's constructs
+//! have no type until a property receives them:
+//!
+//! - **a bare name**: `center` is `Ident("center")` and nothing more until the
+//!   `Want::OneOf` it lands in says whether that is a word;
+//! - **a tagged call**: `bevel(2px)`'s tag set, arity and argument wants all
+//!   come from the position;
+//! - **a record in a paint position**: `{ albedo = #202020 }` synthesizes to a
+//!   record and the property wants a finish;
+//! - **an empty list**: `data = []` has no element type until something asks.
+//!
+//! And one where checking is not required but is much better: pushing a want
+//! into both arms of an `if` refuses the wrong one *at* the arm, rather than
+//! shrugging at the join.
+//!
+//! # `Unknown` is load-bearing
+//!
+//! A checker that reports something it is not sure of is worse than no
+//! checker: the first false positive on a document that draws correctly is the
+//! end of anyone reading its output. Every rule below is written so that
+//! [`Ty::Unknown`] on either side is silence.
+
+use crate::ast::{self, Expr, ExprKind, Item};
+use crate::diag::{Diag, Span};
+use crate::env::{FUNCTIONS, THEME_NAMES};
+use crate::schema::{self, Want};
+use crate::unit::Unit;
+
+/// What an expression is known to be.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ty {
+    Num(UnitOf),
+    Str,
+    Bool,
+    Colour,
+    Finish,
+    Range,
+    List(Box<Ty>),
+    Record(Vec<(String, Ty)>),
+    /// A bare name that resolved to nothing, carried so the position it lands
+    /// in can say whether it is a word.
+    Ident(String),
+    /// `bevel(2px)`, `vertical(own)`, `linear(90deg)`.
+    Tagged(String, Vec<Ty>),
+    /// Not decidable here, and never the subject of a diagnostic.
+    Unknown,
+}
+
+/// What a number is measured in, where that is known.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum UnitOf {
+    Known(Unit),
+    Unknown,
+}
+
+impl Ty {
+    fn num(u: Unit) -> Ty {
+        Ty::Num(UnitOf::Known(u))
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Ty::Num(UnitOf::Known(Unit::None)) => "a bare number".into(),
+            Ty::Num(UnitOf::Known(u)) => format!("a number in {}", u.as_str()),
+            Ty::Num(UnitOf::Unknown) => "a number".into(),
+            Ty::Str => "a string".into(),
+            Ty::Bool => "true or false".into(),
+            Ty::Colour => "a colour".into(),
+            Ty::Finish => "a finish".into(),
+            Ty::Range => "a range".into(),
+            Ty::List(_) => "a list".into(),
+            Ty::Record(_) => "a record".into(),
+            Ty::Ident(n) => format!("`{n}`"),
+            Ty::Tagged(n, _) => format!("`{n}(…)`"),
+            Ty::Unknown => "something this pass cannot work out".into(),
+        }
+    }
+
+    /// The type both of these are, or `Unknown` where they disagree.
+    fn join(self, other: Ty) -> Ty {
+        match (self, other) {
+            (a, b) if a == b => a,
+            // Two numbers of different units are still a number, and which
+            // unit is then nobody's business but the position's.
+            (Ty::Num(_), Ty::Num(_)) => Ty::Num(UnitOf::Unknown),
+            _ => Ty::Unknown,
+        }
+    }
+}
+
+/// Names in scope, and what they are.
+pub struct Scope<'a> {
+    model: &'a [(String, Ty)],
+    locals: Vec<(String, Ty)>,
+}
+
+impl<'a> Scope<'a> {
+    fn get(&self, name: &str) -> Option<&Ty> {
+        self.locals
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, t)| t)
+    }
+
+    fn push(&mut self, name: &str, t: Ty) {
+        self.locals.push((name.to_string(), t));
+    }
+
+    fn mark(&self) -> usize {
+        self.locals.len()
+    }
+
+    fn truncate(&mut self, n: usize) {
+        self.locals.truncate(n);
+    }
+
+    /// Every model slot's type joined, for `model[computed]`.
+    fn any_slot(&self) -> Ty {
+        let mut it = self.model.iter().map(|(_, t)| t.clone());
+        match it.next() {
+            None => Ty::Unknown,
+            Some(first) => it.fold(first, Ty::join),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Synthesis
+// ---------------------------------------------------------------------------
+
+/// The type of an expression, without being told what is wanted.
+pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
+    match &e.kind {
+        ExprKind::Num(_, u) => Ty::num(*u),
+        ExprKind::Bool(_) => Ty::Bool,
+        ExprKind::Hex(_) => Ty::Colour,
+
+        ExprKind::Str { holes, .. } => {
+            for h in holes {
+                synth(scope, h, out);
+            }
+            Ty::Str
+        }
+
+        ExprKind::Name(n) => match scope.get(n) {
+            Some(t) => t.clone(),
+            None if n == "t" => Ty::num(Unit::None),
+            // A name that resolved to nothing is not yet wrong: `dome` and
+            // `matte_plastic` are how a property is told which word it got.
+            None => Ty::Ident(n.clone()),
+        },
+
+        ExprKind::Field(base, name) => {
+            if let ExprKind::Name(root) = &base.kind
+                && scope.get(root).is_none()
+            {
+                if root == "theme" {
+                    return match THEME_NAMES.contains(&name.as_str()) {
+                        true => Ty::Finish,
+                        false => {
+                            out.push(
+                                Diag::new(e.span, format!("the theme has no `{name}`"))
+                                    .about("not a theme entry")
+                                    .did_you_mean(name, THEME_NAMES.iter().copied()),
+                            );
+                            Ty::Unknown
+                        }
+                    };
+                }
+                if root == "model" {
+                    return match scope.model.iter().find(|(k, _)| k == name) {
+                        Some((_, t)) => t.clone(),
+                        None => {
+                            out.push(
+                                Diag::new(e.span, format!("no model slot named `{name}`"))
+                                    .about("not a slot this document declares")
+                                    .did_you_mean(
+                                        name,
+                                        scope.model.iter().map(|(k, _)| k.as_str()),
+                                    ),
+                            );
+                            Ty::Unknown
+                        }
+                    };
+                }
+            }
+            match synth(scope, base, out) {
+                Ty::Record(fs) => match fs.iter().find(|(k, _)| k == name) {
+                    Some((_, t)) => t.clone(),
+                    None => {
+                        out.push(
+                            Diag::new(e.span, format!("no field `{name}` here"))
+                                .about("not a field of this record")
+                                .did_you_mean(name, fs.iter().map(|(k, _)| k.as_str())),
+                        );
+                        Ty::Unknown
+                    }
+                },
+                // A finish answers to the terms it is made of. `material` is
+                // not among them at runtime, so this says nothing about it
+                // rather than promising something the evaluator will refuse.
+                Ty::Finish if name == "albedo" || name == "emission" => Ty::Colour,
+                _ => Ty::Unknown,
+            }
+        }
+
+        ExprKind::Index(base, idx) => {
+            synth(scope, idx, out);
+            if let ExprKind::Name(root) = &base.kind
+                && root == "model"
+                && scope.get(root).is_none()
+            {
+                return scope.any_slot();
+            }
+            match synth(scope, base, out) {
+                Ty::List(t) => *t,
+                _ => Ty::Unknown,
+            }
+        }
+
+        ExprKind::Call(name, args) => call(scope, name, args, e.span, out),
+
+        ExprKind::List(xs) => {
+            let mut it = xs.iter().map(|x| synth(scope, x, out));
+            match it.next() {
+                None => Ty::List(Box::new(Ty::Unknown)),
+                Some(first) => Ty::List(Box::new(it.fold(first, Ty::join))),
+            }
+        }
+
+        ExprKind::Record(fs) => Ty::Record(
+            fs.iter().map(|(k, v)| (k.clone(), synth(scope, v, out))).collect(),
+        ),
+
+        ExprKind::Range(a, b) => {
+            synth(scope, a, out);
+            synth(scope, b, out);
+            Ty::Range
+        }
+
+        ExprKind::Unary(op, x) => {
+            let t = synth(scope, x, out);
+            match *op {
+                "-" => t,
+                _ => Ty::Bool,
+            }
+        }
+
+        ExprKind::Binary(op, a, b) => binary(scope, op, a, b, e.span, out),
+
+        ExprKind::Cond(c, a, b) => {
+            synth(scope, c, out);
+            let a = synth(scope, a, out);
+            let b = synth(scope, b, out);
+            a.join(b)
+        }
+    }
+}
+
+/// A call: a function from the closed set, or a tagged value.
+fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<Diag>) -> Ty {
+    if !FUNCTIONS.contains(&name) {
+        return Ty::Tagged(
+            name.to_string(),
+            args.iter().map(|a| synth(scope, a, out)).collect(),
+        );
+    }
+
+    let tys: Vec<Ty> = args.iter().map(|a| synth(scope, a, out)).collect();
+    let mut arity = |want: usize| {
+        if tys.len() != want {
+            out.push(
+                Diag::new(span, format!("`{name}` takes {want} arguments, given {}", tys.len()))
+                    .about("the wrong number of arguments"),
+            );
+        }
+    };
+    match name {
+        "format" | "indicator" => {}
+        "lerp" | "clamp" => arity(3),
+        "min" | "max" => arity(2),
+        _ => arity(1),
+    }
+
+    match name {
+        "format" => Ty::Str,
+        "indicator" => Ty::Finish,
+        // An angle in, a ratio out. The argument's want is the reason `sin`
+        // and `cos` stopped taking a bare number.
+        "sin" | "cos" => {
+            if let Some(a) = args.first() {
+                check(scope, a, &Want::Angle, "this", out);
+            }
+            Ty::num(Unit::None)
+        }
+        "sqrt" => Ty::num(Unit::None),
+        // The rest hand back what went in, measured the same way, which is
+        // what `lerp(-180deg, 180deg, t)` being an angle depends on.
+        _ => {
+            let unit = tys.iter().find_map(|t| match t {
+                Ty::Num(UnitOf::Known(u)) if *u != Unit::None => Some(UnitOf::Known(*u)),
+                Ty::Num(UnitOf::Unknown) => Some(UnitOf::Unknown),
+                _ => None,
+            });
+            Ty::Num(unit.unwrap_or(UnitOf::Known(Unit::None)))
+        }
+    }
+}
+
+/// An operator, and the unit arithmetic that goes with it.
+fn binary(
+    scope: &Scope<'_>,
+    op: &str,
+    a: &Expr,
+    b: &Expr,
+    span: Span,
+    out: &mut Vec<Diag>,
+) -> Ty {
+    let (x, y) = (synth(scope, a, out), synth(scope, b, out));
+
+    match op {
+        "and" | "or" | "==" | "!=" | "<" | "<=" | ">" | ">=" => return Ty::Bool,
+        // Scaling a finish or a colour turns its light down and is not
+        // arithmetic on a number.
+        "*" if matches!(x, Ty::Finish) || matches!(y, Ty::Finish) => return Ty::Finish,
+        "*" if matches!(x, Ty::Colour) || matches!(y, Ty::Colour) => return Ty::Colour,
+        "+" if x == Ty::Str && y == Ty::Str => return Ty::Str,
+        _ => {}
+    }
+
+    let (Ty::Num(ux), Ty::Num(uy)) = (&x, &y) else {
+        // One of them is not a number and this pass cannot say which rule was
+        // meant; the evaluator will, at the value.
+        return Ty::Unknown;
+    };
+
+    match op {
+        // A sum is of two of the same thing. Adding an angle to a length gave
+        // a length and threw the angle away, silently, because the rule was
+        // "take whichever unit is there".
+        "+" | "-" => match (ux, uy) {
+            (UnitOf::Known(p), UnitOf::Known(q)) if p != q => {
+                out.push(
+                    Diag::new(span, format!("{} and {} are not the same quantity", unit_of(*p), unit_of(*q)))
+                        .about(unit_of(*p))
+                        .and(b.span, unit_of(*q))
+                        .note(format!("`{op}` needs both sides measured the same way")),
+                );
+                Ty::Num(UnitOf::Unknown)
+            }
+            (UnitOf::Known(p), _) | (_, UnitOf::Known(p)) => Ty::num(*p),
+            _ => Ty::Num(UnitOf::Unknown),
+        },
+        // A quantity times a bare number is that quantity; two quantities
+        // multiplied is an area, which nothing here has a use for.
+        "*" => match (ux, uy) {
+            (UnitOf::Known(p), UnitOf::Known(q)) if *p != Unit::None && *q != Unit::None => {
+                out.push(
+                    Diag::new(span, format!("{} times {} is not a quantity this language has", unit_of(*p), unit_of(*q)))
+                        .about(unit_of(*p))
+                        .and(b.span, unit_of(*q))
+                        .note("a measurement is scaled by a bare number"),
+                );
+                Ty::Num(UnitOf::Unknown)
+            }
+            (UnitOf::Known(p), UnitOf::Known(q)) => Ty::num(pick(*p, *q)),
+            _ => Ty::Num(UnitOf::Unknown),
+        },
+        "/" => match (ux, uy) {
+            (UnitOf::Known(p), UnitOf::Known(q)) => Ty::num(pick(*p, *q)),
+            _ => Ty::Num(UnitOf::Unknown),
+        },
+        _ => Ty::Unknown,
+    }
+}
+
+fn pick(a: Unit, b: Unit) -> Unit {
+    match a {
+        Unit::None => b,
+        _ => a,
+    }
+}
+
+fn unit_of(u: Unit) -> &'static str {
+    match u {
+        Unit::None => "a bare number",
+        Unit::Px => "a length",
+        Unit::Pct => "a percentage",
+        Unit::Db => "a level in dB",
+        Unit::Deg | Unit::Rad => "an angle",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Checking
+// ---------------------------------------------------------------------------
+
+/// Verify an expression against what its position wants.
+pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec<Diag>) {
+    match (&e.kind, want) {
+        // Both arms of a conditional are in the position the whole is, so a
+        // bad one is refused where it is written rather than at the `if`.
+        (ExprKind::Cond(c, a, b), _) => {
+            synth(scope, c, out);
+            check(scope, a, want, name, out);
+            check(scope, b, want, name, out);
+        }
+
+        // A bare name is only a word once something says which words there are.
+        (ExprKind::Name(n), Want::OneOf(names)) if scope.get(n).is_none() => {
+            if !names.contains(&n.as_str()) {
+                out.push(
+                    Diag::new(e.span, format!("`{name}` has no setting `{n}`"))
+                        .about("not one of this property's settings")
+                        .did_you_mean(n, names.iter().copied())
+                        .note(format!("available: {}", names.join(" "))),
+                );
+            }
+        }
+
+        // A tagged call: the tag, the arity and each argument's own want all
+        // come from the position.
+        (ExprKind::Call(tag, args), Want::Profile) if !FUNCTIONS.contains(&tag.as_str()) => {
+            tagged(scope, tag, args, e.span, name, &[("bevel", Want::Length), ("groove", Want::Length)], out);
+        }
+        (ExprKind::Call(tag, args), Want::Travel) if !FUNCTIONS.contains(&tag.as_str()) => {
+            tagged(scope, tag, args, e.span, name, &[("vertical", Want::Length), ("horizontal", Want::Length)], out);
+        }
+        (ExprKind::Name(n), Want::Profile) if scope.get(n).is_none() => {
+            if n != "flat" && n != "dome" {
+                out.push(
+                    Diag::new(e.span, format!("`{name}` is flat, dome, bevel(w) or groove(w)"))
+                        .about("not a profile")
+                        .did_you_mean(n, ["flat", "dome", "bevel", "groove"]),
+                );
+            }
+        }
+
+        // A record where a finish is wanted is a finish written out.
+        (ExprKind::Record(fs), Want::Finish) => {
+            for (field, value) in fs {
+                match schema::FINISH.iter().find(|p| p.name == *field) {
+                    Some(p) => check(scope, value, &p.want, field, out),
+                    None => out.push(
+                        Diag::new(value.span, format!("a finish has no `{field}`"))
+                            .about("not a term of a surface")
+                            .did_you_mean(field, schema::FINISH.iter().map(|p| p.name))
+                            .note("a finish is `albedo`, `emission` and `material`, in any order"),
+                    ),
+                }
+            }
+        }
+
+        // A list in a position that says what its elements are.
+        (ExprKind::List(xs), Want::Records(fields)) => {
+            for x in xs {
+                match &x.kind {
+                    ExprKind::Record(fs) => {
+                        for (field, value) in fs {
+                            match fields.iter().find(|p| p.name == *field) {
+                                Some(p) => check(scope, value, &p.want, field, out),
+                                None => out.push(
+                                    Diag::new(value.span, format!("`{name}` has no `{field}`"))
+                                        .did_you_mean(field, fields.iter().map(|p| p.name)),
+                                ),
+                            }
+                        }
+                    }
+                    _ => {
+                        synth(scope, x, out);
+                    }
+                }
+            }
+        }
+        (ExprKind::List(xs), Want::Edges | Want::Pair) => {
+            let each = match want {
+                Want::Edges => Want::Length,
+                _ => Want::Dim,
+            };
+            for x in xs {
+                check(scope, x, &each, name, out);
+            }
+        }
+        (ExprKind::List(xs), Want::Outline) => {
+            if let [width, finish] = &xs[..] {
+                check(scope, width, &Want::Length, name, out);
+                check(scope, finish, &Want::Finish, name, out);
+            } else {
+                out.push(
+                    Diag::new(e.span, format!("`{name}` is a width and a finish"))
+                        .about("not a width and a finish")
+                        .note("`border = (1px, theme.bg_panel)`"),
+                );
+            }
+        }
+
+        // An empty list takes its element type from the position, so there is
+        // nothing to disagree with.
+        (ExprKind::List(xs), Want::List) if xs.is_empty() => {}
+
+        // Everything else: synthesize, and see whether it fits.
+        _ => {
+            let ty = synth(scope, e, out);
+            if let Err(d) = satisfies(want, &ty, name, e.span) {
+                out.push(d);
+            }
+        }
+    }
+}
+
+fn tagged(
+    scope: &Scope<'_>,
+    tag: &str,
+    args: &[Expr],
+    span: Span,
+    name: &str,
+    tags: &[(&str, Want)],
+    out: &mut Vec<Diag>,
+) {
+    let Some((_, arg_want)) = tags.iter().find(|(t, _)| *t == tag) else {
+        out.push(
+            Diag::new(span, format!("`{name}` has no form `{tag}(…)`"))
+                .about("not one of this property's forms")
+                .did_you_mean(tag, tags.iter().map(|(t, _)| *t))
+                .note(format!(
+                    "available: {}",
+                    tags.iter().map(|(t, _)| *t).collect::<Vec<_>>().join(" ")
+                )),
+        );
+        return;
+    };
+    for a in args {
+        // `own` is the one length only the layout knows.
+        if let ExprKind::Name(n) = &a.kind
+            && n == "own"
+        {
+            continue;
+        }
+        check(scope, a, arg_want, name, out);
+    }
+}
+
+/// Whether a synthesized type is one the position accepts.
+///
+/// The counterpart of `props::Props::read`, which asks the same question of a
+/// value. `Ty::Unknown` fits everything, on purpose.
+pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Diag> {
+    if matches!(ty, Ty::Unknown) {
+        return Ok(());
+    }
+    let no = |wanted: &str| {
+        Err(Diag::new(span, format!("`{name}` is {wanted}, and this is {}", ty.describe()))
+            .about(ty.describe()))
+    };
+    let number = |ok: &[Unit], wanted: &str| match ty {
+        Ty::Num(UnitOf::Unknown) => Ok(()),
+        Ty::Num(UnitOf::Known(u)) if ok.contains(u) => Ok(()),
+        _ => no(wanted),
+    };
+
+    match want {
+        Want::Ratio => number(&[Unit::None], "a number with no unit"),
+        Want::Length => number(&[Unit::Px], "a length"),
+        Want::Dim => number(&[Unit::Px, Unit::Pct], "a length"),
+        Want::Angle => number(&[Unit::Deg, Unit::Rad], "an angle"),
+        Want::Str => match ty {
+            // A bare name reads as its own text, which is how `label = MAIN`
+            // works and why this is not just `Ty::Str`.
+            Ty::Str | Ty::Ident(_) => Ok(()),
+            _ => no("a string"),
+        },
+        Want::Bool => match ty {
+            Ty::Bool => Ok(()),
+            _ => no("true or false"),
+        },
+        Want::Colour => match ty {
+            Ty::Colour => Ok(()),
+            _ => no("a colour"),
+        },
+        Want::Finish => match ty {
+            Ty::Finish => Ok(()),
+            Ty::Colour => Err(Diag::new(
+                span,
+                format!("`{name}` takes a finish, and this is a bare colour"),
+            )
+            .about("a colour")
+            .note(
+                "a colour says nothing about what it is for; a finish says: \
+                 `{ albedo = #3f3f3f }`, or `{ emission = #4fc3f7 * 6 }` for a light",
+            )),
+            _ => no("a finish"),
+        },
+        Want::Range => match ty {
+            Ty::Range => Ok(()),
+            _ => no("a range"),
+        },
+        Want::Edges | Want::Pair => match ty {
+            Ty::List(_) | Ty::Num(_) => Ok(()),
+            _ => no("one or more lengths"),
+        },
+        Want::List | Want::Records(_) => match ty {
+            Ty::List(_) => Ok(()),
+            _ => no("a list"),
+        },
+        Want::Material => match ty {
+            Ty::Ident(_) | Ty::Str => Ok(()),
+            _ => no("a material"),
+        },
+        Want::Ident => match ty {
+            Ty::Ident(_) => Ok(()),
+            _ => no("a name"),
+        },
+        Want::OneOf(names) => match ty {
+            Ty::Ident(n) if names.contains(&n.as_str()) => Ok(()),
+            Ty::Ident(_) | Ty::Str => no(&format!("one of {}", names.join(", "))),
+            _ => no("a name"),
+        },
+        Want::Profile | Want::Travel | Want::Grain => match ty {
+            Ty::Ident(_) | Ty::Tagged(..) => Ok(()),
+            _ => no("a name or a call"),
+        },
+        Want::Outline => match ty {
+            Ty::List(_) => Ok(()),
+            _ => no("a width and a finish"),
+        },
+        Want::Refused(why) => Err(Diag::new(span, *why).about("not painted this way")),
+        // The document's business, not the element's.
+        Want::Slot | Want::Payload => Ok(()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The walk
+// ---------------------------------------------------------------------------
+
+/// Check a whole document, and hand back everything it found.
+///
+/// Reporting only: nothing here refuses a frame or drops a property. See §5 of
+/// `botdocs/proposal-static-check.md` for what recovery will do with these.
+pub fn document(ast: &ast::Document) -> Vec<Diag> {
+    let mut out = Vec::new();
+
+    // The model's slots are typed by the literals they are declared with,
+    // which is what makes everything downstream of `model.x` decidable.
+    let empty: Vec<(String, Ty)> = Vec::new();
+    let mut model: Vec<(String, Ty)> = Vec::new();
+    for (name, init, _) in &ast.model {
+        let scope = Scope { model: &empty, locals: Vec::new() };
+        let t = synth(&scope, init, &mut out);
+        model.push((name.clone(), t));
+    }
+
+    let mut scope = Scope { model: &model, locals: Vec::new() };
+
+    for (name, e) in &ast.palette {
+        check(&scope, e, &Want::Finish, name, &mut out);
+        scope.push(name, Ty::Finish);
+    }
+    for (name, e) in &ast.lets {
+        let t = synth(&scope, e, &mut out);
+        scope.push(name, t);
+    }
+    for p in &ast.lighting {
+        if let Some(spec) = schema::LIGHTING.iter().find(|s| s.name == p.name) {
+            check(&scope, &p.value, &spec.want, &p.name, &mut out);
+        }
+    }
+
+    if let Some(scene) = &ast.scene {
+        element_props(&scope, "scene", &scene.props, &mut out);
+        items(&mut scope, &scene.body, &mut out);
+    }
+    out
+}
+
+fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
+    let mark = scope.mark();
+    for item in body {
+        match item {
+            Item::Let(name, e) => {
+                let t = synth(scope, e, out);
+                scope.push(name, t);
+            }
+            Item::Element(e) => {
+                element_props(scope, &e.name, &e.props, out);
+                items(scope, &e.body, out);
+            }
+            // Both arms, which is the whole point: a page behind an `if` is
+            // checked at load rather than when the tab is clicked.
+            Item::If { cond, then, otherwise } => {
+                synth(scope, cond, out);
+                items(scope, then, out);
+                items(scope, otherwise, out);
+            }
+            Item::For { index, binding, seq, body, .. } => {
+                let each = match synth(scope, seq, out) {
+                    Ty::List(t) => *t,
+                    Ty::Range => Ty::num(Unit::None),
+                    _ => Ty::Unknown,
+                };
+                let inner = scope.mark();
+                if let Some(i) = index {
+                    scope.push(i, Ty::num(Unit::None));
+                }
+                scope.push(binding, each);
+                items(scope, body, out);
+                scope.truncate(inner);
+            }
+        }
+    }
+    scope.truncate(mark);
+}
+
+fn element_props(scope: &Scope<'_>, element: &str, props: &[ast::Prop], out: &mut Vec<Diag>) {
+    // An element nobody knows, or a property it does not have, is `build.rs`'s
+    // complaint and is already made where the element is built. Saying it
+    // twice would be noise.
+    let Some(spec) = schema::element_spec(element) else { return };
+    for p in props {
+        let Some(declared) = spec.prop(&p.name) else { continue };
+        check(scope, &p.value, &declared.want, &p.name, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything this pass has to say about a document.
+    fn found(src: &str) -> Vec<String> {
+        let ast = crate::parse::parse(src).unwrap_or_else(|d| panic!("{}", d.render("t.fui", src)));
+        document(&ast).iter().map(|d| d.render("t.fui", src)).collect()
+    }
+
+    fn one(src: &str) -> String {
+        let all = found(src);
+        assert_eq!(all.len(), 1, "wanted one complaint, got {}:\n{}", all.len(), all.join("\n"));
+        all.into_iter().next().expect("checked by the caller")
+    }
+
+    /// The bar this pass has to clear before it is worth having: the four
+    /// documents in the tree draw correctly, so it must say nothing about
+    /// them. A checker that cries wolf on working documents is not read.
+    #[test]
+    fn the_checked_in_documents_are_quiet() {
+        for path in [
+            "examples/swatches.fui",
+            "examples/compressor.fui",
+            "examples/showcase.fui",
+            "../../uilib/knob-30.fui",
+        ] {
+            let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+            let src = std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}"));
+            let all = found(&src);
+            assert!(all.is_empty(), "{path} is clean and this pass complained:\n{}", all.join("\n"));
+        }
+    }
+
+    /// §1.1: a branch nobody took, which nothing checked before.
+    #[test]
+    fn a_branch_that_is_false_at_load_is_still_checked() {
+        let out = one(
+            "model { page = 0 }\n\
+             scene {\n\
+             \x20   size = (10px, 10px)\n\
+             \x20   if model.page == 1 { stack { radius = 4 } }\n\
+             }\n",
+        );
+        assert!(out.contains("`radius` is a length"), "{out}");
+        assert!(out.contains("bare number"), "{out}");
+    }
+
+    /// And a `for` body over a list that happens to be empty.
+    #[test]
+    fn a_loop_body_is_checked_without_running_it() {
+        let out = one(
+            "let xs = []\n\
+             scene {\n\
+             \x20   size = (10px, 10px)\n\
+             \x20   for x in xs { stack { gap = 1 } }\n\
+             }\n",
+        );
+        assert!(out.contains("`gap` is a length"), "{out}");
+    }
+
+    /// §1.2: an angle added to a length, which drew fifteen pixels.
+    #[test]
+    fn a_length_and_an_angle_are_not_added() {
+        let out = one("scene { size = (10px, 10px)\n  stack { w = 10px + 5deg } }\n");
+        assert!(out.contains("not the same quantity"), "{out}");
+        // Both spans, each saying what it is. This is the diagnostic the
+        // second label exists for.
+        assert!(out.contains("a length"), "{out}");
+        assert!(out.contains("an angle"), "{out}");
+    }
+
+    #[test]
+    fn a_percentage_and_a_length_are_not_added() {
+        let out = one("scene { size = (10px, 10px)\n  stack { w = 50pct + 10px } }\n");
+        assert!(out.contains("not the same quantity"), "{out}");
+    }
+
+    #[test]
+    fn a_length_times_a_length_is_not_a_length() {
+        let out = one("scene { size = (10px, 10px)\n  stack { w = 10px * 2px } }\n");
+        assert!(out.contains("not a quantity this language has"), "{out}");
+    }
+
+    /// The arithmetic that has to keep working, or the pass is unusable.
+    #[test]
+    fn the_arithmetic_a_document_actually_writes_is_quiet() {
+        assert!(found(
+            "model { pos = 0.35, az = 0.5 }\n\
+             let angle = -240deg + model.pos * 300deg\n\
+             let level = sin(t * 0.6rad) * 0.5 + 0.5\n\
+             lighting { key_azimuth = lerp(-180deg, 180deg, model.az) }\n\
+             scene {\n\
+             \x20   size = (30px, 30px)\n\
+             \x20   stack { w = 100px * 1.28; gap = (1 + 1) * 2px; dim = (1 + 1) / 4 }\n\
+             }\n"
+        )
+        .is_empty());
+    }
+
+    /// A want pushed into both arms lands on the arm that is wrong, rather
+    /// than shrugging at the join.
+    #[test]
+    fn a_conditional_is_checked_arm_by_arm() {
+        let out = one(
+            "model { on = true }\n\
+             scene { size = (10px, 10px)\n\
+             \x20 stack { finish = if model.on { theme.accent_input } else { #202020 } } }\n",
+        );
+        assert!(out.contains("bare colour"), "{out}");
+        // At the literal, not at the whole conditional: the column is where
+        // `#202020` starts, which is 62 on that line.
+        assert!(out.contains("t.fui:3:62"), "{out}");
+    }
+
+    /// A bare name is a word only where the position says which words exist.
+    #[test]
+    fn a_setting_is_checked_against_the_set_the_schema_declares() {
+        let out = one("scene { size = (10px, 10px)\n  row { justify = middle } }\n");
+        assert!(out.contains("has no setting `middle`"), "{out}");
+        assert!(out.contains("available: start center end space_between"), "{out}");
+        // And a name that is a setting elsewhere is still wrong here.
+        assert!(found("scene { size = (10px, 10px)\n  row { justify = center } }\n").is_empty());
+        let out = one("scene { size = (10px, 10px)\n  row { justify = stretch } }\n");
+        assert!(out.contains("has no setting `stretch`"), "{out}");
+    }
+
+    /// A tagged call's tag, and its argument's own want.
+    #[test]
+    fn a_tagged_value_is_checked_by_tag_and_by_argument() {
+        let out = one("scene { size = (10px, 10px)\n  stack { profile = bevel(2) } }\n");
+        assert!(out.contains("is a length"), "{out}");
+        let out = one("scene { size = (10px, 10px)\n  stack { profile = chamfer(2px) } }\n");
+        assert!(out.contains("no form `chamfer"), "{out}");
+        // `own` is the length only the layout knows, and is not a mistake.
+        assert!(found(
+            "model { x = 0.5 }\nscene { size = (10px, 10px)\n  \
+             stack { id = s; bind = model.x; travel = horizontal(own) } }\n"
+        )
+        .is_empty());
+    }
+
+    /// A record in a paint position is a finish written out.
+    #[test]
+    fn a_finish_written_out_is_checked_field_by_field() {
+        let out = one(
+            "scene { size = (10px, 10px)\n  stack { finish = { glow = #4fc3f7 } } }\n",
+        );
+        assert!(out.contains("a finish has no `glow`"), "{out}");
+        let out = one(
+            "scene { size = (10px, 10px)\n  stack { finish = { albedo = 4px } } }\n",
+        );
+        assert!(out.contains("is a colour"), "{out}");
+    }
+
+    /// A slot and a theme entry that do not exist, found without a frame.
+    #[test]
+    fn a_name_that_resolves_to_nothing_is_named() {
+        let out = one("model { attack = 0.1 }\nscene { size = (10px, 10px)\n  \
+                       stack { dim = model.attak } }\n");
+        assert!(out.contains("no model slot named `attak`"), "{out}");
+        assert!(out.contains("did you mean `attack`?"), "{out}");
+
+        let out = one("scene { size = (10px, 10px)\n  stack { finish = theme.bg_pannel } }\n");
+        assert!(out.contains("the theme has no `bg_pannel`"), "{out}");
+    }
+
+    /// A table of records gives its binding a type, so the body is checkable
+    /// without running the loop once.
+    #[test]
+    fn a_for_over_a_table_types_its_binding() {
+        let out = one(
+            "let rows = [{ w = 4px, label = \"a\" }, { w = 6px, label = \"b\" }]\n\
+             scene { size = (10px, 10px)\n\
+             \x20 for r in rows { stack { gap = r.label } } }\n",
+        );
+        assert!(out.contains("`gap` is a length"), "{out}");
+
+        // And the field that is there is fine.
+        assert!(found(
+            "let rows = [{ w = 4px }]\n\
+             scene { size = (10px, 10px)\n  for r in rows { stack { gap = r.w } } }\n"
+        )
+        .is_empty());
+    }
+
+    /// Nothing is said about what cannot be worked out.
+    #[test]
+    fn an_undecidable_expression_is_left_alone() {
+        // A slot indexed by a computed name joins to whatever the slots agree
+        // on, and to nothing when they do not.
+        assert!(found(
+            "model { a = 1px, b = \"x\" }\n\
+             let k = \"a\"\n\
+             scene { size = (10px, 10px)\n  stack { gap = model[k] } }\n"
+        )
+        .is_empty());
+    }
+}

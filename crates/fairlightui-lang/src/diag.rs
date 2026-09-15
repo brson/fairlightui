@@ -114,6 +114,15 @@ impl Diag {
         Diag { level: Level::Warning, ..Diag::new(span, message) }
     }
 
+    /// The same complaint, at a level that does not cost the frame.
+    ///
+    /// For a pass that reports what it found and repairs nothing: the labels,
+    /// the notes and the helps are the point, and only the severity changes.
+    pub fn lowered(mut self) -> Self {
+        self.level = Level::Warning;
+        self
+    }
+
     /// The primary span, which is what most of the language reads off a
     /// diagnostic and what its location names.
     pub fn span(&self) -> Span {

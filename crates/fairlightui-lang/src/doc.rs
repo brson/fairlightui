@@ -203,6 +203,14 @@ impl Document {
             self.model.set(name, v);
         }
 
+        // What can be decided without running the document, decided once.
+        // Reporting only: these are warnings whatever they are about, because
+        // nothing recovers from them yet and a document that loaded yesterday
+        // has to load today. See `botdocs/proposal-static-check.md` §5.
+        for d in crate::check::document(&self.ast) {
+            self.warn(d.lowered());
+        }
+
         // The same three steps a frame takes, in the same order, so that what
         // is checked here is what will run later.
         let seed = {
