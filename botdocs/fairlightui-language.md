@@ -466,6 +466,10 @@ The full set: `key_azimuth` `key_elevation` `key_intensity` `ambient`
 `exposure` `specular` `relief` `ao_strength` `ao_radius` `bloom_strength`
 `bloom_threshold` `bloom_radius` `normalize`.
 
+A field the rig does not have, or one whose value will not read, costs that
+field and not the frame: it is lit as though the line were not there, and the
+complaint arrives at load like any other. §8.4.
+
 **A rig field may read the model**, which is what makes the shading chain
 something a document drives rather than something a host wires up:
 

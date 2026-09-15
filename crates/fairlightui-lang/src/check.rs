@@ -38,7 +38,7 @@
 use crate::ast::{self, Expr, ExprKind, Item};
 use crate::diag::{Diag, Span};
 use crate::env::{FUNCTIONS, THEME_NAMES};
-use crate::schema::{self, Want};
+use crate::schema::{self, PropSpec, Want};
 use crate::unit::Unit;
 
 /// What an expression is known to be.
@@ -494,11 +494,22 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             for x in xs {
                 match &x.kind {
                     ExprKind::Record(fs) => {
+                        for declared in fields.iter() {
+                            if matches!(declared.default, schema::Default_::Required { .. })
+                                && !fs.iter().any(|(k, _)| k == declared.name)
+                            {
+                                out.push(
+                                    Diag::new(x.span, format!("`{name}` needs `{}`", declared.name))
+                                        .about(format!("`{}` is not written here", declared.name)),
+                                );
+                            }
+                        }
                         for (field, value) in fs {
                             match fields.iter().find(|p| p.name == *field) {
                                 Some(p) => check(scope, value, &p.want, field, out),
                                 None => out.push(
                                     Diag::new(value.span, format!("`{name}` has no `{field}`"))
+                                        .about("not a field of one of these")
                                         .did_you_mean(field, fields.iter().map(|p| p.name)),
                                 ),
                             }
@@ -575,6 +586,13 @@ fn tagged(
         );
         return;
     };
+    if args.len() > 1 {
+        out.push(
+            Diag::new(span, format!("`{tag}` takes one argument, given {}", args.len()))
+                .about("too many arguments")
+                .note(format!("`{name} = {tag}(…)` is a name and one measurement")),
+        );
+    }
     for a in args {
         // `own` is the one length only the layout knows.
         if let ExprKind::Name(n) = &a.kind
@@ -646,8 +664,13 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
             // `props::bounds`'s words, so the two count as one complaint.
             _ => no("a range like `0 .. 1`"),
         },
+        // A square written as one number is still a length, so the unit is
+        // held to the same rule it is inside a list.
         Want::Edges | Want::Pair => match ty {
-            Ty::List(_) | Ty::Num(_) => Ok(()),
+            Ty::List(_) => Ok(()),
+            Ty::Num(UnitOf::Unknown) => Ok(()),
+            Ty::Num(UnitOf::Known(u)) if *u == Unit::Px || *u == Unit::Pct => Ok(()),
+            Ty::Num(_) => no("a length"),
             _ => no("one or more lengths"),
         },
         Want::List | Want::Records(_) => match ty {
@@ -717,10 +740,9 @@ pub fn document(ast: &ast::Document) -> Vec<Diag> {
         let t = synth(&scope, e, &mut out);
         scope.push(name, t);
     }
-    for p in &ast.lighting {
-        if let Some(spec) = schema::LIGHTING.iter().find(|s| s.name == p.name) {
-            check(&scope, &p.value, &spec.want, &p.name, &mut out);
-        }
+    fields(&scope, &ast.lighting, schema::LIGHTING, "the rig has no", &mut out);
+    for (_, props, _) in &ast.materials {
+        fields(&scope, props, schema::MATERIAL, "a material has no", &mut out);
     }
 
     if let Some(scene) = &ast.scene {
@@ -728,6 +750,37 @@ pub fn document(ast: &ast::Document) -> Vec<Diag> {
         items(&mut scope, &scene.body, &mut out);
     }
     out
+}
+
+/// The fields of a block that is not an element: the rig, and a material.
+///
+/// Neither has a `Props`, so neither went through the walk that checks an
+/// element's properties -- which meant a misspelt rig field or material field
+/// was a frame's complaint and nothing else's, with no diagnostic at load and
+/// none at all for a `materials` block, which the pass did not visit.
+fn fields(
+    scope: &Scope<'_>,
+    props: &[ast::Prop],
+    declared: &'static [PropSpec],
+    missing: &str,
+    out: &mut Vec<Diag>,
+) {
+    let names: Vec<&str> = declared.iter().map(|s| s.name).collect();
+    for p in props {
+        match declared.iter().find(|s| s.name == p.name) {
+            Some(spec) => check(scope, &p.value, &spec.want, &p.name, out),
+            // The same sentence `doc.rs` uses, so the two are one complaint.
+            None => out.push(
+                Diag::new(p.name_span, format!("{missing} `{}`", p.name))
+                    .about(match missing.starts_with("the rig") {
+                        true => "not a field of the rig",
+                        false => "not a field of a material",
+                    })
+                    .did_you_mean(&p.name, names.iter().copied())
+                    .note(format!("available: {}", names.join(" "))),
+            ),
+        }
+    }
 }
 
 fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {

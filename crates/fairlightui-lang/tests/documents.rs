@@ -755,20 +755,21 @@ fn a_broken_frame_keeps_the_last_good_picture() {
     // A document that evaluates cleanly at t=0 and runs off the end of its
     // list later, which is a genuine mid-frame failure rather than a
     // simulated one.
-    // The rig, because the set of things that cost a frame has shrunk: an
-    // element that will not build is drawn as a placeholder now, so what is
-    // left at frame scope is the parts no subtree owns. `lighting` is
-    // evaluated per frame like everything else, and running off the end of a
-    // list there is a genuine mid-frame failure rather than a simulated one.
+    // The scene's own `size`, because the set of things that cost a frame has
+    // shrunk twice over: an element that will not build is a placeholder now,
+    // and a rig field that will not read is left at its default. What is left
+    // is the parts no subtree owns and nothing can stand in for -- the
+    // viewport the host opens at is one, and running off the end of a list
+    // while computing it is a genuine mid-frame failure rather than a
+    // simulated one.
     use fairlightui_lang::Hosted;
     let host = Hosted::new(
         Document::parse(
             "t.fui",
             r#"
-let xs = [0.14, 0.2]
-lighting { ambient = xs[floor(t)] }
+let xs = [100px, 120px]
 scene {
-    size = (100px, 100px)
+    size = (xs[floor(t)], 100px)
     stack { size = (10px, 10px); finish = { albedo = #3f3f3f } }
 }
 "#,
@@ -788,13 +789,11 @@ scene {
     // good picture stays on screen rather than the window going blank.
     assert_eq!(after.display.snapshot(), good.display.snapshot(), "the picture should hold");
 
-    // And it recovers, rather than latching. The display list is the same
-    // either side of the bad frame -- it is the rig that moved -- so what
-    // says the frame is a real one is the light it was drawn by.
+    // And it recovers, rather than latching.
     let recovered = host.frame(1.0, &mut m);
     assert!(host.error().is_none());
-    assert_eq!(recovered.lighting.ambient, 0.2);
-    assert_eq!(good.lighting.ambient, 0.14);
+    assert_eq!(recovered.display.viewport.w, 120.0);
+    assert_eq!(good.display.viewport.w, 100.0);
 }
 
 #[test]
@@ -1038,15 +1037,20 @@ scene {
 
 #[test]
 fn a_rig_typo_is_still_caught_at_load() {
-    // The rig is evaluated per frame now, so without the seed pass a
-    // misspelled field would wait until the first frame to say so.
-    let Err(e) =
-        Document::parse("t.fui", "lighting { ambeint = 0.2 }\nscene { size = (10px, 10px) }")
-    else {
-        panic!("a misspelled rig field should not load");
+    // The rig is evaluated per frame, so without the pass over it a misspelled
+    // field would wait until the first frame to say so. It is a field-scope
+    // repair now -- the frame is lit as though the line were not there -- so
+    // it is strict that turns it back into a refusal.
+    let src = "lighting { ambeint = 0.2 }\nscene { size = (10px, 10px) }";
+    let Err(e) = Document::parse_strict("t.fui", src) else {
+        panic!("a misspelled rig field should not load under strict");
     };
     assert!(e.contains("the rig has no `ambeint`"), "{e}");
     assert!(e.contains("ambient"), "it should suggest the real one: {e}");
+
+    // And lax draws, with the rig it had.
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc.lighting().ambient, fairlightui_core::lighting::Lighting::STUDIO.ambient);
 }
 
 #[test]
@@ -1565,6 +1569,92 @@ fn the_check_pass_still_catches_what_it_was_built_for() {
     ] {
         let Err(e) = Document::parse_strict("t.fui", src) else {
             panic!("accepted a document that is wrong:\n{src}");
+        };
+        assert!(e.contains(wanted), "{src}\nwanted `{wanted}`, got:\n{e}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The two blocks that are not elements, and four smaller holes
+// ---------------------------------------------------------------------------
+
+/// The rig and a material recover like everything else.
+///
+/// They were the last two blocks outside the pass: a misspelt field in either
+/// was a hard load failure with no diagnostic at load and nothing to be strict
+/// about, while every other block in the language drew and reported.
+#[test]
+fn the_rig_and_a_material_are_repaired_like_anything_else() {
+    use fairlightui_core::lighting::Lighting;
+    for (src, wanted) in [
+        ("lighting { ambeint = 0.2 }\nscene { size = (10px, 10px) }", "the rig has no `ambeint`"),
+        ("lighting { ambient = 5px }\nscene { size = (10px, 10px) }", "`ambient` is a number"),
+        (
+            "materials { m = { roughnes = 1.0 } }\nscene { size = (10px, 10px) }",
+            "a material has no `roughnes`",
+        ),
+        (
+            "materials { m = { roughness = 5px } }\nscene { size = (10px, 10px) }",
+            "`roughness` is a number",
+        ),
+    ] {
+        // Lax draws it, once, with the field left as it was.
+        let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        let ws = doc.take_warnings();
+        assert_eq!(ws.len(), 1, "{src}\n{}", ws.concat());
+        assert!(ws[0].contains(wanted), "{src}\n{}", ws[0]);
+
+        // Strict refuses it.
+        assert!(Document::parse_strict("t.fui", src).is_err(), "strict took it: {src}");
+    }
+
+    // And a rig that is left alone is the studio rig.
+    let doc = Document::parse("t.fui", "lighting { ambeint = 0.2 }\nscene { size = (10px,10px) }")
+        .unwrap();
+    assert_eq!(doc.lighting().ambient, Lighting::STUDIO.ambient);
+}
+
+/// A warning raised while a placeholder is built is not thrown away.
+///
+/// The placeholder reads the failed element's own bag to find the box it would
+/// have had, and those readers warn -- but the bag was drained before it ran,
+/// so what they said went nowhere. Lost in lax, and invisible to `--strict`.
+#[test]
+fn what_the_placeholder_notices_is_still_reported() {
+    let src = "scene { size = (100px, 100px); path { size = (1px, 2px, 3px) } }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = FixedMetrics::default();
+    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
+
+    let ws = doc.take_warnings().concat();
+    assert!(ws.contains("needs a `d`"), "{ws}");
+    assert!(ws.contains("`size`"), "the three-element size went unreported:\n{ws}");
+    assert!(Document::parse_strict("t.fui", src).is_err());
+}
+
+/// Four smaller holes the pass had.
+#[test]
+fn the_pass_counts_arguments_and_required_fields() {
+    for (src, wanted) in [
+        // A tagged call took any number of arguments and dropped the rest.
+        (
+            "scene { size = (10px,10px); stack { profile = bevel(2px, 3px) } }",
+            "`bevel` takes one argument",
+        ),
+        // A record in a list must carry the fields it has to have.
+        (
+            r#"scene { size = (10px,10px); stereo_meter { marks = [{ text = "a" }] } }"#,
+            "`marks` needs `at`",
+        ),
+        // A square is a length, so an angle is not one -- this used to reach a
+        // panic, then a frame-time warning, and is decidable at load.
+        ("scene { size = (10px,10px); stack { size = 40deg } }", "`size` is a length"),
+        ("scene { size = (10px,10px); stack { padding = 2deg } }", "`padding` is a length"),
+    ] {
+        let Err(e) = Document::parse_strict("t.fui", src) else {
+            panic!("accepted: {src}");
         };
         assert!(e.contains(wanted), "{src}\nwanted `{wanted}`, got:\n{e}");
     }

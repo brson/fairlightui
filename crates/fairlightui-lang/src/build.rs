@@ -637,12 +637,12 @@ fn stereo_meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> 
             let mut out = Vec::with_capacity(xs.len());
             for x in &xs {
                 let text = x.field("text").ok_or_else(|| {
-                    Diag::new(span, "a mark is `{ text: \"..\" at: 0.5 }`")
+                    Diag::new(span, "a mark is `{ text = \"..\", at = 0.5 }`")
                 })?;
                 let at = x
                     .field("at")
                     .and_then(|v| v.as_num())
-                    .ok_or_else(|| Diag::new(span, "a mark is `{ text: \"..\" at: 0.5 }`"))?;
+                    .ok_or_else(|| Diag::new(span, "a mark is `{ text = \"..\", at = 0.5 }`"))?;
                 out.push((Str::from(text.display()), at));
             }
             out

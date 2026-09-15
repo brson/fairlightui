@@ -560,6 +560,13 @@ all — which is what makes this safe to do incrementally rather than as one
    pixel-identical. This is where the drift risk is closed, before anything
    depends on the schema being right.
 
+   > The rig and the material table were the half of this that did not land
+   > when the rest did, and were found by a review rather than noticed. They
+   > have their own vocabulary and types from the schema now and recover like
+   > everything else, and the drift the delay cost -- `key_intensity` declared
+   > `1.0509` against `Lighting::STUDIO`'s `1.0509038` -- is pinned by a test
+   > that holds every one of the twelve to it.
+
 3. **The pass, reporting only.** *Done,* as one `check.rs` rather than two
    files -- this crate is flat and the split datalit wants at 1780 lines is
    not worth it at 600. It runs after parse and files what it finds as

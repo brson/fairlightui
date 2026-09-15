@@ -386,11 +386,15 @@ pub const ELEMENTS: &[ElementSpec] = &[
 // The blocks that are not elements
 // ---------------------------------------------------------------------------
 
-/// The rig. `doc.rs::rig` reads these with three closures of its own today.
+/// The rig.
+///
+/// The defaults are `Lighting::STUDIO`'s, and a test holds them to it: a
+/// document that omits `lighting` gets the studio rig, so a default here that
+/// disagreed would describe a rig nobody has. `key_intensity` did.
 pub const LIGHTING: &[PropSpec] = &[
     prop("key_azimuth", Want::Angle, Default_::Angle(-25.0, Unit::Deg)),
     prop("key_elevation", Want::Angle, Default_::Angle(55.0, Unit::Deg)),
-    prop("key_intensity", Want::Ratio, Default_::Ratio(1.0509)),
+    prop("key_intensity", Want::Ratio, Default_::Ratio(1.0509038)),
     prop("ambient", Want::Ratio, Default_::Ratio(0.14)),
     prop("exposure", Want::Ratio, Default_::Ratio(1.0)),
     prop("specular", Want::Ratio, Default_::Ratio(1.0)),
@@ -832,5 +836,34 @@ mod tests {
         let doc = Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}\n{src}"));
         let mut m = FixedMetrics::default();
         doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}\n{src}")).display.snapshot()
+    }
+
+    /// The rig's declared defaults are the rig a document without a `lighting`
+    /// block gets.
+    ///
+    /// Two tables of the same numbers, so they drift: this one said
+    /// `key_intensity` was `1.0509` where `Lighting::STUDIO` says
+    /// `1.0509038`, and nothing noticed.
+    #[test]
+    fn the_rigs_defaults_are_the_studio_rig() {
+        use fairlightui_core::lighting::Lighting;
+        let studio = Lighting::STUDIO;
+        let of = |name: &str| match LIGHTING.iter().find(|p| p.name == name).map(|p| p.default) {
+            Some(Default_::Ratio(v)) | Some(Default_::Length(v)) => v,
+            Some(Default_::Angle(v, _)) => v,
+            other => panic!("`{name}` is declared {other:?}"),
+        };
+        assert_eq!(of("key_azimuth"), studio.key_azimuth_deg);
+        assert_eq!(of("key_elevation"), studio.key_elevation_deg);
+        assert_eq!(of("key_intensity"), studio.key_intensity);
+        assert_eq!(of("ambient"), studio.ambient);
+        assert_eq!(of("exposure"), studio.exposure);
+        assert_eq!(of("specular"), studio.specular);
+        assert_eq!(of("relief"), studio.relief);
+        assert_eq!(of("ao_strength"), studio.ao_strength);
+        assert_eq!(of("ao_radius"), studio.ao_radius);
+        assert_eq!(of("bloom_strength"), studio.bloom_strength);
+        assert_eq!(of("bloom_threshold"), studio.bloom_threshold);
+        assert_eq!(of("bloom_radius"), studio.bloom_radius);
     }
 }

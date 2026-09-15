@@ -18,6 +18,7 @@ use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::env::{Env, Model, eval};
 use crate::unit::Unit;
+use crate::schema;
 use crate::props::{Entry, Props};
 use crate::value::Value;
 
@@ -61,14 +62,6 @@ pub struct Document {
     warnings: RefCell<Warnings>,
 }
 
-/// What to say about a number written in the wrong unit, or none.
-fn unit_wanted(p: &ast::Prop, wanted: &str, had: Unit) -> Diag {
-    let had = match had {
-        Unit::None => "a bare number".to_string(),
-        other => format!("in {}", other.as_str()),
-    };
-    Diag::new(p.value.span, format!("`{}` is {wanted}, and this is {had}", p.name))
-}
 
 impl Document {
     /// Load a document, drawing as much of it as was understood.
@@ -194,51 +187,40 @@ impl Document {
                 ..Default::default()
             };
             for p in props {
-                let v = eval(&p.value, &env)?;
-                let num = || {
-                    v.as_num().ok_or_else(|| {
-                        Diag::new(p.value.span, format!("`{}` is a number", p.name))
-                    })
+                // The vocabulary is `schema::MATERIAL`'s, and a name it does
+                // not have costs the field rather than the document: a table
+                // is edited a line at a time like everything else.
+                if !schema::MATERIAL.iter().any(|s| s.name == p.name) {
+                    self.damaged(unknown_material_field(p), "leaving the field at its default");
+                    continue;
+                }
+                let v = match eval(&p.value, &env) {
+                    Ok(v) => v,
+                    Err(d) => {
+                        self.damaged(d, "leaving the field at its default");
+                        continue;
+                    }
+                };
+                if p.name == "grain" {
+                    match grain_of(&v, p.value.span) {
+                        Ok(g) => m.grain = g,
+                        Err(d) => self.damaged(d, "leaving the grain as it was"),
+                    }
+                    continue;
+                }
+                let x = match rig_number(schema::Want::Ratio, &v, &p.name, p.value.span) {
+                    Ok(x) => x,
+                    Err(d) => {
+                        self.damaged(d, "leaving the field at its default");
+                        continue;
+                    }
                 };
                 match p.name.as_str() {
-                    "roughness" => m.roughness = num()?,
-                    "metallic" => m.metallic = num()?,
-                    "specular" => m.specular = num()?,
-                    "anisotropy" => m.anisotropy = num()?,
-                    "grain" => {
-                        m.grain = match &v {
-                            Value::Name(n) if &**n == "radial" => Grain::Radial,
-                            Value::Name(n) if &**n == "linear" => Grain::Linear(0.0),
-                            Value::Call(n, a) if &**n == "linear" => match a.first() {
-                                Some(Value::Num(x, u)) if u.is_angle() => {
-                                    Grain::Linear(u.to_radians(*x))
-                                }
-                                Some(Value::Num(_, u)) => {
-                                    return Err(unit_wanted(p, "an angle, as `90deg`", *u));
-                                }
-                                None => Grain::Linear(0.0),
-                                _ => {
-                                    return Err(Diag::new(
-                                        p.value.span,
-                                        "a grain's direction is an angle",
-                                    ));
-                                }
-                            },
-                            _ => {
-                                return Err(Diag::new(
-                                    p.value.span,
-                                    "`grain` is `radial` or `linear(angle)`",
-                                ));
-                            }
-                        }
-                    }
-                    other => {
-                        return Err(Diag::new(
-                            p.name_span,
-                            format!("a material has no `{other}`"),
-                        )
-                        .note("available: roughness metallic specular anisotropy grain"));
-                    }
+                    "roughness" => m.roughness = x,
+                    "metallic" => m.metallic = x,
+                    "specular" => m.specular = x,
+                    "anisotropy" => m.anisotropy = x,
+                    other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
             let _ = span;
@@ -263,7 +245,7 @@ impl Document {
         let seed = {
             let mut env = Env::new(&self.model, 0.0);
             self.bind_document(&mut env)?;
-            self.rig(&env)?
+            self.rig(&env)
         };
         self.lighting = seed;
         Ok(())
@@ -314,41 +296,30 @@ impl Document {
     /// microseconds of layout, and every consumer already treats the rig as
     /// per-frame data: it travels on the `Scene`, and the host rescales its
     /// lengths for the fit on every frame it draws.
-    fn rig(&self, env: &Env<'_>) -> Result<Lighting, Diag> {
+    /// The rig a frame is lit by.
+    ///
+    /// The vocabulary and the types are `schema::LIGHTING`'s; what is here is
+    /// only which field each name lands in. A rig is not an element and has no
+    /// `Props`, so the reading is its own -- but the *answers* are the
+    /// schema's, so a rig field and an element property are wrong in the same
+    /// words and are counted as one complaint when the check pass has already
+    /// said it.
+    fn rig(&self, env: &Env<'_>) -> Lighting {
         let mut rig = Lighting::STUDIO;
         let mut normalize = false;
         for p in &self.ast.lighting {
-            let v = eval(&p.value, env)?;
-            // A rig field is a bare number, an angle or a length, and which
-            // it is is not something a reader should have to remember.
-            let num = || match &v {
-                Value::Num(x, Unit::None) => Ok(*x),
-                Value::Num(_, u) => Err(unit_wanted(p, "a number with no unit", *u)),
-                _ => Err(Diag::new(p.value.span, format!("`{}` is a number", p.name))),
+            let Some(spec) = schema::LIGHTING.iter().find(|s| s.name == p.name) else {
+                self.damaged(unknown_rig_field(p), "lighting the frame as if it were not there");
+                continue;
             };
-            let degrees = || match &v {
-                Value::Num(x, u) if u.is_angle() => Ok(u.to_radians(*x).to_degrees()),
-                Value::Num(_, u) => Err(unit_wanted(p, "an angle, as `55deg`", *u)),
-                _ => Err(Diag::new(p.value.span, format!("`{}` is an angle", p.name))),
+            let v = match eval(&p.value, env) {
+                Ok(v) => v,
+                Err(d) => {
+                    self.damaged(d, "leaving this field at its default");
+                    continue;
+                }
             };
-            let pixels = || match &v {
-                Value::Num(x, Unit::Px) => Ok(*x),
-                Value::Num(_, u) => Err(unit_wanted(p, "a length, as `2px`", *u)),
-                _ => Err(Diag::new(p.value.span, format!("`{}` is a length", p.name))),
-            };
-            match p.name.as_str() {
-                "key_azimuth" => rig.key_azimuth_deg = degrees()?,
-                "key_elevation" => rig.key_elevation_deg = degrees()?,
-                "key_intensity" => rig.key_intensity = num()?,
-                "ambient" => rig.ambient = num()?,
-                "exposure" => rig.exposure = num()?,
-                "specular" => rig.specular = num()?,
-                "relief" => rig.relief = num()?,
-                "ao_strength" => rig.ao_strength = num()?,
-                "ao_radius" => rig.ao_radius = pixels()?,
-                "bloom_strength" => rig.bloom_strength = num()?,
-                "bloom_threshold" => rig.bloom_threshold = num()?,
-                "bloom_radius" => rig.bloom_radius = pixels()?,
+            if spec.name == "normalize" {
                 // Rebalance the key and the ambient so a flat surface returns
                 // its albedo unchanged, which is what lets a palette be picked
                 // by eye. `Lighting::STUDIO` already is, so on a rig written in
@@ -357,17 +328,36 @@ impl Document {
                 // between switching the key off and going dark, and switching
                 // it off while the ambient takes over the exposure. A document
                 // that wants to *show* what a layer contributes leaves it out.
-                "normalize" => normalize = v.as_bool().unwrap_or(true),
-                other => {
-                    return Err(Diag::new(p.name_span, format!("the rig has no `{other}`")).note(
-                        "available: key_azimuth key_elevation key_intensity ambient \
-                         exposure specular relief ao_strength ao_radius bloom_strength \
-                         bloom_threshold bloom_radius normalize",
-                    ));
+                normalize = v.as_bool().unwrap_or(true);
+                continue;
+            }
+            let x = match rig_number(spec.want, &v, &p.name, p.value.span) {
+                Ok(x) => x,
+                Err(d) => {
+                    self.damaged(d, "leaving this field at its default");
+                    continue;
                 }
+            };
+            match spec.name {
+                "key_azimuth" => rig.key_azimuth_deg = x,
+                "key_elevation" => rig.key_elevation_deg = x,
+                "key_intensity" => rig.key_intensity = x,
+                "ambient" => rig.ambient = x,
+                "exposure" => rig.exposure = x,
+                "specular" => rig.specular = x,
+                "relief" => rig.relief = x,
+                "ao_strength" => rig.ao_strength = x,
+                "ao_radius" => rig.ao_radius = x,
+                "bloom_strength" => rig.bloom_strength = x,
+                "bloom_threshold" => rig.bloom_threshold = x,
+                "bloom_radius" => rig.bloom_radius = x,
+                other => unreachable!("`{other}` is in `schema::LIGHTING` and read nowhere"),
             }
         }
-        Ok(if normalize { rig.normalized() } else { rig })
+        match normalize {
+            true => rig.normalized(),
+            false => rig,
+        }
     }
 
     /// Build one frame.
@@ -397,7 +387,7 @@ impl Document {
         // The rig is evaluated in this scope like everything else, so a
         // lighting field may read the model and the shading chain becomes
         // something a document can drive.
-        let lighting = self.rig(&env)?;
+        let lighting = self.rig(&env);
 
         let mut builder = Builder::new();
         let root_props = self.props("scene", scene.span, &scene.props, &env)?;
@@ -579,7 +569,6 @@ impl Document {
             Ok(())
         };
         let out = ctor(b, &props, &bound, &mut kids);
-        self.drain(&props);
 
         match out {
             // Recorded after the build rather than before it. While a failed
@@ -603,9 +592,15 @@ impl Document {
             }
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
+                // Before the drain, because the placeholder reads this same
+                // bag to find the box the element would have had, and the
+                // readers warn where a property will not read. Drained first,
+                // those went into a bag nobody took: lost in lax, and
+                // invisible to `--strict`.
                 b.leaf(build::placeholder(Some(&props)));
             }
         }
+        self.drain(&props);
     }
 
     /// Move whatever the property bag repaired into the document's own list,
@@ -768,4 +763,64 @@ impl Hosted {
             }
         }
     }
+}
+
+/// A rig field's value, in the unit the rig stores it in.
+///
+/// Angles are kept in degrees and lengths in pixels, which is what `Lighting`
+/// holds; the sentences are `props`'s and `check::satisfies`'s, so that the
+/// same mistake written in a `lighting` block and in an element reads the same
+/// and is counted once.
+fn rig_number(want: schema::Want, v: &Value, name: &str, span: Span) -> Result<f32, Diag> {
+    let described = v.described();
+    let no = |wanted: &str| {
+        Err(Diag::new(span, format!("`{name}` is {wanted}, and this is {described}"))
+            .about(described.clone()))
+    };
+    match (want, v) {
+        (schema::Want::Ratio, Value::Num(x, Unit::None)) => Ok(*x),
+        (schema::Want::Ratio, _) => no("a number with no unit"),
+        (schema::Want::Angle, Value::Num(x, u)) if u.is_angle() => {
+            Ok(u.to_radians(*x).to_degrees())
+        }
+        (schema::Want::Angle, _) => no("an angle"),
+        (schema::Want::Length, Value::Num(x, Unit::Px)) => Ok(*x),
+        (schema::Want::Length, _) => no("a length"),
+        (other, _) => unreachable!("a rig field wants {other:?}"),
+    }
+}
+
+/// The complaint for a name the rig does not have, in one place because two
+/// things make it: this, and the check pass at load.
+fn unknown_rig_field(p: &ast::Prop) -> Diag {
+    let names: Vec<&str> = schema::LIGHTING.iter().map(|s| s.name).collect();
+    Diag::new(p.name_span, format!("the rig has no `{}`", p.name))
+        .about("not a field of the rig")
+        .did_you_mean(&p.name, names.iter().copied())
+        .note(format!("available: {}", names.join(" ")))
+}
+
+/// `radial`, or `linear(angle)`.
+fn grain_of(v: &Value, span: Span) -> Result<Grain, Diag> {
+    match v {
+        Value::Name(n) if &**n == "radial" => Ok(Grain::Radial),
+        Value::Name(n) if &**n == "linear" => Ok(Grain::Linear(0.0)),
+        Value::Call(n, a) if &**n == "linear" => match a.first() {
+            Some(Value::Num(x, u)) if u.is_angle() => Ok(Grain::Linear(u.to_radians(*x))),
+            None => Ok(Grain::Linear(0.0)),
+            _ => Err(Diag::new(span, "a grain's direction is an angle")
+                .about("not an angle")
+                .help("an angle is written `55deg` or `1.5rad`")),
+        },
+        _ => Err(Diag::new(span, "`grain` is `radial` or `linear(angle)`").about("not a grain")),
+    }
+}
+
+/// The complaint for a name a material does not have.
+fn unknown_material_field(p: &ast::Prop) -> Diag {
+    let names: Vec<&str> = schema::MATERIAL.iter().map(|s| s.name).collect();
+    Diag::new(p.name_span, format!("a material has no `{}`", p.name))
+        .about("not a field of a material")
+        .did_you_mean(&p.name, names.iter().copied())
+        .note(format!("available: {}", names.join(" ")))
 }
