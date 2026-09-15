@@ -2265,6 +2265,74 @@ chain infallible and fifty question marks went with it. Against that,
 went from four to one, and the places its type is written from about
 twenty-three to one.
 
+## A profile ramps between two heights, and only carried one
+
+Reported from `uilib/knob-30.fui`: a knob built as a `+10px` bevelled body with
+a `-10px` dome inside it, which should be a dished cap and rendered dead flat —
+106 at every pixel across the disc.
+
+**The profile was scaled from zero rather than from the surface under it.** The
+shader had `elevation = base * shape(t)`, where `base` is the *accumulated*
+elevation, so a raised parent was multiplied by the shape along with the child:
+
+    now:   h(t) = (parent + own) * shape(t)
+    want:  h(t) =  parent + own  * shape(t)
+
+The two agree exactly when `parent` is zero, which every standalone example and
+every test was, so nothing caught it. They disagree by `parent * (1 - shape(t))`
+everywhere else, and three ways:
+
+- **A shape whose delta cancelled its parent was flat.** `+10` then `-10` is a
+  `base` of zero, and zero times a hemisphere is nothing. This is the reported
+  bug.
+- **A shape's edge fell to the backdrop**, however high the thing it was resting
+  on. The compressor's knob is `elevation: 4.0` on a panel at `1.0`, so it was a
+  *five* pixel dome whose rim cut a one pixel moat through the panel around it.
+- **A shape with no relief of its own was not flush.** A `Bevel` with
+  `elevation: 0.0` inside a raised parent ramped from the backdrop up to the
+  parent's height, a trench around something meant to be level with its
+  surroundings — 106 either side and 46 at the seam.
+
+The last two are the same fault as the first and were never reported, which is
+what a bug that only shows up as "the shading looks a bit off" does.
+
+**The fix is the missing operand.** `Physical` carries `plane` now, the parent's
+absolute elevation, and the shader ramps `plane + rise * shape(t)` with
+`rise = base - plane`. `Flat` is unchanged, being a plateau at `base` and
+already relative. Scene format 5, and `surface.z` in the rect instance carried a
+second copy of `dim` that the rect shader never read, so the height goes there
+rather than growing the vertex.
+
+Worth saying that `Relief`'s own doc comment already described the fixed
+behaviour — "a delta in logical pixels relative to the parent's plane" — so this
+is the renderer catching up with what the type always claimed.
+
+**A groove is now cut into the thing it is in.** `Groove` is defined as "a bevel
+sunk so that its rim is twice as deep as its floor", and the depth it measured
+was from the backdrop. Every track in the compressor is `elev=0.50 from=1.00` or
+`elev=-1.50 from=-1.00` — a rise of `-0.5` on a surface that is not at zero — so
+the rim came out exactly level with the panel around it rather than below it,
+and what should have been an undercut was a bevel meeting its surround flush.
+Measured from the plane it is cut into, the rim is now a pixel under it. This is
+adjacent to the older complaint recorded above, but it is not the same one: the
+shape of a groove at zero is unchanged, and the formula is still not a
+two-walled channel.
+
+**What moved.** 6.5% of the compressor's pixels, almost all of it small: 15507
+by 1–4 levels, 2943 by 5–15, 119 by more. It is the moats closing and the domes
+losing the parent's height from their amplitude — the knob is a 4px dome now
+rather than 5px, which is what the widget asked for. Eyeballed against the
+before: the knob's top highlight is a touch softer and the slider thumbs sit
+flush instead of in a dimple. If a control now reads as too shallow the answer
+is to raise its own elevation, which finally means what it says.
+
+Pinned by `a_profile_is_shaped_from_the_plane_it_sits_on` in `display.rs`, and
+by `a_dome_is_shaped_from_the_surface_it_sits_on` and
+`a_shape_with_no_relief_of_its_own_is_flush_with_its_parent` in the render
+tests. Both render tests were run against the old shader first and fail on it —
+the dish on a plinth measures a shading slope of 0 where the same dish on the
+backdrop measures 96.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

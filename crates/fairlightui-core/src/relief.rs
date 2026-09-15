@@ -21,10 +21,15 @@ pub enum Profile {
     /// Constant elevation across the whole shape.
     #[default]
     Flat,
-    /// Highest at the center, falling to the base plane at the edge.
+    /// Highest at the center, falling to the plane it sits on at the edge.
     ///
     /// This is what makes a knob a knob: one circle replaces the six nested
     /// gradient rings that were previously used to fake the same shading.
+    ///
+    /// "The plane it sits on" is the parent's, not zero. It used to be zero,
+    /// which meant a dome's amplitude was its *absolute* height and its rim cut
+    /// a moat to the backdrop through whatever it was resting on. See
+    /// [`Physical::plane`](crate::display::Physical::plane).
     Dome,
     /// Flat on top with a ramp of the given width, in logical pixels, at the edge.
     ///
@@ -63,7 +68,11 @@ pub enum Profile {
 /// existing height-map renderer already does in the framebuffer.
 ///
 /// `profile` shapes the whole box, which is why it stayed: a border band rides
-/// the same dome as the face it rims, and a path ignores relief altogether.
+/// the same dome as the face it rims, and a path ignores relief altogether. It
+/// ramps between the parent's plane and this node's elevation above it, so
+/// `elevation` reads the same whatever profile is on it and whatever the parent
+/// is doing — a `Dome` at `-6.0` dishes six pixels into its parent, and one at
+/// `0.0` is flush.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Relief {
     pub elevation: f32,

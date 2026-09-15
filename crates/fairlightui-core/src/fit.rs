@@ -164,6 +164,8 @@ fn scale_corners(c: Corners, s: f32) -> Corners {
 
 fn scale_physical(p: &mut crate::display::Physical, s: f32) {
     p.elevation *= s;
+    // Both heights, or a fitted scene's shapes would ramp from the wrong plane.
+    p.plane *= s;
     p.profile = match p.profile {
         Profile::Bevel(w) => Profile::Bevel(w * s),
         Profile::Groove(w) => Profile::Groove(w * s),

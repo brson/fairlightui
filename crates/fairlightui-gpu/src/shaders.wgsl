@@ -36,7 +36,7 @@ struct Instance {
     @location(3) color_b: vec4<f32>,       // gradient end
     @location(4) grad: vec4<f32>,          // dir.xy, is_gradient, border_width
     @location(5) border_color: vec4<f32>,
-    @location(6) surface: vec4<f32>,       // elevation, roughness, dim, profile kind
+    @location(6) surface: vec4<f32>,       // elevation, roughness, the profile's plane, profile kind
     @location(7) misc: vec4<f32>,          // profile param, dim, metallic, specular
     @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
     @location(9) grain: vec4<f32>,         // see `grain_vector`
@@ -342,21 +342,33 @@ fn rect_fs(in: RectOut) -> RectTargets {
     }
 
     // Distance inward from the edge, which is what every profile shapes on.
+    //
+    // A profile ramps between two heights: `plane`, the surface this shape is
+    // sitting on, and `base`, where the shape arrives. `rise` is the shape's
+    // own relief, and it is what the node asked for -- the sum of the two used
+    // to be scaled from zero instead, so a raised parent was multiplied by the
+    // shape along with the child and a shape's edge always fell to the
+    // backdrop. A dome inside a panel dipped below the panel at its rim, and a
+    // child whose elevation cancelled its parent's came out flat.
     let inward = max(-d, 0.0);
     let base = in.surface.x;
+    let plane = in.surface.z;
+    let rise = base - plane;
     let kind = u32(in.surface.w + 0.5);
     let param = max(in.misc.x, 1e-6);
     var elevation = base;
     if (kind == 1u) {
-        // Dome: a hemisphere over the inscribed extent.
+        // Dome: a hemisphere over the inscribed extent, meeting the plane at
+        // the rim and reaching `base` at the summit.
         let t = clamp(inward / max(min(half.x, half.y), 1e-6), 0.0, 1.0);
-        elevation = base * sqrt(max(t * (2.0 - t), 0.0));
+        elevation = plane + rise * sqrt(max(t * (2.0 - t), 0.0));
     } else if (kind == 2u) {
-        // Bevel: ramps up from the edge over `param` pixels.
-        elevation = base * clamp(inward / param, 0.0, 1.0);
+        // Bevel: ramps off the plane over `param` pixels.
+        elevation = plane + rise * clamp(inward / param, 0.0, 1.0);
     } else if (kind == 3u) {
-        // Groove: an inverted bevel, deepest at the edge.
-        elevation = base * (2.0 - clamp(inward / param, 0.0, 1.0));
+        // Groove: an undercut, twice as far from the plane at the edge as its
+        // floor is.
+        elevation = plane + rise * (2.0 - clamp(inward / param, 0.0, 1.0));
     }
 
     // The G-buffer carries *quantities* -- an elevation in pixels, an emission

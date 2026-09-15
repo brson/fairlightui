@@ -58,6 +58,20 @@ use crate::text::TextSpec;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Physical {
     pub elevation: f32,
+    /// The absolute elevation this command's profile is shaped *from*: its
+    /// parent's plane.
+    ///
+    /// A profile needs two heights and not one. `elevation` is where the shape
+    /// arrives -- a dome's summit, a bevel's tabletop -- and this is where it
+    /// starts, which is the surface it is sitting on. Without it a shape can
+    /// only be scaled from zero, so a child's `elevation` stops meaning how far
+    /// it stands proud of its parent the moment the parent is raised: a dome
+    /// inside a panel at `+1` with a delta of `+4` was a 5px dome whose rim sank
+    /// to the *backdrop*, and one whose delta exactly cancelled its parent was
+    /// flat rather than dished.
+    ///
+    /// Zero for a root, which is why nothing about an unnested shape changes.
+    pub plane: f32,
     pub profile: Profile,
     /// Accumulated radiance multiplier, 1.0 for full brightness. See
     /// [`Surface::dim`].
@@ -71,7 +85,7 @@ pub struct Physical {
 
 impl Default for Physical {
     fn default() -> Self {
-        Physical { elevation: 0.0, profile: Profile::Flat, dim: 1.0 }
+        Physical { elevation: 0.0, plane: 0.0, profile: Profile::Flat, dim: 1.0 }
     }
 }
 
@@ -454,6 +468,11 @@ fn phys_str(p: &Physical) -> String {
     if p.elevation != 0.0 {
         let _ = write!(s, " elev={}", f(p.elevation));
     }
+    // Only when a shape is sitting on something, which is the case where the
+    // two heights differ and the one that used to be impossible to see.
+    if p.plane != 0.0 {
+        let _ = write!(s, " from={}", f(p.plane));
+    }
     match p.profile {
         Profile::Flat => {}
         Profile::Dome => s.push_str(" dome"),
@@ -510,6 +529,10 @@ fn emit(
     let rect = layout.rect(id);
     let physical = Physical {
         elevation: parent_elevation + node.relief.elevation,
+        // The surface this one is sitting on, which is where its profile's edge
+        // belongs. A shape is a ramp between two heights and the renderer can
+        // only guess the second one when it is zero.
+        plane: parent_elevation,
         profile: node.relief.profile,
         dim: parent_dim * node.relief.dim,
     };
@@ -639,6 +662,52 @@ mod tests {
             })
             .collect();
         assert_eq!(elevs, vec![0.1, 0.5, 0.7]);
+    }
+
+    /// A shape is a ramp between two heights, and both of them are recorded.
+    ///
+    /// The second one was not, so a profile could only be scaled from zero:
+    /// the parent's plane was multiplied by the shape along with the child's
+    /// own relief, and a shape's edge fell to the backdrop however high the
+    /// thing it was sitting on. What made it invisible is that the two agree
+    /// exactly when the parent is flat, which every test and every standalone
+    /// example was.
+    #[test]
+    fn a_profile_is_shaped_from_the_plane_it_sits_on() {
+        let dl = run(
+            |b| {
+                b.child(
+                    Node::fill(Style::inset_fill(0.0), Color::WHITE).elevation(1.0),
+                    |b| {
+                        // The case that was flat: a delta that cancels its
+                        // parent. Its own relief is -1 and it is sitting on +1.
+                        b.leaf(Node::fill(Style::inset_fill(0.0), Color::BLACK).elevation(-1.0));
+                    },
+                );
+            },
+            Node::fill(Style::new(L::Stack).fill(), Color::BLACK),
+            50.0,
+            50.0,
+        );
+        let heights: Vec<(f32, f32)> = dl
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Rect { physical, .. } => Some((physical.plane, physical.elevation)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            heights,
+            vec![(0.0, 0.0), (0.0, 1.0), (1.0, 0.0)],
+            "(plane, elevation) per rect"
+        );
+
+        // Which is the whole point: the last one's own relief is the
+        // difference, and it is -1 rather than the 0 its absolute height
+        // suggests.
+        let (plane, elevation) = heights[2];
+        assert_eq!(elevation - plane, -1.0);
     }
 
     #[test]

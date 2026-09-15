@@ -44,7 +44,12 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// surface. A command that draws two -- a rect with a border, a path with a
 /// fill and a stroke -- carries two, so what a decoder must read is no longer
 /// one set of terms per command.
-pub const VERSION: u16 = 4;
+///
+/// 5: `Physical::plane`, the elevation a command's profile is shaped from. A
+/// profile is a ramp between two heights and only carried one, so it could be
+/// scaled from zero and nothing else -- which made a child's `elevation` stop
+/// meaning its own relief as soon as its parent was raised.
+pub const VERSION: u16 = 5;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

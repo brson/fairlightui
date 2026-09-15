@@ -657,6 +657,109 @@ fn a_dome_catches_the_light_unevenly() {
     });
 }
 
+/// A dome shades the same way whatever it is sitting on.
+///
+/// The profile used to be scaled from zero rather than from the surface under
+/// it, so a raised parent was multiplied by the shape along with the child:
+/// a dome whose own relief was `-10` inside a parent at `+10` came out with an
+/// amplitude of *nothing* and rendered dead flat, and the same dome on the
+/// backdrop dished correctly. The two are the same shape and the pictures have
+/// to agree.
+#[test]
+fn a_dome_is_shaped_from_the_surface_it_sits_on() {
+    gpu_test!(r, {
+        // `own` is the dome's own relief; `under` is the plane beneath it.
+        let dish = |under: f32, own: f32| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.child(
+                    Node::fill(Style::inset_fill(0.0), Color::hex(0x707070))
+                        .relief(Relief { elevation: under, ..Relief::FLAT }),
+                    |b| {
+                        b.leaf(
+                            Node::rounded(
+                                Style::stack().at(8.0, 8.0).size(48.0, 48.0),
+                                Color::hex(0x707070),
+                                24.0,
+                            )
+                            .relief(Relief { elevation: own, profile: Profile::Dome, ..Relief::FLAT }),
+                        );
+                    },
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        // Across the key's axis: the key is above and slightly left, so a dish
+        // is dark at the top and bright at the bottom, and a dome is the other
+        // way round. The sign of the difference is the shape.
+        let mut slope = |list| {
+            let img = shot(&mut r, &list, OutputTransform::Sdr);
+            lum(&img, 32, 46) - lum(&img, 32, 18)
+        };
+
+        let on_backdrop = slope(dish(0.0, -10.0));
+        let on_a_plinth = slope(dish(10.0, -10.0));
+        let raised = slope(dish(10.0, 10.0));
+
+        assert!(on_backdrop > 20, "a dish on the backdrop should be a dish: {on_backdrop}");
+        assert!(
+            (on_a_plinth - on_backdrop).abs() < on_backdrop / 4,
+            "the same dish on a raised parent should shade the same: \
+             {on_a_plinth} against {on_backdrop}"
+        );
+        assert!(
+            raised < -20,
+            "and the sign is the shape: a dome on the same plinth should be {raised} < 0"
+        );
+    });
+}
+
+/// Two surfaces at the same height are one surface, whatever their profiles.
+///
+/// A bevel whose own relief is zero is not a bevel at all, and used to ramp
+/// from the backdrop to its parent's height -- a trench around something that
+/// was supposed to be flush.
+#[test]
+fn a_shape_with_no_relief_of_its_own_is_flush_with_its_parent() {
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.child(
+                Node::fill(Style::inset_fill(0.0), Color::hex(0x707070))
+                    .relief(Relief { elevation: 10.0, ..Relief::FLAT }),
+                |b| {
+                    b.leaf(
+                        Node::fill(Style::stack().at(16.0, 16.0).size(32.0, 32.0), Color::hex(0x707070))
+                            .relief(Relief { elevation: 0.0, profile: Profile::Bevel(3.0), ..Relief::FLAT }),
+                    );
+                },
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+
+        // A horizontal run crossing the inner rect's left edge at x=16.
+        let lum = |x: u32| {
+            let p = img.pixel(x, 32);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        let outside = lum(10);
+        let worst = (12..24).map(lum).min().expect("a run");
+        assert!(
+            outside - worst < 20,
+            "a flush bevel should not cut a trench: {outside} outside against {worst} at the seam"
+        );
+    });
+}
+
 #[test]
 fn a_rounded_corner_is_actually_round() {
     gpu_test!(r, {

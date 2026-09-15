@@ -277,7 +277,10 @@ Node::fill(style, theme::indicator(theme::ACCENT_INPUT))
   down the tree, so a panel raises its whole group and a knob inside it raises
   further. Negative recesses.
 - **`profile`** — how elevation varies across the shape: `Flat`, `Dome`,
-  `Bevel(w)`, `Groove(w)`.
+  `Bevel(w)`, `Groove(w)`. A profile ramps between two heights — the plane the
+  shape is sitting on and its own elevation above that — so `elevation` means
+  the same thing whether or not a profile is set, and whatever the parent is
+  doing. A dome with `elevation: -6.0` dishes six pixels into whatever it is on.
 
 `Profile::Dome` is what collapses a knob from eight nodes to three: one circle
 with a dome replaces six nested gradient rings that were faking the same

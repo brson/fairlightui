@@ -515,7 +515,10 @@ fn rect_instance(
         color_b,
         grad: [grad_dir[0], grad_dir[1], is_grad, border.map_or(0.0, |b| b.width)],
         border_color: rgba(band.solid()),
-        surface: [physical.elevation, roughness, physical.dim, kind],
+        // `surface.z` carried a second copy of `dim`, which the rect shader has
+        // never read -- it takes dim from `misc.y`. The profile's other height
+        // goes there rather than growing the instance.
+        surface: [physical.elevation, roughness, physical.plane, kind],
         misc: [param, physical.dim, metallic, specular],
         grain,
         clip: [region.x, region.y, region.w, region.h],

@@ -465,6 +465,13 @@ whole list. **Sign lives on `elevation`, not on the profile**: a bevel with a
 negative elevation is a recess. The house elevations are 1px for a panel,
 toolbar or button, 4px for a knob, -1px for a meter inset, -0.5px for a track.
 
+**`elevation` is always relative to the parent, profile or no profile.** It
+accumulates down the tree, and a profile ramps between the parent's plane and
+this element's elevation above it — so a `dome` at `-6px` dishes six pixels into
+whatever it is sitting on, and one at `0px` is flush with it. Read `elevation`
+as how far this shape stands proud of the thing under it, never as a height
+above the backdrop.
+
 A recess is a negative elevation and a groove, not a darker colour:
 
 ```fui
