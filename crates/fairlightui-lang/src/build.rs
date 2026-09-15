@@ -96,6 +96,50 @@ const COMMON: &[&str] = &[
     "elevation", "profile", "dim", "role", "label", "travel", "wheel", "id", "bind",
 ];
 
+// The properties each element has that the common ones do not cover. Module
+// level rather than inside the constructor that reads them, so that
+// [`accepted`] can hand the vocabulary to something other than an error
+// message -- `schema.rs` asserts against it.
+const OWN_TEXT: &[&str] = &["size", "weight", "tracking", "align", "valign", "content"];
+const OWN_PATH: &[&str] = &["d", "stroke", "fill", "cap"];
+const OWN_COLUMNS: &[&str] = &["data"];
+const OWN_PANEL: &[&str] = &["inset"];
+const OWN_KNOB: &[&str] = &["accent", "value", "range", "size"];
+const OWN_SLIDER: &[&str] = &["unit", "value", "range", "scale"];
+const OWN_RESPONSE_SLIDER: &[&str] = &["value", "scale"];
+const OWN_METER: &[&str] = &["accent", "level", "top_down", "width"];
+const OWN_STEREO_METER: &[&str] = &["accent", "left", "right", "top_down", "marks", "scale"];
+const OWN_BUTTON: &[&str] = &["label", "value", "scale", "active"];
+const OWN_HEADING: &[&str] = &["size", "tracking", "content"];
+
+/// Every property name this element advertises, deduplicated.
+///
+/// What `unused` measures a document against, which is not quite what the
+/// element *reads*: a property behind a condition is advertised and then
+/// reported as unknown when the condition is false. See
+/// `botdocs/proposal-static-check.md` §1.3.
+pub fn accepted(element: &str) -> Option<Vec<&'static str>> {
+    let own: &[&str] = match element {
+        "row" | "column" | "stack" => &[],
+        "text" => OWN_TEXT,
+        "path" => OWN_PATH,
+        "columns" => OWN_COLUMNS,
+        "panel" => OWN_PANEL,
+        "knob" => OWN_KNOB,
+        "slider" => OWN_SLIDER,
+        "response_slider" => OWN_RESPONSE_SLIDER,
+        "meter" => OWN_METER,
+        "stereo_meter" => OWN_STEREO_METER,
+        "button" => OWN_BUTTON,
+        "heading" => OWN_HEADING,
+        _ => return None,
+    };
+    let mut out: Vec<&'static str> = COMMON.iter().chain(own).copied().collect();
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
+}
+
 pub fn style_of(p: &Props, layout: Layout) -> Result<Style, Diag> {
     style_inner(p, layout, true)
 }
@@ -321,7 +365,7 @@ fn font_of(p: &Props, default_size: f32) -> Result<Font, Diag> {
 }
 
 fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["size", "weight", "tracking", "align", "valign", "content"];
+    const OWN: &[&str] = OWN_TEXT;
     let content = p
         .opt_str("content")?
         .ok_or_else(|| Diag::new(p.span, "`text` needs something to say"))?;
@@ -350,7 +394,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
 }
 
 fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["d", "stroke", "fill", "cap"];
+    const OWN: &[&str] = OWN_PATH;
     let span = p.span_of("d").unwrap_or(p.span);
     let d = p
         .opt_str("d")?
@@ -467,7 +511,7 @@ fn parse_path(d: &str, span: Span) -> Result<Arc<[PathCmd]>, Diag> {
 }
 
 fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["data"];
+    const OWN: &[&str] = OWN_COLUMNS;
     let span = p.span_of("data").unwrap_or(p.span);
     let data = p
         .opt_list("data")?
@@ -523,7 +567,7 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
 // ---------------------------------------------------------------------------
 
 fn panel(b: &mut Builder, p: &Props, _bound: &Bound, kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["inset"];
+    const OWN: &[&str] = OWN_PANEL;
     let style = style_of(p, Layout::Stack)?;
     let inset = p.bool_or("inset", false)?;
     if let Some(d) = p.unused(&[COMMON, OWN].concat()) {
@@ -550,7 +594,7 @@ fn control_id(p: &Props) -> Result<fairlightui_core::node::Id, Diag> {
 }
 
 fn knob(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["accent", "value", "range"];
+    const OWN: &[&str] = OWN_KNOB;
     let (min_db, max_db) = p.opt_range("range")?.unwrap_or((0.0, 1.0));
     let accent = p.opt_finish("accent")?.unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
     let value = p.opt_f32("value")?.unwrap_or(bound.value);
@@ -563,14 +607,14 @@ fn knob(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         min_db,
         max_db,
     };
-    if let Some(d) = p.unused(&[COMMON, OWN, &["size"]].concat()) {
+    if let Some(d) = p.unused(&[COMMON, OWN].concat()) {
         return Err(d);
     }
     Ok(fairlightui_widgets::knob(b, spec))
 }
 
 fn slider(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["unit", "value", "range", "scale"];
+    const OWN: &[&str] = OWN_SLIDER;
     let (min, max) = p.opt_range("range")?.unwrap_or((0.0, 1.0));
     let spec = ConfigSlider {
         id: control_id(p)?,
@@ -593,7 +637,7 @@ fn response_slider(
     bound: &Bound,
     _kids: Kids<'_>,
 ) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["value", "scale"];
+    const OWN: &[&str] = OWN_RESPONSE_SLIDER;
     let spec = ResponseSlider {
         id: control_id(p)?,
         value: p.opt_f32("value")?.unwrap_or(bound.value),
@@ -606,7 +650,7 @@ fn response_slider(
 }
 
 fn meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["accent", "level", "top_down", "width"];
+    const OWN: &[&str] = OWN_METER;
     let accent = p.opt_finish("accent")?.unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
     let level = p.f32_or("level", 0.0)?;
     let top_down = p.bool_or("top_down", false)?;
@@ -618,7 +662,7 @@ fn meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<
 }
 
 fn stereo_meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["accent", "left", "right", "top_down", "marks", "scale"];
+    const OWN: &[&str] = OWN_STEREO_METER;
     let span = p.span_of("marks").unwrap_or(p.span);
     let marks = match p.opt_list("marks")? {
         None => Vec::new(),
@@ -660,7 +704,7 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     // three buttons bound to one slot, each writing its own index.
     // `label`, as on every other control. It was `text` here and `label` on
     // the knob and the sliders, which is two names for a label.
-    const OWN: &[&str] = &["label", "value", "scale", "active"];
+    const OWN: &[&str] = OWN_BUTTON;
     // The payload was resolved from the AST by the document, since what it
     // writes is a slot's business rather than the widget's. Claiming it keeps
     // it from reading as a property the button does not have.
@@ -680,7 +724,7 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
 }
 
 fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    const OWN: &[&str] = &["size", "tracking", "content"];
+    const OWN: &[&str] = OWN_HEADING;
     let text = p
         .opt_str("content")?
         .ok_or_else(|| Diag::new(p.span, "`heading` needs something to say"))?;

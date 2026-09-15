@@ -10,6 +10,7 @@ pub mod doc;
 pub mod env;
 pub mod parse;
 pub mod props;
+pub mod schema;
 pub mod unit;
 pub mod value;
 
