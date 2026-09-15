@@ -3,6 +3,23 @@
 //! This is the whole reason for a bespoke grammar rather than KDL or RON: an
 //! error in an expression names the property and underlines it, instead of
 //! giving an offset into a re-parsed string.
+//!
+//! # Why this is not `bct::diagnostic`
+//!
+//! It very nearly is, and the shape below is that one's: labelled spans, a
+//! primary and any number of secondaries, notes and helps kept apart. The
+//! Levenshtein behind `did_you_mean` *is* `bct::suggest`, which is where it
+//! now lives.
+//!
+//! What stays here is the rendering, and the reason is one line of it. This
+//! prints `file:line:col: error: message`, which is rustc's shape and which
+//! every editor's compile mode knows how to jump to; `bct::render` puts the
+//! location inside a box, `,-[file:line:col]`, which reads better for a
+//! compiler printing to a terminal and which nothing jumps to. The loop this
+//! serves is save-and-look with the viewer's stderr in a compilation buffer,
+//! so the editor wins.
+
+use bcts as bct;
 
 use std::fmt::Write as _;
 
@@ -44,19 +61,49 @@ impl Level {
     }
 }
 
-/// One problem, with the source location that caused it.
+/// Where a label sits in the story the diagnostic tells.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mark {
+    /// The thing complained about.
+    #[default]
+    Primary,
+    /// Something pointed back at to explain the primary.
+    Secondary,
+}
+
+/// One underlined run, and what to say about it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Label {
+    pub span: Span,
+    pub mark: Mark,
+    /// Empty where the run needs no words of its own, which is the ordinary
+    /// case: the message above the frame has already said it.
+    pub message: String,
+}
+
+/// One problem, with the source locations that caused it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Diag {
-    pub span: Span,
     pub level: Level,
     pub message: String,
-    /// Trailing `= note:` lines. Used for "available: ..." and "did you mean".
+    /// At least one, the first of which is primary and is what the location
+    /// on the first line names.
+    pub labels: Vec<Label>,
+    /// Trailing `= note:` lines: what else is true.
     pub notes: Vec<String>,
+    /// Trailing `= help:` lines: what to do about it.
+    pub helps: Vec<String>,
 }
 
 impl Diag {
     pub fn new(span: Span, message: impl Into<String>) -> Self {
-        Diag { span, level: Level::Error, message: message.into(), notes: Vec::new() }
+        Diag {
+            level: Level::Error,
+            message: message.into(),
+            labels: vec![Label { span, mark: Mark::Primary, message: String::new() }],
+            notes: Vec::new(),
+            helps: Vec::new(),
+        }
     }
 
     /// A problem the evaluator repaired and carried on from.
@@ -64,39 +111,110 @@ impl Diag {
         Diag { level: Level::Warning, ..Diag::new(span, message) }
     }
 
+    /// The primary span, which is what most of the language reads off a
+    /// diagnostic and what its location names.
+    pub fn span(&self) -> Span {
+        self.labels.first().map(|l| l.span).unwrap_or_default()
+    }
+
+    /// Say something about the run already underlined.
+    pub fn about(mut self, message: impl Into<String>) -> Self {
+        if let Some(l) = self.labels.first_mut() {
+            l.message = message.into();
+        }
+        self
+    }
+
+    /// Point back at a second run, and say why.
+    ///
+    /// What a unit mismatch wants: `10px` is a length *here* and `5deg` is an
+    /// angle *there*, and neither span alone says what went wrong.
+    pub fn and(mut self, span: Span, message: impl Into<String>) -> Self {
+        self.labels.push(Label {
+            span,
+            mark: Mark::Secondary,
+            message: message.into(),
+        });
+        self
+    }
+
+    /// What else is true.
     pub fn note(mut self, note: impl Into<String>) -> Self {
         self.notes.push(note.into());
         self
     }
 
+    /// What would fix it.
+    pub fn help(mut self, help: impl Into<String>) -> Self {
+        self.helps.push(help.into());
+        self
+    }
+
     /// Suggest the closest of `options`, if one is close enough to be a typo
     /// rather than a different word.
-    pub fn did_you_mean(self, got: &str, options: impl IntoIterator<Item = String>) -> Self {
-        match closest(got, options) {
-            Some(s) => self.note(format!("did you mean `{s}`?")),
+    ///
+    /// The distance and the budget are `bct::suggest`'s, so this language and
+    /// datalove's agree about what counts as nearly right.
+    pub fn did_you_mean<'a>(self, got: &str, options: impl IntoIterator<Item = &'a str>) -> Self {
+        match bct::suggest::closest(got, options) {
+            Some(near) => self.help(format!("did you mean `{near}`?")),
             None => self,
         }
     }
 
-    /// Render with the offending line and a caret run under the span.
+    /// Render with the offending lines and a caret run under each span.
+    ///
+    /// The first line is `path:line:col: level: message`, which is what an
+    /// editor jumps to. Every label gets a row of its own rather than being
+    /// packed onto one, which costs a line and saves a layout engine.
     pub fn render(&self, path: &str, src: &str) -> String {
-        let (line_no, col, line_start) = locate(src, self.span.start);
-        let line = src[line_start..].lines().next().unwrap_or("");
-        let gutter = line_no.to_string().len();
-        let pad = " ".repeat(gutter);
+        let primary = self.span();
+        let (line_no, col, _) = locate(src, primary.start);
+        let widest = self
+            .labels
+            .iter()
+            .map(|l| locate(src, l.span.start).0.to_string().len())
+            .max()
+            .unwrap_or(1);
+        let pad = " ".repeat(widest);
 
         let mut out = String::new();
         let _ = writeln!(out, "{path}:{line_no}:{col}: {}: {}", self.level.word(), self.message);
         let _ = writeln!(out, "{pad} |");
-        let _ = writeln!(out, "{line_no} | {line}");
-        // Clamp to the line: a span reaching past a newline (an unterminated
-        // string) would otherwise draw carets across the whole rest of the file.
-        let width = (self.span.end.min(line_start + line.len()))
-            .saturating_sub(self.span.start)
-            .max(1);
-        let _ = writeln!(out, "{pad} | {}{}", " ".repeat(col - 1), "^".repeat(width));
+
+        let mut last_line = None;
+        for label in &self.labels {
+            let (line_no, col, line_start) = locate(src, label.span.start);
+            let line = src[line_start..].lines().next().unwrap_or("");
+            // The source line is quoted once however many labels sit on it.
+            if last_line != Some(line_no) {
+                let _ = writeln!(out, "{line_no:>widest$} | {line}");
+                last_line = Some(line_no);
+            }
+            // Clamp to the line: a span reaching past a newline (an
+            // unterminated string) would otherwise draw carets across the
+            // whole rest of the file.
+            let width = (label.span.end.min(line_start + line.len()))
+                .saturating_sub(label.span.start)
+                .max(1);
+            let caret = match label.mark {
+                Mark::Primary => "^",
+                Mark::Secondary => "-",
+            };
+            let _ = write!(out, "{pad} | {}{}", " ".repeat(col - 1), caret.repeat(width));
+            match label.message.is_empty() {
+                true => out.push('\n'),
+                false => {
+                    let _ = writeln!(out, " {}", label.message);
+                }
+            }
+        }
+
         for note in &self.notes {
             let _ = writeln!(out, "{pad} = note: {note}");
+        }
+        for help in &self.helps {
+            let _ = writeln!(out, "{pad} = help: {help}");
         }
         out
     }
@@ -118,7 +236,7 @@ impl Warnings {
     /// Record one, unless this exact complaint at this exact span was already
     /// recorded.
     pub fn push(&mut self, d: &Diag, path: &str, src: &str) {
-        let key = (d.span, d.message.clone());
+        let key = (d.span(), d.message.clone());
         if self.seen.contains(&key) {
             return;
         }
@@ -144,41 +262,6 @@ fn locate(src: &str, offset: usize) -> (usize, usize, usize) {
         }
     }
     (line_no, src[line_start..offset].chars().count() + 1, line_start)
-}
-
-/// The nearest option within an edit distance that reads as a typo.
-fn closest(got: &str, options: impl IntoIterator<Item = String>) -> Option<String> {
-    // A third of the word, so `attak` finds `attack` and `gain` does not find
-    // `tab`. Suggesting a word the author did not mean is worse than silence.
-    let budget = (got.chars().count() / 3).max(1);
-    options
-        .into_iter()
-        .map(|o| {
-            let d = distance(got, &o);
-            (d, o)
-        })
-        // "did you mean `radius`?" under "no property `radius`" is what a
-        // list that holds the word itself produces, and it reads as a taunt.
-        .filter(|(d, _)| *d > 0)
-        .filter(|(d, _)| *d <= budget)
-        .min_by_key(|(d, o)| (*d, o.clone()))
-        .map(|(_, o)| o)
-}
-
-/// Levenshtein, over chars, two rows at a time.
-fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0usize; b.len() + 1];
-    for (i, ca) in a.chars().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != *cb);
-            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
 }
 
 #[cfg(test)]
@@ -211,13 +294,67 @@ mod tests {
 
     #[test]
     fn a_near_miss_is_suggested_and_a_different_word_is_not() {
-        let slots = || ["attack", "release", "knee"].map(String::from).into_iter();
-        let d = Diag::new(Span::default(), "x").did_you_mean("attak", slots());
-        assert!(d.notes.iter().any(|n| n.contains("attack")), "{:?}", d.notes);
+        const SLOTS: &[&str] = &["attack", "release", "knee"];
+        let d = Diag::new(Span::default(), "x").did_you_mean("attak", SLOTS.iter().copied());
+        assert!(d.helps.iter().any(|h| h.contains("attack")), "{:?}", d.helps);
         // `gain` is not a typo of anything here, and guessing would be worse
         // than saying nothing.
-        let d = Diag::new(Span::default(), "x").did_you_mean("gain", slots());
-        assert!(d.notes.is_empty(), "{:?}", d.notes);
+        let d = Diag::new(Span::default(), "x").did_you_mean("gain", SLOTS.iter().copied());
+        assert!(d.helps.is_empty(), "{:?}", d.helps);
+    }
+
+    #[test]
+    fn a_suggestion_is_a_help_and_a_fact_is_a_note() {
+        // rustc's split, and `bct::diagnostic`'s: a note says what else is
+        // true, a help says what to do about it.
+        let d = Diag::new(Span::new(0, 1), "no").note("this is why").help("try that");
+        let out = d.render("a.fui", "x\n");
+        assert!(out.contains("= note: this is why"), "{out}");
+        assert!(out.contains("= help: try that"), "{out}");
+        assert!(out.find("note:") < out.find("help:"), "{out}");
+    }
+
+    #[test]
+    fn a_second_span_is_underlined_and_says_why() {
+        // The case `Diag` could not state: a length here, an angle there, and
+        // neither span alone says what went wrong.
+        let src = "stack {\n    w = 10px + 5deg\n}\n";
+        let angle = src.find("5deg").unwrap();
+        let length = src.find("10px").unwrap();
+        let d = Diag::warning(Span::new(angle, angle + 4), "`w` is a length, and this adds an angle")
+            .about("an angle")
+            .and(Span::new(length, length + 4), "a length");
+        let out = d.render("panel.fui", src);
+
+        // The location is the primary's, which is what an editor jumps to.
+        assert!(out.starts_with("panel.fui:2:16: warning: "), "{out}");
+        // Both runs are drawn, and told apart.
+        assert!(out.contains("^^^^ an angle"), "{out}");
+        assert!(out.contains("---- a length"), "{out}");
+        // The line is quoted once, however many labels sit on it.
+        assert_eq!(out.matches("w = 10px + 5deg").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn two_labels_on_two_lines_quote_both() {
+        let src = "a = 1\nb = 2\n";
+        let d = Diag::new(Span::new(0, 1), "these disagree")
+            .about("here")
+            .and(Span::new(6, 7), "and here");
+        let out = d.render("t.fui", src);
+        assert!(out.contains("1 | a = 1"), "{out}");
+        assert!(out.contains("2 | b = 2"), "{out}");
+    }
+
+    #[test]
+    fn the_gutter_is_wide_enough_for_the_widest_line_number() {
+        let src = "x\n".repeat(12);
+        let d = Diag::new(Span::new(0, 1), "first")
+            .and(Span::new(22, 23), "twelfth");
+        let out = d.render("t.fui", &src);
+        // A one-digit and a two-digit line number line up under one gutter.
+        assert!(out.contains("\n 1 | x"), "{out}");
+        assert!(out.contains("\n12 | x"), "{out}");
     }
 
     #[test]

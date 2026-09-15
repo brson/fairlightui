@@ -293,9 +293,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bcts"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6ec01e6e67e57f0119c0935b4a7074a2ac3533af25efc5b87967aa2ba79792e"
+checksum = "da76d629126f77107fb5958294963d6c6d93f0badbef1d24aef5074740c78777"
 dependencies = [
  "ariadne",
  "enum-iterator",

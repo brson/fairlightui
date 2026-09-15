@@ -456,7 +456,7 @@ impl Document {
     fn element(&self, e: &ast::Element, b: &mut Builder, env: &mut Env<'_>) -> Result<(), Diag> {
         let Some(ctor) = build::lookup(&e.name) else {
             return Err(Diag::new(e.span, format!("`{}` is not an element", e.name))
-                .did_you_mean(&e.name, build::ELEMENTS.iter().map(|s| s.to_string()))
+                .did_you_mean(&e.name, build::ELEMENTS.iter().copied())
                 .note(format!("available: {}", build::ELEMENTS.join(" "))));
         };
 
@@ -535,7 +535,7 @@ impl Document {
 
         let held = self.model.get(&slot).cloned().ok_or_else(|| {
             Diag::new(prop.value.span, format!("no model slot named `{slot}`"))
-                .did_you_mean(&slot, self.model.names().map(str::to_string))
+                .did_you_mean(&slot, self.model.names())
         })?;
 
         // `value` on an activatable control is the payload an activation

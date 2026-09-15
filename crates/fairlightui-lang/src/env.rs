@@ -162,16 +162,14 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             if let ExprKind::Name(root) = &base.kind {
                 if root == "theme" && env.lookup("theme").is_none() {
                     return theme_entry(name).ok_or_else(|| {
-                        Diag::new(e.span, format!("the theme has no `{name}`")).did_you_mean(
-                            name,
-                            THEME_NAMES.iter().map(|s| s.to_string()),
-                        )
+                        Diag::new(e.span, format!("the theme has no `{name}`"))
+                            .did_you_mean(name, THEME_NAMES.iter().copied())
                     });
                 }
                 if root == "model" && env.lookup("model").is_none() {
                     return env.model.get(name).cloned().ok_or_else(|| {
                         Diag::new(e.span, format!("no model slot named `{name}`"))
-                            .did_you_mean(name, env.model.names().map(str::to_string))
+                            .did_you_mean(name, env.model.names())
                     });
                 }
             }
@@ -179,7 +177,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             b.field(name).ok_or_else(|| {
                 let mut d = Diag::new(e.span, format!("no field `{name}` on {}", b.kind()));
                 if let Value::Record(fs) = &b {
-                    d = d.did_you_mean(name, fs.iter().map(|(k, _)| k.clone()));
+                    d = d.did_you_mean(name, fs.iter().map(|(k, _)| k.as_str()));
                 }
                 d
             })
@@ -198,7 +196,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 };
                 return env.model.get(name.as_str()).cloned().ok_or_else(|| {
                     Diag::new(idx.span, format!("no model slot named `{name}`"))
-                        .did_you_mean(name.as_str(), env.model.names().map(str::to_string))
+                        .did_you_mean(name.as_str(), env.model.names())
                 });
             }
             let b = eval(base, env)?;
@@ -554,7 +552,7 @@ mod tests {
     #[test]
     fn an_unknown_theme_name_suggests_a_real_one() {
         let d = err("theme.bg_pannel");
-        assert!(d.notes.iter().any(|n| n.contains("bg_panel")), "{:?}", d.notes);
+        assert!(d.helps.iter().any(|h| h.contains("bg_panel")), "{:?}", d.helps);
     }
 
     #[test]
@@ -566,7 +564,7 @@ mod tests {
         let env = Env::new(&m, 0.0);
         let d = eval(&e, &env).unwrap_err();
         assert!(d.message.contains("no model slot named `attak`"), "{}", d.message);
-        assert!(d.notes.iter().any(|n| n.contains("attack")), "{:?}", d.notes);
+        assert!(d.helps.iter().any(|h| h.contains("attack")), "{:?}", d.helps);
     }
 
     #[test]

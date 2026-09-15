@@ -131,7 +131,7 @@ impl Props {
         let _ = i;
         Some(
             Diag::new(e.name_span, format!("`{}` has no property `{}`", self.element, e.name))
-                .did_you_mean(&e.name, available.iter().map(|s| s.to_string()))
+                .did_you_mean(&e.name, available.iter().copied())
                 .note(format!("available: {}", available.join(" "))),
         )
     }
@@ -156,7 +156,7 @@ impl Props {
                 e.span,
                 format!("`{name}` is a number with no unit, and this is in {}", u.as_str()),
             )
-            .note(format!("write it as a bare number: `{name} = 1`"))),
+            .help(format!("write it as a bare number: `{name} = 1`"))),
             _ => Err(self.wrong(e, "a number")),
         }
     }
@@ -196,7 +196,7 @@ impl Props {
                 e.span,
                 format!("`{name}` is an angle, and this is {}", written_as(*u)),
             )
-            .note("an angle is written `55deg` or `1.5rad`")),
+            .help("an angle is written `55deg` or `1.5rad`")),
             _ => Err(self.wrong(e, "an angle")),
         }
     }
@@ -209,7 +209,11 @@ impl Props {
     /// unit on the end is the whole of the fix.
     fn wrong_unit(&self, name: &str, span: Span, v: f32, had: Unit) -> Diag {
         Diag::new(span, format!("`{name}` is a length, and this is {}", written_as(had)))
-            .note(format!("write the unit: `{name} = {}px`", format_num(v)))
+            .about(match had {
+                Unit::None => "no unit".to_string(),
+                other => format!("in {}", other.as_str()),
+            })
+            .help(format!("write the unit: `{name} = {}px`", format_num(v)))
     }
 
     pub fn bool_or(&self, name: &str, default: bool) -> Result<bool, Diag> {
@@ -359,7 +363,7 @@ impl Props {
                 }
                 other => {
                     return Err(Diag::new(span, format!("a finish has no `{other}`"))
-                        .did_you_mean(other, ["albedo", "emission", "material"].map(String::from))
+                        .did_you_mean(other, ["albedo", "emission", "material"])
                         .note("a finish is `albedo`, `emission` and `material`, in any order"));
                 }
             }
@@ -434,7 +438,7 @@ impl Props {
         // which is the material it would have had had nobody typed anything.
         self.warn(
             Diag::warning(span, format!("no material named `{text}`"))
-                .did_you_mean(&text, self.materials.iter().map(|m| m.name.to_string()))
+                .did_you_mean(&text, self.materials.iter().map(|m| m.name.as_str()))
                 .note(
                     "shading it as though no `material` were given, so the rest of the \
                      scene still shows",
@@ -472,7 +476,7 @@ impl Props {
                             e.span,
                             format!("a profile's width is a length, and this is {}", written_as(*u)),
                         )
-                        .note("write the unit: `bevel(2px)`"));
+                        .help("write the unit: `bevel(2px)`"));
                     }
                     _ => return Err(bad()),
                 };
@@ -520,7 +524,7 @@ impl Props {
         ];
         ROLES.iter().find(|(n, _)| *n == text).map(|(_, r)| Some(*r)).ok_or_else(|| {
             Diag::new(e.span, format!("`{text}` is not a role"))
-                .did_you_mean(&text, ROLES.iter().map(|(n, _)| n.to_string()))
+                .did_you_mean(&text, ROLES.iter().map(|(n, _)| *n))
                 .note(format!(
                     "available: {}",
                     ROLES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
@@ -553,7 +557,7 @@ impl Props {
                             e.span,
                             format!("a travel is a length, and this is {}", written_as(*u)),
                         )
-                        .note("write the unit: `travel = vertical(120px)`"));
+                        .help("write the unit: `travel = vertical(120px)`"));
                     }
                     _ => return Err(bad()),
                 };
@@ -620,7 +624,7 @@ impl Props {
         };
         table.iter().find(|(n, _)| *n == text).map(|(_, v)| Some(*v)).ok_or_else(|| {
             Diag::new(e.span, format!("`{name}` has no setting `{text}`"))
-                .did_you_mean(&text, table.iter().map(|(n, _)| n.to_string()))
+                .did_you_mean(&text, table.iter().map(|(n, _)| *n))
                 .note(format!(
                     "available: {}",
                     table.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
@@ -818,7 +822,7 @@ mod tests {
         let ws = p.take_warnings();
         assert_eq!(ws.len(), 1, "{ws:?}");
         assert!(ws[0].notes.iter().any(|n| n.contains("matte_plastic")), "{:?}", ws[0].notes);
-        assert!(ws[0].notes.iter().any(|n| n.contains("did you mean")), "{:?}", ws[0].notes);
+        assert!(ws[0].helps.iter().any(|h| h.contains("did you mean")), "{:?}", ws[0].helps);
     }
 
     #[test]

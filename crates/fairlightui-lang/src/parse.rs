@@ -326,8 +326,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                     return Err(Diag::new(e.span, format!("`{other}` is not a top-level block"))
                         .did_you_mean(
                             other,
-                            ["lighting", "materials", "palette", "model", "scene"]
-                                .map(String::from),
+                            ["lighting", "materials", "palette", "model", "scene"],
                         )
                         .note(BLOCKS));
                 }
