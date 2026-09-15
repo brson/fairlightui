@@ -541,9 +541,14 @@ mod tests {
         )
     }
 
-    /// Parse and evaluate, returning whatever went wrong.
+    /// Parse and evaluate strictly, returning whatever went wrong.
+    ///
+    /// Strict because most of what these tests are about is now repaired and
+    /// reported rather than refused: a property the element does not have is
+    /// dropped and drawn without, which is the right answer for a viewer and
+    /// no answer at all for a test asking whether it was noticed.
     fn complaint(src: &str) -> Option<String> {
-        let doc = match Document::parse("t.fui", src) {
+        let doc = match Document::parse_strict("t.fui", src) {
             Ok(d) => d,
             Err(e) => return Some(e),
         };
@@ -759,7 +764,7 @@ mod tests {
 
     /// The picture a document draws, for comparing two of them.
     fn snapshot(src: &str) -> String {
-        let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let doc = Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}\n{src}"));
         let mut m = FixedMetrics::default();
         doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}\n{src}")).display.snapshot()
     }

@@ -160,113 +160,115 @@ impl Props {
         self.entries.iter().find(|e| e.name == name).map(|e| e.span)
     }
 
-    /// The first property written here that this element does not have.
-    ///
-    /// Against the schema, not against which getters happened to run. Asking
-    /// "did anything read this" made a property behind a condition -- a
-    /// `radius` on a `stack` with no `finish` -- come back as a property the
-    /// element did not have, listed among the available ones in its own error.
-    pub fn unused(&self) -> Option<Diag> {
-        let spec = self.spec?;
-        let names = spec.names();
-        let e = self.entries.iter().find(|e| !names.contains(&e.name.as_str()))?;
-        Some(
-            Diag::new(e.name_span, format!("`{}` has no property `{}`", self.element, e.name))
-                .about("not a property of this element")
-                .did_you_mean(&e.name, names.iter().copied())
-                .note(format!("available: {}", names.join(" "))),
-        )
-    }
-
-
     // -- optional, by declared want ------------------------------------------
     //
     // A property with no default: absent means absent. Each of these names the
     // variant it expects, and the schema picks the reader, so a call site
     // cannot ask for a length from something the schema calls a ratio.
 
-    pub fn opt_f32(&self, name: &str) -> Result<Option<f32>, Diag> {
+    pub fn opt_f32(&self, name: &str) -> Option<f32> {
         self.expect(name, |r| match r {
             Read::Ratio(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_len(&self, name: &str) -> Result<Option<f32>, Diag> {
+    pub fn opt_len(&self, name: &str) -> Option<f32> {
         self.expect(name, |r| match r {
             Read::Length(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_dim(&self, name: &str) -> Result<Option<Dim>, Diag> {
+    pub fn opt_dim(&self, name: &str) -> Option<Dim> {
         self.expect(name, |r| match r {
             Read::Dim(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_pair(&self, name: &str) -> Result<Option<(Dim, Dim)>, Diag> {
+    pub fn opt_pair(&self, name: &str) -> Option<(Dim, Dim)> {
         self.expect(name, |r| match r {
             Read::Pair(a, b) => Some((a, b)),
             _ => None,
         })
     }
 
-    pub fn opt_edges(&self, name: &str) -> Result<Option<Edges>, Diag> {
+    pub fn opt_edges(&self, name: &str) -> Option<Edges> {
         self.expect(name, |r| match r {
             Read::Edges(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_str(&self, name: &str) -> Result<Option<Str>, Diag> {
+    pub fn opt_str(&self, name: &str) -> Option<Str> {
         self.expect(name, |r| match r {
             Read::Str(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_range(&self, name: &str) -> Result<Option<(f32, f32)>, Diag> {
+    pub fn opt_range(&self, name: &str) -> Option<(f32, f32)> {
         self.expect(name, |r| match r {
             Read::Range(a, b) => Some((a, b)),
             _ => None,
         })
     }
 
-    pub fn opt_finish(&self, name: &str) -> Result<Option<Finish>, Diag> {
+    pub fn opt_finish(&self, name: &str) -> Option<Finish> {
         self.expect(name, |r| match r {
             Read::Finish(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_profile(&self, name: &str) -> Result<Option<Profile>, Diag> {
+    pub fn opt_profile(&self, name: &str) -> Option<Profile> {
         self.expect(name, |r| match r {
             Read::Profile(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_id(&self, name: &str) -> Result<Option<Id>, Diag> {
+    pub fn opt_id(&self, name: &str) -> Option<Id> {
         self.expect(name, |r| match r {
             Read::Ident(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_list(&self, name: &str) -> Result<Option<Vec<Value>>, Diag> {
+    pub fn opt_list(&self, name: &str) -> Option<Vec<Value>> {
         self.expect(name, |r| match r {
             Read::List(v) => Some(v),
             _ => None,
         })
     }
 
-    pub fn opt_material(&self, name: &str) -> Result<Option<MaterialId>, Diag> {
+    pub fn opt_material(&self, name: &str) -> Option<MaterialId> {
         self.expect(name, |r| match r {
             Read::Material(v) => v,
             _ => None,
         })
+    }
+
+    /// Read by the declared want, recovering to "absent" where it will not
+    /// read.
+    ///
+    /// Property-scope damage: the element is drawn without it, at whatever it
+    /// would have been had nobody written it. Refusing the frame over one
+    /// property costs the author the picture they were editing, and a missing
+    /// `gap` is something they can see where a blank window is not. `--strict`
+    /// turns it back into a refusal; see `Document::parse_strict`.
+    fn recovered(&self, name: &str) -> Option<Read> {
+        match self.read_declared(name) {
+            Ok(r) => r,
+            Err(d) => {
+                self.warn(d.lowered().note(format!(
+                    "drawing this `{}` without it, which is the default",
+                    self.element
+                )));
+                None
+            }
+        }
     }
 
     /// Read by the declared want, and take the variant the caller expects.
@@ -274,15 +276,11 @@ impl Props {
     /// A read that comes back as something else is the schema and this file
     /// disagreeing about what the property is, which is a bug here rather than
     /// in a document.
-    fn expect<T>(
-        &self,
-        name: &str,
-        take: impl FnOnce(Read) -> Option<T>,
-    ) -> Result<Option<T>, Diag> {
-        let Some(read) = self.read_declared(name)? else { return Ok(None) };
+    fn expect<T>(&self, name: &str, take: impl FnOnce(Read) -> Option<T>) -> Option<T> {
+        let read = self.recovered(name)?;
         let described = format!("{read:?}");
         match take(read) {
-            Some(v) => Ok(Some(v)),
+            Some(v) => Some(v),
             None => panic!("`{name}` was read as {described}, which is not what it is used as"),
         }
     }
@@ -398,37 +396,37 @@ impl Props {
     }
 
     /// A bare number, falling back to the schema's default.
-    pub fn ratio(&self, name: &str) -> Result<f32, Diag> {
-        match (self.read_declared(name)?, self.declared(name).default) {
-            (Some(Read::Ratio(v)), _) => Ok(v),
-            (None, Default_::Ratio(v)) => Ok(v),
+    pub fn ratio(&self, name: &str) -> f32 {
+        match (self.recovered(name), self.declared(name).default) {
+            (Some(Read::Ratio(v)), _) => v,
+            (None, Default_::Ratio(v)) => v,
             (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
 
     /// A length in pixels, falling back to the schema's default.
-    pub fn length(&self, name: &str) -> Result<f32, Diag> {
-        match (self.read_declared(name)?, self.declared(name).default) {
-            (Some(Read::Length(v)), _) => Ok(v),
-            (None, Default_::Length(v)) => Ok(v),
+    pub fn length(&self, name: &str) -> f32 {
+        match (self.recovered(name), self.declared(name).default) {
+            (Some(Read::Length(v)), _) => v,
+            (None, Default_::Length(v)) => v,
             (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
 
     /// A flag, falling back to the schema's default.
-    pub fn flag(&self, name: &str) -> Result<bool, Diag> {
-        match (self.read_declared(name)?, self.declared(name).default) {
-            (Some(Read::Bool(v)), _) => Ok(v),
-            (None, Default_::Bool(v)) => Ok(v),
+    pub fn flag(&self, name: &str) -> bool {
+        match (self.recovered(name), self.declared(name).default) {
+            (Some(Read::Bool(v)), _) => v,
+            (None, Default_::Bool(v)) => v,
             (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
 
     /// A string, falling back to the schema's default.
-    pub fn text(&self, name: &str) -> Result<Str, Diag> {
-        match (self.read_declared(name)?, self.declared(name).default) {
-            (Some(Read::Str(v)), _) => Ok(v),
-            (None, Default_::Str(v)) => Ok(Str::from(v)),
+    pub fn text(&self, name: &str) -> Str {
+        match (self.recovered(name), self.declared(name).default) {
+            (Some(Read::Str(v)), _) => v,
+            (None, Default_::Str(v)) => Str::from(v),
             (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
@@ -437,8 +435,8 @@ impl Props {
     ///
     /// The `opt_` family below are what the wants dispatch to; this is what a
     /// caller uses when the schema already says which of them applies.
-    pub fn optional(&self, name: &str) -> Result<Option<Read>, Diag> {
-        self.read_declared(name)
+    pub fn optional(&self, name: &str) -> Option<Read> {
+        self.recovered(name)
     }
 
     /// The matched name of a setting, against the closed set the schema
@@ -463,10 +461,10 @@ impl Props {
     }
 
     /// A setting, falling back to the schema's default.
-    pub fn setting(&self, name: &str) -> Result<&'static str, Diag> {
-        match (self.read_declared(name)?, self.declared(name).default) {
-            (Some(Read::Setting(v)), _) => Ok(v),
-            (None, Default_::Name(v)) => Ok(v),
+    pub fn setting(&self, name: &str) -> &'static str {
+        match (self.recovered(name), self.declared(name).default) {
+            (Some(Read::Setting(v)), _) => v,
+            (None, Default_::Name(v)) => v,
             (got, default) => panic!("`{name}` read as {got:?}, defaulting to {default:?}"),
         }
     }
@@ -863,7 +861,7 @@ impl Props {
                 }
             }
         };
-        Ok(Control { travel, wheel: self.ratio("wheel")? })
+        Ok(Control { travel, wheel: self.ratio("wheel") })
     }
 
     // -- enumerations -----------------------------------------------------
@@ -874,55 +872,55 @@ impl Props {
     // what it means and nothing else. Which names are legal, and the "has no
     // setting" error that lists them, are `Want::OneOf`'s.
 
-    pub fn align(&self, name: &str) -> Result<Align, Diag> {
-        Ok(match self.setting(name)? {
+    pub fn align(&self, name: &str) -> Align {
+        match self.setting(name) {
             "stretch" => Align::Stretch,
             "start" => Align::Start,
             "center" => Align::Center,
             "end" => Align::End,
             other => unreachable!("`{other}` passed `Want::OneOf(ALIGNS)`"),
-        })
+        }
     }
 
-    pub fn justify(&self, name: &str) -> Result<Justify, Diag> {
-        Ok(match self.setting(name)? {
+    pub fn justify(&self, name: &str) -> Justify {
+        match self.setting(name) {
             "start" => Justify::Start,
             "center" => Justify::Center,
             "end" => Justify::End,
             "space_between" => Justify::SpaceBetween,
             other => unreachable!("`{other}` passed `Want::OneOf(JUSTIFIES)`"),
-        })
+        }
     }
 
-    pub fn text_align(&self, name: &str) -> Result<TextAlign, Diag> {
-        Ok(match self.setting(name)? {
+    pub fn text_align(&self, name: &str) -> TextAlign {
+        match self.setting(name) {
             "left" => TextAlign::Left,
             "center" => TextAlign::Center,
             "right" => TextAlign::Right,
             other => unreachable!("`{other}` passed `Want::OneOf(TEXT_ALIGNS)`"),
-        })
+        }
     }
 
-    pub fn valign(&self, name: &str) -> Result<TextValign, Diag> {
-        Ok(match self.setting(name)? {
+    pub fn valign(&self, name: &str) -> TextValign {
+        match self.setting(name) {
             "top" => TextValign::Top,
             "center" => TextValign::Center,
             "bottom" => TextValign::Bottom,
             other => unreachable!("`{other}` passed `Want::OneOf(VALIGNS)`"),
-        })
+        }
     }
 
-    pub fn cap(&self, name: &str) -> Result<LineCap, Diag> {
-        Ok(match self.setting(name)? {
+    pub fn cap(&self, name: &str) -> LineCap {
+        match self.setting(name) {
             "butt" => LineCap::Butt,
             "round" => LineCap::Round,
             "square" => LineCap::Square,
             other => unreachable!("`{other}` passed `Want::OneOf(CAPS)`"),
-        })
+        }
     }
 
-    pub fn role(&self, name: &str) -> Result<Role, Diag> {
-        Ok(match self.setting(name)? {
+    pub fn role(&self, name: &str) -> Role {
+        match self.setting(name) {
             "none" => Role::None,
             "group" => Role::Group,
             "label" => Role::Label,
@@ -936,7 +934,7 @@ impl Props {
             "list" => Role::List,
             "list_item" => Role::ListItem,
             other => unreachable!("`{other}` passed `Want::OneOf(ROLES)`"),
-        })
+        }
     }
 
     fn values(&self, name: &str) -> Result<Option<Vec<Value>>, Diag> {
@@ -988,34 +986,37 @@ mod tests {
     #[test]
     fn a_percentage_is_a_fraction_of_the_parent() {
         let p = props(vec![("w", Value::Num(50.0, Unit::Pct)), ("h", Value::Num(40.0, Unit::Px))]);
-        assert_eq!(p.opt_dim("w").unwrap(), Some(Dim::Pct(0.5)));
-        assert_eq!(p.opt_dim("h").unwrap(), Some(Dim::Px(40.0)));
+        assert_eq!(p.opt_dim("w"), Some(Dim::Pct(0.5)));
+        assert_eq!(p.opt_dim("h"), Some(Dim::Px(40.0)));
     }
 
     #[test]
     fn a_bare_number_in_a_length_position_is_refused() {
         let p = props(vec![("w", Value::num(200.0))]);
-        let d = p.opt_dim("w").unwrap_err();
-        assert!(d.message.contains("expects a length"), "{}", d.message);
+        assert_eq!(p.opt_dim("w"), None, "a bare number is not a length");
+        let ws = p.take_warnings();
+        assert!(ws[0].message.contains("expects a length"), "{:?}", ws[0].message);
     }
 
     #[test]
     fn edges_take_one_two_or_four() {
         let px = |v: f32| Value::Num(v, Unit::Px);
         let one = props(vec![("padding", px(6.0))]);
-        assert_eq!(one.opt_edges("padding").unwrap(), Some(Edges::all(6.0)));
+        assert_eq!(one.opt_edges("padding"), Some(Edges::all(6.0)));
         let two = props(vec![(
             "padding",
             Value::List(std::sync::Arc::from(vec![px(8.0), px(4.0)])),
         )]);
-        assert_eq!(two.opt_edges("padding").unwrap(), Some(Edges::xy(8.0, 4.0)));
+        assert_eq!(two.opt_edges("padding"), Some(Edges::xy(8.0, 4.0)));
         let three = props(vec![(
             "pin",
             Value::List(std::sync::Arc::from(vec![px(1.0), px(2.0), px(3.0)])),
         )]);
-        assert!(three.opt_edges("pin").is_err());
+        assert_eq!(three.opt_edges("pin"), None, "three is not one, two or four");
+        assert!(!three.take_warnings().is_empty());
         let bare = props(vec![("padding", Value::num(6.0))]);
-        assert!(bare.opt_edges("padding").is_err());
+        assert_eq!(bare.opt_edges("padding"), None, "a bare number is not a length");
+        assert!(!bare.take_warnings().is_empty());
     }
 
     /// A finish literal, as the parser would hand one over.
@@ -1035,7 +1036,7 @@ mod tests {
         // written. The difference from refusing it is that the author is told
         // and still has a picture.
         let p = props(vec![("finish", finish(vec![("albedo", colour(0xff8a65))]))]);
-        let c = p.opt_finish("finish").unwrap().expect("a repaired finish").solid();
+        let c = p.opt_finish("finish").expect("a repaired finish").solid();
         let max = c.r.max(c.g).max(c.b);
         assert!(max <= ALBEDO_CEILING, "{max} reached the caller");
         let ws = p.take_warnings();
@@ -1044,7 +1045,7 @@ mod tests {
         assert!(ws[0].notes.iter().any(|n| n.contains("emission")), "{:?}", ws[0].notes);
 
         let ok = props(vec![("finish", finish(vec![("albedo", colour(0x3f3f3f))]))]);
-        assert!(ok.opt_finish("finish").unwrap().is_some());
+        assert!(ok.opt_finish("finish").is_some());
         assert!(ok.take_warnings().is_empty());
     }
 
@@ -1052,7 +1053,7 @@ mod tests {
     fn an_emission_field_has_no_ceiling_because_a_light_is_not_paint() {
         // The same colour, in the other field, is a lamp and passes untouched.
         let p = props(vec![("finish", finish(vec![("emission", colour(0xff8a65))]))]);
-        let f = p.opt_finish("finish").unwrap().unwrap();
+        let f = p.opt_finish("finish").unwrap();
         assert!(f.emits());
         assert!(p.take_warnings().is_empty(), "a light was held to the paint ceiling");
     }
@@ -1063,7 +1064,7 @@ mod tests {
         // specular does not scale with the base colour -- so the only thing
         // that ever stood in the way was this check.
         let p = props(vec![("finish", finish(vec![("albedo", colour(0x000000))]))]);
-        assert_eq!(p.opt_finish("finish").unwrap().unwrap().solid().r, 0.0);
+        assert_eq!(p.opt_finish("finish").unwrap().solid().r, 0.0);
         assert!(p.take_warnings().is_empty());
     }
 
@@ -1072,7 +1073,9 @@ mod tests {
         // The rule the whole colour model rests on: a colour says nothing
         // about what it is for, so it cannot paint on its own.
         let p = props(vec![("finish", colour(0x3f3f3f))]);
-        let d = p.opt_finish("finish").unwrap_err();
+        assert_eq!(p.opt_finish("finish"), None);
+        let ws = p.take_warnings();
+        let d = &ws[0];
         assert!(d.message.contains("bare colour"), "{}", d.message);
         assert!(d.notes.iter().any(|n| n.contains("albedo:")), "{:?}", d.notes);
     }
@@ -1080,7 +1083,9 @@ mod tests {
     #[test]
     fn a_finish_field_that_is_not_one_of_the_three_says_which_are() {
         let p = props(vec![("finish", finish(vec![("glow", colour(0x4fc3f7))]))]);
-        let d = p.opt_finish("finish").unwrap_err();
+        assert_eq!(p.opt_finish("finish"), None);
+        let ws = p.take_warnings();
+        let d = &ws[0];
         assert!(d.message.contains("a finish has no `glow`"), "{}", d.message);
     }
 
@@ -1091,15 +1096,15 @@ mod tests {
         let of = |v: Value| props(vec![("profile", v)]).opt_profile("profile");
         let call = |n: &str, arg: Value| Value::Call(n.into(), std::sync::Arc::from(vec![arg]));
 
-        assert_eq!(of(Value::Name("dome".into())).unwrap(), Some(Profile::Dome));
-        assert_eq!(of(call("bevel", Value::Num(2.0, Unit::Px))).unwrap(), Some(Profile::Bevel(2.0)));
+        assert_eq!(of(Value::Name("dome".into())), Some(Profile::Dome));
+        assert_eq!(of(call("bevel", Value::Num(2.0, Unit::Px))), Some(Profile::Bevel(2.0)));
         assert_eq!(
-            of(call("groove", Value::Num(1.0, Unit::Px))).unwrap(),
+            of(call("groove", Value::Num(1.0, Unit::Px))),
             Some(Profile::Groove(1.0))
         );
         // Not a profile, and a width with no unit.
-        assert!(of(Value::Name("domed".into())).is_err());
-        assert!(of(call("bevel", Value::num(2.0))).is_err());
+        assert!(of(Value::Name("domed".into())).is_none());
+        assert!(of(call("bevel", Value::num(2.0))).is_none());
     }
 
     #[test]
@@ -1149,9 +1154,10 @@ mod tests {
     fn a_leftover_property_is_the_error_a_document_makes_most_often() {
         let p = props(vec![("w", Value::num(4.0)), ("unit", Value::Str("ms".into()))]);
         let _ = p.opt_dim("w");
-        let d = p.unused().expect("a leftover");
-        assert!(d.message.contains("`stack` has no property `unit`"), "{}", d.message);
-        assert!(d.notes.iter().any(|n| n.starts_with("available:")), "{:?}", d.notes);
+        // A name the element does not have is the check pass's complaint now,
+        // made at load rather than when the element is built.
+        let ws = p.take_warnings();
+        assert!(ws.iter().any(|d| d.message.contains("expects a length")), "{ws:?}");
     }
 
     #[test]
@@ -1159,6 +1165,6 @@ mod tests {
         // Whether anything read it is no longer the question: `radius` on an
         // unpainted `stack` is a property a `stack` has.
         let p = props(vec![("w", Value::num(4.0)), ("radius", Value::num(4.0))]);
-        assert!(p.unused().is_none());
+        assert!(p.take_warnings().is_empty());
     }
 }

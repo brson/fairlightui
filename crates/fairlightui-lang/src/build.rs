@@ -112,33 +112,33 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     let mut s = Style::new(layout);
 
     if boxy
-        && let Some((w, h)) = p.opt_pair("size")?
+        && let Some((w, h)) = p.opt_pair("size")
     {
         s.width = w;
         s.height = h;
     }
-    if let Some(w) = p.opt_dim("w")? {
+    if let Some(w) = p.opt_dim("w") {
         s.width = w;
     }
-    if let Some(h) = p.opt_dim("h")? {
+    if let Some(h) = p.opt_dim("h") {
         s.height = h;
     }
-    if let Some(d) = p.opt_dim("min_w")? {
+    if let Some(d) = p.opt_dim("min_w") {
         s.min_width = d;
     }
-    if let Some(d) = p.opt_dim("min_h")? {
+    if let Some(d) = p.opt_dim("min_h") {
         s.min_height = d;
     }
-    if let Some(d) = p.opt_dim("max_w")? {
+    if let Some(d) = p.opt_dim("max_w") {
         s.max_width = d;
     }
-    if let Some(d) = p.opt_dim("max_h")? {
+    if let Some(d) = p.opt_dim("max_h") {
         s.max_height = d;
     }
 
     // Positioning. `pin` wins over `at` if both are given, which no document
     // should do; the property bag reports neither as unused either way.
-    if let Some(e) = p.opt_edges("pin")? {
+    if let Some(e) = p.opt_edges("pin") {
         s.position = Position::Absolute {
             left: Some(Dim::Px(e.left)),
             top: Some(Dim::Px(e.top)),
@@ -146,41 +146,41 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
             bottom: Some(Dim::Px(e.bottom)),
         };
     }
-    if let Some((l, r)) = p.opt_pair("pin_x")? {
+    if let Some((l, r)) = p.opt_pair("pin_x") {
         s.position = Position::Absolute { left: Some(l), top: None, right: Some(r), bottom: None };
     }
-    if let Some((x, y)) = p.opt_pair("at")? {
+    if let Some((x, y)) = p.opt_pair("at") {
         s.position = Position::Absolute { left: Some(x), top: Some(y), right: None, bottom: None };
     }
 
-    if let Some(m) = p.opt_edges("margin")? {
+    if let Some(m) = p.opt_edges("margin") {
         s.margin = m;
     }
-    if let Some(pad) = p.opt_edges("padding")? {
+    if let Some(pad) = p.opt_edges("padding") {
         s.padding = pad;
     }
-    s.gap = p.length("gap")?;
+    s.gap = p.length("gap");
     if boxy {
-        s.align = p.align("align")?;
+        s.align = p.align("align");
     }
-    s.justify = p.justify("justify")?;
-    s.grow = p.ratio("grow")?;
-    s.shrink = p.ratio("shrink")?;
-    s.wrap = p.flag("wrap")?;
-    if let Some(r) = p.opt_f32("aspect")? {
+    s.justify = p.justify("justify");
+    s.grow = p.ratio("grow");
+    s.shrink = p.ratio("shrink");
+    s.wrap = p.flag("wrap");
+    if let Some(r) = p.opt_f32("aspect") {
         s.aspect = Some(r);
     }
-    if p.flag("square")? {
+    if p.flag("square") {
         s.aspect = Some(1.0);
     }
-    if let Some(f) = p.opt_f32("place_x")? {
+    if let Some(f) = p.opt_f32("place_x") {
         s.place.x = Some(Anchor::at(f).clamped());
     }
-    if let Some(f) = p.opt_f32("place_y")? {
+    if let Some(f) = p.opt_f32("place_y") {
         s.place.y = Some(Anchor::at(f).clamped());
     }
-    s.clip = p.flag("clip")?;
-    s.visible = p.flag("visible")?;
+    s.clip = p.flag("clip");
+    s.visible = p.flag("visible");
     Ok(s)
 }
 
@@ -190,17 +190,17 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
 /// describes surfaces rather than boxes, and each surface settles its own.
 pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
     let mut s = Relief::FLAT;
-    s.elevation = p.length("elevation")?;
-    if let Some(pr) = p.opt_profile("profile")? {
+    s.elevation = p.length("elevation");
+    if let Some(pr) = p.opt_profile("profile") {
         s.profile = pr;
     }
-    s.dim = p.ratio("dim")?;
+    s.dim = p.ratio("dim");
     Ok(s)
 }
 
 pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
-    let mut sem = Semantics::new(p.role("role")?);
-    if let Some(l) = p.opt_str("label")? {
+    let mut sem = Semantics::new(p.role("role"));
+    if let Some(l) = p.opt_str("label") {
         sem.label = Some(l);
     }
     let control = p.control()?;
@@ -215,7 +215,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
 }
 
 fn corners(p: &Props) -> Result<Corners, Diag> {
-    Ok(match p.opt_len("radius")? {
+    Ok(match p.opt_len("radius") {
         Some(r) => Corners::uniform(r),
         None => Corners::ZERO,
     })
@@ -270,7 +270,7 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     // A `finish` is what makes a layout box a painted one, and a `border`
     // does too: a band with nothing inside it is a frame, which is a thing
     // people draw.
-    let finish = p.opt_finish("finish")?;
+    let finish = p.opt_finish("finish");
     let border = border_of(p)?;
     // Read whether or not it is used. A `radius` on a box that paints nothing
     // rounds nothing, but it is still a property a `stack` has -- read only
@@ -282,11 +282,8 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     }
     node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
-    if let Some(id) = p.opt_id("id")? {
+    if let Some(id) = p.opt_id("id") {
         node.id = Some(id);
-    }
-    if let Some(d) = p.unused() {
-        return Err(d);
     }
     let mut err = None;
     let id = b.child(node, |b| {
@@ -303,36 +300,33 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
 fn font_of(p: &Props) -> Result<Font, Diag> {
     Ok(Font {
         family: Str::Static("Inter"),
-        size: p.length("size")?,
-        weight: p.ratio("weight")? as u16,
-        letter_spacing: p.length("tracking")?,
+        size: p.length("size"),
+        weight: p.ratio("weight") as u16,
+        letter_spacing: p.length("tracking"),
     })
 }
 
 fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
     let content = p
-        .opt_str("content")?
+        .opt_str("content")
         .ok_or_else(|| Diag::new(p.span, "`text` needs something to say"))?;
 
     let finish = p
-        .opt_finish("finish")?
+        .opt_finish("finish")
         .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
 
     let spec = TextSpec {
         text: content,
         font: font_of(p)?,
-        align: p.text_align("align")?,
-        valign: p.valign("valign")?,
+        align: p.text_align("align"),
+        valign: p.valign("valign"),
         ..Default::default()
     };
     let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, finish);
     node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
-    if let Some(id) = p.opt_id("id")? {
+    if let Some(id) = p.opt_id("id") {
         node.id = Some(id);
-    }
-    if let Some(d) = p.unused() {
-        return Err(d);
     }
     Ok(b.leaf(node))
 }
@@ -340,12 +334,12 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
 fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
     let span = p.span_of("d").unwrap_or(p.span);
     let d = p
-        .opt_str("d")?
+        .opt_str("d")
         .ok_or_else(|| Diag::new(p.span, "`path` needs a `d`"))?;
     let cmds = parse_path(d.as_str(), span)?;
 
     // Two surfaces, two finishes, written the same way as any other.
-    let fill = p.opt_finish("fill")?;
+    let fill = p.opt_finish("fill");
     let stroke = match p.raw("stroke") {
         None => None,
         Some(v) => {
@@ -356,7 +350,7 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     };
     // Read outside the match, for the same reason as `radius` above: a `cap`
     // on a path with no stroke caps nothing, and is still a `path`'s property.
-    let cap = p.cap("cap")?;
+    let cap = p.cap("cap");
     let stroke = stroke.map(|s| s.cap(cap));
 
     if fill.is_none() && stroke.is_none() {
@@ -377,11 +371,8 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     node.paint = Paint::Path { cmds, fill, stroke };
     node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
-    if let Some(id) = p.opt_id("id")? {
+    if let Some(id) = p.opt_id("id") {
         node.id = Some(id);
-    }
-    if let Some(d) = p.unused() {
-        return Err(d);
     }
     Ok(b.leaf(node))
 }
@@ -456,7 +447,7 @@ fn parse_path(d: &str, span: Span) -> Result<Arc<[PathCmd]>, Diag> {
 fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
     let span = p.span_of("data").unwrap_or(p.span);
     let data = p
-        .opt_list("data")?
+        .opt_list("data")
         .ok_or_else(|| Diag::new(p.span, "`columns` needs `data`"))?;
 
     let mut values = Vec::with_capacity(data.len());
@@ -490,16 +481,13 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
     }
 
     let finish = p
-        .opt_finish("finish")?
+        .opt_finish("finish")
         .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
     let mut node = Node::columns(style_of(p, Layout::Stack)?, values, finish);
     node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
-    if let Some(id) = p.opt_id("id")? {
+    if let Some(id) = p.opt_id("id") {
         node.id = Some(id);
-    }
-    if let Some(d) = p.unused() {
-        return Err(d);
     }
     Ok(b.leaf(node))
 }
@@ -510,10 +498,7 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
 
 fn panel(b: &mut Builder, p: &Props, _bound: &Bound, kids: Kids<'_>) -> Result<NodeId, Diag> {
     let style = style_of(p, Layout::Stack)?;
-    let inset = p.flag("inset")?;
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
+    let inset = p.flag("inset");
     let mut err = None;
     let id = fairlightui_widgets::panel_with(b, style, inset, |b| {
         if let Err(e) = kids(b) {
@@ -528,45 +513,39 @@ fn panel(b: &mut Builder, p: &Props, _bound: &Bound, kids: Kids<'_>) -> Result<N
 
 /// Every control needs an id, because a gesture holds onto one across frames.
 fn control_id(p: &Props) -> Result<fairlightui_core::node::Id, Diag> {
-    p.opt_id("id")?.ok_or_else(|| {
+    p.opt_id("id").ok_or_else(|| {
         Diag::new(p.span, format!("`{}` needs an `id`", p.element))
             .note("the id is what a gesture holds onto while the display list is rebuilt")
     })
 }
 
 fn knob(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let (min_db, max_db) = p.opt_range("range")?.unwrap_or((0.0, 1.0));
-    let accent = p.opt_finish("accent")?.unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
-    let value = p.opt_f32("value")?.unwrap_or(bound.value);
+    let (min_db, max_db) = p.opt_range("range").unwrap_or((0.0, 1.0));
+    let accent = p.opt_finish("accent").unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
+    let value = p.opt_f32("value").unwrap_or(bound.value);
     let spec = Knob {
         id: control_id(p)?,
-        label: p.text("label")?,
+        label: p.text("label"),
         accent,
         value,
-        size: p.length("size")?,
+        size: p.length("size"),
         min_db,
         max_db,
     };
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
     Ok(fairlightui_widgets::knob(b, spec))
 }
 
 fn slider(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let (min, max) = p.opt_range("range")?.unwrap_or((0.0, 1.0));
+    let (min, max) = p.opt_range("range").unwrap_or((0.0, 1.0));
     let spec = ConfigSlider {
         id: control_id(p)?,
-        label: p.text("label")?,
-        unit: p.text("unit")?,
-        value: p.opt_f32("value")?.unwrap_or(bound.value),
+        label: p.text("label"),
+        unit: p.text("unit"),
+        value: p.opt_f32("value").unwrap_or(bound.value),
         min,
         max,
-        scale: p.ratio("scale")?,
+        scale: p.ratio("scale"),
     };
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
     Ok(fairlightui_widgets::config_slider(b, spec))
 }
 
@@ -578,29 +557,23 @@ fn response_slider(
 ) -> Result<NodeId, Diag> {
     let spec = ResponseSlider {
         id: control_id(p)?,
-        value: p.opt_f32("value")?.unwrap_or(bound.value),
-        scale: p.ratio("scale")?,
+        value: p.opt_f32("value").unwrap_or(bound.value),
+        scale: p.ratio("scale"),
     };
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
     Ok(fairlightui_widgets::response_slider(b, spec))
 }
 
 fn meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let accent = p.opt_finish("accent")?.unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
-    let level = p.ratio("level")?;
-    let top_down = p.flag("top_down")?;
-    let width = p.length("width")?;
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
+    let accent = p.opt_finish("accent").unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
+    let level = p.ratio("level");
+    let top_down = p.flag("top_down");
+    let width = p.length("width");
     Ok(fairlightui_widgets::meter_bar(b, accent, level, top_down, width))
 }
 
 fn stereo_meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
     let span = p.span_of("marks").unwrap_or(p.span);
-    let marks = match p.opt_list("marks")? {
+    let marks = match p.opt_list("marks") {
         None => Vec::new(),
         Some(xs) => {
             let mut out = Vec::with_capacity(xs.len());
@@ -618,19 +591,16 @@ fn stereo_meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> 
         }
     };
     let spec = StereoMeter {
-        label: p.text("label")?,
+        label: p.text("label"),
         accent: p
-            .opt_finish("accent")?
+            .opt_finish("accent")
             .unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT)),
-        left: p.ratio("left")?,
-        right: p.ratio("right")?,
-        top_down: p.flag("top_down")?,
+        left: p.ratio("left"),
+        right: p.ratio("right"),
+        top_down: p.flag("top_down"),
         marks,
-        scale: p.ratio("scale")?,
+        scale: p.ratio("scale"),
     };
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
     Ok(fairlightui_widgets::stereo_meter(b, spec))
 }
 
@@ -644,32 +614,26 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     // writes is a slot's business rather than the widget's. Claiming it keeps
     // it from reading as a property the button does not have.
     p.claim("value");
-    let text = p.opt_str("label")?.unwrap_or_default();
+    let text = p.opt_str("label").unwrap_or_default();
     let active = match p.raw("active") {
         Some(Value::Bool(v)) => *v,
         Some(_) => return Err(Diag::new(p.span_of("active").unwrap_or(p.span), "`active` is true or false")),
         None => bound.active,
     };
     let id = control_id(p)?;
-    let scale = p.ratio("scale")?;
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
+    let scale = p.ratio("scale");
     Ok(fairlightui_widgets::toolbar_button(b, id, text, active, scale))
 }
 
 fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
     let text = p
-        .opt_str("content")?
+        .opt_str("content")
         .ok_or_else(|| Diag::new(p.span, "`heading` needs something to say"))?;
     let finish = p
-        .opt_finish("finish")?
+        .opt_finish("finish")
         .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
-    let size = p.length("size")?;
-    let tracking = p.length("tracking")?;
-    if let Some(d) = p.unused() {
-        return Err(d);
-    }
+    let size = p.length("size");
+    let tracking = p.length("tracking");
     fairlightui_widgets::heading(b, text, size, finish, tracking);
     Ok(NodeId(0))
 }

@@ -524,6 +524,14 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
     }
 }
 
+/// How a property's call forms read in a message.
+fn forms(name: &str, tags: &[(&str, Want)]) -> String {
+    match tags.first().map(|(t, _)| *t) {
+        Some("bevel") => format!("`{name}` is flat, dome, bevel(w) or groove(w)"),
+        _ => format!("`{name}` is vertical(d) or horizontal(d)"),
+    }
+}
+
 fn tagged(
     scope: &Scope<'_>,
     tag: &str,
@@ -534,14 +542,14 @@ fn tagged(
     out: &mut Vec<Diag>,
 ) {
     let Some((_, arg_want)) = tags.iter().find(|(t, _)| *t == tag) else {
+        // The same sentence the reader uses, word for word. Both are right
+        // and both fire on a branch that runs, and two spellings of one
+        // complaint is one too many -- the warnings are deduplicated by span
+        // and message, so agreeing is what makes them one.
         out.push(
-            Diag::new(span, format!("`{name}` has no form `{tag}(…)`"))
+            Diag::new(span, forms(name, tags))
                 .about("not one of this property's forms")
-                .did_you_mean(tag, tags.iter().map(|(t, _)| *t))
-                .note(format!(
-                    "available: {}",
-                    tags.iter().map(|(t, _)| *t).collect::<Vec<_>>().join(" ")
-                )),
+                .did_you_mean(tag, tags.iter().map(|(t, _)| *t)),
         );
         return;
     };
@@ -728,13 +736,23 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
 }
 
 fn element_props(scope: &Scope<'_>, element: &str, props: &[ast::Prop], out: &mut Vec<Diag>) {
-    // An element nobody knows, or a property it does not have, is `build.rs`'s
-    // complaint and is already made where the element is built. Saying it
-    // twice would be noise.
+    // An element nobody knows is `build.rs`'s complaint, made where the
+    // element would have been built.
     let Some(spec) = schema::element_spec(element) else { return };
+    let names = spec.names();
     for p in props {
-        let Some(declared) = spec.prop(&p.name) else { continue };
-        check(scope, &p.value, &declared.want, &p.name, out);
+        match spec.prop(&p.name) {
+            Some(declared) => check(scope, &p.value, &declared.want, &p.name, out),
+            // A name the element does not have, caught here rather than at
+            // the element, so that a misspelling on a page nobody has turned
+            // to is still a misspelling.
+            None => out.push(
+                Diag::new(p.name_span, format!("`{element}` has no property `{}`", p.name))
+                    .about("not a property of this element")
+                    .did_you_mean(&p.name, names.iter().copied())
+                    .note(format!("available: {}", names.join(" "))),
+            ),
+        }
     }
 }
 
@@ -871,7 +889,10 @@ mod tests {
         let out = one("scene { size = (10px, 10px)\n  stack { profile = bevel(2) } }\n");
         assert!(out.contains("is a length"), "{out}");
         let out = one("scene { size = (10px, 10px)\n  stack { profile = chamfer(2px) } }\n");
-        assert!(out.contains("no form `chamfer"), "{out}");
+        assert!(out.contains("is flat, dome, bevel(w) or groove(w)"), "{out}");
+        // `chamfer` is five edits from `bevel`, so nothing is suggested --
+        // guessing there would be worse than silence.
+        assert!(!out.contains("did you mean"), "{out}");
         // `own` is the length only the layout knows, and is not a mistake.
         assert!(found(
             "model { x = 0.5 }\nscene { size = (10px, 10px)\n  \

@@ -562,9 +562,13 @@ all — which is what makes this safe to do incrementally rather than as one
    documents and one each on §1's cases; it found a fifth thing on the way,
    which is in §1.2's family and was in `showcase.fui`.
 
-4. **Recovery and `--strict`.** *Next.* Scopes wired to the schema's defaults,
-   tests moved to strict, the viewer left lax. §6 of the syntax proposal is discharged
-   here.
+4. **Recovery and `--strict`.** *Done for the value and property scopes.* A
+   property that will not read is dropped to the schema's default and
+   reported; a name no element has is the same; `Document::parse_strict`
+   refuses both and reports all of them at once. Element scope -- dropping a
+   subtree and keeping its siblings -- is not built: it needs the builder to
+   unwind a node it has already pushed, which is a different problem from
+   this one. §6 of the syntax proposal is discharged except for that row.
 
 Between 3 and 4 the pass is already worth having: it is a linter, and a linter
 that finds `10px + 5deg` pays for itself the first time.

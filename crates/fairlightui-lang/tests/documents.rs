@@ -316,8 +316,15 @@ fn a_document_survives_the_audit_it_would_be_held_to() {
 // Diagnostics: a document is only usable if its errors point somewhere
 // ---------------------------------------------------------------------------
 
+/// Whatever a document is refused for.
+///
+/// Strict, because most local mistakes are repaired and reported now: a
+/// property the element does not have is dropped and the element drawn
+/// without it, which is the right answer for someone editing and no answer at
+/// all for a test asking whether it was noticed. `--strict` is what gives the
+/// suite its teeth back, and this is the helper that holds it.
 fn error(src: &str) -> String {
-    match Document::parse("t.fui", src) {
+    match Document::parse_strict("t.fui", src) {
         Err(e) => e,
         Ok(doc) => {
             let mut m = FixedMetrics::default();
@@ -1266,4 +1273,83 @@ fn align_on_a_text_is_where_the_glyphs_sit() {
         })
         .expect("the text");
     assert_eq!(align, fairlightui_core::text::TextAlign::Right);
+}
+
+// ---------------------------------------------------------------------------
+// Recovery: a document is drawn as far as it was understood
+// ---------------------------------------------------------------------------
+
+/// A damaged element still draws, at the defaults it could not be told.
+#[test]
+fn a_property_that_will_not_read_costs_the_property_and_not_the_frame() {
+    let src = "scene {
+        size = (120px, 60px)
+        finish = theme.bg
+        row {
+            pin = 8px; gap = 6px
+            stack { w = 40px; h = 40px; radius = 4; finish = theme.bg_panel }
+            stack { w = 40px; h = 40px; nonesuch = 1; finish = theme.accent_input }
+            stack { w = 40px; h = 40px; finish = theme.bg_panel; profile = chamfer(2px) }
+        }
+    }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+
+    // Three boxes, drawn, plus the backdrop.
+    let painted = s.display.cmds.iter().filter(|c| c.physical().is_some()).count();
+    assert!(painted >= 4, "the damaged row drew {painted} surfaces");
+
+    // And the same element without the damage draws the same picture, which
+    // is what "at the schema's default" means.
+    let clean = src.replace("radius = 4; ", "").replace("nonesuch = 1; ", "")
+        .replace("; profile = chamfer(2px)", "");
+    let clean = Document::parse("t.fui", &clean).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.display.snapshot(), scene(&clean, 0.0).display.snapshot());
+}
+
+/// Each mistake is reported once, however many readers notice it.
+#[test]
+fn three_mistakes_are_three_complaints() {
+    let src = "scene {
+        size = (60px, 60px)
+        stack { w = 40px; radius = 4; nonesuch = 1; profile = chamfer(2px) }
+    }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = FixedMetrics::default();
+    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
+
+    // The check pass and the property readers both see the profile and the
+    // radius; a complaint is deduplicated by where it points and what it
+    // says, so the two have to agree rather than each having its own words.
+    let ws = doc.take_warnings();
+    assert_eq!(ws.len(), 3, "{ws:#?}");
+}
+
+/// Strict refuses what lax repairs, and says everything at once.
+#[test]
+fn strict_refuses_and_reports_all_of_it() {
+    let src = "scene {
+        size = (60px, 60px)
+        stack { w = 40px; radius = 4; nonesuch = 1 }
+    }";
+    assert!(Document::parse("t.fui", src).is_ok(), "lax should draw it");
+
+    let Err(e) = Document::parse_strict("t.fui", src) else {
+        panic!("strict should refuse it");
+    };
+    // Both of them, rather than the first: a static pass has no reason to
+    // stop early, and a document with two mistakes should report two.
+    assert!(e.contains("`radius` is a length"), "{e}");
+    assert!(e.contains("has no property `nonesuch`"), "{e}");
+}
+
+/// A document that is whole is whole under either.
+#[test]
+fn strict_says_nothing_about_the_checked_in_documents() {
+    for name in ["swatches.fui", "compressor.fui", "showcase.fui"] {
+        let path = format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"));
+        let doc = Document::open_strict(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
 }

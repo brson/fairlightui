@@ -54,6 +54,8 @@ pub struct Document {
     bindings: RefCell<Vec<(Id, Binding)>>,
     /// The value a gesture started from, so `Cancel` can restore it.
     pending: Option<(Id, Value)>,
+    /// Whether to refuse what would otherwise have been repaired.
+    strict: bool,
     /// Mistakes that were repaired rather than raised, each kept until the
     /// host asks for it and never offered twice.
     warnings: RefCell<Warnings>,
@@ -69,7 +71,32 @@ fn unit_wanted(p: &ast::Prop, wanted: &str, had: Unit) -> Diag {
 }
 
 impl Document {
+    /// Load a document, drawing as much of it as was understood.
+    ///
+    /// What a viewer wants: a property that will not read is dropped to its
+    /// default and reported, and only a file that will not parse or has no
+    /// `scene` costs the picture. See `botdocs/proposal-static-check.md` §5.
     pub fn parse(path: impl Into<String>, src: impl Into<String>) -> Result<Document, String> {
+        Self::load(path, src, false)
+    }
+
+    /// The same, refusing anything it would otherwise have repaired.
+    ///
+    /// What a test wants, and the reason recovery does not cost the suite its
+    /// teeth: every complaint of every scope is collected and the load fails
+    /// with all of them, rather than with the first.
+    pub fn parse_strict(
+        path: impl Into<String>,
+        src: impl Into<String>,
+    ) -> Result<Document, String> {
+        Self::load(path, src, true)
+    }
+
+    fn load(
+        path: impl Into<String>,
+        src: impl Into<String>,
+        strict: bool,
+    ) -> Result<Document, String> {
         let path = path.into();
         let src = src.into();
         let ast = crate::parse::parse(&src).map_err(|d| d.render(&path, &src))?;
@@ -83,16 +110,36 @@ impl Document {
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
             pending: None,
+            strict,
             warnings: RefCell::new(Warnings::default()),
         };
         doc.prepare().map_err(|d| d.render(&doc.path, &doc.src))?;
+        doc.refuse_repairs()?;
         Ok(doc)
+    }
+
+    /// In strict mode, everything repaired so far is a failure instead.
+    fn refuse_repairs(&self) -> Result<(), String> {
+        if !self.strict {
+            return Ok(());
+        }
+        match self.take_warnings() {
+            ws if ws.is_empty() => Ok(()),
+            ws => Err(ws.concat()),
+        }
     }
 
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Document, String> {
         let p = path.as_ref();
         let src = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
         Document::parse(p.display().to_string(), src)
+    }
+
+    /// The same, refusing anything it would otherwise have repaired.
+    pub fn open_strict(path: impl AsRef<std::path::Path>) -> Result<Document, String> {
+        let p = path.as_ref();
+        let src = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        Document::parse_strict(p.display().to_string(), src)
     }
 
     /// The seed rig: the document's `lighting` block at `t = 0`, against the
@@ -325,7 +372,11 @@ impl Document {
 
     /// Build one frame.
     pub fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Result<fairlightui_io::Scene, String> {
-        self.try_scene(t, metrics).map_err(|d| d.render(&self.path, &self.src))
+        let scene = self.try_scene(t, metrics).map_err(|d| d.render(&self.path, &self.src))?;
+        // A frame that repaired something did not draw what was written, so
+        // under `--strict` it did not draw.
+        self.refuse_repairs()?;
+        Ok(scene)
     }
 
     fn try_scene(
@@ -354,7 +405,7 @@ impl Document {
         // The scene is an element like any other, so the size it declares is a
         // property rather than a header. `scene 840 x 340` was a special form
         // in the grammar and is `size = (840px, 340px)` now.
-        let (w, h) = match root_props.opt_pair("size")? {
+        let (w, h) = match root_props.opt_pair("size") {
             Some((w, h)) => {
                 (Self::viewport_px(w, scene.span)?, Self::viewport_px(h, scene.span)?)
             }
@@ -365,15 +416,12 @@ impl Document {
         };
         let root_style = build::style_of(&root_props, Layout::Stack)?.fill();
         let mut root = Node::new(root_style);
-        if let Some(f) = root_props.opt_finish("finish")? {
+        if let Some(f) = root_props.opt_finish("finish") {
             root = Node::fill(build::style_of(&root_props, Layout::Stack)?.fill(), f);
         }
         root.relief = build::relief_of(&root_props)?;
         // A scene's bag was never checked, so `albeedo = theme.bg` loaded
         // clean and the backdrop was quietly not what was asked for.
-        if let Some(d) = root_props.unused() {
-            return Err(d);
-        }
         self.drain(&root_props);
 
         builder.build(root, |b| {
@@ -484,7 +532,7 @@ impl Document {
         // Recording the binding before building means a widget that fails
         // still leaves nothing behind, since the whole frame is discarded.
         if let Some(slot) = &bound.slot
-            && let Some(id) = props.opt_id("id")?
+            && let Some(id) = props.opt_id("id")
         {
             self.bindings
                 .borrow_mut()
