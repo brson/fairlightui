@@ -3,7 +3,7 @@
 `.fui`: a text format that describes a fairlightui interface, loaded and
 reloaded by the viewer without a Rust compile.
 
-**Built, L0 through L5.** `crates/fairlightui-lang`, about 5600 lines with
+**Built, L0 through L5.** `crates/fairlightui-lang`, about 7900 lines with
 tests. Both worked examples in this document are checked in at
 `crates/fairlightui-lang/examples/`, together with `showcase.fui` (§5.1), and
 all three are exercised end to end by `tests/documents.rs` — parsed, evaluated,
@@ -17,8 +17,8 @@ fairlightui-view compressor.fui --dump out.flui
 ```
 
 Where the built language departs from what is described below, the text says
-so at the point of departure. One place: a document that does not parse is
-refused whole rather than drawn as far as it got (§9).
+so at the point of departure. One place: an element that cannot be built at all
+still costs the frame, where §8.4 says it should cost only its own subtree.
 
 ---
 
@@ -213,6 +213,21 @@ is `128px`, `-240deg + model.pos * 300deg` is an angle, and `sin(t * 0.6rad)`
 needs no conversion written on it. `sin` and `cos` take an angle and refuse a
 bare number, which is what makes `cos(-240deg + model.pos * 300deg)` mean what
 it reads as.
+
+**And arithmetic is checked, not merely propagated.** A sum is of two of the
+same thing, and a measurement is scaled by a bare number:
+
+| | |
+| --- | --- |
+| `10px * 1.28`, `(i + 1) / 4` | a length, and a bare number |
+| `10px + 5px`, `model.x * 300deg` | a length, and an angle |
+| `10px + 5deg` | refused: a length and an angle |
+| `50pct + 10px` | refused: a percentage is of a box the expression cannot see |
+| `10px * 2px` | refused: an area is not a quantity this language has |
+
+Before this was checked the rule was "take whichever unit is there", so
+`w = 10px + 5deg` laid out at fifteen pixels and threw the `deg` away without
+a word. See §8.3.
 
 **A colour cannot paint.** `#3f3f3f` says nothing about what it is for, and a
 hex is as good a lamp as it is a paint, so nothing that draws will take one.
@@ -1155,24 +1170,117 @@ with a span on every failure — `props.f32("value")`, `props.emission("accent")
 `props.id("id")`, `props.range("range")`, `props.control("travel", "wheel")` —
 each returning a diagnostic that names the property and points at it.
 
-### 8.3 Errors
+### 8.3 What is checked before anything is drawn
 
-Two shapes, both of which must point at source:
+`check.rs` walks the whole tree once at load and types the *expressions*, where
+everything else in the crate reads a *value* at the moment a property asks for
+one. The difference is what it can see: a branch nobody took, a loop body over
+an empty list, and the units on both sides of an operator.
+
+It is bidirectional. `synth` infers a type from an expression; `check` verifies
+an expression against the `Want` its position declares and falls back to
+synthesis for anything it has no rule of its own for. It has to be, because
+four of this language's constructs have no type until a property receives them
+-- a bare name, a tagged call, a record in a paint position, and an empty list
+-- and because pushing a want into both arms of an `if` refuses the wrong one
+*at* the arm:
 
 ```text
-compressor.fui:52:13: error: `knob` has no property `unit`
-   |
-52 |             unit = "ms"
-   |             ^^^^
-   = note: a knob renders its readout in dB; `range` sets the labelled range
-   = note: available: id bind label accent value size range
-
-compressor.fui:61:29: error: no model slot named `attak`
-   |
-61 |     slider { id = s; bind = model.attak }
-   |                             ^^^^^^^^^^^
-   = note: did you mean `attack`?
+finish = if model.on { theme.accent_input } else { #202020 }
 ```
+
+is one diagnostic on `#202020` at load, rather than one on the whole
+conditional the first time the slot goes false. (Tagged `text` rather than
+`fui` because the harness that runs every `fui` block in this document would
+otherwise, quite correctly, report it.)
+
+What it knows comes from the document. A `model` slot is typed by the literal
+it is declared with, `theme` is a closed table, a `let` is inferred in order,
+and a `for` over a literal table of records gives its binding a record type --
+so `for (i, p) in params { slider { range = p.rnage } }` is caught without the
+loop running once.
+
+**`Ty::Unknown` is the load-bearing case.** A checker that reports something it
+is not sure of is worse than no checker, because the first false positive on a
+document that draws correctly is the end of anyone reading its output. Every
+rule goes quiet on it, and the bar this pass had to clear was the four
+checked-in documents saying nothing.
+
+It found one in them on its first run, which is the honest measure of the
+thing: `sin(t * 1.1rad + 0.4)`, five times in `showcase.fui`, adding a bare
+number to an angle. It drew correctly because the runtime took whichever unit
+was there and that one was radians -- the document was right by accident and
+did not say so.
+
+### 8.4 What a mistake costs
+
+A diagnostic has a **scope**: what it damaged, and therefore what is still
+drawn.
+
+| damage | scope | what is drawn |
+| --- | --- | --- |
+| a colour out of range, a name matching no material | value | the repaired value; the element is whole |
+| a property whose value will not read, or a name no element has | property | the element without it, **at the schema's default** |
+| an element with no `content`, a `path` with no `d`, an unknown element | element | *the frame is lost — see below* |
+| the file will not parse, there is no `scene` | frame | the last good picture |
+
+A document under edit is worth more than a strict refusal, and a frame missing
+a property is a better answer than a frame from thirty seconds ago. The
+default is not invented: it is the one the schema declares, which is the value
+the element would have had if nobody had written the property at all.
+
+```text
+Warning: `radius` is a length, and this is a bare number
+   ,-[panel.fui:4:39]
+   |
+ 4 |         size = (30px, 30px); radius = 15
+   |                                       ^| 
+   |                                        `-- a bare number
+   | 
+   | Help: write the unit: `radius = 15px`
+   | 
+   | Note: drawing this `stack` without it, which is the default
+```
+
+> **As built.** The third row is not built: keeping an element's siblings when
+> its subtree fails needs the builder to unwind a node it has already pushed,
+> so an element-scope failure still costs the frame as a frame-scope one does.
+> Everything above that row recovers.
+
+**`--strict` turns every scope back into a refusal**, and reports all of them
+rather than the first -- a pass that runs before anything is drawn has no
+reason to stop early. `Document::parse_strict` and `open_strict`; the document
+tests use them, and the viewer does not. Without it, making local mistakes into
+warnings would cost the test suite its teeth.
+
+### 8.5 The shape a diagnostic has
+
+`bct::render`, which is ariadne: the frame, the underlines, the connectors and
+the colour on a terminal are all its work. What is this crate's is `Diag`,
+which is the same shape without a database -- a complaint is raised deep in a
+property reader that has a span and a string and no salsa handle, and there are
+about a hundred and fifty of those.
+
+A diagnostic carries a primary span and any number of secondary ones, each with
+its own message, which is what a unit mismatch needs and one span cannot say:
+
+```text
+Warning: a length and an angle are not the same quantity
+   ,-[panel.fui:5:17]
+   |
+ 5 |     stack { w = 10px + 5deg; h = 5px }
+   |                 ^^^^^|^^^|^ 
+   |                      `------- a length
+   |                          |   
+   |                          `--- an angle
+   | 
+   | Note: `+` needs both sides measured the same way
+```
+
+Notes say what else is true and helps say what to do about it, which is rustc's
+split. An editor integration reads the `Diag` rather than this text: the spans
+and the messages are the interface, and the drawing is for a person at a
+terminal.
 
 ---
 
@@ -1207,12 +1315,15 @@ and the editor-writes-the-file-twice problem. If polling ever shows up in
 
 ### A broken file is a normal state
 
-Two failure modes, handled the same way:
+Two failure modes, handled the same way -- and most of what used to be a
+failure is not one any more, which §8.4 is about: a property that will not read
+costs the property. What is left here is the file.
 
-- **Parse or evaluation failed.** Keep the previous AST and the previous scene,
-  draw the diagnostic over it, and keep hit-testing the previous display list so
-  the UI stays live while the file is broken. In an edit-look loop a syntax
-  error is not an exception, and a viewer that dies on a typo is unusable.
+- **Parse failed, or an element could not be built.** Keep the previous AST and
+  the previous scene, draw the diagnostic over it, and keep hit-testing the
+  previous display list so the UI stays live while the file is broken. In an
+  edit-look loop a syntax error is not an exception, and a viewer that dies on
+  a typo is unusable.
 - **The file was caught half-written.** The same, and `SceneFile` already
   demonstrates it for `.flui`: a torn read shows the last good scene for one
   frame rather than a flicker.

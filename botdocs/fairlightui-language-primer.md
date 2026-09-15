@@ -35,11 +35,35 @@ cargo run -p fairlightui-view -- uilib/knob-30.fui --dump out.flui
 `FAIRLIGHTUI_DISPLAY` is the standing preference behind `--display`.
 
 The window reloads when the file's mtime moves — polled, not watched — so the
-loop is: save, look. A parse or evaluation error mid-edit is a normal state
-rather than an exception: the window keeps drawing the last good scene and stays
-live, and the diagnostic is printed **to the terminal**, once, not sixty times a
-second. The in-window error overlay described in `fairlightui-language.md` §9 is
-not built; watch stderr.
+loop is: save, look. A mistake mid-edit is a normal state rather than an
+exception, and most of them do not stop the picture: **a property that will not
+read is dropped and the element drawn without it**, at whatever it would have
+been had you not written the property. Only a file that will not parse, or an
+element that cannot be built at all, costs you the frame — then the window
+keeps the last good scene and stays live.
+
+Either way the complaint is printed **to the terminal**, once, not sixty times
+a second. The in-window error overlay described in
+`fairlightui-language.md` §9 is not built; watch stderr.
+
+```text
+Warning: `radius` is a length, and this is a bare number
+   ,-[panel.fui:4:39]
+   |
+ 4 |         size = (30px, 30px); radius = 15
+   |                                       ^| 
+   |                                        `-- a bare number
+   | 
+   | Help: write the unit: `radius = 15px`
+   | 
+   | Note: drawing this `stack` without it, which is the default
+```
+
+**Much of it arrives at load, before a frame.** A pass over the whole tree
+types the expressions rather than the values, so it sees the branches you are
+not looking at: a mistake on page four of a four-page document is reported
+when the file is opened rather than when the tab is clicked. It is also what
+catches `10px + 5deg`, which nothing else can — see §12.
 
 Two consequences of the reload being a fresh `Document::open`: a document that
 is broken when the viewer starts exits with the diagnostic before a window
@@ -625,11 +649,12 @@ separator.
 
 ## 11. Things that bite
 
-**A widget takes none of the layout properties.** `knob { w = 40px }` is an
-error, and so is `heading { content = "X"; w = 80px }`. A widget builds its own
-subtree and reads only its own properties; put it in a `row`, `column` or
-`stack` and lay that out instead. The error lists what the widget does have,
-which for a `knob` is `accent bind id label range size value`.
+**A widget takes none of the layout properties.** `knob { w = 40px }` is
+reported and the `w` dropped, and so is `heading { content = "X"; w = 80px }`.
+A widget builds its own subtree and reads only its own properties; put it in a
+`row`, `column` or `stack` and lay that out instead. The complaint lists what
+the widget does have, which for a `knob` is
+`accent bind id label range size value`.
 
 **Content past the declared viewport is lost.** A scene's `size` is what the
 host opens at; a row hanging twelve pixels off the bottom is gone, not scrolled
@@ -639,14 +664,19 @@ to.
 box says `w` and `h`.
 
 **Two members on one line need something between them.** `gap = 8px radius =
-4px` is an error, and so is `[0.02 -0.05]` being read as one element: nothing
+4px` will not parse, and so `[0.02 -0.05]` being read as one element: nothing
 in this language is separated by adjacency, so the newline, the `;` or the `,`
 is doing the work. Write `[0.02, -0.05]` for two numbers and `[(0.02 - 0.05)]`
 for the difference.
 
 **A length writes its unit and a bare number does not take one.** `radius = 15`
-and `grow = 1px` are both errors, each naming the property and the unit it
-wanted. This is the rule most likely to catch an edit made from memory.
+and `grow = 1px` are both reported, each naming the property and the unit it
+wanted, and the property is drawn at its default. This is the rule most likely
+to catch an edit made from memory.
+
+**A sum is of two of the same thing.** `10px + 5deg` is refused rather than
+quietly becoming fifteen pixels, and so are `50pct + 10px` and `10px * 2px`.
+A measurement is scaled by a bare number and added to its own kind.
 
 **An undefined name is not an error where you wrote it.** A bare identifier
 evaluates to itself, because that is how `dome`, `own` and `matte_plastic`
@@ -654,15 +684,59 @@ reach the property that interprets them. A misspelled `let` name therefore
 surfaces as "no material named `anodissed`" or as a wrong-kind error at the
 property, not as "no such variable".
 
-Note the asymmetry this leaves. A name that reaches `material` is a *warning* —
-the element shades as though nothing had been asked for and the scene draws —
-while the same typo reaching a property that wants a length or a colour is an
-error. So a misspelled variable is caught loudly in most positions and quietly
-in that one; if a surface looks wrong and nothing failed, read the warnings.
+The asymmetry that used to leave is gone: a name that reaches `material` and a
+name that reaches a length are both reported and both drawn past. If a surface
+looks wrong and nothing stopped, read the warnings — there will be one.
 
 ---
 
-## 12. What the language does not have
+## 12. What is checked, and what it costs you
+
+Two layers, and the division is about what each can see.
+
+**Before anything is drawn**, a pass walks the whole tree and types the
+expressions. It sees what no frame does — the branches that are false, the
+loop bodies over empty lists — and it is the only thing that sees both sides
+of an operator at once. What it catches:
+
+- a length added to an angle, a percentage added to a length, a length times a
+  length;
+- a slot, a theme entry, a record field, a setting or a call form that does not
+  exist;
+- a property the element does not have, and a value of the wrong shape,
+  wherever they are written.
+
+**While a frame is drawn**, the property readers catch what only a value can
+show: a colour brighter than any real surface, and a material name that missed
+the table. Both of those are repaired and reported rather than refused.
+
+### Nothing here stops the picture
+
+A property that will not read is dropped to the default it would have had if
+you had not written it, and the element is drawn. That is the whole rule, and
+the two cases either side of it are:
+
+| what went wrong | what you get |
+| --- | --- |
+| a colour out of range, a material that is not in the table | the repaired value; the element is whole |
+| a property that will not read, a name the element does not have | the element without it, at its default |
+| a `text` with no `content`, a `path` with no `d`, an element nobody knows | the last good picture |
+| the file will not parse, or has no `scene` | the last good picture |
+
+### `--strict`, which is for tests and not for you
+
+`Document::parse_strict` and `Document::open_strict` refuse everything the
+above repairs, and report all of it rather than the first. The document tests
+use them; the viewer does not. Without it, making local mistakes into warnings
+would mean a test suite that no longer catches anything.
+
+If you want the strict reading of a file you are editing, that is what it is
+for — but the default is deliberately the other way, because a frame missing a
+property is a better answer than a frame from thirty seconds ago.
+
+---
+
+## 13. What the language does not have
 
 No user-defined components, no functions of your own, no imports, no
 gradients (a finish's `albedo` is one colour), no per-corner radii, no text
@@ -676,7 +750,7 @@ repeats the rig or is scaffolding for looking at that control alone.
 
 ---
 
-## 13. Where the worked examples are
+## 14. Where the worked examples are
 
 `crates/fairlightui-lang/examples/`:
 

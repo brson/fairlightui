@@ -12,7 +12,7 @@ because it is the cheapest answer to "how big is this thing".
 | Crate | Lines | Contents |
 | --- | --- | --- |
 | `fairlightui-core` | 8520 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
-| `fairlightui-lang` | 4380 | the document language: parser over `bcts`, evaluator, element vocabulary, diagnostics |
+| `fairlightui-lang` | 6540 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, diagnostics |
 | `fairlightui-gpu` | 3850 | wgpu renderer and shaders |
 | `fairlightui-view` | 1460 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
 | `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
@@ -20,7 +20,7 @@ because it is the cheapest answer to "how big is this thing".
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
 | `fairlightui-io` | 390 | the scene file format |
 
-**555 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
+**586 tests plus two ignored window tests, clippy clean.** `fairlightui-core`'s
 entire default dependency tree is still one crate: taffy.
 
 The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
@@ -2132,6 +2132,132 @@ it that way: `did you mean \`radius\`?` under `no property \`radius\`` was a
 suggestion of distance zero, and the unit error now names the author's own
 number -- `write the unit: \`radius = 15px\`` -- because retyping it with the
 unit on the end is the whole of the fix.
+
+## The property table was written down, and then it could be checked
+
+Four places knew what a property was called and none of them said what it was.
+`build.rs` held the names, twice -- a `COMMON` list and eleven `OWN` lists --
+for `unused` to measure a document against. The *type* was whichever getter the
+call site reached for, and the default was the `unwrap_or` beside it. `doc.rs`
+kept two more tables of its own for the rig and the materials, with their own
+`num`/`degrees`/`pixels` closures, and they had already drifted in their
+wording.
+
+`schema.rs` is the one table: for every property, what it is called, what it
+accepts, and what it falls back to. Ninety-odd declarations, mostly
+transcription -- and the transcribing is where it started paying, because
+nothing had ever checked those answers against each other.
+
+### Counting the thing first
+
+`unused` asked "did any getter touch this name", which is the wrong question
+twice over. A test comparing the schema against what each element would accept
+found **255 (element, property) pairs that were advertised and silently
+ignored**, in two families:
+
+- A **widget** builds its own subtree and lays itself out, so it read four of
+  the thirty-six common names and advertised all of them. `knob { w = 40px }`
+  was refused by an error whose own `available:` list contained `w`. That is
+  the primer's "the message is confusing", and it was confusing because it was
+  wrong.
+- A property **behind a condition** -- `corners` was only called when the
+  element painted -- so `stack { radius = 4px }` with no `finish` came back as
+  a property a `stack` does not have.
+
+The first wanted a schema that says what each element reads; the second wanted
+the read to happen whether or not the value is used, which is also the better
+rule, since adding a `finish` later should not change whether `radius` was
+legal. Both are zero now, and the count is pinned so it cannot grow back.
+
+### A default has to be verified, not transcribed
+
+Before trusting any of it: a test that every constant default draws the same
+picture written out as left out. It wanted the generated document to have
+children -- a container with an empty body draws the same whatever its `gap`
+is, so the first version was comparing two blank pictures and passing. With
+children it catches a wrong `gap` and a wrong knob size, and it caught two
+transcription errors: `wheel` had no declared default where the code used
+zero, and `stereo_meter` had no declared `label` default where its three
+siblings did.
+
+It also turned up that **`scene` had no vocabulary at all**. `unused` was never
+called on it, so `albeedo = theme.bg` loaded clean and the backdrop was quietly
+not what was asked for -- which the primer had listed as a thing that bites and
+nobody had connected to the missing table.
+
+### A want that only labels a table is checked nowhere
+
+The half worth insisting on. Having written `Want::Length` beside `gap`, the
+temptation is to leave `opt_len` hardcoding pixels and add an assertion that
+the two agree. That gets a guarantee and no definition: `Want::Length` would
+still *mean* nothing, and the rule that a length is pixels would still live in
+whichever getter a call site reached for.
+
+`Props::read` is a match on `Want` instead, so the want picks the reader. That
+is what made the check pass possible at all -- `satisfies(Want, Ty)` is the
+same function over a type instead of a value -- and it is why the six
+enumerated settings stopped carrying their own name tables: `Want::OneOf` owns
+which names are legal, and `align` and `role` turn the matched name into what
+it means and do nothing else.
+
+### What a pass sees that a reader cannot
+
+`check.rs` walks the tree once at load and types the expressions. Bidirectional,
+because four of this language's constructs have no type until a property
+receives them -- a bare name, a tagged call, a record in a paint position, an
+empty list -- and because pushing a want into both arms of an `if` refuses the
+wrong one at the arm.
+
+The three things it sees that nothing did:
+
+- **a branch that is false at load.** `showcase.fui` has four pages behind one
+  `if`, and page four's mistakes waited for the tab to be clicked.
+- **both sides of an operator.** The unit rule was "take whichever one is
+  there", so `w = 10px + 5deg` laid out at fifteen pixels and threw the `deg`
+  away. Confirmed by rendering it against `w = 15px`: no differing pixels.
+- **a name, before a frame reaches it.** A slot, a theme entry, a setting, a
+  call form or a record field that does not exist.
+
+It found one in the tree on its first run: `sin(t * 1.1rad + 0.4)`, five times
+in `showcase.fui`, adding a bare number to an angle for a meter's phase offset.
+It drew correctly because the runtime took whichever unit was there and that
+one was radians. The document was right by accident and did not say so, and
+pixel equality -- the check every conversion in this project has been held to
+-- cannot see that. A type can.
+
+**`Ty::Unknown` is the load-bearing case** and every rule goes quiet on it. The
+bar was the four checked-in documents saying nothing, because the first false
+positive on a working document is the end of anyone reading the output.
+
+### Drawing what was understood
+
+A property that will not read is dropped to the schema's default and reported;
+the element draws. A damaged row of three elements is pixel-identical to the
+same row with the three mistakes deleted, which is what "at the default" has to
+mean to be worth anything. Only a file that will not parse, or an element that
+cannot be built at all, still costs the frame -- that last row of §5's table is
+not built, because keeping an element's siblings needs the builder to unwind a
+node it has already pushed.
+
+`--strict` is what keeps the suite's teeth: it refuses everything the above
+repairs and reports all of it rather than the first, since a pass that runs
+before anything is drawn has no reason to stop early.
+
+One duplicate had to be fixed by a rule rather than a patch. The check pass and
+the property readers both see a bad `profile` on a branch that runs, and both
+were right in different words -- and the warning bag deduplicates by where a
+complaint points and what it says, so it kept both. They say the same sentence
+now. Two spellings of one complaint is one too many, and agreeing is what makes
+them one.
+
+### What it cost, and what came back
+
+`build.rs` lost `COMMON`, eleven `OWN` lists, `accepted`, and most of its `?`:
+everything funnelled through one reader, so recovering there made the whole
+chain infallible and fifty question marks went with it. Against that,
+`schema.rs` and `check.rs` are new. The places a property's name is written
+went from four to one, and the places its type is written from about
+twenty-three to one.
 
 ## What stands between this and a plugin
 
