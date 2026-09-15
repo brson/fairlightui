@@ -79,6 +79,31 @@ pub enum Read {
     Raw(Value),
 }
 
+impl Read {
+    /// Which variant this is, for a message about a reader and the schema
+    /// disagreeing.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Read::Ratio(_) => "a ratio",
+            Read::Length(_) => "a length",
+            Read::Dim(_) => "a dimension",
+            Read::Angle(_) => "an angle",
+            Read::Pair(..) => "a pair",
+            Read::Edges(_) => "edges",
+            Read::Str(_) => "a string",
+            Read::Bool(_) => "a flag",
+            Read::Range(..) => "a range",
+            Read::Finish(_) => "a finish",
+            Read::Profile(_) => "a profile",
+            Read::Ident(_) => "an identifier",
+            Read::Setting(_) => "a setting",
+            Read::List(_) => "a list",
+            Read::Material(_) => "a material",
+            Read::Raw(_) => "a raw value",
+        }
+    }
+}
+
 /// One evaluated property.
 pub struct Entry {
     pub name: String,
@@ -288,7 +313,11 @@ impl Props {
     /// in a document.
     fn expect<T>(&self, name: &str, take: impl FnOnce(Read) -> Option<T>) -> Option<T> {
         let read = self.recovered(name)?;
-        let described = format!("{read:?}");
+        // The variant, not the value: this runs for every property of every
+        // element, and formatting a value nobody reads unless the toolkit is
+        // broken cost a third of the time to build a document with a few
+        // thousand elements in it.
+        let described = read.kind();
         match take(read) {
             Some(v) => Some(v),
             None => panic!("`{name}` was read as {described}, which is not what it is used as"),

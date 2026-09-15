@@ -483,7 +483,12 @@ impl ElementSpec {
     }
 
     pub fn prop(&self, name: &str) -> Option<PropSpec> {
-        self.props().into_iter().find(|p| p.name == name)
+        if self.understands(name)
+            && let Some(c) = COMMON.iter().find(|c| c.name == name)
+        {
+            return Some(*self.overrides.iter().find(|o| o.name == name).unwrap_or(c));
+        }
+        self.own.iter().find(|p| p.name == name).copied()
     }
 }
 
