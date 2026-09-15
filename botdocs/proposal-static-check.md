@@ -525,17 +525,18 @@ Five landings, each useful alone, and landings 1 and 2 have no behaviour change 
 all — which is what makes this safe to do incrementally rather than as one
 1000-line commit.
 
-0. **Adopt `bct::diagnostic` and `bct::render`.** Independent of everything
-   below, useful on its own, and the only landing that touches the existing
-   messages. Secondary labels and an accumulator are what §5.3 and §6 need, and
-   the dependency is already compiled. `did_you_mean` moves down into `bcts`.
+0. **Adopt `bct::diagnostic`'s shape.** *Done.* Independent of everything
+   below and useful on its own: `Diag` carries labelled spans and separates
+   notes from helps, and `did_you_mean` is `bct::suggest`'s. The renderer
+   stayed here -- see §9.1 for why, which is not what this proposal first
+   said.
 
-1. **`schema.rs`, declared and asserted, nothing reading it.** A test walks
+1. **`schema.rs`, declared and asserted, nothing reading it.** *Done.* A test walks
    every element and checks the schema's names against `COMMON`/`OWN` and the
    defaults against the `unwrap_or` at each call site. Pure addition; the
    document tests do not move.
 
-2. **Drive the readers from the schema.** `props.rs` looks the want up
+2. **Drive the readers from the schema.** *Next.* `props.rs` looks the want up
    instead of being told it; `doc.rs`'s rig and material tables become
    `ElementSpec`s. Behaviour identical, diagnostics identical, four documents
    pixel-identical. This is where the drift risk is closed, before anything
@@ -607,19 +608,43 @@ is collecting many: §5.3's "fails at load with all of them, not at the first"
 wants an accumulator, which `diagnostics!` writes.
 
 **The cost is zero new dependencies.** `ariadne 0.4.1` is already in
-`fairlightui`'s graph — `cargo tree -p fairlightui-lang` shows it under `bcts`,
+`fairlightui`'s graph -- `cargo tree -p fairlightui-lang` shows it under `bcts`,
 which has depended on it since 0.6.0. The crate is compiled today and nothing
 in the tree calls it.
 
-Two caveats, neither fatal:
-
-- The rendered text changes, and `tests/documents.rs` asserts on it in a dozen
-  places — `^^^^^^^`, `did you mean`, `available:`. That is a mechanical edit
-  and the assertions get *better*, since a label carries its own message.
-- fairlightui's `did_you_mean` has no counterpart in bcts, and datalove wants
-  one: `datafun`'s `error_undefined_variable` offers no suggestion. **The
-  Levenshtein helper should move down into bcts**, which is thirty lines and
-  the one piece of genuine code flowing the other way.
+> **As built, and the proposal was wrong.** Landing zero is done and it took
+> the shape rather than the renderer. `Diag` gained labelled spans, primaries
+> and secondaries with their own messages, and notes kept apart from helps;
+> `did_you_mean` is `bct::suggest::closest` and the Levenshtein here is
+> deleted. The renderer stayed.
+>
+> Prototyping the switch is what settled it. `bct::render` writes the location
+> inside a box:
+>
+> ```text
+> Error: `radius` is a length, and this is a bare number
+>    ,-[knob-30.fui:4:38]
+> ```
+>
+> which reads well in a terminal and which **no editor's compile mode jumps
+> to**. `Diag::render` writes `knob-30.fui:4:38: error: ...`, which is rustc's
+> shape and which every one of them does. The loop this serves is save-and-look
+> with the viewer's stderr in a compilation buffer, and there is a
+> `fairlightui-mode.el` in this repository for exactly that loop, so the editor
+> wins.
+>
+> Two lessons worth keeping. The capability wanted -- two labelled spans, and a
+> list of diagnostics rather than one -- is a property of the **data structure**
+> and was available without the renderer. And what is genuinely shareable
+> between a compiler and a document language turned out to be the shape and
+> thirty lines of edit distance; the rendering is language-specific in a way
+> this proposal did not credit, because what a diagnostic is *for* differs --
+> a compiler's is read in a terminal, a document language's is jumped to from
+> an editor and will eventually be drawn in a window.
+>
+> `render` grew instead: one row of carets per label, `^` for a primary and `-`
+> for a secondary, each followed by its own message, and the source line quoted
+> once however many labels sit on it.
 
 ### 9.2 What to copy but not share: the skeleton
 
