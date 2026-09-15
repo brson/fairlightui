@@ -18,6 +18,7 @@ use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Str, TextAlign, TextValign};
 
 use crate::diag::{Diag, Span};
+use crate::schema::{Default_, PropSpec};
 use crate::unit::Unit;
 use crate::value::{Value, format_num};
 
@@ -145,6 +146,53 @@ impl Props {
                 .did_you_mean(&e.name, names.iter().copied())
                 .note(format!("available: {}", names.join(" "))),
         )
+    }
+
+    // -- the schema's answers ----------------------------------------------
+
+    /// What the schema says this property is.
+    ///
+    /// Reading a property the element does not declare is a bug in this
+    /// toolkit rather than in a document -- the schema is where an element's
+    /// vocabulary is written down, and `build.rs` asking for something outside
+    /// it means the two have drifted. So it says so and stops, rather than
+    /// inventing a default and drawing something nobody asked for.
+    fn declared(&self, name: &str) -> PropSpec {
+        self.spec.and_then(|s| s.prop(name)).unwrap_or_else(|| {
+            panic!("`{}` reads `{name}`, which its schema does not declare", self.element)
+        })
+    }
+
+    /// A bare number, falling back to the schema's default.
+    pub fn ratio(&self, name: &str) -> Result<f32, Diag> {
+        match self.declared(name).default {
+            Default_::Ratio(v) => Ok(self.opt_f32(name)?.unwrap_or(v)),
+            other => panic!("`{name}` is read as a number; the schema says {other:?}"),
+        }
+    }
+
+    /// A length in pixels, falling back to the schema's default.
+    pub fn length(&self, name: &str) -> Result<f32, Diag> {
+        match self.declared(name).default {
+            Default_::Length(v) => Ok(self.opt_len(name)?.unwrap_or(v)),
+            other => panic!("`{name}` is read as a length; the schema says {other:?}"),
+        }
+    }
+
+    /// A flag, falling back to the schema's default.
+    pub fn flag(&self, name: &str) -> Result<bool, Diag> {
+        match self.declared(name).default {
+            Default_::Bool(v) => Ok(self.bool_or(name, v)?),
+            other => panic!("`{name}` is read as a flag; the schema says {other:?}"),
+        }
+    }
+
+    /// A string, falling back to the schema's default.
+    pub fn text(&self, name: &str) -> Result<Str, Diag> {
+        match self.declared(name).default {
+            Default_::Str(v) => Ok(self.opt_str(name)?.unwrap_or_else(|| Str::from(v))),
+            other => panic!("`{name}` is read as a string; the schema says {other:?}"),
+        }
     }
 
     fn wrong(&self, e: &Entry, want: &str) -> Diag {
@@ -579,7 +627,7 @@ impl Props {
                 }
             }
         };
-        Ok(Control { travel, wheel: self.f32_or("wheel", 0.0)? })
+        Ok(Control { travel, wheel: self.ratio("wheel")? })
     }
 
     // -- enumerations -----------------------------------------------------

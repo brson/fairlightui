@@ -159,7 +159,7 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     if let Some(pad) = p.opt_edges("padding")? {
         s.padding = pad;
     }
-    s.gap = p.len_or("gap", 0.0)?;
+    s.gap = p.length("gap")?;
     if boxy
         && let Some(a) = p.opt_align("align")?
     {
@@ -168,13 +168,13 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     if let Some(j) = p.opt_justify("justify")? {
         s.justify = j;
     }
-    s.grow = p.f32_or("grow", 0.0)?;
-    s.shrink = p.f32_or("shrink", 0.0)?;
-    s.wrap = p.bool_or("wrap", false)?;
+    s.grow = p.ratio("grow")?;
+    s.shrink = p.ratio("shrink")?;
+    s.wrap = p.flag("wrap")?;
     if let Some(r) = p.opt_f32("aspect")? {
         s.aspect = Some(r);
     }
-    if p.bool_or("square", false)? {
+    if p.flag("square")? {
         s.aspect = Some(1.0);
     }
     if let Some(f) = p.opt_f32("place_x")? {
@@ -183,8 +183,8 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     if let Some(f) = p.opt_f32("place_y")? {
         s.place.y = Some(Anchor::at(f).clamped());
     }
-    s.clip = p.bool_or("clip", false)?;
-    s.visible = p.bool_or("visible", true)?;
+    s.clip = p.flag("clip")?;
+    s.visible = p.flag("visible")?;
     Ok(s)
 }
 
@@ -194,11 +194,11 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
 /// describes surfaces rather than boxes, and each surface settles its own.
 pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
     let mut s = Relief::FLAT;
-    s.elevation = p.len_or("elevation", 0.0)?;
+    s.elevation = p.length("elevation")?;
     if let Some(pr) = p.opt_profile("profile")? {
         s.profile = pr;
     }
-    s.dim = p.f32_or("dim", 1.0)?;
+    s.dim = p.ratio("dim")?;
     Ok(s)
 }
 
@@ -304,12 +304,12 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     }
 }
 
-fn font_of(p: &Props, default_size: f32) -> Result<Font, Diag> {
+fn font_of(p: &Props) -> Result<Font, Diag> {
     Ok(Font {
         family: Str::Static("Inter"),
-        size: p.len_or("size", default_size)?,
-        weight: p.f32_or("weight", 400.0)? as u16,
-        letter_spacing: p.len_or("tracking", 0.0)?,
+        size: p.length("size")?,
+        weight: p.ratio("weight")? as u16,
+        letter_spacing: p.length("tracking")?,
     })
 }
 
@@ -324,7 +324,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
 
     let spec = TextSpec {
         text: content,
-        font: font_of(p, 12.0)?,
+        font: font_of(p)?,
         align: p.opt_text_align("align")?.unwrap_or_default(),
         valign: p.opt_valign("valign")?.unwrap_or_default(),
         ..Default::default()
@@ -517,7 +517,7 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
 
 fn panel(b: &mut Builder, p: &Props, _bound: &Bound, kids: Kids<'_>) -> Result<NodeId, Diag> {
     let style = style_of(p, Layout::Stack)?;
-    let inset = p.bool_or("inset", false)?;
+    let inset = p.flag("inset")?;
     if let Some(d) = p.unused() {
         return Err(d);
     }
@@ -547,10 +547,10 @@ fn knob(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     let value = p.opt_f32("value")?.unwrap_or(bound.value);
     let spec = Knob {
         id: control_id(p)?,
-        label: p.str_or_default("label")?,
+        label: p.text("label")?,
         accent,
         value,
-        size: p.len_or("size", 100.0)?,
+        size: p.length("size")?,
         min_db,
         max_db,
     };
@@ -564,12 +564,12 @@ fn slider(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     let (min, max) = p.opt_range("range")?.unwrap_or((0.0, 1.0));
     let spec = ConfigSlider {
         id: control_id(p)?,
-        label: p.str_or_default("label")?,
-        unit: p.str_or_default("unit")?,
+        label: p.text("label")?,
+        unit: p.text("unit")?,
         value: p.opt_f32("value")?.unwrap_or(bound.value),
         min,
         max,
-        scale: p.f32_or("scale", 1.0)?,
+        scale: p.ratio("scale")?,
     };
     if let Some(d) = p.unused() {
         return Err(d);
@@ -586,7 +586,7 @@ fn response_slider(
     let spec = ResponseSlider {
         id: control_id(p)?,
         value: p.opt_f32("value")?.unwrap_or(bound.value),
-        scale: p.f32_or("scale", 1.0)?,
+        scale: p.ratio("scale")?,
     };
     if let Some(d) = p.unused() {
         return Err(d);
@@ -596,9 +596,9 @@ fn response_slider(
 
 fn meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
     let accent = p.opt_finish("accent")?.unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
-    let level = p.f32_or("level", 0.0)?;
-    let top_down = p.bool_or("top_down", false)?;
-    let width = p.len_or("width", 24.0)?;
+    let level = p.ratio("level")?;
+    let top_down = p.flag("top_down")?;
+    let width = p.length("width")?;
     if let Some(d) = p.unused() {
         return Err(d);
     }
@@ -625,15 +625,15 @@ fn stereo_meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> 
         }
     };
     let spec = StereoMeter {
-        label: p.str_or_default("label")?,
+        label: p.text("label")?,
         accent: p
             .opt_finish("accent")?
             .unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT)),
-        left: p.f32_or("left", 0.0)?,
-        right: p.f32_or("right", 0.0)?,
-        top_down: p.bool_or("top_down", false)?,
+        left: p.ratio("left")?,
+        right: p.ratio("right")?,
+        top_down: p.flag("top_down")?,
         marks,
-        scale: p.f32_or("scale", 1.0)?,
+        scale: p.ratio("scale")?,
     };
     if let Some(d) = p.unused() {
         return Err(d);
@@ -658,7 +658,7 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
         None => bound.active,
     };
     let id = control_id(p)?;
-    let scale = p.f32_or("scale", 1.0)?;
+    let scale = p.ratio("scale")?;
     if let Some(d) = p.unused() {
         return Err(d);
     }
@@ -672,8 +672,8 @@ fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Resul
     let finish = p
         .opt_finish("finish")?
         .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
-    let size = p.len_or("size", 9.0)?;
-    let tracking = p.len_or("tracking", 1.0)?;
+    let size = p.length("size")?;
+    let tracking = p.length("tracking")?;
     if let Some(d) = p.unused() {
         return Err(d);
     }

@@ -626,16 +626,10 @@ separator.
 ## 11. Things that bite
 
 **A widget takes none of the layout properties.** `knob { w = 40px }` is an
-error, and so is `heading { content = "X"; w = 80px }` — and the message is
-confusing, because it says the element has no property `w` and then lists `w`
-among the available ones. A widget builds its own subtree and reads only its
-own properties; put it in a `row`, `column` or `stack` and lay that out
-instead.
-
-**A typo on the `scene` block is silent.** Unknown properties are caught on
-every other element, but the scene's own bag is never checked, so
-`albeedo = theme.bg` loads clean and the backdrop is simply not what you asked
-for.
+error, and so is `heading { content = "X"; w = 80px }`. A widget builds its own
+subtree and reads only its own properties; put it in a `row`, `column` or
+`stack` and lay that out instead. The error lists what the widget does have,
+which for a `knob` is `accent bind id label range size value`.
 
 **Content past the declared viewport is lost.** A scene's `size` is what the
 host opens at; a row hanging twelve pixels off the bottom is gone, not scrolled

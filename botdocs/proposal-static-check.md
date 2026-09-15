@@ -535,7 +535,8 @@ all — which is what makes this safe to do incrementally rather than as one
    defaults against the `unwrap_or` at each call site. Pure addition; the
    document tests do not move.
 
-2. **Drive the readers from the schema.** *Next.* `props.rs` looks the want up
+2. **Drive the readers from the schema.** *Done for names and defaults; the
+   wants are still chosen at the call site.* `props.rs` looks the want up
    instead of being told it; `doc.rs`'s rig and material tables become
    `ElementSpec`s. Behaviour identical, diagnostics identical, four documents
    pixel-identical. This is where the drift risk is closed, before anything

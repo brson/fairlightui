@@ -232,7 +232,7 @@ pub const COMMON: &[PropSpec] = &[
     prop("role", Want::OneOf(ROLES), Default_::Name("none")),
     prop("label", Want::Str, Default_::None),
     prop("travel", Want::Travel, Default_::None),
-    prop("wheel", Want::Ratio, Default_::None),
+    prop("wheel", Want::Ratio, Default_::Ratio(0.0)),
     prop("id", Want::Ident, Default_::None),
     prop("bind", Want::Slot, Default_::None),
 ];
@@ -341,7 +341,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop("marks", Want::Records(MARK), Default_::None),
             prop("scale", Want::Ratio, Default_::Ratio(1.0)),
         ],
-        &[],
+        &[prop("label", Want::Str, Default_::Str(""))],
     ),
     element(
         "button",
@@ -409,9 +409,29 @@ pub const FINISH: &[PropSpec] = &[
     prop("material", Want::Material, Default_::None),
 ];
 
-/// The spec for an element, by name.
+/// The scene, which is a block rather than an element and has a vocabulary
+/// all the same.
+///
+/// It lays out and it paints, so it reads what a `stack` reads bar the two a
+/// root has nowhere to put: it is not a rounded rect, and nothing routes a
+/// gesture to it. `size` is required, being the viewport the host opens at.
+///
+/// Nothing checked this bag at all before it was written down -- the primer's
+/// "a typo on the `scene` block is silent", which was true because `unused`
+/// was never called on it.
+pub const SCENE: ElementSpec = ElementSpec {
+    name: "scene",
+    reads: Reads::Without(&["radius", "border", "role", "label", "travel", "wheel", "id", "bind"]),
+    own: &[],
+    overrides: &[prop("size", Want::Pair, Default_::Required)],
+};
+
+/// The spec for an element, by name, or for the scene.
 pub fn element_spec(name: &str) -> Option<&'static ElementSpec> {
-    ELEMENTS.iter().find(|e| e.name == name)
+    match name {
+        "scene" => Some(&SCENE),
+        _ => ELEMENTS.iter().find(|e| e.name == name),
+    }
 }
 
 impl ElementSpec {
@@ -503,8 +523,20 @@ mod tests {
         if spec.name == "path" && !extra.contains("stroke") && !extra.contains("fill") {
             props.push_str("fill = theme.bg_panel; ");
         }
+        // A container gets two children, so that `gap`, `align`, `justify`
+        // and `padding` have something to act on: with an empty body they all
+        // draw the same whatever they are set to, and a test comparing two
+        // pictures would be comparing two blank ones.
+        let kids = match spec.name {
+            "row" | "column" | "stack" | "panel" => {
+                "\n    stack { w = 10px; h = 10px; finish = theme.bg_panel }\n    \
+                 stack { w = 10px; h = 10px; finish = theme.bg_panel }\n  "
+            }
+            _ => "",
+        };
         format!(
-            "model {{ x = 0.5 }}\nscene {{ size = (100px, 100px)\n  {} {{ {props}{extra} }} }}\n",
+            "model {{ x = 0.5 }}\nscene {{ size = (100px, 100px)\n  \
+             {} {{ {props}{extra}{kids} }} }}\n",
             spec.name
         )
     }
@@ -682,4 +714,53 @@ mod tests {
         assert_eq!(refused, Vec::<String>::new(), "declared and not accepted");
     }
 
+
+    /// The declared default is the value the element takes when the property
+    /// is absent.
+    ///
+    /// Writing the default out by hand and leaving it out must draw the same
+    /// picture. Nothing checked this when the schema was transcribed from the
+    /// `unwrap_or` at each call site, and nothing else can: a default lands in
+    /// a `Style`, a `Relief` or a widget's own spec, so there is no one place
+    /// to read it back from -- but the display list is downstream of all
+    /// three.
+    #[test]
+    fn writing_a_default_is_the_same_as_leaving_it_out() {
+        let mut checked = 0;
+        for spec in ELEMENTS {
+            for p in spec.props() {
+                let written = match p.default {
+                    Default_::Ratio(v) => crate::value::format_num(v),
+                    Default_::Length(v) => format!("{}px", crate::value::format_num(v)),
+                    Default_::Bool(v) => v.to_string(),
+                    Default_::Str(v) => format!("\"{v}\""),
+                    Default_::Name(v) => v.to_string(),
+                    Default_::Range(a, b) => format!(
+                        "{} .. {}",
+                        crate::value::format_num(a),
+                        crate::value::format_num(b)
+                    ),
+                    // Not a constant, or absent means absent.
+                    _ => continue,
+                };
+                let with = snapshot(&document_for(spec, &format!("{} = {written}", p.name)));
+                let without = snapshot(&document_for(spec, ""));
+                assert_eq!(
+                    with, without,
+                    "`{}`.`{}` defaults to `{written}` and does not draw like it",
+                    spec.name, p.name
+                );
+                checked += 1;
+            }
+        }
+        // A guard against the loop quietly checking nothing.
+        assert!(checked > 40, "only {checked} defaults were exercised");
+    }
+
+    /// The picture a document draws, for comparing two of them.
+    fn snapshot(src: &str) -> String {
+        let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}\n{src}")).display.snapshot()
+    }
 }
