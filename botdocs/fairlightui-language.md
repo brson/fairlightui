@@ -1138,9 +1138,10 @@ impl App for Plugin {
         self.doc.eval(&self.params, t, metrics)
     }
     fn apply(&mut self, action: Action) {
-        // `slot` is the `bind` path the document declared for this control.
-        if let Some(slot) = self.doc.slot_of(action.id()) {
-            self.params.write(slot, action);   // begin/end bracket the host gesture
+        // The binding is the `bind` path the document declared for this
+        // control, and the payload a `button` carries.
+        if let Some(b) = self.doc.binding_of(action.id()) {
+            self.params.write(&b.slot, action);   // begin/end bracket the host gesture
         }
     }
 }

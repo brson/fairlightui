@@ -86,9 +86,10 @@ let name = expr         // a document-level binding, any number of them
 scene { size = (W, H); … }
 ```
 
-A second `scene` is an error; a repeated `lighting`, `materials`, `palette` or
-`model` block silently replaces the first, which is worth knowing because it
-looks like it should merge.
+A second `scene` is an error. A repeated `lighting`, `materials`, `palette` or
+`model` block **merges** into the first, and a name written twice takes the
+last — so a document may set a few rig fields near what they affect and the
+rest at the top, and the two are one rig.
 
 Order does not matter to the parser, but the evaluator has one: `materials`
 resolves once at load, then `model`'s initial values, then `palette`, then the

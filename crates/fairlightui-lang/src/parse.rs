@@ -295,7 +295,12 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
         match m {
             Member::Let(name, value) => doc.lets.push((name, value)),
             Member::Element(e) => match e.name.as_str() {
-                "lighting" => doc.lighting = block_props(e)?,
+                // Appended, not assigned: a second block of any kind adds to
+                // the first, and a name written twice takes the last. `model`,
+                // `materials` and `palette` already did, and a `lighting` that
+                // replaced instead threw away every field of the block above
+                // it without a word.
+                "lighting" => doc.lighting.extend(block_props(e)?),
                 "model" => {
                     for p in block_props(e)? {
                         doc.model.push((p.name, p.value, p.name_span));

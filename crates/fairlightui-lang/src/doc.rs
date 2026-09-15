@@ -824,3 +824,182 @@ fn unknown_material_field(p: &ast::Prop) -> Diag {
         .did_you_mean(&p.name, names.iter().copied())
         .note(format!("available: {}", names.join(" ")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::text::FixedMetrics;
+
+    fn doc(src: &str) -> Document {
+        Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{src}\n{e}"))
+    }
+
+    fn drawn(d: &Document) -> fairlightui_io::Scene {
+        let mut m = FixedMetrics::default();
+        d.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Whatever a document refuses to load for.
+    fn refused(src: &str) -> String {
+        Document::parse("t.fui", src).err().unwrap_or_else(|| panic!("it loaded:\n{src}"))
+    }
+
+    // -- how the blocks compose --------------------------------------------
+
+    #[test]
+    fn a_document_has_one_scene() {
+        assert!(refused("scene { size = (10px,10px) }\nscene { size = (20px,20px) }")
+            .contains("one `scene`"));
+    }
+
+    /// A repeated block merges, and a name written twice takes the last.
+    ///
+    /// Three of the four did this and `lighting` replaced instead, throwing
+    /// away every field of the block above it without a word. The primer said
+    /// all four replaced, which was backwards for the three.
+    #[test]
+    fn a_repeated_block_merges_into_the_first() {
+        let d = doc("model { a = 1 }\nmodel { a = 2, b = 3 }\nscene { size = (10px,10px) }");
+        assert_eq!(d.model.get("a").and_then(|v| v.as_num()), Some(2.0), "the last wins");
+        assert_eq!(d.model.get("b").and_then(|v| v.as_num()), Some(3.0), "the first survives");
+
+        let d = doc("lighting { ambient = 0.9 }\nlighting { exposure = 2 }\n\
+                     scene { size = (10px,10px) }");
+        assert_eq!(d.lighting().ambient, 0.9, "the first block was thrown away");
+        assert_eq!(d.lighting().exposure, 2.0);
+
+        let d = doc("materials { a = { roughness = 0.1 } }\n\
+                     materials { b = { roughness = 0.2 } }\nscene { size = (10px,10px) }");
+        assert!(d.materials().find("a").is_some() && d.materials().find("b").is_some());
+    }
+
+    // -- what may read what ------------------------------------------------
+
+    /// `materials`, then the model's initial values, then the palette, then
+    /// the `let`s in order, then the rig, then the tree.
+    ///
+    /// The order is what decides which of these compile, and it is the sort of
+    /// thing that is obvious until someone reorders two lines.
+    #[test]
+    fn a_palette_entry_may_read_the_model_and_a_let_may_read_the_palette() {
+        // A palette entry reads the model, because the model binds first.
+        doc("model { c = 0.1 }\npalette { p = { emission = #4fc3f7 * model.c } }\n\
+             scene { size = (10px,10px) }");
+        // A `let` reads the palette, because the palette binds before the lets.
+        doc("palette { p = indicator(#4fc3f7) }\nlet q = p * 0.5\n\
+             scene { size = (10px,10px) }");
+        // And an earlier `let`, because they bind in the order written.
+        let d = doc("let a = 12px\nlet b = a\nscene { size = (b, 10px) }");
+        assert_eq!(drawn(&d).display.viewport.w, 12.0);
+    }
+
+    #[test]
+    fn a_let_cannot_read_one_written_below_it() {
+        // Not an error where it is written -- a bare name is how `dome` and
+        // `own` reach the property that reads them -- so it surfaces where the
+        // name fails to mean anything.
+        let d = doc("let a = b\nlet b = 12px\nscene { size = (a, 10px) }");
+        let mut m = FixedMetrics::default();
+        assert!(d.scene(0.0, &mut m).is_err());
+    }
+
+    // -- the seed rig ------------------------------------------------------
+
+    /// `lighting()` is the rig the document opened on, not the rig a frame was
+    /// drawn by: a field may read the model, and the model moves.
+    #[test]
+    fn the_seed_rig_is_what_the_document_opened_on() {
+        let d = doc("model { k = 1 }\nlighting { exposure = model.k }\n\
+                     scene { size = (10px,10px) }");
+        assert_eq!(d.lighting().exposure, 1.0);
+        assert_eq!(drawn(&d).lighting.exposure, 1.0);
+
+        let mut d = d;
+        d.model.set("k", crate::value::Value::num(2.0));
+        assert_eq!(drawn(&d).lighting.exposure, 2.0, "the frame's rig follows the model");
+        assert_eq!(d.lighting().exposure, 1.0, "the seed does not");
+    }
+
+    // -- bindings ----------------------------------------------------------
+
+    /// The slot a control writes, which is how an application routes its own
+    /// intents rather than letting the document own the state.
+    #[test]
+    fn a_binding_names_the_slot_a_control_writes() {
+        let d = doc("model { gain = 0.5 }\nscene { size = (100px,100px)\n  \
+                     knob { id = g; bind = model.gain } }");
+        drawn(&d);
+        let b = d.binding_of(Id::new("g")).expect("the knob's binding");
+        assert_eq!(b.slot, "gain");
+        assert!(b.payload.is_none(), "a knob is adjusted, not activated");
+
+        // A button carries what activating it writes.
+        let d = doc("model { tab = 0 }\nscene { size = (100px,100px)\n  \
+                     button { id = tab; bind = model.tab; value = 2; label = \"X\" } }");
+        drawn(&d);
+        let b = d.binding_of(Id::new("tab")).expect("the button's binding");
+        assert_eq!(b.payload.and_then(|v| v.as_num()), Some(2.0));
+
+        assert!(d.binding_of(Id::new("nobody")).is_none());
+    }
+
+    /// `t` is the clock and is in scope everywhere, so it is not a name.
+    ///
+    /// `id = t` reads as the time in seconds rather than as an identifier,
+    /// which is the sort of thing that would be a mystery at a gesture and is
+    /// a sentence at load.
+    #[test]
+    fn the_clock_is_not_available_as_an_id() {
+        let d = doc("model { x = 0.5 }\nscene { size = (100px,100px)\n  \
+                     knob { id = t; bind = model.x } }");
+        drawn(&d);
+        let ws = d.take_warnings().concat();
+        assert!(ws.contains("`id` is a name, and this is a bare number"), "{ws}");
+    }
+
+    /// An element that could not be built records no binding.
+    ///
+    /// It used to record one before building, on the reasoning that a failed
+    /// widget left nothing behind because the whole frame was discarded. The
+    /// frame is not discarded any more.
+    #[test]
+    fn a_control_that_became_a_placeholder_binds_nothing() {
+        // No `label` is fine; no `id` is not, and a knob without one cannot be
+        // built at all.
+        let d = doc("model { gain = 0.5 }\nscene { size = (100px,100px)\n  \
+                     knob { bind = model.gain } }");
+        drawn(&d);
+        assert!(d.binding_of(Id::new("gain")).is_none());
+        assert!(!d.take_warnings().is_empty(), "it should have said so");
+    }
+
+    // -- recovery, item by item --------------------------------------------
+
+    /// Each kind of item repairs itself, which is what keeps a container from
+    /// failing after its node is attached.
+    #[test]
+    fn a_broken_item_costs_that_item_and_not_its_siblings() {
+        for (what, body) in [
+            ("a let", "let x = nope.field\n    stack { w = 8px; h = 8px; finish = theme.bg_panel }"),
+            ("an if", "if 4px { stack { w = 1px } }\n    \
+                       stack { w = 8px; h = 8px; finish = theme.bg_panel }"),
+            ("a for", "for x in 4px { stack { w = 1px } }\n    \
+                       stack { w = 8px; h = 8px; finish = theme.bg_panel }"),
+        ] {
+            let d = doc(&format!("scene {{ size = (40px,40px)\n    {body} }}"));
+            let s = drawn(&d);
+            let painted = s.display.cmds.iter().filter(|c| c.physical().is_some()).count();
+            assert!(painted >= 1, "{what} took its sibling with it");
+            assert!(!d.take_warnings().is_empty(), "{what} said nothing");
+        }
+    }
+
+    // -- writes ------------------------------------------------------------
+
+    #[test]
+    fn a_document_without_a_model_block_is_a_picture() {
+        let d = doc("scene { size = (10px,10px)\n  stack { w = 4px } }");
+        assert!(d.model.is_empty());
+        drawn(&d);
+    }
+}

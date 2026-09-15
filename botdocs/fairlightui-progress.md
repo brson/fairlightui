@@ -20,7 +20,7 @@ because it is the cheapest answer to "how big is this thing".
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
 | `fairlightui-io` | 390 | the scene file format |
 
-**610 tests, none ignored, clippy clean.** `fairlightui-core`'s
+**624 tests, none ignored, clippy clean.** `fairlightui-core`'s
 entire default dependency tree is still one crate: taffy.
 
 The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
