@@ -276,11 +276,17 @@ Node::fill(style, theme::indicator(theme::ACCENT_INPUT))
 - **`elevation`** — logical pixels above the parent's plane. It *accumulates*
   down the tree, so a panel raises its whole group and a knob inside it raises
   further. Negative recesses.
-- **`profile`** — how elevation varies across the shape: `Flat`, `Dome`,
-  `Bevel(w)`, `Groove(w)`. A profile ramps between two heights — the plane the
-  shape is sitting on and its own elevation above that — so `elevation` means
-  the same thing whether or not a profile is set, and whatever the parent is
-  doing. A dome with `elevation: -6.0` dishes six pixels into whatever it is on.
+- **`profile`** — how elevation varies across the shape: `Flat`, `Dome(None)`,
+  `Dome(Some(radians))`, `Bevel(w)`, `Groove(w)`. A profile ramps between two
+  heights — the plane the shape is sitting on and its own elevation above that —
+  so `elevation` means the same thing whether or not a profile is set, and
+  whatever the parent is doing. A dome with `elevation: -6.0` dishes six pixels
+  into whatever it is on.
+
+`Dome(None)` is a half-ellipsoid, whose rim is vertical whatever its height:
+free edge definition on a shallow dome, and a hard dark band on a tall one that
+no elevation will soften. `Dome(Some(a))` — `Relief::capped(elevation, a)` —
+gives the rim the angle you ask for and shapes the curve to suit.
 
 `Profile::Dome` is what collapses a knob from eight nodes to three: one circle
 with a dome replaces six nested gradient rings that were faking the same

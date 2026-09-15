@@ -2333,6 +2333,65 @@ tests. Both render tests were run against the old shader first and fail on it �
 the dish on a plinth measures a shading slope of 0 where the same dish on the
 backdrop measures 96.
 
+## A dome's rim is a choice now, not a consequence
+
+Reported from `uilib/knob-30.fui` again: a dome and a bevel side by side, shaded
+so differently that the pair does not read as one object — a dark ring against a
+light one — and giving them the same elevation making it go away.
+
+Nothing was wrong. Both were shaded correctly for the height fields they
+describe, and the explanation is the rig rather than the renderer.
+
+**The key sits 55 degrees up, so a surface tilted more than 55 degrees away from
+it gets no diffuse at all** — ambient only, a flat value with no gradient in it.
+The threshold slope is `tan(55) = 1.43`, and the two shapes were on opposite
+sides of it:
+
+- A `bevel(1px)` at `1px` is a 45 degree chamfer. Ten degrees short, so it still
+  catches 0.174 of head-on: a light ring.
+- The dome's rim is *vertical*. `Dome` is a half-ellipsoid, and
+  `sqrt(1 - (r/R)^2)` has an infinite tangent at `r = R` **whatever the height**,
+  so every dome ends in a wall. Past the terminator, so a dark ring.
+
+Which is also why matching the elevations "fixed" it: at `bevel(1px)` the
+elevation *is* the tangent, and anything from 2px up is past the terminator too.
+It matched them by making both black.
+
+Worth writing down because it is not a bug and it is not obvious: the shape's
+steepness is set entirely by its aspect, `rise/R`. The compressor's knob is
+4px on a 50px radius, aspect 0.08, and never comes near the terminator — which
+is why that one has always looked right and this one did not at 10px on 14.
+
+**What was missing is a way to say what the rim should be.** `Profile::Dome`
+takes an optional angle now, spelled `dome(25deg)`, and the angle is honoured
+exactly: the curve becomes `1 - (r/R)^n` with `n = tan(angle) * R / rise`, which
+is a cone at `n = 1`, a paraboloid at 2, and a flat top with a rolled edge above
+that. `n` below 1 would put a spike at the centre rather than a summit, so the
+shallowest reachable is the cone and an angle under `atan(rise/R)` is met with
+it. Scene format 6.
+
+**Plain `dome` is unchanged**, deliberately. A true spherical cap was built first
+and measured before it was thrown away: it is the honest shape, its rim angle
+falls out of the height the way a real cap's does, and it fixed the reported
+problem without any new vocabulary. What it also did was take the compressor's
+knob from 123 to 88 at `r/R = 0.95` on the key side — the ellipsoid's vertical
+rim was catching the key head-on and drawing the bright edge line that makes a
+shallow knob read as round. That highlight is an artifact of a wall that is not
+there, and it is also the thing holding the flagship demo together, so the
+shape stayed and the angle became a parameter instead.
+
+Pinned by `a_domes_rim_angle_is_the_one_it_was_given` in the render tests, which
+checks a shallow rim catches more light than the ellipsoid's wall and a steep
+one less, and by `a_dome_may_be_given_the_angle_its_rim_meets_the_plane_at` for
+the spelling, the units and the two refusals.
+
+**One wart inherited, not introduced.** A bad argument *inside* a profile call
+is reported twice — once by the check pass, pointing at the argument, and once
+by the reader, pointing at the whole call. `bevel(2deg)` and `travel` already do
+this; the deduplication in `Warnings::push` is on `(span, message)` and neither
+matches. Fixing it means either the check pass widening its span to the call or
+the readers carrying argument spans, and both are bigger than this change.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

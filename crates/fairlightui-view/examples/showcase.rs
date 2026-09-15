@@ -614,13 +614,13 @@ fn surface(b: Build<'_>, t: f32) {
                     // negative, and the eye reads a lit top edge as a recess.
                     let shapes: [(Profile, f32); 5] = [
                         (Profile::Flat, 3.0),
-                        (Profile::Dome, 6.0),
+                        (Profile::Dome(None), 6.0),
                         (Profile::Bevel(4.0), 4.0),
                         (Profile::Bevel(4.0), -4.0),
                         (Profile::Groove(2.0), -1.0),
                     ];
                     for (profile, elevation) in shapes {
-                        let radius = if profile == Profile::Dome { 22.0 } else { 5.0 };
+                        let radius = if profile == Profile::Dome(None) { 22.0 } else { 5.0 };
                         b.leaf(
                             Node::rounded(
                                 Style::stack().size(44.0, 44.0),

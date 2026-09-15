@@ -793,22 +793,51 @@ impl Props {
         Ok(None)
     }
 
-    /// `flat`, `dome`, `bevel(2px)` or `groove(1px)`.
+    /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)` or `groove(1px)`.
     ///
     /// Sign lives on `elevation`, not here: a bevel with a negative elevation
     /// is a recess.
     fn profile_of(&self, name: &str) -> Result<Option<Profile>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         let bad = || {
-            Diag::new(e.span, format!("`{name}` is flat, dome, bevel(w) or groove(w)"))
-                .note("the sign lives on `elevation` a bevel with a negative elevation is a recess")
+            Diag::new(
+                e.span,
+                format!("`{name}` is flat, dome, dome(angle), bevel(w) or groove(w)"),
+            )
+            .note("the sign lives on `elevation` a bevel with a negative elevation is a recess")
         };
         match &e.value {
             Value::Name(n) => match &**n {
                 "flat" => Ok(Some(Profile::Flat)),
-                "dome" => Ok(Some(Profile::Dome)),
+                "dome" => Ok(Some(Profile::Dome(None))),
                 _ => Err(bad()),
             },
+            // A dome's argument is an angle and everything else's is a length,
+            // which is the one place two profiles want different units. The
+            // name is read first so each is told about its own.
+            Value::Call(n, args) if &**n == "dome" => {
+                let a = match args.first() {
+                    Some(Value::Num(v, u)) if u.is_angle() => u.to_radians(*v),
+                    Some(Value::Num(_, u)) => {
+                        return Err(Diag::new(
+                            e.span,
+                            format!("a dome's rim is an angle, and this is {}", written_as(*u)),
+                        )
+                        .help("write the unit: `dome(25deg)`"));
+                    }
+                    _ => return Err(bad()),
+                };
+                // Zero is flat and a right angle is the wall `dome` already is,
+                // so the open interval is the whole of what this can mean.
+                if a <= 0.0 || a >= std::f32::consts::FRAC_PI_2 {
+                    return Err(Diag::new(
+                        e.span,
+                        "a dome's rim angle is between 0 and 90 degrees".to_string(),
+                    )
+                    .note("0 would be flat, and 90 is the wall that plain `dome` already is"));
+                }
+                Ok(Some(Profile::Dome(Some(a))))
+            }
             Value::Call(n, args) => {
                 // The ramp is a length, so it writes `px` like every other.
                 let w = match args.first() {
@@ -1117,8 +1146,23 @@ mod tests {
         let of = |v: Value| props(vec![("profile", v)]).opt_profile("profile");
         let call = |n: &str, arg: Value| Value::Call(n.into(), std::sync::Arc::from(vec![arg]));
 
-        assert_eq!(of(Value::Name("dome".into())), Some(Profile::Dome));
+        assert_eq!(of(Value::Name("dome".into())), Some(Profile::Dome(None)));
         assert_eq!(of(call("bevel", Value::Num(2.0, Unit::Px))), Some(Profile::Bevel(2.0)));
+
+        // A dome's argument is an angle, in whichever unit it was written.
+        let Some(Profile::Dome(Some(a))) = of(call("dome", Value::Num(30.0, Unit::Deg))) else {
+            panic!("`dome(30deg)` is a capped dome");
+        };
+        assert!((a - std::f32::consts::FRAC_PI_6).abs() < 1e-5, "{a}");
+        assert_eq!(
+            of(call("dome", Value::Num(0.5, Unit::Rad))),
+            Some(Profile::Dome(Some(0.5)))
+        );
+        // A length is the other profiles' unit, and a right angle is the wall
+        // that plain `dome` already is.
+        assert_eq!(of(call("dome", Value::Num(30.0, Unit::Px))), None);
+        assert_eq!(of(call("dome", Value::Num(90.0, Unit::Deg))), None);
+        assert_eq!(of(call("dome", Value::Num(0.0, Unit::Deg))), None);
         assert_eq!(
             of(call("groove", Value::Num(1.0, Unit::Px))),
             Some(Profile::Groove(1.0))

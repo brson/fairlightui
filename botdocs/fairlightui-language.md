@@ -426,7 +426,9 @@ Omitting `travel` is meaningful rather than an oversight: the value is still
 readable, still settable by a host and still announced, but the pointer will not
 drag it. That is what a numeric readout is.
 
-`profile` is `flat`, `dome`, `bevel(2px)` or `groove(1px)`. Sign lives on
+`profile` is `flat`, `dome`, `dome(25deg)`, `bevel(2px)` or `groove(1px)`. A
+dome's argument is the angle its rim meets the plane at, and it is the one
+profile argument that is an angle rather than a width. Sign lives on
 `elevation`, not on the profile: a bevel with a negative elevation is a recess.
 
 Scaling a finish scales its **light** and leaves its paint alone, because

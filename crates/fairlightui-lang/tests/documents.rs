@@ -1287,6 +1287,67 @@ fn align_on_a_text_is_where_the_glyphs_sit() {
     assert_eq!(align, fairlightui_core::text::TextAlign::Right);
 }
 
+/// `dome` and `dome(angle)` are one property with an optional argument.
+///
+/// The angle is the one the rim makes with the plane it sits on, and it is the
+/// only profile whose argument is an angle rather than a length -- the other
+/// two take the width of a ramp. Each is told about its own unit.
+#[test]
+fn a_dome_may_be_given_the_angle_its_rim_meets_the_plane_at() {
+    use fairlightui_core::relief::Profile;
+    let profile = |written: &str| {
+        let src = format!(
+            "scene {{ size = (60px, 60px); finish = theme.bg
+               stack {{ size = (40px, 40px); radius = 20px; finish = theme.bg_panel
+                        elevation = 4px; profile = {written} }} }}"
+        );
+        let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let mut m = FixedMetrics::default();
+        let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{written}: {e}"));
+        s.display
+            .cmds
+            .iter()
+            .filter_map(|c| c.physical().map(|p| p.profile))
+            .find(|p| !matches!(p, Profile::Flat))
+            .unwrap_or_else(|| panic!("{written}: no shaped element"))
+    };
+
+    assert_eq!(profile("dome"), Profile::Dome(None));
+    let Profile::Dome(Some(a)) = profile("dome(25deg)") else { panic!("a capped dome") };
+    assert!((a - 25f32.to_radians()).abs() < 1e-5, "{a}");
+    // An angle is an angle however it is written, as everywhere else.
+    let Profile::Dome(Some(b)) = profile("dome(0.4rad)") else { panic!("a capped dome") };
+    assert!((b - 0.4).abs() < 1e-5, "{b}");
+
+    // And the refusals, each naming what it wanted. The first and third are
+    // the check pass's, which sees the argument and its unit before a frame;
+    // the second is the reader's, since 90 degrees is a perfectly good angle
+    // and only the property knows it is not a rim.
+    for (written, wanted) in [
+        ("dome(4px)", "is an angle, and this is a number in px"),
+        ("dome(90deg)", "between 0 and 90 degrees"),
+        ("bevel(2deg)", "is a length, and this is a number in deg"),
+    ] {
+        let src = format!(
+            "scene {{ size = (60px, 60px)
+               stack {{ size = (40px, 40px); elevation = 4px; profile = {written} }} }}"
+        );
+        // Either reporter is a refusal under `--strict`, and which one it is
+        // is the point: the check pass runs at load, the reader when a frame
+        // wants the value.
+        let e = match Document::parse_strict("t.fui", &src) {
+            Err(e) => e,
+            Ok(doc) => {
+                let mut m = FixedMetrics::default();
+                doc.scene(0.0, &mut m)
+                    .err()
+                    .unwrap_or_else(|| panic!("`{written}` should be refused"))
+            }
+        };
+        assert!(e.contains(wanted), "`{written}`: {e}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Recovery: a document is drawn as far as it was understood
 // ---------------------------------------------------------------------------

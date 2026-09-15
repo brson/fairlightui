@@ -475,7 +475,10 @@ fn phys_str(p: &Physical) -> String {
     }
     match p.profile {
         Profile::Flat => {}
-        Profile::Dome => s.push_str(" dome"),
+        Profile::Dome(None) => s.push_str(" dome"),
+        Profile::Dome(Some(a)) => {
+            let _ = write!(s, " dome={}deg", f(a.to_degrees()));
+        }
         Profile::Bevel(w) => {
             let _ = write!(s, " bevel={}", f(w));
         }

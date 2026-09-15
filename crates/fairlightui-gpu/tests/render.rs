@@ -640,7 +640,7 @@ fn a_dome_catches_the_light_unevenly() {
             display::flatten(tree, &l)
         };
 
-        let domed = shot(&mut r, &disc(Profile::Dome), OutputTransform::Sdr);
+        let domed = shot(&mut r, &disc(Profile::Dome(None)), OutputTransform::Sdr);
         let flat = shot(&mut r, &disc(Profile::Flat), OutputTransform::Sdr);
 
         // Sample near the top and bottom of the disc, along the key's axis.
@@ -682,7 +682,7 @@ fn a_dome_is_shaped_from_the_surface_it_sits_on() {
                                 Color::hex(0x707070),
                                 24.0,
                             )
-                            .relief(Relief { elevation: own, profile: Profile::Dome, ..Relief::FLAT }),
+                            .relief(Relief { elevation: own, profile: Profile::Dome(None), ..Relief::FLAT }),
                         );
                     },
                 );
@@ -717,6 +717,52 @@ fn a_dome_is_shaped_from_the_surface_it_sits_on() {
         assert!(
             raised < -20,
             "and the sign is the shape: a dome on the same plinth should be {raised} < 0"
+        );
+    });
+}
+
+/// A dome's rim angle is the one it was given.
+///
+/// Plain `dome` is a half-ellipsoid, whose tangent at the rim is vertical
+/// whatever its height -- fine on a shallow one, where the wall is a pixel and
+/// reads as an edge, and a hard dark band on a tall one that no elevation
+/// softens. `dome(angle)` is the curve `1 - (r/R)^n` with `n` solved for the
+/// tangent asked for, so the rim is a choice rather than a consequence.
+#[test]
+fn a_domes_rim_angle_is_the_one_it_was_given() {
+    gpu_test!(r, {
+        let disc = |profile| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(
+                    Node::rounded(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x707070), 24.0)
+                        .relief(Relief { elevation: 5.0, profile, ..Relief::FLAT }),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        // Near the rim on the side turned away from the key, which is where a
+        // profile's tangent decides everything.
+        let mut rim = |profile| {
+            let img = shot(&mut r, &disc(profile), OutputTransform::Sdr);
+            let p = img.pixel(40, 53);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+
+        let plain = rim(Profile::Dome(None));
+        let soft = rim(Profile::Dome(Some(15f32.to_radians())));
+        let steep = rim(Profile::Dome(Some(70f32.to_radians())));
+
+        assert!(
+            soft > plain,
+            "a shallow rim should catch more light than the ellipsoid's wall: \
+             soft {soft}, plain {plain}"
+        );
+        assert!(
+            steep < soft,
+            "and a steep one less: steep {steep}, soft {soft}"
         );
     });
 }

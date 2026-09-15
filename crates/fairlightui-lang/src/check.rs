@@ -459,7 +459,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // A tagged call: the tag, the arity and each argument's own want all
         // come from the position.
         (ExprKind::Call(tag, args), Want::Profile) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[("bevel", Want::Length), ("groove", Want::Length)], out);
+            tagged(scope, tag, args, e.span, name, &[("bevel", Want::Length), ("groove", Want::Length), ("dome", Want::Angle)], out);
         }
         (ExprKind::Call(tag, args), Want::Travel) if !FUNCTIONS.contains(&tag.as_str()) => {
             tagged(scope, tag, args, e.span, name, &[("vertical", Want::Length), ("horizontal", Want::Length)], out);
@@ -467,7 +467,10 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         (ExprKind::Name(n), Want::Profile) if scope.get(n).is_none() => {
             if n != "flat" && n != "dome" {
                 out.push(
-                    Diag::new(e.span, format!("`{name}` is flat, dome, bevel(w) or groove(w)"))
+                    Diag::new(
+                        e.span,
+                        format!("`{name}` is flat, dome, dome(angle), bevel(w) or groove(w)"),
+                    )
                         .about("not a profile")
                         .did_you_mean(n, ["flat", "dome", "bevel", "groove"]),
                 );
@@ -560,7 +563,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 /// How a property's call forms read in a message.
 fn forms(name: &str, tags: &[(&str, Want)]) -> String {
     match tags.first().map(|(t, _)| *t) {
-        Some("bevel") => format!("`{name}` is flat, dome, bevel(w) or groove(w)"),
+        Some("bevel") => format!("`{name}` is flat, dome, dome(angle), bevel(w) or groove(w)"),
         _ => format!("`{name}` is vertical(d) or horizontal(d)"),
     }
 }
@@ -1022,7 +1025,7 @@ mod tests {
         let out = one("scene { size = (10px, 10px)\n  stack { profile = bevel(2) } }\n");
         assert!(out.contains("is a length"), "{out}");
         let out = one("scene { size = (10px, 10px)\n  stack { profile = chamfer(2px) } }\n");
-        assert!(out.contains("is flat, dome, bevel(w) or groove(w)"), "{out}");
+        assert!(out.contains("is flat, dome, dome(angle), bevel(w) or groove(w)"), "{out}");
         // `chamfer` is five edits from `bevel`, so nothing is suggested --
         // guessing there would be worse than silence.
         assert!(!out.contains("did you mean"), "{out}");

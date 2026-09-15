@@ -49,7 +49,7 @@ fn scene(n: usize, (w, h): (u32, u32)) -> DisplayList {
         for _ in 0..n {
             b.leaf(
                 Node::rounded(Style::stack().size(40.0, 40.0), Color::hex(0x9898a8), 20.0)
-                    .relief(Relief::dome(4.0).with_profile(Profile::Dome)),
+                    .relief(Relief::dome(4.0).with_profile(Profile::Dome(None))),
             );
         }
     });

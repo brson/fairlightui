@@ -49,7 +49,11 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// profile is a ramp between two heights and only carried one, so it could be
 /// scaled from zero and nothing else -- which made a child's `elevation` stop
 /// meaning its own relief as soon as its parent was raised.
-pub const VERSION: u16 = 5;
+///
+/// 6: `Profile::Dome` takes an optional rim angle. A half-ellipsoid's rim is
+/// vertical whatever its height, so the angle a dome meets its plane at was not
+/// a thing a document could choose.
+pub const VERSION: u16 = 6;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

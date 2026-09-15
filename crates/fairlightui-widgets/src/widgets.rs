@@ -89,7 +89,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                     Node::rounded(Style::stack().size(size, size), theme::KNOB_SURFACE, size / 2.0)
                         .id(k.id)
                         .material(material::ANODISED)
-                        .relief(Relief { elevation: elevation::KNOB, profile: Profile::Dome, ..Relief::FLAT })
+                        .relief(Relief { elevation: elevation::KNOB, profile: Profile::Dome(None), ..Relief::FLAT })
                         .semantics(
                             Semantics::new(Role::Knob)
                                 .label(k.label.clone())
@@ -304,7 +304,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                                 Node::rounded(style, theme::BG_PANEL, rim / 2.0)
                                     .id(r.id.indexed(i))
                                     .material(material::PLASTIC)
-                                    .relief(Relief { elevation: elevation::DETENT_DOT, profile: Profile::Dome, ..Relief::FLAT }),
+                                    .relief(Relief { elevation: elevation::DETENT_DOT, profile: Profile::Dome(None), ..Relief::FLAT }),
                                 |b| {
                                     let inset = (rim - dot) / 2.0;
                                     b.leaf(Node::rounded(
@@ -614,7 +614,7 @@ mod tests {
                 _ => None,
             })
             .expect("knob body");
-        assert_eq!(body.profile, Profile::Dome);
+        assert_eq!(body.profile, Profile::Dome(None));
         assert_eq!(finish.material, material::ANODISED);
         assert_eq!(body.elevation, elevation::KNOB);
     }

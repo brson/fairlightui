@@ -460,10 +460,48 @@ rather than value.
 elevation = 4px; profile = dome
 ```
 
-`profile` is `flat`, `dome`, `bevel(width)` or `groove(width)`, and that is the
-whole list. **Sign lives on `elevation`, not on the profile**: a bevel with a
-negative elevation is a recess. The house elevations are 1px for a panel,
-toolbar or button, 4px for a knob, -1px for a meter inset, -0.5px for a track.
+`profile` is `flat`, `dome`, `dome(angle)`, `bevel(width)` or `groove(width)`,
+and that is the whole list. **Sign lives on `elevation`, not on the profile**: a
+bevel with a negative elevation is a recess. The house elevations are 1px for a
+panel, toolbar or button, 4px for a knob, -1px for a meter inset, -0.5px for a
+track.
+
+### A dome's rim
+
+Plain `dome` is a half-ellipsoid, and **its rim is vertical whatever its
+height** — `sqrt(1 - (r/R)²)` has an infinite tangent where it meets the plane.
+That is worth having: at a shallow aspect the wall is a pixel or two and reads
+as a crisp edge, catching a bright line on the key side. It is also why a *tall*
+dome has a dark rim that no elevation softens — past the key's terminator a wall
+returns ambient and nothing else, which is a flat dark band rather than shading.
+
+`dome(angle)` says what the rim should be instead, and the angle is honoured
+exactly: the curve becomes `1 - (r/R)ⁿ` with `n` solved for that tangent.
+
+```fui
+stack {
+    size = (30px, 30px); radius = 15px
+    elevation = 3px; profile = dome(20deg)
+}
+```
+
+| written | what you get |
+| --- | --- |
+| `dome` | a half-ellipsoid; a wall at the rim, and an edge highlight with it |
+| `dome(angle)` near `atan(elevation/radius)` | a cone: one slope over the whole face |
+| roughly twice that | a paraboloid |
+| steeper | a flat top with a rolled edge |
+
+The angle is between 0 and 90 degrees exclusive — 0 would be flat and 90 is the
+wall that plain `dome` already is — and it cannot go below the cone, so an angle
+under `atan(elevation/radius)` is met with the cone rather than a spike in the
+middle.
+
+**This is the property most likely to be the answer when relief looks wrong at
+an edge.** A dome and a bevel beside each other are two slopes, `dome`'s rim and
+`elevation/width`, and if one of them is past the terminator and the other is
+not you get a dark ring against a light one. Matching them is arithmetic, and
+`dome(angle)` is the half of it that was not expressible before.
 
 **`elevation` is always relative to the parent, profile or no profile.** It
 accumulates down the tree, and a profile ramps between the parent's plane and

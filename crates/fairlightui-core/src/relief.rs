@@ -30,7 +30,22 @@ pub enum Profile {
     /// which meant a dome's amplitude was its *absolute* height and its rim cut
     /// a moat to the backdrop through whatever it was resting on. See
     /// [`Physical::plane`](crate::display::Physical::plane).
-    Dome,
+    ///
+    /// **The angle is the one the rim makes with that plane**, and `None` is
+    /// the half-ellipsoid this has always been — whose rim is *vertical*
+    /// whatever its height, since `sqrt(1 - (r/R)^2)` has an infinite tangent at
+    /// `r = R`. That is worth having and worth knowing about: a wall at the rim
+    /// draws a hard bright line on the key side and, past the key's terminator,
+    /// a flat dark band on the other, which is most of what gives a shallow
+    /// dome its edge. It is also why a *tall* one has a dark rim that no
+    /// elevation will soften.
+    ///
+    /// With an angle the curve is `1 - (r/R)^n`, `n` chosen so the rim tangent
+    /// is exactly what was asked for: a cone at the shallow end, a paraboloid
+    /// around `2 * rise / R`, a flat top with a rolled edge as it steepens.
+    /// `n` cannot go below 1 without spiking the centre, so an angle below
+    /// `atan(rise / R)` -- the cone -- is met with the cone.
+    Dome(Option<f32>),
     /// Flat on top with a ramp of the given width, in logical pixels, at the edge.
     ///
     /// **The sign of the elevation is what makes this read as raised or sunk**,
@@ -112,7 +127,12 @@ impl Relief {
     }
 
     pub fn dome(elevation: f32) -> Self {
-        Relief { elevation, profile: Profile::Dome, ..Relief::FLAT }
+        Relief { elevation, profile: Profile::Dome(None), ..Relief::FLAT }
+    }
+
+    /// A dome whose rim meets its plane at `radians` rather than vertically.
+    pub fn capped(elevation: f32, radians: f32) -> Self {
+        Relief { elevation, profile: Profile::Dome(Some(radians)), ..Relief::FLAT }
     }
 
     /// Turn this surface and everything under it down to `dim` of full.

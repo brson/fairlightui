@@ -369,6 +369,25 @@ fn rect_fs(in: RectOut) -> RectTargets {
         // Groove: an undercut, twice as far from the plane at the edge as its
         // floor is.
         elevation = plane + rise * (2.0 - clamp(inward / param, 0.0, 1.0));
+    } else if (kind == 4u) {
+        // Dome with a rim angle: `1 - (r/R)^n`, with `n` solved so the tangent
+        // at the rim is the one that was asked for.
+        //
+        // A half-ellipsoid cannot do this. Its rim is vertical whatever its
+        // height, because `sqrt(1 - u*u)` has an infinite tangent at `u = 1`,
+        // and no elevation softens it -- which is fine for a shallow dome,
+        // where the wall is one pixel and reads as an edge, and is a hard dark
+        // band on a tall one. This family has a finite tangent of `n*rise/R`
+        // and is a cone at `n = 1`, a paraboloid at 2, a flat top with a
+        // rolled edge above that.
+        //
+        // `n` below 1 would put a spike at the centre rather than a summit, so
+        // the shallowest this reaches is the cone, and an angle under
+        // `atan(rise/R)` is met with it.
+        let radius = max(min(half.x, half.y), 1e-6);
+        let u = 1.0 - clamp(inward / radius, 0.0, 1.0);   // r/R
+        let n = max(param * radius / max(abs(rise), 1e-6), 1.0);
+        elevation = plane + rise * (1.0 - pow(u, n));
     }
 
     // The G-buffer carries *quantities* -- an elevation in pixels, an emission

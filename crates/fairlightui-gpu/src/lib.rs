@@ -366,12 +366,20 @@ fn bloom_levels(width: u32, height: u32) -> u32 {
     n
 }
 
+/// The profile as the shader reads it: which shape, and its one number.
+///
+/// A capped dome is a kind of its own rather than a sentinel in the parameter,
+/// because the shader branches on the shape and the two domes are genuinely
+/// different curves -- a half-ellipsoid and a power of `r/R`. The parameter it
+/// carries is the *tangent* of the rim angle, since that is what the curve is
+/// solved from and the shader would otherwise compute it per fragment.
 fn profile_kind(p: Profile) -> (f32, f32) {
     match p {
         Profile::Flat => (0.0, 0.0),
-        Profile::Dome => (1.0, 0.0),
+        Profile::Dome(None) => (1.0, 0.0),
         Profile::Bevel(w) => (2.0, w),
         Profile::Groove(w) => (3.0, w),
+        Profile::Dome(Some(radians)) => (4.0, radians.tan()),
     }
 }
 
