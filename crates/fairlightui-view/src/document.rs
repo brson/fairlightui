@@ -20,9 +20,17 @@ pub struct DocumentApp {
     hosted: RefCell<Hosted>,
     mtime: Cell<Option<SystemTime>>,
     title: String,
-    /// The last message printed, so a broken file reports once rather than
+    /// The last diagnostic said, so a broken file reports once rather than
     /// sixty times a second.
     reported: RefCell<Option<String>>,
+    /// What to print, raised where it is decided and drained by `scene`.
+    ///
+    /// The shape `Document::take_warnings` already uses, for the reason it uses
+    /// it: whether a thing is worth saying is known where it happens, and
+    /// printing is the host's business. It also makes the reload loop's whole
+    /// observable behaviour -- which line, and how often -- something a test
+    /// can read without a window or a captured stderr.
+    notices: RefCell<Vec<String>>,
 }
 
 impl DocumentApp {
@@ -33,14 +41,39 @@ impl DocumentApp {
             eprintln!("{e}");
             std::process::exit(1);
         });
-        spill(&doc);
         let title = format!("fairlightui - {}", path.display());
-        DocumentApp {
+        let app = DocumentApp {
             mtime: Cell::new(mtime(&path)),
             hosted: RefCell::new(Hosted::new(doc)),
             path,
             title,
             reported: RefCell::new(None),
+            notices: RefCell::new(Vec::new()),
+        };
+        app.spill();
+        app.flush();
+        app
+    }
+
+    /// Hold a line to print. Each carries its own newline, because a rendered
+    /// diagnostic already ends how it means to.
+    fn say(&self, line: String) {
+        self.notices.borrow_mut().push(line);
+    }
+
+    /// Everything raised since the last call.
+    fn take_notices(&self) -> Vec<String> {
+        std::mem::take(&mut self.notices.borrow_mut())
+    }
+
+    /// Print what is held. The one place this type touches the terminal.
+    ///
+    /// Stderr rather than stdout, like every other diagnostic here and because
+    /// `--png` and `--dump` report on stdout: a notice landing in a redirected
+    /// scene would be worse than no notice at all.
+    fn flush(&self) {
+        for n in self.take_notices() {
+            eprint!("{n}");
         }
     }
 
@@ -55,31 +88,76 @@ impl DocumentApp {
             return;
         }
         self.mtime.set(now);
+
+        // **A reload is an event, not a state, so it is said every time** --
+        // and it is said here rather than through `report`, which is what used
+        // to happen and which swallowed exactly the case the line exists for.
+        // `report` compares against the last thing said, because the frame loop
+        // hands it the same error sixty times a second; a file that was fine,
+        // was saved, and was still fine compares equal to itself and said
+        // nothing at all.
+        //
+        // The two must not share the slot for a second reason. A parse failure
+        // is not a *frame* failure: the old document keeps drawing, perfectly
+        // well, so the very next frame reported a recovery and the log read
+        // "will not parse" followed immediately by "drawing again" while the
+        // file was still broken.
         match Document::open(&self.path) {
             Ok(doc) => {
-                spill(&doc);
                 // A reload starts the model over, which is the honest reading
                 // of an edited `model` block. Preserving values across a
                 // reload would mean guessing which slots are "the same".
                 *self.hosted.borrow_mut() = Hosted::new(doc);
-                self.report(None);
+                // A new document's frame errors start from nothing.
+                *self.reported.borrow_mut() = None;
+                self.say(format!("{}: reloaded\n", self.path.display()));
+                self.spill();
             }
             // A syntax error mid-edit is a normal state, not an exception.
-            // Keep the old document so the window stays live.
-            Err(e) => self.report(Some(e)),
+            // Keep the old document so the window stays live, and say the whole
+            // thing every time: the save is new even when the complaint is not.
+            Err(e) => {
+                self.say(format!(
+                    "{}: changed, and will not parse\n",
+                    self.path.display()
+                ));
+                self.say(e);
+            }
         }
     }
 
+    /// Say what the frame said, if it is not what was said last.
+    ///
+    /// The comparison is the whole of it: `scene` calls this every frame with
+    /// whatever that frame failed at, and a document that is broken while it is
+    /// being edited is the normal case rather than the exception.
     fn report(&self, msg: Option<String>) {
         let mut last = self.reported.borrow_mut();
         if *last == msg {
             return;
         }
         match &msg {
-            Some(e) => eprint!("{e}"),
-            None => eprintln!("{}: reloaded", self.path.display()),
+            Some(e) => self.say(e.clone()),
+            // Reaching here means the last thing said was a complaint: a frame
+            // failed, and then one did not. Nothing was reloaded -- that line
+            // belongs to the reloader, and claiming it here was a lie a
+            // document whose failure comes and goes with `t` could tell on its
+            // own -- but a window quietly coming back with a diagnostic as the
+            // most recent thing on screen is worth one line.
+            None => self.say(format!("{}: drawing again\n", self.path.display())),
         }
         *last = msg;
+    }
+
+    /// Hold whatever the document repaired for itself.
+    ///
+    /// Unlike an error, a warning does not suppress the frame, so there is
+    /// nothing to hold it against; the document already drops each one after
+    /// handing it over, so this cannot repeat.
+    fn spill(&self) {
+        for w in self.hosted.borrow().doc.take_warnings() {
+            self.say(w);
+        }
     }
 }
 
@@ -87,24 +165,17 @@ fn mtime(path: &PathBuf) -> Option<SystemTime> {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
-/// Print whatever the document repaired for itself.
-///
-/// Unlike an error, a warning does not suppress the frame, so there is nothing
-/// to hold it against; the document already drops each one after handing it
-/// over, so this cannot repeat.
-fn spill(doc: &Document) {
-    for w in doc.take_warnings() {
-        eprint!("{w}");
-    }
-}
-
 impl App for DocumentApp {
     fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
         self.reload_if_changed();
-        let hosted = self.hosted.borrow();
-        let scene = hosted.frame(t, metrics);
-        spill(&hosted.doc);
-        self.report(hosted.error());
+        let scene = {
+            let hosted = self.hosted.borrow();
+            let scene = hosted.frame(t, metrics);
+            self.report(hosted.error());
+            scene
+        };
+        self.spill();
+        self.flush();
         scene
     }
 
@@ -114,5 +185,165 @@ impl App for DocumentApp {
 
     fn title(&self) -> &str {
         &self.title
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::text::FixedMetrics;
+    use std::path::Path;
+    use std::time::Duration;
+
+    /// Write `src`, and stamp the file so its mtime is certainly different.
+    ///
+    /// Two writes inside one filesystem tick can share an mtime, and the reload
+    /// loop is looking at exactly that. Stamping makes the test about the loop
+    /// rather than about the clock.
+    fn write_at(path: &Path, src: &str, secs: u64) {
+        std::fs::write(path, src).expect("write");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("open")
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+            .expect("stamp");
+    }
+
+    const GOOD: &str = "scene { size = (20px, 20px); finish = theme.bg }";
+
+    fn open_at(dir: &Path, src: &str) -> (PathBuf, DocumentApp) {
+        let path = dir.join("doc.fui");
+        write_at(&path, src, 1);
+        let app = DocumentApp::open(&path);
+        app.take_notices();
+        (path, app)
+    }
+
+    /// The reported bug: saving a file that was already fine said nothing.
+    ///
+    /// The reload notice went through `report`, which compares against the last
+    /// thing said so that a broken document does not print sixty times a
+    /// second. A working document's reload compares equal to the working
+    /// document before it, so the one case the line exists for was the one case
+    /// it was swallowed in.
+    #[test]
+    fn a_reload_says_so_every_time_it_happens() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let (path, app) = open_at(dir.path(), GOOD);
+
+        for (tick, size) in [(2u64, "21px"), (3, "22px"), (4, "23px")] {
+            write_at(&path, &GOOD.replace("20px", size), tick);
+            app.reload_if_changed();
+            let said = app.take_notices();
+            assert_eq!(said.len(), 1, "one save, one line: {said:?}");
+            assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
+            assert!(said[0].contains("doc.fui"), "{:?}", said[0]);
+        }
+
+        // And a frame that changed nothing says nothing, which is the property
+        // the deduplication was there for.
+        app.reload_if_changed();
+        assert!(app.take_notices().is_empty(), "the file did not move");
+    }
+
+    /// A save that does not parse says the save landed, and says so again if
+    /// the next one fails the same way.
+    #[test]
+    fn a_reload_that_will_not_parse_says_so_and_keeps_the_last_document() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let (path, app) = open_at(dir.path(), GOOD);
+
+        for tick in [2u64, 3] {
+            // Two members on one line with nothing between them, which is a
+            // parse failure rather than something the reader recovers from.
+            write_at(&path, "scene { size = (20px, 20px); stack { w = 1px h = 2px } }", tick);
+            app.reload_if_changed();
+            let said = app.take_notices();
+            assert!(
+                said.iter().any(|s| s.contains("changed, and will not parse")),
+                "{said:?}"
+            );
+            assert!(said.iter().any(|s| s.contains("ends here")), "{said:?}");
+        }
+
+        // The window stays live on the document that did parse -- and drawing
+        // it is not a recovery, because nothing about the drawing changed. The
+        // two states used to share a slot, so a broken save was followed
+        // straight away by "drawing again" while the file was still broken.
+        let mut m = FixedMetrics::default();
+        let scene = App::scene(&app, 0.0, &mut m);
+        assert_eq!(scene.display.viewport.w, 20.0, "the last good document");
+        {
+            let hosted = app.hosted.borrow();
+            let _ = hosted.frame(0.0, &mut FixedMetrics::default());
+            app.report(hosted.error());
+        }
+        assert!(
+            app.take_notices().is_empty(),
+            "a frame of the old document is not a recovery"
+        );
+
+        // And fixing it says so.
+        write_at(&path, GOOD, 4);
+        app.reload_if_changed();
+        let said = app.take_notices();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
+    }
+
+    /// A frame that fails and then does not is not a reload.
+    ///
+    /// `report`'s recovery branch used to print "reloaded", which a document
+    /// whose failure comes and goes with the clock could say without anything
+    /// having been reloaded at all.
+    #[test]
+    fn a_frame_that_recovers_does_not_claim_a_reload() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        // Runs off the end of its list at t=9 and comes back at t=1: a genuine
+        // mid-frame failure rather than a simulated one.
+        let (_path, app) = open_at(
+            dir.path(),
+            "let xs = [20px, 24px]\nscene { size = (xs[floor(t)], 20px) }",
+        );
+        let mut m = FixedMetrics::default();
+
+        let say = |t: f32| {
+            let hosted = app.hosted.borrow();
+            let _ = hosted.frame(t, &mut FixedMetrics::default());
+            app.report(hosted.error());
+            drop(hosted);
+            app.take_notices()
+        };
+
+        let _ = App::scene(&app, 0.0, &mut m);
+        assert!(say(9.0).iter().any(|s| s.contains("past the end")), "should fail");
+        let back = say(1.0);
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert!(back[0].ends_with(": drawing again\n"), "{:?}", back[0]);
+        assert!(!back[0].contains("reloaded"), "nothing was reloaded: {:?}", back[0]);
+    }
+
+    /// The deduplication still does its job: a broken frame says it once.
+    #[test]
+    fn a_frame_that_keeps_failing_says_so_once() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let (_path, app) = open_at(
+            dir.path(),
+            "let xs = [20px]\nscene { size = (xs[floor(t)], 20px) }",
+        );
+        let mut m = FixedMetrics::default();
+
+        let _ = App::scene(&app, 0.0, &mut m);
+        app.take_notices();
+        let mut lines = 0;
+        for _ in 0..5 {
+            let hosted = app.hosted.borrow();
+            let _ = hosted.frame(9.0, &mut FixedMetrics::default());
+            app.report(hosted.error());
+            drop(hosted);
+            lines += app.take_notices().len();
+        }
+        assert_eq!(lines, 1, "five broken frames, one complaint");
     }
 }

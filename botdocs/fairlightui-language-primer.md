@@ -49,6 +49,24 @@ Either way the complaint is printed **to the terminal**, once, not sixty times
 a second. The in-window error overlay described in
 `fairlightui-language.md` §9 is not built; watch stderr.
 
+**Every save says something**, so the terminal is how you know the reload landed
+rather than the editor having written somewhere else:
+
+```text
+knob-30.fui: reloaded
+knob-30.fui: changed, and will not parse
+Error: `w = …` ends here
+   …
+knob-30.fui: reloaded
+```
+
+One line per save, whatever it was — including the same complaint twice running,
+because the second save is new even when the mistake is not. Two other lines
+turn up: `drawing again`, when a frame that had been failing stops (a document
+whose failure comes and goes with `t` does this without anything being saved),
+and a warning, which is a repair rather than a refusal and is printed once per
+distinct complaint however many frames it survives.
+
 ```text
 Warning: `radius` is a length, and this is a bare number
    ,-[panel.fui:4:39]
