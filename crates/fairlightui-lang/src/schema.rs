@@ -117,11 +117,32 @@ const fn prop(name: &'static str, want: Want, default: Default_) -> PropSpec {
     PropSpec { name, want, default }
 }
 
+/// Which of [`COMMON`] an element understands.
+///
+/// Not every element understands all of it, and saying which was the whole of
+/// what `unused` got wrong. It asked "did any getter touch this name", so a
+/// name the element advertised and never read came back as a name it did not
+/// have -- in an error whose own `available:` list contained it. A widget
+/// builds its own subtree and lays itself out, so `knob { w = 40px }` is not a
+/// knob with a width and never was; what changes here is that the message
+/// stops arguing with itself.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Reads {
+    /// The whole vocabulary. A layout box is what the vocabulary is for.
+    All,
+    /// All but these. A `text` paints, but not a rounded rect.
+    Without(&'static [&'static str]),
+    /// Only these. A widget's own properties are nearly all of it.
+    Only(&'static [&'static str]),
+}
+
 /// One element: the properties it adds, and the common ones it reads
 /// differently from everything else.
 #[derive(Clone, Copy, Debug)]
 pub struct ElementSpec {
     pub name: &'static str,
+    /// Which of [`COMMON`] this element reads.
+    pub reads: Reads,
     /// Properties this element has and others do not.
     pub own: &'static [PropSpec],
     /// Common properties this element reads its own way.
@@ -135,10 +156,11 @@ pub struct ElementSpec {
 
 const fn element(
     name: &'static str,
+    reads: Reads,
     own: &'static [PropSpec],
     overrides: &'static [PropSpec],
 ) -> ElementSpec {
-    ElementSpec { name, own, overrides }
+    ElementSpec { name, reads, own, overrides }
 }
 
 // ---------------------------------------------------------------------------
@@ -221,11 +243,12 @@ pub const COMMON: &[PropSpec] = &[
 
 /// `build.rs`'s `ELEMENTS`, in the same order.
 pub const ELEMENTS: &[ElementSpec] = &[
-    element("row", &[], &[]),
-    element("column", &[], &[]),
-    element("stack", &[], &[]),
+    element("row", Reads::All, &[], &[]),
+    element("column", Reads::All, &[], &[]),
+    element("stack", Reads::All, &[], &[]),
     element(
         "text",
+        Reads::Without(&["radius", "border"]),
         &[
             prop("content", Want::Str, Default_::Required),
             prop("weight", Want::Ratio, Default_::Ratio(400.0)),
@@ -241,6 +264,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     ),
     element(
         "path",
+        Reads::Without(&["radius", "border"]),
         &[
             prop("d", Want::Str, Default_::Required),
             prop("fill", Want::Finish, Default_::None),
@@ -253,10 +277,14 @@ pub const ELEMENTS: &[ElementSpec] = &[
             Default_::None,
         )],
     ),
-    element("columns", &[prop("data", Want::List, Default_::Required)], &[]),
-    element("panel", &[prop("inset", Want::Bool, Default_::Bool(false))], &[]),
+    element("columns", Reads::Without(&["radius", "border"]), &[prop("data", Want::List, Default_::Required)], &[]),
+    element("panel", Reads::Without(&[
+            "finish", "radius", "border", "elevation", "profile", "dim",
+            "role", "label", "travel", "wheel", "id",
+        ]), &[prop("inset", Want::Bool, Default_::Bool(false))], &[]),
     element(
         "knob",
+        Reads::Only(&["size", "label", "id", "bind"]),
         &[
             prop("accent", Want::Finish, Default_::Theme),
             prop("value", Want::Ratio, Default_::Binding),
@@ -270,6 +298,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     ),
     element(
         "slider",
+        Reads::Only(&["label", "id", "bind"]),
         &[
             prop("unit", Want::Str, Default_::Str("")),
             prop("value", Want::Ratio, Default_::Binding),
@@ -283,6 +312,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     ),
     element(
         "response_slider",
+        Reads::Only(&["id", "bind"]),
         &[
             prop("value", Want::Ratio, Default_::Binding),
             prop("scale", Want::Ratio, Default_::Ratio(1.0)),
@@ -291,6 +321,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     ),
     element(
         "meter",
+        Reads::Only(&["bind"]),
         &[
             prop("accent", Want::Finish, Default_::Theme),
             prop("level", Want::Ratio, Default_::Ratio(0.0)),
@@ -301,6 +332,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     ),
     element(
         "stereo_meter",
+        Reads::Only(&["label", "bind"]),
         &[
             prop("accent", Want::Finish, Default_::Theme),
             prop("left", Want::Ratio, Default_::Ratio(0.0)),
@@ -313,6 +345,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     ),
     element(
         "button",
+        Reads::Only(&["label", "id", "bind"]),
         &[
             prop("value", Want::Payload, Default_::None),
             prop("active", Want::Bool, Default_::None),
@@ -325,6 +358,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     ),
     element(
         "heading",
+        Reads::Only(&["size", "finish", "bind"]),
         &[
             prop("content", Want::Str, Default_::Required),
             prop("tracking", Want::Length, Default_::Length(1.0)),
@@ -386,9 +420,26 @@ impl ElementSpec {
     pub fn props(&self) -> Vec<PropSpec> {
         let mut out: Vec<PropSpec> = COMMON
             .iter()
+            .filter(|c| self.understands(c.name))
             .map(|c| *self.overrides.iter().find(|o| o.name == c.name).unwrap_or(c))
             .collect();
         out.extend(self.own.iter().copied());
+        out
+    }
+
+    fn understands(&self, name: &str) -> bool {
+        match self.reads {
+            Reads::All => true,
+            Reads::Without(names) => !names.contains(&name),
+            Reads::Only(names) => names.contains(&name),
+        }
+    }
+
+    /// Every name this element accepts, sorted, for an error's `available:`.
+    pub fn names(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = self.props().iter().map(|p| p.name).collect();
+        out.sort_unstable();
+        out.dedup();
         out
     }
 
@@ -400,30 +451,104 @@ impl ElementSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build;
+    use crate::Document;
+    use fairlightui_core::text::FixedMetrics;
+
+    /// A literal this `Want` accepts, for generating a document to try.
+    fn sample(w: Want) -> &'static str {
+        match w {
+            Want::Ratio | Want::Payload => "0.5",
+            Want::Length | Want::Dim | Want::Edges => "4px",
+            Want::Angle => "30deg",
+            Want::Pair => "(4px, 4px)",
+            Want::Str => "\"x\"",
+            Want::Bool => "true",
+            Want::Colour => "#3f3f3f",
+            Want::Material => "matte_plastic",
+            Want::Grain => "radial",
+            Want::Range => "0 .. 1",
+            Want::Finish => "theme.bg_panel",
+            Want::Outline => "(1px, theme.bg_panel)",
+            Want::Ident => "thing",
+            Want::OneOf(names) => names[0],
+            Want::Profile => "dome",
+            Want::Travel => "vertical(20px)",
+            Want::List => "[0.5]",
+            Want::Records(_) => "[{ text = \"0\", at = 0.5 }]",
+            Want::Slot | Want::Refused(_) => "model.x",
+        }
+    }
+
+    fn literal(p: &PropSpec) -> &'static str {
+        match p.name {
+            "d" => "\"M 0,0 L 1,1\"",
+            _ => sample(p.want),
+        }
+    }
+
+    /// A document holding one element, with `extra` written into it.
+    ///
+    /// The required properties are always supplied, since their absence is a
+    /// different complaint and would mask the one being looked for.
+    fn document_for(spec: &ElementSpec, extra: &str) -> String {
+        let mut props = String::new();
+        for p in spec.props() {
+            // `d` is a prefix of `dim`, so the name is compared whole.
+            let written = extra.split(' ').next().unwrap_or("");
+            if matches!(p.default, Default_::Required) && written != p.name {
+                props.push_str(&format!("{} = {}; ", p.name, literal(&p)));
+            }
+        }
+        // A `path` draws with a fill or a stroke and needs one of them.
+        if spec.name == "path" && !extra.contains("stroke") && !extra.contains("fill") {
+            props.push_str("fill = theme.bg_panel; ");
+        }
+        format!(
+            "model {{ x = 0.5 }}\nscene {{ size = (100px, 100px)\n  {} {{ {props}{extra} }} }}\n",
+            spec.name
+        )
+    }
+
+    /// Parse and evaluate, returning whatever went wrong.
+    fn complaint(src: &str) -> Option<String> {
+        let doc = match Document::parse("t.fui", src) {
+            Ok(d) => d,
+            Err(e) => return Some(e),
+        };
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).err()
+    }
 
     /// Every element `build.rs` dispatches to has a spec, in the same order.
     #[test]
     fn the_elements_are_the_same_elements() {
         let declared: Vec<&str> = ELEMENTS.iter().map(|e| e.name).collect();
-        assert_eq!(declared, build::ELEMENTS, "the two lists have drifted");
+        assert_eq!(declared, crate::build::ELEMENTS, "the two lists have drifted");
     }
 
-    /// The schema declares exactly the vocabulary `build.rs` advertises.
-    ///
-    /// Against `build::accepted`, which is the list `unused` measures a
-    /// document against, so this cannot pass by agreeing with a copy.
+    /// No element declares a name twice.
     #[test]
-    fn every_element_declares_the_vocabulary_it_advertises() {
+    fn a_vocabulary_holds_each_name_once() {
         for spec in ELEMENTS {
-            let mut declared: Vec<&str> = spec.props().iter().map(|p| p.name).collect();
-            declared.sort_unstable();
-            let before = declared.len();
-            declared.dedup();
-            assert_eq!(before, declared.len(), "`{}` declares a name twice", spec.name);
+            let names = spec.names();
+            let mut all: Vec<&str> = spec.props().iter().map(|p| p.name).collect();
+            all.sort_unstable();
+            assert_eq!(all.len(), names.len(), "`{}` declares a name twice", spec.name);
+        }
+    }
 
-            let advertised = build::accepted(spec.name).expect("an element in the registry");
-            assert_eq!(declared, advertised, "`{}`'s vocabulary has drifted", spec.name);
+    /// A name the schema does not declare is refused, and the refusal lists
+    /// the names it does.
+    #[test]
+    fn a_name_the_schema_does_not_declare_is_refused() {
+        for spec in ELEMENTS {
+            let src = document_for(spec, "nonesuch = 1");
+            let e = complaint(&src)
+                .unwrap_or_else(|| panic!("`{}` accepted `nonesuch`:\n{src}", spec.name));
+            assert!(e.contains("has no property `nonesuch`"), "`{}`: {e}", spec.name);
+            // And the available list is the schema's, so it cannot contain the
+            // name it just refused.
+            assert!(!e.contains("available: nonesuch"), "{e}");
         }
     }
 
@@ -522,111 +647,39 @@ mod tests {
 
     // -- what the schema found ---------------------------------------------
 
-    /// Properties an element advertises and never reads.
+    /// Every property an element declares, it accepts.
     ///
-    /// `unused` reports the names no getter touched, which is the wrong
-    /// question whenever a getter sits behind a condition: `row { radius }`
-    /// is refused as a property `row` does not have, and the error's own
-    /// `available:` note lists it. This is the inventory of that bug, pinned
-    /// so it cannot grow quietly, and it is what the check pass in
-    /// `botdocs/proposal-static-check.md` §1.3 exists to fix.
-    ///
-    /// The list shrinks to nothing when the readers move onto the schema.
+    /// This was an inventory of 255 pairs that were advertised and silently
+    /// ignored, because `unused` asked which names a getter had touched: a
+    /// widget advertised the whole layout vocabulary and read four of it, and
+    /// a `radius` behind an `if` came back as a property the element did not
+    /// have. Both are gone -- the widgets declare what they read, and the two
+    /// conditional reads happen whether or not the value is used -- so the
+    /// number to assert is zero.
     #[test]
-    fn the_properties_that_are_advertised_and_ignored() {
-        use crate::Document;
-        use fairlightui_core::text::FixedMetrics;
-
-        let sample = |w: Want| match w {
-            Want::Ratio | Want::Payload => "0.5",
-            Want::Length | Want::Dim | Want::Edges => "4px",
-            Want::Angle => "30deg",
-            Want::Pair => "(4px, 4px)",
-            Want::Str => "\"x\"",
-            Want::Bool => "true",
-            Want::Colour => "#3f3f3f",
-            Want::Material => "matte_plastic",
-            Want::Grain => "radial",
-            Want::Range => "0 .. 1",
-            Want::Finish => "theme.bg_panel",
-            Want::Outline => "(1px, theme.bg_panel)",
-            Want::Ident => "thing",
-            Want::OneOf(names) => names[0],
-            Want::Profile => "dome",
-            Want::Travel => "vertical(20px)",
-            Want::List => "[0.5]",
-            Want::Records(_) => "[{ text = \"0\", at = 0.5 }]",
-            Want::Slot | Want::Refused(_) => "model.x",
-        };
-
-        let mut ignored = Vec::new();
+    fn every_declared_property_is_one_the_element_accepts() {
+        let mut refused = Vec::new();
         for spec in ELEMENTS {
             for p in spec.props() {
+                // `bind` and `value` are the document's business, not the
+                // element's, and `Refused` is a name the element answers for
+                // by saying it has none.
                 if matches!(p.want, Want::Slot | Want::Payload | Want::Refused(_)) {
                     continue;
                 }
-                let mut required = String::new();
-                for q in spec.props() {
-                    if matches!(q.default, Default_::Required) && q.name != p.name {
-                        let v = if q.name == "d" { "\"M 0,0 L 1,1\"" } else { sample(q.want) };
-                        required.push_str(&format!("{} = {v}; ", q.name));
-                    }
-                }
-                if spec.name == "path" && p.name != "fill" && p.name != "stroke" {
-                    required.push_str("fill = theme.bg_panel; ");
-                }
-                let v = if p.name == "d" { "\"M 0,0 L 1,1\"" } else { sample(p.want) };
-                let src = format!(
-                    "model {{ x = 0.5 }}\nscene {{ size = (100px, 100px)\n  \
-                     {} {{ {required}{} = {v} }} }}\n",
-                    spec.name, p.name
-                );
-                let complaint = match Document::parse("t.fui", &src) {
-                    Err(e) => Some(e),
-                    Ok(doc) => {
-                        let mut m = FixedMetrics::default();
-                        doc.scene(0.0, &mut m).err()
-                    }
-                };
-                if let Some(e) = complaint {
+                let src = document_for(spec, &format!("{} = {}", p.name, literal(&p)));
+                if let Some(e) = complaint(&src) {
                     assert!(
                         e.contains("has no property"),
                         "`{}`.`{}` failed for another reason:\n{e}\n{src}",
                         spec.name,
                         p.name
                     );
-                    ignored.push(format!("{}.{}", spec.name, p.name));
+                    refused.push(format!("{}.{}", spec.name, p.name));
                 }
             }
         }
-
-        // Two causes, and they want different fixes.
-        //
-        // A widget builds its own subtree and reads only its own properties,
-        // so it advertises the whole common vocabulary and uses almost none
-        // of it: `knob { w = 40px }` is refused by an error that then lists
-        // `w` among the available ones. That is the primer's "a widget takes
-        // none of the layout properties", and here it is counted.
-        //
-        // And a property behind a condition is advertised and then reported
-        // as unknown when the condition is false: `stack { radius = 4px }`
-        // with no `finish` never reaches `corners`.
-        assert_eq!(ignored.len(), 255, "the inventory moved:\n{ignored:#?}");
-
-        let has = |s: &str| ignored.iter().any(|x| x == s);
-
-        // Behind a condition, on an element that does read it when painting.
-        assert!(has("row.radius") && has("stack.radius"));
-        assert!(has("text.border") && has("path.border"));
-
-        // Advertised by a widget that reads none of the layout vocabulary.
-        assert!(has("knob.w") && has("meter.padding") && has("button.gap"));
-
-        // And the control that has the fewest of its own reads the fewest.
-        assert!(has("response_slider.label"));
-
-        // Properties that really are read, so the count above is not simply
-        // every property there is.
-        assert!(!has("row.gap") && !has("stack.finish") && !has("knob.size"));
+        assert_eq!(refused, Vec::<String>::new(), "declared and not accepted");
     }
+
 }

@@ -62,6 +62,9 @@ pub struct Props {
     pub entries: Vec<Entry>,
     /// The element's own name and span, for errors about the element itself.
     pub element: String,
+    /// What this element accepts, where it is an element. A palette entry and
+    /// a rig field go through here too and have no spec of their own yet.
+    spec: Option<&'static crate::schema::ElementSpec>,
     pub span: Span,
     used: RefCell<Vec<bool>>,
     materials: MaterialTable,
@@ -79,9 +82,12 @@ impl Props {
         materials: MaterialTable,
     ) -> Self {
         let used = RefCell::new(vec![false; entries.len()]);
+        let element = element.into();
+        let spec = crate::schema::element_spec(&element);
         Props {
             entries,
-            element: element.into(),
+            element,
+            spec,
             span,
             used,
             materials,
@@ -123,16 +129,21 @@ impl Props {
         self.entries.iter().find(|e| e.name == name).map(|e| e.span)
     }
 
-    /// Every property that was never read, which is every one this element
-    /// does not have.
-    pub fn unused(&self, available: &[&str]) -> Option<Diag> {
-        let used = self.used.borrow();
-        let (i, e) = self.entries.iter().enumerate().find(|(i, _)| !used[*i])?;
-        let _ = i;
+    /// The first property written here that this element does not have.
+    ///
+    /// Against the schema, not against which getters happened to run. Asking
+    /// "did anything read this" made a property behind a condition -- a
+    /// `radius` on a `stack` with no `finish` -- come back as a property the
+    /// element did not have, listed among the available ones in its own error.
+    pub fn unused(&self) -> Option<Diag> {
+        let spec = self.spec?;
+        let names = spec.names();
+        let e = self.entries.iter().find(|e| !names.contains(&e.name.as_str()))?;
         Some(
             Diag::new(e.name_span, format!("`{}` has no property `{}`", self.element, e.name))
-                .did_you_mean(&e.name, available.iter().copied())
-                .note(format!("available: {}", available.join(" "))),
+                .about("not a property of this element")
+                .did_you_mean(&e.name, names.iter().copied())
+                .note(format!("available: {}", names.join(" "))),
         )
     }
 
@@ -837,15 +848,16 @@ mod tests {
     fn a_leftover_property_is_the_error_a_document_makes_most_often() {
         let p = props(vec![("w", Value::num(4.0)), ("unit", Value::Str("ms".into()))]);
         let _ = p.opt_dim("w");
-        let d = p.unused(&["w", "h", "size", "label"]).expect("a leftover");
+        let d = p.unused().expect("a leftover");
         assert!(d.message.contains("`stack` has no property `unit`"), "{}", d.message);
         assert!(d.notes.iter().any(|n| n.starts_with("available:")), "{:?}", d.notes);
     }
 
     #[test]
-    fn everything_read_leaves_nothing_over() {
-        let p = props(vec![("w", Value::num(4.0))]);
-        let _ = p.opt_dim("w");
-        assert!(p.unused(&["w"]).is_none());
+    fn a_property_the_element_has_is_not_a_leftover() {
+        // Whether anything read it is no longer the question: `radius` on an
+        // unpainted `stack` is a property a `stack` has.
+        let p = props(vec![("w", Value::num(4.0)), ("radius", Value::num(4.0))]);
+        assert!(p.unused().is_none());
     }
 }
