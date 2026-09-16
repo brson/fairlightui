@@ -13,8 +13,8 @@ milled rather than drawn.
 | `fairlightui-core` | geometry, colour, `Surface`, `Semantics`, node arena, builder, taffy layout, display list, hit-testing, interaction, lighting rig, output transforms |
 | `fairlightui-gpu` | wgpu renderer and shaders |
 | `fairlightui-text` | skrifa fonts, one-line layout, glyph outlines, the bundled face |
-| `fairlightui-widgets` | theme, materials, knob, meters, sliders, panel, button |
-| `fairlightui-view` | application host, viewer binary, demo scene |
+| `fairlightui-widgets` | theme, materials, knob, meters, sliders, panel, button, switch |
+| `fairlightui-view` | application host, viewer binary, control sidebar, demo scene |
 | `fairlightui-lang` | the `.fui` document language |
 | `fairlightui-io` | the `.flui` scene file format |
 | `fairlightui-test` | snapshot and UX-audit harnesses |
@@ -31,6 +31,20 @@ cargo run -p fairlightui-view -- panel.fui --zoom 3
 ```
 
 Two worked documents are checked in at `crates/fairlightui-lang/examples/`.
+
+The window opens with a sidebar of controls for the lighting rig: the key, the
+fill and tone, the occlusion and bloom, and a switch for each of the six layers
+of the shading chain, so any scene can be asked what each of them was
+contributing. It is drawn in fairlightui as a scene of its own, with a rig of
+its own, composited over the scene being viewed — so it stays legible with the
+scene's shading switched right off. PRINT RIG writes what you dialled in as a
+`lighting` block, ready to paste into a `.fui`.
+
+```sh
+cargo run -p fairlightui-view -- --no-inspector            # just the scene
+cargo run -p fairlightui-view -- --layers 100000 --png k.png  # key light only
+cargo run -p fairlightui-view -- --rig key_elevation=12deg  # a raking key
+```
 
 ```sh
 just test         # the suite; the window tests run under a virtual X server

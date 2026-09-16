@@ -20,9 +20,13 @@ test-mode:
 test-window:
     FAIRLIGHTUI_TEST_SESSION_DISPLAY=1 cargo test -p fairlightui-view --test shutdown
 
-# The demo scene, in a window.
+# The demo scene, in a window, with the rig controls beside it.
 view *args:
     cargo run -p fairlightui-view -- {{args}}
+
+# The demo scene alone, with no sidebar and scaled to the window.
+view-bare *args:
+    cargo run -p fairlightui-view -- --no-inspector {{args}}
 
 # A document, reloaded as it is saved.
 view-doc path:

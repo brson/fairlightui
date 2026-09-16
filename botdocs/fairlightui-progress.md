@@ -11,16 +11,16 @@ because it is the cheapest answer to "how big is this thing".
 
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 8520 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
-| `fairlightui-lang` | 6540 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, diagnostics |
-| `fairlightui-gpu` | 3850 | wgpu renderer and shaders |
-| `fairlightui-view` | 1460 | application host, viewer binary, demo scene (plus a mixer example and benchmarks) |
+| `fairlightui-core` | 8680 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
+| `fairlightui-lang` | 7780 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, diagnostics |
+| `fairlightui-gpu` | 3980 | wgpu renderer and shaders |
+| `fairlightui-view` | 3390 | application host, viewer binary, control sidebar, demo scene (plus a mixer example and benchmarks) |
+| `fairlightui-widgets` | 1510 | theme, materials, knob, meters, sliders, panel, button, switch |
 | `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
-| `fairlightui-widgets` | 1200 | theme, materials, knob, meters, sliders, panel, button |
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
-| `fairlightui-io` | 390 | the scene file format |
+| `fairlightui-io` | 400 | the scene file format |
 
-**624 tests, none ignored, clippy clean.** `fairlightui-core`'s
+**688 tests, none ignored, clippy clean.** `fairlightui-core`'s
 entire default dependency tree is still one crate: taffy.
 
 The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
@@ -192,7 +192,7 @@ that M0 was supposed to include.
 | **M1a** | Scene file format | **done** |
 | **M1c** | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms | **done for rects** |
 | **M1b** | Viewer app: winit window, PNG output, scene dump | **done** (window confirmed working on hardware) |
-| **M1d** | Viewer as a tool: file watch and hot reload, rig controls, G-buffer channel inspector | |
+| **M1d** | Viewer as a tool: file watch and hot reload, rig controls, G-buffer channel inspector | **hot reload and rig controls done**; the channel inspector is not |
 
 `/dev/dri` and lavapipe are both present in the dev sandbox, so the renderer
 can be verified headless by rendering offscreen and asserting on pixels rather
@@ -2392,6 +2392,152 @@ this; the deduplication in `Warnings::push` is on `(span, message)` and neither
 matches. Fixing it means either the check pass widening its span to the call or
 the readers carrying argument spans, and both are bigger than this change.
 
+## The viewer has a control surface, and the rig is a thing you can turn
+
+M1d's rig controls, which the post-MVP list below has been asking for since the
+milestone was written. Designed in `botdocs/proposal-viewer-inspector.md` and
+built in the five stages it staged.
+
+The argument for doing it was already in the tree. `examples/showcase.rs`'s
+SHADING row is six buttons that zero six fields of the rig, and its own doc
+comment says why that belongs everywhere: "Every one of them is a field of the
+rig rather than something this demo invented, so the row is a control surface
+for the renderer and not a set of hooks put in for a screenshot." It was locked
+inside one example, and it reached six fields of the thirteen, on or off, at the
+studio value. Open `compressor.fui` in the viewer and there was no way to ask
+what relief was contributing to it.
+
+**A sidebar, drawn in fairlightui, as a scene of its own.** Four tabs — the six
+shading switches, the key, the fill and tone, the occlusion and bloom — reaching
+every numeric field of `Lighting`, for any scene the viewer can open. It is
+composited over the scene being viewed through the alpha the renderer already
+writes, and it is lit by `Lighting::STUDIO` whatever the scene's rig is doing.
+That last part is the whole reason it is a second scene rather than more nodes
+in the first: with all six layers off there is no light in the scene and only
+what makes its own is left, and the controls that would switch them back on must
+not go dark with it. `the_sidebar_stays_lit_when_the_scene_has_no_light_at_all`
+renders both and insists the sidebar is bit for bit what it was.
+
+### The canvas is a hole, and nothing had to be clipped to make one
+
+The scene is drawn into the whole window and the sidebar over the top of it. The
+sidebar's scene simply does not draw the canvas, and the renderer leaves alpha
+at zero where nothing was drawn, so the hole is the absence of geometry. No
+scissor rect — which matters, since one would have had to be threaded through
+five passes and a bloom chain to be correct.
+
+The constraint that buys: **the sidebar has to stay opaque.** At a zoom large
+enough to overflow, the part of the scene that runs under the controls is hidden
+by them and nothing else. A translucent sidebar would show it sliding underneath
+during a pan, and would need the scissor after all.
+
+### The composite is premultiplied, and so was a bug already in the tree
+
+`Renderer::render_over` is the output pass loading instead of clearing, with a
+blend state, and `output_pipeline` keyed by `(format, compose)` rather than by
+format alone. The blend factors are not a matter of taste: `deferred_fs` ends
+`return vec4(lit * coverage, coverage)` and says so in a comment, and
+`output_fs` carries that alpha through untouched, so `ALPHA_BLENDING` would
+apply coverage a second time. Measured on a 56/255 covered pixel: #5f5f5f drawn
+alone, #2c2c2c composited wrong.
+
+Asking that question found the same error live. `view::composited`, which
+flattens coverage onto the letterbox for a PNG, multiplied the premultiplied
+colour by its coverage again *and* added the background term in sRGB bytes
+rather than in linear light. Both were invisible because `LETTERBOX` is black,
+which zeroes the second term and makes the first a scene outline one shade too
+dark. Fixed rather than documented as harmless: the constant is a constant and
+not a law, and the GPU path had to answer the same question two functions away.
+
+### Two rig sources, and no per-field tri-state
+
+A `.fui`'s `lighting` block is evaluated per frame, so a document can *animate*
+its rig — which rules out the sidebar simply owning it. The answer is one line:
+
+> While following, the stored rig is overwritten from the scene every frame.
+> While overriding, it is not.
+
+So the sliders show what is actually being drawn, a document that animates its
+rig moves them, and **touching a slider adopts the rig with no special case at
+all**: `Ui` grabs relative to the value the widget declared, that value is the
+scene's, and `apply` flips the source on the first `SetValue`. Nothing jumps.
+Switching back to SCENE keeps the edits, which makes the pair of buttons an A/B
+between the authored look and yours; RESET RIG is the only thing that discards
+them.
+
+The six switches multiply what is in force rather than setting what `STUDIO`
+holds, so they work without adopting the rig at all — AO off on a document
+asking for `ao_strength = 0.3` is zero, and on again is 0.3. That is the common
+case: the question is usually "what is relief doing here", not "what would
+another rig look like".
+
+The alternative was a per-field tri-state, each slider following or overridden.
+More expressive, and it needs a third visual state on twelve controls in a
+228-pixel column. Two states for the whole rig is legible; twelve independent
+ones are not.
+
+### One table, and the language holds it honest
+
+`PARAMS` is twelve `Param`s carrying the `.fui` spelling of each field, the tab
+it appears on, its range and a pair of function pointers. It is the only
+declaration: the sliders, `--rig`, `PRINT RIG` and the tab layout all read it.
+`every_field_of_the_rig_is_reachable_and_spelled_as_the_language_spells_it`
+asserts the names are `schema::LIGHTING`'s, in order — so a field added to
+`Lighting` and to the language and forgotten here fails, and so does one renamed
+in either place.
+
+Which is what makes the loop close. PRINT RIG writes a `lighting` block,
+`what_print_writes_parses_back_as_the_rig_it_printed` runs it through
+`Document::parse_strict` and compares every field, and `--rig`/`--layers` put
+one back so `--png` can render it with no display at all. A look found by
+dragging sliders in front of the scene it is for can be pasted into a document
+or captured in CI.
+
+### Zoom is a control, not a consequence of the window
+
+The window no longer rescales the scene as it is resized; resizing changes how
+much of the scene you can see, and FIT is the old behaviour when it is wanted.
+A ladder rather than a slider, because the zooms that matter are exact: 1:1 is
+the size the scene was authored at, and 2 and 4 are where a glyph's outline and
+a bevel's ramp can be counted in pixels. Middle-drag pans, clamped every frame
+rather than only on the drag, since a zoom-out moves the limit and would
+otherwise leave a scene flung off an edge it was legal before.
+
+`--no-inspector` is the viewer exactly as it was, which is what keeps
+`tests/fit.rs` and `tests/shutdown.rs` honest about the old path.
+
+### The scale factor stopped being an accident
+
+The host never mentioned the scale factor and got away with it, because
+`Fit::contain(natural, physical)` fills the window either way and a 2x display
+therefore drew the scene at 2x. A 248-pixel sidebar laid out against physical
+pixels is 124 logical pixels — half its size, with 7-point labels at 3.5 points.
+So the chrome is laid out logical and drawn through a fit, and a zoom of 1 still
+means one *logical* pixel as it always did. Inspecting physical pixels is what
+`--zoom 4` is for.
+
+### What it costs, and what was left out
+
+Two full renders per frame: every pass runs twice over the whole window, bloom
+chain included, because the chrome is a real scene. Nothing on a GPU at these
+sizes; close to double on llvmpipe. Two mitigations exist and neither is built,
+deliberately — the chrome's rig could run at `bloom_strength: 0.0`, which skips
+the mip chain outright and costs only the active tab's halo, and the chrome
+could be rendered once to a texture and blitted, which wants a measurement
+rather than a suspicion.
+
+Not built: hover feedback on the canvas (the router knows which control the
+pointer is over and the sidebar has room to say so — that is the *other* sense
+of "inspector", and a fifth tab), material editing, and a chrome-inclusive PNG.
+`showcase.rs` keeps its own SHADING row; the two edit different things now, since
+the demo's row sets `STUDIO` fields and the sidebar multiplies whatever the demo
+produced.
+
+Two widgets came out of it into `fairlightui-widgets`: `switch`, which is the
+showcase's local `toggle` lifted verbatim, and `stacked_slider`, which is
+`config_slider` with the name and readout on a line of their own — the row form
+gives the name thirty pixels, and "BLOOM THRESHOLD" fits nowhere in that.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
@@ -2431,6 +2577,8 @@ of `config_slider`, covered by its own snapshot, and mechanical.
 Scroll and virtualization (one feature, §2.2) unblocks `synth4-wt-app` and the
 browser. Then an image primitive if columns has not retired the need, animation,
 and text input. Subtree dimming was on this list and is built: `Relief::dim`
-multiplies down the tree and `dim_turns_a_whole_subtree_down` covers it. M1d — the viewer as a tool, with file watch and
-hot reload, rig controls and a G-buffer inspector — remains unbuilt and would
-pay for itself during the pixel work.
+multiplies down the tree and `dim_turns_a_whole_subtree_down` covers it. M1d —
+the viewer as a tool — is now half built: hot reload and the rig controls are
+done (see the control surface section above), and what is left of it is a
+G-buffer inspector, which would show the albedo, elevation, material and
+emission planes rather than the lit result.
