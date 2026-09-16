@@ -1,5 +1,16 @@
 # A sidebar for the viewer: the rig, the shading, and the zoom
 
+> **Built**, in the five stages §12 stages, and what it turned out to be is in
+> `fairlightui-progress.md` under "The viewer has a control surface". Three
+> things this document got wrong or left out, recorded here rather than edited
+> away: a stack does not size to its children, so every panel in the sidebar
+> has to state its height; the `--layers`/`--rig` overrides needed a value of
+> their own (`RigFlags`) because the headless path has no sidebar to hold state
+> in, which §9 assumed away; and the design did not notice that
+> `Compose::Over`'s answer about premultiplication was already a live bug in
+> `view::composited` until the code was written. §13's open questions are still
+> open.
+
 The viewer shows a scene and offers no opinion about it. Everything that makes
 the toolkit interesting — where the key is, how hard the creases darken, what
 is left when relief is switched off — is fixed at whatever the scene declared,
