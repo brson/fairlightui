@@ -262,6 +262,132 @@ impl Param {
     }
 }
 
+/// `rig` with the layers marked off in `layers` zeroed.
+///
+/// Zero rather than a flag beside it, because every one of these is already a
+/// magnitude -- there is nothing to add to the renderer to make them
+/// switchable, which is the point. Zeroing what is in force rather than what
+/// the studio rig holds is what lets a switch work without adopting the rig at
+/// all: AO off on a document asking for 0.3 is zero, and on again is 0.3.
+pub fn switched(layers: &[bool; LAYERS.len()], rig: Lighting) -> Lighting {
+    let on = |i: usize, v: f32| if layers[i] { v } else { 0.0 };
+    Lighting {
+        key_intensity: on(0, rig.key_intensity),
+        ambient: on(1, rig.ambient),
+        specular: on(2, rig.specular),
+        relief: on(3, rig.relief),
+        ao_strength: on(4, rig.ao_strength),
+        bloom_strength: on(5, rig.bloom_strength),
+        ..rig
+    }
+}
+
+/// What `--layers` and `--rig` asked for: a transform on whatever rig a scene
+/// declares.
+///
+/// Separate from [`Inspector`] because it has to work where there is no
+/// sidebar. That is the whole point of the flags: `--png` has no window to put
+/// controls in, so a look dialled in by hand is only reproducible in CI if the
+/// rig can be stated on a command line. The sidebar is seeded from one of
+/// these and then owns the answer itself.
+#[derive(Clone, Debug, Default)]
+pub struct RigFlags {
+    layers: Option<[bool; LAYERS.len()]>,
+    /// An index into [`PARAMS`] and the value asked for, in order given, so a
+    /// field named twice takes the last spelling as a shell would.
+    fields: Vec<(usize, f32)>,
+}
+
+impl RigFlags {
+    /// Read `--layers MASK` and `--rig K=V,...`.
+    ///
+    /// Returns what could not be understood, as lines for the host to print.
+    /// Warnings rather than errors, which is the judgment `--display` already
+    /// makes: the usual source of a long flag is a shell history, and a field
+    /// renamed last week should not stop the program opening.
+    pub fn parse(layers: Option<&str>, rig: Option<&str>) -> (RigFlags, Vec<String>) {
+        let mut out = RigFlags::default();
+        let mut say = Vec::new();
+        if let Some(mask) = layers {
+            // One character per switch, so a state can be captured without a
+            // display: `--layers 100000` is the key light and nothing else.
+            let mut flags = [true; LAYERS.len()];
+            if mask.chars().count() != LAYERS.len() {
+                say.push(format!(
+                    "--layers wants {} characters, one per switch ({}); got {mask:?}",
+                    LAYERS.len(),
+                    LAYERS.map(|l| l.0).join(" "),
+                ));
+            }
+            for (flag, c) in flags.iter_mut().zip(mask.chars()) {
+                *flag = c != '0';
+            }
+            out.layers = Some(flags);
+        }
+        for pair in rig.unwrap_or("").split(',').filter(|s| !s.trim().is_empty()) {
+            let Some((name, value)) = pair.split_once('=') else {
+                say.push(format!("--rig wants name=value pairs; got {pair:?}"));
+                continue;
+            };
+            let name = name.trim();
+            let Some(i) = PARAMS.iter().position(|p| p.name == name) else {
+                say.push(format!("--rig: no rig field named {name:?}"));
+                continue;
+            };
+            // A trailing unit is accepted because PRINT writes one, and what
+            // PRINT writes has to be something a person can paste back.
+            let value = value.trim();
+            let digits = value
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
+                .unwrap_or(value.len());
+            let (number, unit) = value.split_at(digits);
+            let Ok(v) = number.parse::<f32>() else {
+                say.push(format!("--rig: {name} wants a number; got {value:?}"));
+                continue;
+            };
+            if !unit.is_empty() && unit != PARAMS[i].unit {
+                say.push(format!(
+                    "--rig: {name} is in {}, not {unit:?}; taking {v}",
+                    PARAMS[i].unit
+                ));
+            }
+            out.fields.push((i, v));
+        }
+        (out, say)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_none() && self.fields.is_empty()
+    }
+
+    /// `rig` with the named fields written and the switched layers zeroed.
+    pub fn applied(&self, rig: Lighting) -> Lighting {
+        let mut out = rig;
+        for (i, v) in &self.fields {
+            (PARAMS[*i].set)(&mut out, *v);
+        }
+        match self.layers {
+            Some(layers) => switched(&layers, out),
+            None => out,
+        }
+    }
+
+    /// Seed a sidebar: what the flags said is where its controls start.
+    ///
+    /// A named field means the viewer's rig is in force, since that is what
+    /// the flag is asking for -- otherwise the first frame would overwrite it
+    /// with the scene's and the flag would do nothing.
+    pub fn seed(&self, insp: &mut Inspector) {
+        if let Some(layers) = self.layers {
+            insp.layers = layers;
+        }
+        if !self.fields.is_empty() {
+            insp.source = Source::Viewer;
+            insp.rig = self.applied(insp.rig);
+        }
+    }
+}
+
 /// The zooms the `-` and `+` buttons step between.
 ///
 /// A ladder rather than a slider, because the zooms that matter are exact: 1:1
@@ -345,24 +471,9 @@ impl Inspector {
         self.switched(self.rig)
     }
 
-    /// `rig` with the switched-off layers zeroed.
-    ///
-    /// Zero rather than a flag beside it, because every one of these is
-    /// already a magnitude -- there is nothing to add to the renderer to make
-    /// them switchable, which is the point. Zeroing what is in force rather
-    /// than what the studio rig holds is what lets a switch work without
-    /// adopting the rig at all.
+    /// `rig` with this sidebar's switched-off layers zeroed. See [`switched`].
     pub fn switched(&self, rig: Lighting) -> Lighting {
-        let on = |i: usize, v: f32| if self.layers[i] { v } else { 0.0 };
-        Lighting {
-            key_intensity: on(0, rig.key_intensity),
-            ambient: on(1, rig.ambient),
-            specular: on(2, rig.specular),
-            relief: on(3, rig.relief),
-            ao_strength: on(4, rig.ao_strength),
-            bloom_strength: on(5, rig.bloom_strength),
-            ..rig
-        }
+        switched(&self.layers, rig)
     }
 
     /// Logical pixels of sidebar, which is none when it is hidden.
@@ -1015,6 +1126,115 @@ mod tests {
         for id in [ZOOM_IN, ZOOM_FIT, ALL_OFF, NORMALIZE, RESET_RIG, tab_id(1), layer_id(3)] {
             assert!(press(&mut i, id).is_none(), "something else wanted to print");
         }
+    }
+
+    #[test]
+    fn what_print_writes_parses_back_as_the_rig_it_printed() {
+        // The strongest claim here, and the reason PRINT exists at all: what
+        // it writes can be pasted into a document. Through the real parser, so
+        // a spelling the language does not accept fails here rather than in a
+        // text editor.
+        let mut i = Inspector::default();
+        i.rig = Lighting {
+            key_azimuth_deg: -62.5,
+            key_elevation_deg: 18.0,
+            ambient: 0.33,
+            bloom_radius: 40.0,
+            ao_radius: 4.25,
+            ..Lighting::STUDIO
+        };
+        let src = format!(
+            "scene {{ size = (10px, 10px) }}\n{}",
+            i.print()
+        );
+        let doc = fairlightui_lang::Document::parse_strict("printed.fui", &src)
+            .unwrap_or_else(|e| panic!("{e}\n--- the block ---\n{src}"));
+        let back = doc.lighting();
+        for p in &PARAMS {
+            let (want, got) = ((p.get)(&i.rig), (p.get)(&back));
+            assert!(
+                (want - got).abs() < 1e-3,
+                "{} came back as {got} rather than {want}",
+                p.name
+            );
+        }
+    }
+
+    #[test]
+    fn the_rig_flag_reads_back_what_print_wrote() {
+        // The other direction, and the reason the two share `PARAMS`: a block
+        // pasted into `--rig` as name=value pairs is the same rig.
+        let mut i = Inspector::default();
+        i.rig = Lighting { key_elevation_deg: 12.0, bloom_strength: 0.4, ..Lighting::STUDIO };
+        let pairs: Vec<String> = i
+            .print()
+            .lines()
+            .filter_map(|l| l.trim().split_once(" = ").map(|(k, v)| format!("{k}={v}")))
+            .collect();
+        let (flags, say) = RigFlags::parse(None, Some(&pairs.join(",")));
+        assert!(say.is_empty(), "{say:?}");
+        let back = flags.applied(Lighting::STUDIO);
+        for p in &PARAMS {
+            let (want, got) = ((p.get)(&i.rig), (p.get)(&back));
+            assert!((want - got).abs() < 1e-3, "{} came back as {got}", p.name);
+        }
+    }
+
+    #[test]
+    fn the_layers_flag_is_one_character_per_switch() {
+        let (flags, say) = RigFlags::parse(Some("100000"), None);
+        assert!(say.is_empty(), "{say:?}");
+        let rig = flags.applied(Lighting::STUDIO);
+        assert_eq!(rig.key_intensity, Lighting::STUDIO.key_intensity);
+        assert_eq!(rig.ambient, 0.0);
+        assert_eq!(rig.bloom_strength, 0.0);
+        // A mask of the wrong length says so and takes what it can, rather
+        // than refusing to open at all.
+        let (flags, say) = RigFlags::parse(Some("10"), None);
+        assert_eq!(say.len(), 1, "{say:?}");
+        let rig = flags.applied(Lighting::STUDIO);
+        assert_eq!(rig.ambient, 0.0);
+        assert_eq!(rig.bloom_strength, Lighting::STUDIO.bloom_strength);
+    }
+
+    #[test]
+    fn a_rig_flag_takes_a_unit_because_print_writes_one() {
+        let (flags, say) = RigFlags::parse(None, Some("ao_radius=9px, key_elevation = -12deg"));
+        assert!(say.is_empty(), "{say:?}");
+        let rig = flags.applied(Lighting::STUDIO);
+        assert_eq!(rig.ao_radius, 9.0);
+        assert_eq!(rig.key_elevation_deg, -12.0);
+        // A unit that disagrees is a warning and the number is still taken:
+        // the value is what was meant and the suffix is a typo.
+        let (flags, say) = RigFlags::parse(None, Some("ao_radius=9deg"));
+        assert_eq!(say.len(), 1, "{say:?}");
+        assert_eq!(flags.applied(Lighting::STUDIO).ao_radius, 9.0);
+    }
+
+    #[test]
+    fn a_seeded_sidebar_holds_the_rig_the_flags_asked_for() {
+        // Otherwise the first frame overwrites it with the scene's and the
+        // flag does nothing at all.
+        let (flags, _) = RigFlags::parse(Some("011111"), Some("exposure=2"));
+        let mut i = Inspector::default();
+        flags.seed(&mut i);
+        assert_eq!(i.source, Source::Viewer);
+        i.observe(Lighting { exposure: 0.5, ..Lighting::STUDIO });
+        assert_eq!(i.rig.exposure, 2.0);
+        assert_eq!(i.lighting().key_intensity, 0.0);
+        // And a seeded sidebar says the same thing the headless path does.
+        assert_eq!(i.lighting().exposure, flags.applied(Lighting::STUDIO).exposure);
+        assert_eq!(i.lighting().key_intensity, flags.applied(Lighting::STUDIO).key_intensity);
+    }
+
+    #[test]
+    fn no_flags_is_no_change() {
+        let (flags, say) = RigFlags::parse(None, None);
+        assert!(flags.is_empty() && say.is_empty());
+        assert_eq!(flags.applied(Lighting::STUDIO), Lighting::STUDIO);
+        let mut i = Inspector::default();
+        flags.seed(&mut i);
+        assert_eq!(i.source, Source::Scene);
     }
 
     #[test]

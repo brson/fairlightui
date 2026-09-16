@@ -39,7 +39,7 @@ pub mod document;
 pub mod inspector;
 mod text;
 
-use crate::inspector::Inspector;
+use crate::inspector::{Inspector, RigFlags};
 use fairlightui_core::color::Color;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
@@ -147,6 +147,15 @@ pub struct Args {
     /// resized: the zoom is a control, and resizing changes how much of the
     /// scene you can see. `--no-inspector` is the viewer as it was.
     pub inspector: Option<bool>,
+    /// `--layers MASK`: one character per shading switch, `0` for off.
+    pub layers: Option<String>,
+    /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
+    ///
+    /// With `--layers`, the reason a look dialled in by hand is reproducible:
+    /// PRINT RIG writes the block, these two put it back, and `--png` needs no
+    /// display to render it. Applied whether or not there is a sidebar --
+    /// which is the point, since the headless path has no window at all.
+    pub rig: Option<String>,
 }
 
 /// How much larger than its natural size a scene opens by default.
@@ -170,6 +179,8 @@ impl Default for Args {
             sdr: false,
             gamma: fairlightui_core::output::OOTF_UNITY,
             inspector: None,
+            layers: None,
+            rig: None,
         }
     }
 }
@@ -197,6 +208,8 @@ impl Args {
                 "--sdr" => a.sdr = true,
                 "--inspector" => a.inspector = Some(true),
                 "--no-inspector" => a.inspector = Some(false),
+                "--layers" => a.layers = it.next(),
+                "--rig" => a.rig = it.next(),
                 "--gamma" => {
                     if let Some(g) = it.next().and_then(|v| v.parse::<f32>().ok())
                         && g > 0.0
@@ -276,6 +289,15 @@ pub fn run_with(args: Args, app: impl App + 'static) {
     // all of the win is within a frame but some of it is across frames.
     let mut metrics = fairlightui_text::bundled::shaper();
 
+    // The rig the flags asked for, read once and before anything renders.
+    // Complaints go to stderr rather than stopping the program, which is the
+    // judgment `--display` already makes about a flag out of a shell history.
+    let (rig_flags, complaints) =
+        RigFlags::parse(args.layers.as_deref(), args.rig.as_deref());
+    for line in complaints {
+        eprintln!("{line}");
+    }
+
     if let Some(path) = &args.dump {
         let scene = app.scene(0.0, &mut metrics);
         fairlightui_io::write(path, &scene).expect("write scene");
@@ -300,7 +322,11 @@ pub fn run_with(args: Args, app: impl App + 'static) {
         let frame = Frame {
             display: &display,
             materials: &scene.materials,
-            lighting: scene.lighting.scaled(fit.scale),
+            // The chrome is a live instrument and has no business in a picture
+            // of a panel, so a PNG is the scene alone -- at the rig the flags
+            // describe, which is what makes a look reproducible without a
+            // display to dial it in on.
+            lighting: rig_flags.applied(scene.lighting).scaled(fit.scale),
             // A file is not a display, so there is no headroom to spend and
             // nothing to anchor to.
             transform: OutputTransform::Sdr,
@@ -320,11 +346,12 @@ pub fn run_with(args: Args, app: impl App + 'static) {
     // `--zoom` is the opening zoom rather than only an opening size once there
     // is a control for it, and it is both: the window opens big enough to show
     // the scene at the zoom that was asked for.
-    let inspector = args.inspector.unwrap_or(false).then(|| Inspector {
-        zoom: args.zoom,
-        ..Inspector::default()
+    let inspector = args.inspector.unwrap_or(false).then(|| {
+        let mut insp = Inspector { zoom: args.zoom, ..Inspector::default() };
+        rig_flags.seed(&mut insp);
+        insp
     });
-    window::run(args, Box::new(app), metrics, natural, inspector);
+    window::run(args, Box::new(app), metrics, natural, inspector, rig_flags);
 }
 
 /// An [`App`] that is a `.flui` file on disk, re-read every frame.
@@ -542,6 +569,12 @@ mod window {
         /// The pan is the canvas's, so it is here rather than in either `Ui`:
         /// no node declared it and no hit test finds it.
         panning: Option<Point>,
+        /// What `--layers` and `--rig` asked for.
+        ///
+        /// Only read where there is no sidebar: one seeded from these answers
+        /// for itself from then on, and has to, or a slider would be fighting
+        /// a flag every frame.
+        rig_flags: RigFlags,
     }
 
     /// **Field order is drop order, and it is the whole fix.** Measured: with
@@ -1238,7 +1271,10 @@ mod window {
                                 insp.lighting(),
                             )
                         }
-                        None => (Fit::contain(self.natural, target), scene.lighting),
+                        None => (
+                            Fit::contain(self.natural, target),
+                            self.rig_flags.applied(scene.lighting),
+                        ),
                     };
                     self.ui.set_fit(fit);
                     state.last = Some(scene.display.clone());
@@ -1308,6 +1344,7 @@ mod window {
         metrics: Shaper,
         natural: Size,
         inspector: Option<Inspector>,
+        rig_flags: RigFlags,
     ) {
         let event_loop = EventLoop::new().expect("event loop");
         event_loop.set_control_flow(ControlFlow::Poll);
@@ -1326,6 +1363,7 @@ mod window {
             chrome_ui: Ui::new(),
             over: Target::default(),
             panning: None,
+            rig_flags,
         };
         event_loop.run_app(&mut host).expect("run");
     }

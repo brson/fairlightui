@@ -6,6 +6,10 @@
   --inspector       open with the control sidebar: the rig, the shading and
                     the zoom (the default for fairlightui-view)
   --no-inspector    open without it, and rescale the scene to the window
+  --layers MASK     the six shading switches, one character each, 0 for off:
+                    100000 is the key light and nothing else
+  --rig K=V,...     rig fields by their `lighting` block names, e.g.
+                    key_elevation=12deg,bloom_strength=0.4
   --sdr             present in SDR even where the display offers headroom
   --gamma N         scene-to-display exponent, 1.0 (default) changes nothing;
                     above 1 deepens the image, below 1 lifts it
