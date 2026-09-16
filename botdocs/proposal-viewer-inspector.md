@@ -1,9 +1,12 @@
 # A sidebar for the viewer: the rig, the shading, and the zoom
 
 > **Built**, in the five stages §12 stages, and what it turned out to be is in
-> `fairlightui-progress.md` under "The viewer has a control surface". Three
+> `fairlightui-progress.md` under "The viewer has a control surface". Four
 > things this document got wrong or left out, recorded here rather than edited
-> away: a stack does not size to its children, so every panel in the sidebar
+> away: **every size in §2 and §7 is too small by half** -- they were taken
+> from `fairlightui-widgets`, which is to say from the compressor, and a plugin
+> panel packed to fit is not a tool's chrome (`SIDEBAR_W` is 320 and there is a
+> `--ui-scale` on top of it); a stack does not size to its children, so every panel in the sidebar
 > has to state its height; the `--layers`/`--rig` overrides needed a value of
 > their own (`RigFlags`) because the headless path has no sidebar to hold state
 > in, which §9 assumed away; and the design did not notice that

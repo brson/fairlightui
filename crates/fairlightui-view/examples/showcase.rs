@@ -250,10 +250,13 @@ fn layer_bar(b: Build<'_>, layers: &[bool; LAYERS.len()]) {
             for (i, (name, _)) in LAYERS.iter().enumerate() {
                 fairlightui_widgets::switch(
                     b,
-                    layer_id(i),
-                    *name,
-                    layers[i],
-                    Style::stack().size(58.0, 20.0),
+                    fairlightui_widgets::Switch {
+                        id: layer_id(i),
+                        text: (*name).into(),
+                        on: layers[i],
+                        style: Style::stack().size(58.0, 20.0),
+                        scale: 1.0,
+                    },
                 );
             }
             b.leaf(Node::new(Style::stack().grow(1.0)));

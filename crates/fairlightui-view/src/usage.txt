@@ -24,6 +24,11 @@ zoom adds detail instead of magnifying pixels.
   P     print the rig            ctrl-wheel over the canvas zooms
   middle-drag pans the canvas
 
+--ui-scale sets how much room the controls take, on top of whatever the
+display's own scale factor already contributes -- the sidebar is laid out
+in logical pixels, so system scaling applies to it either way. The
+startup report says what the window's scale factor turned out to be.
+
 --no-inspector opens without any of it: the whole window is the scene
 and resizing scales it, which is what the viewer did before.
 

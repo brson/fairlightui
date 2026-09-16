@@ -486,42 +486,56 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
 }
 
 /// A latching switch: quieter than a [`toolbar_button`], and the same shape.
-///
+pub struct Switch {
+    pub id: Id,
+    pub text: Str,
+    pub on: bool,
+    /// The box it fills. The caller gives the whole [`Style`] rather than a
+    /// size, because a row of six wants a fixed one and a sidebar wants three
+    /// of them sharing the width they are given.
+    pub style: Style,
+    pub scale: f32,
+}
+
 /// Lifted out of `examples/showcase.rs`, whose comment is the specification:
 /// six lit accents in a row is a lot of glare from something that is chrome
 /// rather than content. With bloom on they wash the top of the frame and the
 /// eye reads them as the subject. An indicator says "this is happening"; this
 /// says "this is switched on", which wants far less light.
-///
-/// The caller gives the whole [`Style`], because a row of six wants a fixed
-/// size and a sidebar wants three of them sharing the width they are given.
-pub fn switch(b: Build<'_>, id: Id, text: impl Into<Str>, on: bool, style: Style) -> NodeId {
-    let text: Str = text.into();
-    let face: Finish = if on {
+pub fn switch(b: Build<'_>, s: Switch) -> NodeId {
+    let k = s.scale;
+    let face: Finish = if s.on {
         theme::indicator(theme::ACCENT_INPUT.at(0.55))
     } else {
         theme::reflective(theme::BG_INSET, material::PLASTIC)
     };
-    let relief =
-        Relief { elevation: elevation::BUTTON, profile: Profile::Bevel(1.5), ..Relief::FLAT };
+    // Elevation and bevel width scale with the rest. They are lengths in the
+    // same units as x and y -- which is the rule `DisplayList::fitted` follows
+    // for the same reason -- so a button drawn twice the size with the same
+    // one-pixel bevel is a button that got flatter.
+    let relief = Relief {
+        elevation: elevation::BUTTON * k,
+        profile: Profile::Bevel(1.5 * k),
+        ..Relief::FLAT
+    };
     b.child(
-        Node::rounded(style, face, 3.0)
-            .id(id)
+        Node::rounded(s.style, face, 3.0 * k)
+            .id(s.id)
             .relief(relief)
             .semantics(
-                Semantics::new(Role::Button).label(text.clone()).actions(Actions::ACTIVATE),
+                Semantics::new(Role::Button).label(s.text.clone()).actions(Actions::ACTIVATE),
             ),
         |b| {
             b.leaf(Node::text(
                 Style::inset_fill(0.0),
                 TextSpec {
-                    text: text.clone(),
-                    font: theme::label_font(7.0).weight(700).tracking(0.5),
+                    text: s.text.clone(),
+                    font: theme::label_font(7.0 * k).weight(700).tracking(0.5 * k),
                     align: TextAlign::Center,
                     valign: TextValign::Center,
                     ..Default::default()
                 },
-                if on { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL },
+                if s.on { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL },
             ));
         },
     )
@@ -872,7 +886,16 @@ mod tests {
         let face = |on: bool| {
             let list = flatten_of(
                 |b| {
-                    switch(b, Id::new("k"), "KEY", on, Style::stack().size(58.0, 20.0));
+                    switch(
+                        b,
+                        Switch {
+                            id: Id::new("k"),
+                            text: "KEY".into(),
+                            on,
+                            style: Style::stack().size(58.0, 20.0),
+                            scale: 1.0,
+                        },
+                    );
                 },
                 200.0,
                 100.0,
@@ -907,7 +930,16 @@ mod tests {
         };
         let sw = lit(flatten_of(
             |b| {
-                switch(b, Id::new("k"), "KEY", true, Style::stack().size(58.0, 20.0));
+                switch(
+                    b,
+                    Switch {
+                        id: Id::new("k"),
+                        text: "KEY".into(),
+                        on: true,
+                        style: Style::stack().size(58.0, 20.0),
+                        scale: 1.0,
+                    },
+                );
             },
             200.0,
             100.0,

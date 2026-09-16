@@ -16,7 +16,7 @@ use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
 use fairlightui_text::bundled;
 
 use fairlightui_view::demo;
-use fairlightui_view::inspector::{Inspector, SIDEBAR_W, Source, Tab};
+use fairlightui_view::inspector::{Inspector, Source, Tab};
 
 fn renderer() -> Option<Renderer> {
     pollster::block_on(async {
@@ -108,8 +108,27 @@ macro_rules! shot {
     };
 }
 
-const W: u32 = 1088;
-const H: u32 = 420;
+/// A window big enough for the demo beside the sidebar, at the size the
+/// viewer would actually open.
+fn window_size() -> (u32, u32) {
+    Inspector::default().window((demo::WIDTH as u32, demo::HEIGHT as u32))
+}
+
+fn sidebar_w() -> f32 {
+    Inspector::default().sidebar_w()
+}
+
+/// The window these render into. Not a round number on purpose: it is what the
+/// viewer opens at, so a size the sidebar cannot fit in fails here.
+const W: u32 = 1160;
+const H: u32 = 520;
+
+/// Which is what this holds it to.
+#[test]
+fn the_tests_here_use_a_window_the_viewer_would_actually_open() {
+    let (w, h) = window_size();
+    assert!(W >= w && H >= h, "the viewer opens at {w}x{h}, not {W}x{H}");
+}
 
 fn lum(img: &Image, x: u32, y: u32) -> u32 {
     let p = img.pixel(x, y);
@@ -125,7 +144,7 @@ fn the_sidebar_is_opaque_and_the_canvas_is_the_scene() {
         // overflowing zoom runs underneath the controls and it is the
         // sidebar's own opacity that hides it.
         for y in [2, H / 2, H - 3] {
-            for x in [W - SIDEBAR_W as u32 + 2, W - 40, W - 2] {
+            for x in [W - sidebar_w() as u32 + 2, W - 40, W - 2] {
                 assert_eq!(img.pixel(x, y)[3], 255, "the sidebar is see-through at {x},{y}");
             }
         }
@@ -148,7 +167,7 @@ fn the_sidebar_stays_lit_when_the_scene_has_no_light_at_all() {
     };
     let Some(b) = window(&lit, W, H) else { return };
 
-    let at = (W - SIDEBAR_W as u32 / 2, 8);
+    let at = (W - sidebar_w() as u32 / 2, 8);
     assert!(
         lum(&a, at.0, at.1) > 10,
         "the sidebar went dark with the scene: {}",
@@ -321,7 +340,7 @@ fn every_tab_draws_and_lays_out_inside_the_sidebar() {
         for source in [Source::Scene, Source::Viewer] {
             let insp = Inspector { tab, source, ..Inspector::default() };
             let chrome = insp.chrome(size, &mut metrics);
-            let left = W as f32 - SIDEBAR_W;
+            let left = W as f32 - sidebar_w();
             assert!(!chrome.display.cmds.is_empty(), "{} drew nothing", tab.name());
             for c in &chrome.display.cmds {
                 let Some(r) = c.rect() else { continue };

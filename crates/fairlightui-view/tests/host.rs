@@ -46,6 +46,22 @@ fn the_output_flags_are_read() {
 }
 
 #[test]
+fn the_sidebar_flags_are_read() {
+    let a = args(&["--inspector", "--ui-scale", "1.5", "--layers", "100000", "--rig", "exposure=2"]);
+    assert_eq!(a.inspector, Some(true));
+    assert_eq!(a.ui_scale, 1.5);
+    assert_eq!(a.layers.as_deref(), Some("100000"));
+    assert_eq!(a.rig.as_deref(), Some("exposure=2"));
+    // Three states, not two: the viewer defaults it on and every other host
+    // leaves it off, so "not asked" has to be distinguishable.
+    assert_eq!(args(&[]).inspector, None);
+    assert_eq!(args(&["--no-inspector"]).inspector, Some(false));
+    // A scale that would collapse the sidebar is ignored, like --zoom's.
+    assert_eq!(args(&["--ui-scale", "0"]).ui_scale, args(&[]).ui_scale);
+    assert_eq!(args(&["--ui-scale", "-2"]).ui_scale, args(&[]).ui_scale);
+}
+
+#[test]
 fn the_presentation_flags_are_read() {
     let a = args(&["--sdr", "--display", "DISPLAY2"]);
     assert!(a.sdr);

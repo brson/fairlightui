@@ -149,6 +149,15 @@ pub struct Args {
     pub inspector: Option<bool>,
     /// `--layers MASK`: one character per shading switch, `0` for off.
     pub layers: Option<String>,
+    /// How much bigger than its designed size the sidebar is drawn.
+    ///
+    /// On top of whatever the display already contributes: the chrome is laid
+    /// out in logical pixels and the window's scale factor multiplies them, so
+    /// this is not a substitute for system scaling but a preference about how
+    /// much room a tool's controls should take. Defaults to
+    /// `FAIRLIGHTUI_UI_SCALE`, which is where a machine-specific answer
+    /// belongs, the way `FAIRLIGHTUI_DISPLAY` is.
+    pub ui_scale: f32,
     /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
     ///
     /// With `--layers`, the reason a look dialled in by hand is reproducible:
@@ -181,6 +190,7 @@ impl Default for Args {
             inspector: None,
             layers: None,
             rig: None,
+            ui_scale: inspector::DEFAULT_UI_SCALE,
         }
     }
 }
@@ -193,6 +203,13 @@ impl Args {
         // The flag wins; the variable is the standing preference behind it.
         if a.display.is_none() {
             a.display = std::env::var("FAIRLIGHTUI_DISPLAY").ok().filter(|s| !s.is_empty());
+        }
+        if a.ui_scale == inspector::DEFAULT_UI_SCALE
+            && let Ok(v) = std::env::var("FAIRLIGHTUI_UI_SCALE")
+            && let Ok(v) = v.parse::<f32>()
+            && v > 0.0
+        {
+            a.ui_scale = v;
         }
         a
     }
@@ -208,6 +225,13 @@ impl Args {
                 "--sdr" => a.sdr = true,
                 "--inspector" => a.inspector = Some(true),
                 "--no-inspector" => a.inspector = Some(false),
+                "--ui-scale" => {
+                    if let Some(v) = it.next().and_then(|v| v.parse::<f32>().ok())
+                        && v > 0.0
+                    {
+                        a.ui_scale = v;
+                    }
+                }
                 "--layers" => a.layers = it.next(),
                 "--rig" => a.rig = it.next(),
                 "--gamma" => {
@@ -347,7 +371,8 @@ pub fn run_with(args: Args, app: impl App + 'static) {
     // is a control for it, and it is both: the window opens big enough to show
     // the scene at the zoom that was asked for.
     let inspector = args.inspector.unwrap_or(false).then(|| {
-        let mut insp = Inspector { zoom: args.zoom, ..Inspector::default() };
+        let mut insp =
+            Inspector { zoom: args.zoom, ui: args.ui_scale, ..Inspector::default() };
         rig_flags.seed(&mut insp);
         insp
     });
@@ -1065,6 +1090,17 @@ mod window {
 
             let caps = surface.get_capabilities(&adapter);
             let present = Present::query(&surface, &adapter, &caps, self.args.sdr);
+            let size = window.inner_size();
+            // The scale factor, because how big the chrome comes out depends
+            // on it and it is otherwise invisible: a compositor reporting 1 on
+            // a HiDPI panel and one reporting 2 are indistinguishable from a
+            // screenshot of the result.
+            println!(
+                "window: {}x{} physical at {:.2}x",
+                size.width,
+                size.height,
+                window.scale_factor()
+            );
             println!("adapter: {}", adapter.get_info().name);
             println!("display: {:?}", present.info);
             println!("surface: {:?} in {:?}", present.format, present.color_space);
@@ -1074,7 +1110,6 @@ mod window {
             );
 
             let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
-            let size = window.inner_size();
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: present.format,

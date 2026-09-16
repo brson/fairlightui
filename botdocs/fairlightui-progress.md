@@ -2516,6 +2516,35 @@ So the chrome is laid out logical and drawn through a fit, and a zoom of 1 still
 means one *logical* pixel as it always did. Inspecting physical pixels is what
 `--zoom 4` is for.
 
+### The first sizes were the compressor's, and that was wrong
+
+Reported on looking at it: the controls and text were too small by at least
+half. They were obeying the display -- this compositor reports 1.50x and the
+chrome is laid out logical and drawn through a fit, so a 248-pixel sidebar was
+arriving as 372 physical pixels. The sizes were simply wrong: the sidebar was
+built out of `fairlightui-widgets`' own numbers, 7-pixel labels on 20-pixel
+rows, and **those are the compressor's**. A plugin panel is packed to fit in a
+plugin window, where the information is the meters and the chrome should get out
+of the way; a tool's controls are the subject and want reading.
+
+Rebuilt against a `Metrics` struct that names each size once and scales once --
+320 wide, 26-pixel rows, 10-pixel labels -- with `--ui-scale N` and
+`FAIRLIGHTUI_UI_SCALE` on top of it, which is where a machine-specific answer
+belongs the way `FAIRLIGHTUI_DISPLAY` already is. The window's minimum height
+is derived from the tallest page rather than declared, so a row added to the
+footer cannot quietly start being clipped.
+
+Half of this goes wrong silently, and did: `switch` and `stacked_slider` are
+written against a seven-pixel font and take the multiple as a parameter, so a
+sidebar that scaled its boxes and not its `scale` grows buttons with the same
+small labels inside them. `a_ui_scale_moves_every_size_in_the_sidebar_together`
+compares the set of font sizes the chrome draws at two scales and insists they
+double, which is what caught it.
+
+The scale factor is in the startup report now, beside the adapter and the
+surface. It is otherwise invisible: a compositor reporting 1 on a HiDPI panel
+and one reporting 2 are indistinguishable from a screenshot of the result.
+
 ### What it costs, and what was left out
 
 Two full renders per frame: every pass runs twice over the whole window, bloom

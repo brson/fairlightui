@@ -17,25 +17,92 @@ use fairlightui_core::text::TextMeasure;
 use fairlightui_io::Scene;
 use fairlightui_widgets::{theme, Build, StackedSlider};
 
-/// Logical pixels of sidebar.
-///
-/// Wide enough for a stacked slider to hold its longest name and its readout
-/// on one line, and narrow enough to leave a useful canvas beside an 840-pixel
-/// scene on a 1088-pixel window.
-pub const SIDEBAR_W: f32 = 248.0;
-
-/// The shortest window the sidebar's own contents fit in.
-///
-/// Also the window's minimum inner height, so it cannot be dragged into a
-/// shape the sidebar was not laid out for.
-pub const MIN_H: f32 = 420.0;
-
 /// The narrowest canvas worth calling one, for the minimum inner width.
 const MIN_CANVAS_W: f32 = 160.0;
 
-const PAD: f32 = 10.0;
-const GAP: f32 = 8.0;
-const ROW_H: f32 = 20.0;
+/// Every size in the sidebar, at a given [`Inspector::ui`] scale.
+///
+/// Named once and scaled once. The first version of this sidebar was built out
+/// of `fairlightui-widgets`' own numbers -- 7-pixel labels on 20-pixel rows --
+/// and those are the compressor's: a plugin panel packed to fit in a plugin
+/// window, where the information is the meters and the chrome should get out of
+/// the way. A tool's controls are the *subject*, and want reading.
+///
+/// These are logical pixels, so the display's own scale multiplies them again:
+/// at the 1.5x this was tuned on, an 11-pixel label is 16 physical pixels.
+#[derive(Clone, Copy, Debug)]
+struct Metrics {
+    /// Sidebar width.
+    w: f32,
+    /// Inside the sidebar's edge, and inside a panel's.
+    pad: f32,
+    inner: f32,
+    /// Between the sidebar's sections, and between buttons in a row.
+    gap: f32,
+    tight: f32,
+    /// A button's height.
+    row: f32,
+    /// A label's font size.
+    label: f32,
+    /// The `scale` a widget is built at.
+    ///
+    /// Both `switch` and `stacked_slider` are written against a seven-pixel
+    /// font, so this is one number for both and it is `label` expressed as a
+    /// multiple of that. Getting it wrong is silent: the button grows and its
+    /// text does not.
+    scale: f32,
+}
+
+impl Metrics {
+    fn at(ui: f32) -> Metrics {
+        Metrics {
+            w: 320.0 * ui,
+            pad: 12.0 * ui,
+            inner: 10.0 * ui,
+            gap: 10.0 * ui,
+            tight: 5.0 * ui,
+            row: 26.0 * ui,
+            label: 10.0 * ui,
+            scale: ui * 10.0 / 7.0,
+        }
+    }
+
+    /// How tall one [`stacked_slider`] comes out: its name line, a gap, and
+    /// its track row.
+    ///
+    /// [`stacked_slider`]: fairlightui_widgets::stacked_slider
+    fn slider_h(&self) -> f32 {
+        (9.0 + 2.0 + 12.0) * self.scale
+    }
+
+    /// The height of the tab bar, which a stack will not work out for itself.
+    fn tabs_h(&self) -> f32 {
+        2.0 * self.row + 3.0 * self.tight
+    }
+
+    /// The shortest sidebar that holds its own contents.
+    ///
+    /// Derived rather than declared, so a row added to the footer cannot
+    /// quietly start being clipped. The tallest page is the occlusion one, at
+    /// five sliders.
+    fn min_h(&self) -> f32 {
+        let page = 5.0 * self.slider_h() + 4.0 * self.gap + 2.0 * self.inner;
+        let footer = 3.0 * self.row + 2.0 * self.tight;
+        2.0 * self.pad + self.row + self.tabs_h() + footer + page + 3.0 * self.gap
+    }
+}
+
+/// How much bigger than its designed size the sidebar is drawn.
+///
+/// A taste knob, on top of whatever the display already contributes -- the
+/// chrome is laid out in logical pixels and the window's scale factor
+/// multiplies them, so this is not a substitute for system scaling but a
+/// preference about how much room a tool's controls should take.
+///
+/// 1.0 is the size these were tuned at. `FAIRLIGHTUI_UI_SCALE` is where a
+/// machine-specific answer belongs, the way `FAIRLIGHTUI_DISPLAY` is: set it
+/// once in a shell profile and every host built on this obeys it.
+pub const DEFAULT_UI_SCALE: f32 = 1.0;
 
 /// Which page of controls the sidebar is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -437,6 +504,9 @@ pub struct Inspector {
     pub pan: Point,
     /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
     pub shown: bool,
+    /// How much bigger than its designed size the sidebar is drawn. See
+    /// [`DEFAULT_UI_SCALE`].
+    pub ui: f32,
 }
 
 impl Default for Inspector {
@@ -449,6 +519,7 @@ impl Default for Inspector {
             zoom: 1.0,
             pan: Point::new(0.0, 0.0),
             shown: true,
+            ui: DEFAULT_UI_SCALE,
         }
     }
 }
@@ -476,9 +547,20 @@ impl Inspector {
         switched(&self.layers, rig)
     }
 
+    /// The sizes the sidebar is drawn at.
+    fn metrics(&self) -> Metrics {
+        Metrics::at(self.ui.max(0.1))
+    }
+
     /// Logical pixels of sidebar, which is none when it is hidden.
     pub fn sidebar_w(&self) -> f32 {
-        if self.shown { SIDEBAR_W } else { 0.0 }
+        if self.shown { self.metrics().w } else { 0.0 }
+    }
+
+    /// The shortest window the sidebar's contents fit in, so it cannot be
+    /// dragged into a shape it was not laid out for.
+    pub fn min_h(&self) -> f32 {
+        if self.shown { self.metrics().min_h() } else { 0.0 }
     }
 
     /// What is left of a `window` for the scene, in the same units.
@@ -508,12 +590,12 @@ impl Inspector {
     /// the scene is and this adds the furniture, so a scene opens at the size
     /// it was designed for whether or not there is a sidebar.
     pub fn window(&self, scene: (u32, u32)) -> (u32, u32) {
-        (scene.0 + self.sidebar_w() as u32, scene.1.max(MIN_H as u32))
+        (scene.0 + self.sidebar_w() as u32, scene.1.max(self.min_h() as u32))
     }
 
     /// The smallest window the sidebar can be drawn in.
     pub fn min_window(&self) -> (u32, u32) {
-        ((self.sidebar_w() + MIN_CANVAS_W) as u32, MIN_H as u32)
+        ((self.sidebar_w() + MIN_CANVAS_W) as u32, self.min_h().max(1.0) as u32)
     }
 
     /// Apply one intent from the sidebar's own scene.
@@ -668,13 +750,14 @@ impl Inspector {
     }
 
     fn sidebar(&self, b: Build<'_>) {
+        let m = self.metrics();
         b.child(
-            Node::fill(Style::stack().w(SIDEBAR_W), theme::BG_BACKDROP)
+            Node::fill(Style::stack().w(m.w), theme::BG_BACKDROP)
                 .material(theme::material::PLASTIC),
             |b| {
-                b.child(Node::new(Style::column().pin(PAD).gap(GAP)), |b| {
-                    self.source_row(b);
-                    self.tab_bar(b);
+                b.child(Node::new(Style::column().pin(m.pad).gap(m.gap)), |b| {
+                    self.source_row(b, m);
+                    self.tab_bar(b, m);
                     // Clipped: a window shorter than the sidebar was laid out
                     // for truncates the page rather than spilling sliders over
                     // the canvas.
@@ -683,68 +766,73 @@ impl Inspector {
                         Style::stack().grow(1.0).clip(),
                         true,
                         |b| {
-                            b.child(Node::new(Style::column().pin(GAP).gap(GAP)), |b| {
-                                match self.tab {
-                                    Tab::Shading => self.shading_page(b),
-                                    _ => self.rig_page(b),
-                                }
-                            });
+                            b.child(
+                                Node::new(Style::column().pin(m.inner).gap(m.gap)),
+                                |b| match self.tab {
+                                    Tab::Shading => self.shading_page(b, m),
+                                    _ => self.rig_page(b, m),
+                                },
+                            );
                         },
                     );
-                    self.footer(b);
+                    self.footer(b, m);
                 });
             },
         );
     }
 
-    fn source_row(&self, b: Build<'_>) {
-        b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
-            label(b, "RIG", 7.0, true);
+    fn source_row(&self, b: Build<'_>, m: Metrics) {
+        b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
+            label(b, "RIG", m.label, true);
             b.leaf(Node::new(Style::stack().grow(1.0)));
-            let pair = Style::stack().w(62.0);
-            switch(b, SOURCE_SCENE, "SCENE", self.source == Source::Scene, pair.clone());
-            switch(b, SOURCE_VIEWER, "VIEWER", self.source == Source::Viewer, pair);
+            let pair = Style::stack().w(m.w * 0.25);
+            switch(b, SOURCE_SCENE, "SCENE", self.source == Source::Scene, pair.clone(), m.scale);
+            switch(b, SOURCE_VIEWER, "VIEWER", self.source == Source::Viewer, pair, m.scale);
         });
     }
 
-    fn tab_bar(&self, b: Build<'_>) {
-        // Stated rather than derived from the children: a stack does not size
-        // to what is inside it, so a panel without a height is a panel of no
-        // height, and its children draw over whatever came after it.
-        let h = 2.0 * ROW_H + 3.0 * 4.0;
-        fairlightui_widgets::panel_with(b, Style::stack().h(h), false, |b| {
-            b.child(Node::new(Style::column().pin(4.0).gap(4.0)), |b| {
+    fn tab_bar(&self, b: Build<'_>, m: Metrics) {
+        // The height is stated rather than derived from the children: a stack
+        // does not size to what is inside it, so a panel without a height is a
+        // panel of no height and its children draw over what came after it.
+        fairlightui_widgets::panel_with(b, Style::stack().h(m.tabs_h()), false, |b| {
+            b.child(Node::new(Style::column().pin(m.tight).gap(m.tight)), |b| {
                 for pair in Tab::ALL.chunks(2) {
-                    b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
-                        for tab in pair {
-                            let i = Tab::ALL.iter().position(|t| t == tab).expect("a tab");
-                            switch(
-                                b,
-                                tab_id(i),
-                                tab.name(),
-                                *tab == self.tab,
-                                Style::stack().grow(1.0),
-                            );
-                        }
-                    });
+                    b.child(
+                        Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)),
+                        |b| {
+                            for tab in pair {
+                                let i =
+                                    Tab::ALL.iter().position(|t| t == tab).expect("a tab");
+                                switch(
+                                    b,
+                                    tab_id(i),
+                                    tab.name(),
+                                    *tab == self.tab,
+                                    Style::stack().grow(1.0),
+                                    m.scale,
+                                );
+                            }
+                        },
+                    );
                 }
             });
         });
     }
 
     /// The six switches, and what is left when they are off.
-    fn shading_page(&self, b: Build<'_>) {
+    fn shading_page(&self, b: Build<'_>, m: Metrics) {
         for row in 0..2 {
-            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+            b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
                 for col in 0..3 {
                     let i = row * 3 + col;
-                    switch(b, layer_id(i), LAYERS[i].0, self.layers[i], Style::stack().grow(1.0));
+                    switch(b, layer_id(i), LAYERS[i].0, self.layers[i], Style::stack().grow(1.0), m.scale);
                 }
             });
         }
-        b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
-            switch(b, ALL_ON, "ALL", false, Style::stack().grow(1.0));
-            switch(b, ALL_OFF, "NONE", false, Style::stack().grow(1.0));
+        b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
+            switch(b, ALL_ON, "ALL", false, Style::stack().grow(1.0), m.scale);
+            switch(b, ALL_OFF, "NONE", false, Style::stack().grow(1.0), m.scale);
         });
         // Says what is missing, from the descriptions the table already
         // carries. All off is not flat paint: with no key and no ambient there
@@ -760,7 +848,7 @@ impl Inspector {
             Style::stack().grow(1.0),
             TextSpec {
                 text: caption,
-                font: theme::label_font(7.0),
+                font: theme::label_font(m.label * 0.9),
                 ..Default::default()
             },
             theme::TEXT_LABEL,
@@ -768,7 +856,7 @@ impl Inspector {
     }
 
     /// Every [`Param`] belonging to the open tab, in the table's order.
-    fn rig_page(&self, b: Build<'_>) {
+    fn rig_page(&self, b: Build<'_>, m: Metrics) {
         for (i, p) in PARAMS.iter().enumerate() {
             if p.tab != self.tab {
                 continue;
@@ -782,44 +870,44 @@ impl Inspector {
                     value: p.normalized(&self.rig),
                     min: p.min,
                     max: p.max,
-                    scale: 1.0,
+                    scale: m.scale,
                 },
             );
         }
         if self.tab == Tab::FillTone {
-            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
-                switch(b, NORMALIZE, "NORMALIZE", false, Style::stack().grow(1.0));
+            b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
+                switch(b, NORMALIZE, "NORMALIZE", false, Style::stack().grow(1.0), m.scale);
             });
         }
         b.leaf(Node::new(Style::stack().grow(1.0)));
     }
 
-    fn footer(&self, b: Build<'_>) {
-        b.child(Node::new(Style::column().gap(4.0)), |b| {
-            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
-                label(b, "ZOOM", 7.0, true);
+    fn footer(&self, b: Build<'_>, m: Metrics) {
+        b.child(Node::new(Style::column().gap(m.tight)), |b| {
+            b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
+                label(b, "ZOOM", m.label, true);
                 b.leaf(Node::new(Style::stack().grow(1.0)));
-                switch(b, ZOOM_OUT, "-", false, Style::stack().w(24.0));
+                switch(b, ZOOM_OUT, "-", false, Style::stack().w(m.row), m.scale);
                 b.leaf(Node::text(
-                    Style::stack().w(54.0),
+                    Style::stack().w(m.w * 0.22),
                     TextSpec {
                         text: format!("{:.0}%", self.zoom * 100.0).into(),
-                        font: theme::label_font(8.0).weight(700),
+                        font: theme::label_font(m.label * 1.1).weight(700),
                         align: TextAlign::Center,
                         valign: TextValign::Center,
                         ..Default::default()
                     },
                     theme::TEXT_LABEL,
                 ));
-                switch(b, ZOOM_IN, "+", false, Style::stack().w(24.0));
+                switch(b, ZOOM_IN, "+", false, Style::stack().w(m.row), m.scale);
             });
-            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
-                switch(b, ZOOM_FIT, "FIT", false, Style::stack().grow(1.0));
-                switch(b, ZOOM_ONE, "1:1", false, Style::stack().grow(1.0));
+            b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
+                switch(b, ZOOM_FIT, "FIT", false, Style::stack().grow(1.0), m.scale);
+                switch(b, ZOOM_ONE, "1:1", false, Style::stack().grow(1.0), m.scale);
             });
-            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
-                switch(b, RESET_RIG, "RESET RIG", false, Style::stack().grow(1.0));
-                switch(b, PRINT_RIG, "PRINT RIG", false, Style::stack().grow(1.0));
+            b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
+                switch(b, RESET_RIG, "RESET RIG", false, Style::stack().grow(1.0), m.scale);
+                switch(b, PRINT_RIG, "PRINT RIG", false, Style::stack().grow(1.0), m.scale);
             });
         });
     }
@@ -830,8 +918,11 @@ impl Inspector {
 /// the control looks like or says about itself.
 ///
 /// [`switch`]: fairlightui_widgets::switch
-fn switch(b: Build<'_>, id: Id, text: &'static str, on: bool, style: Style) {
-    fairlightui_widgets::switch(b, id, text, on, style);
+fn switch(b: Build<'_>, id: Id, text: &'static str, on: bool, style: Style, scale: f32) {
+    fairlightui_widgets::switch(
+        b,
+        fairlightui_widgets::Switch { id, text: text.into(), on, style, scale },
+    );
 }
 
 fn label(b: Build<'_>, text: &'static str, size: f32, bold: bool) {
@@ -922,11 +1013,60 @@ mod tests {
         assert_eq!(i.lighting().exposure, 2.0);
     }
 
+    /// Every font size the sidebar draws, at a given scale.
+    fn font_sizes(ui: f32) -> Vec<f32> {
+        let i = Inspector { ui, tab: Tab::Occlusion, ..Inspector::default() };
+        let (w, h) = i.window((400, 200));
+        let chrome = i.chrome(Size::new(w as f32, h as f32), &mut FixedMetrics::default());
+        let mut out: Vec<f32> = chrome
+            .display
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Text { spec, .. } => Some(spec.font.size),
+                _ => None,
+            })
+            .collect();
+        out.sort_by(f32::total_cmp);
+        out.dedup();
+        out
+    }
+
+    #[test]
+    fn a_ui_scale_moves_every_size_in_the_sidebar_together() {
+        // Including the text, which is the half that goes wrong silently:
+        // `switch` and `stacked_slider` are written against a seven-pixel font
+        // and take the multiple as a parameter, so a sidebar that scaled its
+        // boxes and not its `scale` grows buttons with the same small labels
+        // in them. It did, and this is what caught it.
+        let one = Inspector { ui: 1.0, ..Inspector::default() };
+        let two = Inspector { ui: 2.0, ..Inspector::default() };
+        assert_eq!(two.sidebar_w(), 2.0 * one.sidebar_w());
+        assert_eq!(two.min_h(), 2.0 * one.min_h());
+
+        let (small, large) = (font_sizes(1.0), font_sizes(2.0));
+        assert!(small.len() >= 3, "only {small:?} in the sidebar");
+        assert_eq!(small.len(), large.len(), "{small:?} against {large:?}");
+        for (a, b) in small.iter().zip(&large) {
+            assert!((b - a * 2.0).abs() < 1e-3, "{a} did not double: {small:?} {large:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_in_the_sidebar_is_too_small_to_read() {
+        // The complaint that produced the scale in the first place. Seven
+        // logical pixels is the compressor's caption size, and a plugin panel
+        // packed to fit can afford it where a tool's controls cannot.
+        for size in font_sizes(1.0) {
+            assert!(size >= 9.0, "a {size}px label is chrome nobody can read");
+        }
+    }
+
     #[test]
     fn the_canvas_is_the_window_less_the_sidebar_and_all_of_it_when_hidden() {
         let mut i = Inspector::default();
         let w = Size::new(1088.0, 420.0);
-        assert_eq!(i.canvas(w), Rect::new(0.0, 0.0, 1088.0 - SIDEBAR_W, 420.0));
+        assert_eq!(i.canvas(w), Rect::new(0.0, 0.0, 1088.0 - i.sidebar_w(), 420.0));
         i.shown = false;
         assert_eq!(i.canvas(w), Rect::new(0.0, 0.0, 1088.0, 420.0));
     }
@@ -934,9 +1074,10 @@ mod tests {
     #[test]
     fn the_window_opens_wide_enough_for_the_sidebar_and_the_scene() {
         let i = Inspector::default();
-        assert_eq!(i.window((840, 408)), (840 + SIDEBAR_W as u32, 420));
+        let w = 840 + i.sidebar_w() as u32;
+        assert_eq!(i.window((840, 408)), (w, i.min_h() as u32));
         // A tall scene is not cropped to make room for controls that fit.
-        assert_eq!(i.window((840, 900)), (840 + SIDEBAR_W as u32, 900));
+        assert_eq!(i.window((840, 900)), (w, 900));
     }
 
     #[test]
@@ -945,11 +1086,14 @@ mod tests {
         // canvas would place the scene under the controls.
         let i = Inspector::default();
         let natural = Size::new(400.0, 200.0);
-        let canvas = i.canvas(Size::new(648.0, 420.0));
+        // A window sized so the canvas is exactly the scene, which is what
+        // `window` computes and the viewer opens at.
+        let canvas = i.canvas(Size::new(natural.w + i.sidebar_w(), 420.0));
+        assert_eq!(canvas.w, natural.w);
         let f = i.fit(natural, canvas, 1.0);
         let c = f.content(natural);
         assert_eq!(c.w, 400.0);
-        assert_eq!(c.x, 0.0, "a 400px scene in a 400px canvas is flush with it");
+        assert_eq!(c.x, 0.0, "a scene the width of its canvas is flush with it");
         assert_eq!(c.y, 110.0);
     }
 
@@ -961,7 +1105,7 @@ mod tests {
         // to keep meaning the same thing.
         let i = Inspector::default();
         let natural = Size::new(400.0, 200.0);
-        let canvas = i.canvas(Size::new(648.0, 420.0));
+        let canvas = i.canvas(Size::new(natural.w + i.sidebar_w(), 420.0));
         assert_eq!(i.fit(natural, canvas, 1.0).scale, 1.0);
         assert_eq!(i.fit(natural, canvas, 2.0).scale, 2.0);
     }
@@ -981,9 +1125,11 @@ mod tests {
         assert!(text.contains("exposure = 1\n"), "{text}");
     }
 
-    /// A canvas the size the demo opens with, for the controls that need one.
+    /// The canvas the demo opens with, for the controls that need one.
     fn canvas() -> Rect {
-        Inspector::default().canvas(Size::new(1088.0, 420.0))
+        let i = Inspector::default();
+        let (w, h) = i.window((natural().w as u32, natural().h as u32));
+        i.canvas(Size::new(w as f32, h as f32))
     }
 
     fn natural() -> Size {
@@ -1089,7 +1235,7 @@ mod tests {
         // FIT is not on the ladder: it lands where the window puts it, and a
         // step from there goes to the next rung past it.
         press(&mut i, ZOOM_FIT);
-        assert_eq!(i.zoom, 840.0 / natural().w);
+        assert_eq!(i.zoom, canvas().w / natural().w);
         press(&mut i, ZOOM_ONE);
         assert_eq!(i.zoom, 1.0);
     }
