@@ -86,7 +86,11 @@ impl DisplayInfo {
             DisplayInfo::Edr { potential, current } => (potential, current),
             DisplayInfo::Windows { hdr_active: false, .. } => (1.0, 1.0),
             DisplayInfo::Windows { max_nits, max_full_frame_nits, sdr_white_nits, .. } => {
-                if !(sdr_white_nits > 0.0) || !sdr_white_nits.is_finite() {
+                // Finite first, and then positive, which is the order the doc
+                // comment says it in. The other way round needs `!(x > 0.0)`
+                // rather than `x <= 0.0` to catch a NaN, and a negated
+                // comparison on a partial order is a thing to read twice.
+                if !sdr_white_nits.is_finite() || sdr_white_nits <= 0.0 {
                     return (1.0, 1.0);
                 }
                 (max_nits / sdr_white_nits, max_full_frame_nits / sdr_white_nits)

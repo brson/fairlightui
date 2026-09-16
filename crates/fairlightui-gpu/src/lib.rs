@@ -155,7 +155,7 @@ globals! {
 // struct's size is a multiple of its alignment, and this one aligns to sixteen
 // because it contains vectors. Adding a field without a pad fails to compile
 // rather than failing to bind.
-const _: () = assert!(std::mem::size_of::<Globals>() % 16 == 0);
+const _: () = assert!(std::mem::size_of::<Globals>().is_multiple_of(16));
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
@@ -1968,7 +1968,7 @@ impl Renderer {
         // Whether this frame blooms is a property of the rig, so it can change
         // between frames at one size; the chain is allocated either way and
         // this only decides whether the passes run over it.
-        let bloom = (frame.lighting.bloom_strength > 0.0).then(|| targets.bloom.as_slice());
+        let bloom = (frame.lighting.bloom_strength > 0.0).then_some(targets.bloom.as_slice());
 
         let bind = |label, slot3: &wgpu::TextureView, device: &wgpu::Device, layout, sampler| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1977,11 +1977,11 @@ impl Renderer {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&albedo),
+                        resource: wgpu::BindingResource::TextureView(albedo),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&gbuffer),
+                        resource: wgpu::BindingResource::TextureView(gbuffer),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -1993,11 +1993,11 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: wgpu::BindingResource::TextureView(&material),
+                        resource: wgpu::BindingResource::TextureView(material),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
-                        resource: wgpu::BindingResource::TextureView(&emission),
+                        resource: wgpu::BindingResource::TextureView(emission),
                     },
                     wgpu::BindGroupEntry {
                         binding: 6,
@@ -2008,8 +2008,8 @@ impl Renderer {
         };
         // The deferred pass writes `lit`, so it binds `albedo` in that slot and
         // never samples it; the output pass reads `lit` and writes elsewhere.
-        let deferred_bind = bind("deferred", &albedo, &self.device, &self.tex_layout, &self.sampler);
-        let output_bind = bind("output", &lit, &self.device, &self.tex_layout, &self.sampler);
+        let deferred_bind = bind("deferred", albedo, &self.device, &self.tex_layout, &self.sampler);
+        let output_bind = bind("output", lit, &self.device, &self.tex_layout, &self.sampler);
 
         let mut enc = self.device.create_command_encoder(&Default::default());
 
@@ -2022,13 +2022,13 @@ impl Renderer {
                 label: Some("rects"),
                 color_attachments: &[
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &albedo,
+                        view: albedo,
                         depth_slice: None,
                         resolve_target: None,
                         ops: clear,
                     }),
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &gbuffer,
+                        view: gbuffer,
                         depth_slice: None,
                         resolve_target: None,
                         // Elevation and roughness clear to zero; `dim` clears
@@ -2046,13 +2046,13 @@ impl Renderer {
                         },
                     }),
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &material,
+                        view: material,
                         depth_slice: None,
                         resolve_target: None,
                         ops: clear,
                     }),
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &emission,
+                        view: emission,
                         depth_slice: None,
                         resolve_target: None,
                         // A pixel nothing drew makes no light. The lens factor
@@ -2116,7 +2116,7 @@ impl Renderer {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("grain"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &aniso,
+                    view: aniso,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -2166,7 +2166,7 @@ impl Renderer {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("deferred"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &lit,
+                    view: lit,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -2190,7 +2190,7 @@ impl Renderer {
             // rather than clears, because it adds into what is already there.
             let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, &wgpu::TextureView, bool)> =
                 Vec::with_capacity(levels.len() * 2);
-            steps.push((&self.bloom_cut_pipeline, &lit, &levels[0], false));
+            steps.push((&self.bloom_cut_pipeline, lit, &levels[0], false));
             for i in 0..levels.len() - 1 {
                 steps.push((&self.bloom_down_pipeline, &levels[i], &levels[i + 1], false));
             }
@@ -2198,7 +2198,7 @@ impl Renderer {
             for i in (0..levels.len() - 1).rev() {
                 steps.push((&self.bloom_up_pipeline, &levels[i + 1], &levels[i], true));
             }
-            steps.push((&self.bloom_add_pipeline, &levels[0], &lit, true));
+            steps.push((&self.bloom_add_pipeline, &levels[0], lit, true));
 
             for (pipeline, source, target, additive) in steps {
                 let group = bind("bloom", source, &self.device, &self.tex_layout, &self.sampler);
