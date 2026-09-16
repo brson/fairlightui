@@ -1,0 +1,776 @@
+//! The viewer's own control surface: the rig, the shading, and the zoom.
+//!
+//! A scene of its own, laid out at the window's logical size, lit by its own
+//! rig and composited over the scene being viewed. The canvas is not drawn at
+//! all -- the renderer leaves alpha at zero where nothing was drawn, so the
+//! hole is the absence of geometry and needs no clip and no mask.
+//!
+//! Two rigs is the point rather than an implementation detail. Switch every
+//! layer of the scene's shading off and the sidebar is still lit well enough
+//! to switch them back on, because it was never lit by the rig being edited.
+//!
+//! See `botdocs/proposal-viewer-inspector.md` for the design and what was
+//! rejected on the way.
+
+use fairlightui_core::prelude::*;
+use fairlightui_core::text::TextMeasure;
+use fairlightui_io::Scene;
+use fairlightui_widgets::{theme, Build, StackedSlider};
+
+/// Logical pixels of sidebar.
+///
+/// Wide enough for a stacked slider to hold its longest name and its readout
+/// on one line, and narrow enough to leave a useful canvas beside an 840-pixel
+/// scene on a 1088-pixel window.
+pub const SIDEBAR_W: f32 = 248.0;
+
+/// The shortest window the sidebar's own contents fit in.
+///
+/// Also the window's minimum inner height, so it cannot be dragged into a
+/// shape the sidebar was not laid out for.
+pub const MIN_H: f32 = 420.0;
+
+/// The narrowest canvas worth calling one, for the minimum inner width.
+const MIN_CANVAS_W: f32 = 160.0;
+
+const PAD: f32 = 10.0;
+const GAP: f32 = 8.0;
+const ROW_H: f32 = 20.0;
+
+/// Which page of controls the sidebar is showing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tab {
+    /// The six switches: what each layer of the chain is contributing.
+    #[default]
+    Shading,
+    Key,
+    FillTone,
+    Occlusion,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 4] = [Tab::Shading, Tab::Key, Tab::FillTone, Tab::Occlusion];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Shading => "SHADING",
+            Tab::Key => "KEY",
+            Tab::FillTone => "FILL & TONE",
+            Tab::Occlusion => "OCCLUSION & BLOOM",
+        }
+    }
+}
+
+/// Where the rig being drawn comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Source {
+    /// The scene's own, whatever it is this frame. The sidebar shows it and
+    /// tracks it, so a document that animates its rig moves the sliders.
+    #[default]
+    Scene,
+    /// The sidebar's stored rig, which the scene's no longer overwrites.
+    Viewer,
+}
+
+/// The layers of the shading chain, each switchable on its own.
+///
+/// Every one of them is a field of the rig rather than something invented
+/// here, so this is a control surface for the renderer and not a set of hooks
+/// put in for a screenshot. Zeroing is all a switch does, because every one of
+/// them is already a magnitude.
+///
+/// Note what happens with all six off: the frame goes dark rather than flat,
+/// because with no key and no ambient there is no light to return and only the
+/// things that make their own are left.
+pub const LAYERS: [(&str, &str); 6] = [
+    ("KEY", "the directional light"),
+    ("AMB", "the fill that stops a face going black"),
+    ("SPEC", "the sheen every dielectric has"),
+    ("RELIEF", "normals from the elevation field"),
+    ("AO", "occlusion in the creases"),
+    ("BLOOM", "glow past diffuse white"),
+];
+
+/// One numeric field of the rig, as a control and as a name.
+///
+/// The table is the only declaration. The sidebar's sliders, the tab each one
+/// appears on, `--rig`'s spelling and what PRINT writes all read it, so a
+/// field cannot be adjustable and unnameable, or named two ways.
+pub struct Param {
+    /// As the `.fui` `lighting` block spells it, so what PRINT writes can be
+    /// pasted into a document unedited. A test holds this to
+    /// `fairlightui_lang::schema::LIGHTING`.
+    pub name: &'static str,
+    pub label: &'static str,
+    pub unit: &'static str,
+    pub tab: Tab,
+    /// The ends of the slider. Deliberately wider than the plausible range in
+    /// both directions: a rig control that cannot be pushed past what is
+    /// sensible cannot show what sensible was protecting against.
+    pub min: f32,
+    pub max: f32,
+    pub get: fn(&Lighting) -> f32,
+    pub set: fn(&mut Lighting, f32),
+}
+
+/// Every numeric field of [`Lighting`], in the language's order.
+pub const PARAMS: [Param; 12] = [
+    Param {
+        name: "key_azimuth",
+        label: "AZIMUTH",
+        unit: "deg",
+        tab: Tab::Key,
+        // The whole circle. An azimuth near zero throws every shadow straight
+        // down the screen and reads as a uniform darkening rather than as
+        // relief, which is what the studio rig's -25 is off-axis to avoid.
+        min: -180.0,
+        max: 180.0,
+        get: |l| l.key_azimuth_deg,
+        set: |l, v| l.key_azimuth_deg = v,
+    },
+    Param {
+        name: "key_elevation",
+        label: "ELEVATION",
+        unit: "deg",
+        tab: Tab::Key,
+        // 90 is head-on, which flattens every bevel and casts no shadow at
+        // all -- a thing worth being able to see rather than a range to guard.
+        min: 0.0,
+        max: 90.0,
+        get: |l| l.key_elevation_deg,
+        set: |l, v| l.key_elevation_deg = v,
+    },
+    Param {
+        name: "key_intensity",
+        label: "INTENSITY",
+        unit: "x",
+        tab: Tab::Key,
+        min: 0.0,
+        max: 4.0,
+        get: |l| l.key_intensity,
+        set: |l, v| l.key_intensity = v,
+    },
+    Param {
+        name: "ambient",
+        label: "AMBIENT",
+        unit: "x",
+        tab: Tab::FillTone,
+        // Past 1 the fill exceeds the key and nothing reads as lit from
+        // anywhere.
+        min: 0.0,
+        max: 1.0,
+        get: |l| l.ambient,
+        set: |l, v| l.ambient = v,
+    },
+    Param {
+        name: "exposure",
+        label: "EXPOSURE",
+        unit: "x",
+        tab: Tab::FillTone,
+        min: 0.0,
+        max: 4.0,
+        get: |l| l.exposure,
+        set: |l, v| l.exposure = v,
+    },
+    Param {
+        name: "specular",
+        label: "SPECULAR",
+        unit: "x",
+        tab: Tab::FillTone,
+        // 1 is the material's own response; above it is a diagnostic rather
+        // than a look.
+        min: 0.0,
+        max: 2.0,
+        get: |l| l.specular,
+        set: |l, v| l.specular = v,
+    },
+    Param {
+        name: "relief",
+        label: "RELIEF",
+        unit: "x",
+        tab: Tab::FillTone,
+        // 0 is the toolkit's central claim switched off: every normal faces
+        // front and what is left is what a painted UI would have had.
+        min: 0.0,
+        max: 2.0,
+        get: |l| l.relief,
+        set: |l, v| l.relief = v,
+    },
+    Param {
+        name: "ao_strength",
+        label: "AO STRENGTH",
+        unit: "x",
+        tab: Tab::Occlusion,
+        min: 0.0,
+        max: 2.0,
+        get: |l| l.ao_strength,
+        set: |l, v| l.ao_strength = v,
+    },
+    Param {
+        name: "ao_radius",
+        label: "AO RADIUS",
+        unit: "px",
+        tab: Tab::Occlusion,
+        min: 0.0,
+        max: 12.0,
+        get: |l| l.ao_radius,
+        set: |l, v| l.ao_radius = v,
+    },
+    Param {
+        name: "bloom_strength",
+        label: "BLOOM",
+        unit: "x",
+        tab: Tab::Occlusion,
+        min: 0.0,
+        max: 1.0,
+        get: |l| l.bloom_strength,
+        set: |l, v| l.bloom_strength = v,
+    },
+    Param {
+        name: "bloom_threshold",
+        label: "THRESHOLD",
+        unit: "x",
+        tab: Tab::Occlusion,
+        // 1 is where no ordinary albedo can reach, so only emitters and
+        // glints bloom. Below it, paint does.
+        min: 0.0,
+        max: 4.0,
+        get: |l| l.bloom_threshold,
+        set: |l, v| l.bloom_threshold = v,
+    },
+    Param {
+        name: "bloom_radius",
+        label: "BLOOM RADIUS",
+        unit: "px",
+        tab: Tab::Occlusion,
+        min: 0.0,
+        max: 64.0,
+        get: |l| l.bloom_radius,
+        set: |l, v| l.bloom_radius = v,
+    },
+];
+
+impl Param {
+    /// Where this field sits on its slider, 0 to 1.
+    pub fn normalized(&self, rig: &Lighting) -> f32 {
+        ((self.get)(rig) - self.min) / (self.max - self.min)
+    }
+
+    /// Write the value a normalized position names.
+    pub fn apply(&self, rig: &mut Lighting, normalized: f32) {
+        (self.set)(rig, self.min + normalized.clamp(0.0, 1.0) * (self.max - self.min));
+    }
+}
+
+/// The zooms the `-` and `+` buttons step between.
+///
+/// A ladder rather than a slider, because the zooms that matter are exact: 1:1
+/// is the size the scene was authored at, and 2 and 4 are where a glyph's
+/// outline and a bevel's ramp can be counted in pixels. A slider reaches 0.98
+/// and says nothing about it.
+pub const ZOOMS: [f32; 11] = [0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
+
+pub fn tab_id(i: usize) -> Id {
+    Id::new("fl.tab").indexed(i)
+}
+
+pub fn layer_id(i: usize) -> Id {
+    Id::new("fl.layer").indexed(i)
+}
+
+pub fn param_id(i: usize) -> Id {
+    Id::new("fl.param").indexed(i)
+}
+
+pub const SOURCE_SCENE: Id = Id::new("fl.source.scene");
+pub const SOURCE_VIEWER: Id = Id::new("fl.source.viewer");
+pub const ALL_ON: Id = Id::new("fl.layers.on");
+pub const ALL_OFF: Id = Id::new("fl.layers.off");
+pub const NORMALIZE: Id = Id::new("fl.normalize");
+pub const ZOOM_OUT: Id = Id::new("fl.zoom.out");
+pub const ZOOM_IN: Id = Id::new("fl.zoom.in");
+pub const ZOOM_FIT: Id = Id::new("fl.zoom.fit");
+pub const ZOOM_ONE: Id = Id::new("fl.zoom.one");
+pub const RESET_RIG: Id = Id::new("fl.rig.reset");
+pub const PRINT_RIG: Id = Id::new("fl.rig.print");
+
+/// The sidebar's state: everything the viewer knows that the scene does not.
+pub struct Inspector {
+    pub tab: Tab,
+    pub source: Source,
+    /// The rig the sliders show. While [`Source::Scene`] it is overwritten
+    /// from the scene every frame, which is what makes adopting it seamless:
+    /// flipping to [`Source::Viewer`] starts exactly where the scene was.
+    pub rig: Lighting,
+    /// One flag per entry in [`LAYERS`].
+    pub layers: [bool; LAYERS.len()],
+    /// Scene pixels per logical pixel. Not a fit: the window no longer
+    /// decides this.
+    pub zoom: f32,
+    /// How far the canvas has been dragged from centred, in logical pixels.
+    pub pan: Point,
+    /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
+    pub shown: bool,
+}
+
+impl Default for Inspector {
+    fn default() -> Self {
+        Inspector {
+            tab: Tab::default(),
+            source: Source::default(),
+            rig: Lighting::STUDIO,
+            layers: [true; LAYERS.len()],
+            zoom: 1.0,
+            pan: Point::new(0.0, 0.0),
+            shown: true,
+        }
+    }
+}
+
+impl Inspector {
+    /// Take note of the rig the scene just asked for.
+    ///
+    /// The one line that makes the two sources work: while following, the
+    /// stored rig is the scene's, so the sliders show what is actually being
+    /// drawn and a drag on one starts from it. While overriding, the scene's
+    /// is ignored entirely.
+    pub fn observe(&mut self, scene: Lighting) {
+        if self.source == Source::Scene {
+            self.rig = scene;
+        }
+    }
+
+    /// The rig to draw the scene with: the one in force, switched.
+    pub fn lighting(&self) -> Lighting {
+        self.switched(self.rig)
+    }
+
+    /// `rig` with the switched-off layers zeroed.
+    ///
+    /// Zero rather than a flag beside it, because every one of these is
+    /// already a magnitude -- there is nothing to add to the renderer to make
+    /// them switchable, which is the point. Zeroing what is in force rather
+    /// than what the studio rig holds is what lets a switch work without
+    /// adopting the rig at all.
+    pub fn switched(&self, rig: Lighting) -> Lighting {
+        let on = |i: usize, v: f32| if self.layers[i] { v } else { 0.0 };
+        Lighting {
+            key_intensity: on(0, rig.key_intensity),
+            ambient: on(1, rig.ambient),
+            specular: on(2, rig.specular),
+            relief: on(3, rig.relief),
+            ao_strength: on(4, rig.ao_strength),
+            bloom_strength: on(5, rig.bloom_strength),
+            ..rig
+        }
+    }
+
+    /// Logical pixels of sidebar, which is none when it is hidden.
+    pub fn sidebar_w(&self) -> f32 {
+        if self.shown { SIDEBAR_W } else { 0.0 }
+    }
+
+    /// What is left of a `window` for the scene, in the same units.
+    pub fn canvas(&self, window: Size) -> Rect {
+        Rect::new(0.0, 0.0, (window.w - self.sidebar_w()).max(0.0), window.h)
+    }
+
+    /// Where the scene lands, given the canvas in the units being drawn in.
+    ///
+    /// `unit` is physical pixels per logical one, so a fit at zoom 1 puts one
+    /// scene pixel on one *logical* pixel and the scene is the same size on
+    /// any display. Inspecting physical pixels is what a zoom of 4 is for.
+    pub fn fit(&self, natural: Size, canvas: Rect, unit: f32) -> Fit {
+        let area = Rect::new(
+            canvas.x * unit,
+            canvas.y * unit,
+            canvas.w * unit,
+            canvas.h * unit,
+        );
+        let f = Fit::within(natural, area, self.zoom * unit);
+        Fit { dx: f.dx + self.pan.x * unit, dy: f.dy + self.pan.y * unit, ..f }
+    }
+
+    /// The window that holds a scene of this size and the controls beside it.
+    ///
+    /// The scene still decides its own half: `Args::target` answers how big
+    /// the scene is and this adds the furniture, so a scene opens at the size
+    /// it was designed for whether or not there is a sidebar.
+    pub fn window(&self, scene: (u32, u32)) -> (u32, u32) {
+        (scene.0 + self.sidebar_w() as u32, scene.1.max(MIN_H as u32))
+    }
+
+    /// The smallest window the sidebar can be drawn in.
+    pub fn min_window(&self) -> (u32, u32) {
+        ((self.sidebar_w() + MIN_CANVAS_W) as u32, MIN_H as u32)
+    }
+
+    /// The rig as a `lighting` block, ready to paste into a `.fui`.
+    pub fn print(&self) -> String {
+        let mut s = String::from("lighting {\n");
+        for p in &PARAMS {
+            let v = (p.get)(&self.rig);
+            let unit = match p.unit {
+                "deg" => "deg",
+                "px" => "px",
+                _ => "",
+            };
+            s.push_str(&format!("    {} = {}{}\n", p.name, round(v), unit));
+        }
+        s.push_str("}\n");
+        s
+    }
+}
+
+/// Three decimals, without the trailing zeros that make a block unreadable.
+fn round(v: f32) -> String {
+    let s = format!("{:.3}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-" { "0".to_string() } else { s.to_string() }
+}
+
+// --- the scene the sidebar is ----------------------------------------------
+
+impl Inspector {
+    /// Build the chrome for a window of `window` logical pixels.
+    ///
+    /// Everything but the sidebar is left undrawn, which is the canvas.
+    pub fn chrome(&self, window: Size, metrics: &mut dyn TextMeasure) -> Scene {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().fill().align(Align::Stretch)), |b| {
+            // The canvas: a box that reserves the space and paints nothing.
+            // The layout engine sizes the sidebar against it, and the
+            // renderer leaves alpha at zero over it.
+            b.leaf(Node::new(Style::stack().grow(1.0)));
+            if self.shown {
+                self.sidebar(b);
+            }
+        });
+        let l = layout::solve(tree, window, metrics);
+        // The studio rig, always. The whole reason the chrome is a second
+        // scene is that it stays legible when the rig being edited does not.
+        Scene::new(display::flatten(tree, &l), theme::standard_materials(), Lighting::STUDIO)
+    }
+
+    fn sidebar(&self, b: Build<'_>) {
+        b.child(
+            Node::fill(Style::stack().w(SIDEBAR_W), theme::BG_BACKDROP)
+                .material(theme::material::PLASTIC),
+            |b| {
+                b.child(Node::new(Style::column().pin(PAD).gap(GAP)), |b| {
+                    self.source_row(b);
+                    self.tab_bar(b);
+                    // Clipped: a window shorter than the sidebar was laid out
+                    // for truncates the page rather than spilling sliders over
+                    // the canvas.
+                    fairlightui_widgets::panel_with(
+                        b,
+                        Style::stack().grow(1.0).clip(),
+                        true,
+                        |b| {
+                            b.child(Node::new(Style::column().pin(GAP).gap(GAP)), |b| {
+                                match self.tab {
+                                    Tab::Shading => self.shading_page(b),
+                                    _ => self.rig_page(b),
+                                }
+                            });
+                        },
+                    );
+                    self.footer(b);
+                });
+            },
+        );
+    }
+
+    fn source_row(&self, b: Build<'_>) {
+        b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+            label(b, "RIG", 7.0, true);
+            b.leaf(Node::new(Style::stack().grow(1.0)));
+            let pair = Style::stack().w(62.0);
+            switch(b, SOURCE_SCENE, "SCENE", self.source == Source::Scene, pair.clone());
+            switch(b, SOURCE_VIEWER, "VIEWER", self.source == Source::Viewer, pair);
+        });
+    }
+
+    fn tab_bar(&self, b: Build<'_>) {
+        // Stated rather than derived from the children: a stack does not size
+        // to what is inside it, so a panel without a height is a panel of no
+        // height, and its children draw over whatever came after it.
+        let h = 2.0 * ROW_H + 3.0 * 4.0;
+        fairlightui_widgets::panel_with(b, Style::stack().h(h), false, |b| {
+            b.child(Node::new(Style::column().pin(4.0).gap(4.0)), |b| {
+                for pair in Tab::ALL.chunks(2) {
+                    b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+                        for tab in pair {
+                            let i = Tab::ALL.iter().position(|t| t == tab).expect("a tab");
+                            switch(
+                                b,
+                                tab_id(i),
+                                tab.name(),
+                                *tab == self.tab,
+                                Style::stack().grow(1.0),
+                            );
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    /// The six switches, and what is left when they are off.
+    fn shading_page(&self, b: Build<'_>) {
+        for row in 0..2 {
+            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+                for col in 0..3 {
+                    let i = row * 3 + col;
+                    switch(b, layer_id(i), LAYERS[i].0, self.layers[i], Style::stack().grow(1.0));
+                }
+            });
+        }
+        b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+            switch(b, ALL_ON, "ALL", false, Style::stack().grow(1.0));
+            switch(b, ALL_OFF, "NONE", false, Style::stack().grow(1.0));
+        });
+        // Says what is missing, from the descriptions the table already
+        // carries. All off is not flat paint: with no key and no ambient there
+        // is no light at all, and what is left is only what makes its own.
+        let off: Vec<usize> = (0..LAYERS.len()).filter(|i| !self.layers[*i]).collect();
+        let caption: Str = match off.as_slice() {
+            [] => "switch a layer off to see what it was doing".into(),
+            [i] => format!("without {}", LAYERS[*i].1).into(),
+            _ if off.len() == LAYERS.len() => "no light at all; only what makes its own".into(),
+            _ => format!("{} layers off", off.len()).into(),
+        };
+        b.leaf(Node::text(
+            Style::stack().grow(1.0),
+            TextSpec {
+                text: caption,
+                font: theme::label_font(7.0),
+                ..Default::default()
+            },
+            theme::TEXT_LABEL,
+        ));
+    }
+
+    /// Every [`Param`] belonging to the open tab, in the table's order.
+    fn rig_page(&self, b: Build<'_>) {
+        for (i, p) in PARAMS.iter().enumerate() {
+            if p.tab != self.tab {
+                continue;
+            }
+            fairlightui_widgets::stacked_slider(
+                b,
+                StackedSlider {
+                    id: param_id(i),
+                    label: p.label.into(),
+                    unit: p.unit.into(),
+                    value: p.normalized(&self.rig),
+                    min: p.min,
+                    max: p.max,
+                    scale: 1.0,
+                },
+            );
+        }
+        if self.tab == Tab::FillTone {
+            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+                switch(b, NORMALIZE, "NORMALIZE", false, Style::stack().grow(1.0));
+            });
+        }
+        b.leaf(Node::new(Style::stack().grow(1.0)));
+    }
+
+    fn footer(&self, b: Build<'_>) {
+        b.child(Node::new(Style::column().gap(4.0)), |b| {
+            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+                label(b, "ZOOM", 7.0, true);
+                b.leaf(Node::new(Style::stack().grow(1.0)));
+                switch(b, ZOOM_OUT, "-", false, Style::stack().w(24.0));
+                b.leaf(Node::text(
+                    Style::stack().w(54.0),
+                    TextSpec {
+                        text: format!("{:.0}%", self.zoom * 100.0).into(),
+                        font: theme::label_font(8.0).weight(700),
+                        align: TextAlign::Center,
+                        valign: TextValign::Center,
+                        ..Default::default()
+                    },
+                    theme::TEXT_LABEL,
+                ));
+                switch(b, ZOOM_IN, "+", false, Style::stack().w(24.0));
+            });
+            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+                switch(b, ZOOM_FIT, "FIT", false, Style::stack().grow(1.0));
+                switch(b, ZOOM_ONE, "1:1", false, Style::stack().grow(1.0));
+            });
+            b.child(Node::new(Style::row().h(ROW_H).gap(4.0).align(Align::Stretch)), |b| {
+                switch(b, RESET_RIG, "RESET RIG", false, Style::stack().grow(1.0));
+                switch(b, PRINT_RIG, "PRINT RIG", false, Style::stack().grow(1.0));
+            });
+        });
+    }
+}
+
+/// A momentary button, or a latched one. Both are [`switch`], because what
+/// differs between them is what the caller does with the click and not what
+/// the control looks like or says about itself.
+///
+/// [`switch`]: fairlightui_widgets::switch
+fn switch(b: Build<'_>, id: Id, text: &'static str, on: bool, style: Style) {
+    fairlightui_widgets::switch(b, id, text, on, style);
+}
+
+fn label(b: Build<'_>, text: &'static str, size: f32, bold: bool) {
+    let font = if bold {
+        theme::label_font(size).weight(700).tracking(0.8)
+    } else {
+        theme::label_font(size)
+    };
+    b.leaf(Node::text(
+        Style::stack(),
+        TextSpec { text: text.into(), font, valign: TextValign::Center, ..Default::default() },
+        theme::TEXT_LABEL,
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_lang::schema;
+
+    #[test]
+    fn every_field_of_the_rig_is_reachable_and_spelled_as_the_language_spells_it() {
+        // A field added to `Lighting` and to the language and forgotten here
+        // fails, and so does one renamed in either place. That is the property
+        // worth having: the sidebar cannot drift from the rig it is a control
+        // surface for.
+        let ours: Vec<&str> = PARAMS.iter().map(|p| p.name).collect();
+        let theirs: Vec<&str> = schema::LIGHTING
+            .iter()
+            .map(|p| p.name.name())
+            // Not a field of the rig: a one-shot rebalance, and a button.
+            .filter(|n| *n != "normalize")
+            .collect();
+        assert_eq!(ours, theirs);
+    }
+
+    #[test]
+    fn every_param_is_on_a_tab_and_no_tab_is_empty() {
+        for tab in Tab::ALL {
+            let n = PARAMS.iter().filter(|p| p.tab == tab).count();
+            match tab {
+                // The switches live there instead.
+                Tab::Shading => assert_eq!(n, 0),
+                _ => assert!(n > 0, "{} has no controls", tab.name()),
+            }
+        }
+    }
+
+    #[test]
+    fn a_param_round_trips_through_its_slider() {
+        let mut rig = Lighting::STUDIO;
+        for p in &PARAMS {
+            let was = p.normalized(&rig);
+            assert!((0.0..=1.0).contains(&was), "{} sits at {was} on its slider", p.name);
+            p.apply(&mut rig, was);
+            assert!(
+                (p.normalized(&rig) - was).abs() < 1e-5,
+                "{} did not survive the trip",
+                p.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_layer_switch_zeroes_the_scenes_own_value_rather_than_the_studio_one() {
+        // The property that lets a switch work without adopting the rig: it
+        // multiplies what is in force rather than setting what STUDIO holds.
+        let scene = Lighting { ao_strength: 0.3, ambient: 0.5, ..Lighting::STUDIO };
+        let mut i = Inspector::default();
+        i.observe(scene);
+        assert_eq!(i.lighting().ao_strength, 0.3);
+        i.layers[4] = false;
+        assert_eq!(i.lighting().ao_strength, 0.0);
+        i.layers[4] = true;
+        assert_eq!(i.lighting().ao_strength, 0.3, "switching back invented a value");
+        assert_eq!(i.lighting().ambient, 0.5);
+    }
+
+    #[test]
+    fn the_stored_rig_follows_the_scene_until_the_source_is_the_viewer() {
+        let mut i = Inspector::default();
+        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
+        assert_eq!(i.rig.exposure, 2.0);
+        // Adopting starts exactly where the scene was, so nothing jumps.
+        i.source = Source::Viewer;
+        i.observe(Lighting { exposure: 3.0, ..Lighting::STUDIO });
+        assert_eq!(i.rig.exposure, 2.0);
+        assert_eq!(i.lighting().exposure, 2.0);
+    }
+
+    #[test]
+    fn the_canvas_is_the_window_less_the_sidebar_and_all_of_it_when_hidden() {
+        let mut i = Inspector::default();
+        let w = Size::new(1088.0, 420.0);
+        assert_eq!(i.canvas(w), Rect::new(0.0, 0.0, 1088.0 - SIDEBAR_W, 420.0));
+        i.shown = false;
+        assert_eq!(i.canvas(w), Rect::new(0.0, 0.0, 1088.0, 420.0));
+    }
+
+    #[test]
+    fn the_window_opens_wide_enough_for_the_sidebar_and_the_scene() {
+        let i = Inspector::default();
+        assert_eq!(i.window((840, 408)), (840 + SIDEBAR_W as u32, 420));
+        // A tall scene is not cropped to make room for controls that fit.
+        assert_eq!(i.window((840, 900)), (840 + SIDEBAR_W as u32, 900));
+    }
+
+    #[test]
+    fn a_scene_at_one_to_one_sits_at_the_canvass_origin_not_the_windows() {
+        // The bug `Fit::within` exists to prevent: a fit that ignored the
+        // canvas would place the scene under the controls.
+        let i = Inspector::default();
+        let natural = Size::new(400.0, 200.0);
+        let canvas = i.canvas(Size::new(648.0, 420.0));
+        let f = i.fit(natural, canvas, 1.0);
+        let c = f.content(natural);
+        assert_eq!(c.w, 400.0);
+        assert_eq!(c.x, 0.0, "a 400px scene in a 400px canvas is flush with it");
+        assert_eq!(c.y, 110.0);
+    }
+
+    #[test]
+    fn a_zoom_of_one_means_one_logical_pixel_whatever_the_display_scale() {
+        // Today's viewer is accidentally right about this -- it fits to the
+        // physical size, so a 2x display draws the scene at 2x and it looks
+        // correct. Once the scale is a number rather than an accident, it has
+        // to keep meaning the same thing.
+        let i = Inspector::default();
+        let natural = Size::new(400.0, 200.0);
+        let canvas = i.canvas(Size::new(648.0, 420.0));
+        assert_eq!(i.fit(natural, canvas, 1.0).scale, 1.0);
+        assert_eq!(i.fit(natural, canvas, 2.0).scale, 2.0);
+    }
+
+    #[test]
+    fn what_print_writes_is_a_lighting_block_naming_every_field() {
+        let i = Inspector::default();
+        let text = i.print();
+        assert!(text.starts_with("lighting {\n"), "{text}");
+        assert!(text.ends_with("}\n"), "{text}");
+        for p in &PARAMS {
+            assert!(text.contains(&format!("    {} = ", p.name)), "{} missing:\n{text}", p.name);
+        }
+        // The units are the ones the language writes, or none at all.
+        assert!(text.contains("key_azimuth = -25deg"), "{text}");
+        assert!(text.contains("bloom_radius = 16px"), "{text}");
+        assert!(text.contains("exposure = 1\n"), "{text}");
+    }
+
+    #[test]
+    fn the_zoom_ladder_lands_exactly_on_one_to_one() {
+        assert!(ZOOMS.contains(&1.0));
+        assert!(ZOOMS.contains(&2.0));
+        assert!(ZOOMS.contains(&4.0));
+        assert!(ZOOMS.windows(2).all(|w| w[0] < w[1]), "the ladder is not sorted");
+    }
+}

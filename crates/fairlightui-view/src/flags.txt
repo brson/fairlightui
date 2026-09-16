@@ -3,6 +3,9 @@
   --png FILE        render one frame, write a PNG, exit
   --dump FILE       write the scene as a .flui file, exit
   --caps            report the graphics adapters, exit
+  --inspector       open with the control sidebar: the rig, the shading and
+                    the zoom (the default for fairlightui-view)
+  --no-inspector    open without it, and rescale the scene to the window
   --sdr             present in SDR even where the display offers headroom
   --gamma N         scene-to-display exponent, 1.0 (default) changes nothing;
                     above 1 deepens the image, below 1 lifts it

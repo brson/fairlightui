@@ -17,6 +17,9 @@ use fairlightui_view::{Args, SceneFile, demo};
 
 fn main() {
     let mut args = Args::parse(include_str!("usage.txt"));
+    // The viewer is the host the sidebar was built for, so it is on unless
+    // asked otherwise. Every other host built on `run_with` leaves it off.
+    args.inspector.get_or_insert(true);
     match args.scene.take() {
         // `.fui` is what you write, `.flui` is what the renderer eats. One is
         // a document that is evaluated every frame; the other is an already

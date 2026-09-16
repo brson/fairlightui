@@ -36,8 +36,10 @@
 
 pub mod demo;
 pub mod document;
+pub mod inspector;
 mod text;
 
+use crate::inspector::Inspector;
 use fairlightui_core::color::Color;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
@@ -134,6 +136,17 @@ pub struct Args {
     ///
     /// [`OOTF_UNITY`]: fairlightui_core::output::OOTF_UNITY
     pub gamma: f32,
+    /// Open with the control sidebar: the rig, the shading and the zoom.
+    ///
+    /// Three states rather than two. `None` is "not asked", which is what lets
+    /// the viewer binary default it on while `run` leaves it off for every
+    /// other host -- a demo that grew a second SHADING row without being asked
+    /// would be a surprise, and the showcase already has one.
+    ///
+    /// With the sidebar the window no longer rescales the scene as it is
+    /// resized: the zoom is a control, and resizing changes how much of the
+    /// scene you can see. `--no-inspector` is the viewer as it was.
+    pub inspector: Option<bool>,
 }
 
 /// How much larger than its natural size a scene opens by default.
@@ -156,6 +169,7 @@ impl Default for Args {
             display: None,
             sdr: false,
             gamma: fairlightui_core::output::OOTF_UNITY,
+            inspector: None,
         }
     }
 }
@@ -181,6 +195,8 @@ impl Args {
                 "--dump" => a.dump = it.next(),
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,
+                "--inspector" => a.inspector = Some(true),
+                "--no-inspector" => a.inspector = Some(false),
                 "--gamma" => {
                     if let Some(g) = it.next().and_then(|v| v.parse::<f32>().ok())
                         && g > 0.0
@@ -301,7 +317,14 @@ pub fn run_with(args: Args, app: impl App + 'static) {
     // Build once up front for the natural size, which decides how big the
     // window opens. The loop rebuilds per frame so the scene can animate.
     let natural = app.scene(0.0, &mut metrics).display.viewport;
-    window::run(args, Box::new(app), metrics, natural);
+    // `--zoom` is the opening zoom rather than only an opening size once there
+    // is a control for it, and it is both: the window opens big enough to show
+    // the scene at the zoom that was asked for.
+    let inspector = args.inspector.unwrap_or(false).then(|| Inspector {
+        zoom: args.zoom,
+        ..Inspector::default()
+    });
+    window::run(args, Box::new(app), metrics, natural, inspector);
 }
 
 /// An [`App`] that is a `.flui` file on disk, re-read every frame.
@@ -500,6 +523,17 @@ mod window {
         start: std::time::Instant,
         state: Option<State>,
         drawn: u32,
+        /// The control sidebar, when there is one.
+        ///
+        /// Its absence is the viewer as it was: the whole window is the scene
+        /// and resizing rescales it.
+        inspector: Option<Inspector>,
+        /// The router for the sidebar's own scene.
+        ///
+        /// A second `Ui` rather than a second display list through the first,
+        /// because a router's hover and grab belong to one scene and the two
+        /// scenes are genuinely separate.
+        chrome_ui: Ui,
     }
 
     /// **Field order is drop order, and it is the whole fix.** Measured: with
@@ -524,6 +558,8 @@ mod window {
         /// What was last drawn. Events hit-test against the list the user was
         /// actually looking at, not one rebuilt at event time.
         last: Option<fairlightui_core::display::DisplayList>,
+        /// The same, for the sidebar.
+        last_chrome: Option<fairlightui_core::display::DisplayList>,
         renderer: Renderer,
         window: Arc<Window>,
         config: wgpu::SurfaceConfiguration,
@@ -766,10 +802,23 @@ mod window {
             if self.state.is_some() {
                 return;
             }
-            let (w, h) = self.args.target(self.natural);
+            // The scene decides its own half and the sidebar adds its
+            // furniture, so a scene still opens at the size it was designed
+            // for whether or not there are controls beside it.
+            let (w, h) = match self.inspector.as_ref() {
+                Some(insp) => insp.window(self.args.target(self.natural)),
+                None => self.args.target(self.natural),
+            };
             let mut attrs = Window::default_attributes()
                 .with_title(self.app.title().to_string())
                 .with_inner_size(winit::dpi::LogicalSize::new(w, h));
+            if let Some(insp) = self.inspector.as_ref() {
+                // Otherwise the sidebar can be dragged into a shape it was not
+                // laid out for, and the clip on its body is all that stops the
+                // page spilling over the canvas.
+                let (mw, mh) = insp.min_window();
+                attrs = attrs.with_min_inner_size(winit::dpi::LogicalSize::new(mw, mh));
+            }
             if let Some(spec) = self.args.display.as_deref() {
                 let monitors: Vec<_> = event_loop.available_monitors().collect();
                 let names: Vec<_> = monitors.iter().map(|m| m.name()).collect();
@@ -847,8 +896,16 @@ mod window {
                 view_formats: vec![],
             };
             surface.configure(&renderer.device, &config);
-            self.state =
-                Some(State { surface, last: None, renderer, window, config, adapter, present });
+            self.state = Some(State {
+                surface,
+                last: None,
+                last_chrome: None,
+                renderer,
+                window,
+                config,
+                adapter,
+                present,
+            });
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -920,6 +977,9 @@ mod window {
                     let t = self.start.elapsed().as_secs_f32();
                     let target = Size::new(state.config.width as f32, state.config.height as f32);
                     let scene = self.app.scene(t, &mut self.metrics);
+                    if let Some(insp) = self.inspector.as_mut() {
+                        insp.observe(scene.lighting);
+                    }
                     // Suboptimal still holds a usable texture, and the frame
                     // after a resize is routinely suboptimal; drawing it is
                     // better than dropping it. Everything else -- timed out,
@@ -934,7 +994,22 @@ mod window {
                     // Scale to the window, then build the atlas: glyphs are
                     // placed at the size they are drawn, so zooming sharpens
                     // text rather than magnifying it.
-                    let fit = Fit::contain(self.natural, target);
+                    //
+                    // Where the scene lands is the sidebar's business when
+                    // there is one: it holds the zoom and the pan, and knows
+                    // how much of the window is canvas. Without one this is
+                    // the fit the viewer always had, window-sized and centred.
+                    let unit = state.window.scale_factor() as f32;
+                    let (fit, lighting) = match self.inspector.as_ref() {
+                        Some(insp) => {
+                            let logical = Size::new(target.w / unit, target.h / unit);
+                            (
+                                insp.fit(self.natural, insp.canvas(logical), unit),
+                                insp.lighting(),
+                            )
+                        }
+                        None => (Fit::contain(self.natural, target), scene.lighting),
+                    };
                     self.ui.set_fit(fit);
                     state.last = Some(scene.display.clone());
                     let display = scene.display.fitted(fit);
@@ -942,7 +1017,7 @@ mod window {
                     let frame = Frame {
                         display: &display,
                         materials: &scene.materials,
-                        lighting: scene.lighting.scaled(fit.scale),
+                        lighting: lighting.scaled(fit.scale),
                         transform: state.present.transform,
                         white_scale: state.present.white_scale,
                         gamma: self.args.gamma,
@@ -955,6 +1030,35 @@ mod window {
                         state.config.width,
                         state.config.height,
                     );
+                    // The sidebar, over the top. Laid out in logical pixels
+                    // and drawn at the display's scale, which is the whole of
+                    // what a fit is -- so a 248-pixel sidebar is 248 logical
+                    // pixels on any display rather than half that on a 2x one.
+                    if let Some(insp) = self.inspector.as_ref() {
+                        let logical = Size::new(target.w / unit, target.h / unit);
+                        let chrome = insp.chrome(logical, &mut self.metrics);
+                        let chrome_fit = Fit { scale: unit, dx: 0.0, dy: 0.0 };
+                        self.chrome_ui.set_fit(chrome_fit);
+                        state.last_chrome = Some(chrome.display.clone());
+                        let display = chrome.display.fitted(chrome_fit);
+                        let atlas = text::atlas_for(&display);
+                        let frame = Frame {
+                            display: &display,
+                            materials: &chrome.materials,
+                            lighting: chrome.lighting.scaled(chrome_fit.scale),
+                            transform: state.present.transform,
+                            white_scale: state.present.white_scale,
+                            gamma: self.args.gamma,
+                            glyphs: &atlas,
+                        };
+                        state.renderer.render_over(
+                            &frame,
+                            &view,
+                            state.config.format,
+                            state.config.width,
+                            state.config.height,
+                        );
+                    }
                     state.renderer.queue.present(surface_tex);
                     self.drawn += 1;
                     if self.args.frames.is_some_and(|n| self.drawn >= n) {
@@ -968,7 +1072,13 @@ mod window {
         }
     }
 
-    pub fn run(args: Args, app: Box<dyn App>, metrics: Shaper, natural: Size) {
+    pub fn run(
+        args: Args,
+        app: Box<dyn App>,
+        metrics: Shaper,
+        natural: Size,
+        inspector: Option<Inspector>,
+    ) {
         let event_loop = EventLoop::new().expect("event loop");
         event_loop.set_control_flow(ControlFlow::Poll);
         let mut host = Host {
@@ -982,6 +1092,8 @@ mod window {
             start: std::time::Instant::now(),
             state: None,
             drawn: 0,
+            inspector,
+            chrome_ui: Ui::new(),
         };
         event_loop.run_app(&mut host).expect("run");
     }
