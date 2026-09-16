@@ -572,11 +572,15 @@ pub fn stacked_slider(b: Build<'_>, s: StackedSlider) -> NodeId {
                 },
                 theme::TEXT_LABEL,
             ));
+            // A point larger than the name, and not by accident: this is the
+            // number being read while the thumb moves, and a minus sign at
+            // seven points is two pixels of hairline that a negative value
+            // cannot afford to lose.
             b.leaf(Node::text(
-                Style::stack().w(44.0 * k),
+                Style::stack().w(48.0 * k),
                 TextSpec {
                     text: readout.clone().into(),
-                    font: theme::label_font(7.0 * k),
+                    font: theme::label_font(8.0 * k),
                     align: TextAlign::Right,
                     valign: TextValign::Center,
                     ..Default::default()

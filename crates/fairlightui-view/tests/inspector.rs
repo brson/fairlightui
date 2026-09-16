@@ -185,6 +185,130 @@ fn hiding_the_sidebar_gives_the_whole_window_to_the_scene() {
     });
 }
 
+// ---------------------------------------------------------------------------
+// The whole loop, with no window and no GPU.
+//
+// The unit tests prove the model and `route` proves the routing. What is left
+// is that the ids the sidebar *builds* are the ids it *applies* -- the link
+// that is a separate file from either half and that nothing in a unit test
+// crosses. `tests/input.rs` makes the same argument about the demo.
+// ---------------------------------------------------------------------------
+
+use fairlightui_core::interact::Event;
+use fairlightui_core::ui::{Action, Ui};
+
+/// Where a control sits in the sidebar, found rather than hardcoded so this
+/// does not quietly stop testing the control when the layout moves.
+fn centre_of(insp: &Inspector, label: &str, size: Size) -> Point {
+    let chrome = insp.chrome(size, &mut bundled::shaper());
+    let e = chrome
+        .display
+        .semantics
+        .iter()
+        .find(|e| e.semantics.label.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no control labelled {label} in the sidebar"));
+    Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+}
+
+/// Click a control by its label, rebuilding the scene each event as the host
+/// does, and return what the sidebar asked to be printed.
+fn click(insp: &mut Inspector, label: &str, size: Size) -> Vec<String> {
+    let at = centre_of(insp, label, size);
+    let mut ui = Ui::new();
+    let mut out = Vec::new();
+    let mut said = Vec::new();
+    let canvas = insp.canvas(size);
+    for ev in [Event::down(at, 0.0), Event::up(at, 0.1)] {
+        let chrome = insp.chrome(size, &mut bundled::shaper());
+        out.extend(ui.event(ev, &chrome.display));
+        for action in out.drain(..) {
+            if let Some(line) = insp.apply(action, Size::new(demo::WIDTH, demo::HEIGHT), canvas) {
+                said.push(line);
+            }
+        }
+    }
+    said
+}
+
+#[test]
+fn clicking_a_switch_in_the_sidebar_changes_what_the_next_frame_draws() {
+    let size = Size::new(W as f32, H as f32);
+    let mut insp = Inspector::default();
+    insp.observe(Lighting { ao_strength: 0.3, ..Lighting::STUDIO });
+    assert_eq!(insp.lighting().ao_strength, 0.3);
+
+    assert!(click(&mut insp, "AO", size).is_empty());
+    assert_eq!(insp.lighting().ao_strength, 0.0, "the AO switch did not reach the rig");
+    click(&mut insp, "AO", size);
+    assert_eq!(insp.lighting().ao_strength, 0.3);
+}
+
+#[test]
+fn clicking_a_tab_in_the_sidebar_turns_the_page() {
+    let size = Size::new(W as f32, H as f32);
+    let mut insp = Inspector::default();
+    click(&mut insp, "OCCLUSION & BLOOM", size);
+    assert_eq!(insp.tab, Tab::Occlusion);
+    // And the page really is the one asked for: a control from it is now
+    // findable, and one from the page before is not.
+    let chrome = insp.chrome(size, &mut bundled::shaper());
+    let labelled = |name: &str| {
+        chrome
+            .display
+            .semantics
+            .iter()
+            .any(|e| e.semantics.label.as_deref() == Some(name))
+    };
+    assert!(labelled("BLOOM RADIUS"), "the occlusion page did not draw");
+    assert!(!labelled("ALL"), "the shading page is still there");
+}
+
+#[test]
+fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
+    // The one interaction the two-source design rests on: no button is pressed
+    // first, and the drag starts from the value the slider was showing, which
+    // while following was the scene's.
+    let size = Size::new(W as f32, H as f32);
+    let mut insp = Inspector { tab: Tab::Key, ..Inspector::default() };
+    insp.observe(Lighting { key_elevation_deg: 55.0, ..Lighting::STUDIO });
+
+    let at = centre_of(&insp, "ELEVATION", size);
+    let mut ui = Ui::new();
+    let canvas = insp.canvas(size);
+    let natural = Size::new(demo::WIDTH, demo::HEIGHT);
+    let mut begun = false;
+    for ev in [
+        Event::down(at, 0.0),
+        Event::moved(Point::new(at.x - 60.0, at.y), 0.1),
+        Event::up(Point::new(at.x - 60.0, at.y), 0.2),
+    ] {
+        let chrome = insp.chrome(size, &mut bundled::shaper());
+        for action in ui.event(ev, &chrome.display) {
+            begun |= matches!(action, Action::Begin { .. });
+            assert!(insp.apply(action, natural, canvas).is_none());
+        }
+    }
+    assert!(begun, "the press never reached a control");
+    assert_eq!(insp.source, Source::Viewer, "the drag did not adopt the rig");
+    assert!(
+        insp.rig.key_elevation_deg < 55.0,
+        "dragging left should lower the elevation, got {}",
+        insp.rig.key_elevation_deg
+    );
+    // The scene's rig no longer overwrites what was just dialled in.
+    insp.observe(Lighting { key_elevation_deg: 55.0, ..Lighting::STUDIO });
+    assert!(insp.rig.key_elevation_deg < 55.0);
+}
+
+#[test]
+fn print_reaches_the_host_through_the_click_that_asked_for_it() {
+    let size = Size::new(W as f32, H as f32);
+    let mut insp = Inspector::default();
+    let said = click(&mut insp, "PRINT RIG", size);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("lighting {"), "{}", said[0]);
+}
+
 #[test]
 fn every_tab_draws_and_lays_out_inside_the_sidebar() {
     // A page that overflows its column would spill over the canvas, and the

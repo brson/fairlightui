@@ -405,6 +405,110 @@ impl Inspector {
         ((self.sidebar_w() + MIN_CANVAS_W) as u32, MIN_H as u32)
     }
 
+    /// Apply one intent from the sidebar's own scene.
+    ///
+    /// Returns anything the host should print, which only PRINT RIG produces:
+    /// whether a thing is worth saying is known here, and saying it is the
+    /// host's business. It also makes the button testable without a window.
+    ///
+    /// `natural` and `canvas` are only for FIT, which is the one control whose
+    /// answer depends on how big the window currently is.
+    #[must_use]
+    pub fn apply(&mut self, action: Action, natural: Size, canvas: Rect) -> Option<String> {
+        match action {
+            Action::Activate { id } => return self.activate(id, natural, canvas),
+            // Touching a slider adopts the rig, and that is the whole
+            // interaction: while following, the value the widget declared was
+            // the scene's, so the drag starts from exactly what was on screen.
+            Action::SetValue { id, normalized } => {
+                if let Some(i) = (0..PARAMS.len()).find(|i| param_id(*i) == id) {
+                    self.source = Source::Viewer;
+                    PARAMS[i].apply(&mut self.rig, normalized);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn activate(&mut self, id: Id, natural: Size, canvas: Rect) -> Option<String> {
+        if let Some(i) = (0..Tab::ALL.len()).find(|i| tab_id(*i) == id) {
+            self.tab = Tab::ALL[i];
+            return None;
+        }
+        if let Some(i) = (0..LAYERS.len()).find(|i| layer_id(*i) == id) {
+            self.layers[i] = !self.layers[i];
+            return None;
+        }
+        match id {
+            SOURCE_SCENE => self.source = Source::Scene,
+            SOURCE_VIEWER => self.source = Source::Viewer,
+            ALL_ON => self.layers = [true; LAYERS.len()],
+            ALL_OFF => self.layers = [false; LAYERS.len()],
+            // A one-shot rather than a state, which is what the language's
+            // `normalize` is too: it rebalances the key and the fill so a flat
+            // front-facing surface returns its albedo unchanged.
+            NORMALIZE => {
+                self.source = Source::Viewer;
+                self.rig = self.rig.normalized();
+            }
+            ZOOM_OUT => self.zoom_step(false),
+            ZOOM_IN => self.zoom_step(true),
+            ZOOM_FIT => {
+                self.zoom = Fit::contain(natural, Size::new(canvas.w, canvas.h)).scale;
+                self.pan = Point::new(0.0, 0.0);
+            }
+            ZOOM_ONE => {
+                self.zoom = 1.0;
+                self.pan = Point::new(0.0, 0.0);
+            }
+            RESET_RIG => self.source = Source::Scene,
+            PRINT_RIG => return Some(self.print()),
+            _ => {}
+        }
+        None
+    }
+
+    /// One rung up or down [`ZOOMS`].
+    ///
+    /// A zoom that is not on the ladder -- which is what FIT leaves -- steps
+    /// to the next rung past it rather than to the nearest, so a press always
+    /// moves in the direction it was pressed.
+    pub fn zoom_step(&mut self, up: bool) {
+        let next = if up {
+            ZOOMS.iter().copied().find(|z| *z > self.zoom * 1.001)
+        } else {
+            ZOOMS.iter().rev().copied().find(|z| *z < self.zoom * 0.999)
+        };
+        if let Some(z) = next {
+            self.zoom = z;
+        }
+    }
+
+    /// Move the canvas by `delta` logical pixels, clamped.
+    pub fn pan_by(&mut self, delta: Point, natural: Size, canvas: Rect) {
+        self.pan = Point::new(self.pan.x + delta.x, self.pan.y + delta.y);
+        self.clamp_pan(natural, canvas);
+    }
+
+    /// Keep the scene and the canvas overlapping.
+    ///
+    /// Idempotent, and called every frame: the zoom and the window both move
+    /// the limit, so clamping only on a drag would leave a scene flung off the
+    /// edge by a zoom-out it was legal before.
+    ///
+    /// A quarter of whichever is smaller has to stay in view, which is enough
+    /// to grab and drag back.
+    pub fn clamp_pan(&mut self, natural: Size, canvas: Rect) {
+        let limit = |content: f32, extent: f32| {
+            let keep = 0.25 * content.min(extent);
+            ((content + extent) / 2.0 - keep).max(0.0)
+        };
+        let lx = limit(natural.w * self.zoom, canvas.w);
+        let ly = limit(natural.h * self.zoom, canvas.h);
+        self.pan = Point::new(self.pan.x.clamp(-lx, lx), self.pan.y.clamp(-ly, ly));
+    }
+
     /// The rig as a `lighting` block, ready to paste into a `.fui`.
     pub fn print(&self) -> String {
         let mut s = String::from("lighting {\n");
@@ -764,6 +868,153 @@ mod tests {
         assert!(text.contains("key_azimuth = -25deg"), "{text}");
         assert!(text.contains("bloom_radius = 16px"), "{text}");
         assert!(text.contains("exposure = 1\n"), "{text}");
+    }
+
+    /// A canvas the size the demo opens with, for the controls that need one.
+    fn canvas() -> Rect {
+        Inspector::default().canvas(Size::new(1088.0, 420.0))
+    }
+
+    fn natural() -> Size {
+        Size::new(840.0, 408.0)
+    }
+
+    /// Press a button, and say what it asked to be printed.
+    fn press(i: &mut Inspector, id: Id) -> Option<String> {
+        i.apply(Action::Activate { id }, natural(), canvas())
+    }
+
+    fn drag(i: &mut Inspector, id: Id, to: f32) {
+        assert!(i.apply(Action::SetValue { id, normalized: to }, natural(), canvas()).is_none());
+    }
+
+    #[test]
+    fn touching_a_slider_adopts_the_rig() {
+        // The whole of the interaction: no button has to be pressed first, and
+        // the drag starts from the value the widget was showing, which while
+        // following was the scene's.
+        let mut i = Inspector::default();
+        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
+        assert_eq!(i.source, Source::Scene);
+        let e = PARAMS.iter().position(|p| p.name == "exposure").expect("exposure");
+        drag(&mut i, param_id(e), 0.25);
+        assert_eq!(i.source, Source::Viewer);
+        assert_eq!(i.rig.exposure, 1.0);
+        // And the scene no longer overwrites it.
+        i.observe(Lighting { exposure: 3.0, ..Lighting::STUDIO });
+        assert_eq!(i.rig.exposure, 1.0);
+    }
+
+    #[test]
+    fn going_back_to_the_scenes_rig_keeps_the_edits_for_the_way_back() {
+        // The pair of buttons is an A/B between the authored look and yours,
+        // so switching away must not throw the edits out. RESET is the only
+        // thing that does.
+        let mut i = Inspector::default();
+        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
+        let e = PARAMS.iter().position(|p| p.name == "exposure").expect("exposure");
+        drag(&mut i, param_id(e), 0.0);
+        assert_eq!(i.rig.exposure, 0.0);
+
+        press(&mut i, SOURCE_SCENE);
+        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
+        assert_eq!(i.lighting().exposure, 2.0, "the scene's rig is not in force again");
+
+        press(&mut i, SOURCE_VIEWER);
+        assert_eq!(i.rig.exposure, 2.0, "the edit should have survived the round trip");
+    }
+
+    #[test]
+    fn resetting_the_rig_is_the_one_thing_that_discards_an_edit() {
+        let mut i = Inspector::default();
+        let e = PARAMS.iter().position(|p| p.name == "exposure").expect("exposure");
+        drag(&mut i, param_id(e), 0.0);
+        press(&mut i, RESET_RIG);
+        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
+        assert_eq!(i.rig.exposure, 2.0);
+    }
+
+    #[test]
+    fn the_buttons_do_what_they_say() {
+        let mut i = Inspector::default();
+        press(&mut i, tab_id(2));
+        assert_eq!(i.tab, Tab::FillTone);
+        press(&mut i, layer_id(0));
+        assert!(!i.layers[0]);
+        press(&mut i, layer_id(0));
+        assert!(i.layers[0]);
+        press(&mut i, ALL_OFF);
+        assert_eq!(i.layers, [false; LAYERS.len()]);
+        press(&mut i, ALL_ON);
+        assert_eq!(i.layers, [true; LAYERS.len()]);
+    }
+
+    #[test]
+    fn normalizing_rebalances_the_key_and_the_fill_and_adopts_the_rig() {
+        let mut i = Inspector::default();
+        i.observe(Lighting { key_intensity: 4.0, ambient: 1.0, ..Lighting::STUDIO });
+        press(&mut i, NORMALIZE);
+        assert_eq!(i.source, Source::Viewer);
+        assert!(
+            (i.rig.flat_irradiance() - 1.0).abs() < 1e-4,
+            "a flat surface returns {} of what fell on it",
+            i.rig.flat_irradiance()
+        );
+    }
+
+    #[test]
+    fn the_zoom_buttons_step_the_ladder_and_fit_leaves_it() {
+        let mut i = Inspector::default();
+        press(&mut i, ZOOM_IN);
+        assert_eq!(i.zoom, 1.5);
+        press(&mut i, ZOOM_OUT);
+        assert_eq!(i.zoom, 1.0);
+        // The ends hold rather than wrapping.
+        for _ in 0..20 {
+            press(&mut i, ZOOM_IN);
+        }
+        assert_eq!(i.zoom, *ZOOMS.last().expect("a ladder"));
+
+        // FIT is not on the ladder: it lands where the window puts it, and a
+        // step from there goes to the next rung past it.
+        press(&mut i, ZOOM_FIT);
+        assert_eq!(i.zoom, 840.0 / natural().w);
+        press(&mut i, ZOOM_ONE);
+        assert_eq!(i.zoom, 1.0);
+    }
+
+    #[test]
+    fn fitting_or_going_to_one_to_one_recentres_the_scene() {
+        let mut i = Inspector::default();
+        i.zoom = 4.0;
+        i.pan_by(Point::new(-300.0, 40.0), natural(), canvas());
+        assert_ne!(i.pan.x, 0.0);
+        press(&mut i, ZOOM_FIT);
+        assert_eq!(i.pan, Point::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn panning_cannot_push_the_scene_out_of_the_canvas() {
+        let mut i = Inspector::default();
+        i.zoom = 2.0;
+        let (n, c) = (natural(), canvas());
+        i.pan_by(Point::new(-100000.0, -100000.0), n, c);
+        let content = Rect::new(0.0, 0.0, n.w * i.zoom, n.h * i.zoom);
+        let shown = i.fit(n, c, 1.0).content(n);
+        let overlap = |a: f32, b: f32, x: f32, w: f32| (a.min(x + w) - b.max(x)).max(0.0);
+        let ox = overlap(c.max_x(), c.x, shown.x, shown.w);
+        let oy = overlap(c.max_y(), c.y, shown.y, shown.h);
+        assert!(ox >= 0.25 * c.w.min(content.w) - 0.01, "only {ox}px of it left in view");
+        assert!(oy >= 0.25 * c.h.min(content.h) - 0.01, "only {oy}px of it left in view");
+    }
+
+    #[test]
+    fn printing_is_the_hosts_business_and_nothing_else_asks_for_it() {
+        let mut i = Inspector::default();
+        assert!(press(&mut i, PRINT_RIG).is_some_and(|s| s.starts_with("lighting {")));
+        for id in [ZOOM_IN, ZOOM_FIT, ALL_OFF, NORMALIZE, RESET_RIG, tab_id(1), layer_id(3)] {
+            assert!(press(&mut i, id).is_none(), "something else wanted to print");
+        }
     }
 
     #[test]

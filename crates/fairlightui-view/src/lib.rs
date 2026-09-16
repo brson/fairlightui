@@ -501,7 +501,7 @@ mod composite_tests {
 mod window {
     use super::*;
     use std::sync::Arc;
-    use fairlightui_core::geom::Point;
+    use fairlightui_core::geom::{Point, Rect};
     use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
     use fairlightui_core::ui::Ui;
     use fairlightui_text::Shaper;
@@ -534,6 +534,14 @@ mod window {
         /// because a router's hover and grab belong to one scene and the two
         /// scenes are genuinely separate.
         chrome_ui: Ui,
+        /// Which scene the pointer was last over, so the other can be told
+        /// when it crosses.
+        over: Target,
+        /// Where a middle-button drag started, while one is going on.
+        ///
+        /// The pan is the canvas's, so it is here rather than in either `Ui`:
+        /// no node declared it and no hit test finds it.
+        panning: Option<Point>,
     }
 
     /// **Field order is drop order, and it is the whole fix.** Measured: with
@@ -704,6 +712,27 @@ mod window {
         }
 
         #[test]
+        fn a_pointer_in_the_sidebar_does_not_reach_the_scene() {
+            use super::{route, Point, Rect, Target};
+            let canvas = Rect::new(0.0, 0.0, 840.0, 420.0);
+            assert_eq!(route(canvas, Point::new(400.0, 200.0), false, false), Target::Scene);
+            assert_eq!(route(canvas, Point::new(900.0, 200.0), false, false), Target::Chrome);
+            // The boundary belongs to the sidebar, since `Rect::contains`
+            // excludes its far edge and the sidebar starts there.
+            assert_eq!(route(canvas, Point::new(840.0, 200.0), false, false), Target::Chrome);
+        }
+
+        #[test]
+        fn a_drag_that_leaves_the_sidebar_keeps_the_control_it_started_on() {
+            use super::{route, Point, Rect, Target};
+            let canvas = Rect::new(0.0, 0.0, 840.0, 420.0);
+            // Deep in the canvas, but the sidebar holds the grab.
+            assert_eq!(route(canvas, Point::new(40.0, 40.0), false, true), Target::Chrome);
+            // And the other way: a knob dragged out over the controls.
+            assert_eq!(route(canvas, Point::new(900.0, 40.0), true, false), Target::Scene);
+        }
+
+        #[test]
         fn asking_what_exists_is_not_a_display_name() {
             use super::is_display_query;
             assert!(is_display_query("?"));
@@ -766,6 +795,43 @@ mod window {
         DisplayInfo::Sdr
     }
 
+    /// Which of the two scenes an event belongs to.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    enum Target {
+        #[default]
+        Scene,
+        Chrome,
+    }
+
+    /// Which scene an event at `at` is for, in logical pixels.
+    ///
+    /// **A grab outranks position.** A drag that starts on a slider and leaves
+    /// the sidebar has to keep the slider, which is the property [`Ui`]
+    /// already has within one scene and which two routers would otherwise
+    /// lose between them. Position only decides when neither holds one.
+    fn route(canvas: Rect, at: Point, scene_grab: bool, chrome_grab: bool) -> Target {
+        if chrome_grab {
+            Target::Chrome
+        } else if scene_grab || canvas.contains(at) {
+            Target::Scene
+        } else {
+            Target::Chrome
+        }
+    }
+
+    /// The window in logical pixels, and how many physical ones each is.
+    ///
+    /// The space the sidebar is laid out in and the cursor is reasoned about
+    /// in. Winit reports the cursor in physical pixels, so everything the
+    /// sidebar is asked about the pointer has to come back through `unit`.
+    fn logical(state: &State) -> (Size, f32) {
+        let unit = state.window.scale_factor() as f32;
+        (
+            Size::new(state.config.width as f32 / unit, state.config.height as f32 / unit),
+            unit,
+        )
+    }
+
     impl Host {
         /// One input event: route it, then apply whatever the user asked for.
         ///
@@ -773,17 +839,117 @@ mod window {
         /// application decides *what that means*. A plugin swaps the body of
         /// `App::apply` for parameter writes bracketed as host gestures and
         /// changes nothing else.
+        ///
+        /// With a sidebar there are two of everything -- two scenes, two
+        /// routers -- and the only new decision is which one an event is for.
         fn input(&mut self, kind: EventKind) {
-            let Some(list) = self.state.as_ref().and_then(|s| s.last.as_ref()) else { return };
+            let Some(state) = self.state.as_ref() else { return };
             let ev = Event {
                 kind,
                 pos: self.cursor,
                 mods: self.mods,
                 time: self.start.elapsed().as_secs_f64(),
             };
-            for action in self.ui.event(ev, list) {
-                self.app.apply(action);
+            let (logical, unit) = logical(state);
+
+            let to = match self.inspector.as_ref() {
+                None => Target::Scene,
+                Some(insp) => route(
+                    insp.canvas(logical),
+                    Point::new(ev.pos.x / unit, ev.pos.y / unit),
+                    self.ui.active().is_some(),
+                    self.chrome_ui.active().is_some(),
+                ),
+            };
+
+            // Tell the side losing the pointer, or its hover stays lit on a
+            // control the pointer left. `Ui::leave` also cancels a grab, which
+            // is another reason the grab check comes first: a side holding one
+            // is never the side losing the pointer.
+            if to != self.over {
+                let leave = Event { kind: EventKind::PointerLeave, ..ev };
+                match self.over {
+                    Target::Scene => {
+                        if let Some(list) = state.last.as_ref() {
+                            for action in self.ui.event(leave, list) {
+                                self.app.apply(action);
+                            }
+                        }
+                    }
+                    Target::Chrome => {
+                        if let Some(list) = state.last_chrome.as_ref() {
+                            self.chrome_ui.event(leave, list);
+                        }
+                    }
+                }
+                self.over = to;
             }
+
+            match to {
+                Target::Scene => {
+                    let Some(list) = state.last.as_ref() else { return };
+                    for action in self.ui.event(ev, list) {
+                        self.app.apply(action);
+                    }
+                }
+                Target::Chrome => {
+                    let Some(list) = state.last_chrome.as_ref() else { return };
+                    let actions = self.chrome_ui.event(ev, list);
+                    let Some(insp) = self.inspector.as_mut() else { return };
+                    let canvas = insp.canvas(logical);
+                    for action in actions {
+                        if let Some(line) = insp.apply(action, self.natural, canvas) {
+                            print!("{line}");
+                        }
+                    }
+                }
+            }
+        }
+
+        /// A wheel notch over the canvas with ctrl held: zoom, not nudge.
+        ///
+        /// Ctrl because it is the convention everywhere else and because it
+        /// steals nothing -- the router passes modifiers through and no
+        /// control reads ctrl. Returns whether the notch was spent here.
+        fn zoom_gesture(&mut self, dy: f32) -> bool {
+            let Some(state) = self.state.as_ref() else { return false };
+            let (logical, unit) = logical(state);
+            let Some(insp) = self.inspector.as_mut() else { return false };
+            let at = Point::new(self.cursor.x / unit, self.cursor.y / unit);
+            if !insp.canvas(logical).contains(at) || dy == 0.0 {
+                return false;
+            }
+            insp.zoom_step(dy > 0.0);
+            true
+        }
+
+        /// One of the sidebar's controls, reached from the keyboard.
+        ///
+        /// Returns whether the key was spent, so an unknown one still falls
+        /// through to whatever the host does with it.
+        fn key(&mut self, key: &str) -> bool {
+            let Some(state) = self.state.as_ref() else { return false };
+            let (logical, _) = logical(state);
+            let natural = self.natural;
+            let Some(insp) = self.inspector.as_mut() else { return false };
+            let canvas = insp.canvas(logical);
+            let act = |insp: &mut Inspector, id| {
+                if let Some(line) = insp.apply(Action::Activate { id }, natural, canvas) {
+                    print!("{line}");
+                }
+            };
+            match key {
+                "-" | "_" => insp.zoom_step(false),
+                "=" | "+" => insp.zoom_step(true),
+                "0" => act(insp, inspector::ZOOM_FIT),
+                "1" => act(insp, inspector::ZOOM_ONE),
+                "p" | "P" => act(insp, inspector::PRINT_RIG),
+                // Hiding the sidebar gives the whole window to the scene,
+                // which is what a screenshot of the design wants.
+                "s" | "S" => insp.shown = !insp.shown,
+                _ => return false,
+            }
+            true
         }
     }
 
@@ -913,7 +1079,22 @@ mod window {
             match event {
                 WindowEvent::CloseRequested => event_loop.exit(),
                 WindowEvent::CursorMoved { position, .. } => {
-                    self.cursor = Point::new(position.x as f32, position.y as f32);
+                    let to = Point::new(position.x as f32, position.y as f32);
+                    let was = self.cursor;
+                    self.cursor = to;
+                    // A pan is the canvas moving rather than a control being
+                    // driven, so it does not go through a router at all.
+                    if let Some(_from) = self.panning {
+                        let unit = state.window.scale_factor() as f32;
+                        let (logical, _) = logical(state);
+                        let natural = self.natural;
+                        if let Some(insp) = self.inspector.as_mut() {
+                            let canvas = insp.canvas(logical);
+                            let d = Point::new((to.x - was.x) / unit, (to.y - was.y) / unit);
+                            insp.pan_by(d, natural, canvas);
+                        }
+                        return;
+                    }
                     self.input(EventKind::PointerMove);
                 }
                 WindowEvent::MouseInput { state: btn_state, button, .. } => {
@@ -922,9 +1103,33 @@ mod window {
                         winit::event::MouseButton::Right => Button::Right,
                         _ => Button::Middle,
                     };
-                    self.input(match btn_state {
-                        winit::event::ElementState::Pressed => EventKind::PointerDown(button),
-                        winit::event::ElementState::Released => EventKind::PointerUp(button),
+                    let pressed = btn_state == winit::event::ElementState::Pressed;
+                    // The middle button pans the canvas -- but only when there
+                    // is nothing to cancel, since abandoning a drag with
+                    // another button is the convention `Ui` implements and the
+                    // one a user reaches for to get out of a gesture.
+                    if button == Button::Middle && self.inspector.is_some() {
+                        let idle = self.ui.active().is_none() && self.chrome_ui.active().is_none();
+                        if pressed && idle {
+                            let (logical, unit) = logical(state);
+                            let at = Point::new(self.cursor.x / unit, self.cursor.y / unit);
+                            let over_canvas = self
+                                .inspector
+                                .as_ref()
+                                .is_some_and(|i| i.canvas(logical).contains(at));
+                            if over_canvas {
+                                self.panning = Some(self.cursor);
+                                return;
+                            }
+                        }
+                        if !pressed && self.panning.take().is_some() {
+                            return;
+                        }
+                    }
+                    self.input(if pressed {
+                        EventKind::PointerDown(button)
+                    } else {
+                        EventKind::PointerUp(button)
                     });
                 }
                 WindowEvent::MouseWheel { delta, .. } => {
@@ -936,6 +1141,9 @@ mod window {
                             (p.x as f32 / 50.0, p.y as f32 / 50.0)
                         }
                     };
+                    if self.mods.ctrl && self.zoom_gesture(dy) {
+                        return;
+                    }
                     self.input(EventKind::Scroll { dx, dy });
                 }
                 WindowEvent::CursorLeft { .. } => self.input(EventKind::PointerLeave),
@@ -948,11 +1156,27 @@ mod window {
                     };
                 }
                 WindowEvent::KeyboardInput { event, .. } => {
-                    if event.state.is_pressed()
-                        && event.logical_key
-                            == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
-                    {
-                        event_loop.exit();
+                    use winit::keyboard::{Key, NamedKey};
+                    if !event.state.is_pressed() {
+                        return;
+                    }
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Escape) => event_loop.exit(),
+                        Key::Named(NamedKey::Tab) => {
+                            if let Some(insp) = self.inspector.as_mut() {
+                                let next = (inspector::Tab::ALL
+                                    .iter()
+                                    .position(|t| *t == insp.tab)
+                                    .unwrap_or(0)
+                                    + 1)
+                                    % inspector::Tab::ALL.len();
+                                insp.tab = inspector::Tab::ALL[next];
+                            }
+                        }
+                        Key::Character(c) => {
+                            self.key(c.as_str());
+                        }
+                        _ => {}
                     }
                 }
                 WindowEvent::Resized(size) => {
@@ -979,6 +1203,12 @@ mod window {
                     let scene = self.app.scene(t, &mut self.metrics);
                     if let Some(insp) = self.inspector.as_mut() {
                         insp.observe(scene.lighting);
+                        let (logical, _) = logical(state);
+                        let canvas = insp.canvas(logical);
+                        // Idempotent, and every frame: a zoom-out or a resize
+                        // moves the limit, so clamping only on a drag would
+                        // leave a scene flung off an edge it was legal before.
+                        insp.clamp_pan(self.natural, canvas);
                     }
                     // Suboptimal still holds a usable texture, and the frame
                     // after a resize is routinely suboptimal; drawing it is
@@ -1094,6 +1324,8 @@ mod window {
             drawn: 0,
             inspector,
             chrome_ui: Ui::new(),
+            over: Target::default(),
+            panning: None,
         };
         event_loop.run_app(&mut host).expect("run");
     }

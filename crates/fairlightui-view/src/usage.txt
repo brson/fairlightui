@@ -4,10 +4,28 @@ fairlightui-view -- look at a fairlightui scene
   fairlightui-view scene.flui          open a window on a scene file
 
 A scene declares the size it was designed for and the window opens at
-exactly that. Resizing scales the whole scene uniformly and centres it:
-proportions are preserved and the leftover is a black border, never a
-reflow. Glyphs come from outlines rather than an atlas, so --zoom adds
-detail instead of magnifying pixels.
+exactly that, with the control sidebar beside it. The sidebar holds the
+rig -- the key, the fill, the tone, the occlusion and the bloom -- with
+the six layers of the shading chain switchable on their own, so any
+scene can be asked what each of them was contributing. It is lit by a
+rig of its own, so it stays legible with the scene's switched right off.
+
+RIG SCENE shows the scene's own rig and follows it; touching any slider
+adopts it and switches to RIG VIEWER. PRINT RIG writes what you dialled
+in as a `lighting` block, ready to paste into a .fui.
+
+Zoom is a control rather than a consequence of the window: resizing
+changes how much of the scene you can see, and FIT is the old behaviour
+when you want it. Glyphs come from outlines rather than an atlas, so a
+zoom adds detail instead of magnifying pixels.
+
+  -/=   zoom out/in one step     0   fit      1   one to one
+  Tab   next tab                 S   hide the sidebar
+  P     print the rig            ctrl-wheel over the canvas zooms
+  middle-drag pans the canvas
+
+--no-inspector opens without any of it: the whole window is the scene
+and resizing scales it, which is what the viewer did before.
 
 A scene file is re-read every frame, so rewriting it while the viewer is
 open is a working hot reload. It is a picture and not a program: nothing
