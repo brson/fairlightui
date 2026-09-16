@@ -248,7 +248,13 @@ fn layer_bar(b: Build<'_>, layers: &[bool; LAYERS.len()]) {
                 theme::TEXT_LABEL,
             ));
             for (i, (name, _)) in LAYERS.iter().enumerate() {
-                toggle(b, layer_id(i), name, layers[i]);
+                fairlightui_widgets::switch(
+                    b,
+                    layer_id(i),
+                    *name,
+                    layers[i],
+                    Style::stack().size(58.0, 20.0),
+                );
             }
             b.leaf(Node::new(Style::stack().grow(1.0)));
             // Says what is missing, using the descriptions the table already
@@ -277,40 +283,6 @@ fn layer_bar(b: Build<'_>, layers: &[bool; LAYERS.len()]) {
             ));
         });
     });
-}
-
-/// A quieter `toolbar_button`.
-///
-/// Six lit accents in a row is a lot of glare from something that is chrome
-/// rather than content -- with bloom on they wash the top of the frame, and the
-/// eye reads them as the subject. An indicator says "this is happening"; these
-/// say "this is switched on", which wants far less light.
-fn toggle(b: Build<'_>, id: Id, text: &'static str, on: bool) {
-    let face: Finish = if on {
-        theme::indicator(theme::ACCENT_INPUT.at(0.55))
-    } else {
-        theme::reflective(theme::BG_INSET, theme::material::PLASTIC)
-    };
-    let surf = Relief { elevation: 1.0, profile: Profile::Bevel(1.5), ..Relief::FLAT };
-    b.child(
-        Node::rounded(Style::stack().size(58.0, 20.0), face, 3.0)
-            .id(id)
-            .relief(surf)
-            .semantics(Semantics::new(Role::Button).label(text).actions(Actions::ACTIVATE)),
-        |b| {
-            b.leaf(Node::text(
-                Style::inset_fill(0.0),
-                TextSpec {
-                    text: text.into(),
-                    font: theme::label_font(7.0).weight(700).tracking(0.5),
-                    align: TextAlign::Center,
-                    valign: TextValign::Center,
-                    ..Default::default()
-                },
-                if on { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL },
-            ));
-        },
-    );
 }
 
 fn footer(b: Build<'_>) {

@@ -485,6 +485,143 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
     })
 }
 
+/// A latching switch: quieter than a [`toolbar_button`], and the same shape.
+///
+/// Lifted out of `examples/showcase.rs`, whose comment is the specification:
+/// six lit accents in a row is a lot of glare from something that is chrome
+/// rather than content. With bloom on they wash the top of the frame and the
+/// eye reads them as the subject. An indicator says "this is happening"; this
+/// says "this is switched on", which wants far less light.
+///
+/// The caller gives the whole [`Style`], because a row of six wants a fixed
+/// size and a sidebar wants three of them sharing the width they are given.
+pub fn switch(b: Build<'_>, id: Id, text: impl Into<Str>, on: bool, style: Style) -> NodeId {
+    let text: Str = text.into();
+    let face: Finish = if on {
+        theme::indicator(theme::ACCENT_INPUT.at(0.55))
+    } else {
+        theme::reflective(theme::BG_INSET, material::PLASTIC)
+    };
+    let relief =
+        Relief { elevation: elevation::BUTTON, profile: Profile::Bevel(1.5), ..Relief::FLAT };
+    b.child(
+        Node::rounded(style, face, 3.0)
+            .id(id)
+            .relief(relief)
+            .semantics(
+                Semantics::new(Role::Button).label(text.clone()).actions(Actions::ACTIVATE),
+            ),
+        |b| {
+            b.leaf(Node::text(
+                Style::inset_fill(0.0),
+                TextSpec {
+                    text: text.clone(),
+                    font: theme::label_font(7.0).weight(700).tracking(0.5),
+                    align: TextAlign::Center,
+                    valign: TextValign::Center,
+                    ..Default::default()
+                },
+                if on { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL },
+            ));
+        },
+    )
+}
+
+/// A [`ConfigSlider`] with its name and readout on a line of their own.
+pub struct StackedSlider {
+    pub id: Id,
+    pub label: Str,
+    pub unit: Str,
+    /// Position in range, 0 to 1, as every control's `value` is. `min` and
+    /// `max` label it for the readout and nothing more.
+    pub value: f32,
+    pub min: f32,
+    pub max: f32,
+    pub scale: f32,
+}
+
+/// The same control as [`config_slider`], stacked rather than in a row.
+///
+/// `config_slider` gives the name thirty pixels beside the track, which is
+/// right in a cell on a showcase page and holds about four characters. A
+/// column narrow enough to want this form is narrow enough that the name needs
+/// the whole width -- "BLOOM THRESHOLD" fits nowhere else -- and the track then
+/// keeps all of it too, which is what a slider wants anyway.
+///
+/// The readout sits on the name's line, right-aligned, because that is the
+/// pairing the eye is looking for and it costs no height.
+pub fn stacked_slider(b: Build<'_>, s: StackedSlider) -> NodeId {
+    let k = s.scale;
+    let track_row = 12.0 * k;
+    let track_h = 3.0 * k;
+    let thumb = 9.0 * k;
+    let frac = s.value.clamp(0.0, 1.0);
+    let shown = s.min + frac * (s.max - s.min);
+    let readout = format!("{}{}", (shown * 10.0).round() / 10.0, s.unit);
+
+    b.child(Node::new(Style::column().gap(2.0 * k)), |b| {
+        b.child(Node::new(Style::row().h(9.0 * k).gap(4.0 * k).align(Align::Center)), |b| {
+            b.leaf(Node::text(
+                Style::stack().grow(1.0).shrink(1.0),
+                TextSpec {
+                    text: s.label.clone(),
+                    font: theme::label_font(7.0 * k).weight(700).tracking(0.4 * k),
+                    valign: TextValign::Center,
+                    overflow: Overflow::Elide,
+                    ..Default::default()
+                },
+                theme::TEXT_LABEL,
+            ));
+            b.leaf(Node::text(
+                Style::stack().w(44.0 * k),
+                TextSpec {
+                    text: readout.clone().into(),
+                    font: theme::label_font(7.0 * k),
+                    align: TextAlign::Right,
+                    valign: TextValign::Center,
+                    ..Default::default()
+                },
+                theme::TEXT_LABEL,
+            ));
+        });
+
+        b.child(Node::new(Style::stack().h(track_row)), |b| {
+            b.leaf(
+                Node::rounded(
+                    Style::stack()
+                        .pin_x(thumb / 2.0, thumb / 2.0)
+                        .h(track_h)
+                        .at_y((track_row - track_h) / 2.0),
+                    theme::BG_INSET,
+                    track_h / 2.0,
+                )
+                .material(MaterialId::DEFAULT)
+                .relief(Relief {
+                    elevation: elevation::TRACK,
+                    profile: Profile::Groove(1.0),
+                    ..Relief::FLAT
+                }),
+            );
+
+            travelling_thumb(
+                b,
+                ThumbSpec {
+                    id: s.id,
+                    frac,
+                    size: thumb,
+                    row_h: track_row,
+                    color: theme::indicator(theme::ACCENT_INPUT),
+                    semantics: Semantics::new(Role::Slider)
+                        .label(s.label.clone())
+                        .value(frac, readout)
+                        .actions(Actions::ADJUSTABLE)
+                        .control(Control::SLIDER),
+                },
+            );
+        });
+    })
+}
+
 /// A toolbar mode button.
 pub fn toolbar_button(
     b: Build<'_>,
@@ -722,6 +859,175 @@ mod tests {
             })
             .unwrap();
         assert_eq!(m, material::LENS);
+    }
+
+    #[test]
+    fn a_switch_is_lit_when_it_is_on_and_a_plain_surface_when_it_is_not() {
+        // The whole of what the two states are: a lens with a lamp behind it,
+        // or plastic. Not a colour chosen twice at opposite ends of the call.
+        let face = |on: bool| {
+            let list = flatten_of(
+                |b| {
+                    switch(b, Id::new("k"), "KEY", on, Style::stack().size(58.0, 20.0));
+                },
+                200.0,
+                100.0,
+            );
+            list.cmds
+                .iter()
+                .find_map(|c| match c {
+                    Cmd::Rect { finish, .. } => Some(*finish),
+                    _ => None,
+                })
+                .expect("the switch's face")
+        };
+        assert_eq!(face(true).material, material::LENS);
+        assert_eq!(face(false).material, material::PLASTIC);
+        assert_eq!(face(false).emission, Color::BLACK, "an off switch makes no light");
+    }
+
+    #[test]
+    fn a_switch_is_quieter_than_a_toolbar_button() {
+        // Six of these sit in a row, and at a toolbar button's strength they
+        // wash the top of the frame and read as the subject rather than as
+        // chrome. The claim is about the light, so it is asserted about the
+        // light rather than about a hex literal.
+        let lit = |list: DisplayList| {
+            list.cmds
+                .iter()
+                .find_map(|c| match c {
+                    Cmd::Rect { finish, .. } => Some(finish.emission.luminance()),
+                    _ => None,
+                })
+                .expect("a face")
+        };
+        let sw = lit(flatten_of(
+            |b| {
+                switch(b, Id::new("k"), "KEY", true, Style::stack().size(58.0, 20.0));
+            },
+            200.0,
+            100.0,
+        ));
+        let button =
+            lit(flatten_of(
+                |b| {
+                    toolbar_button(b, Id::new("m"), "MAIN", true, 1.0);
+                },
+                200.0,
+                100.0,
+            ));
+        assert!(sw > 0.0, "an on switch is lit at all");
+        assert!(sw < button, "the switch is not quieter: {sw} against {button}");
+    }
+
+    #[test]
+    fn a_stacked_slider_gives_the_track_the_whole_width() {
+        // The reason it exists. `config_slider` spends 30 pixels of the row on
+        // the name and 40 on the readout; stacked, both are on the line above
+        // and the track keeps everything but the thumb's overhang.
+        let list = flatten_of(
+            |b| {
+                b.child(Node::new(Style::column().at(0.0, 0.0).size(200.0, 40.0)), |b| {
+                    stacked_slider(
+                        b,
+                        StackedSlider {
+                            id: Id::new("s"),
+                            label: "BLOOM THRESHOLD".into(),
+                            unit: "".into(),
+                            value: 0.5,
+                            min: 0.0,
+                            max: 4.0,
+                            scale: 1.0,
+                        },
+                    );
+                });
+            },
+            300.0,
+            100.0,
+        );
+        let track = list
+            .cmds
+            .iter()
+            .find_map(|c| match c {
+                Cmd::Rect { rect, physical, .. }
+                    if matches!(physical.profile, Profile::Groove(_)) =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .expect("the track");
+        assert!(track.w > 185.0, "the track only got {} of 200", track.w);
+    }
+
+    #[test]
+    fn a_stacked_sliders_readout_is_its_value_in_the_range_it_labels() {
+        // The value a slider carries is normalized and `min`/`max` only label
+        // it. Scaling by `max` before handing it over is what clamped four
+        // sliders to the top of their range and drew four full tracks.
+        let readout = |value: f32| {
+            let list = flatten_of(
+                |b| {
+                    b.child(Node::new(Style::column().at(0.0, 0.0).size(200.0, 40.0)), |b| {
+                        stacked_slider(
+                            b,
+                            StackedSlider {
+                                id: Id::new("s"),
+                                label: "AO RADIUS".into(),
+                                unit: "px".into(),
+                                value,
+                                min: 0.0,
+                                max: 12.0,
+                                scale: 1.0,
+                            },
+                        );
+                    });
+                },
+                300.0,
+                100.0,
+            );
+            list.semantics
+                .iter()
+                .find_map(|e| e.semantics.value.as_ref().map(|v| v.display.to_string()))
+                .expect("a declared value")
+        };
+        assert_eq!(readout(0.0), "0px");
+        assert_eq!(readout(0.5), "6px");
+        assert_eq!(readout(1.0), "12px");
+    }
+
+    #[test]
+    fn a_stacked_slider_is_grabbed_by_its_track_and_not_by_its_thumb() {
+        // The rule `travelling_thumb` exists for: a slider declares
+        // `Extent::Own`, so its sensitivity is the width of the rect that
+        // declared it, and a 9px dot would make nine pixels of mouse sweep the
+        // whole parameter.
+        let list = flatten_of(
+            |b| {
+                b.child(Node::new(Style::column().at(0.0, 0.0).size(200.0, 40.0)), |b| {
+                    stacked_slider(
+                        b,
+                        StackedSlider {
+                            id: Id::new("s"),
+                            label: "AMBIENT".into(),
+                            unit: "".into(),
+                            value: 0.5,
+                            min: 0.0,
+                            max: 1.0,
+                            scale: 1.0,
+                        },
+                    );
+                });
+            },
+            300.0,
+            100.0,
+        );
+        let e = list
+            .semantics
+            .iter()
+            .find(|e| e.id == Some(Id::new("s")))
+            .expect("the slider's own entry");
+        assert!(e.rect.w > 180.0, "the grab target is only {} wide", e.rect.w);
     }
 
     #[test]
