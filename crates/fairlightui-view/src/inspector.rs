@@ -1096,8 +1096,7 @@ mod tests {
 
     #[test]
     fn fitting_or_going_to_one_to_one_recentres_the_scene() {
-        let mut i = Inspector::default();
-        i.zoom = 4.0;
+        let mut i = Inspector { zoom: 4.0, ..Inspector::default() };
         i.pan_by(Point::new(-300.0, 40.0), natural(), canvas());
         assert_ne!(i.pan.x, 0.0);
         press(&mut i, ZOOM_FIT);
@@ -1106,8 +1105,7 @@ mod tests {
 
     #[test]
     fn panning_cannot_push_the_scene_out_of_the_canvas() {
-        let mut i = Inspector::default();
-        i.zoom = 2.0;
+        let mut i = Inspector { zoom: 2.0, ..Inspector::default() };
         let (n, c) = (natural(), canvas());
         i.pan_by(Point::new(-100000.0, -100000.0), n, c);
         let content = Rect::new(0.0, 0.0, n.w * i.zoom, n.h * i.zoom);
@@ -1134,24 +1132,26 @@ mod tests {
         // it writes can be pasted into a document. Through the real parser, so
         // a spelling the language does not accept fails here rather than in a
         // text editor.
-        let mut i = Inspector::default();
-        i.rig = Lighting {
-            key_azimuth_deg: -62.5,
-            key_elevation_deg: 18.0,
-            ambient: 0.33,
-            bloom_radius: 40.0,
-            ao_radius: 4.25,
-            ..Lighting::STUDIO
+        let i = Inspector {
+            rig: Lighting {
+                key_azimuth_deg: -62.5,
+                key_elevation_deg: 18.0,
+                ambient: 0.33,
+                bloom_radius: 40.0,
+                ao_radius: 4.25,
+                ..Lighting::STUDIO
+            },
+            ..Inspector::default()
         };
         let src = format!(
             "scene {{ size = (10px, 10px) }}\n{}",
             i.print()
         );
-        let doc = fairlightui_lang::Document::parse_strict("printed.fui", &src)
+        let doc = fairlightui_lang::Document::parse_strict("printed.fui", src.as_str())
             .unwrap_or_else(|e| panic!("{e}\n--- the block ---\n{src}"));
         let back = doc.lighting();
         for p in &PARAMS {
-            let (want, got) = ((p.get)(&i.rig), (p.get)(&back));
+            let (want, got) = ((p.get)(&i.rig), (p.get)(back));
             assert!(
                 (want - got).abs() < 1e-3,
                 "{} came back as {got} rather than {want}",
@@ -1164,8 +1164,10 @@ mod tests {
     fn the_rig_flag_reads_back_what_print_wrote() {
         // The other direction, and the reason the two share `PARAMS`: a block
         // pasted into `--rig` as name=value pairs is the same rig.
-        let mut i = Inspector::default();
-        i.rig = Lighting { key_elevation_deg: 12.0, bloom_strength: 0.4, ..Lighting::STUDIO };
+        let i = Inspector {
+            rig: Lighting { key_elevation_deg: 12.0, bloom_strength: 0.4, ..Lighting::STUDIO },
+            ..Inspector::default()
+        };
         let pairs: Vec<String> = i
             .print()
             .lines()
