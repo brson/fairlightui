@@ -3010,3 +3010,136 @@ fn a_wider_radius_spreads_the_glow_further() {
         assert!(wide > tight + 6, "a wider radius did not reach further: {tight} then {wide}");
     });
 }
+
+// ---------------------------------------------------------------------------
+// Compositing two scenes into one target
+//
+// What a host does when it draws a control surface over the scene it controls:
+// two renders, two rigs, one surface. The alpha the renderer already writes is
+// what makes the second one able to leave a hole.
+// ---------------------------------------------------------------------------
+
+/// Several scenes drawn into one image, the first replacing and the rest
+/// composited over it.
+fn shot_layers(r: &mut Renderer, lists: &[&DisplayList]) -> Image {
+    let mats = materials();
+    let empty = Default::default();
+    let frames: Vec<Frame<'_>> = lists
+        .iter()
+        .map(|list| Frame {
+            display: list,
+            materials: &mats,
+            lighting: Lighting::STUDIO,
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: OOTF_UNITY,
+            glyphs: &empty,
+        })
+        .collect();
+    r.render_layers_to_image(&frames, W, H)
+}
+
+/// A rect over the top-left corner only, leaving the rest of the viewport
+/// uncovered -- which is the shape of a sidebar beside a canvas.
+fn corner_rect(finish: impl Into<Finish>, w: f32, h: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::fill(Style::stack().at(0.0, 0.0).size(w, h), finish));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn a_scene_composited_over_another_keeps_what_it_did_not_cover() {
+    gpu_test!(r, {
+        let under = one_rect(Color::hex(0x803030), Relief::FLAT);
+        let over = corner_rect(Color::hex(0x3050a0), 16.0, 16.0);
+
+        let alone = shot(&mut r, &under, OutputTransform::Sdr);
+        let over_alone = shot(&mut r, &over, OutputTransform::Sdr);
+        let both = shot_layers(&mut r, &[&under, &over]);
+
+        // Covered: the overlay, unchanged by what it landed on.
+        assert!(
+            diff(both.pixel(8, 8), over_alone.pixel(8, 8)) <= 1,
+            "the overlay changed over a backdrop: {} then {}",
+            over_alone.hex(8, 8),
+            both.hex(8, 8)
+        );
+        // Uncovered: the scene below, untouched. Exactly, not nearly -- an
+        // uncovered pixel is not composited at all.
+        assert_eq!(both.pixel(W - 8, H - 8), alone.pixel(W - 8, H - 8));
+        assert_eq!(both.pixel(W / 2, H / 2), alone.pixel(W / 2, H / 2));
+    });
+}
+
+#[test]
+fn an_overlay_that_draws_nothing_leaves_the_scene_exactly_as_it_was() {
+    // The property the sidebar's canvas rests on: a hole is the absence of
+    // geometry, so nothing has to be clipped or masked to make one.
+    gpu_test!(r, {
+        let under = one_rect(Color::hex(0x803030), Relief::dome(4.0));
+        let nothing = DisplayList { viewport: Size::new(W as f32, H as f32), ..Default::default() };
+        let alone = shot(&mut r, &under, OutputTransform::Sdr);
+        let both = shot_layers(&mut r, &[&under, &nothing]);
+        for (y, x) in [(4, 4), (H / 2, W / 2), (H - 4, W - 4), (8, W - 8)] {
+            assert_eq!(both.pixel(x, y), alone.pixel(x, y), "at {x},{y}");
+        }
+    });
+}
+
+#[test]
+fn an_overlay_edge_is_not_attenuated_twice() {
+    // `deferred_fs` applies coverage to the radiance once and `output_fs`
+    // carries that alpha through, so what reaches the blender is
+    // premultiplied. Compositing premultiplied over nothing is the identity --
+    // so the overlay's own pixels must be bit for bit what it drew alone,
+    // edges included. Straight `ALPHA_BLENDING` multiplies by coverage a
+    // second time and halves every edge, which is what this catches.
+    //
+    // Over *nothing* rather than over black: an albedo of zero still returns
+    // the sheen every dielectric has, so a black rect is a dark grey and lifts
+    // the comparison by a couple of levels. An empty list is the only backdrop
+    // that contributes exactly zero.
+    gpu_test!(r, {
+        let black =
+            DisplayList { viewport: Size::new(W as f32, H as f32), ..Default::default() };
+        // An odd radius against a 64px viewport, to be sure of partial
+        // coverage rather than a shape that happens to land on pixel edges.
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::rounded(
+                Style::stack().at(9.5, 9.5).size(31.0, 31.0),
+                Color::hex(0xc0c0c0),
+                7.0,
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let over = display::flatten(tree, &l);
+
+        let alone = shot(&mut r, &over, OutputTransform::Sdr);
+        let both = shot_layers(&mut r, &[&black, &over]);
+
+        let mut edges = 0;
+        for y in 0..H {
+            for x in 0..W {
+                let a = alone.pixel(x, y);
+                if a[3] > 0 && a[3] < 255 {
+                    edges += 1;
+                    assert!(
+                        diff(both.pixel(x, y), a) <= 1,
+                        "a {}/255 covered pixel at {x},{y} came out {} alone and {} composited",
+                        a[3],
+                        alone.hex(x, y),
+                        both.hex(x, y)
+                    );
+                }
+            }
+        }
+        // Otherwise the loop above proved nothing at all.
+        assert!(edges > 32, "only {edges} partly covered pixels to check");
+    });
+}

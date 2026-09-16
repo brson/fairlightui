@@ -63,6 +63,23 @@ impl Fit {
         }
     }
 
+    /// A given scale, centred inside `area` rather than inside the whole
+    /// target.
+    ///
+    /// [`Fit::centred`] is this with `area` at the origin. A host that keeps
+    /// controls beside the scene has an area that is not: the viewer's canvas
+    /// has a sidebar to the right of it, and a fit that ignored the offset
+    /// would place the scene under the controls.
+    ///
+    /// Nothing here clamps the content to the area. A scale larger than the
+    /// area holds is a zoom, and cropping it is the presenter's business --
+    /// this is the same arithmetic as [`Fit::centred`] and gives negative
+    /// offsets for the same reason.
+    pub fn within(natural: Size, area: Rect, scale: f32) -> Fit {
+        let f = Fit::centred(natural, Size::new(area.w, area.h), scale);
+        Fit { dx: f.dx + area.x, dy: f.dy + area.y, ..f }
+    }
+
     pub fn is_identity(&self) -> bool {
         self.scale == 1.0 && self.dx == 0.0 && self.dy == 0.0
     }
@@ -180,6 +197,52 @@ mod tests {
 
     fn nat() -> Size {
         Size::new(800.0, 400.0)
+    }
+
+    #[test]
+    fn a_fit_within_an_area_starts_at_its_origin() {
+        // The area is the whole of what the content is centred in, so an
+        // exactly proportional one leaves the origin as the only offset.
+        let area = Rect::new(240.0, 0.0, 800.0, 400.0);
+        let f = Fit::within(nat(), area, 1.0);
+        assert_eq!((f.scale, f.dx, f.dy), (1.0, 240.0, 0.0));
+    }
+
+    #[test]
+    fn a_fit_within_an_area_centres_what_is_smaller_than_it() {
+        let area = Rect::new(240.0, 10.0, 1000.0, 600.0);
+        let f = Fit::within(nat(), area, 1.0);
+        assert_eq!(f.dx, 240.0 + 100.0);
+        assert_eq!(f.dy, 10.0 + 100.0);
+        // And the content really lands inside the area it was given.
+        let c = f.content(nat());
+        assert_eq!((c.x, c.y, c.w, c.h), (340.0, 110.0, 800.0, 400.0));
+    }
+
+    #[test]
+    fn a_fit_within_an_area_is_the_centred_one_when_the_area_is_the_target() {
+        // Not a coincidence worth leaving to chance: `within` is `centred`
+        // plus an origin, and a caller with no sidebar must be able to reach
+        // for either.
+        let t = Size::new(1000.0, 600.0);
+        for scale in [0.5f32, 1.0, 3.0] {
+            assert_eq!(
+                Fit::within(nat(), Rect::from_size(t), scale),
+                Fit::centred(nat(), t, scale),
+            );
+        }
+    }
+
+    #[test]
+    fn a_zoom_past_the_area_overhangs_it_on_both_sides() {
+        // A crop, not a clamp: the scene is centred and the overhang is equal,
+        // which is what makes a zoom look like magnification rather than a
+        // drift toward one corner.
+        let area = Rect::new(240.0, 0.0, 400.0, 400.0);
+        let f = Fit::within(nat(), area, 2.0);
+        assert_eq!(f.dx, 240.0 - 600.0);
+        let c = f.content(nat());
+        assert_eq!(c.x - area.x, area.max_x() - (c.x + c.w));
     }
 
     #[test]

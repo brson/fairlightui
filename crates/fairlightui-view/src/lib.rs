@@ -38,6 +38,7 @@ pub mod demo;
 pub mod document;
 mod text;
 
+use fairlightui_core::color::Color;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
@@ -405,16 +406,73 @@ fn write_png(path: &str, img: &fairlightui_gpu::Image) -> std::io::Result<()> {
 /// file has nothing to composite against, so it is resolved here: without
 /// this, the border takes on whatever colour the image viewer happens to use,
 /// which is white in most of them and misleading in all of them.
+///
+/// Two things it used to get wrong, which are the same two the GPU's
+/// [`Compose::Over`](fairlightui_gpu::Compose) had to answer, so they agree
+/// here by construction:
+///
+/// - **The colour is already premultiplied**, so the source term is the pixel
+///   itself and not the pixel times its coverage. `deferred_fs` applies
+///   coverage to the radiance once, at the end, and `output_fs` carries that
+///   alpha through untouched. Multiplying again drew a fitted scene's outline
+///   at coverage squared -- a half-covered edge at a quarter strength.
+/// - **The readback is sRGB-encoded**, so the two terms have to meet in linear
+///   light rather than in the bytes. Adding encoded values is adding in the
+///   wrong space.
+///
+/// Both were invisible because [`LETTERBOX`] is black, which makes the
+/// background term zero and the first error an outline a shade too dark. They
+/// are fixed rather than documented as harmless because the constant is a
+/// constant and not a law.
 fn composited(pixels: &[u8]) -> Vec<u8> {
+    let linear = |c: [u8; 3]| {
+        Color::hex(((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32)
+    };
+    let bg = linear(LETTERBOX);
     let mut out = pixels.to_vec();
     for px in out.chunks_exact_mut(4) {
-        let a = px[3] as u32;
-        for i in 0..3 {
-            px[i] = ((px[i] as u32 * a + LETTERBOX[i] as u32 * (255 - a)) / 255) as u8;
-        }
-        px[3] = 255;
+        let src = linear([px[0], px[1], px[2]]);
+        let k = 1.0 - px[3] as f32 / 255.0;
+        let c = Color::linear(src.r + bg.r * k, src.g + bg.g * k, src.b + bg.b * k, 1.0);
+        px.copy_from_slice(&c.to_srgb8());
     }
     out
+}
+
+#[cfg(test)]
+mod composite_tests {
+    use super::*;
+
+    fn one(px: [u8; 4]) -> [u8; 4] {
+        composited(&px).try_into().expect("four channels back")
+    }
+
+    #[test]
+    fn a_covered_pixel_comes_through_untouched() {
+        assert_eq!(one([0x9f, 0x40, 0x20, 255]), [0x9f, 0x40, 0x20, 255]);
+    }
+
+    #[test]
+    fn a_partly_covered_pixel_is_not_attenuated_a_second_time() {
+        // The colour arrives premultiplied, so compositing it onto a black
+        // letterbox is the identity. Multiplying by coverage here as well is
+        // what drew an outline at coverage squared.
+        assert_eq!(one([0x9f, 0x40, 0x20, 128])[..3], [0x9f, 0x40, 0x20]);
+    }
+
+    #[test]
+    fn an_uncovered_pixel_is_the_letterbox() {
+        assert_eq!(one([0, 0, 0, 0])[..3], LETTERBOX);
+    }
+
+    #[test]
+    fn nothing_leaves_here_transparent() {
+        // A PNG with a hole in it is at the mercy of whatever opens it, which
+        // is white in most viewers and misleading in all of them.
+        for a in [0u8, 1, 128, 254, 255] {
+            assert_eq!(one([0x30, 0x30, 0x30, a])[3], 255);
+        }
+    }
 }
 
 mod window {

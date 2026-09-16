@@ -911,8 +911,25 @@ pub struct Renderer {
     bloom_down_pipeline: wgpu::RenderPipeline,
     bloom_up_pipeline: wgpu::RenderPipeline,
     bloom_add_pipeline: wgpu::RenderPipeline,
-    output_pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    output_pipelines: Vec<(wgpu::TextureFormat, Compose, wgpu::RenderPipeline)>,
     shader: wgpu::ShaderModule,
+}
+
+/// Whether a render replaces what is in the target or composites over it.
+///
+/// [`Compose::Over`] exists so a host can draw a second scene on top of a
+/// first -- a control surface over the scene it controls, which is what
+/// `fairlightui-view`'s sidebar is. The two scenes are rendered
+/// independently and meet only here, so the overlay has its own rig and stays
+/// legible whatever the scene below it does to its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Compose {
+    /// Clear the target, then write. What every caller wanted until there
+    /// were two scenes.
+    #[default]
+    Replace,
+    /// Source-over onto what is already there.
+    Over,
 }
 
 /// How much this crate wants an adapter, lowest first.
@@ -1655,11 +1672,28 @@ impl Renderer {
     }
 
     /// The output pass writes straight to the surface, whose format varies, so
-    /// its pipeline is built per format and cached.
-    fn output_pipeline(&mut self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
-        if let Some(i) = self.output_pipelines.iter().position(|(f, _)| *f == format) {
-            return &self.output_pipelines[i].1;
+    /// its pipeline is built per format and cached. Per [`Compose`] too, since
+    /// blending is a property of the pipeline rather than of the pass.
+    fn output_pipeline(
+        &mut self,
+        format: wgpu::TextureFormat,
+        compose: Compose,
+    ) -> &wgpu::RenderPipeline {
+        if let Some(i) =
+            self.output_pipelines.iter().position(|(f, c, _)| *f == format && *c == compose)
+        {
+            return &self.output_pipelines[i].2;
         }
+        // **Premultiplied, and that is not a taste.** `deferred_fs` applies
+        // coverage to the radiance once, at the end, and `output_fs` carries
+        // that alpha through untouched -- so what arrives here is premultiplied
+        // and `ALPHA_BLENDING` would multiply by coverage a second time,
+        // drawing every antialiased edge of an overlay at a quarter strength
+        // where it wanted a half.
+        let blend = match compose {
+            Compose::Replace => None,
+            Compose::Over => Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        };
         let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("output"),
             bind_group_layouts: &[Some(&self.globals_layout), Some(&self.tex_layout)],
@@ -1680,7 +1714,7 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: None,
+                    blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -1690,8 +1724,8 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-        self.output_pipelines.push((format, p));
-        &self.output_pipelines.last().unwrap().1
+        self.output_pipelines.push((format, compose, p));
+        &self.output_pipelines.last().unwrap().2
     }
 
     fn upload(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> u32 {
@@ -1856,7 +1890,7 @@ impl Renderer {
         (glyphs.len() as u32, strokes.len() as u32, fills.len() as u32, Some(bind))
     }
 
-    /// Run all three passes into `target`.
+    /// Run all three passes into `target`, replacing what was there.
     pub fn render(
         &mut self,
         frame: &Frame<'_>,
@@ -1864,6 +1898,38 @@ impl Renderer {
         format: wgpu::TextureFormat,
         width: u32,
         height: u32,
+    ) {
+        self.render_composed(frame, target, format, width, height, Compose::Replace);
+    }
+
+    /// The same, composited over what is already in `target`.
+    ///
+    /// The pixels this frame did not cover are left exactly as they were:
+    /// the renderer leaves alpha at zero where nothing was drawn, so a scene
+    /// that simply omits an area is a hole through to whatever was rendered
+    /// first. Nothing has to be clipped or masked to make one.
+    ///
+    /// The intermediate attachments are shared with the render below, and every
+    /// pass clears its own, so the two frames meet only in `target`.
+    pub fn render_over(
+        &mut self,
+        frame: &Frame<'_>,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) {
+        self.render_composed(frame, target, format, width, height, Compose::Over);
+    }
+
+    fn render_composed(
+        &mut self,
+        frame: &Frame<'_>,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        compose: Compose,
     ) {
         let count = self.upload(frame, width, height);
         let (glyph_count, stroke_count, fill_count, curve_bind) = self.upload_geometry(frame);
@@ -2161,7 +2227,8 @@ impl Renderer {
         }
 
         {
-            let pipeline = self.output_pipeline(format) as *const wgpu::RenderPipeline;
+            let pipeline =
+                self.output_pipeline(format, compose) as *const wgpu::RenderPipeline;
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("output"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2169,7 +2236,10 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: match compose {
+                            Compose::Replace => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            Compose::Over => wgpu::LoadOp::Load,
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -2191,6 +2261,21 @@ impl Renderer {
     /// This is how the renderer is tested: no window, no display, and an
     /// assertion about a pixel rather than an opinion about a screenshot.
     pub fn render_to_image(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> Image {
+        self.render_layers_to_image(std::slice::from_ref(frame), width, height)
+    }
+
+    /// The same, for a stack of frames: the first replaces, the rest composite
+    /// over it, exactly as a window host draws a scene and its chrome.
+    ///
+    /// An empty stack reads back transparent rather than panicking: the
+    /// texture is fresh, and wgpu zero-initializes one. That is the same thing
+    /// "nothing was drawn" means everywhere else here.
+    pub fn render_layers_to_image(
+        &mut self,
+        frames: &[Frame<'_>],
+        width: u32,
+        height: u32,
+    ) -> Image {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("readback"),
@@ -2203,7 +2288,10 @@ impl Renderer {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        self.render(frame, &view, format, width, height);
+        for (i, frame) in frames.iter().enumerate() {
+            let compose = if i == 0 { Compose::Replace } else { Compose::Over };
+            self.render_composed(frame, &view, format, width, height, compose);
+        }
 
         // Copy rows must be 256-byte aligned.
         let unpadded = width * 4;
