@@ -20,6 +20,16 @@ test-mode:
 test-window:
     FAIRLIGHTUI_TEST_SESSION_DISPLAY=1 cargo test -p fairlightui-view --test shutdown
 
+# The plugin-window host, against a virtual X server. `just test` runs the same
+# tests and finds no DISPLAY, which they say and skip.
+test-plugin-window:
+    xvfb-run -a cargo test -p fairlightui-baseview -- --test-threads=1 --nocapture
+
+# The meter scene in a plugin window. `--parented` nests it in another window,
+# which is what a DAW does to an editor.
+meter *args:
+    cargo run -p fairlightui-baseview --example meter -- {{args}}
+
 # The demo scene, in a window, with the rig controls beside it.
 view *args:
     cargo run -p fairlightui-view -- {{args}}
