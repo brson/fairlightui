@@ -107,24 +107,62 @@ pub trait PluginApp: Send + 'static {
 
 /// How to open the editor.
 pub struct Options {
-    /// Logical size of the window the host is being asked for.
+    /// Size of the window, in **physical** pixels.
+    ///
+    /// Physical rather than logical because that is what a CLAP host works in
+    /// on X11 and Win32: `clap_plugin_gui.get_size` is answered in device
+    /// pixels, and a window opened at a different size from the one the host
+    /// was told is a window the host has allocated the wrong space for.
+    ///
+    /// The scene is laid out at [`natural`](Self::natural) and fitted to this,
+    /// so asking for more pixels draws the same design larger and sharper
+    /// rather than showing more of it.
     pub width: f64,
     pub height: f64,
     /// The size the scene is designed at, which the window's contents are fitted
     /// to. Defaults to the window size, which means no scaling.
     pub natural: Option<Size>,
     pub title: String,
+    /// What the platform's scale factor is, if the host has said.
+    ///
+    /// Passed to baseview as its fallback, so that the toolkit and the host
+    /// agree on how many physical pixels a logical one is. Without it baseview
+    /// reads `Xft.dpi` and may reach a different answer from the host's, and
+    /// the window comes out a fraction of the size the host reserved.
+    pub scale: f64,
     /// Close after this many frames.
     ///
     /// For tests and CI, which need a window that goes away on its own.
     /// `fairlightui-view` has `--frames` for the same reason.
     pub frames: Option<u64>,
+    /// Where to ask whether the host has resized the editor.
+    pub pending_size: Option<PendingSize>,
+    /// Where a line of diagnostics goes.
+    ///
+    /// Defaults to stderr, which a plugin does not reliably have: a host runs
+    /// it inside its own process and may route stderr into a log of its own,
+    /// into a dialog, or nowhere. A host application that knows better -- a
+    /// file, its own logger -- passes one.
+    pub log: Option<Logger>,
     /// Keep a copy of the last frame's pixels.
     ///
     /// Costs the surface a `COPY_SRC` usage and a readback per frame, so it is
     /// off unless a test asks. The pixels land in [`Capture`].
     pub capture: Option<Capture>,
 }
+
+/// Where a line of diagnostics goes.
+pub type Logger = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Asked, once a frame, whether the host has resized the editor.
+///
+/// Returns a size in **physical** pixels, or nothing. A plugin's window is a
+/// child of its host's, and resizing the parent does not resize the child: the
+/// host says so out of band -- CLAP's `gui.set_size` -- and something has to
+/// carry that to the window. This is that something, polled rather than pushed
+/// because the host says it on its own thread and the window must be resized
+/// on the window's.
+pub type PendingSize = std::sync::Arc<dyn Fn() -> Option<(u32, u32)> + Send + Sync>;
 
 /// Somewhere for a test to find the last frame that was drawn.
 #[derive(Clone, Default)]
@@ -153,6 +191,9 @@ impl Options {
             height,
             natural: None,
             title: String::from("fairlightui"),
+            scale: 1.0,
+            pending_size: None,
+            log: None,
             frames: None,
             capture: None,
         }
@@ -166,6 +207,26 @@ impl Options {
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
+        self
+    }
+
+    /// The platform scale factor the host reported.
+    pub fn with_scale(mut self, scale: f64) -> Self {
+        if scale.is_finite() && scale > 0.0 {
+            self.scale = scale;
+        }
+        self
+    }
+
+    /// Poll `pending` once a frame for a size the host has asked for.
+    pub fn with_pending_size(mut self, pending: PendingSize) -> Self {
+        self.pending_size = Some(pending);
+        self
+    }
+
+    /// Send diagnostics somewhere other than stderr.
+    pub fn with_log(mut self, log: Logger) -> Self {
+        self.log = Some(log);
         self
     }
 
@@ -197,24 +258,52 @@ pub fn open<A: PluginApp>(
 
     let mut settings = WindowSettings::new()
         .with_title(options.title)
-        .with_size(baseview::dpi::LogicalSize::new(options.width, options.height))
-        .with_fallback_scale_factor(1.0);
+        .with_size(baseview::dpi::PhysicalSize::new(
+            options.width.max(1.0) as u32,
+            options.height.max(1.0) as u32,
+        ))
+        // The host's, so that baseview's idea of a logical pixel and the
+        // host's are the same one.
+        .with_fallback_scale_factor(options.scale);
     if let Some(parent) = parent {
         settings = settings.with_parent(Some(parent));
     }
 
     let capture = options.capture.clone();
     let frames = options.frames;
+    let log = options.log.clone();
+
+    let pending_size = options.pending_size.clone();
+    let host_scale = options.scale;
 
     Window::create(settings, move |ctx: WindowContext| {
         let physical: baseview::dpi::PhysicalSize<u32> = ctx.size().into();
+
+        // Reported rather than acted on. A caller that sizes its window by a
+        // scale factor needs it *before* the window exists -- a host has
+        // already been told how big the editor is by then -- so this is a
+        // check on whatever the caller worked out, not the source of it.
+        // Correcting the size from here means asking the host to resize,
+        // which measured against Bitwig costs a visible jump and a
+        // destroy-and-recreate of the editor.
+        let found = ctx.scale_factor();
+        report(
+            log.as_ref(),
+            &format!(
+                "fairlightui-baseview: platform scale {found:.3}, sized for {host_scale:.3}"
+            ),
+        );
         let gpu = Gpu::new(
             ctx.platform_handle(),
             physical.width,
             physical.height,
             capture.is_some(),
+            log.as_ref(),
         )
-        .map_err(|e| HandlerError::from_boxed(e.into()))?;
+        .map_err(|e| {
+            report(log.as_ref(), &format!("fairlightui-baseview: {e}"));
+            HandlerError::from_boxed(e.into())
+        })?;
 
         Ok(Host {
             // First, so it is dropped first. See the module note.
@@ -228,10 +317,19 @@ pub fn open<A: PluginApp>(
             dirty: Cell::new(true),
             frames_left: Cell::new(frames),
             capture,
+            pending_size,
             natural,
             start: Instant::now(),
             ctx,
         })
+    })
+    .inspect(|window| {
+        // Creating a window does not map it: baseview maps on `show`, and
+        // without this the editor is only ever on screen when the host
+        // happens to map the child it was handed -- which some do, some do
+        // not, and some do late enough to race the first frames. The Slint
+        // path in synth4 has always called this.
+        let _ = window.show();
     })
 }
 
@@ -308,11 +406,44 @@ impl Gpu {
         width: u32,
         height: u32,
         readable: bool,
+        log: Option<&Logger>,
     ) -> Result<Self, String> {
-        let instance = wgpu::Instance::default();
-        let surface = instance
-            .create_surface(handle)
-            .map_err(|e| format!("create_surface: {e}"))?;
+        // **Not `Backends::all()`, and this is the whole reason.**
+        //
+        // wgpu's instance brings up every backend it was asked for, so
+        // `all()` constructs a GLES/EGL instance even when Vulkan is the
+        // adapter in use -- and on Linux that instance must be terminated on
+        // drop. `eglTerminate` runs against whatever display EGL bound at
+        // startup, which with `WAYLAND_DISPLAY` set is a Wayland connection
+        // this process does not own: a host's. Tearing the editor down then
+        // dismantles a connection the host is still using, and in a host that
+        // runs plugins inside its own engine process that is the host's crash.
+        //
+        // `fairlightui-view` reaches the same fault from the other direction
+        // and fixes it by drop order; a plugin cannot, because the window
+        // belongs to the host and goes away first. Not creating the EGL
+        // instance is the fix available here.
+        //
+        // `PRIMARY` is Vulkan on Linux, Metal on macOS and DX12 on Windows.
+        let mut instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let mut surface = instance.create_surface(handle.clone());
+
+        if surface.is_err() {
+            // No primary backend here. GL is better than no editor, and the
+            // caller is told which one it got so that a crash on teardown has
+            // a first suspect.
+            report(log, "fairlightui-baseview: no primary backend, falling back to GL");
+            instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            surface = instance.create_surface(handle);
+        }
+
+        let surface = surface.map_err(|e| format!("create_surface: {e}"))?;
 
         pollster::block_on(async {
             let adapter = best_adapter(&instance, Some(&surface))
@@ -355,6 +486,21 @@ impl Gpu {
             };
             surface.configure(&renderer.device, &config);
 
+            // Once per editor. A plugin runs inside somebody else's process
+            // with no console of its own, and when a window comes up black the
+            // first things worth knowing are which adapter, which backend,
+            // which format and what size it thought it had.
+            report(
+                log,
+                &format!(
+                    "fairlightui-baseview: {width}x{height} on {} ({:?}), {:?} {:?}",
+                    adapter.get_info().name,
+                    adapter.get_info().backend,
+                    format,
+                    color_space,
+                ),
+            );
+
             Ok(Gpu { surface, renderer, config })
         })
     }
@@ -367,6 +513,33 @@ impl Gpu {
 
     fn size(&self) -> Size {
         Size::new(self.config.width as f32, self.config.height as f32)
+    }
+
+    /// The swapchain's size, to compare a requested one against.
+    fn config_size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
+    /// The next frame, reconfiguring once if the swapchain has gone stale.
+    ///
+    /// **A surface that hands back no texture has to be reconfigured**, and an
+    /// earlier version of this simply skipped the frame. That is a black
+    /// window that never recovers: a host mapping or moving the window it
+    /// parented leaves the swapchain outdated, nothing here notices, and every
+    /// subsequent frame is skipped for the same reason. Reconfiguring costs a
+    /// swapchain rebuild on a frame that was not going to draw anyway.
+    fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
+        use wgpu::CurrentSurfaceTexture::{Suboptimal, Success};
+        // Suboptimal still holds a usable texture, and the frame after a
+        // resize is routinely suboptimal; drawing it beats dropping it.
+        if let Success(tex) | Suboptimal(tex) = self.surface.get_current_texture() {
+            return Some(tex);
+        }
+        self.surface.configure(&self.renderer.device, &self.config);
+        match self.surface.get_current_texture() {
+            Success(tex) | Suboptimal(tex) => Some(tex),
+            _ => None,
+        }
     }
 
     /// Copy the swapchain image out, so a test can look at what was drawn.
@@ -459,6 +632,7 @@ struct Host<A: PluginApp> {
     /// Frames before closing, for tests.
     frames_left: Cell<Option<u64>>,
     capture: Option<Capture>,
+    pending_size: Option<PendingSize>,
     natural: Size,
     start: Instant,
     ctx: WindowContext,
@@ -499,6 +673,25 @@ impl<A: PluginApp> Host<A> {
 
 impl<A: PluginApp> WindowHandler for Host<A> {
     fn on_frame(&self) -> Result<(), HandlerError> {
+        // A size the host asked for, before anything is drawn at the old one.
+        //
+        // Skipped when it is the size already in force. A host confirms the
+        // size it accepted from a resize request by asking for it, so the
+        // common case is a request to change nothing -- and asking the display
+        // server to resize a window to its own size is a round trip and a
+        // reconfigure for no result.
+        if let Some(pending) = self.pending_size.as_ref()
+            && let Some((width, height)) = pending()
+        {
+            let current = self.gpu.borrow().config_size();
+            if current != (width, height) {
+                let _ = self
+                    .ctx
+                    .resize(baseview::dpi::PhysicalSize::new(width, height));
+                self.dirty.set(true);
+            }
+        }
+
         let t = self.elapsed();
         if !self.dirty.replace(false) && !self.app.borrow().needs_redraw(t) {
             return Ok(());
@@ -507,11 +700,7 @@ impl<A: PluginApp> WindowHandler for Host<A> {
         let mut gpu = self.gpu.borrow_mut();
         let target = gpu.size();
 
-        // Suboptimal still holds a usable texture, and the frame after a
-        // resize is routinely suboptimal; drawing it beats dropping it.
-        use wgpu::CurrentSurfaceTexture::{Suboptimal, Success};
-        let (Success(surface_tex) | Suboptimal(surface_tex)) = gpu.surface.get_current_texture()
-        else {
+        let Some(surface_tex) = gpu.acquire() else {
             return Ok(());
         };
         let view = surface_tex.texture.create_view(&Default::default());
@@ -627,6 +816,14 @@ fn translate_mods(mods: keyboard_types::Modifiers) -> Modifiers {
         shift: mods.contains(Held::SHIFT),
         ctrl: mods.contains(Held::CONTROL),
         alt: mods.contains(Held::ALT),
+    }
+}
+
+/// Send one line wherever the caller asked, or to stderr.
+fn report(log: Option<&Logger>, line: &str) {
+    match log {
+        Some(log) => log(line),
+        None => eprintln!("{line}"),
     }
 }
 
