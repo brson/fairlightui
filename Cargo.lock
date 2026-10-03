@@ -318,12 +318,13 @@ dependencies = [
 
 [[package]]
 name = "bcts"
-version = "0.6.3"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e015f7e7affd051132790ebfda3ecbecdf03cce57c4bfb64e5aff58a0408b56"
+checksum = "053fc2fb74d8f421209ed7fe2aca86f954fdf2555de749055ac46efe2f2cbec5"
 dependencies = [
  "ariadne",
  "enum-iterator",
+ "rustc-hash 2.1.3",
  "rustmax",
  "salsa",
  "serde",

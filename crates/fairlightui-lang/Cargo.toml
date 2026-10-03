@@ -13,12 +13,12 @@ description = "The .fui document language for fairlightui"
 # with offsets to map back -- stay ours. See
 # `botdocs/proposal-datalove-syntax.md`.
 #
-# 0.6.1 rather than 0.6: an error token used to open its span one byte back from
+# Nothing older than 0.6.1: an error token used to open its span one byte back from
 # a character it had consumed by width, so any multibyte character outside a
 # string or a comment panicked the lexer. A document under edit is a normal
 # state here, and a panic is the one failure mode that rules out.
 [dependencies]
-bcts = "0.6.3"
+bcts = "0.7.1"
 salsa = "0.28.2"
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-widgets = { path = "../fairlightui-widgets" }
