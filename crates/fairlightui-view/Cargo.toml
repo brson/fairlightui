@@ -13,11 +13,11 @@ fairlightui-io = { path = "../fairlightui-io" }
 fairlightui-lang = { path = "../fairlightui-lang" }
 fairlightui-text = { path = "../fairlightui-text" }
 fairlightui-widgets = { path = "../fairlightui-widgets" }
-png = "0.17"
-pollster = "0.4"
+png = "0.18"
+pollster = "1.0"
 wgpu = "30"
 winit = "0.30"
 
 [dev-dependencies]
-pollster = "0.4"
+pollster = "1.0"
 rmx.workspace = true

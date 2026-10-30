@@ -61,8 +61,11 @@ pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layo
     let result = taffy.compute_layout_with_measure(
         taffy_root,
         space,
-        |known, available, _taffy_id, context, _style| {
-            measure_node(tree, measure, known, available, context.copied())
+        |inputs, _taffy_id, context, style| {
+            let context = context.map(|c| *c);
+            taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |known, available| {
+                measure_node(tree, measure, known, available, context)
+            })
         },
     );
     // The only documented failure is an invalid node id, which cannot happen
@@ -147,10 +150,15 @@ fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
     // `min-width: 0` by hand. An explicit minimum still wins.
     let elides = matches!(&node.paint, Paint::Text { spec, .. } if spec.overflow == Overflow::Elide);
     let min_width =
-        if elides && style.min_width == Dim::Auto { tf::Dimension::length(0.0) } else { to_dim(style.min_width) };
+        if elides && style.min_width == Dim::Auto { tf::LengthPercentageAuto::length(0.0) } else { to_lpa(style.min_width) };
 
     let mut s = tf::Style {
         display: tf::Display::Flex,
+        // Every node is the containing block for its absolute children, which
+        // is what `read_back` assumes when it offsets a child by its parent.
+        // taffy's default is CSS's `static`, which passes them up to the
+        // nearest positioned ancestor instead.
+        position: tf::Position::Relative,
         flex_direction: match style.layout {
             NodeLayout::Row => tf::FlexDirection::Row,
             // A stack never lays out in-flow children, so its direction is
@@ -160,8 +168,8 @@ fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
         flex_wrap: if style.wrap { tf::FlexWrap::Wrap } else { tf::FlexWrap::NoWrap },
         aspect_ratio: style.aspect,
         size: tf::Size { width: to_dim(style.width), height: to_dim(style.height) },
-        min_size: tf::Size { width: min_width, height: to_dim(style.min_height) },
-        max_size: tf::Size { width: to_dim(style.max_width), height: to_dim(style.max_height) },
+        min_size: tf::Size { width: min_width, height: to_lpa(style.min_height) },
+        max_size: tf::Size { width: to_lpa(style.max_width), height: to_lpa(style.max_height) },
         // Margins may be negative, which is how a percentage-positioned node
         // is centered on its fraction rather than started at it.
         margin: tf::Rect {
@@ -179,18 +187,18 @@ fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
         gap: tf::Size { width: tf::length(style.gap), height: tf::length(style.gap) },
         flex_grow: style.grow,
         flex_shrink: style.shrink,
-        align_items: Some(match style.align {
-            crate::node::Align::Stretch => tf::AlignItems::Stretch,
-            crate::node::Align::Start => tf::AlignItems::FlexStart,
-            crate::node::Align::Center => tf::AlignItems::Center,
-            crate::node::Align::End => tf::AlignItems::FlexEnd,
-        }),
-        justify_content: Some(match style.justify {
-            crate::node::Justify::Start => tf::JustifyContent::FlexStart,
-            crate::node::Justify::Center => tf::JustifyContent::Center,
-            crate::node::Justify::End => tf::JustifyContent::FlexEnd,
-            crate::node::Justify::SpaceBetween => tf::JustifyContent::SpaceBetween,
-        }),
+        align_items: match style.align {
+            crate::node::Align::Stretch => tf::AlignItems::STRETCH,
+            crate::node::Align::Start => tf::AlignItems::FLEX_START,
+            crate::node::Align::Center => tf::AlignItems::CENTER,
+            crate::node::Align::End => tf::AlignItems::FLEX_END,
+        },
+        justify_content: match style.justify {
+            crate::node::Justify::Start => tf::JustifyContent::FLEX_START,
+            crate::node::Justify::Center => tf::JustifyContent::CENTER,
+            crate::node::Justify::End => tf::JustifyContent::FLEX_END,
+            crate::node::Justify::SpaceBetween => tf::JustifyContent::SPACE_BETWEEN,
+        },
         ..Default::default()
     };
 
@@ -213,6 +221,10 @@ fn to_dim(d: Dim) -> tf::Dimension {
         Dim::Px(v) => tf::Dimension::length(v),
         Dim::Pct(v) => tf::Dimension::percent(v),
     }
+}
+
+fn to_lpa(d: Dim) -> tf::LengthPercentageAuto {
+    opt_inset(Some(d))
 }
 
 fn opt_inset(v: Option<Dim>) -> tf::LengthPercentageAuto {

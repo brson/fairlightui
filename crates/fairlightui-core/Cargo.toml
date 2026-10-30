@@ -17,4 +17,4 @@ serde = ["dep:rmx"]
 
 [dependencies]
 rmx = { workspace = true, optional = true }
-taffy = { version = "0.10", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }
+taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }
