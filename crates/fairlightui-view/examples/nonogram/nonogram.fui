@@ -10,6 +10,9 @@
 // 2 marked. A left click toggles the fill and a right click the mark, and
 // either one replaces the other.
 //
+// The FILL/MARK button in the board's empty corner swaps the two, for a pointer with one button: in MARK
+// mode a left click marks and a right click fills.
+//
 // The size buttons write `n`, and the game answers a new size with a new
 // puzzle. The file is reloaded when it is saved, and the game keeps its place.
 
@@ -40,6 +43,7 @@ model {
   col_done = [false, false, false, false, false, false, false, false, false, false]
   solved = false
   n = 10
+  marking = false
   fresh = 0
   clear = 0
 }
@@ -83,7 +87,15 @@ scene {
           // Column clues, read top to bottom and sitting on the board.
           row {
             gap = 6px
-            stack { w = clue_w }
+            // The corner the clues leave empty, and far from the header's
+            // buttons, which is where a mode switched mid-solve belongs.
+            column {
+              w = clue_w; justify = center; align = center
+              button {
+                id = mode; bind = model.marking; value = not model.marking; active = model.marking
+                label = if model.marking { "MARK" } else { "FILL" }
+              }
+            }
             for bi in 0 .. model.n / 5 {
               row {
                 gap = 2px
@@ -140,11 +152,13 @@ scene {
                           for cj in 0 .. 5 {
                             let i = r * model.n + ci * 5 + cj
                             let s = model[format("c", i)]
+                            let to_fill = if s == 1 { 0 } else { 1 }
+                            let to_mark = if s == 2 { 0 } else { 2 }
                             stack {
                               size = (cell, cell); radius = 3px
                               id = cells[i]; bind = model[format("c", i)]; role = button
-                              value = if s == 1 { 0 } else { 1 }
-                              alt_value = if s == 2 { 0 } else { 2 }
+                              value = if model.marking { to_mark } else { to_fill }
+                              alt_value = if model.marking { to_fill } else { to_mark }
                               finish = if s == 1 { ink } else { hole }
                               elevation = if s == 1 { 3px } else { -1px }
                               profile = bevel(2px)

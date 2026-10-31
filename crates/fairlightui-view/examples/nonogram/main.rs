@@ -38,6 +38,8 @@ struct Game {
     puzzle: Puzzle,
     /// Empty, filled or marked, as the document numbers them.
     cells: Vec<Vec<u8>>,
+    /// Whether a left click marks rather than fills.
+    marking: bool,
 }
 
 impl Game {
@@ -55,6 +57,7 @@ impl Game {
             rng,
             puzzle,
             cells: vec![vec![EMPTY; n]; n],
+            marking: false,
         };
         game.sync();
         game
@@ -96,6 +99,7 @@ impl Game {
         // solution and satisfying every clue are the same thing.
         model.set("solved", Value::Bool(filled == self.puzzle.solution));
         model.set("n", Value::num(self.size() as f32));
+        model.set("marking", Value::Bool(self.marking));
         model.set("fresh", Value::num(0.0));
         model.set("clear", Value::num(0.0));
         for (r, row) in self.cells.iter().enumerate() {
@@ -114,6 +118,7 @@ impl Game {
         let fresh = num("fresh") != 0.0;
         let clear = num("clear") != 0.0;
         let size = num("n") as usize;
+        self.marking = model.get("marking").and_then(Value::as_bool).expect("the game writes every slot it reads");
         for r in 0..n {
             for c in 0..n {
                 self.cells[r][c] = num(&slot(n, r, c)) as u8;
@@ -262,6 +267,23 @@ mod tests {
             assert_eq!(g.cells[3][4], want, "after {button:?}");
         }
         assert!(empty(&g));
+    }
+
+    #[test]
+    fn mark_mode_swaps_the_buttons() {
+        let mut g = game(5);
+        let mut ui = Ui::new();
+        let id = Id::new("cells").indexed(0);
+        click(&mut g, &mut ui, Id::new("mode"));
+        assert!(g.marking);
+        click_with(&mut g, &mut ui, id, Button::Left);
+        assert_eq!(g.cells[0][0], 2);
+        click_with(&mut g, &mut ui, id, Button::Right);
+        assert_eq!(g.cells[0][0], 1);
+        click(&mut g, &mut ui, Id::new("mode"));
+        assert!(!g.marking);
+        click_with(&mut g, &mut ui, id, Button::Left);
+        assert_eq!(g.cells[0][0], 0);
     }
 
     #[test]
