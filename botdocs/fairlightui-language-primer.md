@@ -218,7 +218,7 @@ Those fourteen names are the whole element vocabulary. Anything else is
 
 **Relief** — `elevation` `profile` `dim`
 
-**Semantics** — `role` `label` `travel` `wheel` `id` `bind`
+**Semantics** — `role` `label` `travel` `wheel` `strokable` `id` `bind`
 
 Understood by *structural elements and drawing leaves*, less two: `text`, `path`
 and `columns` are not rounded rectangles, so `radius` and `border` are not
@@ -699,6 +699,14 @@ button toggles a fill and the right a mark, and either replaces the other.
 value = if model.c == 1 { 0 } else { 1 }
 alt_value = if model.c == 2 { 0 } else { 2 }
 ```
+
+`strokable` makes such a box one of a grid painted with a stroke. A press acts
+at once rather than on release, and dragging with the button held carries on
+along the row or column the stroke leaves in -- whichever way it first moved
+further -- even if the hand wanders off it. Each box the stroke reaches gets
+what the first box got, if it held what the first box held: a stroke that
+began by filling an empty cell fills the empty ones and passes over the rest,
+and one that began by emptying a filled cell empties only the filled ones.
 
 **The roles, in full:** `none` `group` `label` `button` `knob` `slider` `meter`
 `checkbox` `text_field` `scroll_area` `list` `list_item`. The last five are

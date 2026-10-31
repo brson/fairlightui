@@ -587,6 +587,7 @@ pub enum Action {
     Cancel { id: Id },                       // Esc or right-click mid-drag
     Activate { id: Id },                     // button
     AltActivate { id: Id },                  // right click on a button
+    StrokeOver { id: Id },                   // a drag from a stroked button reached another
 }
 ```
 

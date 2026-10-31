@@ -1790,3 +1790,44 @@ scene {
     click(&mut doc, "plain", true);
     assert_eq!(slot(&doc, "u"), 0.0);
 }
+
+#[test]
+fn a_stroke_repeats_the_first_write_on_cells_that_held_what_the_first_did() {
+    // Four cells in a row, the third already marked. A stroke from an empty
+    // cell fills the empty ones and passes over the mark; a stroke from a
+    // filled cell then empties the filled ones and still leaves the mark.
+    let src = r#"
+model { c0 = 0; c1 = 0; c2 = 2; c3 = 0 }
+scene {
+  size = (200px, 100px)
+  row {
+    for i in 0 .. 4 {
+      let s = model[format("c", i)]
+      stack {
+        size = (40px, 40px); finish = theme.bg_panel
+        id = cell[i]; bind = model[format("c", i)]; role = button; strokable
+        value = if s == 1 { 0 } else { 1 }
+        alt_value = if s == 2 { 0 } else { 2 }
+      }
+    }
+  }
+}
+"#;
+    let mut doc = Document::parse_strict("stroke.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let cells = |doc: &Document| (0..4).map(|i| slot(doc, &format!("c{i}"))).collect::<Vec<_>>();
+    let mut ui = Ui::new();
+    let from = centre_of(&doc, Id::new("cell").indexed(0));
+    let to = centre_of(&doc, Id::new("cell").indexed(3));
+    let stroke = [Event::down(from, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)];
+
+    gesture(&mut doc, &mut ui, &stroke);
+    assert_eq!(cells(&doc), vec![1.0, 1.0, 2.0, 1.0]);
+    gesture(&mut doc, &mut ui, &stroke);
+    assert_eq!(cells(&doc), vec![0.0, 0.0, 2.0, 0.0]);
+
+    // A right stroke from an empty cell marks the empty ones.
+    let right = |e: Event| e.with_button(Button::Right);
+    let alt_stroke = [right(Event::down(from, 0.0)), Event::moved(to, 0.1), right(Event::up(to, 0.2))];
+    gesture(&mut doc, &mut ui, &alt_stroke);
+    assert_eq!(cells(&doc), vec![2.0, 2.0, 2.0, 2.0]);
+}

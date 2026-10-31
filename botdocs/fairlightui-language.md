@@ -662,7 +662,8 @@ right description of a numeric field and used to be inexpressible. A bound box
 that writes `value` is activated rather than dragged, and `value` is its
 payload as it is a `button`'s: a button assembled by hand. On either, `alt_value`
 is what a right click writes, and a control without one ignores the right
-click.
+click. A `strokable` box acts on the press, and a drag from it writes the same
+payload to each box along its row or column that held what the first did.
 
 **`id` is identity, `bind` is storage,** and they are separate on purpose. The
 id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the

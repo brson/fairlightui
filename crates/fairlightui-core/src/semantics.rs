@@ -140,22 +140,34 @@ pub struct Control {
     pub travel: Travel,
     /// Value change for one wheel notch, or zero for no wheel response.
     pub wheel: f32,
+    /// Whether a press acts at once and a drag carries on to its neighbours.
+    ///
+    /// For a button that is one of many in a grid -- a cell to paint, a step
+    /// in a sequencer -- where a run is entered with one stroke rather than a
+    /// click apiece. See [`Action::StrokeOver`](crate::ui::Action::StrokeOver).
+    pub stroke: bool,
 }
 
 impl Control {
     /// Not driveable by the pointer.
-    pub const NONE: Control = Control { travel: Travel::None, wheel: 0.0 };
+    pub const NONE: Control = Control { travel: Travel::None, wheel: 0.0, stroke: false };
 
     /// A rotary control: a fixed vertical travel regardless of its size.
-    pub const KNOB: Control =
-        Control { travel: Travel::Vertical(Extent::Px(KNOB_TRAVEL)), wheel: WHEEL_STEP };
+    pub const KNOB: Control = Control {
+        travel: Travel::Vertical(Extent::Px(KNOB_TRAVEL)),
+        wheel: WHEEL_STEP,
+        stroke: false,
+    };
 
     /// A horizontal track whose thumb follows the pointer.
     ///
     /// A vertical one is `Travel::Vertical(Extent::Own)`; there is no constant
     /// for it because nothing here is one yet.
     pub const SLIDER: Control =
-        Control { travel: Travel::Horizontal(Extent::Own), wheel: WHEEL_STEP };
+        Control { travel: Travel::Horizontal(Extent::Own), wheel: WHEEL_STEP, stroke: false };
+
+    /// A button that is painted with a stroke rather than clicked.
+    pub const STROKE: Control = Control { travel: Travel::None, wheel: 0.0, stroke: true };
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]

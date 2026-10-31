@@ -270,6 +270,33 @@ mod tests {
     }
 
     #[test]
+    fn a_stroke_along_a_row_fills_only_the_empty_cells() {
+        let mut g = game(5);
+        let mut ui = Ui::new();
+        click_with(&mut g, &mut ui, Id::new("cells").indexed(2), Button::Right);
+        click_with(&mut g, &mut ui, Id::new("cells").indexed(3), Button::Left);
+        assert_eq!(g.cells[0], vec![0, 0, 2, 1, 0]);
+
+        // From the first cell to the last, wandering half a cell down.
+        let mut m = FixedMetrics::default();
+        let s = g.scene(0.0, &mut m);
+        let centre = |i: usize| {
+            let e = s.display.semantics.iter().find(|e| e.id == Some(Id::new("cells").indexed(i))).unwrap();
+            Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+        };
+        let (from, to) = (centre(0), centre(4));
+        let to = Point::new(to.x, to.y + 14.0);
+        for ev in [Event::down(from, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)] {
+            let s = g.scene(0.0, &mut m);
+            for a in ui.event(ev, &s.display) {
+                g.apply(a);
+            }
+        }
+        assert_eq!(g.cells[0], vec![1, 1, 2, 1, 1]);
+        assert!(g.cells[1].iter().all(|&c| c == EMPTY), "the stroke strayed into the next row");
+    }
+
+    #[test]
     fn mark_mode_swaps_the_buttons() {
         let mut g = game(5);
         let mut ui = Ui::new();

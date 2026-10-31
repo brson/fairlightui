@@ -118,6 +118,7 @@ props! {
     Specular = "specular",
     Square = "square",
     Stroke = "stroke",
+    Strokable = "strokable",
     Text = "text",
     TopDown = "top_down",
     Tracking = "tracking",
@@ -375,6 +376,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Label, Want::Str, Default_::None),
     prop(Prop::Travel, Want::Travel, Default_::None),
     prop(Prop::Wheel, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Strokable, Want::Bool, Default_::Bool(false)),
     prop(Prop::Id, Want::Ident, Default_::None),
     prop(Prop::Bind, Want::Slot, Default_::None),
 ];
@@ -1019,9 +1021,11 @@ mod tests {
             }
         }
         // Pinned, so the blind spots cannot grow without someone saying so.
+        // Seven of them are `strokable`, which like `wheel` changes how a
+        // control is driven and nothing about how it is drawn.
         assert_eq!(
             blind.len(),
-            72,
+            79,
             "the harness's blind spots moved:\n{blind:#?}"
         );
         assert!(checked >= 20, "only {checked} defaults were really exercised");

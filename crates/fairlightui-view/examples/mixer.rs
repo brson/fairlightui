@@ -314,7 +314,7 @@ impl fairlightui_view::App for Mixer {
                 }
             }
             // Nothing here has a second meaning.
-            Action::AltActivate { .. } => {}
+            Action::AltActivate { .. } | Action::StrokeOver { .. } => {}
         }
     }
 

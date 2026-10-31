@@ -61,6 +61,24 @@ pub enum Action {
     /// means is the application's. A control with no secondary meaning
     /// ignores it, which is what a right click on a plain button should do.
     AltActivate { id: Id },
+    /// A stroke crossed onto another control.
+    ///
+    /// A control that declares [`Control::stroke`](crate::semantics::Control)
+    /// acts on the press rather than the release: `Begin`, then `Activate` or
+    /// `AltActivate`, at once. Holding the button and dragging then reports
+    /// each further stroked control the pointer reaches, and the release is
+    /// `End` on the control the stroke began on.
+    ///
+    /// What crossing means is the application's, but the convention is that
+    /// it repeats what the press did to its own control, to each control that
+    /// was in the state the first one was in -- so a stroke that began by
+    /// filling an empty cell fills empty cells, and leaves the rest alone.
+    ///
+    /// The stroke keeps to a line. Once the pointer leaves the first control,
+    /// the larger of its two displacements picks a row or a column through
+    /// that control's centre, and the pointer is read as its projection onto
+    /// it, so a hand that wanders does not paint the next row too.
+    StrokeOver { id: Id },
 }
 
 /// Divisor applied while shift is held.
@@ -114,6 +132,40 @@ struct Grab {
     sweep: Sweep,
 }
 
+/// The line a stroke keeps to, once it has left its first control.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Axis {
+    Row,
+    Column,
+}
+
+/// A stroke in progress.
+#[derive(Clone, Copy, Debug)]
+struct Stroke {
+    button: Button,
+    /// The control the stroke began on.
+    first: Id,
+    start: Point,
+    rect: Rect,
+    axis: Option<Axis>,
+    /// Where the stroke was last read, on its axis.
+    at: Point,
+    /// The control it last reported, so standing still reports nothing.
+    last: Id,
+}
+
+impl Stroke {
+    /// The pointer, read onto the stroke's line.
+    fn project(&self, p: Point) -> Point {
+        let c = self.rect.center();
+        match self.axis {
+            Some(Axis::Row) => Point::new(p.x, c.y),
+            Some(Axis::Column) => Point::new(c.x, p.y),
+            None => p,
+        }
+    }
+}
+
 /// Routes events to controls and emits intents.
 pub struct Ui {
     fit: Fit,
@@ -125,6 +177,7 @@ pub struct Ui {
     /// The right button's own click and press, for [`Action::AltActivate`].
     alt_click: Click,
     alt_press: Option<Id>,
+    stroke: Option<Stroke>,
 }
 
 impl Default for Ui {
@@ -137,6 +190,7 @@ impl Default for Ui {
             press: None,
             alt_click: Click::new().button(Button::Right),
             alt_press: None,
+            stroke: None,
         }
     }
 }
@@ -189,11 +243,17 @@ impl Ui {
         self.click.step(&ev);
         // One click at a time: a left press abandons a right one in progress.
         self.alt_press = None;
+        let mut out = self.end_stroke();
         let Some(hit) = hit_test(list, ev.pos) else {
             self.press = None;
-            return Vec::new();
+            return out;
         };
         let sem = &hit.entry.semantics;
+
+        if sem.actions.contains(Actions::ACTIVATE) && sem.control.stroke {
+            out.extend(self.begin_stroke(Button::Left, hit.id, hit.entry.rect, ev.pos));
+            return out;
+        }
 
         // Settable and draggable are separate declarations, and the second is
         // what a pointer needs. A control can be settable by automation or by
@@ -224,6 +284,9 @@ impl Ui {
     fn movement(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         self.click.step(&ev);
         self.alt_click.step(&ev);
+        if self.stroke.is_some() {
+            return self.stroke_to(ev.pos, list);
+        }
         if let Some(g) = self.grab {
             let dx = ev.pos.x - g.start.x;
             let dy = ev.pos.y - g.start.y;
@@ -238,6 +301,9 @@ impl Ui {
 
     fn release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         let clicked = self.click.step(&ev);
+        if self.stroke.is_some_and(|s| s.button == Button::Left) {
+            return self.end_stroke();
+        }
         if let Some(g) = self.grab.take() {
             self.press = None;
             return vec![Action::End { id: g.id }];
@@ -265,16 +331,24 @@ impl Ui {
         }
         self.alt_click.step(&ev);
         self.press = None;
-        self.alt_press = hit_test(list, ev.pos)
-            .filter(|h| h.entry.semantics.actions.contains(Actions::ACTIVATE))
-            .map(|h| h.id);
-        Vec::new()
+        let mut out = self.end_stroke();
+        let hit = hit_test(list, ev.pos)
+            .filter(|h| h.entry.semantics.actions.contains(Actions::ACTIVATE));
+        if let Some(h) = hit.as_ref().filter(|h| h.entry.semantics.control.stroke) {
+            out.extend(self.begin_stroke(Button::Right, h.id, h.entry.rect, ev.pos));
+            return out;
+        }
+        self.alt_press = hit.map(|h| h.id);
+        out
     }
 
     /// A right release, under the same rule as a left one: on the control
     /// that was pressed, without having strayed.
     fn alt_release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         let clicked = self.alt_click.step(&ev);
+        if self.stroke.is_some_and(|s| s.button == Button::Right) {
+            return self.end_stroke();
+        }
         match (self.alt_press.take(), hit_test(list, ev.pos)) {
             (Some(pressed), Some(hit))
                 if pressed == hit.id && matches!(clicked, Phase::End(_)) =>
@@ -293,10 +367,66 @@ impl Ui {
     fn cancel(&mut self) -> Vec<Action> {
         self.press = None;
         self.alt_press = None;
-        match self.grab.take() {
-            Some(g) => vec![Action::Cancel { id: g.id }],
+        // A stroke has already done what it did, cell by cell, so there is
+        // nothing to restore: it ends rather than cancels.
+        let mut out = self.end_stroke();
+        if let Some(g) = self.grab.take() {
+            out.push(Action::Cancel { id: g.id });
+        }
+        out
+    }
+
+    /// Act on the first control at once, and hold the stroke.
+    fn begin_stroke(&mut self, button: Button, id: Id, rect: Rect, at: Point) -> Vec<Action> {
+        self.press = None;
+        self.alt_press = None;
+        self.stroke = Some(Stroke { button, first: id, start: at, rect, axis: None, at, last: id });
+        let act = match button {
+            Button::Right => Action::AltActivate { id },
+            _ => Action::Activate { id },
+        };
+        vec![Action::Begin { id }, act]
+    }
+
+    fn end_stroke(&mut self) -> Vec<Action> {
+        match self.stroke.take() {
+            Some(s) => vec![Action::End { id: s.first }],
             None => Vec::new(),
         }
+    }
+
+    /// Carry the stroke to `p`, reporting each control it crosses.
+    fn stroke_to(&mut self, p: Point, list: &DisplayList) -> Vec<Action> {
+        let s = self.stroke.as_mut().expect("a stroke in progress");
+        if s.axis.is_none() {
+            if s.rect.contains(p) {
+                return Vec::new();
+            }
+            let (dx, dy) = (p.x - s.start.x, p.y - s.start.y);
+            s.axis = Some(if dx.abs() >= dy.abs() { Axis::Row } else { Axis::Column });
+            s.at = s.project(s.start);
+        }
+        let to = s.project(p);
+
+        // Sampled along the way rather than only where the pointer landed, so
+        // a fast flick does not skip the cells between two events. A third of
+        // the first control is finer than any neighbour the same size.
+        let step = (s.rect.w.min(s.rect.h) / 3.0).max(1.0);
+        let (dx, dy) = (to.x - s.at.x, to.y - s.at.y);
+        let n = ((dx.abs().max(dy.abs())) / step).ceil().max(1.0) as usize;
+        let mut out = Vec::new();
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            let q = Point::new(s.at.x + dx * t, s.at.y + dy * t);
+            let Some(hit) = hit_test(list, q) else { continue };
+            let sem = &hit.entry.semantics;
+            if hit.id != s.last && sem.actions.contains(Actions::ACTIVATE) && sem.control.stroke {
+                s.last = hit.id;
+                out.push(Action::StrokeOver { id: hit.id });
+            }
+        }
+        s.at = to;
+        out
     }
 
     /// A wheel notch over an adjustable control.
@@ -581,6 +711,149 @@ mod tests {
         ui.event(right(Event::down(p, 0.4)), &l);
         ui.event(Event::down(p, 0.5), &l);
         assert_eq!(ui.event(right(Event::up(p, 0.6)), &l), vec![]);
+    }
+
+    /// A 4x4 grid of stroked cells, 20px each, from the origin.
+    fn grid() -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            for r in 0..4 {
+                for c in 0..4 {
+                    b.leaf(
+                        Node::new(Style::stack().at(c as f32 * 20.0, r as f32 * 20.0).size(20.0, 20.0))
+                            .id(cell(r, c))
+                            .semantics(
+                                Semantics::new(Role::Button)
+                                    .actions(Actions::ACTIVATE)
+                                    .control(Control::STROKE),
+                            ),
+                    );
+                }
+            }
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(200.0, 200.0), &mut m);
+        display::flatten(tree, &l)
+    }
+
+    fn cell(r: usize, c: usize) -> Id {
+        Id::new("cell").indexed(r * 4 + c)
+    }
+
+    /// The centre of a cell, nudged.
+    fn at(r: usize, c: usize, dx: f32, dy: f32) -> Point {
+        Point::new(c as f32 * 20.0 + 10.0 + dx, r as f32 * 20.0 + 10.0 + dy)
+    }
+
+    #[test]
+    fn a_stroked_control_acts_on_the_press() {
+        let l = grid();
+        let mut ui = Ui::new();
+        let id = cell(1, 1);
+        assert_eq!(
+            ui.event(Event::down(at(1, 1, 0.0, 0.0), 0.0), &l),
+            vec![Action::Begin { id }, Action::Activate { id }]
+        );
+        assert_eq!(ui.event(Event::up(at(1, 1, 0.0, 0.0), 0.1), &l), vec![Action::End { id }]);
+    }
+
+    #[test]
+    fn a_stroke_reports_each_cell_it_crosses_once() {
+        let l = grid();
+        let mut ui = Ui::new();
+        ui.event(Event::down(at(0, 0, 0.0, 0.0), 0.0), &l);
+        let mut out = Vec::new();
+        // Inside the first cell, then across, lingering in the third.
+        for (i, x) in [3.0, 15.0, 30.0, 45.0, 48.0, 70.0].into_iter().enumerate() {
+            out.extend(ui.event(Event::moved(Point::new(x, 10.0), 0.1 * i as f64), &l));
+        }
+        out.extend(ui.event(Event::up(Point::new(70.0, 10.0), 1.0), &l));
+        assert_eq!(
+            out,
+            vec![
+                Action::StrokeOver { id: cell(0, 1) },
+                Action::StrokeOver { id: cell(0, 2) },
+                Action::StrokeOver { id: cell(0, 3) },
+                Action::End { id: cell(0, 0) },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fast_flick_does_not_skip_cells() {
+        let l = grid();
+        let mut ui = Ui::new();
+        ui.event(Event::down(at(0, 0, 0.0, 0.0), 0.0), &l);
+        let out = ui.event(Event::moved(at(3, 0, 0.0, 0.0), 0.1), &l);
+        assert_eq!(
+            out,
+            vec![
+                Action::StrokeOver { id: cell(1, 0) },
+                Action::StrokeOver { id: cell(2, 0) },
+                Action::StrokeOver { id: cell(3, 0) },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stroke_keeps_to_its_row() {
+        let l = grid();
+        let mut ui = Ui::new();
+        ui.event(Event::down(at(1, 0, 0.0, 0.0), 0.0), &l);
+        // Leaves sideways, so it is a row; then wanders a cell and a half
+        // down, which is still read as the row.
+        let mut out = ui.event(Event::moved(at(1, 1, 0.0, 3.0), 0.1), &l);
+        out.extend(ui.event(Event::moved(at(2, 3, 0.0, 8.0), 0.2), &l));
+        assert_eq!(
+            out,
+            vec![
+                Action::StrokeOver { id: cell(1, 1) },
+                Action::StrokeOver { id: cell(1, 2) },
+                Action::StrokeOver { id: cell(1, 3) },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stroke_that_leaves_downward_is_a_column() {
+        let l = grid();
+        let mut ui = Ui::new();
+        ui.event(Event::down(at(0, 2, 0.0, 0.0), 0.0), &l);
+        let out = ui.event(Event::moved(at(2, 3, -6.0, 0.0), 0.1), &l);
+        assert_eq!(
+            out,
+            vec![Action::StrokeOver { id: cell(1, 2) }, Action::StrokeOver { id: cell(2, 2) }]
+        );
+    }
+
+    #[test]
+    fn a_right_stroke_begins_with_alt_activate_and_ends_on_its_own_release() {
+        let l = grid();
+        let mut ui = Ui::new();
+        let id = cell(2, 2);
+        let p = at(2, 2, 0.0, 0.0);
+        assert_eq!(
+            ui.event(right(Event::down(p, 0.0)), &l),
+            vec![Action::Begin { id }, Action::AltActivate { id }]
+        );
+        // A left release is not this stroke's end.
+        assert_eq!(ui.event(Event::up(p, 0.1), &l), vec![]);
+        assert_eq!(ui.event(right(Event::up(p, 0.2)), &l), vec![Action::End { id }]);
+    }
+
+    #[test]
+    fn leaving_ends_a_stroke_rather_than_cancelling_it() {
+        let l = grid();
+        let mut ui = Ui::new();
+        ui.event(Event::down(at(0, 0, 0.0, 0.0), 0.0), &l);
+        ui.event(Event::moved(at(0, 1, 0.0, 0.0), 0.1), &l);
+        let out = ui.event(
+            Event { kind: EventKind::PointerLeave, pos: at(0, 1, 0.0, 0.0), mods: Modifiers::default(), time: 0.2 },
+            &l,
+        );
+        assert_eq!(out, vec![Action::End { id: cell(0, 0) }]);
+        // And the stroke is over: moving reports nothing.
+        assert_eq!(ui.event(Event::moved(at(0, 3, 0.0, 0.0), 0.3), &l), vec![]);
     }
 
     #[test]

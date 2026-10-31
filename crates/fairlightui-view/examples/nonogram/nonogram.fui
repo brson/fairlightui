@@ -10,6 +10,10 @@
 // 2 marked. A left click toggles the fill and a right click the mark, and
 // either one replaces the other.
 //
+// A press acts at once, and dragging carries it along the row or column it
+// started in: to every cell that was as the first cell was, so a stroke that
+// began by filling an empty cell fills empty cells and passes over the rest.
+//
 // The FILL/MARK button in the board's empty corner swaps the two, for a pointer with one button: in MARK
 // mode a left click marks and a right click fills.
 //
@@ -156,7 +160,7 @@ scene {
                             let to_mark = if s == 2 { 0 } else { 2 }
                             stack {
                               size = (cell, cell); radius = 3px
-                              id = cells[i]; bind = model[format("c", i)]; role = button
+                              id = cells[i]; bind = model[format("c", i)]; role = button; strokable
                               value = if model.marking { to_mark } else { to_fill }
                               alt_value = if model.marking { to_fill } else { to_mark }
                               finish = if s == 1 { ink } else { hole }

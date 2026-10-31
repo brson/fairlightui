@@ -943,7 +943,7 @@ impl Props {
                 }
             }
         };
-        Ok(Control { travel, wheel: self.ratio(Prop::Wheel) })
+        Ok(Control { travel, wheel: self.ratio(Prop::Wheel), stroke: self.flag(Prop::Strokable) })
     }
 
     // -- enumerations -----------------------------------------------------

@@ -58,6 +58,9 @@ pub struct Document {
     bindings: RefCell<Vec<(Id, Binding)>>,
     /// The value a gesture started from, so `Cancel` can restore it.
     pending: Option<(Id, Value)>,
+    /// What the stroke in progress began from and wrote, so each control it
+    /// crosses that held the first value gets the second.
+    stroke: Option<(Value, Value)>,
     /// Whether to refuse what would otherwise have been repaired.
     strict: bool,
     /// Mistakes that were repaired rather than raised, each kept until the
@@ -106,6 +109,7 @@ impl Document {
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
             pending: None,
+            stroke: None,
             strict,
             warnings: RefCell::new(Warnings::default()),
         };
@@ -721,6 +725,7 @@ impl Document {
                 if self.pending.as_ref().map(|(k, _)| *k) == Some(id) {
                     self.pending = None;
                 }
+                self.stroke = None;
             }
             Action::Cancel { id } => {
                 if let Some((k, v)) = self.pending.take()
@@ -730,18 +735,23 @@ impl Document {
                     self.model.set(&b.slot, v);
                 }
             }
-            Action::Activate { id } => {
+            Action::Activate { id } | Action::AltActivate { id } => {
+                let alt = matches!(action, Action::AltActivate { .. });
                 if let Some(b) = binding(id)
-                    && let Some(v) = b.payload
+                    && let Some(v) = if alt { b.alt_payload } else { b.payload }
                 {
+                    // Kept for a stroke, which only a stroked control begins,
+                    // and dropped at the `End` every gesture finishes with.
+                    self.stroke = self.model.get(&b.slot).cloned().map(|from| (from, v.clone()));
                     self.model.set(&b.slot, v);
                 }
             }
-            Action::AltActivate { id } => {
-                if let Some(b) = binding(id)
-                    && let Some(v) = b.alt_payload
+            Action::StrokeOver { id } => {
+                if let Some((from, to)) = self.stroke.clone()
+                    && let Some(b) = binding(id)
+                    && self.model.get(&b.slot).is_some_and(|v| v.equals(&from))
                 {
-                    self.model.set(&b.slot, v);
+                    self.model.set(&b.slot, to);
                 }
             }
         }
