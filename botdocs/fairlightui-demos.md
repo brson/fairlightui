@@ -82,14 +82,16 @@ Three worked examples:
   meters driven by the model rather than by the clock.
 - **`examples/nonogram/`** -- a 10x10 or 5x5 nonogram with a generated puzzle
   per game, and the third shape a demo can take: Rust for what a document
-  cannot say, a `.fui` for everything drawn. `puzzle.rs` generates grids and
-  keeps only those its line solver settles, which proves the answer unique and
-  guess-free; `main.rs` hosts `nonogram.fui` against a model it writes -- the
+  cannot say, a `.fui` for everything drawn. `puzzle.rs` generates random grids
+  and keeps one whose solve, which proves the answer unique, grades at the
+  chosen level: easy needs only sliding runs within a line, medium every
+  placement of a line's runs, hard one to three suppositions refuted by line
+  logic, and expert four or more; `main.rs` hosts `nonogram.fui` against a model it writes -- the
   clues, the cells, which lines are satisfied -- and reads back what a click
   wrote. The document reloads on save and the game keeps its place, because
   the state is the Rust side's. Settings live on an OPTIONS screen, which is
   an `if` on a slot only the document reads. `NONOGRAM_SEED=7` fixes the puzzle and
-  `NONOGRAM_SIZE=5` the starting size. Its unit tests run with the suite
+  `NONOGRAM_SIZE=5` and `NONOGRAM_LEVEL=hard` the starting size and level. Its unit tests run with the suite
   (`test = true` in the manifest), and play a game through the real router.
 
 The showcase also exists as a document, `fairlightui-lang/examples/showcase.fui`,
