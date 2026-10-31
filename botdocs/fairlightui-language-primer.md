@@ -674,6 +674,23 @@ Omitting `travel` is meaningful rather than an oversight: the value is still
 readable, still settable by a host, still announced, but the pointer will not
 drag it. That is what a numeric readout is.
 
+A box that writes `value` instead is a button assembled by hand, and `value`
+is its payload exactly as it is a `button`'s: a click writes it to the bound
+slot. Since the payload is an expression, it may read the slot it writes,
+which is how one click steps a cell around three states:
+
+```fui
+stack {
+    size = (30px, 30px); finish = if model.c == 1 { ink } else { hole }
+    id = cell; bind = model.c; role = button
+    value = if model.c == 2 { 0 } else { model.c + 1 }
+}
+```
+
+`row`, `column` and `stack` all take it. There is no `active` on a box,
+because a box draws whatever its own `finish` says and can read the slot
+for that itself.
+
 **The roles, in full:** `none` `group` `label` `button` `knob` `slider` `meter`
 `checkbox` `text_field` `scroll_area` `list` `list_item`. The last five are
 accessibility vocabulary that no widget builds yet.

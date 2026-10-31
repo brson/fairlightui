@@ -382,11 +382,18 @@ pub const COMMON: &[PropSpec] = &[
 // The elements
 // ---------------------------------------------------------------------------
 
+/// What a layout box has beyond the common set.
+///
+/// A box assembled into a control by hand is a button when it carries a
+/// payload, exactly as the `button` widget is: `value` is what an activation
+/// writes to the bound slot.
+const BOX: &[PropSpec] = &[prop(Prop::Value, Want::Payload, Default_::None)];
+
 /// `build.rs`'s `ELEMENTS`, in the same order.
 pub const ELEMENTS: &[ElementSpec] = &[
-    element("row", Reads::All, &[], &[]),
-    element("column", Reads::All, &[], &[]),
-    element("stack", Reads::All, &[], &[]),
+    element("row", Reads::All, BOX, &[]),
+    element("column", Reads::All, BOX, &[]),
+    element("stack", Reads::All, BOX, &[]),
     element(
         "text",
         Reads::Without(&[Prop::Radius, Prop::Border]),

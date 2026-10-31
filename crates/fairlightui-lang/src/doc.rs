@@ -652,9 +652,12 @@ impl Document {
         })?;
 
         // `value` on an activatable control is the payload an activation
-        // writes, not what the control displays -- "activate" carries none.
+        // writes, not what the control displays -- "activate" carries none. A
+        // layout box with one is a button assembled by hand.
         let payload = match e.props.iter().find(|p| p.name == "value") {
-            Some(p) if e.name == "button" => Some(eval(&p.value, env)?),
+            Some(p) if matches!(e.name.as_str(), "button" | "row" | "column" | "stack") => {
+                Some(eval(&p.value, env)?)
+            }
             _ => None,
         };
         let active = payload.as_ref().map(|p| held.equals(p)).unwrap_or(false);

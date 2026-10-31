@@ -325,6 +325,8 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
         _ => Layout::Stack,
     };
     let style = style_of(p, layout)?;
+    // The payload was resolved by the document, as it is for a `button`.
+    p.claim(Prop::Value);
     let mut node = Node::new(style);
     // A `finish` is what makes a layout box a painted one, and a `border`
     // does too: a band with nothing inside it is a frame, which is a thing

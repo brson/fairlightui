@@ -658,7 +658,9 @@ For a registry widget that is the whole story, since a `knob` carries its own
 both halves — `bind` for what it writes, `travel` for how a gesture reaches
 it — and they are genuinely separate questions. A bound node with no travel is
 settable by the host and by the keyboard but not by dragging, which is the
-right description of a numeric field and used to be inexpressible.
+right description of a numeric field and used to be inexpressible. A bound box
+that writes `value` is activated rather than dragged, and `value` is its
+payload as it is a `button`'s: a button assembled by hand.
 
 **`id` is identity, `bind` is storage,** and they are separate on purpose. The
 id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the

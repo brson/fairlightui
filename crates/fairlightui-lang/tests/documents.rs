@@ -1720,3 +1720,31 @@ fn the_pass_counts_arguments_and_required_fields() {
         assert!(e.contains(wanted), "{src}\nwanted `{wanted}`, got:\n{e}");
     }
 }
+
+#[test]
+fn a_box_with_a_payload_is_a_button_assembled_by_hand() {
+    // A cell that steps 0, 1, 2 and round again: the payload is computed from
+    // the slot it writes, which is how one click reaches three states.
+    let src = r#"
+model { s = 0 }
+scene {
+    size = (100px, 100px)
+    stack {
+        size = (40px, 40px); finish = theme.bg_panel
+        id = cell; bind = model.s; role = button
+        value = if model.s == 2 { 0 } else { model.s + 1 }
+    }
+}
+"#;
+    let mut doc = Document::parse_strict("cell.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+    let e = s.display.semantics.iter().find(|e| e.id == Some(Id::new("cell"))).unwrap();
+    assert!(e.semantics.actions.contains(Actions::ACTIVATE));
+
+    let mut ui = Ui::new();
+    let p = centre_of(&doc, Id::new("cell"));
+    for want in [1.0, 2.0, 0.0] {
+        gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
+        assert_eq!(slot(&doc, "s"), want);
+    }
+}
