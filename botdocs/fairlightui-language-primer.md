@@ -258,7 +258,7 @@ the same error the other way round.
 | `response_slider` | `id` (required), `value`, `scale` |
 | `meter` | `accent`, `level`, `top_down`, `width` (24px) |
 | `stereo_meter` | `label`, `accent`, `left`, `right`, `top_down`, `marks`, `scale` |
-| `button` | `label`; `id` (required), `value`, `active`, `scale` |
+| `button` | `label`; `id` (required), `value`, `alt_value`, `active`, `scale` |
 | `heading` | `content`; `size` (9px), `tracking` (1px), `finish` |
 
 `text` and `heading` take their string as `content`, and `button` takes its as
@@ -690,6 +690,15 @@ stack {
 `row`, `column` and `stack` all take it. There is no `active` on a box,
 because a box draws whatever its own `finish` says and can read the slot
 for that itself.
+
+`alt_value` is the payload a right click writes, on a box or a `button`, and a
+control without one ignores the right click. A nonogram cell is both: the left
+button toggles a fill and the right a mark, and either replaces the other.
+
+```fui
+value = if model.c == 1 { 0 } else { 1 }
+alt_value = if model.c == 2 { 0 } else { 2 }
+```
 
 **The roles, in full:** `none` `group` `label` `button` `knob` `slider` `meter`
 `checkbox` `text_field` `scroll_area` `list` `list_item`. The last five are

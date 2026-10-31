@@ -70,6 +70,16 @@ impl Event {
         Event { kind: EventKind::Scroll { dx, dy }, pos, mods: Modifiers::default(), time }
     }
 
+    /// The same press or release, with another button.
+    pub fn with_button(mut self, button: Button) -> Self {
+        self.kind = match self.kind {
+            EventKind::PointerDown(_) => EventKind::PointerDown(button),
+            EventKind::PointerUp(_) => EventKind::PointerUp(button),
+            other => panic!("{other:?} has no button"),
+        };
+        self
+    }
+
     pub fn with_mods(mut self, mods: Modifiers) -> Self {
         self.mods = mods;
         self
@@ -197,8 +207,10 @@ pub struct ClickData {
 ///
 /// `slop` is how far the pointer may move and still count as a click, and
 /// `interval` is the window within which a second click counts as a double.
+/// `button` is the one it listens to, and the others pass it by.
 #[derive(Clone, Copy, Debug)]
 pub struct Click {
+    button: Button,
     slop: f32,
     interval: f64,
     down: Option<Point>,
@@ -211,6 +223,7 @@ pub struct Click {
 impl Default for Click {
     fn default() -> Self {
         Click {
+            button: Button::Left,
             slop: 4.0,
             interval: 0.4,
             down: None,
@@ -225,6 +238,11 @@ impl Default for Click {
 impl Click {
     pub fn new() -> Self {
         Click::default()
+    }
+
+    pub fn button(mut self, button: Button) -> Self {
+        self.button = button;
+        self
     }
 
     pub fn slop(mut self, slop: f32) -> Self {
@@ -247,7 +265,7 @@ impl Interaction for Click {
 
     fn step(&mut self, ev: &Event) -> Phase<ClickData> {
         match ev.kind {
-            EventKind::PointerDown(Button::Left) => {
+            EventKind::PointerDown(b) if b == self.button => {
                 self.down = Some(ev.pos);
                 self.moved_too_far = false;
                 Phase::Idle
@@ -260,7 +278,7 @@ impl Interaction for Click {
                 }
                 Phase::Idle
             }
-            EventKind::PointerUp(Button::Left) => {
+            EventKind::PointerUp(b) if b == self.button => {
                 let Some(_) = self.down.take() else {
                     return Phase::Idle;
                 };
@@ -400,6 +418,16 @@ mod tests {
         assert!(c.step(&Event::down(p(1.0, 1.0), 0.0)).is_idle());
         let Phase::End(d) = c.step(&Event::up(p(1.0, 1.0), 0.05)) else { panic!("expected end") };
         assert_eq!(d.count, 1);
+    }
+
+    #[test]
+    fn a_click_hears_only_its_own_button() {
+        let right = |e: Event| e.with_button(Button::Right);
+        let mut c = Click::new().button(Button::Right);
+        assert!(c.step(&Event::down(p(1.0, 1.0), 0.0)).is_idle());
+        assert!(c.step(&Event::up(p(1.0, 1.0), 0.05)).is_idle());
+        c.step(&right(Event::down(p(1.0, 1.0), 0.1)));
+        assert!(matches!(c.step(&right(Event::up(p(1.0, 1.0), 0.15))), Phase::End(_)));
     }
 
     #[test]

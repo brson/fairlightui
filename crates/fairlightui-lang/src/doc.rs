@@ -29,6 +29,9 @@ pub struct Binding {
     /// What an `Activate` writes. `None` for a continuous control, whose
     /// `SetValue` carries its own.
     pub payload: Option<Value>,
+    /// What an `AltActivate` writes, for a control a right click means
+    /// something to.
+    pub alt_payload: Option<Value>,
 }
 
 /// A parsed document, ready to evaluate.
@@ -590,7 +593,11 @@ impl Document {
                 {
                     self.bindings.borrow_mut().push((
                         id,
-                        Binding { slot: slot.clone(), payload: bound.payload.clone() },
+                        Binding {
+                            slot: slot.clone(),
+                            payload: bound.payload.clone(),
+                            alt_payload: bound.alt_payload.clone(),
+                        },
                     ));
                 }
             }
@@ -653,15 +660,20 @@ impl Document {
 
         // `value` on an activatable control is the payload an activation
         // writes, not what the control displays -- "activate" carries none. A
-        // layout box with one is a button assembled by hand.
-        let payload = match e.props.iter().find(|p| p.name == "value") {
-            Some(p) if matches!(e.name.as_str(), "button" | "row" | "column" | "stack") => {
-                Some(eval(&p.value, env)?)
+        // layout box with one is a button assembled by hand. `alt_value` is
+        // the same for a right click.
+        let payload_of = |name: &str| -> Result<Option<Value>, Diag> {
+            match e.props.iter().find(|p| p.name == name) {
+                Some(p) if matches!(e.name.as_str(), "button" | "row" | "column" | "stack") => {
+                    Ok(Some(eval(&p.value, env)?))
+                }
+                _ => Ok(None),
             }
-            _ => None,
         };
+        let payload = payload_of("value")?;
+        let alt_payload = payload_of("alt_value")?;
         let active = payload.as_ref().map(|p| held.equals(p)).unwrap_or(false);
-        Ok(Bound { slot: Some(slot), value: held.as_num().unwrap_or(0.0), payload, active })
+        Ok(Bound { slot: Some(slot), value: held.as_num().unwrap_or(0.0), payload, alt_payload, active })
     }
 
     fn props(
@@ -721,6 +733,13 @@ impl Document {
             Action::Activate { id } => {
                 if let Some(b) = binding(id)
                     && let Some(v) = b.payload
+                {
+                    self.model.set(&b.slot, v);
+                }
+            }
+            Action::AltActivate { id } => {
+                if let Some(b) = binding(id)
+                    && let Some(v) = b.alt_payload
                 {
                     self.model.set(&b.slot, v);
                 }

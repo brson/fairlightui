@@ -55,6 +55,7 @@ props! {
     Active = "active",
     Albedo = "albedo",
     Align = "align",
+    AltValue = "alt_value",
     Ambient = "ambient",
     Anisotropy = "anisotropy",
     AoRadius = "ao_radius",
@@ -386,8 +387,11 @@ pub const COMMON: &[PropSpec] = &[
 ///
 /// A box assembled into a control by hand is a button when it carries a
 /// payload, exactly as the `button` widget is: `value` is what an activation
-/// writes to the bound slot.
-const BOX: &[PropSpec] = &[prop(Prop::Value, Want::Payload, Default_::None)];
+/// writes to the bound slot, and `alt_value` what a right click writes.
+const BOX: &[PropSpec] = &[
+    prop(Prop::Value, Want::Payload, Default_::None),
+    prop(Prop::AltValue, Want::Payload, Default_::None),
+];
 
 /// `build.rs`'s `ELEMENTS`, in the same order.
 pub const ELEMENTS: &[ElementSpec] = &[
@@ -493,6 +497,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
         Reads::Only(&[Prop::Label, Prop::Id, Prop::Bind]),
         &[
             prop(Prop::Value, Want::Payload, Default_::None),
+            prop(Prop::AltValue, Want::Payload, Default_::None),
             prop(Prop::Active, Want::Bool, Default_::None),
             prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
         ],

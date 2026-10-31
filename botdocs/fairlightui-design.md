@@ -586,6 +586,7 @@ pub enum Action {
     End { id: Id },                          // CLAP end_gesture
     Cancel { id: Id },                       // Esc or right-click mid-drag
     Activate { id: Id },                     // button
+    AltActivate { id: Id },                  // right click on a button
 }
 ```
 

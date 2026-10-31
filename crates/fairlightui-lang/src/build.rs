@@ -35,6 +35,8 @@ pub struct Bound {
     pub value: f32,
     /// What an activation writes, for a button.
     pub payload: Option<Value>,
+    /// What a right click writes, for a button that has a second meaning.
+    pub alt_payload: Option<Value>,
     /// Whether the bound slot already equals the payload, which is what makes
     /// one button in a tab row look pressed.
     pub active: bool,
@@ -267,7 +269,8 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     // Interactivity follows from bindability: a control with no `bind`
     // declares no SET_VALUE, so the router will not grab it.
     if b.slot.is_some() {
-        sem.actions = if b.payload.is_some() { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
+        let activated = b.payload.is_some() || b.alt_payload.is_some();
+        sem.actions = if activated { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
         sem = sem.value(b.value, crate::value::format_num(b.value));
     }
     Ok(sem)
@@ -325,8 +328,9 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
         _ => Layout::Stack,
     };
     let style = style_of(p, layout)?;
-    // The payload was resolved by the document, as it is for a `button`.
+    // The payloads were resolved by the document, as they are for a `button`.
     p.claim(Prop::Value);
+    p.claim(Prop::AltValue);
     let mut node = Node::new(style);
     // A `finish` is what makes a layout box a painted one, and a `border`
     // does too: a band with nothing inside it is a frame, which is a thing
@@ -675,6 +679,7 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     // writes is a slot's business rather than the widget's. Claiming it keeps
     // it from reading as a property the button does not have.
     p.claim(Prop::Value);
+    p.claim(Prop::AltValue);
     let text = p.opt_str(Prop::Label).unwrap_or_default();
     let active = match p.raw(Prop::Active) {
         Some(Value::Bool(v)) => *v,

@@ -660,7 +660,9 @@ it — and they are genuinely separate questions. A bound node with no travel is
 settable by the host and by the keyboard but not by dragging, which is the
 right description of a numeric field and used to be inexpressible. A bound box
 that writes `value` is activated rather than dragged, and `value` is its
-payload as it is a `button`'s: a button assembled by hand.
+payload as it is a `button`'s: a button assembled by hand. On either, `alt_value`
+is what a right click writes, and a control without one ignores the right
+click.
 
 **`id` is identity, `bind` is storage,** and they are separate on purpose. The
 id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the

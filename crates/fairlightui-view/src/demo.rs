@@ -110,6 +110,8 @@ impl Model {
                     }
                 }
             }
+            // Nothing here has a second meaning.
+            Action::AltActivate { .. } => {}
         }
     }
 }

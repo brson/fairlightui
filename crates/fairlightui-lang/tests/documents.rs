@@ -5,7 +5,7 @@
 //! `examples/*.fui` rather than inlined so the viewer can open the same files.
 
 use fairlightui_core::geom::Point;
-use fairlightui_core::interact::Event;
+use fairlightui_core::interact::{Button, Event};
 use fairlightui_core::node::Id;
 use fairlightui_core::semantics::{Actions, Role};
 use fairlightui_core::text::FixedMetrics;
@@ -1747,4 +1747,46 @@ scene {
         gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
         assert_eq!(slot(&doc, "s"), want);
     }
+}
+
+#[test]
+fn a_right_click_writes_alt_value() {
+    // Left toggles a fill and right toggles a mark, on a hand-built box and
+    // on the `button` widget alike; and a button with no `alt_value` ignores
+    // the right click rather than writing anything.
+    let src = r#"
+model { s = 0; t = 0; u = 0 }
+scene {
+  size = (200px, 100px)
+  row {
+    gap = 10px
+    stack {
+      size = (40px, 40px); finish = theme.bg_panel
+      id = cell; bind = model.s; role = button
+      value = if model.s == 1 { 0 } else { 1 }
+      alt_value = if model.s == 2 { 0 } else { 2 }
+    }
+    button { id = b; bind = model.t; value = 1; alt_value = 7; label = "B" }
+    button { id = plain; bind = model.u; value = 1; label = "P" }
+  }
+}
+"#;
+    let mut doc = Document::parse_strict("alt.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let mut ui = Ui::new();
+    let right = |e: Event| e.with_button(Button::Right);
+    let mut click = |doc: &mut Document, id: &str, alt: bool| {
+        let p = centre_of(doc, Id::new(id));
+        let (down, up) = (Event::down(p, 0.0), Event::up(p, 0.1));
+        let evs = if alt { [right(down), right(up)] } else { [down, up] };
+        gesture(doc, &mut ui, &evs);
+    };
+
+    for (alt, want) in [(true, 2.0), (false, 1.0), (true, 2.0), (true, 0.0)] {
+        click(&mut doc, "cell", alt);
+        assert_eq!(slot(&doc, "s"), want, "after a {} click", if alt { "right" } else { "left" });
+    }
+    click(&mut doc, "b", true);
+    assert_eq!(slot(&doc, "t"), 7.0);
+    click(&mut doc, "plain", true);
+    assert_eq!(slot(&doc, "u"), 0.0);
 }

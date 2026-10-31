@@ -55,6 +55,12 @@ pub enum Action {
     Cancel { id: Id },
     /// A button was pressed and released on itself.
     Activate { id: Id },
+    /// The same, with the secondary button: a right click.
+    ///
+    /// Emitted for any control that accepts [`Action::Activate`], and what it
+    /// means is the application's. A control with no secondary meaning
+    /// ignores it, which is what a right click on a plain button should do.
+    AltActivate { id: Id },
 }
 
 /// Divisor applied while shift is held.
@@ -109,7 +115,6 @@ struct Grab {
 }
 
 /// Routes events to controls and emits intents.
-#[derive(Default)]
 pub struct Ui {
     fit: Fit,
     hover: Option<Id>,
@@ -117,6 +122,23 @@ pub struct Ui {
     /// Reused for buttons so that a press which slides off does not activate.
     click: Click,
     press: Option<Id>,
+    /// The right button's own click and press, for [`Action::AltActivate`].
+    alt_click: Click,
+    alt_press: Option<Id>,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Ui {
+            fit: Fit::default(),
+            hover: None,
+            grab: None,
+            click: Click::new(),
+            press: None,
+            alt_click: Click::new().button(Button::Right),
+            alt_press: None,
+        }
+    }
 }
 
 impl Ui {
@@ -152,17 +174,21 @@ impl Ui {
             EventKind::PointerDown(Button::Left) => self.press(ev, list),
             EventKind::PointerMove => self.movement(ev, list),
             EventKind::PointerUp(Button::Left) => self.release(ev, list),
+            EventKind::PointerDown(Button::Right) => self.alt_press(ev, list),
+            EventKind::PointerUp(Button::Right) => self.alt_release(ev, list),
             EventKind::PointerLeave => self.leave(),
             EventKind::Scroll { dx, dy } => self.scroll(ev, dx, dy, list),
             // Other buttons cancel a drag rather than doing nothing, which is
             // the convention for "get me out of this without committing".
-            EventKind::PointerDown(_) => self.cancel(),
-            EventKind::PointerUp(_) => Vec::new(),
+            EventKind::PointerDown(Button::Middle) => self.cancel(),
+            EventKind::PointerUp(Button::Middle) => Vec::new(),
         }
     }
 
     fn press(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         self.click.step(&ev);
+        // One click at a time: a left press abandons a right one in progress.
+        self.alt_press = None;
         let Some(hit) = hit_test(list, ev.pos) else {
             self.press = None;
             return Vec::new();
@@ -197,6 +223,7 @@ impl Ui {
 
     fn movement(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         self.click.step(&ev);
+        self.alt_click.step(&ev);
         if let Some(g) = self.grab {
             let dx = ev.pos.x - g.start.x;
             let dy = ev.pos.y - g.start.y;
@@ -230,6 +257,34 @@ impl Ui {
         out
     }
 
+    /// A right press. During a drag it is still the way out, so it cancels
+    /// the drag and starts nothing.
+    fn alt_press(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+        if self.grab.is_some() {
+            return self.cancel();
+        }
+        self.alt_click.step(&ev);
+        self.press = None;
+        self.alt_press = hit_test(list, ev.pos)
+            .filter(|h| h.entry.semantics.actions.contains(Actions::ACTIVATE))
+            .map(|h| h.id);
+        Vec::new()
+    }
+
+    /// A right release, under the same rule as a left one: on the control
+    /// that was pressed, without having strayed.
+    fn alt_release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+        let clicked = self.alt_click.step(&ev);
+        match (self.alt_press.take(), hit_test(list, ev.pos)) {
+            (Some(pressed), Some(hit))
+                if pressed == hit.id && matches!(clicked, Phase::End(_)) =>
+            {
+                vec![Action::AltActivate { id: pressed }]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn leave(&mut self) -> Vec<Action> {
         self.hover = None;
         self.cancel()
@@ -237,6 +292,7 @@ impl Ui {
 
     fn cancel(&mut self) -> Vec<Action> {
         self.press = None;
+        self.alt_press = None;
         match self.grab.take() {
             Some(g) => vec![Action::Cancel { id: g.id }],
             None => Vec::new(),
@@ -474,6 +530,57 @@ mod tests {
         ui.event(Event::down(Point::new(20.0, 110.0), 0.0), &l);
         ui.event(Event::moved(Point::new(40.0, 40.0), 0.1), &l);
         assert_eq!(ui.event(Event::up(Point::new(40.0, 40.0), 0.2), &l), vec![]);
+    }
+
+    fn right(e: Event) -> Event {
+        e.with_button(Button::Right)
+    }
+
+    #[test]
+    fn a_right_click_on_a_button_is_an_alt_activate() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        let p = Point::new(20.0, 110.0);
+        assert_eq!(ui.event(right(Event::down(p, 0.0)), &l), vec![]);
+        assert_eq!(ui.event(right(Event::up(p, 0.1)), &l), vec![Action::AltActivate { id: BUTTON }]);
+    }
+
+    #[test]
+    fn a_right_click_that_strays_does_nothing() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        // Off the button entirely.
+        ui.event(right(Event::down(Point::new(20.0, 110.0), 0.0)), &l);
+        ui.event(Event::moved(Point::new(40.0, 40.0), 0.1), &l);
+        assert_eq!(ui.event(right(Event::up(Point::new(40.0, 40.0), 0.2)), &l), vec![]);
+        // Still on the button, but past the click's slop.
+        ui.event(right(Event::down(Point::new(5.0, 105.0), 0.3)), &l);
+        ui.event(Event::moved(Point::new(50.0, 110.0), 0.4), &l);
+        assert_eq!(ui.event(right(Event::up(Point::new(50.0, 110.0), 0.5)), &l), vec![]);
+    }
+
+    #[test]
+    fn a_right_click_on_a_knob_is_not_an_activation() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        let p = Point::new(40.0, 40.0);
+        ui.event(right(Event::down(p, 0.0)), &l);
+        assert_eq!(ui.event(right(Event::up(p, 0.1)), &l), vec![]);
+    }
+
+    #[test]
+    fn the_buttons_do_not_complete_each_others_clicks() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        let p = Point::new(20.0, 110.0);
+        ui.event(Event::down(p, 0.0), &l);
+        assert_eq!(ui.event(right(Event::up(p, 0.1)), &l), vec![]);
+        ui.event(right(Event::down(p, 0.2)), &l);
+        assert_eq!(ui.event(Event::up(p, 0.3), &l), vec![]);
+        // And a press of the other button in the middle abandons the first.
+        ui.event(right(Event::down(p, 0.4)), &l);
+        ui.event(Event::down(p, 0.5), &l);
+        assert_eq!(ui.event(right(Event::up(p, 0.6)), &l), vec![]);
     }
 
     #[test]

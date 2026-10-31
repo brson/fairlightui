@@ -36,7 +36,7 @@ struct Game {
     mtime: Cell<Option<SystemTime>>,
     rng: Pcg64,
     puzzle: Puzzle,
-    /// Empty, filled or marked, as the document's cycle numbers them.
+    /// Empty, filled or marked, as the document numbers them.
     cells: Vec<Vec<u8>>,
 }
 
@@ -200,7 +200,7 @@ fn main() {
 mod tests {
     use super::*;
     use fairlightui_core::geom::Point;
-    use fairlightui_core::interact::Event;
+    use fairlightui_core::interact::{Button, Event};
     use fairlightui_core::node::Id;
     use fairlightui_core::text::FixedMetrics;
     use fairlightui_core::ui::Ui;
@@ -212,11 +212,16 @@ mod tests {
     }
 
     fn click(g: &mut Game, ui: &mut Ui, id: Id) {
+        click_with(g, ui, id, Button::Left);
+    }
+
+    fn click_with(g: &mut Game, ui: &mut Ui, id: Id, button: Button) {
         let mut m = FixedMetrics::default();
         let s = g.scene(0.0, &mut m);
         let e = s.display.semantics.iter().find(|e| e.id == Some(id)).expect("the control is drawn");
         let p = Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
         for ev in [Event::down(p, 0.0), Event::up(p, 0.05)] {
+            let ev = ev.with_button(button);
             let s = g.scene(0.0, &mut m);
             for a in ui.event(ev, &s.display) {
                 g.apply(a);
@@ -238,12 +243,23 @@ mod tests {
     }
 
     #[test]
-    fn a_click_cycles_empty_filled_marked() {
+    fn left_toggles_the_fill_and_right_the_mark() {
         let mut g = game(10);
         let mut ui = Ui::new();
-        for want in [1, 2, 0] {
-            click_cell(&mut g, &mut ui, 3, 4);
-            assert_eq!(g.cells[3][4], want);
+        let id = Id::new("cells").indexed(3 * 10 + 4);
+        for (button, want) in [
+            (Button::Left, 1),
+            (Button::Left, 0),
+            (Button::Right, 2),
+            (Button::Right, 0),
+            // Each replaces the other.
+            (Button::Left, 1),
+            (Button::Right, 2),
+            (Button::Left, 1),
+            (Button::Left, 0),
+        ] {
+            click_with(&mut g, &mut ui, id, button);
+            assert_eq!(g.cells[3][4], want, "after {button:?}");
         }
         assert!(empty(&g));
     }
