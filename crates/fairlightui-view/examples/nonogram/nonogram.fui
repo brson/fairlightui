@@ -14,34 +14,34 @@
 // puzzle. The file is reloaded when it is saved, and the game keeps its place.
 
 lighting {
-    key_azimuth = -25deg; key_elevation = 55deg; key_intensity = 1.05
-    ambient = 0.14; exposure = 1.0
-    bloom_strength = if model.solved { 0.3 } else { 0.11 }
-    normalize
+  key_azimuth = -25deg; key_elevation = 55deg; key_intensity = 1.05
+  ambient = 0.14; exposure = 1.0
+  bloom_strength = if model.solved { 0.3 } else { 0.11 }
+  normalize
 }
 
 palette {
-    board = { albedo = #2b2b31, material = matte_plastic }
-    hole = { albedo = #3a3a40, material = satin_paint }
-    ink = if model.solved {
-        { albedo = #1a2a1a, emission = #aed581 * 4, material = lens }
-    } else {
-        { albedo = #c8c8cc, material = anodised_aluminium }
-    }
-    mark = { albedo = #8a8a98, material = satin_paint }
+  board = { albedo = #2b2b31, material = matte_plastic }
+  hole = { albedo = #3a3a40, material = satin_paint }
+  ink = if model.solved {
+    { albedo = #1a2a1a, emission = #aed581 * 4, material = lens }
+  } else {
+    { albedo = #c8c8cc, material = anodised_aluminium }
+  }
+  mark = { albedo = #8a8a98, material = satin_paint }
 }
 
 // Placeholders for a document opened on its own. The game overwrites every
 // one of them, and writes the cells, before the first frame.
 model {
-    rows = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
-    cols = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
-    row_done = [false, false, false, false, false, false, false, false, false, false]
-    col_done = [false, false, false, false, false, false, false, false, false, false]
-    solved = false
-    n = 10
-    fresh = 0
-    clear = 0
+  rows = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
+  cols = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
+  row_done = [false, false, false, false, false, false, false, false, false, false]
+  col_done = [false, false, false, false, false, false, false, false, false, false]
+  solved = false
+  n = 10
+  fresh = 0
+  clear = 0
 }
 
 let cell = 30px
@@ -51,121 +51,121 @@ let clue_w = if model.n == 5 { 56px } else { 84px }
 let clue_h = if model.n == 5 { 60px } else { 96px }
 
 scene {
-    size = (520px, 600px)
-    finish = theme.bg_backdrop
+  size = (520px, 600px)
+  finish = theme.bg_backdrop
 
-    column {
-        pin = 0px; padding = 24px; gap = 20px; align = center
+  column {
+    pin = 0px; padding = 24px; gap = 20px; align = center
 
-        row {
-            gap = 12px; align = center
-            stack {
-                w = 140px
-                heading { content = if model.solved { "SOLVED" } else { "NONOGRAM" }; size = 14px; tracking = 3px }
-            }
-            for k in [5, 10] {
-                button { id = size[k]; bind = model.n; value = k; label = format(k, "x", k) }
-            }
-            button { id = fresh; bind = model.fresh; value = 1; label = "NEW" }
-            button { id = clear; bind = model.clear; value = 1; label = "CLEAR" }
-        }
-
-        // The board, centred in whatever the header leaves.
-        column {
-            grow = 1; justify = center; align = center
-
-            column {
-                finish = board; radius = 6px; padding = 14px; elevation = 2px
-
-                column {
-                    gap = 6px
-
-                    // Column clues, read top to bottom and sitting on the board.
-                    row {
-                        gap = 6px
-                        stack { w = clue_w }
-                        for bi in 0 .. model.n / 5 {
-                            row {
-                                gap = 2px
-                                for bj in 0 .. 5 {
-                                    let c = bi * 5 + bj
-                                    column {
-                                        w = cell; h = clue_h; gap = 2px; justify = end; align = center
-                                        dim = if model.col_done[c] { 0.35 } else { 1 }
-                                        for n in model.cols[c] {
-                                            text { content = format(n); size = 13px; weight = 700; finish = theme.text_label }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    row {
-                        gap = 6px
-
-                        // Row clues, read left to right and ending at the board.
-                        column {
-                            gap = 6px
-                            for bi in 0 .. model.n / 5 {
-                                column {
-                                    gap = 2px
-                                    for bj in 0 .. 5 {
-                                        let r = bi * 5 + bj
-                                        row {
-                                            w = clue_w; h = cell; gap = 8px; justify = end; align = center
-                                            dim = if model.row_done[r] { 0.35 } else { 1 }
-                                            for n in model.rows[r] {
-                                                text { content = format(n); size = 13px; weight = 700; finish = theme.text_label }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // The grid, in blocks of five each way so the eye can count.
-                        column {
-                            gap = 6px
-                            for bi in 0 .. model.n / 5 {
-                                column {
-                                    gap = 2px
-                                    for bj in 0 .. 5 {
-                                        let r = bi * 5 + bj
-                                        row {
-                                            gap = 6px
-                                            for ci in 0 .. model.n / 5 {
-                                                row {
-                                                    gap = 2px
-                                                    for cj in 0 .. 5 {
-                                                        let i = r * model.n + ci * 5 + cj
-                                                        let s = model[format("c", i)]
-                                                        stack {
-                                                            size = (cell, cell); radius = 3px
-                                                            id = cells[i]; bind = model[format("c", i)]; role = button
-                                                            value = if s == 0 { 1 } else { if s == 1 { 2 } else { 0 } }
-                                                            finish = if s == 1 { ink } else { hole }
-                                                            elevation = if s == 1 { 3px } else { -1px }
-                                                            profile = bevel(2px)
-                                                            if s == 2 {
-                                                                path {
-                                                                    pin = 9px
-                                                                    d = "M 0,0 L 1,1 M 1,0 L 0,1"
-                                                                    stroke = (2px, mark); cap = round
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    row {
+      gap = 12px; align = center
+      stack {
+        w = 140px
+        heading { content = if model.solved { "SOLVED" } else { "NONOGRAM" }; size = 14px; tracking = 3px }
+      }
+      for k in [5, 10] {
+        button { id = size[k]; bind = model.n; value = k; label = format(k, "x", k) }
+      }
+      button { id = fresh; bind = model.fresh; value = 1; label = "NEW" }
+      button { id = clear; bind = model.clear; value = 1; label = "CLEAR" }
     }
+
+    // The board, centred in whatever the header leaves.
+    column {
+      grow = 1; justify = center; align = center
+
+      column {
+        finish = board; radius = 6px; padding = 14px; elevation = 2px
+
+        column {
+          gap = 6px
+
+          // Column clues, read top to bottom and sitting on the board.
+          row {
+            gap = 6px
+            stack { w = clue_w }
+            for bi in 0 .. model.n / 5 {
+              row {
+                gap = 2px
+                for bj in 0 .. 5 {
+                  let c = bi * 5 + bj
+                  column {
+                    w = cell; h = clue_h; gap = 2px; justify = end; align = center
+                    dim = if model.col_done[c] { 0.35 } else { 1 }
+                    for n in model.cols[c] {
+                      text { content = format(n); size = 13px; weight = 700; finish = theme.text_label }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          row {
+            gap = 6px
+
+            // Row clues, read left to right and ending at the board.
+            column {
+              gap = 6px
+              for bi in 0 .. model.n / 5 {
+                column {
+                  gap = 2px
+                  for bj in 0 .. 5 {
+                    let r = bi * 5 + bj
+                    row {
+                      w = clue_w; h = cell; gap = 8px; justify = end; align = center
+                      dim = if model.row_done[r] { 0.35 } else { 1 }
+                      for n in model.rows[r] {
+                        text { content = format(n); size = 13px; weight = 700; finish = theme.text_label }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            // The grid, in blocks of five each way so the eye can count.
+            column {
+              gap = 6px
+              for bi in 0 .. model.n / 5 {
+                column {
+                  gap = 2px
+                  for bj in 0 .. 5 {
+                    let r = bi * 5 + bj
+                    row {
+                      gap = 6px
+                      for ci in 0 .. model.n / 5 {
+                        row {
+                          gap = 2px
+                          for cj in 0 .. 5 {
+                            let i = r * model.n + ci * 5 + cj
+                            let s = model[format("c", i)]
+                            stack {
+                              size = (cell, cell); radius = 3px
+                              id = cells[i]; bind = model[format("c", i)]; role = button
+                              value = if s == 0 { 1 } else { if s == 1 { 2 } else { 0 } }
+                              finish = if s == 1 { ink } else { hole }
+                              elevation = if s == 1 { 3px } else { -1px }
+                              profile = bevel(2px)
+                              if s == 2 {
+                                path {
+                                  pin = 9px
+                                  d = "M 0,0 L 1,1 M 1,0 L 0,1"
+                                  stroke = (2px, mark); cap = round
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 }

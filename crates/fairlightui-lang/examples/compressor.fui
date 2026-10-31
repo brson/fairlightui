@@ -5,37 +5,37 @@
 // no `apply`.
 
 lighting {
-    key_azimuth = -25deg
-    key_elevation = 55deg
-    key_intensity = 1.05
-    ambient = 0.14
-    exposure = 1.0
-    normalize
+  key_azimuth = -25deg
+  key_elevation = 55deg
+  key_intensity = 1.05
+  ambient = 0.14
+  exposure = 1.0
+  normalize
 }
 
 model {
-    input = 0.5
-    attack = 0.12
-    release = 0.12
-    knee = 0.2
-    ratio = 0.08
-    response = 0.5
-    tab = 0
+  input = 0.5
+  attack = 0.12
+  release = 0.12
+  knee = 0.2
+  ratio = 0.08
+  response = 0.5
+  tab = 0
 }
 
 let db_scale = [
-    { text = "+20", at = 0.0  }
-    { text = "0",   at = 0.25 }
-    { text = "-20", at = 0.5  }
-    { text = "-40", at = 0.75 }
-    { text = "-60", at = 1.0  }
+  { text = "+20", at = 0.0  }
+  { text = "0",   at = 0.25 }
+  { text = "-20", at = 0.5  }
+  { text = "-40", at = 0.75 }
+  { text = "-60", at = 1.0  }
 ]
 
 let params = [
-    { slot = "attack",  label = "ATK",   unit = "ms", range = 0.01 .. 200  }
-    { slot = "release", label = "REL",   unit = "ms", range = 10   .. 2000 }
-    { slot = "knee",    label = "KNEE",  unit = "dB", range = 0    .. 30   }
-    { slot = "ratio",   label = "RATIO", unit = ":1", range = 1    .. 40   }
+  { slot = "attack",  label = "ATK",   unit = "ms", range = 0.01 .. 200  }
+  { slot = "release", label = "REL",   unit = "ms", range = 10   .. 2000 }
+  { slot = "knee",    label = "KNEE",  unit = "dB", range = 0    .. 30   }
+  { slot = "ratio",   label = "RATIO", unit = ":1", range = 1    .. 40   }
 ]
 
 // Meters are outputs, not controls, so they run off the clock until something
@@ -46,83 +46,83 @@ let params = [
 let level = sin(t * 0.6rad) * 0.5 + 0.5
 
 let meters = [
-    { label = "IN",  accent = theme.accent_input,  level = level,              down = false }
-    { label = "GR",  accent = theme.accent_gr,     level = 1 - level * 0.6,    down = true  }
-    { label = "OUT", accent = theme.accent_output, level = level * 0.85 + 0.1, down = false }
+  { label = "IN",  accent = theme.accent_input,  level = level,              down = false }
+  { label = "GR",  accent = theme.accent_gr,     level = 1 - level * 0.6,    down = true  }
+  { label = "OUT", accent = theme.accent_output, level = level * 0.85 + 0.1, down = false }
 ]
 
 scene {
-    size = (840px, 340px)
-    finish = theme.bg_backdrop
+  size = (840px, 340px)
+  finish = theme.bg_backdrop
 
-    row {
-        w = 840px; h = 340px; gap = 1px
-        clip
-        finish = theme.bg
+  row {
+    w = 840px; h = 340px; gap = 1px
+    clip
+    finish = theme.bg
 
-        // Left: a knob on a panel.
-        panel {
-            w = 200px
-            column {
-                pin = 0px; justify = center
-                row {
-                    justify = center
-                    knob {
-                        id = input
-                        bind = model.input
-                        label = "INPUT"
-                        accent = theme.accent_input
-                        size = 100px
-                        range = -36db .. 36db
-                    }
-                }
-            }
+    // Left: a knob on a panel.
+    panel {
+      w = 200px
+      column {
+        pin = 0px; justify = center
+        row {
+          justify = center
+          knob {
+            id = input
+            bind = model.input
+            label = "INPUT"
+            accent = theme.accent_input
+            size = 100px
+            range = -36db .. 36db
+          }
         }
-
-        // Middle: meters in a recess. The recess is a negative elevation and a
-        // groove, not a darker colour.
-        stack {
-            grow = 1
-            finish = theme.bg_inset
-            elevation = -1px; profile = groove(2px)
-
-            row {
-                pin = 0px; gap = 8px; padding = 6px; justify = center
-                for m in meters {
-                    stereo_meter {
-                        label = m.label; accent = m.accent
-                        left = m.level; right = m.level * 0.92
-                        top_down = m.down; marks = db_scale
-                    }
-                }
-            }
-        }
-
-        // Right: a panel of response controls.
-        panel {
-            w = 200px
-            column {
-                pin = 0px; padding = 8px; gap = 4px; justify = center
-
-                heading { content = "RESPONSE"; size = 9px; tracking = 1px }
-
-                for (i, p) in params {
-                    slider {
-                        id = cfg[i]; bind = model[p.slot]
-                        label = p.label; unit = p.unit; range = p.range
-                    }
-                }
-
-                response_slider { id = resp; bind = model.response }
-            }
-        }
+      }
     }
 
-    // A row of mode buttons, one lit. Three buttons, one slot, one index each.
-    row {
-        at = (6px, 300px); gap = 4px
-        for (i, name) in ["MAIN", "CONFIG", "FX"] {
-            button { id = btn[i]; bind = model.tab; value = i; label = name }
+    // Middle: meters in a recess. The recess is a negative elevation and a
+    // groove, not a darker colour.
+    stack {
+      grow = 1
+      finish = theme.bg_inset
+      elevation = -1px; profile = groove(2px)
+
+      row {
+        pin = 0px; gap = 8px; padding = 6px; justify = center
+        for m in meters {
+          stereo_meter {
+            label = m.label; accent = m.accent
+            left = m.level; right = m.level * 0.92
+            top_down = m.down; marks = db_scale
+          }
         }
+      }
     }
+
+    // Right: a panel of response controls.
+    panel {
+      w = 200px
+      column {
+        pin = 0px; padding = 8px; gap = 4px; justify = center
+
+        heading { content = "RESPONSE"; size = 9px; tracking = 1px }
+
+        for (i, p) in params {
+          slider {
+            id = cfg[i]; bind = model[p.slot]
+            label = p.label; unit = p.unit; range = p.range
+          }
+        }
+
+        response_slider { id = resp; bind = model.response }
+      }
+    }
+  }
+
+  // A row of mode buttons, one lit. Three buttons, one slot, one index each.
+  row {
+    at = (6px, 300px); gap = 4px
+    for (i, name) in ["MAIN", "CONFIG", "FX"] {
+      button { id = btn[i]; bind = model.tab; value = i; label = name }
+    }
+  }
 }

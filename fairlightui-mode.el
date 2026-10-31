@@ -37,7 +37,7 @@
   :group 'languages
   :prefix "fairlightui-")
 
-(defcustom fairlightui-indent-offset 4
+(defcustom fairlightui-indent-offset 2
   "Number of columns one nesting level indents by."
   :type 'integer
   :group 'fairlightui)

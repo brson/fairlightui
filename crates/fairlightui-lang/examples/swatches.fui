@@ -4,105 +4,105 @@
 // enough to tune a theme without a Rust rebuild.
 
 lighting {
-    key_azimuth = -25deg
-    key_elevation = 55deg
-    key_intensity = 1.05
-    ambient = 0.14
-    exposure = 1.0
-    normalize
+  key_azimuth = -25deg
+  key_elevation = 55deg
+  key_intensity = 1.05
+  ambient = 0.14
+  exposure = 1.0
+  normalize
 }
 
 materials {
-    machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
-    rubbery = { roughness = 0.92, specular = 0.35 }
+  machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
+  rubbery = { roughness = 0.92, specular = 0.35 }
 }
 
 let materials = [
-    "matte_plastic", "satin_paint", "anodised_aluminium"
-    "gloss_lacquer", "machined", "rubbery"
+  "matte_plastic", "satin_paint", "anodised_aluminium"
+  "gloss_lacquer", "machined", "rubbery"
 ]
 
 let profiles = [
-    { name = "flat",   p = flat }
-    { name = "dome",   p = dome }
-    { name = "bevel",  p = bevel(3px) }
-    { name = "groove", p = groove(2px) }
+  { name = "flat",   p = flat }
+  { name = "dome",   p = dome }
+  { name = "bevel",  p = bevel(3px) }
+  { name = "groove", p = groove(2px) }
 ]
 
 scene {
-    size = (560px, 300px)
-    finish = theme.bg_backdrop
+  size = (560px, 300px)
+  finish = theme.bg_backdrop
 
-    column {
-        pin = 16px; gap = 14px
+  column {
+    pin = 16px; gap = 14px
 
-        text { content = "FINISH"; size = 7px; weight = 700; tracking = 1px
-               finish = theme.text_label }
-        row {
-            gap = 8px
-            for m in materials {
-                column {
-                    gap = 4px; align = center
+    text { content = "FINISH"; size = 7px; weight = 700; tracking = 1px
+           finish = theme.text_label }
+    row {
+      gap = 8px
+      for m in materials {
+        column {
+          gap = 4px; align = center
 
-                    // One colour worn by six substances. `.albedo` reads that
-                    // term off the theme's finish, which is the only way to
-                    // take a colour out of one: a finish is the unit, and a
-                    // colour on its own has no meaning until a field gives it
-                    // one.
-                    stack {
-                        size = (40px, 40px); radius = 20px
-                        finish = { albedo = theme.knob_surface.albedo, material = m }
-                        elevation = 4px; profile = dome
-                    }
-                    text { content = m; size = 6px; finish = theme.text_label }
-                }
-            }
+          // One colour worn by six substances. `.albedo` reads that
+          // term off the theme's finish, which is the only way to
+          // take a colour out of one: a finish is the unit, and a
+          // colour on its own has no meaning until a field gives it
+          // one.
+          stack {
+            size = (40px, 40px); radius = 20px
+            finish = { albedo = theme.knob_surface.albedo, material = m }
+            elevation = 4px; profile = dome
+          }
+          text { content = m; size = 6px; finish = theme.text_label }
         }
-
-        text { content = "RELIEF"; size = 7px; weight = 700; tracking = 1px
-               finish = theme.text_label }
-        row {
-            gap = 8px
-            for r in profiles {
-                column {
-                    gap = 4px; align = center
-
-                    stack {
-                        size = (40px, 40px); radius = 6px
-                        finish = theme.bg_panel
-                        elevation = 3px; profile = r.p
-                    }
-                    text { content = r.name; size = 6px; finish = theme.text_label }
-                }
-            }
-        }
-
-        // Multiples of diffuse white, straddling what SDR can pay for.
-        text { content = "EMISSION 0.25x - 2x"; size = 7px; weight = 700
-               tracking = 1px; finish = theme.text_label }
-        row {
-            gap = 3px
-            for i in 0 .. 8 {
-                // Scaling a finish turns its lamp down and leaves its window
-                // alone, which is what driving an indicator from a signal is.
-                stack {
-                    size = (22px, 22px); radius = 4px
-                    finish = theme.accent_input * ((i + 1) / 4)
-                    elevation = 1px; profile = bevel(2px)
-                }
-            }
-        }
-
-        // The same row, dimmed, which is what greying out is.
-        row {
-            gap = 3px; dim = 0.4
-            for i in 0 .. 8 {
-                stack {
-                    size = (22px, 22px); radius = 4px
-                    finish = theme.accent_input * ((i + 1) / 4)
-                    elevation = 1px; profile = bevel(2px)
-                }
-            }
-        }
+      }
     }
+
+    text { content = "RELIEF"; size = 7px; weight = 700; tracking = 1px
+           finish = theme.text_label }
+    row {
+      gap = 8px
+      for r in profiles {
+        column {
+          gap = 4px; align = center
+
+          stack {
+            size = (40px, 40px); radius = 6px
+            finish = theme.bg_panel
+            elevation = 3px; profile = r.p
+          }
+          text { content = r.name; size = 6px; finish = theme.text_label }
+        }
+      }
+    }
+
+    // Multiples of diffuse white, straddling what SDR can pay for.
+    text { content = "EMISSION 0.25x - 2x"; size = 7px; weight = 700
+           tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 3px
+      for i in 0 .. 8 {
+        // Scaling a finish turns its lamp down and leaves its window
+        // alone, which is what driving an indicator from a signal is.
+        stack {
+          size = (22px, 22px); radius = 4px
+          finish = theme.accent_input * ((i + 1) / 4)
+          elevation = 1px; profile = bevel(2px)
+        }
+      }
+    }
+
+    // The same row, dimmed, which is what greying out is.
+    row {
+      gap = 3px; dim = 0.4
+      for i in 0 .. 8 {
+        stack {
+          size = (22px, 22px); radius = 4px
+          finish = theme.accent_input * ((i + 1) / 4)
+          elevation = 1px; profile = bevel(2px)
+        }
+      }
+    }
+  }
 }

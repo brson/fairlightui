@@ -97,6 +97,8 @@
   (dolist (path '("crates/fairlightui-lang/examples/swatches.fui"
                   "crates/fairlightui-lang/examples/compressor.fui"
                   "crates/fairlightui-lang/examples/showcase.fui"
+                  "crates/fairlightui-lang/examples/tiles.fui"
+                  "crates/fairlightui-view/examples/nonogram/nonogram.fui"
                   "uilib/knob-30.fui"))
     (let* ((src (with-temp-buffer (insert-file-contents path) (buffer-string)))
            (out (fui--reindent src)))

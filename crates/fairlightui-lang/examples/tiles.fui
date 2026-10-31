@@ -9,41 +9,41 @@
 let tile = 30px
 
 let panels = [
-    { col = 2,  row = 2,  w = 14, h = 6  }
-    { col = 18, row = 2,  w = 20, h = 6  }
-    { col = 2,  row = 10, w = 36, h = 14 }
-    { col = 42, row = 2,  w = 20, h = 22 }
+  { col = 2,  row = 2,  w = 14, h = 6  }
+  { col = 18, row = 2,  w = 20, h = 6  }
+  { col = 2,  row = 10, w = 36, h = 14 }
+  { col = 42, row = 2,  w = 20, h = 22 }
 ]
 
 scene {
-    size = (1920px, 1080px)
-    finish = theme.bg_backdrop
+  size = (1920px, 1080px)
+  finish = theme.bg_backdrop
 
-    // The module itself, one cell per tile.
-    stack {
-        for r in 0 .. 36 {
-            for c in 0 .. 64 {
-                stack {
-                    at = (c * tile, r * tile)
-                    size = (tile, tile)
-                    finish = theme.bg_inset
-                    elevation = 1px
-                    profile = bevel(1px)
-                }
-            }
+  // The module itself, one cell per tile.
+  stack {
+    for r in 0 .. 36 {
+      for c in 0 .. 64 {
+        stack {
+          at = (c * tile, r * tile)
+          size = (tile, tile)
+          finish = theme.bg_inset
+          elevation = 1px
+          profile = bevel(1px)
         }
+      }
     }
+  }
 
-    // Things that span it. A span is a multiplication, not a track.
-    stack {
-        for p in panels {
-            stack {
-                at = (p.col * tile, p.row * tile)
-                size = (p.w * tile, p.h * tile)
-                radius = 4px
-                finish = theme.bg_panel
-                elevation = 3px; profile = bevel(2px)
-            }
-        }
+  // Things that span it. A span is a multiplication, not a track.
+  stack {
+    for p in panels {
+      stack {
+        at = (p.col * tile, p.row * tile)
+        size = (p.w * tile, p.h * tile)
+        radius = 4px
+        finish = theme.bg_panel
+        elevation = 3px; profile = bevel(2px)
+      }
     }
+  }
 }
