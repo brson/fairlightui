@@ -3,20 +3,27 @@
 //! A random grid's clues often admit more than one picture. The solver here
 //! works the way a player does, reaching for the weakest technique that makes
 //! progress, so solving a grid both proves its answer unique and grades it by
-//! the strongest technique it needed. Generation is rejection: random grids
-//! until one grades as asked.
+//! the strongest technique it needed. Generation is rejection: grids drawn
+//! from a `Pattern` until one grades as asked.
 //!
-//! Most random grids are easy. At 10x10, around one in sixty is medium and one
+//! Most grids of any pattern are easy. At 10x10, around one in sixty is medium and one
 //! in thirty hard, and so is expert, which at 10x10 means a hard puzzle that
 //! keeps on stalling rather than one that needs anything deeper: among many
 //! thousands of random grids, none needed more than single suppositions. A
 //! hard candidate costs about two milliseconds to grade in a release build.
 
 use rmx::rand::Rng;
-use rmx::rand::RngExt as _;
 
-/// Suppositions an expert puzzle needs, at the least.
-const EXPERT_SUPPOSITIONS: usize = 4;
+use crate::pattern::Pattern;
+
+/// Suppositions an expert puzzle of `n` by `n` needs, at the least.
+///
+/// Four at 10x10, and in proportion to the side. A smaller board has fewer
+/// places to get stuck, and a 5x5 picture that needs four is so rare that
+/// drawing one takes seconds.
+fn expert_suppositions(n: usize) -> usize {
+    n * 2 / 5
+}
 
 /// A square grid, row-major. Its size is its length.
 pub type Grid = Vec<Vec<bool>>;
@@ -28,11 +35,10 @@ pub struct Puzzle {
 }
 
 impl Puzzle {
-    /// An `n` by `n` puzzle with exactly one solution, graded `tier`.
-    pub fn generate(n: usize, tier: Tier, rng: &mut impl Rng) -> Puzzle {
+    /// An `n` by `n` puzzle drawn from `pattern`, with exactly one solution, graded `tier`.
+    pub fn generate(n: usize, tier: Tier, pattern: Pattern, rng: &mut impl Rng) -> Puzzle {
         loop {
-            let solution = (0..n).map(|_| (0..n).map(|_| rng.random_bool(tier.density())).collect()).collect();
-            let p = Puzzle::from_solution(solution);
+            let p = Puzzle::from_solution(pattern.draw(n, tier.density(), rng));
             // Most sparse candidates are ambiguous, and searching shows that
             // far sooner than probing does.
             if tier >= Tier::Hard && !unique(&p.rows, &p.cols) {
@@ -84,7 +90,7 @@ pub enum Tier {
     /// Supposing one cell and following the lines to a contradiction, a few
     /// times over.
     Hard,
-    /// Supposing at least `EXPERT_SUPPOSITIONS` times, or reasoning beyond
+    /// Supposing at least `expert_suppositions` times, or reasoning beyond
     /// single suppositions altogether.
     Expert,
 }
@@ -92,7 +98,7 @@ pub enum Tier {
 impl Tier {
     pub const ALL: [Tier; 4] = [Tier::Easy, Tier::Medium, Tier::Hard, Tier::Expert];
 
-    /// The fraction of cells to fill in a candidate, where this tier is most common.
+    /// The fraction of cells to fill in a random candidate, where this tier is most common.
     ///
     /// Sparse grids have short clues that pin little down, so they are harder
     /// when they are unique at all; dense ones are almost always easy.
@@ -131,7 +137,7 @@ pub fn grade(rows: &[Vec<u8>], cols: &[Vec<u8>], ceiling: Tier) -> Option<(Grid,
     loop {
         s.settle(&mut b, slide)?;
         if solved(&b) {
-            if suppositions >= EXPERT_SUPPOSITIONS {
+            if suppositions >= expert_suppositions(n) {
                 tier = Tier::Expert;
             }
             return Some((known(b), tier));
@@ -146,7 +152,7 @@ pub fn grade(rows: &[Vec<u8>], cols: &[Vec<u8>], ceiling: Tier) -> Option<(Grid,
         } else if s.probe(&mut b) {
             tier = tier.max(Tier::Hard);
             suppositions += 1;
-            if ceiling == Tier::Hard && suppositions >= EXPERT_SUPPOSITIONS {
+            if ceiling == Tier::Hard && suppositions >= expert_suppositions(n) {
                 return None;
             }
         } else if ceiling == Tier::Hard {
@@ -366,6 +372,7 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rmx::rand::RngExt as _;
     use rmx::rand::SeedableRng as _;
     use rmx::rand_pcg::Pcg64;
 
@@ -411,10 +418,11 @@ mod tests {
         let mut rng = Pcg64::seed_from_u64(7);
         for n in [5, 10] {
             for tier in Tier::ALL {
-                for _ in 0..3 {
-                    let p = Puzzle::generate(n, tier, &mut rng);
+                for pattern in Pattern::ALL {
+                    let p = Puzzle::generate(n, tier, pattern, &mut rng);
                     assert_eq!(p.size(), n);
-                    assert_eq!(grade(&p.rows, &p.cols, Tier::Expert), Some((p.solution, tier)), "{n}x{n} {tier:?}");
+                    let graded = grade(&p.rows, &p.cols, Tier::Expert);
+                    assert_eq!(graded, Some((p.solution, tier)), "{n}x{n} {tier:?} {pattern:?}");
                 }
             }
         }

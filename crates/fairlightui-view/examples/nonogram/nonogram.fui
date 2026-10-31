@@ -21,8 +21,9 @@
 //
 // OPTIONS swaps the board for the settings, and DONE swaps it back. Which
 // screen is showing is the document's own business, and the game never reads
-// it. The size buttons write `n` and the level buttons `level`, from 0 for
-// easy to 3 for expert, and the game answers either with a new puzzle. The file is reloaded when it is saved, and the game keeps its place.
+// it. The size buttons write `n`, the level buttons `level`, from 0 for easy
+// to 3 for expert, and the picture buttons `pattern`, and the game answers
+// any of them with a new puzzle. The file is reloaded when it is saved, and the game keeps its place.
 
 lighting {
   key_azimuth = -25deg; key_elevation = 55deg; key_intensity = 1.05
@@ -52,6 +53,7 @@ model {
   solved = false
   n = 10
   level = 1
+  pattern = 0
   marking = false
   fresh = 0
   clear = 0
@@ -113,6 +115,16 @@ scene {
           }
           for (i, name) in ["EASY", "MEDIUM", "HARD", "EXPERT"] {
             button { id = level[i]; bind = model.level; value = i; label = name }
+          }
+        }
+        row {
+          gap = 12px; align = center
+          row {
+            w = 80px
+            text { content = "PICTURE"; size = 13px; weight = 700; finish = theme.text_label }
+          }
+          for (i, name) in ["RANDOM", "SHAPES", "BLOBS", "MIRROR"] {
+            button { id = picture[i]; bind = model.pattern; value = i; label = name }
           }
         }
       }

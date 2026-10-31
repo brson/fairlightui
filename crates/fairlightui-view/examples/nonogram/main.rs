@@ -1,9 +1,10 @@
 //! A 10x10 or 5x5 nonogram, with a new puzzle generated for every game at the
-//! chosen level.
+//! chosen level and of the chosen kind of picture.
 //!
 //!     cargo run -p fairlightui-view --example nonogram
 //!     cargo run -p fairlightui-view --example nonogram -- --png /tmp/nonogram.png
-//!     NONOGRAM_SEED=7 NONOGRAM_SIZE=5 NONOGRAM_LEVEL=hard cargo run -p fairlightui-view --example nonogram
+//!     NONOGRAM_SEED=7 NONOGRAM_SIZE=5 NONOGRAM_LEVEL=hard NONOGRAM_PICTURE=blobs \
+//!         cargo run -p fairlightui-view --example nonogram
 //!
 //! The work is split along the line the language draws. `puzzle.rs` is the
 //! part a document cannot say -- randomness, a solver, a verdict over a
@@ -13,6 +14,7 @@
 //! wrote. The document is reloaded when it is saved, and the game keeps its
 //! place across the reload because the game's state lives here, not there.
 
+mod pattern;
 mod puzzle;
 
 use std::cell::{Cell, RefCell};
@@ -27,6 +29,7 @@ use fairlightui_lang::{Document, Hosted, Value};
 use rmx::rand::SeedableRng as _;
 use rmx::rand_pcg::Pcg64;
 
+use pattern::Pattern;
 use puzzle::{Puzzle, Tier};
 
 const EMPTY: u8 = 0;
@@ -39,6 +42,8 @@ struct Game {
     rng: Pcg64,
     /// How hard the next puzzle is to be.
     tier: Tier,
+    /// What the next puzzle is to be a picture of.
+    pattern: Pattern,
     puzzle: Puzzle,
     /// Empty, filled or marked, as the document numbers them.
     cells: Vec<Vec<u8>>,
@@ -52,19 +57,20 @@ struct Game {
 }
 
 impl Game {
-    fn new(path: PathBuf, seed: u64, n: usize, tier: Tier) -> Game {
+    fn new(path: PathBuf, seed: u64, n: usize, tier: Tier, pattern: Pattern) -> Game {
         let doc = Document::open(&path).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1);
         });
         let mut rng = Pcg64::seed_from_u64(seed);
-        let puzzle = Puzzle::generate(n, tier, &mut rng);
+        let puzzle = Puzzle::generate(n, tier, pattern, &mut rng);
         let game = Game {
             mtime: Cell::new(mtime(&path)),
             path,
             hosted: RefCell::new(Hosted::new(doc)),
             rng,
             tier,
+            pattern,
             puzzle,
             cells: vec![vec![EMPTY; n]; n],
             marking: false,
@@ -82,10 +88,11 @@ impl Game {
         self.cells.iter().map(|row| row.iter().map(|&c| c == FILLED).collect()).collect()
     }
 
-    /// Start over on a new puzzle of `n` by `n`, at `tier`.
-    fn fresh(&mut self, n: usize, tier: Tier) {
+    /// Start over on a new puzzle of `n` by `n`, at `tier`, drawn from `pattern`.
+    fn fresh(&mut self, n: usize, tier: Tier, pattern: Pattern) {
         self.tier = tier;
-        self.puzzle = Puzzle::generate(n, tier, &mut self.rng);
+        self.pattern = pattern;
+        self.puzzle = Puzzle::generate(n, tier, pattern, &mut self.rng);
         self.cells = vec![vec![EMPTY; n]; n];
         self.history.clear();
     }
@@ -117,6 +124,7 @@ impl Game {
         model.set("solved", Value::Bool(filled == self.puzzle.solution));
         model.set("n", Value::num(self.size() as f32));
         model.set("level", Value::num(self.tier as u8 as f32));
+        model.set("pattern", Value::num(self.pattern as u8 as f32));
         model.set("marking", Value::Bool(self.marking));
         model.set("fresh", Value::num(0.0));
         model.set("clear", Value::num(0.0));
@@ -139,6 +147,7 @@ impl Game {
         let undo = num("undo") != 0.0;
         let size = num("n") as usize;
         let tier = Tier::ALL[num("level") as usize];
+        let pattern = Pattern::ALL[num("pattern") as usize];
         self.marking = model.get("marking").and_then(Value::as_bool).expect("the game writes every slot it reads");
         for r in 0..n {
             for c in 0..n {
@@ -147,8 +156,8 @@ impl Game {
         }
         drop(hosted);
 
-        if fresh || size != n || tier != self.tier {
-            self.fresh(size, tier);
+        if fresh || size != n || tier != self.tier || pattern != self.pattern {
+            self.fresh(size, tier, pattern);
         } else if clear {
             self.history.push(std::mem::replace(&mut self.cells, vec![vec![EMPTY; n]; n]));
         } else if undo && let Some(before) = self.history.pop() {
@@ -233,7 +242,14 @@ fn main() {
         Ok("expert") => Tier::Expert,
         Ok(_) => panic!("NONOGRAM_LEVEL is easy, medium, hard or expert"),
     };
-    fairlightui_view::run(Game::new(path, seed, n, tier));
+    let pattern = match std::env::var("NONOGRAM_PICTURE").as_deref() {
+        Ok("random") | Err(_) => Pattern::Random,
+        Ok("shapes") => Pattern::Shapes,
+        Ok("blobs") => Pattern::Blobs,
+        Ok("mirror") => Pattern::Mirror,
+        Ok(_) => panic!("NONOGRAM_PICTURE is random, shapes, blobs or mirror"),
+    };
+    fairlightui_view::run(Game::new(path, seed, n, tier, pattern));
 }
 
 #[cfg(test)]
@@ -248,7 +264,7 @@ mod tests {
 
     fn game(n: usize) -> Game {
         let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/nonogram/nonogram.fui"));
-        Game::new(path, 7, n, Tier::Medium)
+        Game::new(path, 7, n, Tier::Medium, Pattern::Random)
     }
 
     fn click(g: &mut Game, ui: &mut Ui, id: Id) {
@@ -462,6 +478,17 @@ mod tests {
             let graded = puzzle::grade(&g.puzzle.rows, &g.puzzle.cols, Tier::Expert).map(|(_, t)| t);
             assert_eq!(graded, Some(tier));
         }
+    }
+
+    #[test]
+    fn the_picture_buttons_start_a_new_puzzle_of_that_picture() {
+        let mut g = game(10);
+        let mut ui = Ui::new();
+        click(&mut g, &mut ui, Id::new("options"));
+        click(&mut g, &mut ui, Id::new("picture").indexed(3));
+        assert_eq!(g.pattern, Pattern::Mirror);
+        assert_eq!(g.tier, Tier::Medium);
+        assert!(g.puzzle.solution.iter().all(|row| row.iter().eq(row.iter().rev())));
     }
 
     fn drawn(g: &Game, id: Id) -> bool {
