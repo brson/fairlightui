@@ -422,18 +422,41 @@ mod tests {
         let mut g = game(10);
         let mut ui = Ui::new();
         click_cell(&mut g, &mut ui, 0, 0);
+        click(&mut g, &mut ui, Id::new("options"));
         click(&mut g, &mut ui, Id::new("size").indexed(5));
         assert_eq!(g.size(), 5);
         assert!(empty(&g));
+        click(&mut g, &mut ui, Id::new("done"));
 
         // The last cell of a 5x5 board is drawn, and one past it is not.
-        let mut m = FixedMetrics::default();
-        let s = g.scene(0.0, &mut m);
-        let drawn = |id| s.display.semantics.iter().any(|e| e.id == Some(id));
-        assert!(drawn(Id::new("cells").indexed(24)));
-        assert!(!drawn(Id::new("cells").indexed(25)));
+        assert!(drawn(&g, Id::new("cells").indexed(24)));
+        assert!(!drawn(&g, Id::new("cells").indexed(25)));
 
+        click(&mut g, &mut ui, Id::new("options"));
         click(&mut g, &mut ui, Id::new("size").indexed(10));
         assert_eq!(g.size(), 10);
+    }
+
+    fn drawn(g: &Game, id: Id) -> bool {
+        let mut m = FixedMetrics::default();
+        g.scene(0.0, &mut m).display.semantics.iter().any(|e| e.id == Some(id))
+    }
+
+    #[test]
+    fn options_replace_the_board_and_keep_the_game() {
+        let mut g = game(5);
+        let mut ui = Ui::new();
+        click_cell(&mut g, &mut ui, 0, 0);
+        assert!(!drawn(&g, Id::new("size").indexed(5)));
+
+        click(&mut g, &mut ui, Id::new("options"));
+        assert!(drawn(&g, Id::new("size").indexed(5)));
+        assert!(!drawn(&g, Id::new("cells").indexed(0)));
+        assert!(!drawn(&g, Id::new("fresh")));
+
+        // Leaving without a change returns to the same game.
+        click(&mut g, &mut ui, Id::new("done"));
+        assert!(drawn(&g, Id::new("cells").indexed(0)));
+        assert_eq!(g.cells[0][0], FILLED);
     }
 }

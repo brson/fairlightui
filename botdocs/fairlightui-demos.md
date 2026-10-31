@@ -87,7 +87,8 @@ Three worked examples:
   guess-free; `main.rs` hosts `nonogram.fui` against a model it writes -- the
   clues, the cells, which lines are satisfied -- and reads back what a click
   wrote. The document reloads on save and the game keeps its place, because
-  the state is the Rust side's. `NONOGRAM_SEED=7` fixes the puzzle and
+  the state is the Rust side's. Settings live on an OPTIONS screen, which is
+  an `if` on a slot only the document reads. `NONOGRAM_SEED=7` fixes the puzzle and
   `NONOGRAM_SIZE=5` the starting size. Its unit tests run with the suite
   (`test = true` in the manifest), and play a game through the real router.
 
