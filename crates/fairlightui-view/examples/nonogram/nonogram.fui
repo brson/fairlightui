@@ -14,8 +14,10 @@
 // started in: to every cell that was as the first cell was, so a stroke that
 // began by filling an empty cell fills empty cells and passes over the rest.
 //
-// The FILL/MARK button in the board's empty corner swaps the two, for a pointer with one button: in MARK
-// mode a left click marks and a right click fills.
+// The board's empty corner holds the two buttons used mid-solve. FILL/MARK
+// swaps the two mouse buttons, for a pointer with only one: in MARK mode a
+// left click marks and a right click fills. UNDO takes back the last click or
+// stroke, or a CLEAR.
 //
 // The size buttons write `n`, and the game answers a new size with a new
 // puzzle. The file is reloaded when it is saved, and the game keeps its place.
@@ -50,6 +52,7 @@ model {
   marking = false
   fresh = 0
   clear = 0
+  undo = 0
 }
 
 let cell = 30px
@@ -92,13 +95,14 @@ scene {
           row {
             gap = 6px
             // The corner the clues leave empty, and far from the header's
-            // buttons, which is where a mode switched mid-solve belongs.
+            // buttons, which is where what is used mid-solve belongs.
             column {
-              w = clue_w; justify = center; align = center
+              w = clue_w; gap = 8px; justify = center; align = center
               button {
                 id = mode; bind = model.marking; value = not model.marking; active = model.marking
                 label = if model.marking { "MARK" } else { "FILL" }
               }
+              button { id = undo; bind = model.undo; value = 1; label = "UNDO" }
             }
             for bi in 0 .. model.n / 5 {
               row {

@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Document, Hosted, Value};
@@ -40,6 +41,11 @@ struct Game {
     cells: Vec<Vec<u8>>,
     /// Whether a left click marks rather than fills.
     marking: bool,
+    /// The board before each change, latest last.
+    ///
+    /// A snapshot is taken as a gesture on a cell begins, so a stroke across
+    /// a row is one entry however many cells it changed.
+    history: Vec<Vec<Vec<u8>>>,
 }
 
 impl Game {
@@ -58,6 +64,7 @@ impl Game {
             puzzle,
             cells: vec![vec![EMPTY; n]; n],
             marking: false,
+            history: Vec::new(),
         };
         game.sync();
         game
@@ -75,6 +82,11 @@ impl Game {
     fn fresh(&mut self, n: usize) {
         self.puzzle = Puzzle::generate(n, &mut self.rng);
         self.cells = vec![vec![EMPTY; n]; n];
+        self.history.clear();
+    }
+
+    fn is_cell(&self, id: Id) -> bool {
+        (0..self.size() * self.size()).any(|i| id == Id::new("cells").indexed(i))
     }
 
     /// Write everything the document reads.
@@ -102,6 +114,7 @@ impl Game {
         model.set("marking", Value::Bool(self.marking));
         model.set("fresh", Value::num(0.0));
         model.set("clear", Value::num(0.0));
+        model.set("undo", Value::num(0.0));
         for (r, row) in self.cells.iter().enumerate() {
             for (c, &s) in row.iter().enumerate() {
                 model.set(&slot(self.size(), r, c), Value::num(s as f32));
@@ -117,6 +130,7 @@ impl Game {
         let num = |name: &str| model.get(name).and_then(Value::as_num).expect("the game writes every slot it reads");
         let fresh = num("fresh") != 0.0;
         let clear = num("clear") != 0.0;
+        let undo = num("undo") != 0.0;
         let size = num("n") as usize;
         self.marking = model.get("marking").and_then(Value::as_bool).expect("the game writes every slot it reads");
         for r in 0..n {
@@ -129,7 +143,9 @@ impl Game {
         if fresh || size != n {
             self.fresh(size);
         } else if clear {
-            self.cells = vec![vec![EMPTY; n]; n];
+            self.history.push(std::mem::replace(&mut self.cells, vec![vec![EMPTY; n]; n]));
+        } else if undo && let Some(before) = self.history.pop() {
+            self.cells = before;
         }
     }
 
@@ -163,6 +179,11 @@ impl fairlightui_view::App for Game {
     }
 
     fn apply(&mut self, action: Action) {
+        if let Action::Begin { id } = action
+            && self.is_cell(id)
+        {
+            self.history.push(self.cells.clone());
+        }
         self.hosted.borrow_mut().doc.apply(action);
         self.absorb();
         self.sync();
@@ -294,6 +315,54 @@ mod tests {
         }
         assert_eq!(g.cells[0], vec![1, 1, 2, 1, 1]);
         assert!(g.cells[1].iter().all(|&c| c == EMPTY), "the stroke strayed into the next row");
+    }
+
+    /// Drag from one cell to another, through the real router.
+    fn stroke(g: &mut Game, ui: &mut Ui, from: usize, to: usize) {
+        let mut m = FixedMetrics::default();
+        let s = g.scene(0.0, &mut m);
+        let centre = |i: usize| {
+            let e = s.display.semantics.iter().find(|e| e.id == Some(Id::new("cells").indexed(i))).unwrap();
+            Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+        };
+        let (from, to) = (centre(from), centre(to));
+        for ev in [Event::down(from, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)] {
+            let s = g.scene(0.0, &mut m);
+            for a in ui.event(ev, &s.display) {
+                g.apply(a);
+            }
+        }
+    }
+
+    #[test]
+    fn undo_takes_back_a_click_a_whole_stroke_and_a_clear() {
+        let mut g = game(5);
+        let mut ui = Ui::new();
+        click_with(&mut g, &mut ui, Id::new("cells").indexed(7), Button::Right);
+        stroke(&mut g, &mut ui, 0, 4);
+        click(&mut g, &mut ui, Id::new("clear"));
+        assert!(empty(&g));
+
+        click(&mut g, &mut ui, Id::new("undo"));
+        assert_eq!(g.cells[0], vec![1; 5]);
+        click(&mut g, &mut ui, Id::new("undo"));
+        assert_eq!(g.cells[0], vec![0; 5], "one undo takes back the whole stroke");
+        assert_eq!(g.cells[1][2], 2);
+        click(&mut g, &mut ui, Id::new("undo"));
+        assert!(empty(&g));
+        // Nothing left to undo, and asking again changes nothing.
+        click(&mut g, &mut ui, Id::new("undo"));
+        assert!(empty(&g));
+    }
+
+    #[test]
+    fn a_new_puzzle_cannot_undo_into_the_old_one() {
+        let mut g = game(5);
+        let mut ui = Ui::new();
+        click_with(&mut g, &mut ui, Id::new("cells").indexed(0), Button::Left);
+        click(&mut g, &mut ui, Id::new("fresh"));
+        click(&mut g, &mut ui, Id::new("undo"));
+        assert!(empty(&g));
     }
 
     #[test]
