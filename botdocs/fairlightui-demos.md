@@ -63,7 +63,7 @@ core, widgets, text, gpu and io are all in scope with no new manifest. A demo
 that outgrows an example becomes its own crate depending on `fairlightui-view`,
 and nothing about it changes.
 
-Two worked examples:
+Three worked examples:
 
 - **`examples/showcase.rs`** -- every capability the toolkit has, on four tabbed
   pages: shapes, surface, layout, controls. Written to be read as much as run,
@@ -80,6 +80,16 @@ Two worked examples:
   without a display.
 - **`examples/mixer.rs`** -- four channel strips and a master bus, with the
   meters driven by the model rather than by the clock.
+- **`examples/nonogram/`** -- a 10x10 or 5x5 nonogram with a generated puzzle
+  per game, and the third shape a demo can take: Rust for what a document
+  cannot say, a `.fui` for everything drawn. `puzzle.rs` generates grids and
+  keeps only those its line solver settles, which proves the answer unique and
+  guess-free; `main.rs` hosts `nonogram.fui` against a model it writes -- the
+  clues, the cells, which lines are satisfied -- and reads back what a click
+  wrote. The document reloads on save and the game keeps its place, because
+  the state is the Rust side's. `NONOGRAM_SEED=7` fixes the puzzle and
+  `NONOGRAM_SIZE=5` the starting size. Its unit tests run with the suite
+  (`test = true` in the manifest), and play a game through the real router.
 
 The showcase also exists as a document, `fairlightui-lang/examples/showcase.fui`,
 which is the same four pages with no Rust at all -- `cargo run -p fairlightui-view

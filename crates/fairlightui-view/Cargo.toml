@@ -21,3 +21,9 @@ winit = "0.30"
 [dev-dependencies]
 pollster = "1.0"
 rmx.workspace = true
+
+# The generator's tests run with the suite. An example's unit tests are skipped
+# by `cargo test` unless it says otherwise.
+[[example]]
+name = "nonogram"
+test = true

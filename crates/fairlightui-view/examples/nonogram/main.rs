@@ -1,0 +1,305 @@
+//! A 10x10 or 5x5 nonogram, with a new puzzle generated for every game.
+//!
+//!     cargo run -p fairlightui-view --example nonogram
+//!     cargo run -p fairlightui-view --example nonogram -- --png /tmp/nonogram.png
+//!     NONOGRAM_SEED=7 NONOGRAM_SIZE=5 cargo run -p fairlightui-view --example nonogram
+//!
+//! The work is split along the line the language draws. `puzzle.rs` is the
+//! part a document cannot say -- randomness, a solver, a verdict over a
+//! hundred cells -- and `nonogram.fui` is the board, which is everything you
+//! see. They meet in the document's model: this side writes the clues, the
+//! cells and whether each line is satisfied, and reads back what a click
+//! wrote. The document is reloaded when it is saved, and the game keeps its
+//! place across the reload because the game's state lives here, not there.
+
+mod puzzle;
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use fairlightui_core::text::TextMeasure;
+use fairlightui_core::ui::Action;
+use fairlightui_lang::{Document, Hosted, Value};
+use rmx::rand::SeedableRng as _;
+use rmx::rand_pcg::Pcg64;
+
+use puzzle::Puzzle;
+
+const EMPTY: u8 = 0;
+const FILLED: u8 = 1;
+
+struct Game {
+    path: PathBuf,
+    hosted: RefCell<Hosted>,
+    mtime: Cell<Option<SystemTime>>,
+    rng: Pcg64,
+    puzzle: Puzzle,
+    /// Empty, filled or marked, as the document's cycle numbers them.
+    cells: Vec<Vec<u8>>,
+}
+
+impl Game {
+    fn new(path: PathBuf, seed: u64, n: usize) -> Game {
+        let doc = Document::open(&path).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1);
+        });
+        let mut rng = Pcg64::seed_from_u64(seed);
+        let puzzle = Puzzle::generate(n, &mut rng);
+        let game = Game {
+            mtime: Cell::new(mtime(&path)),
+            path,
+            hosted: RefCell::new(Hosted::new(doc)),
+            rng,
+            puzzle,
+            cells: vec![vec![EMPTY; n]; n],
+        };
+        game.sync();
+        game
+    }
+
+    fn size(&self) -> usize {
+        self.puzzle.size()
+    }
+
+    fn filled(&self) -> puzzle::Grid {
+        self.cells.iter().map(|row| row.iter().map(|&c| c == FILLED).collect()).collect()
+    }
+
+    /// Start over on a new puzzle of `n` by `n`.
+    fn fresh(&mut self, n: usize) {
+        self.puzzle = Puzzle::generate(n, &mut self.rng);
+        self.cells = vec![vec![EMPTY; n]; n];
+    }
+
+    /// Write everything the document reads.
+    fn sync(&self) {
+        let filled = self.filled();
+        let clues = |cs: &[Vec<u8>]| list(cs.iter().map(|c| {
+            // A line with no runs is written as a zero, which is what a
+            // printed puzzle does, rather than as nothing at all.
+            let c = if c.is_empty() { &[0][..] } else { c };
+            list(c.iter().map(|&n| Value::num(n as f32)))
+        }));
+        let done = |line: fn(&puzzle::Grid, usize) -> Vec<bool>, clues: &[Vec<u8>]| {
+            list((0..self.size()).map(|i| Value::Bool(puzzle::clue(&line(&filled, i)) == clues[i])))
+        };
+
+        let model = &mut self.hosted.borrow_mut().doc.model;
+        model.set("rows", clues(&self.puzzle.rows));
+        model.set("cols", clues(&self.puzzle.cols));
+        model.set("row_done", done(puzzle::row, &self.puzzle.rows));
+        model.set("col_done", done(puzzle::col, &self.puzzle.cols));
+        // The generator only keeps puzzles with one answer, so matching the
+        // solution and satisfying every clue are the same thing.
+        model.set("solved", Value::Bool(filled == self.puzzle.solution));
+        model.set("n", Value::num(self.size() as f32));
+        model.set("fresh", Value::num(0.0));
+        model.set("clear", Value::num(0.0));
+        for (r, row) in self.cells.iter().enumerate() {
+            for (c, &s) in row.iter().enumerate() {
+                model.set(&slot(self.size(), r, c), Value::num(s as f32));
+            }
+        }
+    }
+
+    /// Read back what the document wrote, and act on the buttons.
+    fn absorb(&mut self) {
+        let n = self.size();
+        let hosted = self.hosted.borrow();
+        let model = &hosted.doc.model;
+        let num = |name: &str| model.get(name).and_then(Value::as_num).expect("the game writes every slot it reads");
+        let fresh = num("fresh") != 0.0;
+        let clear = num("clear") != 0.0;
+        let size = num("n") as usize;
+        for r in 0..n {
+            for c in 0..n {
+                self.cells[r][c] = num(&slot(n, r, c)) as u8;
+            }
+        }
+        drop(hosted);
+
+        if fresh || size != n {
+            self.fresh(size);
+        } else if clear {
+            self.cells = vec![vec![EMPTY; n]; n];
+        }
+    }
+
+    /// Reparse if the file was saved, keeping the game where it was.
+    fn reload_if_changed(&self) {
+        let now = mtime(&self.path);
+        if now == self.mtime.get() {
+            return;
+        }
+        self.mtime.set(now);
+        match Document::open(&self.path) {
+            Ok(doc) => {
+                *self.hosted.borrow_mut() = Hosted::new(doc);
+                self.sync();
+                eprintln!("{}: reloaded", self.path.display());
+            }
+            Err(e) => eprintln!("{}: changed, and will not parse\n{e}", self.path.display()),
+        }
+    }
+}
+
+impl fairlightui_view::App for Game {
+    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+        self.reload_if_changed();
+        let hosted = self.hosted.borrow();
+        let scene = hosted.frame(t, metrics);
+        for w in hosted.doc.take_warnings() {
+            eprint!("{w}");
+        }
+        scene
+    }
+
+    fn apply(&mut self, action: Action) {
+        self.hosted.borrow_mut().doc.apply(action);
+        self.absorb();
+        self.sync();
+    }
+
+    fn title(&self) -> &str {
+        "fairlightui - nonogram"
+    }
+}
+
+fn slot(n: usize, r: usize, c: usize) -> String {
+    format!("c{}", r * n + c)
+}
+
+fn list(xs: impl Iterator<Item = Value>) -> Value {
+    Value::List(xs.collect::<Arc<[Value]>>())
+}
+
+fn mtime(p: &std::path::Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+fn main() {
+    let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/nonogram/nonogram.fui"));
+    let seed = match std::env::var("NONOGRAM_SEED") {
+        Ok(s) => s.parse().expect("NONOGRAM_SEED is a number"),
+        Err(_) => SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as u64,
+    };
+    let n = match std::env::var("NONOGRAM_SIZE") {
+        Ok(s) => match s.parse() {
+            Ok(n @ (5 | 10)) => n,
+            _ => panic!("NONOGRAM_SIZE is 5 or 10"),
+        },
+        Err(_) => 10,
+    };
+    fairlightui_view::run(Game::new(path, seed, n));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::geom::Point;
+    use fairlightui_core::interact::Event;
+    use fairlightui_core::node::Id;
+    use fairlightui_core::text::FixedMetrics;
+    use fairlightui_core::ui::Ui;
+    use fairlightui_view::App as _;
+
+    fn game(n: usize) -> Game {
+        let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/nonogram/nonogram.fui"));
+        Game::new(path, 7, n)
+    }
+
+    fn click(g: &mut Game, ui: &mut Ui, id: Id) {
+        let mut m = FixedMetrics::default();
+        let s = g.scene(0.0, &mut m);
+        let e = s.display.semantics.iter().find(|e| e.id == Some(id)).expect("the control is drawn");
+        let p = Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+        for ev in [Event::down(p, 0.0), Event::up(p, 0.05)] {
+            let s = g.scene(0.0, &mut m);
+            for a in ui.event(ev, &s.display) {
+                g.apply(a);
+            }
+        }
+    }
+
+    fn click_cell(g: &mut Game, ui: &mut Ui, r: usize, c: usize) {
+        let id = Id::new("cells").indexed(r * g.size() + c);
+        click(g, ui, id);
+    }
+
+    fn empty(g: &Game) -> bool {
+        g.cells.iter().flatten().all(|&c| c == EMPTY)
+    }
+
+    fn solved(g: &Game) -> bool {
+        g.hosted.borrow().doc.model.get("solved").and_then(Value::as_bool).unwrap()
+    }
+
+    #[test]
+    fn a_click_cycles_empty_filled_marked() {
+        let mut g = game(10);
+        let mut ui = Ui::new();
+        for want in [1, 2, 0] {
+            click_cell(&mut g, &mut ui, 3, 4);
+            assert_eq!(g.cells[3][4], want);
+        }
+        assert!(empty(&g));
+    }
+
+    #[test]
+    fn filling_the_solution_solves_it() {
+        for n in [5, 10] {
+            let mut g = game(n);
+            let mut ui = Ui::new();
+            let answer = g.puzzle.solution.clone();
+            for (r, row) in answer.iter().enumerate() {
+                for (c, &filled) in row.iter().enumerate() {
+                    if filled {
+                        assert!(!solved(&g));
+                        click_cell(&mut g, &mut ui, r, c);
+                    }
+                }
+            }
+            assert!(solved(&g), "{n}x{n}");
+            let done = g.hosted.borrow().doc.model.get("row_done").cloned().unwrap();
+            assert!((0..n).all(|i| done.index(i).and_then(|v| v.as_bool()) == Some(true)));
+        }
+    }
+
+    #[test]
+    fn clear_empties_the_board_and_new_changes_the_puzzle() {
+        let mut g = game(5);
+        let mut ui = Ui::new();
+        click_cell(&mut g, &mut ui, 0, 0);
+        click(&mut g, &mut ui, Id::new("clear"));
+        assert!(empty(&g));
+
+        let before = g.puzzle.solution.clone();
+        click_cell(&mut g, &mut ui, 0, 0);
+        click(&mut g, &mut ui, Id::new("fresh"));
+        assert!(empty(&g));
+        assert_ne!(g.puzzle.solution, before);
+    }
+
+    #[test]
+    fn the_size_buttons_start_a_new_puzzle_at_that_size() {
+        let mut g = game(10);
+        let mut ui = Ui::new();
+        click_cell(&mut g, &mut ui, 0, 0);
+        click(&mut g, &mut ui, Id::new("size").indexed(5));
+        assert_eq!(g.size(), 5);
+        assert!(empty(&g));
+
+        // The last cell of a 5x5 board is drawn, and one past it is not.
+        let mut m = FixedMetrics::default();
+        let s = g.scene(0.0, &mut m);
+        let drawn = |id| s.display.semantics.iter().any(|e| e.id == Some(id));
+        assert!(drawn(Id::new("cells").indexed(24)));
+        assert!(!drawn(Id::new("cells").indexed(25)));
+
+        click(&mut g, &mut ui, Id::new("size").indexed(10));
+        assert_eq!(g.size(), 10);
+    }
+}
