@@ -763,7 +763,7 @@ fn a_broken_frame_keeps_the_last_good_picture() {
     // while computing it is a genuine mid-frame failure rather than a
     // simulated one.
     use fairlightui_lang::Hosted;
-    let host = Hosted::new(
+    let mut host = Hosted::new(
         Document::parse(
             "t.fui",
             r#"

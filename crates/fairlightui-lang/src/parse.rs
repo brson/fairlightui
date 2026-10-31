@@ -100,6 +100,8 @@ enum Member {
     Let(String, Expr),
     If { cond: Expr, then: Vec<Member>, otherwise: Vec<Member>, span: Span },
     For { index: Option<String>, binding: String, seq: Expr, body: Vec<Member>, span: Span },
+    Use(crate::ast::Use),
+    Children(Span),
 }
 
 /// Split a brace's tokens into members.
@@ -154,6 +156,8 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
             return Ok(Member::Let(binding, value));
         }
         "for" => return for_member(&mut s, span),
+        "use" => return use_member(&mut s, span),
+        "children" if s.at_end() => return Ok(Member::Children(name_span)),
         "if" => return if_member(&mut s, span),
         _ => {}
     }
@@ -216,6 +220,24 @@ fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
     Ok(Member::For { index, binding, seq, body, span })
 }
 
+fn use_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
+    let bad = || {
+        Diag::new(span, "`use` is `use \"path.fui\" as name`")
+            .note("the path is relative to this file, and the name is the element it is used as")
+    };
+    let path = expr(s).map_err(|_| bad())?;
+    let ExprKind::Str { parts, holes } = path.kind else { return Err(bad()) };
+    if !holes.is_empty() {
+        return Err(Diag::new(path.span, "a `use` path is written out, with nothing spliced in"));
+    }
+    if !s.eat_word("as") {
+        return Err(bad());
+    }
+    let (alias, _) = s.name().ok_or_else(bad)?;
+    s.expect_end("a `use`")?;
+    Ok(Member::Use(crate::ast::Use { path: parts.concat(), alias, span }))
+}
+
 fn if_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
     let bad = || Diag::new(span, "`if` is `if condition { … }`, with an optional `else`");
     let cond = expr(s)?;
@@ -265,8 +287,12 @@ fn item(m: Member) -> Result<Item, Diag> {
             body: items(body)?,
             span,
         },
+        Member::Children(span) => Item::Children(span),
         Member::Prop(p) => {
             return Err(Diag::new(p.name_span, format!("`{}` is a property here", p.name)));
+        }
+        Member::Use(u) => {
+            return Err(Diag::new(u.span, "a `use` goes at the top level").note(TOP));
         }
     })
 }
@@ -280,12 +306,14 @@ fn items(members: Vec<Member>) -> Result<Vec<Item>, Diag> {
 // ---------------------------------------------------------------------------
 
 fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Document, Diag> {
-    const BLOCKS: &str = "available: lighting materials palette model let scene";
+    const BLOCKS: &str = TOP;
     let mut doc = Document {
         lighting: Vec::new(),
         materials: Vec::new(),
         palette: Vec::new(),
         model: Vec::new(),
+        props: Vec::new(),
+        uses: Vec::new(),
         lets: Vec::new(),
         scene: None,
     };
@@ -294,6 +322,10 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
     for m in members {
         match m {
             Member::Let(name, value) => doc.lets.push((name, value)),
+            Member::Use(u) => doc.uses.push(u),
+            Member::Children(span) => {
+                return Err(Diag::new(span, "`children` goes inside the scene").note(BLOCKS));
+            }
             Member::Element(e) => match e.name.as_str() {
                 // Appended, not assigned: a second block of any kind adds to
                 // the first, and a name written twice takes the last. `model`,
@@ -304,6 +336,11 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                 "model" => {
                     for p in block_props(e)? {
                         doc.model.push((p.name, p.value, p.name_span));
+                    }
+                }
+                "props" => {
+                    for p in block_props(e)? {
+                        doc.props.push((p.name, p.value, p.name_span));
                     }
                 }
                 "palette" => {
@@ -340,7 +377,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                     return Err(Diag::new(e.span, format!("`{other}` is not a top-level block"))
                         .did_you_mean(
                             other,
-                            ["lighting", "materials", "palette", "model", "scene"],
+                            ["lighting", "materials", "palette", "model", "props", "scene"],
                         )
                         .note(BLOCKS));
                 }
@@ -361,13 +398,16 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
     Ok(doc)
 }
 
-/// A block whose members are all properties: `lighting`, `model`, `palette`,
-/// `materials`.
+/// What may appear at the top level, for a complaint's `available:`.
+const TOP: &str = "available: use lighting materials palette model props let scene";
+
+/// A block whose members are all properties: `lighting`, `model`, `props`,
+/// `palette`, `materials`.
 fn block_props(e: Element) -> Result<Vec<Prop>, Diag> {
     if let Some(item) = e.body.first() {
         let span = match item {
             Item::Element(c) => c.span,
-            Item::For { .. } | Item::If { .. } | Item::Let(..) => e.span,
+            Item::For { .. } | Item::If { .. } | Item::Let(..) | Item::Children(_) => e.span,
         };
         return Err(Diag::new(span, format!("`{}` holds named values, not elements", e.name))
             .note(format!("each one is `name = value`, as in `{} {{ x = 1 }}`", e.name)));
@@ -563,7 +603,10 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
                 Member::Let(_, v) => {
                     return Err(Diag::new(v.span, "a record holds named values"));
                 }
-                Member::If { span, .. } | Member::For { span, .. } => {
+                Member::If { span, .. }
+                | Member::For { span, .. }
+                | Member::Children(span)
+                | Member::Use(crate::ast::Use { span, .. }) => {
                     return Err(Diag::new(span, "a record holds named values"));
                 }
             }
@@ -981,6 +1024,7 @@ mod tests {
                     format!("if[{}][{}]", items(then), items(otherwise))
                 }
                 Item::For { binding, body, .. } => format!("for {binding}[{}]", items(body)),
+                Item::Children(_) => "children".to_string(),
             })
             .collect::<Vec<_>>()
             .join(" ")

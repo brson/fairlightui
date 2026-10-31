@@ -1,6 +1,7 @@
 //! A loaded document: evaluate to a scene, route intents back to the model.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 
 use fairlightui_core::build::Builder;
 use fairlightui_core::display;
@@ -16,7 +17,7 @@ use fairlightui_widgets::theme;
 use crate::ast;
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
-use crate::env::{Env, Model, eval};
+use crate::env::{Env, Instance, Model, Slot, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props};
@@ -32,13 +33,37 @@ pub struct Binding {
     /// What an `AltActivate` writes, for a control a right click means
     /// something to.
     pub alt_payload: Option<Value>,
+    /// The path of the component instance the control is in: `""` at the
+    /// top, `board/` inside the instance whose id is `board`.
+    pub instance: String,
+}
+
+/// One file of a document: the document itself, or a component it uses.
+struct Module {
+    path: String,
+    src: String,
+    ast: ast::Document,
+    /// What `path` resolves to on disk, which is how two `use`s of one file
+    /// are told to be the same module.
+    key: PathBuf,
+    /// Each `use`, as the alias it declares and the module it names.
+    uses: Vec<(String, usize)>,
+    /// Each model slot's initial value, which is an instance's own slot's
+    /// value until something writes it.
+    defaults: Vec<(String, Value)>,
 }
 
 /// A parsed document, ready to evaluate.
 pub struct Document {
-    ast: ast::Document,
-    src: String,
-    path: String,
+    /// The document first, then every component it uses, each once.
+    modules: Vec<Module>,
+    /// The module whose code is running, which is the one a warning is in.
+    current: Cell<usize>,
+    /// Instance slots that were read at their default and not yet stored,
+    /// stored before the next intent is applied so it finds them.
+    unwritten: RefCell<Vec<(String, Value)>>,
+    /// The last frame's instances that have ids, by path, with their module.
+    instances: RefCell<Vec<(String, usize)>>,
     /// The standard table plus the document's own. Static, unlike the rig:
     /// a material id is baked into the display list, so the table is identity
     /// rather than value and there is nothing sensible for a frame to vary.
@@ -98,12 +123,14 @@ impl Document {
     ) -> Result<Document, String> {
         let path = path.into();
         let src = src.into();
-        let ast = crate::parse::parse(&src).map_err(|d| d.render(&path, &src))?;
+        let mut modules = Vec::new();
+        load_module(&mut modules, &mut Vec::new(), path, src)?;
 
         let mut doc = Document {
-            ast,
-            src,
-            path,
+            modules,
+            current: Cell::new(0),
+            unwritten: RefCell::new(Vec::new()),
+            instances: RefCell::new(Vec::new()),
             materials: theme::standard_materials(),
             lighting: Lighting::STUDIO,
             model: Model::new(),
@@ -113,9 +140,28 @@ impl Document {
             strict,
             warnings: RefCell::new(Warnings::default()),
         };
-        doc.prepare().map_err(|d| d.render(&doc.path, &doc.src))?;
+        doc.prepare()?;
         doc.refuse_repairs()?;
         Ok(doc)
+    }
+
+    /// Every file this document was read from, itself first, which is what a
+    /// host watching for edits watches.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.modules.iter().map(|m| m.path.as_str())
+    }
+
+    /// When each of `files` was last modified, for a host to compare against
+    /// a later stamp. A file that cannot be read stamps as `None`, which still
+    /// differs from a stamp from when it could.
+    pub fn stamp(&self) -> Vec<Option<std::time::SystemTime>> {
+        self.files().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect()
+    }
+
+    /// Render `d` against the module it is in.
+    fn render(&self, module: usize, d: &Diag) -> String {
+        let m = &self.modules[module];
+        d.render(&m.path, &m.src)
     }
 
     /// In strict mode, everything repaired so far is a failure instead.
@@ -157,7 +203,8 @@ impl Document {
     }
 
     fn warn(&self, d: Diag) {
-        self.warnings.borrow_mut().push(&d, &self.path, &self.src);
+        let m = &self.modules[self.current.get()];
+        self.warnings.borrow_mut().push(&d, &m.path, &m.src);
     }
 
     /// Rendered warnings raised since the last call.
@@ -181,11 +228,29 @@ impl Document {
     /// binds before the palette and the rig, because both may read it, and
     /// evaluating them once here is what keeps a typo in either a load error
     /// rather than a frame that fails much later.
-    fn prepare(&mut self) -> Result<(), Diag> {
+    fn prepare(&mut self) -> Result<(), String> {
         let empty = Model::new();
         let env = Env::new(&empty, 0.0);
 
-        for (name, props, span) in &self.ast.materials.clone() {
+        // One table for the scene, so every module's materials go in it. A
+        // name two files both define is one of them misnamed.
+        let mut defined: Vec<(String, usize)> = Vec::new();
+        let all: Vec<_> = self
+            .modules
+            .iter()
+            .enumerate()
+            .flat_map(|(mi, m)| m.ast.materials.iter().map(move |x| (mi, x.clone())))
+            .collect();
+        for (mi, (name, props, span)) in &all {
+            let mi = *mi;
+            self.current.set(mi);
+            if let Some((_, other)) = defined.iter().find(|(n, m)| n == name && *m != mi) {
+                let d = Diag::new(*span, format!("`{name}` is a material of `{}` as well", self.modules[*other].path))
+                    .note("one table serves the whole scene, so two files cannot share a material name");
+                self.damaged(d, "using the one defined first");
+                continue;
+            }
+            defined.push((name.clone(), mi));
             let mut m = Material {
                 name: Str::from(name.clone()),
                 roughness: 0.5,
@@ -232,28 +297,44 @@ impl Document {
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
-            let _ = span;
             self.materials.push(m);
         }
 
-        for (name, init, _) in &self.ast.model.clone() {
-            let v = eval(init, &env)?;
-            self.model.set(name, v);
+        // Every module's slots have their initial values, which for the
+        // document is its state and for a component is what an instance's own
+        // slot holds until it is written.
+        for mi in 0..self.modules.len() {
+            let mut defaults = Vec::new();
+            for (name, init, _) in &self.modules[mi].ast.model {
+                let v = eval(init, &env).map_err(|d| self.render(mi, &d))?;
+                defaults.push((name.clone(), v));
+            }
+            self.modules[mi].defaults = defaults;
+        }
+        for (name, v) in self.modules[0].defaults.clone() {
+            self.model.set(&name, v);
         }
 
         // What can be decided without running the document, decided once.
         // Reporting only: these are warnings whatever they are about, because
         // nothing recovers from them yet and a document that loaded yesterday
         // has to load today. See `botdocs/proposal-static-check.md` §5.
-        for d in crate::check::document(&self.ast) {
-            self.warn(d.lowered());
+        for mi in 0..self.modules.len() {
+            self.current.set(mi);
+            let m = &self.modules[mi];
+            let uses: Vec<(&str, &ast::Document)> =
+                m.uses.iter().map(|(alias, j)| (alias.as_str(), &self.modules[*j].ast)).collect();
+            for d in crate::check::document(&m.ast, &uses) {
+                self.warn(d.lowered());
+            }
         }
+        self.current.set(0);
 
         // The same three steps a frame takes, in the same order, so that what
         // is checked here is what will run later.
         let seed = {
             let mut env = Env::new(&self.model, 0.0);
-            self.bind_document(&mut env)?;
+            self.bind_document(&mut env, 0, &[]).map_err(|d| self.render(0, &d))?;
             self.rig(&env)
         };
         self.lighting = seed;
@@ -264,8 +345,9 @@ impl Document {
     ///
     /// The palette binds first, so a `let` may build on a named colour, and
     /// the `let`s bind in order, so a later one may use an earlier.
-    fn bind_document(&self, env: &mut Env<'_>) -> Result<(), Diag> {
-        for (name, e) in &self.ast.palette {
+    fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
+        let ast = &self.modules[module].ast;
+        for (name, e) in &ast.palette {
             // A palette entry is a finish, because a palette is a table of
             // surfaces: the panel colour and the plastic it is made of are one
             // decision, and an accent is a dark window with a lamp behind it.
@@ -277,7 +359,17 @@ impl Document {
             self.drain(&props);
             env.push(name, Value::Finish(f));
         }
-        for (name, e) in &self.ast.lets {
+        // Props after the palette, so a default may name a finish, and before
+        // the `let`s, which may build on them. What the caller gave is used
+        // as given, and its default is not evaluated.
+        for (name, e, _) in &ast.props {
+            let v = match given.iter().find(|(k, _)| k == name) {
+                Some((_, v)) => v.clone(),
+                None => eval(e, env)?,
+            };
+            env.push(name, v);
+        }
+        for (name, e) in &ast.lets {
             let v = eval(e, env)?;
             env.push(name, v);
         }
@@ -316,7 +408,7 @@ impl Document {
     fn rig(&self, env: &Env<'_>) -> Lighting {
         let mut rig = Lighting::STUDIO;
         let mut normalize = false;
-        for p in &self.ast.lighting {
+        for p in &self.modules[0].ast.lighting {
             let field = Prop::from_name(&p.name);
             let Some(spec) = field.and_then(|f| schema::LIGHTING.iter().find(|s| s.name == f))
             else {
@@ -373,7 +465,8 @@ impl Document {
 
     /// Build one frame.
     pub fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Result<fairlightui_io::Scene, String> {
-        let scene = self.try_scene(t, metrics).map_err(|d| d.render(&self.path, &self.src))?;
+        self.current.set(0);
+        let scene = self.try_scene(t, metrics).map_err(|d| self.render(0, &d))?;
         // A frame that repaired something did not draw what was written, so
         // under `--strict` it did not draw.
         self.refuse_repairs()?;
@@ -386,15 +479,16 @@ impl Document {
         metrics: &mut dyn TextMeasure,
     ) -> Result<fairlightui_io::Scene, Diag> {
         self.bindings.borrow_mut().clear();
+        self.instances.borrow_mut().clear();
 
-        let scene = self
+        let scene = self.modules[0]
             .ast
             .scene
             .as_ref()
             .ok_or_else(|| Diag::new(Span::default(), "the document has no `scene`"))?;
 
         let mut env = Env::new(&self.model, t);
-        self.bind_document(&mut env)?;
+        self.bind_document(&mut env, 0, &[])?;
         // The rig is evaluated in this scope like everything else, so a
         // lighting field may read the model and the shading chain becomes
         // something a document can drive.
@@ -467,7 +561,7 @@ impl Document {
     /// so instead nothing fails after attaching: every item catches its own
     /// failure, so the `kids` closure a container is given always succeeds,
     /// so a container never fails once it has committed.
-    fn items(&self, items: &[ast::Item], b: &mut Builder, env: &mut Env<'_>) {
+    fn items<'a>(&'a self, items: &'a [ast::Item], b: &mut Builder, env: &mut Env<'a>) {
         let mark = env.mark();
         for item in items {
             match item {
@@ -520,6 +614,17 @@ impl Document {
                     }
                 }
                 ast::Item::Element(e) => self.element(e, b, env),
+                // The caller's body, in the caller's scope and the caller's
+                // file. Outside an instance there is no caller, and nothing.
+                ast::Item::Children(_) => {
+                    let instance = env.instance.clone();
+                    if let Some((body, caller)) = &instance.children {
+                        let mut caller = caller.clone();
+                        let was = self.current.replace(caller.instance.module);
+                        self.items(body, b, &mut caller);
+                        self.current.set(was);
+                    }
+                }
             }
         }
         env.truncate(mark);
@@ -536,7 +641,11 @@ impl Document {
     /// The placeholder takes the element's own layout properties where there
     /// are any, so the hole is the size and in the place the element would
     /// have been -- see `build::placeholder`.
-    fn element(&self, e: &ast::Element, b: &mut Builder, env: &mut Env<'_>) {
+    fn element<'a>(&'a self, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
+        let uses = &self.modules[env.instance.module].uses;
+        if let Some(&(_, m)) = uses.iter().find(|(alias, _)| *alias == e.name) {
+            return self.instance(m, e, b, env);
+        }
         let Some(ctor) = build::lookup(&e.name) else {
             self.damaged(
                 Diag::new(e.span, format!("`{}` is not an element", e.name))
@@ -573,6 +682,7 @@ impl Document {
             }
         };
 
+        let instance = env.instance.prefix.clone();
         let cell = RefCell::new(env);
         let mut kids = |b: &mut Builder| -> Result<(), Diag> {
             let mut env = cell.borrow_mut();
@@ -601,6 +711,7 @@ impl Document {
                             slot: slot.clone(),
                             payload: bound.payload.clone(),
                             alt_payload: bound.alt_payload.clone(),
+                            instance,
                         },
                     ));
                 }
@@ -618,20 +729,118 @@ impl Document {
         self.drain(&props);
     }
 
-    /// Move whatever the property bag repaired into the document's own list,
-    /// where it is deduplicated and rendered against the source.
-    fn drain(&self, p: &Props) {
-        for d in p.take_warnings() {
-            self.warn(d);
+    /// Build one instance of the component in module `m`.
+    ///
+    /// The instance's arguments are read in the caller's scope; the
+    /// component's body is built in a scope of its own, holding its palette,
+    /// its props and its `let`s, with its model slots resolved to where this
+    /// instance keeps them.
+    fn instance<'a>(&'a self, m: usize, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
+        let comp = &self.modules[m];
+        let ast = &comp.ast;
+        let mut segment = None;
+        let mut given = Vec::new();
+        let mut passed: Vec<(String, String)> = Vec::new();
+        for p in &e.props {
+            if p.name == "id" {
+                match eval(&p.value, env).and_then(|v| id_segment(&v, p.value.span)) {
+                    Ok(s) => segment = Some(s),
+                    Err(d) => self.damaged(d, "scoping nothing under it"),
+                }
+            } else if ast.props.iter().any(|(n, ..)| *n == p.name) {
+                match eval(&p.value, env) {
+                    Ok(v) => given.push((p.name.clone(), v)),
+                    Err(d) => self.damaged(d, "leaving it at its default"),
+                }
+            } else if ast.model.iter().any(|(n, ..)| *n == p.name) {
+                match self.place(&p.value, env) {
+                    Ok((_, stored)) => passed.push((p.name.clone(), stored)),
+                    Err(d) => self.damaged(
+                        d.note(format!("`{}` is a model slot of `{}`, so it is passed a place: `model.x`", p.name, e.name)),
+                        "keeping it the instance's own",
+                    ),
+                }
+            } else {
+                let names = interface_names(ast);
+                self.damaged(
+                    Diag::new(p.name_span, format!("`{}` has no `{}`", e.name, p.name))
+                        .about("not a prop or a model slot")
+                        .did_you_mean(&p.name, names.iter().map(String::as_str))
+                        .note(format!("available: id {}", names.join(" "))),
+                    "ignoring it",
+                );
+            }
         }
+
+        let own: Vec<&str> = ast
+            .model
+            .iter()
+            .map(|(n, ..)| n.as_str())
+            .filter(|n| !passed.iter().any(|(k, _)| k == n))
+            .collect();
+        let prefix = match &segment {
+            Some(s) => format!("{}{s}/", env.instance.prefix),
+            None => env.instance.prefix.clone(),
+        };
+        if segment.is_some() {
+            self.instances.borrow_mut().push((prefix.clone(), m));
+        }
+        if segment.is_none() && !own.is_empty() {
+            self.damaged(
+                Diag::new(e.span, format!("`{}` needs an `id`", e.name))
+                    .about("no `id`")
+                    .note(format!("its `{}` is its own state, and the id is where that is kept", own.join("`, `"))),
+                "drawing a placeholder in its place",
+            );
+            b.leaf(build::placeholder(None));
+            return;
+        }
+
+        let slots = comp
+            .defaults
+            .iter()
+            .map(|(name, default)| {
+                let stored = match passed.iter().find(|(k, _)| k == name) {
+                    Some((_, s)) => s.clone(),
+                    None => {
+                        let stored = format!("{prefix}{name}");
+                        if self.model.get(&stored).is_none() {
+                            self.unwritten.borrow_mut().push((stored.clone(), default.clone()));
+                        }
+                        stored
+                    }
+                };
+                Slot { name: name.clone(), stored, default: default.clone() }
+            })
+            .collect();
+        let mut inner = env.instance(Instance {
+            prefix,
+            slots: Some(slots),
+            module: m,
+            children: Some((&e.body, env.clone())),
+        });
+
+        let was = self.current.replace(m);
+        match self.bind_document(&mut inner, m, &given) {
+            Ok(()) => {
+                let scene = ast.scene.as_ref().expect("a component without a scene is refused at load");
+                self.items(&scene.body, b, &mut inner);
+            }
+            Err(d) => {
+                self.damaged(d, "drawing a placeholder in its place");
+                b.leaf(build::placeholder(None));
+            }
+        }
+        self.current.set(was);
     }
 
-    /// Resolve `bind` to a slot name and the value it holds.
-    fn bind_of(&self, e: &ast::Element, env: &Env<'_>) -> Result<Bound, Diag> {
-        let Some(prop) = e.props.iter().find(|p| p.name == "bind") else {
-            return Ok(Bound::default());
-        };
-        let slot = match &prop.value.kind {
+    /// The model slot `e` names, as the name it is known by here and the name
+    /// it is stored under.
+    ///
+    /// Resolved from the AST rather than the value, because what is wanted is
+    /// the slot's *name* and evaluating it would give its contents.
+    fn place(&self, e: &ast::Expr, env: &Env<'_>) -> Result<(String, String), Diag> {
+        let name = match &e.kind {
             ast::ExprKind::Field(base, name)
                 if matches!(&base.kind, ast::ExprKind::Name(r) if r == "model") =>
             {
@@ -652,15 +861,33 @@ impl Document {
                 }
             }
             _ => {
-                return Err(Diag::new(prop.value.span, "`bind` names a model slot")
-                    .note("it is written `bind = model.attack` or `bind = model[p.slot]`"));
+                return Err(Diag::new(e.span, "this names no model slot")
+                    .note("a slot is written `model.attack` or `model[p.slot]`"));
             }
         };
-
-        let held = self.model.get(&slot).cloned().ok_or_else(|| {
-            Diag::new(prop.value.span, format!("no model slot named `{slot}`"))
-                .did_you_mean(&slot, self.model.names())
+        let stored = env.stored(&name).ok_or_else(|| {
+            Diag::new(e.span, format!("no model slot named `{name}`")).did_you_mean(&name, env.slot_names())
         })?;
+        Ok((name, stored))
+    }
+
+    /// Move whatever the property bag repaired into the document's own list,
+    /// where it is deduplicated and rendered against the source.
+    fn drain(&self, p: &Props) {
+        for d in p.take_warnings() {
+            self.warn(d);
+        }
+    }
+
+    /// Resolve `bind` to a slot name and the value it holds.
+    fn bind_of(&self, e: &ast::Element, env: &Env<'_>) -> Result<Bound, Diag> {
+        let Some(prop) = e.props.iter().find(|p| p.name == "bind") else {
+            return Ok(Bound::default());
+        };
+        let (name, slot) = self.place(&prop.value, env).map_err(|d| {
+            d.note("`bind` is written `bind = model.attack` or `bind = model[p.slot]`")
+        })?;
+        let held = env.slot(&name).expect("a slot `place` found");
 
         // `value` on an activatable control is the payload an activation
         // writes, not what the control displays -- "activate" carries none. A
@@ -697,7 +924,7 @@ impl Document {
                 span: p.value.span,
             });
         }
-        let out = Props::new(element, span, entries, self.materials.clone());
+        let out = Props::new(element, span, entries, self.materials.clone()).scoped(&env.instance.prefix);
         // `bind` is the document's business rather than the element's, so it
         // is marked read before the element ever sees the bag.
         out.claim(Prop::Bind);
@@ -707,6 +934,13 @@ impl Document {
     /// Apply one intent. This is the whole of `update` for a self-contained
     /// document.
     pub fn apply(&mut self, action: Action) {
+        // An instance's own slot reads as its default until it is stored, and
+        // an intent needs to find what it is changing.
+        for (k, v) in std::mem::take(self.unwritten.get_mut()) {
+            if self.model.get(&k).is_none() {
+                self.model.set(&k, v);
+            }
+        }
         let binding = |id: Id| -> Option<Binding> {
             self.bindings.borrow().iter().find(|(k, _)| *k == id).map(|(_, b)| b.clone())
         };
@@ -758,6 +992,133 @@ impl Document {
     }
 }
 
+/// An instance's `id` as the piece of path it adds: `board`, or `cells[3]`.
+fn id_segment(v: &Value, span: Span) -> Result<String, Diag> {
+    match v {
+        Value::Name(n) => Ok(n.to_string()),
+        Value::Str(s) => Ok(s.as_str().to_string()),
+        Value::Indexed(n, i) => Ok(format!("{n}[{i}]")),
+        other => Err(Diag::new(span, format!("an `id` is a name, found {}", other.kind()))),
+    }
+}
+
+/// What an instance of the component `ast` may be passed, besides `id`.
+fn interface_names(ast: &ast::Document) -> Vec<String> {
+    ast.props.iter().chain(&ast.model).map(|(n, ..)| n.clone()).collect()
+}
+
+/// Parse `src` and every component it uses, depth first, each file once.
+///
+/// `stack` is the chain of files being loaded, which is what a cycle is
+/// detected against. Returns the module's index.
+fn load_module(
+    modules: &mut Vec<Module>,
+    stack: &mut Vec<PathBuf>,
+    path: String,
+    src: String,
+) -> Result<usize, String> {
+    let ast = crate::parse::parse(&src).map_err(|d| d.render(&path, &src))?;
+    // A document parsed from a string may name a file that is not there, and
+    // is its own module whatever it is called.
+    let key = std::fs::canonicalize(&path).unwrap_or_else(|_| PathBuf::from(&path));
+    let here = modules.len();
+    let uses_ast = ast.uses.clone();
+    modules.push(Module { path: path.clone(), src: src.clone(), ast, key: key.clone(), uses: Vec::new(), defaults: Vec::new() });
+    stack.push(key);
+
+    let fail = |d: Diag| d.render(&path, &src);
+    let dir = Path::new(&path).parent().map(Path::to_path_buf).unwrap_or_default();
+    for u in uses_ast {
+        if build::lookup(&u.alias).is_some() {
+            return Err(fail(
+                Diag::new(u.span, format!("`{}` is already an element", u.alias))
+                    .note("a component takes a name of its own, so replacing a built-in is a change someone made"),
+            ));
+        }
+        if modules[here].uses.iter().any(|(a, _)| *a == u.alias) {
+            return Err(fail(Diag::new(u.span, format!("`{}` is used twice", u.alias))));
+        }
+        let file = dir.join(&u.path);
+        let key = std::fs::canonicalize(&file)
+            .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
+        if let Some(at) = stack.iter().position(|k| *k == key) {
+            let chain: Vec<String> = stack[at..].iter().chain([&key]).map(|k| k.display().to_string()).collect();
+            return Err(fail(
+                Diag::new(u.span, "a component cannot use itself").note(format!("the cycle is {}", chain.join(" -> "))),
+            ));
+        }
+        let j = match modules.iter().position(|m| m.key == key) {
+            Some(j) => j,
+            None => {
+                let text = std::fs::read_to_string(&file)
+                    .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
+                let j = load_module(modules, stack, file.display().to_string(), text)?;
+                if modules[j].ast.scene.is_none() {
+                    return Err(fail(Diag::new(u.span, format!("`{}` has no `scene`, which is what a component draws", file.display()))));
+                }
+                j
+            }
+        };
+        modules[here].uses.push((u.alias, j));
+    }
+    stack.pop();
+    Ok(here)
+}
+
+/// Rust behind the instances of one component.
+///
+/// One is made for each instance with an `id`, when it is first drawn, and
+/// lives as long as the document is hosted: an instance behind an `if` that
+/// goes and comes back finds the controller it had, as it finds its slots.
+pub trait Controller {
+    /// Write what the instance shows.
+    ///
+    /// Called before the instance's first frame is drawn, and again after a
+    /// reload, which starts the model over.
+    fn start(&mut self, scope: &mut Scope<'_>);
+
+    /// An intent on a control inside the instance, after the document has
+    /// applied the control's binding.
+    ///
+    /// A control inside a nested instance with no controller of its own comes
+    /// here too, so a board hears the buttons it is built with.
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action);
+}
+
+/// One instance's part of the model, by the names its component uses.
+///
+/// What is here is what is stored under the instance's path: its own slots,
+/// and any its controller adds. A slot its caller passed a place for is the
+/// caller's, and is not.
+pub struct Scope<'m> {
+    model: &'m mut Model,
+    /// The instance's path, ending in `/`.
+    prefix: &'m str,
+}
+
+impl Scope<'_> {
+    /// The instance's path: `board`, or `row[1]/right`.
+    pub fn path(&self) -> &str {
+        self.prefix.trim_end_matches('/')
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.model.get(&format!("{}{name}", self.prefix))
+    }
+
+    pub fn set(&mut self, name: &str, v: Value) {
+        self.model.set(&format!("{}{name}", self.prefix), v);
+    }
+
+    /// The id a control inside the instance has, by the name it is written
+    /// with: `scope.id("hit")`, or `scope.id("cells").indexed(i)`.
+    pub fn id(&self, name: &str) -> Id {
+        Id::new(&format!("{}{name}", self.prefix))
+    }
+}
+
+type Factory = Box<dyn FnMut(&str) -> Box<dyn Controller>>;
+
 /// A document as a `fairlightui_view::App`, so one line hosts it.
 ///
 /// Lives here rather than in the view crate because the view depends on this
@@ -767,11 +1128,48 @@ pub struct Hosted {
     pub doc: Document,
     last: RefCell<Option<fairlightui_io::Scene>>,
     error: RefCell<Option<String>>,
+    /// What makes a controller, by the component file it is for.
+    factories: Vec<(PathBuf, Factory)>,
+    /// The controllers made so far, by the path of their instance.
+    controllers: Vec<(String, Box<dyn Controller>)>,
 }
 
 impl Hosted {
     pub fn new(doc: Document) -> Self {
-        Hosted { doc, last: RefCell::new(None), error: RefCell::new(None) }
+        Hosted {
+            doc,
+            last: RefCell::new(None),
+            error: RefCell::new(None),
+            factories: Vec::new(),
+            controllers: Vec::new(),
+        }
+    }
+
+    /// Put a controller behind every instance of the component in `file`.
+    ///
+    /// `make` is given each instance's path. The file is the component's,
+    /// named however the host likes; it is matched to the documents' `use`s
+    /// by where it is on disk.
+    pub fn control(
+        &mut self,
+        file: impl AsRef<Path>,
+        make: impl FnMut(&str) -> Box<dyn Controller> + 'static,
+    ) {
+        let file = file.as_ref();
+        let key = std::fs::canonicalize(file)
+            .unwrap_or_else(|e| panic!("a controlled component is a file: {}: {e}", file.display()));
+        self.factories.push((key, Box::new(make)));
+    }
+
+    /// Replace the document with a reloaded one, keeping the controllers,
+    /// which write their instances' state into its fresh model.
+    pub fn reload(&mut self, doc: Document) {
+        self.doc = doc;
+        *self.error.borrow_mut() = None;
+        let model = &mut self.doc.model;
+        for (path, c) in &mut self.controllers {
+            c.start(&mut Scope { model, prefix: path });
+        }
     }
 
     /// The diagnostic from the most recent failed frame, if any.
@@ -779,8 +1177,19 @@ impl Hosted {
         self.error.borrow().clone()
     }
 
-    pub fn frame(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
-        match self.doc.scene(t, metrics) {
+    pub fn frame(&mut self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+        // An instance drawn for the first time is drawn again once its
+        // controller has written it, so nothing is ever seen at its defaults
+        // -- and nothing is said about it either: the first pass complains
+        // of slots the controller had not yet stored, which under `--strict`
+        // fails the frame, so what it said is forgotten.
+        let mark = self.doc.warnings.borrow().mark();
+        let mut scene = self.doc.scene(t, metrics);
+        if self.attach() {
+            self.doc.warnings.borrow_mut().rollback(mark);
+            scene = self.doc.scene(t, metrics);
+        }
+        match scene {
             Ok(s) => {
                 *self.error.borrow_mut() = None;
                 *self.last.borrow_mut() = Some(s.clone());
@@ -799,6 +1208,64 @@ impl Hosted {
                 })
             }
         }
+    }
+
+    /// Make and start a controller for each controlled instance the last
+    /// frame drew for the first time, and say whether there were any.
+    fn attach(&mut self) -> bool {
+        let live = self.doc.instances.borrow().clone();
+        let mut started = false;
+        for (path, m) in live {
+            if self.controllers.iter().any(|(p, _)| *p == path) {
+                continue;
+            }
+            let key = &self.doc.modules[m].key;
+            let Some((_, make)) = self.factories.iter_mut().find(|(k, _)| k == key) else {
+                continue;
+            };
+            let mut c = make(path.trim_end_matches('/'));
+            c.start(&mut Scope { model: &mut self.doc.model, prefix: &path });
+            self.controllers.push((path, c));
+            started = true;
+        }
+        started
+    }
+
+    /// Apply one intent: the document's binding, then the controller of the
+    /// innermost controlled instance the control is in, if there is one.
+    pub fn apply(&mut self, action: Action) {
+        let instance = self.doc.binding_of(action_id(action)).map(|b| b.instance);
+        self.doc.apply(action);
+        let Some(instance) = instance else { return };
+        let mut path = instance.as_str();
+        loop {
+            if let Some((p, c)) = self.controllers.iter_mut().find(|(p, _)| p == path) {
+                c.apply(&mut Scope { model: &mut self.doc.model, prefix: p }, action);
+                return;
+            }
+            if path.is_empty() {
+                return;
+            }
+            // The enclosing instance: `board/undo/` to `board/`.
+            let inner = &path[..path.len() - 1];
+            path = match inner.rfind('/') {
+                Some(i) => &path[..=i],
+                None => "",
+            };
+        }
+    }
+}
+
+/// The control an intent is about.
+fn action_id(action: Action) -> Id {
+    match action {
+        Action::Begin { id }
+        | Action::SetValue { id, .. }
+        | Action::End { id }
+        | Action::Cancel { id }
+        | Action::Activate { id }
+        | Action::AltActivate { id }
+        | Action::StrokeOver { id } => id,
     }
 }
 

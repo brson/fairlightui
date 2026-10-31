@@ -1,0 +1,34 @@
+// The clue for one line of the board: its runs, read towards the board, and
+// dimmed once the line is satisfied.
+//
+//     clue { numbers = model.cols[c]; done = model.col_done[c]; across = false; w = cell; h = clue_h }
+//
+// A column's clue stacks its numbers and sits on the board; a row's runs
+// them `across` and ends at it.
+
+props {
+  numbers = [1, 3]
+  done = false
+  across = false
+  w = 30px
+  h = 96px
+}
+
+scene {
+  size = (30px, 96px)
+  finish = theme.bg_backdrop
+
+  if across {
+    row {
+      w = w; h = h; gap = 8px; justify = end; align = center
+      dim = if done { 0.35 } else { 1 }
+      for n in numbers { text { content = format(n); size = 13px; weight = 700; finish = theme.text_label } }
+    }
+  } else {
+    column {
+      w = w; h = h; gap = 2px; justify = end; align = center
+      dim = if done { 0.35 } else { 1 }
+      for n in numbers { text { content = format(n); size = 13px; weight = 700; finish = theme.text_label } }
+    }
+  }
+}

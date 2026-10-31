@@ -1113,13 +1113,12 @@ on the plane its path sits on.
 
 ## 7. What is deliberately not in the language
 
-**User-defined components.** Slint has them and this will eventually want them.
-Not first, because they turn a document format into a language with scoping,
-parameters, defaults and instantiation semantics. `row`/`column`/`stack` plus
-`for` over a table covers the compressor completely, and covers the mixer's four
-channel strips — its master strip is a *different* strip and would be written
-out. The case a `for` cannot express is the same subtree appearing in two
-unrelated places. When a document has that, this is the first thing to add.
+**Components defined inside a document.** Components arrived when the
+nonogram had the same subtree in two unrelated places, as this section said
+they would, and they arrived as files: a component is a document, used by
+another through `use "button.fui" as toolbar_button`. See the primer's §13 and
+`botdocs/proposal-components.md`. A small component local to the file that
+uses it is not in the language yet.
 
 **User-defined functions, loops other than `for`, and mutation.** This is where
 a UI description becomes a programming language if it is not watched. Anything
@@ -1129,8 +1128,6 @@ it.
 **Logic.** The `Model` type and `apply` for real applications, DSP, parameter
 mapping, unit formatting, custom widgets. A document is a *view*, and it should
 be hard to put anything else in it.
-
-**Imports.** Not until there is a second screen.
 
 **Animation beyond `t`.** `sin` and `cos` over the clock are there so a meter
 can move and a demo can look alive. Easing curves, transitions and state

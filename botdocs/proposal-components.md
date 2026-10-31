@@ -1,0 +1,208 @@
+# Proposal: components as `.fui` files
+
+The goal is a button defined once, in its own `.fui` file, opened and edited in
+the viewer on its own, collected with others into a library, and used by any
+document -- with Rust behind it scoped to that component rather than to the
+whole document.
+
+`uilib/knob-30.fui` already has the shape: a whole document whose `model` is
+the knob's state, whose `scene` is the knob, and which opens in the viewer by
+itself. The proposal is to make that the rule. **A component is a document.**
+Nothing new is needed to write one; what is new is a way for another document
+to use it.
+
+This is the first thing the language doc's §7 says to add "when a document
+has the same subtree in two unrelated places", and imports are what it defers
+"until there is a second screen". The nonogram's options screen has both.
+
+## 1. The interface
+
+A component's inputs are of two kinds, and they behave differently:
+
+```fui
+// uilib/button.fui
+props { label = "OK"; value = 1 }   // values, re-evaluated every frame
+model { slot = 0 }                  // places: state, the instance's own unless bound
+```
+
+- A **prop** is a document-scope `let` the caller may override. Inside the
+  component it is a bare name, as a `let` is: `content = label`. The default
+  is what the viewer shows when the file is opened on its own.
+- A **model slot** is a place. `button { slot = model.fresh }` makes the
+  button's `model.slot` read and write the caller's `fresh`. A slot the caller
+  does not pass is the instance's own state, initialised from its default.
+
+Which block a name is declared in says whether its argument is a value or an
+alias, so the call site needs no syntax for the difference. Passing a model
+slot anything but a place -- `model.x` or `model[expr]` -- is an error.
+
+An instance takes `id`, the component's props and its model slots, and nothing
+else. It takes no layout properties, as a widget takes none: lay out what it
+is put in. A component that wants to be sized says so with a prop.
+
+## 2. Using one
+
+```fui
+use "../uilib/button.fui" as button
+```
+
+Top level, with the path relative to the file that says it. The alias is the
+element name. An alias that is a built-in element's name is an error, so the
+built-ins can be replaced one at a time by changing a `use`, never silently.
+Imports are loaded once each, however many files import them, and a cycle is
+an error naming the files on it.
+
+## 3. What travels and what is preview
+
+| Block | Opened alone | Used as a component |
+|---|---|---|
+| `lighting` | lights the preview | ignored: one picture has one rig, and it is the host's |
+| `scene { size; finish }` | the preview's viewport and backdrop | ignored |
+| `scene`'s body | the picture | what an instance builds, in place of the instance |
+| `palette`, `let`s, `props` | evaluated | evaluated, in the component's own scope |
+| `materials` | added to the table | added to the one table, which is scene-wide |
+| `model` | the document's state | the instance's interface |
+
+A component sees only its own palette, lets, props and model. Nothing in the
+caller's scope reaches it except through an argument. `theme` and `t` are
+global.
+
+Materials are baked into the display list by index, so there is one table per
+scene. A component's materials are merged into it; two files defining the
+same name differently is a load error until names are namespaced.
+
+## 4. Identity: ids and slots
+
+An instance with `id = ok` scopes everything inside it. A control inside it
+with `id = hit` is `ok/hit`; inside a `for`, `cells[37]` is part of the path,
+so a board's cells are `board/cells[37]`. An instance without an `id` scopes
+nothing. That is allowed only where it is harmless: an instance with a model
+slot of its own -- one its caller did not pass -- must have an `id`, because
+otherwise two of them would share the state silently.
+
+The model stays one flat table. An instance's own slot is stored under its
+path, `board/c37`, and an aliased slot under whatever the caller's name
+resolves to. A binding records the resolved name, so `apply` is unchanged, the
+inspector shows every instance's state, and a Rust host reads
+`doc.model.get("board/c37")`. That is also the first step of scoping Rust to a
+component (§7): a scope is a prefix.
+
+## 5. Children
+
+`children` in a component's body is where the caller's body goes, evaluated
+in the caller's scope. That is what layout components need: the nonogram's
+setting rows are
+
+```fui
+setting { label = "SIZE"; for k in [5, 10] { slot { … } } }
+```
+
+## 6. Diagnostics and reload
+
+A diagnostic names the file it is in, and a component's are rendered against
+its own source. The check pass runs over each file once, with props in scope
+as `let`s, and an instance's arguments are checked against the interface.
+
+The viewer and every host watching a file watch every file it imports, so an
+edit to `button.fui` redraws everything that uses it.
+
+## 7. Later
+
+In rough order:
+
+- **Rust scoped to a component.** A controller registered against a component
+  file, one per instance, created when the instance first appears and dropped
+  when it goes. It sees a `Scope` -- the instance's slots, by their short
+  names -- and only the intents of ids under the instance's path. The file
+  stays previewable without Rust, because the model defaults stand in.
+- **Keys for `for`.** Index paths move state between instances when a list
+  reorders. `for c in cells key c.id` before that bites.
+- **salsa across reloads.** One long-lived database, a `Source` per file,
+  parse, imports, interface and check as tracked queries, so editing a
+  component's body does not re-check its users unless its interface changed.
+  bcts's lexer and bracer are already queries; today `parse` builds a fresh
+  database per call. Parsing the nonogram costs 0.6ms in release and 4ms in
+  debug, against 1.5ms and 22ms for a frame, so this is about scale and not
+  about now. The frame is not salsa's job: it depends on `t` and the model,
+  which change constantly. If components make frames expensive, the cache is
+  an instance subtree keyed by its path and evaluated props, which is ours.
+- **The library.** `uilib/` as the standard library, with the Rust widgets
+  ported one at a time and each port held to the widget it replaces by a
+  snapshot comparison before the widget is removed. bcts's `package_resolve2`
+  has `sys` and `local` import spaces, which fit "shipped with fairlightui"
+  and "the app's own"; `use "uilib:button"` may go through it once there is
+  a library to name.
+- **Components local to a file**, for the small ones, on the same machinery.
+- **Namespaced materials**, so two libraries can both say `plastic`.
+
+## 8. Order of work, and where it stands
+
+1. `uilib/button.fui`, matching `toolbar_button`, as a plain document. This
+   says whether `.fui` is good enough to replace a Rust widget before any
+   machinery is built.
+2. `use`, `props`, instances, scoped ids and slots, per-file diagnostics,
+   multi-file reload.
+3. `children`.
+4. The nonogram on components: `setting`, the clue, the button.
+5. Rust controllers.
+
+### Done
+
+Steps 1 to 4, as of the commit that adds this section.
+
+- `uilib/button.fui` draws exactly what `toolbar_button` draws, lit and unlit,
+  opened alone and used as a component, held to it by
+  `crates/fairlightui-lang/tests/uilib.rs`. It needed one change on the Rust
+  side: the widget painted its label with the `default` material, where the
+  theme pairs every colour with `paint`, and now it does too. The two lit
+  faces differ in the last bit of their emission (the document turns the lamp
+  down after making it, the widget before), so the test compares the rounded
+  snapshot form.
+- `use`, `props`, `children`, instances, scoped ids and slots, per-file
+  diagnostics, the check pass over every file, and both hosts (the viewer and
+  the nonogram) reloading when any file in the graph is saved, through
+  `Document::stamp`. Tests in `crates/fairlightui-lang/tests/components.rs`.
+- The nonogram's board uses the button and three components of its own,
+  `setting`, `choice` and `clue`, and draws pixel for pixel what it drew
+  before.
+
+Step 5, as an API: `Controller`, `Scope` and `Hosted::control` in
+`fairlightui-lang`, tested in `components.rs`.
+
+- `hosted.control("tally.fui", |path| Box::new(Tally::new()))` puts a
+  controller behind every instance of that file with an `id`. The file is
+  matched to the documents' `use`s by where it is on disk.
+- A controller is made when its instance is first drawn, and its `start`
+  writes the instance's state before that frame is shown: the frame is drawn
+  again, and whatever the first pass said about slots not yet written is
+  forgotten, since under `--strict` it would have failed the frame.
+- `apply` gets an intent on any control inside the instance, after the
+  binding is applied, and the innermost controlled instance gets it: a board
+  hears the buttons it is built of, unless they have controllers of their own.
+- A controller lives as long as the document is hosted. An instance behind an
+  `if` that goes and comes back finds the controller it had, as it finds its
+  slots. `Hosted::reload` keeps them and runs each `start` again, into the
+  fresh model.
+- `Scope` is the model under the instance's path, by short name, and
+  `scope.id("hit")` the id of a control inside it. A component may read a
+  slot it never declared if something stored it under its path, which is how
+  a controller gives it slots whose names it computes, as a board's `c37`.
+
+Not done: the nonogram's game as a controller. It reacts to NEW, CLEAR and
+the options, which are outside the board, so it wants either a controller for
+the document itself or controllers told when a slot they were passed changes.
+That is the next decision.
+
+### What the implementation decided that the plan did not
+
+- **An instance's own slot is stored lazily.** It reads as its default until
+  written. The default is stored before the next intent is applied, so a
+  gesture's `Begin` finds something to restore on `Cancel`. A host that reads
+  `doc.model` before any intent sees nothing at that path yet.
+- **A material two files both define is a warning, not a load error.** The
+  first definition wins, which is the repair; `--strict` refuses it.
+- **A prop's default may read the model and earlier props**, which is how the
+  button's `active` defaults to `model.slot == value`.
+- **The press target of a component is a path, `fresh/hit`.** There is no way
+  for a component's control to take the instance's own id, which would read
+  better for one-control components and is worth considering.

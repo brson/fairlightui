@@ -107,6 +107,8 @@ impl Ty {
 pub struct Scope<'a> {
     model: &'a [(String, Ty)],
     locals: Vec<(String, Ty)>,
+    /// The components in scope, by the element name each is used as.
+    uses: &'a [(&'a str, &'a ast::Document)],
 }
 
 impl<'a> Scope<'a> {
@@ -720,7 +722,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
 ///
 /// Reporting only: nothing here refuses a frame or drops a property. See §5 of
 /// `botdocs/proposal-static-check.md` for what recovery will do with these.
-pub fn document(ast: &ast::Document) -> Vec<Diag> {
+pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)]) -> Vec<Diag> {
     let mut out = Vec::new();
 
     // The model's slots are typed by the literals they are declared with,
@@ -728,16 +730,21 @@ pub fn document(ast: &ast::Document) -> Vec<Diag> {
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new() };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses };
         let t = synth(&scope, init, &mut out);
         model.push((name.clone(), t));
     }
 
-    let mut scope = Scope { model: &model, locals: Vec::new() };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses };
 
     for (name, e) in &ast.palette {
         check(&scope, e, &Want::Finish, name, &mut out);
         scope.push(name, Ty::Finish);
+    }
+    // A prop is a `let` its caller may override, typed by its default.
+    for (name, e, _) in &ast.props {
+        let t = synth(&scope, e, &mut out);
+        scope.push(name, t);
     }
     for (name, e) in &ast.lets {
         let t = synth(&scope, e, &mut out);
@@ -795,7 +802,12 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
                 scope.push(name, t);
             }
             Item::Element(e) => {
-                element_props(scope, &e.name, e.span, &e.props, out);
+                match scope.uses.iter().find(|(alias, _)| *alias == e.name) {
+                    Some((_, comp)) => instance(scope, e, comp, out),
+                    None => element_props(scope, &e.name, e.span, &e.props, out),
+                }
+                // A component's children are the caller's, in the caller's
+                // scope, which is this one.
                 items(scope, &e.body, out);
             }
             // Both arms, which is the whole point: a page behind an `if` is
@@ -819,9 +831,44 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
                 items(scope, body, out);
                 scope.truncate(inner);
             }
+            Item::Children(_) => {}
         }
     }
     scope.truncate(mark);
+}
+
+/// An instance's arguments, against the interface of the component it is of.
+///
+/// The sentences are `doc.rs`'s, so the two count as one complaint.
+fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut Vec<Diag>) {
+    let names: Vec<&str> = comp.props.iter().chain(&comp.model).map(|(n, ..)| n.as_str()).collect();
+    for p in &e.props {
+        if p.name == "id" || comp.props.iter().any(|(n, ..)| *n == p.name) {
+            synth(scope, &p.value, out);
+        } else if comp.model.iter().any(|(n, ..)| *n == p.name) {
+            let place = matches!(
+                &p.value.kind,
+                ExprKind::Field(base, _) | ExprKind::Index(base, _)
+                    if matches!(&base.kind, ExprKind::Name(r) if r == "model")
+            );
+            match place {
+                true => {
+                    synth(scope, &p.value, out);
+                }
+                false => out.push(Diag::new(p.value.span, "this names no model slot").note(format!(
+                    "`{}` is a model slot of `{}`, so it is passed a place: `model.x`",
+                    p.name, e.name
+                ))),
+            }
+        } else {
+            out.push(
+                Diag::new(p.name_span, format!("`{}` has no `{}`", e.name, p.name))
+                    .about("not a prop or a model slot")
+                    .did_you_mean(&p.name, names.iter().copied())
+                    .note(format!("available: id {}", names.join(" "))),
+            );
+        }
+    }
 }
 
 fn element_props(
@@ -899,7 +946,7 @@ mod tests {
     /// Everything this pass has to say about a document.
     fn found(src: &str) -> Vec<String> {
         let ast = crate::parse::parse(src).unwrap_or_else(|d| panic!("{}", d.render("t.fui", src)));
-        document(&ast).iter().map(|d| d.render("t.fui", src)).collect()
+        document(&ast, &[]).iter().map(|d| d.render("t.fui", src)).collect()
     }
 
     fn one(src: &str) -> String {

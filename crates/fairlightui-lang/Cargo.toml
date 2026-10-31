@@ -26,3 +26,4 @@ fairlightui-io = { path = "../fairlightui-io" }
 
 [dev-dependencies]
 fairlightui-test = { path = "../fairlightui-test" }
+rmx.workspace = true

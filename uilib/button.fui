@@ -1,0 +1,36 @@
+// A toolbar button, the one the `button` element builds in Rust.
+//
+//     use "../uilib/button.fui" as toolbar_button
+//     toolbar_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" }
+//
+// Pressing it writes `value` to `slot`, and it is lit while `slot` holds
+// `value`: three of these bound to one slot are a tab row. A toggle, whose
+// `value` is `not` its slot, says `active` instead. The control inside
+// is `hit`, so the one above is pressed as `fresh/hit`. Opened on its own it
+// is bound to its own slot, which starts unlit, so a click lights it.
+
+props {
+  label = "OK"
+  value = 1
+  active = model.slot == value
+}
+
+model {
+  slot = 0
+}
+
+scene {
+  size = (60px, 28px)
+
+  stack {
+    id = hit; bind = model.slot; value = value; role = button; label = label
+    size = (60px, 28px); radius = 4px; elevation = 1px; profile = bevel(1.5px)
+    finish = if active { theme.accent_input * 0.35 } else { theme.bg_inset }
+
+    text {
+      pin = 0px; align = center; valign = center
+      content = label; size = 8px; weight = 700; tracking = 0.5px
+      finish = if active { theme.text_on_lit } else { theme.text_label }
+    }
+  }
+}

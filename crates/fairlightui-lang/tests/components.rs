@@ -1,0 +1,426 @@
+//! Components: one `.fui` file used as an element by another.
+//!
+//! See `botdocs/proposal-components.md`. Each test writes its files to a
+//! directory of its own, since a `use` is a path on disk.
+
+use std::path::{Path, PathBuf};
+
+use fairlightui_core::display::{Cmd, DisplayList};
+use fairlightui_core::node::Id;
+use fairlightui_core::text::FixedMetrics;
+use fairlightui_core::ui::Action;
+use fairlightui_lang::Document;
+use rmx::tempfile::{TempDir, tempdir};
+
+/// A counter: its own state, a prop for its label, and a slot for a total
+/// that a caller may share.
+const COUNTER: &str = r#"
+props { label = "N" }
+model { count = 0; total = 0 }
+scene {
+  size = (40px, 20px)
+  stack {
+    id = hit; bind = model.count; value = model.count + 1; role = button
+    text { content = "{label}{model.count}/{model.total}" }
+  }
+}
+"#;
+
+fn files(list: &[(&str, &str)]) -> (TempDir, PathBuf) {
+    let dir = tempdir().expect("a temporary directory");
+    for (name, src) in list {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, src).unwrap();
+    }
+    let main = dir.path().join(list[0].0);
+    (dir, main)
+}
+
+fn open(path: &Path) -> Document {
+    Document::open_strict(path).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn drawn(doc: &Document) -> DisplayList {
+    doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}")).display
+}
+
+fn texts(doc: &Document) -> Vec<String> {
+    drawn(doc)
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Text { spec, .. } => Some(spec.text.as_str().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn num(doc: &Document, slot: &str) -> Option<f32> {
+    doc.model.get(slot).map(|v| v.as_num().expect("a number"))
+}
+
+fn press(doc: &mut Document, id: &str) {
+    drawn(doc);
+    doc.apply(Action::Activate { id: Id::new(id) });
+}
+
+#[test]
+fn a_prop_is_its_default_until_a_caller_passes_one() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "counter.fui" as counter
+scene { size = (100px, 100px); column { counter { id = a }; counter { id = b; label = "B" } } }
+"#,
+        ),
+        ("counter.fui", COUNTER),
+    ]);
+    assert_eq!(texts(&open(&main)), ["N0/0", "B0/0"]);
+}
+
+#[test]
+fn each_instance_keeps_its_own_state_under_its_id() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "counter.fui" as counter
+scene { size = (100px, 100px); column { counter { id = a }; counter { id = b } } }
+"#,
+        ),
+        ("counter.fui", COUNTER),
+    ]);
+    let mut doc = open(&main);
+    press(&mut doc, "a/hit");
+    press(&mut doc, "a/hit");
+    press(&mut doc, "b/hit");
+    assert_eq!(texts(&doc), ["N2/0", "N1/0"]);
+    // The model is one table, and an instance's slots are in it by path.
+    assert_eq!(num(&doc, "a/count"), Some(2.0));
+    assert_eq!(num(&doc, "b/count"), Some(1.0));
+}
+
+#[test]
+fn a_slot_passed_a_place_is_the_callers() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "counter.fui" as counter
+model { clicks = 5; sum = 7 }
+scene {
+  size = (100px, 100px)
+  column { counter { id = a; count = model.clicks; total = model.sum }; counter { id = b; total = model.sum } }
+}
+"#,
+        ),
+        ("counter.fui", COUNTER),
+    ]);
+    let mut doc = open(&main);
+    assert_eq!(texts(&doc), ["N5/7", "N0/7"]);
+    press(&mut doc, "a/hit");
+    assert_eq!(num(&doc, "clicks"), Some(6.0));
+    assert!(doc.model.get("a/count").is_none(), "nothing of its own was made");
+    assert_eq!(texts(&doc), ["N6/7", "N0/7"]);
+}
+
+#[test]
+fn instances_nest_and_their_paths_with_them() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "parts/pair.fui" as pair
+scene { size = (100px, 100px); column { for i in 0 .. 2 { pair { id = row[i] } } } }
+"#,
+        ),
+        // Relative to the file that says it, which is in `parts/`.
+        (
+            "parts/pair.fui",
+            r#"
+use "../counter.fui" as counter
+scene { size = (80px, 20px); row { counter { id = left }; counter { id = right } } }
+"#,
+        ),
+        ("counter.fui", COUNTER),
+    ]);
+    let mut doc = open(&main);
+    assert_eq!(doc.files().count(), 3, "the counter is loaded once");
+    press(&mut doc, "row[1]/right/hit");
+    assert_eq!(num(&doc, "row[1]/right/count"), Some(1.0));
+    assert_eq!(texts(&doc), ["N0/0", "N0/0", "N0/0", "N1/0"]);
+}
+
+#[test]
+fn children_are_built_in_the_callers_scope() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "frame.fui" as frame
+let word = "caller"
+scene { size = (100px, 100px); frame { title = "T"; text { content = word } } }
+"#,
+        ),
+        (
+            "frame.fui",
+            r#"
+props { title = "" }
+let word = "component"
+scene { size = (100px, 100px); column { text { content = "{title} {word}" }; children } }
+"#,
+        ),
+    ]);
+    assert_eq!(texts(&open(&main)), ["T component", "caller"]);
+}
+
+#[test]
+fn a_component_sees_nothing_of_its_callers_scope() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "leaf.fui" as leaf
+let secret = "caller's"
+scene { size = (100px, 100px); leaf { } }
+"#,
+        ),
+        ("leaf.fui", "scene { size = (10px, 10px); text { content = secret } }"),
+    ]);
+    // A bare name nobody bound is the name itself, which is what shows the
+    // caller's `let` did not reach it.
+    assert_eq!(texts(&open(&main)), ["secret"]);
+}
+
+#[test]
+fn an_instance_with_state_of_its_own_needs_an_id() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"counter.fui\" as counter\nscene { size = (100px, 100px); counter { } }\n"),
+        ("counter.fui", COUNTER),
+    ]);
+    let doc = Document::open(&main).unwrap();
+    drawn(&doc);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("`counter` needs an `id`"), "{said}");
+    assert!(said.contains("main.fui"), "{said}");
+
+    // Passing every slot leaves nothing to keep, and so nothing to key.
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            "use \"counter.fui\" as counter\nmodel { c = 0 }\nscene { size = (100px, 100px); counter { count = model.c; total = model.c } }\n",
+        ),
+        ("counter.fui", COUNTER),
+    ]);
+    assert_eq!(texts(&open(&main)), ["N0/0"]);
+}
+
+#[test]
+fn an_argument_the_component_does_not_take_is_said_once_where_it_is_written() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"counter.fui\" as counter\nscene { size = (100px, 100px); counter { id = a; labl = \"x\" } }\n"),
+        ("counter.fui", COUNTER),
+    ]);
+    let doc = Document::open(&main).unwrap();
+    drawn(&doc);
+    let said = doc.take_warnings();
+    let about: Vec<&String> = said.iter().filter(|w| w.contains("has no `labl`")).collect();
+    assert_eq!(about.len(), 1, "{said:?}");
+    assert!(about[0].contains("did you mean `label`"), "{}", about[0]);
+}
+
+#[test]
+fn a_slot_passed_a_value_is_refused() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"counter.fui\" as counter\nscene { size = (100px, 100px); counter { id = a; total = 3 } }\n"),
+        ("counter.fui", COUNTER),
+    ]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("passed a place"), "{err}");
+}
+
+#[test]
+fn a_component_mistake_is_reported_against_its_own_file() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"bad.fui\" as bad\nscene { size = (100px, 100px); bad { } }\n"),
+        ("bad.fui", "scene { size = (10px, 10px); stack { gapp = 1px } }\n"),
+    ]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("bad.fui"), "{err}");
+    assert!(err.contains("gapp"), "{err}");
+}
+
+#[test]
+fn the_files_a_document_uses_must_be_there_and_must_not_loop() {
+    let (_dir, main) = files(&[("main.fui", "use \"gone.fui\" as gone\nscene { size = (1px, 1px) }\n")]);
+    let err = Document::open(&main).err().expect("a missing file");
+    assert!(err.contains("cannot read"), "{err}");
+
+    let (_dir, main) = files(&[
+        ("a.fui", "use \"b.fui\" as b\nscene { size = (1px, 1px) }\n"),
+        ("b.fui", "use \"a.fui\" as a\nscene { size = (1px, 1px) }\n"),
+    ]);
+    let err = Document::open(&main).err().expect("a cycle");
+    assert!(err.contains("cannot use itself"), "{err}");
+
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"x.fui\" as button\nscene { size = (1px, 1px) }\n"),
+        ("x.fui", "scene { size = (1px, 1px) }\n"),
+    ]);
+    let err = Document::open(&main).err().expect("a built-in's name");
+    assert!(err.contains("already an element"), "{err}");
+}
+
+#[test]
+fn a_components_materials_join_the_one_table() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"shiny.fui\" as shiny\nscene { size = (10px, 10px); shiny { } }\n"),
+        (
+            "shiny.fui",
+            "materials { chrome = { roughness = 0.1, metallic = 1.0 } }\n\
+             palette { face = { albedo = #808080, material = chrome } }\n\
+             scene { size = (10px, 10px); stack { size = (10px, 10px); finish = face } }\n",
+        ),
+    ]);
+    let doc = open(&main);
+    let chrome = doc.materials().find("chrome").expect("the component's material");
+    let list = drawn(&doc);
+    let Some(Cmd::Rect { finish, .. }) = list.cmds.first() else { panic!("{list:?}") };
+    assert_eq!(finish.material, chrome);
+}
+
+// ---------------------------------------------------------------------------
+// Controllers: Rust scoped to one instance
+// ---------------------------------------------------------------------------
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use fairlightui_lang::{Controller, Hosted, Scope, Value};
+
+/// A tally, whose note its controller writes. `c0` is not declared at all:
+/// the controller stores it, as a board stores its cells.
+const TALLY: &str = r#"
+use "press.fui" as press
+model { note = "" }
+scene {
+  size = (40px, 20px)
+  column {
+    press { id = up }
+    let c0 = model[format("c", 0)]
+    text { content = "{model.note} {c0}" }
+  }
+}
+"#;
+
+/// A button with state of its own and no controller.
+const PRESS: &str = r#"
+model { n = 0 }
+scene { size = (10px, 10px); stack { id = hit; bind = model.n; value = model.n + 1; role = button } }
+"#;
+
+/// Counts what it is told, and says so in its instance's `note`.
+struct Tally {
+    starts: usize,
+    presses: usize,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl Controller for Tally {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.starts += 1;
+        self.log.borrow_mut().push(format!("start {}", scope.path()));
+        self.write(scope);
+    }
+
+    fn apply(&mut self, scope: &mut Scope<'_>, action: fairlightui_core::ui::Action) {
+        if action == (fairlightui_core::ui::Action::Activate { id: scope.id("up/hit") }) {
+            self.presses += 1;
+        }
+        self.write(scope);
+    }
+}
+
+impl Tally {
+    fn write(&self, scope: &mut Scope<'_>) {
+        scope.set("note", Value::Str(format!("{}:{}", scope.path(), self.presses).into()));
+        scope.set("c0", Value::num(self.starts as f32));
+    }
+}
+
+fn hosted(main: &Path, log: &Rc<RefCell<Vec<String>>>) -> Hosted {
+    let mut h = Hosted::new(open(main));
+    let tally = main.parent().unwrap().join("tally.fui");
+    let log = log.clone();
+    h.control(tally, move |path| {
+        log.borrow_mut().push(format!("make {path}"));
+        Box::new(Tally { starts: 0, presses: 0, log: log.clone() })
+    });
+    h
+}
+
+fn frame_texts(h: &mut Hosted) -> Vec<String> {
+    let scene = h.frame(0.0, &mut FixedMetrics::default());
+    assert_eq!(h.error(), None);
+    scene
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Text { spec, .. } => Some(spec.text.as_str().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+const TWO_TALLIES: &str = r#"
+use "tally.fui" as tally
+model { show = true }
+scene { size = (100px, 100px); column { tally { id = a }; if model.show { tally { id = b } } } }
+"#;
+
+#[test]
+fn a_controller_writes_its_instance_before_the_instance_is_first_seen() {
+    let (_dir, main) =
+        files(&[("main.fui", TWO_TALLIES), ("tally.fui", TALLY), ("press.fui", PRESS)]);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut h = hosted(&main, &log);
+    assert_eq!(frame_texts(&mut h), ["a:0 1", "b:0 1"]);
+    assert_eq!(*log.borrow(), ["make a", "start a", "make b", "start b"]);
+}
+
+#[test]
+fn an_intent_inside_an_instance_reaches_the_nearest_controller_around_it() {
+    let (_dir, main) =
+        files(&[("main.fui", TWO_TALLIES), ("tally.fui", TALLY), ("press.fui", PRESS)]);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut h = hosted(&main, &log);
+    frame_texts(&mut h);
+    // `b/up/hit` is in `press`, which has no controller, inside `b`, which has.
+    h.apply(fairlightui_core::ui::Action::Activate { id: Id::new("b/up/hit") });
+    assert_eq!(frame_texts(&mut h), ["a:0 1", "b:1 1"]);
+    // And the press's own binding was applied first.
+    assert_eq!(h.doc.model.get("b/up/n").and_then(Value::as_num), Some(1.0));
+}
+
+#[test]
+fn a_controller_outlives_its_instance_going_away_and_a_reload() {
+    let (_dir, main) =
+        files(&[("main.fui", TWO_TALLIES), ("tally.fui", TALLY), ("press.fui", PRESS)]);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut h = hosted(&main, &log);
+    frame_texts(&mut h);
+    h.apply(fairlightui_core::ui::Action::Activate { id: Id::new("b/up/hit") });
+
+    h.doc.model.set("show", Value::Bool(false));
+    assert_eq!(frame_texts(&mut h), ["a:0 1"]);
+    h.doc.model.set("show", Value::Bool(true));
+    assert_eq!(frame_texts(&mut h), ["a:0 1", "b:1 1"], "b kept its count");
+
+    // A reload starts the model over, and each controller writes it again.
+    h.reload(open(&main));
+    assert_eq!(frame_texts(&mut h), ["a:0 2", "b:1 2"]);
+    assert_eq!(log.borrow().iter().filter(|l| l.starts_with("make")).count(), 2, "{:?}", log.borrow());
+}

@@ -1,0 +1,33 @@
+// One choice on the options screen: a button in a slot of fixed width, so a
+// row of them lines up with the rows above and below it.
+//
+//     choice { id = level[i]; slot = model.level; value = i; label = name; offered = model.offered[i] }
+//
+// A choice that is not on offer is its label, dimmed, and cannot be pressed.
+// The button is `pick`, so the one above is pressed as `level[2]/pick/hit`.
+
+use "../../../../uilib/button.fui" as toolbar_button
+
+props {
+  label = "EASY"
+  value = 0
+  offered = true
+}
+
+model {
+  slot = 0
+}
+
+scene {
+  size = (64px, 28px)
+  finish = theme.bg_backdrop
+
+  row {
+    w = 64px; h = 28px; justify = center; align = center
+    if offered {
+      toolbar_button { id = pick; slot = model.slot; value = value; label = label }
+    } else {
+      text { content = label; size = 9px; tracking = 1px; finish = theme.text_label; dim = 0.35 }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+// One setting on the nonogram's options screen: a label in a column of its
+// own, and beside it whatever rows of choices the caller gives it.
+//
+//     setting { label = "SIZE"; row { … } }
+//
+// The label is the height of one button and centred on it, so it lines up
+// with the first row however many follow.
+
+props {
+  label = "SIZE"
+}
+
+scene {
+  size = (420px, 28px)
+  finish = theme.bg_backdrop
+
+  row {
+    gap = 12px
+    row {
+      w = 80px; h = 28px; align = center
+      text { content = label; size = 13px; weight = 700; finish = theme.text_label }
+    }
+    column { gap = 12px; children }
+  }
+}

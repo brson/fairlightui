@@ -14,11 +14,27 @@ pub struct Document {
     /// Named finishes: a table of surfaces, which is what a palette is once
     /// paint, material and light travel together.
     pub palette: Vec<(String, Expr)>,
-    /// The state the document owns, with its initial value.
+    /// The state the document owns, with its initial value. Used as a
+    /// component, these are the slots a caller may bind.
     pub model: Vec<(String, Expr, Span)>,
+    /// The values a caller may pass when this is used as a component, with
+    /// what they are when it is not. Each is a `let` the caller may override.
+    pub props: Vec<(String, Expr, Span)>,
+    /// The components this document uses.
+    pub uses: Vec<Use>,
     /// Document-scope `let`s, in order, since a later one may use an earlier.
     pub lets: Vec<(String, Expr)>,
     pub scene: Option<Scene>,
+}
+
+/// `use "../uilib/button.fui" as button`.
+#[derive(Clone, Debug)]
+pub struct Use {
+    /// As written, relative to the file that says it.
+    pub path: String,
+    /// The element name it is used by.
+    pub alias: String,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +72,8 @@ pub enum Item {
         body: Vec<Item>,
         span: Span,
     },
+    /// Where a component puts its caller's body.
+    Children(Span),
 }
 
 #[derive(Clone, Debug)]

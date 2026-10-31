@@ -223,7 +223,7 @@ impl Diag {
 /// reload loop already applies to errors, moved to where the warning is made.
 #[derive(Default)]
 pub struct Warnings {
-    seen: Vec<(Span, String)>,
+    seen: Vec<(String, Span, String)>,
     pending: Vec<String>,
 }
 
@@ -231,12 +231,23 @@ impl Warnings {
     /// Record one, unless this exact complaint at this exact span was already
     /// recorded.
     pub fn push(&mut self, d: &Diag, path: &str, src: &str) {
-        let key = (d.span(), d.message.clone());
+        let key = (path.to_string(), d.span(), d.message.clone());
         if self.seen.contains(&key) {
             return;
         }
         self.seen.push(key);
         self.pending.push(d.render(path, src));
+    }
+
+    /// Where the record stands, to go back to with [`Warnings::rollback`].
+    pub fn mark(&self) -> (usize, usize) {
+        (self.seen.len(), self.pending.len())
+    }
+
+    /// Forget everything recorded since `mark`, as if that work never ran.
+    pub fn rollback(&mut self, (seen, pending): (usize, usize)) {
+        self.seen.truncate(seen);
+        self.pending.truncate(pending);
     }
 
     /// The rendered warnings not yet handed over, leaving none behind.

@@ -18,7 +18,7 @@ mod pattern;
 mod puzzle;
 mod wfc;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -39,7 +39,8 @@ const FILLED: u8 = 1;
 struct Game {
     path: PathBuf,
     hosted: RefCell<Hosted>,
-    mtime: Cell<Option<SystemTime>>,
+    /// When each file the board was read from was last saved.
+    stamp: RefCell<Vec<Option<SystemTime>>>,
     rng: Pcg64,
     /// How hard the next puzzle is to be.
     tier: Tier,
@@ -66,7 +67,7 @@ impl Game {
         let mut rng = Pcg64::seed_from_u64(seed);
         let puzzle = Puzzle::generate(n, tier, pattern, &mut rng);
         let game = Game {
-            mtime: Cell::new(mtime(&path)),
+            stamp: RefCell::new(doc.stamp()),
             path,
             hosted: RefCell::new(Hosted::new(doc)),
             rng,
@@ -176,14 +177,15 @@ impl Game {
 
     /// Reparse if the file was saved, keeping the game where it was.
     fn reload_if_changed(&self) {
-        let now = mtime(&self.path);
-        if now == self.mtime.get() {
+        let now = self.hosted.borrow().doc.stamp();
+        if now == *self.stamp.borrow() {
             return;
         }
-        self.mtime.set(now);
+        *self.stamp.borrow_mut() = now;
         match Document::open(&self.path) {
             Ok(doc) => {
-                *self.hosted.borrow_mut() = Hosted::new(doc);
+                *self.stamp.borrow_mut() = doc.stamp();
+                self.hosted.borrow_mut().reload(doc);
                 self.sync();
                 eprintln!("{}: reloaded", self.path.display());
             }
@@ -195,7 +197,7 @@ impl Game {
 impl fairlightui_view::App for Game {
     fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         self.reload_if_changed();
-        let hosted = self.hosted.borrow();
+        let mut hosted = self.hosted.borrow_mut();
         let scene = hosted.frame(t, metrics);
         for w in hosted.doc.take_warnings() {
             eprint!("{w}");
@@ -209,7 +211,7 @@ impl fairlightui_view::App for Game {
         {
             self.history.push(self.cells.clone());
         }
-        self.hosted.borrow_mut().doc.apply(action);
+        self.hosted.borrow_mut().apply(action);
         self.absorb();
         self.sync();
     }
@@ -225,10 +227,6 @@ fn slot(n: usize, r: usize, c: usize) -> String {
 
 fn list(xs: impl Iterator<Item = Value>) -> Value {
     Value::List(xs.collect::<Arc<[Value]>>())
-}
-
-fn mtime(p: &std::path::Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 fn main() {
@@ -384,18 +382,18 @@ mod tests {
         let mut ui = Ui::new();
         click_with(&mut g, &mut ui, Id::new("cells").indexed(7), Button::Right);
         stroke(&mut g, &mut ui, 0, 4);
-        click(&mut g, &mut ui, Id::new("clear"));
+        click(&mut g, &mut ui, Id::new("clear/hit"));
         assert!(empty(&g));
 
-        click(&mut g, &mut ui, Id::new("undo"));
+        click(&mut g, &mut ui, Id::new("undo/hit"));
         assert_eq!(g.cells[0], vec![1; 5]);
-        click(&mut g, &mut ui, Id::new("undo"));
+        click(&mut g, &mut ui, Id::new("undo/hit"));
         assert_eq!(g.cells[0], vec![0; 5], "one undo takes back the whole stroke");
         assert_eq!(g.cells[1][2], 2);
-        click(&mut g, &mut ui, Id::new("undo"));
+        click(&mut g, &mut ui, Id::new("undo/hit"));
         assert!(empty(&g));
         // Nothing left to undo, and asking again changes nothing.
-        click(&mut g, &mut ui, Id::new("undo"));
+        click(&mut g, &mut ui, Id::new("undo/hit"));
         assert!(empty(&g));
     }
 
@@ -404,8 +402,8 @@ mod tests {
         let mut g = game(5);
         let mut ui = Ui::new();
         click_with(&mut g, &mut ui, Id::new("cells").indexed(0), Button::Left);
-        click(&mut g, &mut ui, Id::new("fresh"));
-        click(&mut g, &mut ui, Id::new("undo"));
+        click(&mut g, &mut ui, Id::new("fresh/hit"));
+        click(&mut g, &mut ui, Id::new("undo/hit"));
         assert!(empty(&g));
     }
 
@@ -414,13 +412,13 @@ mod tests {
         let mut g = game(5);
         let mut ui = Ui::new();
         let id = Id::new("cells").indexed(0);
-        click(&mut g, &mut ui, Id::new("mode"));
+        click(&mut g, &mut ui, Id::new("mode/hit"));
         assert!(g.marking);
         click_with(&mut g, &mut ui, id, Button::Left);
         assert_eq!(g.cells[0][0], 2);
         click_with(&mut g, &mut ui, id, Button::Right);
         assert_eq!(g.cells[0][0], 1);
-        click(&mut g, &mut ui, Id::new("mode"));
+        click(&mut g, &mut ui, Id::new("mode/hit"));
         assert!(!g.marking);
         click_with(&mut g, &mut ui, id, Button::Left);
         assert_eq!(g.cells[0][0], 0);
@@ -451,12 +449,12 @@ mod tests {
         let mut g = game(5);
         let mut ui = Ui::new();
         click_cell(&mut g, &mut ui, 0, 0);
-        click(&mut g, &mut ui, Id::new("clear"));
+        click(&mut g, &mut ui, Id::new("clear/hit"));
         assert!(empty(&g));
 
         let before = g.puzzle.solution.clone();
         click_cell(&mut g, &mut ui, 0, 0);
-        click(&mut g, &mut ui, Id::new("fresh"));
+        click(&mut g, &mut ui, Id::new("fresh/hit"));
         assert!(empty(&g));
         assert_ne!(g.puzzle.solution, before);
     }
@@ -466,18 +464,18 @@ mod tests {
         let mut g = game(10);
         let mut ui = Ui::new();
         click_cell(&mut g, &mut ui, 0, 0);
-        click(&mut g, &mut ui, Id::new("options"));
-        click(&mut g, &mut ui, Id::new("size").indexed(5));
+        click(&mut g, &mut ui, Id::new("options/hit"));
+        click(&mut g, &mut ui, choice("size", 5));
         assert_eq!(g.size(), 5);
         assert!(empty(&g));
-        click(&mut g, &mut ui, Id::new("done"));
+        click(&mut g, &mut ui, Id::new("done/hit"));
 
         // The last cell of a 5x5 board is drawn, and one past it is not.
         assert!(drawn(&g, Id::new("cells").indexed(24)));
         assert!(!drawn(&g, Id::new("cells").indexed(25)));
 
-        click(&mut g, &mut ui, Id::new("options"));
-        click(&mut g, &mut ui, Id::new("size").indexed(10));
+        click(&mut g, &mut ui, Id::new("options/hit"));
+        click(&mut g, &mut ui, choice("size", 10));
         assert_eq!(g.size(), 10);
     }
 
@@ -485,9 +483,9 @@ mod tests {
     fn the_level_buttons_start_a_new_puzzle_at_that_level() {
         let mut g = game(5);
         let mut ui = Ui::new();
-        click(&mut g, &mut ui, Id::new("options"));
+        click(&mut g, &mut ui, Id::new("options/hit"));
         for (i, tier) in Tier::ALL.into_iter().enumerate().rev() {
-            click(&mut g, &mut ui, Id::new("level").indexed(i));
+            click(&mut g, &mut ui, choice("level", i));
             assert_eq!(g.tier, tier);
             let graded = puzzle::grade(&g.puzzle.rows, &g.puzzle.cols, Tier::Expert).map(|(_, t)| t);
             assert_eq!(graded, Some(tier));
@@ -498,9 +496,9 @@ mod tests {
     fn the_picture_buttons_start_a_new_puzzle_of_that_picture() {
         let mut g = game(10);
         let mut ui = Ui::new();
-        click(&mut g, &mut ui, Id::new("options"));
+        click(&mut g, &mut ui, Id::new("options/hit"));
         for (i, pattern) in Pattern::ALL.into_iter().enumerate() {
-            click(&mut g, &mut ui, Id::new("picture").indexed(i));
+            click(&mut g, &mut ui, choice("picture", i));
             assert_eq!(g.pattern, pattern);
         }
     }
@@ -509,15 +507,20 @@ mod tests {
     fn a_level_the_picture_does_not_offer_moves_to_the_nearest_and_cannot_be_chosen() {
         let mut g = game(10);
         let mut ui = Ui::new();
-        click(&mut g, &mut ui, Id::new("options"));
+        click(&mut g, &mut ui, Id::new("options/hit"));
         assert_eq!(g.tier, Tier::Medium);
         let truchet = Pattern::ALL.iter().position(|&p| p == Pattern::Truchet).unwrap();
-        click(&mut g, &mut ui, Id::new("picture").indexed(truchet));
+        click(&mut g, &mut ui, choice("picture", truchet));
         assert_eq!(g.pattern, Pattern::Truchet);
         // Easy and hard are as near as each other, and the easier wins.
         assert_eq!(g.tier, Tier::Easy);
-        assert!(!drawn(&g, Id::new("level").indexed(Tier::Medium as usize)));
-        assert!(drawn(&g, Id::new("level").indexed(Tier::Hard as usize)));
+        assert!(!drawn(&g, choice("level", Tier::Medium as usize)));
+        assert!(drawn(&g, choice("level", Tier::Hard as usize)));
+    }
+
+    /// The button of the `i`th choice of a setting on the options screen.
+    fn choice(setting: &str, i: usize) -> Id {
+        Id::new(&format!("{setting}[{i}]/pick/hit"))
     }
 
     fn drawn(g: &Game, id: Id) -> bool {
@@ -530,15 +533,15 @@ mod tests {
         let mut g = game(5);
         let mut ui = Ui::new();
         click_cell(&mut g, &mut ui, 0, 0);
-        assert!(!drawn(&g, Id::new("size").indexed(5)));
+        assert!(!drawn(&g, choice("size", 5)));
 
-        click(&mut g, &mut ui, Id::new("options"));
-        assert!(drawn(&g, Id::new("size").indexed(5)));
+        click(&mut g, &mut ui, Id::new("options/hit"));
+        assert!(drawn(&g, choice("size", 5)));
         assert!(!drawn(&g, Id::new("cells").indexed(0)));
-        assert!(!drawn(&g, Id::new("fresh")));
+        assert!(!drawn(&g, Id::new("fresh/hit")));
 
         // Leaving without a change returns to the same game.
-        click(&mut g, &mut ui, Id::new("done"));
+        click(&mut g, &mut ui, Id::new("done/hit"));
         assert!(drawn(&g, Id::new("cells").indexed(0)));
         assert_eq!(g.cells[0][0], FILLED);
     }

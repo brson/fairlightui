@@ -4,7 +4,7 @@
 //! windows. What is here is the reload loop: stat the file, reparse when it
 //! moves, and keep drawing the last good scene when it does not parse.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -18,7 +18,9 @@ use crate::{App, Scene};
 pub struct DocumentApp {
     path: PathBuf,
     hosted: RefCell<Hosted>,
-    mtime: Cell<Option<SystemTime>>,
+    /// When every file the document was read from was last saved: the
+    /// document itself and every component it uses.
+    stamp: RefCell<Vec<Option<SystemTime>>>,
     title: String,
     /// The last diagnostic said, so a broken file reports once rather than
     /// sixty times a second.
@@ -43,7 +45,7 @@ impl DocumentApp {
         });
         let title = format!("fairlightui - {}", path.display());
         let app = DocumentApp {
-            mtime: Cell::new(mtime(&path)),
+            stamp: RefCell::new(doc.stamp()),
             hosted: RefCell::new(Hosted::new(doc)),
             path,
             title,
@@ -83,11 +85,11 @@ impl DocumentApp {
     /// `stat` is microseconds, and `notify` costs a dependency, a thread and
     /// the editor-writes-the-file-twice problem.
     fn reload_if_changed(&self) {
-        let now = mtime(&self.path);
-        if now == self.mtime.get() {
+        let now = self.hosted.borrow().doc.stamp();
+        if now == *self.stamp.borrow() {
             return;
         }
-        self.mtime.set(now);
+        *self.stamp.borrow_mut() = now;
 
         // **A reload is an event, not a state, so it is said every time** --
         // and it is said here rather than through `report`, which is what used
@@ -107,7 +109,9 @@ impl DocumentApp {
                 // A reload starts the model over, which is the honest reading
                 // of an edited `model` block. Preserving values across a
                 // reload would mean guessing which slots are "the same".
-                *self.hosted.borrow_mut() = Hosted::new(doc);
+                // What it uses now, which an edit may have changed.
+                *self.stamp.borrow_mut() = doc.stamp();
+                self.hosted.borrow_mut().reload(doc);
                 // A new document's frame errors start from nothing.
                 *self.reported.borrow_mut() = None;
                 self.say(format!("{}: reloaded\n", self.path.display()));
@@ -161,15 +165,11 @@ impl DocumentApp {
     }
 }
 
-fn mtime(path: &PathBuf) -> Option<SystemTime> {
-    std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
-}
-
 impl App for DocumentApp {
     fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
         self.reload_if_changed();
         let scene = {
-            let hosted = self.hosted.borrow();
+            let mut hosted = self.hosted.borrow_mut();
             let scene = hosted.frame(t, metrics);
             self.report(hosted.error());
             scene
@@ -180,7 +180,7 @@ impl App for DocumentApp {
     }
 
     fn apply(&mut self, action: Action) {
-        self.hosted.borrow_mut().doc.apply(action);
+        self.hosted.borrow_mut().apply(action);
     }
 
     fn title(&self) -> &str {
@@ -218,6 +218,23 @@ mod tests {
         let app = DocumentApp::open(&path);
         app.take_notices();
         (path, app)
+    }
+
+    #[test]
+    fn saving_a_component_reloads_the_document_that_uses_it() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let part = dir.path().join("part.fui");
+        write_at(&part, "scene { size = (1px, 1px); stack { } }", 1);
+        let (_path, app) = open_at(dir.path(), "use \"part.fui\" as part\nscene { size = (20px, 20px); part { } }");
+
+        write_at(&part, "scene { size = (1px, 1px); column { } }", 2);
+        app.reload_if_changed();
+        let said = app.take_notices();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
+
+        app.reload_if_changed();
+        assert!(app.take_notices().is_empty(), "nothing changed since");
     }
 
     /// The reported bug: saving a file that was already fine said nothing.
@@ -275,7 +292,7 @@ mod tests {
         let scene = App::scene(&app, 0.0, &mut m);
         assert_eq!(scene.display.viewport.w, 20.0, "the last good document");
         {
-            let hosted = app.hosted.borrow();
+            let mut hosted = app.hosted.borrow_mut();
             let _ = hosted.frame(0.0, &mut FixedMetrics::default());
             app.report(hosted.error());
         }
@@ -309,7 +326,7 @@ mod tests {
         let mut m = FixedMetrics::default();
 
         let say = |t: f32| {
-            let hosted = app.hosted.borrow();
+            let mut hosted = app.hosted.borrow_mut();
             let _ = hosted.frame(t, &mut FixedMetrics::default());
             app.report(hosted.error());
             drop(hosted);
@@ -338,7 +355,7 @@ mod tests {
         app.take_notices();
         let mut lines = 0;
         for _ in 0..5 {
-            let hosted = app.hosted.borrow();
+            let mut hosted = app.hosted.borrow_mut();
             let _ = hosted.frame(9.0, &mut FixedMetrics::default());
             app.report(hosted.error());
             drop(hosted);

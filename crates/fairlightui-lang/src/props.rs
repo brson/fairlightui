@@ -128,6 +128,8 @@ pub struct Props {
     pub span: Span,
     used: RefCell<Vec<bool>>,
     materials: MaterialTable,
+    /// Prepended to every id, inside a component instance.
+    prefix: String,
     /// Complaints the getters repaired instead of raising. The document drains
     /// these once the element is built; a bag lives no longer than that, which
     /// is why the sink can sit here rather than being threaded in.
@@ -135,6 +137,13 @@ pub struct Props {
 }
 
 impl Props {
+    /// Prefix every id read from this bag, which is how an instance keeps
+    /// its controls' ids apart from every other instance's.
+    pub fn scoped(mut self, prefix: &str) -> Self {
+        self.prefix = prefix.to_string();
+        self
+    }
+
     pub fn new(
         element: impl Into<String>,
         span: Span,
@@ -151,6 +160,7 @@ impl Props {
             span,
             used,
             materials,
+            prefix: String::new(),
             warnings: RefCell::new(Vec::new()),
         }
     }
@@ -899,9 +909,9 @@ impl Props {
     fn identifier(&self, name: Prop) -> Result<Option<Id>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
-            Value::Name(n) => Ok(Some(Id::new(n))),
-            Value::Str(s) => Ok(Some(Id::new(s.as_str()))),
-            Value::Indexed(n, i) => Ok(Some(Id::new(n).indexed(*i))),
+            Value::Name(n) => Ok(Some(Id::new(&format!("{}{n}", self.prefix)))),
+            Value::Str(s) => Ok(Some(Id::new(&format!("{}{s}", self.prefix)))),
+            Value::Indexed(n, i) => Ok(Some(Id::new(&format!("{}{n}", self.prefix)).indexed(*i))),
             _ => Err(self.wrong(e, "a name")),
         }
     }

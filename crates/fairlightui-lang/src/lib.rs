@@ -15,6 +15,6 @@ pub mod schema;
 pub mod unit;
 pub mod value;
 
-pub use doc::{Document, Hosted};
+pub use doc::{Controller, Document, Hosted, Scope};
 pub use env::Model;
 pub use value::Value;

@@ -51,7 +51,7 @@
 ;;; Vocabulary
 
 (defconst fairlightui-block-keywords
-  '("lighting" "materials" "palette" "model" "scene")
+  '("lighting" "materials" "palette" "model" "props" "scene")
   "Top-level blocks, each a name followed by a brace.")
 
 (defconst fairlightui-elements
@@ -165,12 +165,22 @@ value."
 
     (fairlightui--match-interpolation 0 font-lock-variable-name-face prepend)
 
-    ;; `lighting {', and the four other blocks that own a brace.
+    ;; `lighting {', and the five other blocks that own a brace.
     (,(concat (regexp-opt fairlightui-block-keywords 'symbols) "[ \t\n]*{")
      1 font-lock-keyword-face)
 
     (,(concat "\\_<\\(let\\)\\_>[ \t]+\\(" fairlightui--ident "\\)")
      (1 font-lock-keyword-face) (2 font-lock-variable-name-face))
+
+    ;; `use "button.fui" as toolbar_button', whose alias is an element.
+    (,(concat "^\\(use\\)\\_>[ \t]+\"[^\"\n]*\"[ \t]+\\(as\\)\\_>[ \t]+\\("
+              fairlightui--ident "\\)")
+     (1 font-lock-keyword-face)
+     (2 font-lock-keyword-face)
+     (3 font-lock-function-name-face))
+
+    ;; Where a component puts its caller's body.
+    ("\\_<children\\_>" 0 font-lock-keyword-face)
 
     ;; `for x in xs' and `for (i, x) in xs'.
     (,(concat "\\_<\\(for\\)\\_>[ \t]*(?[ \t]*\\(" fairlightui--ident

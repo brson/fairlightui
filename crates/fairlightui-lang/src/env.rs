@@ -1,5 +1,6 @@
 //! Scopes, the model, and expression evaluation.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use fairlightui_core::color::Color;
@@ -49,15 +50,53 @@ impl Model {
 /// Lexical scope: document-level bindings plus whatever a `for` or `let` has
 /// pushed. A `Vec` because these are a handful of names deep and a map would
 /// cost more than it saves.
+#[derive(Clone)]
 pub struct Env<'a> {
     pub model: &'a Model,
     pub t: f32,
     locals: Vec<(String, Value)>,
+    /// Which component instance this is evaluating, if any.
+    pub instance: Rc<Instance<'a>>,
+}
+
+/// Where a component instance keeps its state and its ids.
+///
+/// The model is one flat table whatever is instanced in it, so that a binding
+/// is a name and `Document::apply` needs to know nothing about components. An
+/// instance's own slot is stored under its path, `board/c37`; a slot its
+/// caller passed is stored under whatever the caller's name for it is.
+#[derive(Default)]
+pub struct Instance<'a> {
+    /// Prepended to every id and every own slot: `""` at the top, `board/`
+    /// inside an instance whose id is `board`.
+    pub prefix: String,
+    /// The component's model slots, by the name the component uses, when this
+    /// is an instance rather than the document itself.
+    pub slots: Option<Vec<Slot>>,
+    /// The module whose code this is.
+    pub module: usize,
+    /// What `children` builds: the caller's body, in the caller's scope.
+    pub children: Option<(&'a [crate::ast::Item], Env<'a>)>,
+}
+
+/// One of a component's model slots, as one instance resolves it.
+pub struct Slot {
+    pub name: String,
+    /// The name in the model.
+    pub stored: String,
+    /// What it reads as before anything has written it.
+    pub default: Value,
 }
 
 impl<'a> Env<'a> {
     pub fn new(model: &'a Model, t: f32) -> Self {
-        Env { model, t, locals: Vec::new() }
+        Env { model, t, locals: Vec::new(), instance: Rc::new(Instance::default()) }
+    }
+
+    /// A fresh scope for a component instance: nothing of the caller's is in
+    /// it, bar the model it is all stored in and the clock.
+    pub fn instance(&self, instance: Instance<'a>) -> Self {
+        Env { model: self.model, t: self.t, locals: Vec::new(), instance: Rc::new(instance) }
     }
 
     pub fn push(&mut self, name: &str, v: Value) {
@@ -80,6 +119,44 @@ impl<'a> Env<'a> {
 
     pub fn local_names(&self) -> Vec<String> {
         self.locals.iter().map(|(k, _)| k.clone()).collect()
+    }
+
+    /// The name a model slot is stored under, if there is such a slot here.
+    ///
+    /// Inside an instance, a slot the component declares is wherever this
+    /// instance keeps it. One it does not declare is still found if something
+    /// stored it under the instance's path, which is how a controller gives
+    /// a component slots it computes the names of, like a board's `c37`.
+    pub fn stored(&self, name: &str) -> Option<String> {
+        match &self.instance.slots {
+            None => self.model.get(name).map(|_| name.to_string()),
+            Some(slots) => match slots.iter().find(|s| s.name == name) {
+                Some(s) => Some(s.stored.clone()),
+                None => {
+                    let stored = format!("{}{name}", self.instance.prefix);
+                    self.model.get(&stored).map(|_| stored)
+                }
+            },
+        }
+    }
+
+    /// What a model slot holds, by the name this scope knows it by.
+    pub fn slot(&self, name: &str) -> Option<Value> {
+        match &self.instance.slots {
+            None => self.model.get(name).cloned(),
+            Some(slots) => match slots.iter().find(|s| s.name == name) {
+                Some(s) => Some(self.model.get(&s.stored).unwrap_or(&s.default).clone()),
+                None => self.model.get(&format!("{}{name}", self.instance.prefix)).cloned(),
+            },
+        }
+    }
+
+    /// Every slot this scope can name, for a suggestion.
+    pub fn slot_names(&self) -> Vec<&str> {
+        match &self.instance.slots {
+            None => self.model.names().collect(),
+            Some(slots) => slots.iter().map(|s| s.name.as_str()).collect(),
+        }
     }
 }
 
@@ -167,9 +244,9 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                     });
                 }
                 if root == "model" && env.lookup("model").is_none() {
-                    return env.model.get(name).cloned().ok_or_else(|| {
+                    return env.slot(name).ok_or_else(|| {
                         Diag::new(e.span, format!("no model slot named `{name}`"))
-                            .did_you_mean(name, env.model.names())
+                            .did_you_mean(name, env.slot_names())
                     });
                 }
             }
@@ -194,9 +271,9 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 let Value::Str(name) = &i else {
                     return Err(Diag::new(idx.span, "a model slot is named by a string"));
                 };
-                return env.model.get(name.as_str()).cloned().ok_or_else(|| {
+                return env.slot(name.as_str()).ok_or_else(|| {
                     Diag::new(idx.span, format!("no model slot named `{name}`"))
-                        .did_you_mean(name.as_str(), env.model.names())
+                        .did_you_mean(name.as_str(), env.slot_names())
                 });
             }
             let b = eval(base, env)?;

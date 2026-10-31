@@ -63,9 +63,9 @@ clip (20.00, 20.00) 400.00x150.00
   rect (320.00, 122.10) 100.00x25.40 #3f3f3f mat=2 elev=1.00 bevel=2.00
   rect (20.00, 148.00) 400.00x22.00 #3f3f3f mat=2 elev=1.00 bevel=2.00
   rect (23.00, 152.00) 30.00x14.00 #1c5168 mat=5 emit=(0.16 1.15 1.95) r=2.00 elev=2.00 from=1.00 bevel=1.50 #id
-  text (23.00, 152.00) 30.00x14.00 "MAIN" size=4.00 w=700 #343434 elev=2.00 from=2.00
+  text (23.00, 152.00) 30.00x14.00 "MAIN" size=4.00 w=700 #343434 mat=3 elev=2.00 from=2.00
   rect (54.00, 152.00) 30.00x14.00 #2b2b31 mat=2 r=2.00 elev=2.00 from=1.00 bevel=1.50 #id
-  text (54.00, 152.00) 30.00x14.00 "CONFIG" size=4.00 w=700 #9898a8 elev=2.00 from=2.00
+  text (54.00, 152.00) 30.00x14.00 "CONFIG" size=4.00 w=700 #9898a8 mat=3 elev=2.00 from=2.00
   rect (85.00, 152.00) 30.00x14.00 #2b2b31 mat=2 r=2.00 elev=2.00 from=1.00 bevel=1.50 #id
-  text (85.00, 152.00) 30.00x14.00 "FX" size=4.00 w=700 #9898a8 elev=2.00 from=2.00
+  text (85.00, 152.00) 30.00x14.00 "FX" size=4.00 w=700 #9898a8 mat=3 elev=2.00 from=2.00
 end-clip

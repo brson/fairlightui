@@ -96,25 +96,27 @@ same ones.
 
 ## 2. The shape of a document
 
-Six top-level blocks. All are optional except `scene`:
+Eight kinds of thing at the top level. All are optional except `scene`:
 
 ```text
+use "file.fui" as name  // a component, used as the element `name` (§13)
 lighting { … }          // the rig
 materials { … }         // extra entries in the material table
 palette { … }           // named finishes
 model { … }             // the state this document owns
+props { … }             // what a caller may pass, used as a component (§13)
 let name = expr         // a document-level binding, any number of them
 scene { size = (W, H); … }
 ```
 
-A second `scene` is an error. A repeated `lighting`, `materials`, `palette` or
-`model` block **merges** into the first, and a name written twice takes the
+A second `scene` is an error. A repeated `lighting`, `materials`, `palette`,
+`model` or `props` block **merges** into the first, and a name written twice takes the
 last — so a document may set a few rig fields near what they affect and the
 rest at the top, and the two are one rig.
 
 Order does not matter to the parser, but the evaluator has one: `materials`
-resolves once at load, then `model`'s initial values, then `palette`, then the
-`let`s in the order written, then `lighting`, then the tree. A palette entry can
+resolves once at load, then `model`'s initial values, then `palette`, then
+`props`, then the `let`s in the order written, then `lighting`, then the tree. A palette entry can
 read the model; a `let` can read the palette and any earlier `let`.
 
 Comments are `//` to end of line and `/* */`.
@@ -881,21 +883,120 @@ property is a better answer than a frame from thirty seconds ago.
 
 ---
 
-## 13. What the language does not have
+## 13. Components
 
-No user-defined components, no functions of your own, no imports, no
-gradients (a finish's `albedo` is one colour), no per-corner radii, no text
-overflow or elision, and no animation beyond `t` with `sin` and `cos`. A
-document is a *view*; anything that wants more belongs in Rust, computed into
-the model before the document sees it.
+A component is a document that another document uses as an element. Nothing
+marks a file as one: `uilib/button.fui` opens in the viewer on its own, and is
+also what this does:
 
-The one that will bite a component library first is imports: two documents
-cannot share a `lighting` block or a `palette`, so a per-control file either
-repeats the rig or is scaffolding for looking at that control alone.
+```fui
+use "../uilib/button.fui" as toolbar_button
+
+scene {
+  size = (200px, 40px)
+  row { toolbar_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" } }
+}
+```
+
+`use` goes at the top level. The path is relative to the file that says it,
+and the name after `as` is the element. A name a built-in already has is
+refused, so replacing `button` is a change somebody made on purpose. Each file
+is loaded once however many files use it, and a file that ends up using
+itself is refused with the chain that does it.
+
+**The interface is two blocks.** `props` holds values and `model` holds
+places:
+
+```fui
+props {
+  label = "OK"
+  value = 1
+  active = model.slot == value
+}
+
+model {
+  slot = 0
+}
+```
+
+A prop is a `let` the caller may override. Inside the component it is a bare
+name, as a `let` is (`content = label`), and its default may read the model
+and the props above it. A model slot is state. Passed a place --
+`slot = model.fresh`, or `model[p.slot]` -- it reads and writes the caller's
+slot. Not passed, it is the instance's own, starting at its default. Passing a
+model slot a plain value is a mistake, said as one.
+
+An instance takes `id`, the props and the model slots, and nothing else: no
+`w`, no `grow`, which is the rule a widget is under. A component that wants
+sizing from outside declares it as a prop, as `nonogram/clue.fui` does with
+`w` and `h`.
+
+**What travels.** The component's palette, materials, props and `let`s go with
+it, and nothing of the caller's reaches in except through an argument; `theme`
+and `t` are everyone's. Its `lighting` and its `scene`'s `size` and `finish`
+are for opening it alone, and are ignored when it is used: one picture has one
+rig. Materials join the scene's one table, so two files cannot both define a
+`chrome`.
+
+**Ids and state are scoped by `id`.** Inside an instance with `id = fresh`, the
+control written `id = hit` is `fresh/hit`, which is the id a test presses or a
+host routes. Paths nest: a choice whose id is `level[2]`, holding a button
+whose id is `pick`, has its control at `level[2]/pick/hit`. The instance's own
+slots are in the one model under the same path, `fresh/slot`, which is where a
+Rust host reads them. An instance with state of its own must have an `id`,
+since that is where the state is kept; one with none -- a layout component, or
+one with every slot passed -- may go without.
+
+**`children`** is where a component puts its caller's body, built in the
+caller's scope:
+
+```fui
+// setting.fui
+props { label = "SIZE" }
+scene {
+  size = (420px, 28px)
+  row {
+    gap = 12px
+    row { w = 80px; h = 28px; align = center; text { content = label } }
+    column { gap = 12px; children }
+  }
+}
+
+// and where it is used
+setting { label = "LEVEL"; row { for (i, name) in levels { choice { … } } } }
+```
+
+A mistake in a component is reported against the component's file. Every host
+that watches a document for edits watches every file it uses, so saving
+`button.fui` redraws everything with a button in it.
+
+**Rust behind a component.** A host can put a controller behind every
+instance of a component file: `hosted.control("board.fui", |path| …)`. It is
+made when an instance with an `id` is first drawn, writes the instance's state
+before that frame is shown, and hears every intent on a control inside the
+instance. It reads and writes the instance's own slots by their short names,
+through a `Scope`. See `botdocs/proposal-components.md` for the details.
+
+`uilib/` is where shared components live. A component there that stands in
+for a Rust widget is held to it by `crates/fairlightui-lang/tests/uilib.rs`,
+which builds both and compares what they draw.
 
 ---
 
-## 14. Where the worked examples are
+## 14. What the language does not have
+
+No functions of your own, no gradients (a finish's `albedo` is one colour), no
+per-corner radii, no text overflow or elision, and no animation beyond `t` with
+`sin` and `cos`. A document is a *view*; anything that wants more belongs in
+Rust, computed into the model before the document sees it.
+
+Components are files and only files: there is no way to define a small one
+inside the document that uses it. See `botdocs/proposal-components.md` for
+that and for what else is not done yet.
+
+---
+
+## 15. Where the worked examples are
 
 `crates/fairlightui-lang/examples/`:
 

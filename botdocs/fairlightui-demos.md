@@ -96,7 +96,10 @@ Three worked examples:
   clues, the cells, which lines are satisfied -- and reads back what a click
   wrote. The document reloads on save and the game keeps its place, because
   the state is the Rust side's. Settings live on an OPTIONS screen, which is
-  an `if` on a slot only the document reads. `NONOGRAM_SEED=7` fixes the puzzle and
+  an `if` on a slot only the document reads. The board is built of components:
+  the buttons are `uilib/button.fui`, and `setting.fui`, `choice.fui` and
+  `clue.fui` beside the document are its settings rows, their choices and its
+  clues, each of which opens in the viewer on its own. `NONOGRAM_SEED=7` fixes the puzzle and
   `NONOGRAM_SIZE=5`, `NONOGRAM_LEVEL=hard` and `NONOGRAM_PICTURE=pipes` the
   starting size, level and picture. Its unit tests run with the suite
   (`test = true` in the manifest), and play a game through the real router.

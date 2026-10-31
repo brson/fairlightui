@@ -663,7 +663,9 @@ pub fn toolbar_button(
         profile: Profile::Bevel(1.5),
         ..Relief::FLAT
     };
-    let fg = if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL };
+    // Painted, as the theme pairs every colour, so the button in
+    // `uilib/button.fui` can say `theme.text_label` and draw this.
+    let fg = theme::reflective(if active { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL }, material::PAINT);
     b.child(
         Node::rounded(Style::stack().size(60.0 * s, 28.0 * s), face, 4.0 * s)
             .id(id)
