@@ -83,11 +83,15 @@ Three worked examples:
 - **`examples/nonogram/`** -- a 10x10 or 5x5 nonogram with a generated puzzle
   per game, and the third shape a demo can take: Rust for what a document
   cannot say, a `.fui` for everything drawn. `pattern.rs` draws grids of the
-  chosen picture (random cells, shapes, noise blobs, or mirrored rows), and
+  chosen picture (random cells, shapes, noise blobs, smoothed caves, Truchet
+  tiles, or a mirror image with a few cells changed; mazes were tried and are
+  always easy), and
   `puzzle.rs` keeps one whose solve, which proves the answer unique, grades at
   the chosen level: easy needs only sliding runs within a line, medium every
   placement of a line's runs, hard a few suppositions refuted by line logic,
-  and expert four or more at 10x10 (two at 5x5); `main.rs` hosts `nonogram.fui` against a model it writes -- the
+  and expert four or more at 10x10 (two at 5x5). A picture offers only the
+  levels it reaches in at least one draw in two thousand, and the rest are
+  drawn dim; `main.rs` hosts `nonogram.fui` against a model it writes -- the
   clues, the cells, which lines are satisfied -- and reads back what a click
   wrote. The document reloads on save and the game keeps its place, because
   the state is the Rust side's. Settings live on an OPTIONS screen, which is

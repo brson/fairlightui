@@ -125,6 +125,7 @@ impl Game {
         model.set("n", Value::num(self.size() as f32));
         model.set("level", Value::num(self.tier as u8 as f32));
         model.set("pattern", Value::num(self.pattern as u8 as f32));
+        model.set("offered", list(Tier::ALL.into_iter().map(|t| Value::Bool(self.pattern.offers(self.size(), t)))));
         model.set("marking", Value::Bool(self.marking));
         model.set("fresh", Value::num(0.0));
         model.set("clear", Value::num(0.0));
@@ -157,6 +158,13 @@ impl Game {
         drop(hosted);
 
         if fresh || size != n || tier != self.tier || pattern != self.pattern {
+            // A level the new picture or size does not offer becomes the
+            // nearest one it does, and the buttons show the change.
+            let tier = Tier::ALL
+                .into_iter()
+                .filter(|&t| pattern.offers(size, t))
+                .min_by_key(|&t| ((t as i32 - tier as i32).abs(), t))
+                .expect("every picture offers easy");
             self.fresh(size, tier, pattern);
         } else if clear {
             self.history.push(std::mem::replace(&mut self.cells, vec![vec![EMPTY; n]; n]));
@@ -246,9 +254,12 @@ fn main() {
         Ok("random") | Err(_) => Pattern::Random,
         Ok("shapes") => Pattern::Shapes,
         Ok("blobs") => Pattern::Blobs,
+        Ok("caves") => Pattern::Caves,
+        Ok("truchet") => Pattern::Truchet,
         Ok("mirror") => Pattern::Mirror,
-        Ok(_) => panic!("NONOGRAM_PICTURE is random, shapes, blobs or mirror"),
+        Ok(_) => panic!("NONOGRAM_PICTURE is random, shapes, blobs, caves, truchet or mirror"),
     };
+    assert!(pattern.offers(n, tier), "{pattern:?} is not offered at {tier:?} on {n}x{n}");
     fairlightui_view::run(Game::new(path, seed, n, tier, pattern));
 }
 
@@ -485,10 +496,25 @@ mod tests {
         let mut g = game(10);
         let mut ui = Ui::new();
         click(&mut g, &mut ui, Id::new("options"));
-        click(&mut g, &mut ui, Id::new("picture").indexed(3));
-        assert_eq!(g.pattern, Pattern::Mirror);
+        for (i, pattern) in Pattern::ALL.into_iter().enumerate() {
+            click(&mut g, &mut ui, Id::new("picture").indexed(i));
+            assert_eq!(g.pattern, pattern);
+        }
+    }
+
+    #[test]
+    fn a_level_the_picture_does_not_offer_moves_to_the_nearest_and_cannot_be_chosen() {
+        let mut g = game(10);
+        let mut ui = Ui::new();
+        click(&mut g, &mut ui, Id::new("options"));
         assert_eq!(g.tier, Tier::Medium);
-        assert!(g.puzzle.solution.iter().all(|row| row.iter().eq(row.iter().rev())));
+        let truchet = Pattern::ALL.iter().position(|&p| p == Pattern::Truchet).unwrap();
+        click(&mut g, &mut ui, Id::new("picture").indexed(truchet));
+        assert_eq!(g.pattern, Pattern::Truchet);
+        // Easy and hard are as near as each other, and the easier wins.
+        assert_eq!(g.tier, Tier::Easy);
+        assert!(!drawn(&g, Id::new("level").indexed(Tier::Medium as usize)));
+        assert!(drawn(&g, Id::new("level").indexed(Tier::Hard as usize)));
     }
 
     fn drawn(g: &Game, id: Id) -> bool {

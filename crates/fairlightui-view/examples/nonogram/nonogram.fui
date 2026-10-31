@@ -23,7 +23,9 @@
 // screen is showing is the document's own business, and the game never reads
 // it. The size buttons write `n`, the level buttons `level`, from 0 for easy
 // to 3 for expert, and the picture buttons `pattern`, and the game answers
-// any of them with a new puzzle. The file is reloaded when it is saved, and the game keeps its place.
+// any of them with a new puzzle. Not every picture comes at every level, and
+// `offered` says which levels the current one does; the rest are drawn dim
+// and cannot be pressed. The file is reloaded when it is saved, and the game keeps its place.
 
 lighting {
   key_azimuth = -25deg; key_elevation = 55deg; key_intensity = 1.05
@@ -54,6 +56,7 @@ model {
   n = 10
   level = 1
   pattern = 0
+  offered = [true, true, true, true]
   marking = false
   fresh = 0
   clear = 0
@@ -62,6 +65,9 @@ model {
 }
 
 let cell = 30px
+// The options' buttons sit in slots of one width, so their rows line up.
+let slot = 64px
+let pictures = ["RANDOM", "SHAPES", "BLOBS", "CAVES", "TRUCHET", "MIRROR"]
 // A line of `n` holds at most half that many runs, rounded up, and the clue
 // strips are sized for that many numbers.
 let clue_w = if model.n == 5 { 56px } else { 84px }
@@ -104,7 +110,10 @@ scene {
             text { content = "SIZE"; size = 13px; weight = 700; finish = theme.text_label }
           }
           for k in [5, 10] {
-            button { id = size[k]; bind = model.n; value = k; label = format(k, "x", k) }
+            row {
+              w = slot; justify = center
+              button { id = size[k]; bind = model.n; value = k; label = format(k, "x", k) }
+            }
           }
         }
         row {
@@ -114,17 +123,36 @@ scene {
             text { content = "LEVEL"; size = 13px; weight = 700; finish = theme.text_label }
           }
           for (i, name) in ["EASY", "MEDIUM", "HARD", "EXPERT"] {
-            button { id = level[i]; bind = model.level; value = i; label = name }
+            row {
+              w = slot; justify = center
+              if model.offered[i] {
+                button { id = level[i]; bind = model.level; value = i; label = name }
+              } else {
+                text { content = name; size = 9px; tracking = 1px; finish = theme.text_label; dim = 0.35 }
+              }
+            }
           }
         }
         row {
-          gap = 12px; align = center
+          gap = 12px
           row {
-            w = 80px
+            w = 80px; h = 28px; align = center
             text { content = "PICTURE"; size = 13px; weight = 700; finish = theme.text_label }
           }
-          for (i, name) in ["RANDOM", "SHAPES", "BLOBS", "MIRROR"] {
-            button { id = picture[i]; bind = model.pattern; value = i; label = name }
+          column {
+            gap = 12px
+            for r in [0, 1] {
+              row {
+                gap = 12px
+                for c in [0, 1, 2] {
+                  let i = r * 3 + c
+                  row {
+                    w = slot; justify = center
+                    button { id = picture[i]; bind = model.pattern; value = i; label = pictures[i] }
+                  }
+                }
+              }
+            }
           }
         }
       }

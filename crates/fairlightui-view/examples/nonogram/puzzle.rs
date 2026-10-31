@@ -37,6 +37,7 @@ pub struct Puzzle {
 impl Puzzle {
     /// An `n` by `n` puzzle drawn from `pattern`, with exactly one solution, graded `tier`.
     pub fn generate(n: usize, tier: Tier, pattern: Pattern, rng: &mut impl Rng) -> Puzzle {
+        assert!(pattern.offers(n, tier), "{pattern:?} is not offered at {tier:?} on {n}x{n}");
         loop {
             let p = Puzzle::from_solution(pattern.draw(n, tier.density(), rng));
             // Most sparse candidates are ambiguous, and searching shows that
@@ -418,7 +419,7 @@ mod tests {
         let mut rng = Pcg64::seed_from_u64(7);
         for n in [5, 10] {
             for tier in Tier::ALL {
-                for pattern in Pattern::ALL {
+                for pattern in Pattern::ALL.into_iter().filter(|p| p.offers(n, tier)) {
                     let p = Puzzle::generate(n, tier, pattern, &mut rng);
                     assert_eq!(p.size(), n);
                     let graded = grade(&p.rows, &p.cols, Tier::Expert);

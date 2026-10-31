@@ -3,14 +3,20 @@
 //! Each pattern is a family of random grids with a character of its own. The
 //! generator draws from one until a grid grades as asked, so a puzzle is always
 //! exactly the picture drawn: nothing is flipped afterwards to make it unique.
-//! Smooth pictures, shapes and blobs, have long runs that pin their lines down,
-//! so they are nearly always unique and nearly always easy; a hard one is a
-//! rare draw. Mirrored grids are hard far more often than random ones.
+//! Smooth pictures, shapes, blobs and caves, have long runs that pin their
+//! lines down, so they are nearly always unique and nearly always easy; a
+//! hard one is a rare draw. Truchet tiles are the opposite: their cells touch
+//! at corners, which leaves a line open to more than one reading, and a third
+//! of them are hard.
+//!
+//! Mazes were tried and dropped. Whether on a lattice or grown pixel by pixel,
+//! with loops or without, their corridors pin the board down so firmly that
+//! nearly every one is easy.
 
 use rmx::rand::Rng;
 use rmx::rand::RngExt as _;
 
-use crate::puzzle::Grid;
+use crate::puzzle::{Grid, Tier};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pattern {
@@ -20,12 +26,38 @@ pub enum Pattern {
     Shapes,
     /// Smooth noise cut at a level, which leaves islands.
     Blobs,
-    /// Random cells, each row reflected about the middle.
+    /// Random cells smoothed by their neighbours, which leaves ragged chambers.
+    Caves,
+    /// A 2x2 motif, each tile of it turned at random, which weaves lines.
+    Truchet,
+    /// Random cells reflected left to right or turned half around, then a few
+    /// cells changed.
+    ///
+    /// Perfect symmetry lets a player solve half the board and copy it, and
+    /// its clues read the same both ways. The changed cells look like the
+    /// picture's own irregularity, and spoil the copy.
     Mirror,
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 4] = [Pattern::Random, Pattern::Shapes, Pattern::Blobs, Pattern::Mirror];
+    pub const ALL: [Pattern; 6] =
+        [Pattern::Random, Pattern::Shapes, Pattern::Blobs, Pattern::Caves, Pattern::Truchet, Pattern::Mirror];
+
+    /// Whether drawing this pattern at `n` by `n` finds `tier` often enough to offer it.
+    ///
+    /// A level is offered where at least one draw in two thousand grades as
+    /// it, which a debug build finds in well under a second. The exceptions
+    /// were measured over 20,000 draws of each: the smooth pictures are rarely
+    /// medium, since what sliding cannot settle in them usually takes a
+    /// supposition, and Truchet tiles almost never are.
+    pub fn offers(self, n: usize, tier: Tier) -> bool {
+        use Pattern::*;
+        use Tier::*;
+        !matches!(
+            (self, n, tier),
+            (Shapes, 5, Expert) | (Blobs, _, Medium) | (Blobs, 10, Expert) | (Caves, 5, Medium | Expert) | (Truchet, 10, Medium)
+        )
+    }
 
     /// An `n` by `n` grid, where `density` is used by the patterns made of independent cells.
     pub fn draw(self, n: usize, density: f64, rng: &mut impl Rng) -> Grid {
@@ -33,15 +65,88 @@ impl Pattern {
             Pattern::Random => (0..n).map(|_| (0..n).map(|_| rng.random_bool(density)).collect()).collect(),
             Pattern::Shapes => shapes(n, rng),
             Pattern::Blobs => blobs(n, rng),
-            Pattern::Mirror => (0..n)
-                .map(|_| {
-                    let half: Vec<bool> = (0..n.div_ceil(2)).map(|_| rng.random_bool(density)).collect();
-                    // An odd row's middle cell is its own reflection.
-                    half.iter().chain(half.iter().rev().skip(n % 2)).copied().collect()
-                })
-                .collect(),
+            Pattern::Caves => caves(n, rng),
+            Pattern::Truchet => truchet(n, rng),
+            Pattern::Mirror => mirror(n, density, rng),
         }
     }
+}
+
+fn caves(n: usize, rng: &mut impl Rng) -> Grid {
+    let density = rng.random_range(0.45..0.6);
+    let mut g: Grid = (0..n).map(|_| (0..n).map(|_| rng.random_bool(density)).collect()).collect();
+    for _ in 0..rng.random_range(1..4) {
+        let before = g.clone();
+        for (y, row) in g.iter_mut().enumerate() {
+            for (x, cell) in row.iter_mut().enumerate() {
+                // Beyond the edge counts as empty, so caves open onto it
+                // rather than walling it.
+                let filled = (y.saturating_sub(1)..(y + 2).min(n))
+                    .flat_map(|yy| (x.saturating_sub(1)..(x + 2).min(n)).map(move |xx| (yy, xx)))
+                    .filter(|&(yy, xx)| (yy, xx) != (y, x) && before[yy][xx])
+                    .count();
+                if filled >= 5 {
+                    *cell = true;
+                } else if filled <= 2 {
+                    *cell = false;
+                }
+            }
+        }
+    }
+    g
+}
+
+fn truchet(n: usize, rng: &mut impl Rng) -> Grid {
+    const MOTIFS: [[[bool; 2]; 2]; 3] = [
+        [[true, false], [false, true]],
+        [[true, true], [true, false]],
+        [[true, false], [false, false]],
+    ];
+    let motif = MOTIFS[rng.random_range(0..MOTIFS.len())];
+    let mut g = vec![vec![false; n]; n];
+    // Tiles cover an odd board's last row and column with their first half.
+    for ty in 0..n.div_ceil(2) {
+        for tx in 0..n.div_ceil(2) {
+            let turn = rng.random_range(0..4);
+            for v in 0..2 {
+                for u in 0..2 {
+                    let (y, x) = (ty * 2 + v, tx * 2 + u);
+                    if y < n && x < n {
+                        let (a, b) = match turn {
+                            0 => (v, u),
+                            1 => (1 - u, v),
+                            2 => (1 - v, 1 - u),
+                            _ => (u, 1 - v),
+                        };
+                        g[y][x] = motif[a][b];
+                    }
+                }
+            }
+        }
+    }
+    g
+}
+
+fn mirror(n: usize, density: f64, rng: &mut impl Rng) -> Grid {
+    let mut g: Grid = (0..n)
+        .map(|_| {
+            let half: Vec<bool> = (0..n.div_ceil(2)).map(|_| rng.random_bool(density)).collect();
+            // An odd row's middle cell is its own reflection.
+            half.iter().chain(half.iter().rev().skip(n % 2)).copied().collect()
+        })
+        .collect();
+    if rng.random_bool(0.5) {
+        // Turned half around instead: the bottom half is the top, rotated.
+        for y in n.div_ceil(2)..n {
+            g[y] = g[n - 1 - y].iter().rev().copied().collect();
+        }
+    }
+    // Three to six changes at 10x10, and in proportion to the side.
+    for _ in 0..rng.random_range(n * 3 / 10..=n * 6 / 10) {
+        let (y, x) = (rng.random_range(0..n), rng.random_range(0..n));
+        g[y][x] = !g[y][x];
+    }
+    g
 }
 
 /// A few shapes, drawn again until they fill at least a quarter of the grid.
@@ -130,12 +235,28 @@ mod tests {
     }
 
     #[test]
-    fn mirrored_rows_read_the_same_both_ways() {
+    fn a_mirror_is_symmetric_but_for_a_few_cells() {
         let mut rng = Pcg64::seed_from_u64(2);
         for n in [5, 10] {
-            for row in Pattern::Mirror.draw(n, 0.5, &mut rng) {
-                assert!(row.iter().eq(row.iter().rev()), "{row:?}");
+            for _ in 0..100 {
+                let g = Pattern::Mirror.draw(n, 0.5, &mut rng);
+                let off = |f: &dyn Fn(usize, usize) -> bool| (0..n).flat_map(|y| (0..n).map(move |x| (y, x))).filter(|&(y, x)| !f(y, x)).count();
+                let mirrored = off(&|y, x| g[y][x] == g[y][n - 1 - x]);
+                let turned = off(&|y, x| g[y][x] == g[n - 1 - y][n - 1 - x]);
+                // Each changed cell spoils itself and its partner.
+                assert!(mirrored.min(turned) <= 2 * n * 6 / 10, "{g:?}");
             }
+        }
+    }
+
+    #[test]
+    fn truchet_tiles_are_turns_of_one_motif() {
+        let mut rng = Pcg64::seed_from_u64(4);
+        for _ in 0..100 {
+            let g = Pattern::Truchet.draw(10, 0.5, &mut rng);
+            let tiles: Vec<usize> =
+                (0..25).map(|t| (0..4).filter(|&i| g[t / 5 * 2 + i / 2][t % 5 * 2 + i % 2]).count()).collect();
+            assert!(tiles.iter().all(|&k| k == tiles[0]), "{g:?}");
         }
     }
 }
