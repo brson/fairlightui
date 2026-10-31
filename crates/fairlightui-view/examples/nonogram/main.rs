@@ -16,6 +16,7 @@
 
 mod pattern;
 mod puzzle;
+mod wfc;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -257,7 +258,9 @@ fn main() {
         Ok("caves") => Pattern::Caves,
         Ok("truchet") => Pattern::Truchet,
         Ok("mirror") => Pattern::Mirror,
-        Ok(_) => panic!("NONOGRAM_PICTURE is random, shapes, blobs, caves, truchet or mirror"),
+        Ok("pipes") => Pattern::Pipes,
+        Ok("circuit") => Pattern::Circuit,
+        Ok(_) => panic!("NONOGRAM_PICTURE is random, shapes, blobs, caves, truchet, mirror, pipes or circuit"),
     };
     assert!(pattern.offers(n, tier), "{pattern:?} is not offered at {tier:?} on {n}x{n}");
     fairlightui_view::run(Game::new(path, seed, n, tier, pattern));

@@ -9,6 +9,13 @@
 //! at corners, which leaves a line open to more than one reading, and a third
 //! of them are hard.
 //!
+//! Pipes and circuits are drawn by wave function collapse from the samples
+//! below, and of every sample tried these were the two that reach every level
+//! at 10x10. The lesson of the rest generalizes: long connected structure
+//! (roads, spirals) pins a board down and is easy, small separate pieces
+//! (tetrominoes, dashes) slide and are ambiguous, and thin lines that turn
+//! and end are between the two. At 5x5 every sample is mostly easy.
+//!
 //! Mazes were tried and dropped. Whether on a lattice or grown pixel by pixel,
 //! with loops or without, their corridors pin the board down so firmly that
 //! nearly every one is easy.
@@ -16,7 +23,10 @@
 use rmx::rand::Rng;
 use rmx::rand::RngExt as _;
 
+use std::sync::OnceLock;
+
 use crate::puzzle::{Grid, Tier};
+use crate::wfc::Wfc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pattern {
@@ -37,11 +47,65 @@ pub enum Pattern {
     /// its clues read the same both ways. The changed cells look like the
     /// picture's own irregularity, and spoil the copy.
     Mirror,
+    /// Thin pipes that turn and end, in the style of `PIPES`.
+    Pipes,
+    /// Traces and pads, in the style of `CIRCUIT`.
+    Circuit,
+}
+
+/// Pipes, learned in 3x3 windows; at 2x2 they are easier and less often expert.
+const PIPES: &str = "
+    ............
+    .#####......
+    .#...#..###.
+    .#...####.#.
+    .###......#.
+    ...#..#####.
+    ...#..#.....
+    .###..#.##..
+    .#....###...
+    .#..........
+    .######.....
+    ............
+";
+
+/// A circuit board, learned in 2x2 windows; at 3x3 two thirds of draws are ambiguous.
+const CIRCUIT: &str = "
+    ............
+    .##.....##..
+    .##.....#...
+    ..#######...
+    .........#..
+    .###.....#..
+    ...#..####..
+    ...#..#.....
+    .###..#..##.
+    ......####..
+    .##.........
+    ............
+";
+
+fn pipes() -> &'static Wfc {
+    static WFC: OnceLock<Wfc> = OnceLock::new();
+    WFC.get_or_init(|| Wfc::learn(PIPES, 3))
+}
+
+fn circuit() -> &'static Wfc {
+    static WFC: OnceLock<Wfc> = OnceLock::new();
+    WFC.get_or_init(|| Wfc::learn(CIRCUIT, 2))
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 6] =
-        [Pattern::Random, Pattern::Shapes, Pattern::Blobs, Pattern::Caves, Pattern::Truchet, Pattern::Mirror];
+    pub const ALL: [Pattern; 8] = [
+        Pattern::Random,
+        Pattern::Shapes,
+        Pattern::Blobs,
+        Pattern::Caves,
+        Pattern::Truchet,
+        Pattern::Mirror,
+        Pattern::Pipes,
+        Pattern::Circuit,
+    ];
 
     /// Whether drawing this pattern at `n` by `n` finds `tier` often enough to offer it.
     ///
@@ -55,7 +119,12 @@ impl Pattern {
         use Tier::*;
         !matches!(
             (self, n, tier),
-            (Shapes, 5, Expert) | (Blobs, _, Medium) | (Blobs, 10, Expert) | (Caves, 5, Medium | Expert) | (Truchet, 10, Medium)
+            (Shapes, 5, Expert)
+                | (Blobs, _, Medium)
+                | (Blobs, 10, Expert)
+                | (Caves, 5, Medium | Expert)
+                | (Truchet, 10, Medium)
+                | (Pipes, 5, Expert)
         )
     }
 
@@ -68,6 +137,8 @@ impl Pattern {
             Pattern::Caves => caves(n, rng),
             Pattern::Truchet => truchet(n, rng),
             Pattern::Mirror => mirror(n, density, rng),
+            Pattern::Pipes => pipes().draw(n, rng),
+            Pattern::Circuit => circuit().draw(n, rng),
         }
     }
 }

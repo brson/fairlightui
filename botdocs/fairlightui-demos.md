@@ -84,8 +84,9 @@ Three worked examples:
   per game, and the third shape a demo can take: Rust for what a document
   cannot say, a `.fui` for everything drawn. `pattern.rs` draws grids of the
   chosen picture (random cells, shapes, noise blobs, smoothed caves, Truchet
-  tiles, or a mirror image with a few cells changed; mazes were tried and are
-  always easy), and
+  tiles, a mirror image with a few cells changed, or pipes and circuits drawn
+  by wave function collapse, `wfc.rs`, from small ASCII samples; mazes and
+  Life-like automata were tried and dropped), and
   `puzzle.rs` keeps one whose solve, which proves the answer unique, grades at
   the chosen level: easy needs only sliding runs within a line, medium every
   placement of a line's runs, hard a few suppositions refuted by line logic,
@@ -96,7 +97,7 @@ Three worked examples:
   wrote. The document reloads on save and the game keeps its place, because
   the state is the Rust side's. Settings live on an OPTIONS screen, which is
   an `if` on a slot only the document reads. `NONOGRAM_SEED=7` fixes the puzzle and
-  `NONOGRAM_SIZE=5`, `NONOGRAM_LEVEL=hard` and `NONOGRAM_PICTURE=blobs` the
+  `NONOGRAM_SIZE=5`, `NONOGRAM_LEVEL=hard` and `NONOGRAM_PICTURE=pipes` the
   starting size, level and picture. Its unit tests run with the suite
   (`test = true` in the manifest), and play a game through the real router.
 

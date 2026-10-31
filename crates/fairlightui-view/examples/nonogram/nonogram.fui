@@ -67,7 +67,7 @@ model {
 let cell = 30px
 // The options' buttons sit in slots of one width, so their rows line up.
 let slot = 64px
-let pictures = ["RANDOM", "SHAPES", "BLOBS", "CAVES", "TRUCHET", "MIRROR"]
+let pictures = ["RANDOM", "SHAPES", "BLOBS", "CAVES", "TRUCHET", "MIRROR", "PIPES", "CIRCUIT"]
 // A line of `n` holds at most half that many runs, rounded up, and the clue
 // strips are sized for that many numbers.
 let clue_w = if model.n == 5 { 56px } else { 84px }
@@ -144,8 +144,8 @@ scene {
             for r in [0, 1] {
               row {
                 gap = 12px
-                for c in [0, 1, 2] {
-                  let i = r * 3 + c
+                for c in [0, 1, 2, 3] {
+                  let i = r * 4 + c
                   row {
                     w = slot; justify = center
                     button { id = picture[i]; bind = model.pattern; value = i; label = pictures[i] }
