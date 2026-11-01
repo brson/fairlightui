@@ -1,18 +1,34 @@
-# A sidebar for the viewer: the rig, the shading, and the zoom
-
 > **Built**, in the five stages §12 stages, and what it turned out to be is in
 > `fairlightui-progress.md` under "The viewer has a control surface". Four
 > things this document got wrong or left out, recorded here rather than edited
-> away: **every size in §2 and §7 is too small by half** -- they were taken
-> from `fairlightui-widgets`, which is to say from the compressor, and a plugin
-> panel packed to fit is not a tool's chrome (`SIDEBAR_W` is 320 and there is a
-> `--ui-scale` on top of it); a stack does not size to its children, so every panel in the sidebar
-> has to state its height; the `--layers`/`--rig` overrides needed a value of
-> their own (`RigFlags`) because the headless path has no sidebar to hold state
-> in, which §9 assumed away; and the design did not notice that
-> `Compose::Over`'s answer about premultiplication was already a live bug in
-> `view::composited` until the code was written. §13's open questions are still
-> open.
+> away: **every size it gives the sidebar (§2, §4.1, §5.4, §7) is too small by
+> half** -- they were taken from `fairlightui-widgets`, which is to say from
+> the compressor, and a plugin panel packed to fit is not a tool's chrome (the
+> sidebar is 320 wide, `Metrics::w` in `inspector.rs`, there is a `--ui-scale`
+> on top of it, and neither `SIDEBAR_W` nor `MIN_H` exists: the minimum height
+> is derived from the tallest page, `Metrics::min_h`, rather than declared); a
+> stack does not size to its children, so every panel in the sidebar has to
+> state its height; the `--layers`/`--rig` overrides needed a value of their
+> own (`RigFlags`) because the headless path has no sidebar to hold state in,
+> which §9 assumed away; and the design did not notice that `Compose::Over`'s
+> answer about premultiplication was already a live bug in `view::composited`
+> until the code was written. §13's open questions are still open.
+>
+> Checked against the code again in November, and four more, recorded the same
+> way. §1.1 and §2 count thirteen rig fields, and `Lighting` has twelve: the
+> thirteenth name in a `lighting` block is `normalize`, which §2 goes on to
+> call a button. §1.3 was wrong when it was written, since `DocumentApp`
+> already hosted a document's `model` and applied intents to it; only
+> `SceneFile` is a picture. §8's `switch` takes a `Switch` spec, with a
+> `scale`, rather than five positional arguments, the shape the crate's other
+> multi-argument widgets have. And §11 is the plan rather than the suite:
+> `the_stored_rig_follows_the_scene_until_the_source_is_the_viewer` and
+> `touching_a_slider_adopts_the_rig` are its third `fairlightui-view` test,
+> `going_back_to_the_scenes_rig_keeps_the_edits_for_the_way_back` its fourth,
+> and `the_rig_flag_reads_back_what_print_wrote` its last, while
+> `rendering_twice_into_one_target_reuses_its_attachments` and
+> `crossing_the_boundary_clears_the_hover_behind_it` -- the test §10 promises
+> the boundary's `PointerLeave` -- were never written.
 
 The viewer shows a scene and offers no opinion about it. Everything that makes
 the toolkit interesting — where the key is, how hard the creases darken, what

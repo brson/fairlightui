@@ -28,13 +28,16 @@ model { slot = 0 }                  // places: state, the instance's own unless 
 - A **prop** is a document-scope `let` the caller may override. Inside the
   component it is a bare name, as a `let` is: `content = label`. The default
   is what the viewer shows when the file is opened on its own.
-- A **model slot** is a place. `button { slot = model.fresh }` makes the
-  button's `model.slot` read and write the caller's `fresh`. A slot the caller
-  does not pass is the instance's own state, initialised from its default.
+- A **model slot** is a place. `toolbar_button { slot = model.fresh }` makes
+  the button's `model.slot` read and write the caller's `fresh`. A slot the
+  caller does not pass is the instance's own state, initialised from its
+  default.
 
 Which block a name is declared in says whether its argument is a value or an
 alias, so the call site needs no syntax for the difference. Passing a model
-slot anything but a place -- `model.x` or `model[expr]` -- is an error.
+slot anything but a whole place -- `model.x` or `model[expr]` -- is reported,
+one element of a list, `model.cells[i]`, included, and the slot stays the
+instance's own.
 
 An instance takes `id`, the component's props and its model slots, and nothing
 else. It takes no layout properties, as a widget takes none: lay out what it
@@ -43,7 +46,7 @@ is put in. A component that wants to be sized says so with a prop.
 ## 2. Using one
 
 ```fui
-use "../uilib/button.fui" as button
+use "../uilib/button.fui" as toolbar_button
 ```
 
 Top level, with the path relative to the file that says it. The alias is the
@@ -72,7 +75,8 @@ looks like. `t` is global.
 
 Materials are baked into the display list by index, so there is one table per
 scene. A component's materials are merged into it; two files defining the
-same name differently is a load error until names are namespaced.
+same name is a mistake until names are namespaced. (Planned as a load error;
+built as a warning, the first definition used. See §8.)
 
 ## 4. Identity: ids and slots
 
@@ -97,7 +101,7 @@ in the caller's scope. That is what layout components need: the nonogram's
 setting rows are
 
 ```fui
-setting { label = "SIZE"; for k in [5, 10] { slot { … } } }
+setting { label = "SIZE"; row { for k in [5, 10] { choice { … } } } }
 ```
 
 ## 6. Diagnostics and reload
@@ -111,7 +115,7 @@ edit to `button.fui` redraws everything that uses it.
 
 ## 7. Later
 
-In rough order:
+In rough order. Only the first is built; the rest stand as written.
 
 - **Rust scoped to a component.** A controller registered against a component
   file, one per instance, created when the instance first appears. (Built:
@@ -152,10 +156,12 @@ In rough order:
 
 ### Done
 
-Steps 1 to 4, as of the commit that adds this section.
+All five steps. Steps 1 to 4 came first; step 5, and how its controllers came
+to talk through `in`, `out` and `changed`, follow them, and what landed after
+that is under **Since**.
 
 - `uilib/button.fui` draws exactly what `toolbar_button` draws, lit and unlit,
-  opened alone and used as a component, held to it by
+  held and not, opened alone and used as a component, held to it by
   `crates/fairlightui-lang/tests/uilib.rs`. It needed one change on the Rust
   side: the widget painted its label with the `default` material, where the
   theme pairs every colour with `paint`, and now it does too. The two lit
@@ -166,12 +172,12 @@ Steps 1 to 4, as of the commit that adds this section.
   diagnostics, the check pass over every file, and both hosts (the viewer and
   the nonogram) reloading when any file in the graph is saved, through
   `Document::stamp`. Tests in `crates/fairlightui-lang/tests/components.rs`.
-- The nonogram's board uses the button and three components of its own,
-  `setting`, `choice` and `clue`, and draws pixel for pixel what it drew
-  before.
+- The nonogram is the button and four components of its own: `setting`,
+  `choice` and `board`, which `nonogram.fui` uses, and `clue`, which
+  `board.fui` uses. It drew pixel for pixel what it drew before.
 
-Step 5, as an API: `Controller`, `Scope` and `Hosted::control` in
-`fairlightui-lang`, tested in `components.rs`.
+Step 5: `Controller`, `Scope` and `Hosted::control` in `fairlightui-lang`,
+tested in `components.rs`, with the nonogram's game as the first real one.
 
 - `hosted.control("tally.fui", |path| Box::new(Tally::new()))` puts a
   controller behind every instance of that file with an `id`. The file is
@@ -206,10 +212,10 @@ model.offered; … }`, shows everything the board reads and writes, and the
 host's Rust names no instance paths.
 
 - **Directions.** A model slot is `in`, `out`, or unmarked for both, as
-  Slint's properties are. The check pass refuses a control bound to an `in`
+  Slint's properties are. The check pass reports a control bound to an `in`
   slot, and an `in` slot passed to an instance for a slot that instance
-  writes; `Scope::set` on one panics. An `out` slot is never delivered to its
-  own controller, which is what writes it.
+  writes, which `--strict` refuses; `Scope::set` on one panics. An `out`
+  slot is never delivered to its own controller, which is what writes it.
 - **Delivery.** `Controller::changed(scope, slot)` is called for each slot
   the instance reads that holds something new and whose last writer was not
   this controller. The document's bindings are nobody, so a board hears its
@@ -231,7 +237,31 @@ host's Rust names no instance paths.
 
 The nonogram's game is now `Board`, the controller of `board.fui`, and
 `main.rs`'s app is a host that reloads. `nonogram.fui` is the header and the
-options screen; it draws pixel for pixel what it drew before.
+options screen; it drew pixel for pixel what it drew before.
+
+### Since
+
+- **The theme block.** A document's `theme { … }` replaces entries of the
+  ten-name theme for it and every component it uses, and adds none; a
+  component's own is for opening it alone, as its `lighting` is. The Rust
+  widgets, and the default finish of a `text` or `columns` that names none,
+  still read the built-in one.
+- **One element of a list.** `bind = model.cells[i]` reads and writes element
+  `i` of `cells`, and `fill(0, 100)` declares the list, so the board's grid is
+  one slot. A component's model slot is still passed a whole slot.
+- **`pressed` and `hovered`**, true for an element with an `id` and
+  everything inside it while the pointer holds it down or is over it, which is
+  how `button.fui` sinks while held. The host hands them over before each
+  frame through `App::pointer`; they are not model state.
+
+### Not built
+
+Everything in §7 after controllers: keys for `for`, salsa across reloads
+(`parse` still builds a fresh database per call), the library -- `uilib/`
+holds `button.fui` and `knob-30.fui`, but there is no `use "uilib:button"` and
+no Rust widget has been removed -- components local to a file, and namespaced
+materials. Nor is there a way for a
+component's control to take the instance's own id (below).
 
 ### What the implementation decided that the plan did not
 

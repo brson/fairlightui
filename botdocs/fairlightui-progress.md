@@ -11,20 +11,26 @@ because it is the cheapest answer to "how big is this thing".
 
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 8680 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs, lighting rig, output transforms |
-| `fairlightui-lang` | 7780 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, diagnostics |
+| `fairlightui-core` | 9150 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs and the pointer router, lighting rig, output transforms |
+| `fairlightui-lang` | 9050 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, components and their controllers, diagnostics |
 | `fairlightui-gpu` | 3980 | wgpu renderer and shaders |
-| `fairlightui-view` | 3390 | application host, viewer binary, control sidebar, demo scene (plus a mixer example and benchmarks) |
-| `fairlightui-widgets` | 1510 | theme, materials, knob, meters, sliders, panel, button, switch |
+| `fairlightui-view` | 3670 | application host, document host, viewer binary, control sidebar, demo scene (plus examples, among them a mixer and a nonogram, and benchmarks) |
+| `fairlightui-widgets` | 1550 | theme, materials, knob, meters, sliders, panel, button, switch |
 | `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
+| `fairlightui-baseview` | 850 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
 | `fairlightui-io` | 400 | the scene file format |
 
-**688 tests, none ignored, clippy clean.** `fairlightui-core`'s
-entire default dependency tree is still one crate: taffy.
+Lines are everything under each crate's `src`, shaders included, and not its
+tests or examples. `fairlightui` and `fairlightui-cli` are left out: they are
+the workspace template's placeholders, an empty facade and a hello-world
+binary.
+
+**774 tests, none ignored, clippy clean.** `fairlightui-core`'s
+entire default dependency tree is two crates: taffy, and taffy's slotmap.
 
 The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
-a shipping UI. Nothing in the repo runs on fairlightui yet; see
+a shipping UI. Nothing that ships runs on fairlightui yet; see
 "What stands between this and a plugin" at the end.
 
 ### Exit criterion
@@ -724,6 +730,11 @@ session that a test needed mutation to prove it was testing anything.
   takes a minimum over its own segments, so the caps stay round.
 
 ## The UI description format: sketched, not built
+
+> Built since, as `fairlightui-lang` (`ee844d5`), and the viewer opens a `.fui`
+> and reloads it on save. This log has no section for that landing; the
+> language as it stands is in `fairlightui-language-primer.md`, and the
+> sections from "The front end is bcts" on record what changed after.
 
 `fairlightui-io` is a *transport* for a rendered scene, below the widget code.
 A user-facing format for describing a GUI sits **above** it, where `.slint`
@@ -2096,9 +2107,9 @@ What it buys, beyond four hundred lines of lexer deleted:
 
 - **Braces are matched once**, by a matcher that recovers. An unclosed `{` still
   yields its subtree and a stray `}` is dropped, both with a span. Nothing above
-  reads that partial tree yet -- displaying a half-typed document is §6 of
-  `botdocs/proposal-datalove-syntax.md` and still ahead -- but the tree a
-  half-typed document produces is there.
+  reads that partial tree yet -- displaying a half-typed document is the part
+  of §6 of `botdocs/proposal-datalove-syntax.md` that is still not built --
+  but the tree a half-typed document produces is there.
 - **Adjacency is read off spans.** `#3f3f3f` is a `#` glued to a word and
   `bevel(2px)` is a name glued to a parenthesis, so whitespace never has to
   reach the parser to say that two tokens touch.
@@ -2245,9 +2256,16 @@ cannot be built at all, still costs the frame -- that last row of §5's table is
 not built, because keeping an element's siblings needs the builder to unwind a
 node it has already pushed.
 
-`--strict` is what keeps the suite's teeth: it refuses everything the above
-repairs and reports all of it rather than the first, since a pass that runs
-before anything is drawn has no reason to stop early.
+> Since built, and without unwinding anything: every item recovers on its own,
+> so a container cannot fail after attaching its node, and an element that
+> cannot be built is drawn as a placeholder in its own box
+> (`build::placeholder`). Only a file that will not parse costs the frame now.
+> See landing four in §8 of `proposal-static-check.md`.
+
+`--strict` -- `Document::parse_strict` and `open_strict`, which the tests call
+and the viewer does not -- is what keeps the suite's teeth: it refuses
+everything the above repairs and reports all of it rather than the first, since
+a pass that runs before anything is drawn has no reason to stop early.
 
 One duplicate had to be fixed by a rule rather than a patch. The check pass and
 the property readers both see a bad `profile` on a branch that runs, and both
@@ -2567,6 +2585,140 @@ showcase's local `toggle` lifted verbatim, and `stacked_slider`, which is
 `config_slider` with the name and readout on a line of their own — the row form
 gives the name thirty pixels, and "BLOOM THRESHOLD" fits nowhere in that.
 
+## The editor opens in a window the plugin does not own
+
+`fairlightui-baseview` is M4a, and the one unknown the design's milestone table
+carried is closed. A wgpu surface comes out of a baseview window, the renderer
+draws into it, and `tests/renders.rs` holds what the window shows, standalone
+and nested in a parent the way a DAW nests it, to `render_to_image`'s picture
+within two levels. A frame that is all one colour fails on its own, so a blank
+reference cannot pass. `just meter` opens synth4's loudness meter in it.
+
+The handle question was no question. baseview's `platform_handle()` returns an
+owned handle on raw-window-handle 0.6 that is `Send + Sync`, which is the bound
+`create_surface` wants for a `Surface<'static>`: no translation, no unsafe. The
+0.5-against-0.6 conflict recorded at the end of this file went away when synth4
+upgraded baseview and nobody told this repository. What does differ from
+`fairlightui-view` is the host's shape: `WindowHandler` takes `&self`, so every
+piece of state is in a `Cell` or a `RefCell`; there is no event loop and no
+window to close; and `PluginApp` is declared here, because borrowing
+`fairlightui-view`'s `App` would put winit and its Wayland and X11 stacks in
+every plugin binary. `PluginApp::needs_redraw` lets an idle editor stop drawing.
+Presentation is SDR, and asks the display nothing.
+
+### A real host found four faults that reasoning had not
+
+Putting the editor in Bitwig found them, and the log line naming adapter,
+backend and size is how three of them were found without a debugger. The window
+was never shown, because `Window::create` does not map it, so it came up black
+whenever the host did not map the child itself. A swapchain that handed back no
+texture was skipped rather than reconfigured, so once a host moved the window it
+parented, every later frame was skipped too. A host's resize never reached the
+child window; `with_pending_size` is polled once a frame now. And
+`Instance::default` brought up every backend, including GLES, whose drop runs
+`eglTerminate` against the display EGL bound at startup -- under
+`WAYLAND_DISPLAY`, the host's own connection -- so closing the editor crashed
+Bitwig's engine. The viewer reaches the same fault and fixes it by drop order;
+a plugin cannot, since the host's window goes first, so the instance asks for
+the primary backends and falls back to all of them only when there are none.
+
+## Dependencies moved, and taffy's default position moved with them
+
+taffy 0.10 to 0.15, skrifa 0.49, salsa 0.28.5, bcts 0.7.1, png 0.18 and
+pollster 1.0. Only taffy needed code, and one change in it was quiet: its
+default `Position` is now CSS's `Static`, which is not a containing block, so
+an absolute child resolved against the nearest positioned ancestor instead of
+its parent. A meter fill at 100% of a 24px track came out 88px wide. Every node
+is `Relative` now, which is what `read_back` always assumed, and the
+default-property harness in `fairlightui-lang` caught it by its blind-spot count
+moving. taffy 0.15 also brings slotmap, so `fairlightui-core`'s tree is two
+crates.
+
+## A box with a payload is a button assembled by hand
+
+A bound `row`, `column` or `stack` could be made draggable with `travel`, but
+nothing made one clickable: only `button` read `value` as an activation
+payload, so a control drawn by hand could be a slider and never a button.
+`value` on a layout box is its payload now, and because it is an expression it
+may read the slot it writes, which is how one click steps a cell through three
+states. The primer has it under "A control assembled by hand".
+
+## A nonogram, generated in Rust and drawn by documents
+
+`examples/nonogram/` is the first demo split where a document cannot say
+everything. `puzzle.rs` is what the language cannot: randomness, a line solver,
+and a verdict over every cell. A grid is kept only if the solver settles it,
+which proves the answer unique, and the solver reaches for the weakest technique
+that makes progress, so the strongest it needed grades the puzzle into one of
+four levels. `pattern.rs` is what a puzzle is drawn from -- random cells,
+shapes, blobs, caves, Truchet tiles, near mirrors, and pipes and circuits by
+wave function collapse in `wfc.rs` -- and a picture that does not grade is drawn
+again rather than edited, so the puzzle is always the picture. What was learned
+is about pictures: long connected structure pins a board down and is easy,
+small separate pieces are ambiguous, and mazes were tried and dropped because
+nearly every one is easy. The documents draw the board, the clues, an options
+screen and undo, and the example's tests run with the suite and play a game
+through the real router. See `fairlightui-demos.md`.
+
+The toolkit gained three things on the way. **A right click is an intent of its
+own**, `Action::AltActivate`, under the same rule as a left click; a document
+says what it means with `alt_value`, and a FILL/MARK switch swaps the two for a
+pointer with one button. **A stroke paints a row**: a control marked `strokable`
+acts on press, each further one the drag reaches is `Action::StrokeOver`, the
+stroke keeps to the row or column it started along, and `Document::apply`
+writes a crossed cell only if it held what the first one held. And documents
+indent by two, because a nonogram cell sits fourteen levels down.
+
+## Documents can use other documents as components
+
+`use "button.fui" as toolbar_button` makes a `.fui` file an element. Its
+`props` are values the caller passes, its `model` slots are places, either the
+caller's or the instance's own under its id's path, `children` puts the caller's
+body inside, and a host reloads when any file in the graph is saved.
+`uilib/button.fui` draws what the Rust `toolbar_button` draws, and the nonogram
+is built from it and three components of its own. The design and what the
+implementation decided that it did not are in `proposal-components.md`; how to
+write one is §13 of `fairlightui-language-primer.md`.
+
+### Controllers hear the slots they read change
+
+A Rust controller sits behind each instance of a component, and a slot it is
+passed may be marked `in` or `out`. `Controller::changed` tells it when a slot
+it reads holds something it did not write last; what it writes in answer is
+delivered round by round, and controllers still answering each other after 32
+rounds panic naming the slots. The nonogram's game became `Board`, the
+controller of `board.fui`, hearing NEW, CLEAR and the options through the slots
+`nonogram.fui` passes it, and it draws pixel for pixel what it drew before.
+
+## The language reads more of the host, and says more about stacks
+
+Four smaller things, each from the nonogram and each in the primer.
+
+**A button sinks while it is held.** The router says which control the pointer
+holds, `Ui::pressed`, and `App::pointer` hands that and the hover to the app
+before each frame; a document reads them as `pressed` and `hovered`. The
+built-in button, `toolbar_button` and `uilib/button.fui` drop half a pixel while
+held, because flush lost the bevel's light and a full pixel is as deep as a
+nonogram cell.
+
+**A `theme` block replaces entries of the built-in theme**, and only replaces: a
+name outside the ten is refused with a suggestion. It travels with the scope
+into every component, so a component asks for `theme.bg_inset` as a role and
+the document using it says what that looks like. Rust widgets still read the
+built-in theme.
+
+**A control may be bound to one element of a list**, `bind = model.cells[i]`,
+and `fill(value, count)` declares a list without writing it out. The board had
+been a hundred slots its controller named and nothing declared; with those
+gone, a controller reads and writes only slots its component declares, and
+`Scope` panics on any other name.
+
+**A stack directly in a row or column with no size is a warning.** A stack takes
+no size from its children, so in a row it has no width unless it says or grows,
+and no height when the row centres it. The nonogram's title was in one and hung
+from the middle of the header. The check pass says so where the source makes it
+certain.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still
@@ -2575,7 +2727,7 @@ depends on Slint; nothing in the repo runs on fairlightui, and the compressor
 risk of adding more capability is finding out late that something structural
 does not work inside a host.
 
-Two things, and only the first is an unknown. Ambient occlusion used to be a
+Two things, and only the first was an unknown. Ambient occlusion used to be a
 third and is now ported; see below.
 
 **1. The window.** `synth4-clap/src/gui.rs` already parents a baseview window to
@@ -2593,6 +2745,12 @@ baseview upgrade §3A.3 records, left over from dropping OpenGL for wgpu. Either
 bump baseview to a rev on 0.6, or translate the handle by hand — small, but
 unsafe, and worth knowing which is needed. **Spike this before anything else:
 it is the one remaining thing that could change the plan.**
+
+> **Spiked, and it was neither.** synth4 had already moved baseview to a rev
+> on raw-window-handle 0.6, and baseview's handle goes to wgpu as it is. See
+> "The editor opens in a window the plugin does not own" above. What is left
+> of this item is synth4's side: `gui.rs` calling `fairlightui-baseview`
+> instead of Slint.
 
 **2. The CLAP adapter**, carried over from M3. `Begin`/`End` map to
 `begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot record

@@ -1,5 +1,19 @@
 # A check pass, and a document that draws anyway
 
+> **Built**, in the five landings §8 stages: `schema.rs`, `check.rs` and the
+> recovery in `props.rs` and `doc.rs`, over `diag.rs` on `bct::diagnostic`.
+> What it turned out to be is in `fairlightui-progress.md` under "The property
+> table was written down, and then it could be checked". Three things this
+> document got wrong or left out, recorded here rather than edited away:
+> **`--strict` is not a flag** -- it is `Document::parse_strict` and
+> `Document::open_strict`, which the tests call and which nothing in the viewer
+> can ask for; the rig and material tables were left out of landing two and
+> had drifted by the time a review found them (§8); and the property-scope
+> marking §5.2 puts behind a flag was not built, so a dropped property is
+> marked by its warning and nothing else. Element scope's placeholder is as
+> §5.2 describes it. The pass is one `check.rs`, now about 1300 lines rather
+> than §8's 600. §10's questions are still open.
+
 Two changes that only make sense together:
 
 1. **One pass that checks what can be checked without running the document**,
@@ -12,9 +26,9 @@ Two changes that only make sense together:
 §6 of `botdocs/proposal-datalove-syntax.md` designed the second half and
 deliberately punted the first, naming exactly what it would need: "a declared
 schema, check it once before anything is built, and let types flow through
-expressions rather than through one `match` per reader." Neither half is built.
-This proposal is both, because the schema is what gives a recovering property
-something to recover *to*.
+expressions rather than through one `match` per reader." Neither half was built
+when this was written. This proposal is both, because the schema is what gives
+a recovering property something to recover *to*.
 
 ---
 

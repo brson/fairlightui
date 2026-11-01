@@ -407,7 +407,7 @@ pub struct Semantics {
 }
 
 // Declared, never inferred. `Extent::Own` is the length only the layout knows.
-pub struct Control { pub travel: Travel, pub wheel: f32 }
+pub struct Control { pub travel: Travel, pub wheel: f32, pub stroke: bool }
 pub enum Travel { None, Vertical(Extent), Horizontal(Extent) }
 pub enum Extent { Px(f32), Own }
 ```
@@ -774,6 +774,13 @@ Consequences of the switch:
   `fallback_scale_factor`. HDR makes that upgrade a prerequisite rather than
   a nicety. It is also the right moment to revisit the `ScaleFactor(1.0)` pin
   forced by the Mesa viewport bug, since the GL path causing it is going away.
+
+  > As built: the upgrade happened in synth4 before this repository needed it.
+  > `fairlightui-baseview` pins baseview at `c36ca15`, which is on
+  > raw-window-handle 0.6, and its handle goes to wgpu's `create_surface` with
+  > no translation and no unsafe. See "The editor opens in a window the plugin
+  > does not own" in `botdocs/fairlightui-progress.md`.
+
 - The FBO-redirect hack disappears either way, since we own the surface.
 
 ### 3A.4 Working space and encoding
@@ -853,7 +860,7 @@ Small, single-purpose, permissive. No integrated vendor stack.
 
 | Layer | Crate | License | Why |
 | --- | --- | --- | --- |
-| Layout | **taffy** 0.10 | MIT | Already in our `Cargo.lock` (Slint pulls it in). Covers flex row/column, gap, padding, align, grow, %, and `position: absolute` with 4-sided inset — which is exactly the `x: inset; width: parent.width - inset*2` idiom throughout the knob and panel rims. Text measured via `compute_layout_with_measure`. |
+| Layout | **taffy** 0.15 | MIT | Already in our `Cargo.lock` (Slint pulls it in). Covers flex row/column, gap, padding, align, grow, %, and `position: absolute` with 4-sided inset — which is exactly the `x: inset; width: parent.width - inset*2` idiom throughout the knob and panel rims. Text measured via `compute_layout_with_measure`. |
 | Text shaping/layout/editing | **parley**, deferred | Apache-2.0/MIT | Shaping, line breaking, bidi, and `parley::editing`. Not yet a dependency: M2 ships one-line layout over skrifa advances, and `Shaper` is the seam parley slots into. Needed for text input. |
 | Glyph outlines | **skrifa** | Apache-2.0/MIT | Outline extraction for Slug's curve/band textures. |
 | Glyph rasterization | **Slug**, ported to WGSL | patent public domain 2026-03-17; MIT reference shaders | §2.1. `sluggrs` is an existing WGSL/wgpu port. |
@@ -890,17 +897,25 @@ crates/
                          hit-test, interactions, lighting, output transforms.
                          No GPU, no windowing, no font.
   fairlightui-io/        the scene file: display list, materials, rig.
+  fairlightui-lang/      the .fui document language: parser over bcts,
+                         schema, check pass, evaluator, components.
   fairlightui-gpu/       wgpu backend: instanced rects, MRT G-buffer,
                          deferred lighting, output transforms, and offscreen
                          readback so it can be tested without a display.
-  fairlightui-widgets/   knob, meter, sliders, panel, button, label.
+  fairlightui-widgets/   theme and materials, knob, meters, sliders, panel,
+                         toolbar button, switch, heading.
   fairlightui-test/      snapshot harness, UX audit.
   fairlightui-view/      the application host: window, PNG output, scene
-                         dump, and the viewer binary on top of it.
+                         dump, document hosting and reload, the control
+                         sidebar, and the viewer binary on top of it.
 
   fairlightui-text/      skrifa outlines, one-line layout, Slug curves,
                          and the bundled font.
-  fairlightui-baseview/  plugin windowing.                             (M4)
+  fairlightui-baseview/  plugin windowing: a wgpu surface on a baseview
+                         window the host owns.                        (M4a)
+
+  fairlightui/           placeholders from the workspace template: an
+  fairlightui-cli/       empty facade and a hello-world binary.
 ```
 
 Rules from day one, because they are cheap now and expensive later:
@@ -909,7 +924,8 @@ Rules from day one, because they are cheap now and expensive later:
 - **Third-party crates come in through `rmx`.** The workspace reaches rustmax's
   re-exports rather than depending on the underlying crates directly, and
   fairlightui follows that convention like everything else. Crates rustmax does
-  not re-export -- taffy, skrifa, wgpu, winit -- stay direct dependencies. Keep
+  not re-export -- taffy, skrifa, wgpu, winit, baseview, bcts and salsa among
+  them -- stay direct dependencies. Keep
   the set small anyway: a reusable UI toolkit wants a modest dependency
   footprint, and `rmx` is one crate but not a light one.
 - **Windowing stays outside the toolkit.** fairlightui consumes events and
@@ -932,7 +948,7 @@ The display list makes this better than what we have, not merely equivalent.
 - **Golden images (secondary).** GL under Xvfb as today, for shading and text
   quality — the things a display list cannot capture.
 - **UX audit.** Iterate the display list, read `Semantics`, check touch-target
-  and contrast thresholds from `botdocs/ux-design-checklist.md`. No
+  and contrast thresholds from synth4's `botdocs/ux-design-checklist.md`. No
   `ElementHandle` reflection.
 - **Interaction tests.** Drive FSMs directly and assert on emitted commands.
   No synthetic event streams.
@@ -1000,22 +1016,22 @@ cannot deliver HDR output on any target we care about.)
 | M1a | Scene file: display list, materials, rig. | 0.5 wk | **Done.** Byte-identical render after a round trip. |
 | M1b | Viewer: window, PNG output, scene dump. | 0.5 wk | **Done.** Window confirmed on hardware; the PNG path needs no display. |
 | M1c | Renderer: instanced rounded rects, MRT G-buffer, deferred lighting, output transforms. | 2 wk | **Done.** Rects, glyphs, stroked and filled paths, column series. Verified by offscreen render and pixel assertions. |
-| M1d | Viewer as a tool: file watch and hot reload, rig controls, G-buffer inspector. | 0.5 wk | A palette or rig change is visible without a rebuild. |
+| M1d | Viewer as a tool: file watch and hot reload, rig controls, G-buffer inspector. | 0.5 wk | **Met, but for the G-buffer inspector.** A palette or rig change is visible without a rebuild: documents reload on save and the sidebar edits the rig. |
 | M2 | Text: glyph outlines, Slug shader in WGSL. | 2-3 wk | **Done.** Labels render at arbitrary fractional scale from outlines, no atlas; verified at 12.0/23.7/47.3 px and by a counter staying hollow. |
 | M3 | Interactions, hit-test, intents, CLAP gestures, paths. | 1-2 wk | **Input and paths done**, CLAP adapter outstanding. Knob, sliders and tabs are live, the knob has its pointer, and the whole input loop is tested with no window and no GPU. |
-| M4a | Get a wgpu surface out of the baseview window the plugin already parents to its host. | ? | **The one open unknown.** baseview is pinned to `raw-window-handle` 0.5 and wgpu 24 wants 0.6; see the progress file. |
+| M4a | Get a wgpu surface out of the baseview window the plugin already parents to its host. | ? | **Done.** `fairlightui-baseview`; baseview's handle was already on `raw-window-handle` 0.6, and the window has run inside Bitwig. See the progress file. |
 | M4 | Widget set, port the compressor, delete the list above, ship. | 1-2 wk | Plugin runs on fairlightui; Slint removed from `synth4-effects`. |
 
-**9-12 weeks to MVP.** M0 through M1c, M2, and M3's input half are done, and
-the renderer has since gone beyond its M1c exit criterion — banded strokes,
-filled paths and a column series, none of which the MVP asked for, all of which
-came out of reading the other UIs in the repo. See
-`botdocs/report-gpu-stroking.md`.
+**9-12 weeks to MVP.** M0 through M1c, M2, M3's input half, M4a and all of M1d
+but the G-buffer inspector are done, and the renderer has since gone beyond its
+M1c exit criterion — banded strokes, filled paths and a column series, none of
+which the MVP asked for, all of which came out of reading the other UIs in the
+repo. See `botdocs/report-gpu-stroking.md`.
 
 What is *not* done is shipping any of it. `synth4-effects` still depends on
 Slint. The schedule was expected to be dominated by pixel alignment, drag feel
-and text quality; the remaining risk has turned out to be narrower than that and
-sits almost entirely in M4a.
+and text quality; the remaining risk turned out to be narrower than that and sat
+almost entirely in M4a, which is done.
 
 Parity with Slint was dropped as a goal partway through, so M0's original exit
 criterion — matching Slint's geometry within a pixel — was retired in favour of
@@ -1057,7 +1073,7 @@ checking the layout against the source arithmetic by hand.
   and Lengyel makes it opt-in for text known to be large. Our text is 6-14 px
   before scale, so build the bands but skip the split.
 - **HiDPI.** The current pipeline is pinned to `ScaleFactor(1.0)` by the
-  Mesa/DRI3 viewport bug (`botdocs/gldebug.md`). Moving off GL removes the
+  Mesa/DRI3 viewport bug (synth4's `botdocs/gldebug.md`). Moving off GL removes the
   cause, and the baseview upgrade §3A.3 forces replaces `WindowScalePolicy`
   with `fallback_scale_factor`, which means something different. Handle scale
   properly in M1 rather than inheriting the pin.

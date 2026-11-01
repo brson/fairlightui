@@ -11,7 +11,9 @@ is shaped this way, `botdocs/fairlightui-design.md`.
 A demo app is a state struct, a function from it to a scene, and a match on
 intents. `fairlightui-view` is a library as well as a binary, and everything
 around those three things -- arguments, window, swapchain, fit, glyph atlas,
-event routing, teardown -- comes from `run`.
+event routing, teardown -- comes from `run`. Pointer state for drawing a
+control hovered or held arrives through a fourth method, `pointer`, whose
+default ignores it (§2).
 
 ```rust
 // crates/fairlightui-view/examples/mine.rs
@@ -120,20 +122,36 @@ leaves out -- gradients, per-corner radii, elided text -- is listed in §5.1 of
 
 ## 2. What the host gives you, and what it does not
 
-**Gives you:** the flags above plus `--size WxH`, `--dump FILE` and `--caps`;
-a window opened at the scene's natural size; uniform scaling and letterboxing
-on resize; hit-testing that undoes the fit before routing; glyph outlines
-placed at the size they are drawn; Escape to exit; and a teardown order that
-does not segfault on Wayland.
+**Gives you:** the flags above plus `--size WxH`, `--dump FILE` and `--caps`,
+and the rest of `FLAGS` -- `--sdr`, `--gamma`, `--display`, and the viewer's
+sidebar flags `--inspector`, `--ui-scale`, `--layers` and `--rig` (the sidebar
+is on for the `fairlightui-view` binary and off for every other host unless
+`--inspector` asks for it); a window opened at the scene's natural size;
+uniform scaling and letterboxing on resize; hit-testing that undoes the fit
+before routing; glyph outlines placed at the size they are drawn; Escape to
+exit; and a teardown order that does not segfault on Wayland.
 
 **Does not:** interpret intents, hold your parameters, animate anything, or
 decide what a control means. Those are the application's, which is the point.
 
-Two rules the trait encodes:
+Four rules the trait encodes:
 
 - **`scene` takes `&self`.** A frame is a pure function of the model. There is
   no reactive graph and no property bindings, so if a value must change, it
   changes in `apply` and the next frame follows.
+- **Hover and press are handed to you, not kept by you.** Before each frame
+  the host calls `pointer(hover, pressed)` with what the router knows --
+  `Ui::hover()` and `Ui::pressed()`, the control held down while the pointer
+  is over it, or the one being dragged wherever the pointer is. It takes
+  `&mut self` because `scene` cannot write, so an app that wants a button to
+  sink keeps `pressed` and passes `pressed == Some(id)` to
+  `toolbar_button(b, id, text, active, pressed, scale)`. The default ignores
+  both, and the showcase and the mixer still pass `false`.
+- **A right click is an intent of its own.** A secondary press and release on
+  a control that takes `Activate` is `Action::AltActivate`, and what it means
+  is the application's; ignoring it is what a plain button should do. A
+  control that declares `Control::stroke` acts on the press and reports each
+  further stroked control a drag reaches as `Action::StrokeOver`.
 - **Measure with the `metrics` you are handed.** Layout is computed from font
   metrics; measuring with one face and drawing with another puts text
   somewhere other than the box reserved for it. The host passes the same face
@@ -152,6 +170,9 @@ microseconds. The templates already in the tree:
 | Gestures against the real widgets | `fairlightui-view/tests/input.rs` |
 | The host's own plumbing | `fairlightui-view/tests/host.rs` |
 | Touch targets and legend sizes | `fairlightui_test::Audit` |
+| A document and the controllers behind it | `fairlightui-lang/tests/components.rs`, and the nonogram's own tests |
+| A scene through a file and back | `fairlightui-view/tests/roundtrip.rs` |
+| The sidebar composited over a scene | `fairlightui-view/tests/inspector.rs` |
 | Pixels, offscreen on a real GPU | `fairlightui-view/tests/fit.rs` |
 | A real window | `fairlightui-view/tests/shutdown.rs`, under a virtual X server |
 
@@ -172,7 +193,64 @@ Find controls by id through `display.semantics` rather than hardcoding
 coordinates, or the test quietly stops testing the control when the layout
 moves.
 
-## 4. The other route: a scene file
+## 4. A document with Rust behind it
+
+The nonogram's shape: the scene is a `.fui`, and the Rust is a *controller*
+behind one component of it. A `fairlightui_lang::Hosted` holds the
+`Document`, and `Hosted::control(file, make)` puts a controller behind every
+instance of the component in `file`, matched to the documents' `use`s by
+where the file is on disk -- so it must exist, or `control` panics. `make` is
+given each instance's path and is called when an instance with an `id` is
+first drawn; the controller then lives as long as the document is hosted, so
+an instance behind an `if` that goes and comes back finds the one it had.
+
+```rust
+let doc = Document::open(&path).unwrap_or_else(|e| panic!("{e}"));
+let mut hosted = Hosted::new(doc);
+hosted.control(path.with_file_name("board.fui"), move |_path| {
+    Box::new(Board::new(seed))
+});
+```
+
+A controller hears of its instance three ways, all through a `Scope`:
+
+- **`start`** writes what the instance shows, before its first frame and again
+  after a reload, which starts the model over.
+- **`apply`** is an intent on a control inside the instance, after the
+  document has applied the control's binding. A control in a nested instance
+  with no controller of its own comes here too, so a board hears the buttons
+  it is built with.
+- **`changed`** says a slot the instance reads holds something new that this
+  controller did not write. That is how instances talk to each other: NEW
+  writes `model.fresh`, which `nonogram.fui` passes the board, and the board's
+  controller is told. Only a change is heard, so a button meaning "again"
+  counts its presses (`value = model.fresh + 1`), and an `out` slot is never
+  heard, since the controller is what writes it. Controllers answering each
+  other are run round by round until nothing changes, and panic after 32
+  rounds rather than loop.
+
+A `Scope` is the instance's part of the model by the names its component
+declares: `get` and `set` a slot, `id("hit")` or `id("cells").indexed(i)` for
+the id of a control inside it, `path()` for where it is. Both `get` and `set`
+panic on a name the component does not declare, and `set` on an `in` slot,
+which is the caller's to write.
+
+The `App` around it is three delegations: `scene` is `hosted.frame(t,
+metrics)`, `apply` is `hosted.apply(action)`, and `pointer` is
+`hosted.doc.pointer(hover, pressed)`, which is what a document's `pressed` and
+`hovered` read. Reloading is the host's: compare `hosted.doc.stamp()` with the
+last one, `Document::open` again, and `hosted.reload(doc)`, which keeps the
+controllers and has them write their state into the fresh model -- which is
+why the nonogram keeps its place across a save. `Nonogram` in
+`examples/nonogram/main.rs` is all of this in about seventy lines, and
+`fairlightui_view::document::DocumentApp`, which the viewer opens a `.fui`
+with, is the same loop with no controllers.
+
+For a test, `Hosted::controller::<T>(path)` hands back the controller of the
+instance at `path`, which is how the nonogram's tests look at the game behind
+`board`.
+
+## 5. The other route: a scene file
 
 `fairlightui_io::write` a `Scene` and open it with `fairlightui-view
 scene.flui`. The viewer re-reads the file every frame, so regenerating it with
@@ -184,15 +262,23 @@ no model for an intent to land in. Use it for a scene generated by something
 that is not a Rust binary, or to inspect a dump. `cargo run -p fairlightui-io
 --example show scene.flui` prints its display list as text.
 
-## 5. Reference
+## 6. Reference
 
-- `fairlightui_view::App` -- `scene`, `apply`, `title`.
+- `fairlightui_view::App` -- `scene`, `apply`, `pointer`, `title`.
 - `fairlightui_view::run(app)` -- parse this process's arguments and host it.
 - `fairlightui_view::run_with(args, app)` -- same, arguments already parsed.
   Used by a binary that must inspect `Args::scene` first.
 - `fairlightui_view::SceneFile::open(path)` -- an `App` that is a file.
 - `fairlightui_view::Args` -- the parsed flags; `FLAGS` is the help text.
+- `fairlightui_view::document::DocumentApp::open(path)` -- an `App` that is a
+  `.fui`, reloaded when it or a component it uses is saved.
 - `fairlightui_view::demo` -- the compressor demo, hosted by the bare viewer.
+- `fairlightui_lang::{Hosted, Controller, Scope}` -- a document with Rust
+  behind its components (§4).
+- `fairlightui_baseview::PluginApp` and `fairlightui_baseview::open` -- the
+  same `scene` and `apply` hosted in a window the plugin does not own, the
+  child a CLAP host hands over. No winit, so no `App`: `PluginApp` has no
+  `title` and no `pointer`, and adds `needs_redraw`.
 
 What to draw *inside* the scene, and which primitive to reach for, is
 `botdocs/fairlightui-authoring.md` §7. The one non-obvious rule: a waveform is

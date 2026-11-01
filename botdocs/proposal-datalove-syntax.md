@@ -1,6 +1,21 @@
 # Proposal: `.fui` on datalove's syntax and bcts's brace tree
 
-**Status: proposal, second draft.** Nothing here is built.
+**Status: proposal, second draft.** Nothing here was built when it was written.
+
+> **Built, but for recovery at parse time.** Both §8 landings are in
+> (`abd214c`, then `1373fd1`): `lex.rs` is gone and the front end is
+> `parse.rs` over `bcts`, now 0.7.1. What it turned out to be is in
+> `fairlightui-progress.md` under "The front end is bcts, and adjacency
+> separates nothing". §6's value, property and element scopes and its strict
+> reading were built afterwards, by `proposal-static-check.md`, at evaluation
+> rather than at parse. Three things this document got wrong or left out:
+> **the recovery §5 calls the reason to do this at all is still not built** --
+> the bracer and `split_lines` recover, but `parse.rs` reads neither, so an
+> unclosed brace or a member that will not read refuses the whole file and the
+> viewer keeps the last good frame; `--strict` (§6) is not a flag but
+> `Document::parse_strict`; and the components §2.4 and §9 postpone arrived as
+> `use "file.fui" as name`, loaded by `fairlightui-lang` itself rather than
+> through bcts's `module_graph` (`proposal-components.md`).
 
 The first draft was written against bcts 0.5.0 and offered two syntax options.
 `brson/datalove:botdocs/report-fairlightui-on-bcts.md` answered it, bcts 0.6.0
@@ -964,6 +979,8 @@ the depth is a modularity problem to be solved by modularity.
 > unchanged. §6 is the next piece of this proposal to build, and it is
 > independent of everything else in it.
 >
+> Since built, except at parse time: see the note at the top.
+>
 > The four documents render pixel-for-pixel identical, all five showcase pages
 > included. `showcase.fui` went from 943 lines to 1423, which is the brace cost
 > §2.4 priced and accepted.
@@ -980,6 +997,8 @@ the typechecker (§6), components in their own files and the short element form
   one does not. The elements are in the tree with their ids and the diagnostics
   carry spans, so a tint or an outline costs little; whether it helps or turns
   every edit into a light show is a question for someone looking at it.
+  *Answered by §5.2 of `proposal-static-check.md`:* an element that could not
+  be built is drawn as a dark red recess, and a dropped property is not marked.
 - **Whether datalove eventually wants a UI layer**, in which case the element
   form in §1 is the part worth getting right, because it is the one thing here
   that datalit has no construct for.
@@ -987,4 +1006,6 @@ the typechecker (§6), components in their own files and the short element form
   components to their own files and notes that bcts's `module_graph` is already
   there. If `.fui` files become modules in that graph, they are the same kind
   of thing as a `.dfm`, and whatever import syntax datalove settles on is the
-  one to take rather than to invent.
+  one to take rather than to invent. *Answered, for now, the other way:*
+  components are `use "file.fui" as name`, and `fairlightui-lang` loads the
+  graph itself; see `proposal-components.md`.
