@@ -31,18 +31,20 @@ fn widget(size: Size, build: impl FnOnce(&mut Builder)) -> DisplayList {
 }
 
 #[test]
-fn the_button_draws_what_the_widget_draws_lit_and_unlit() {
+fn the_button_draws_what_the_widget_draws_lit_and_unlit_held_and_not() {
     let mut doc = open("button.fui");
     let size = Size::new(60.0, 28.0);
-    for lit in [false, true] {
+    for (lit, held) in [(false, false), (true, false), (false, true), (true, true)] {
         doc.model.set("slot", Value::num(if lit { 1.0 } else { 0.0 }));
+        let hit = Id::new("hit");
+        doc.pointer(Some(hit), held.then_some(hit));
         let ours = drawn(&doc);
         let theirs = widget(size, |b| {
-            fairlightui_widgets::toolbar_button(b, Id::new("hit"), "OK", lit, 1.0);
+            fairlightui_widgets::toolbar_button(b, hit, "OK", lit, held, 1.0);
         });
         // The snapshot form, which rounds: the document turns a lamp down
         // after making it and the widget before, which differs in the last bit.
-        assert_eq!(ours.snapshot(), theirs.snapshot(), "lit = {lit}");
+        assert_eq!(ours.snapshot(), theirs.snapshot(), "lit = {lit}, held = {held}");
         assert_eq!(ours.semantics.len(), theirs.semantics.len(), "lit = {lit}");
         for (a, b) in ours.semantics.iter().zip(&theirs.semantics) {
             assert_eq!((a.rect, a.id, a.semantics.role, &a.semantics.label), (b.rect, b.id, b.semantics.role, &b.semantics.label));
@@ -68,10 +70,18 @@ fn the_button_used_as_a_component_is_the_widget_and_writes_the_callers_slot() {
     for lit in [false, true] {
         let ours = drawn(&doc);
         let theirs = widget(Size::new(60.0, 28.0), |b| {
-            fairlightui_widgets::toolbar_button(b, Id::new("two/hit"), "TWO", lit, 1.0);
+            fairlightui_widgets::toolbar_button(b, Id::new("two/hit"), "TWO", lit, false, 1.0);
         });
         assert_eq!(ours.snapshot(), theirs.snapshot(), "lit = {lit}");
         doc.apply(fairlightui_core::ui::Action::Activate { id: Id::new("two/hit") });
     }
+    // Held, inside an instance, by its path, and drawn differently for it.
+    let up = drawn(&doc).snapshot();
+    doc.pointer(None, Some(Id::new("two/hit")));
+    let theirs = widget(Size::new(60.0, 28.0), |b| {
+        fairlightui_widgets::toolbar_button(b, Id::new("two/hit"), "TWO", true, true, 1.0);
+    });
+    assert_eq!(drawn(&doc).snapshot(), theirs.snapshot());
+    assert_ne!(drawn(&doc).snapshot(), up);
     assert_eq!(doc.model.get("tab").and_then(Value::as_num), Some(2.0));
 }

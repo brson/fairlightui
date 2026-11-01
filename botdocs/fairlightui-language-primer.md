@@ -324,7 +324,8 @@ brace matcher and would swallow the rest of the file, so the dot is the escape;
 **The functions, and this list is closed:** `lerp` `clamp` `min` `max` `abs`
 `floor` `round` `sin` `cos` `sqrt` `format` `indicator`. All are arity-checked.
 `format` is variadic and concatenates its arguments' display forms, and
-`indicator` takes one colour and gives back a whole finish — §5. `t`, the time
+`indicator` takes one colour and gives back a whole finish — §5. `pressed` and
+`hovered` are booleans about the enclosing control — §9. `t`, the time
 in seconds since the host started, is in scope everywhere, which also means `t`
 is not a name you can use for anything else.
 
@@ -709,6 +710,26 @@ further -- even if the hand wanders off it. Each box the stroke reaches gets
 what the first box got, if it held what the first box held: a stroke that
 began by filling an empty cell fills the empty ones and passes over the rest,
 and one that began by emptying a filled cell empties only the filled ones.
+
+**`pressed` and `hovered`** are true inside a control while the pointer holds
+it down or is over it. They are bound by any element with an `id`, for its own
+properties and everything inside it, and are `false` anywhere else, so a box
+assembled by hand can answer a press the way `button` does:
+
+```fui
+stack {
+    id = hit; bind = model.go; value = model.go + 1; role = button
+    elevation = if pressed { -0.5px } else { 1px }
+}
+```
+
+A button is pressed while it is held and the pointer is still on it, so one
+slid off springs back, as releasing there would do nothing; a knob or slider
+is pressed for the whole drag. Neither is model state: no gesture writes it,
+nothing undoes it, and a controller never hears of it. The host's router knows
+it and hands it over before each frame (`App::pointer`), so a document opened
+by a host that does not is never pressed. Inside a component the ids are the
+instance's, as everywhere else: `button.fui`'s `hit` asks about `fresh/hit`.
 
 **The roles, in full:** `none` `group` `label` `button` `knob` `slider` `meter`
 `checkbox` `text_field` `scroll_area` `list` `list_item`. The last five are

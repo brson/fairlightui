@@ -646,6 +646,7 @@ pub fn toolbar_button(
     id: Id,
     text: impl Into<Str>,
     active: bool,
+    pressed: bool,
     scale: f32,
 ) -> NodeId {
     let text: Str = text.into();
@@ -658,8 +659,12 @@ pub fn toolbar_button(
     } else {
         theme::reflective(theme::BG_INSET, material::PLASTIC)
     };
+    // Held down, it sits just below the panel. Flush would be the obvious
+    // choice, but a face at no height has nothing for its bevel to catch and
+    // all but disappears; half a pixel down reads as pushed, and stays clear
+    // of the full pixel a well is sunk.
     let relief = Relief {
-        elevation: elevation::BUTTON,
+        elevation: if pressed { elevation::BUTTON_HELD } else { elevation::BUTTON },
         profile: Profile::Bevel(1.5),
         ..Relief::FLAT
     };
@@ -865,7 +870,7 @@ mod tests {
     fn active_toolbar_button_uses_the_backlit_material() {
         let list = flatten_of(
             |b| {
-                toolbar_button(b, Id::new("main"), "MAIN", true, 1.0);
+                toolbar_button(b, Id::new("main"), "MAIN", true, false, 1.0);
             },
             200.0,
             100.0,
@@ -949,7 +954,7 @@ mod tests {
         let button =
             lit(flatten_of(
                 |b| {
-                    toolbar_button(b, Id::new("m"), "MAIN", true, 1.0);
+                    toolbar_button(b, Id::new("m"), "MAIN", true, false, 1.0);
                 },
                 200.0,
                 100.0,

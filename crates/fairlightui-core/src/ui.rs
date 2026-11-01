@@ -219,6 +219,15 @@ impl Ui {
         self.grab.map(|g| g.id)
     }
 
+    /// The control held down, for drawing it so.
+    ///
+    /// A button is pressed while it is held and the pointer is over it, so a
+    /// press that slides off shows it let go, as a release there would; one
+    /// being dragged is pressed wherever the pointer is.
+    pub fn pressed(&self) -> Option<Id> {
+        self.active().or(self.press.or(self.alt_press).filter(|&p| self.hover == Some(p)))
+    }
+
     /// Feed one event, in **window** space, and get what the user asked for.
     pub fn event(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         let (x, y) = self.fit.unpoint(ev.pos.x, ev.pos.y);
@@ -244,6 +253,7 @@ impl Ui {
         // One click at a time: a left press abandons a right one in progress.
         self.alt_press = None;
         let mut out = self.end_stroke();
+        self.hover = hit_test(list, ev.pos).map(|h| h.id);
         let Some(hit) = hit_test(list, ev.pos) else {
             self.press = None;
             return out;
@@ -331,6 +341,7 @@ impl Ui {
         }
         self.alt_click.step(&ev);
         self.press = None;
+        self.hover = hit_test(list, ev.pos).map(|h| h.id);
         let mut out = self.end_stroke();
         let hit = hit_test(list, ev.pos)
             .filter(|h| h.entry.semantics.actions.contains(Actions::ACTIVATE));
@@ -862,6 +873,30 @@ mod tests {
         let mut ui = Ui::new();
         let out = drag(&mut ui, &l, Point::new(380.0, 190.0), Point::new(380.0, 150.0));
         assert_eq!(out, vec![]);
+    }
+
+    #[test]
+    fn a_button_is_pressed_while_held_over_it_and_a_knob_while_dragged() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        let on = Point::new(30.0, 112.0);
+        let off = Point::new(380.0, 190.0);
+        assert_eq!(ui.pressed(), None);
+        ui.event(Event::down(on, 0.0), &l);
+        assert_eq!(ui.pressed(), Some(BUTTON));
+        // Slid off it lets go, and back on presses it again.
+        ui.event(Event::moved(off, 0.1), &l);
+        assert_eq!(ui.pressed(), None);
+        ui.event(Event::moved(on, 0.2), &l);
+        assert_eq!(ui.pressed(), Some(BUTTON));
+        ui.event(Event::up(on, 0.3), &l);
+        assert_eq!(ui.pressed(), None);
+
+        ui.event(Event::down(Point::new(40.0, 40.0), 0.4), &l);
+        ui.event(Event::moved(off, 0.5), &l);
+        assert_eq!(ui.pressed(), Some(KNOB));
+        ui.event(Event::up(off, 0.6), &l);
+        assert_eq!(ui.pressed(), None);
     }
 
     #[test]

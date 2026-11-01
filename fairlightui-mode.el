@@ -210,8 +210,9 @@ value."
     ;; The two roots a path may start from.  `model[p.slot]' is one too.
     ("\\_<\\(theme\\|model\\)\\_>[.[]" 1 font-lock-builtin-face)
 
-    ;; `t', the time in seconds, is in scope everywhere.
-    ("\\_<t\\_>" 0 font-lock-builtin-face)
+    ;; `t', the time in seconds, is in scope everywhere, and `pressed' and
+    ;; `hovered' are about the control around them.
+    ("\\_<\\(t\\|pressed\\|hovered\\)\\_>" 0 font-lock-builtin-face)
 
     (,(concat (regexp-opt fairlightui-functions 'symbols) "[ \t]*(")
      1 font-lock-function-name-face)

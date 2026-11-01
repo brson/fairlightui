@@ -114,9 +114,9 @@ fn view(state: &State, viewport: Size) -> (Builder, f32) {
                                 .align(Align::Center),
                         ),
                         |b| {
-                            toolbar_button(b, BTN_MAIN, "MAIN", state.mode == 0, s);
-                            toolbar_button(b, BTN_CONFIG, "CONFIG", state.mode == 1, s);
-                            toolbar_button(b, BTN_FX, "FX", state.mode == 2, s);
+                            toolbar_button(b, BTN_MAIN, "MAIN", state.mode == 0, false, s);
+                            toolbar_button(b, BTN_CONFIG, "CONFIG", state.mode == 1, false, s);
+                            toolbar_button(b, BTN_FX, "FX", state.mode == 2, false, s);
                         },
                     );
                 });

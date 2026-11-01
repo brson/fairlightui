@@ -226,7 +226,7 @@ fn tab_bar(b: Build<'_>, page: usize) {
             Node::new(Style::row().pin(5.0).gap(5.0).align(Align::Stretch)),
             |b| {
                 for (i, name) in PAGES.iter().enumerate() {
-                    fairlightui_widgets::toolbar_button(b, page_id(i), *name, i == page, 1.0);
+                    fairlightui_widgets::toolbar_button(b, page_id(i), *name, i == page, false, 1.0);
                 }
             },
         );

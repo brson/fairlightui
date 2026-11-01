@@ -189,6 +189,7 @@ pub mod elevation {
     pub const PANEL: f32 = 1.0;
     pub const TOOLBAR: f32 = 1.0;
     pub const BUTTON: f32 = 1.0;
+    pub const BUTTON_HELD: f32 = -0.5;
     pub const KNOB: f32 = 4.0;
     pub const METER_INSET: f32 = -1.0;
     pub const SLIDER_THUMB: f32 = 1.0;

@@ -228,6 +228,11 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             if n == "t" {
                 return Ok(Value::num(env.t));
             }
+            // Bound by an element with an `id` for itself and what is inside
+            // it, and false anywhere else.
+            if n == "pressed" || n == "hovered" {
+                return Ok(Value::Bool(false));
+            }
             // Anything else is a bare name whose meaning the receiving property
             // decides: `dome`, `own`, `center`, `matte_plastic`. Undefined
             // variables therefore cannot be caught here -- they surface where

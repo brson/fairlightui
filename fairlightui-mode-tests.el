@@ -128,6 +128,10 @@
     (should (eq (fui--face-of src "out") 'font-lock-keyword-face))
     (should (eq (fui--face-of src "fresh") 'font-lock-variable-name-face))))
 
+(ert-deftest fui-pressed-and-hovered-are-builtins ()
+  (let ((src "stack { id = hit; elevation = if pressed { -0.5px } else { 1px } }\n"))
+    (should (eq (fui--face-of src "pressed") 'font-lock-builtin-face))))
+
 (ert-deftest fui-imenu-finds-controls-and-bindings ()
   (with-temp-buffer
     (insert-file-contents "crates/fairlightui-lang/examples/compressor.fui")

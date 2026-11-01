@@ -40,6 +40,8 @@ pub struct Bound {
     /// Whether the bound slot already equals the payload, which is what makes
     /// one button in a tab row look pressed.
     pub active: bool,
+    /// Whether the pointer is holding the control down.
+    pub pressed: bool,
 }
 
 /// A widget constructor.
@@ -688,7 +690,7 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     };
     let id = control_id(p)?;
     let scale = p.ratio(Prop::Scale);
-    Ok(fairlightui_widgets::toolbar_button(b, id, text, active, scale))
+    Ok(fairlightui_widgets::toolbar_button(b, id, text, active, bound.pressed, scale))
 }
 
 fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {

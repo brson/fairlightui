@@ -7,7 +7,9 @@
 // `value`: three of these bound to one slot are a tab row. A toggle, whose
 // `value` is `not` its slot, says `active` instead. The control inside
 // is `hit`, so the one above is pressed as `fresh/hit`. Opened on its own it
-// is bound to its own slot, which starts unlit, so a click lights it.
+// is bound to its own slot, which starts unlit, so a click lights it. While
+// the pointer holds it down it sits just below the panel, and springs back
+// when let go.
 
 props {
   label = "OK"
@@ -24,7 +26,9 @@ scene {
 
   stack {
     id = hit; bind = model.slot; value = value; role = button; label = label
-    size = (60px, 28px); radius = 4px; elevation = 1px; profile = bevel(1.5px)
+    size = (60px, 28px); radius = 4px; profile = bevel(1.5px)
+    // Held down, it sits just below the panel.
+    elevation = if pressed { -0.5px } else { 1px }
     finish = if active { theme.accent_input * 0.35 } else { theme.bg_inset }
 
     text {

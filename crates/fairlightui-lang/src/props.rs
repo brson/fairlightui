@@ -908,11 +908,9 @@ impl Props {
 
     fn identifier(&self, name: Prop) -> Result<Option<Id>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        match &e.value {
-            Value::Name(n) => Ok(Some(Id::new(&format!("{}{n}", self.prefix)))),
-            Value::Str(s) => Ok(Some(Id::new(&format!("{}{s}", self.prefix)))),
-            Value::Indexed(n, i) => Ok(Some(Id::new(&format!("{}{n}", self.prefix)).indexed(*i))),
-            _ => Err(self.wrong(e, "a name")),
+        match scoped_id(&e.value, &self.prefix) {
+            Some(id) => Ok(Some(id)),
+            None => Err(self.wrong(e, "a name")),
         }
     }
 
@@ -1055,6 +1053,16 @@ fn written_as(u: Unit) -> String {
     match u {
         Unit::None => "a bare number".to_string(),
         other => format!("a number in {}", other.as_str()),
+    }
+}
+
+/// The id `v` names inside the instance at `prefix`, if it names one.
+pub fn scoped_id(v: &Value, prefix: &str) -> Option<Id> {
+    match v {
+        Value::Name(n) => Some(Id::new(&format!("{prefix}{n}"))),
+        Value::Str(s) => Some(Id::new(&format!("{prefix}{s}"))),
+        Value::Indexed(n, i) => Some(Id::new(&format!("{prefix}{n}")).indexed(*i)),
+        _ => None,
     }
 }
 

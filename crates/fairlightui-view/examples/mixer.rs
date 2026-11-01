@@ -177,6 +177,7 @@ fn strip(b: &mut Builder, m: &Mixer, i: usize, t: f32) {
                         ID_MUTE.indexed(i),
                         "MUTE",
                         m.muted[i],
+                        false,
                         1.0,
                     );
                 });
@@ -255,7 +256,7 @@ fn master(b: &mut Builder, m: &Mixer, t: f32) {
                 });
 
                 b.child(Node::new(Style::row().justify(Justify::Center)), |b| {
-                    fairlightui_widgets::toolbar_button(b, ID_CLEAR, "UNMUTE", false, 1.0);
+                    fairlightui_widgets::toolbar_button(b, ID_CLEAR, "UNMUTE", false, false, 1.0);
                 });
             },
         );

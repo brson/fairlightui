@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
@@ -226,6 +227,10 @@ impl fairlightui_view::App for Nonogram {
 
     fn apply(&mut self, action: Action) {
         self.hosted.borrow_mut().apply(action);
+    }
+
+    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+        self.hosted.borrow().doc.pointer(hover, pressed);
     }
 
     fn title(&self) -> &str {
@@ -560,6 +565,35 @@ mod tests {
     fn drawn(g: &Game, id: Id) -> bool {
         let mut m = FixedMetrics::default();
         g.scene(0.0, &mut m).display.semantics.iter().any(|e| e.id == Some(id))
+    }
+
+    #[test]
+    fn a_button_held_down_is_drawn_held_until_it_is_let_go() {
+        let mut g = game(5);
+        let mut ui = Ui::new();
+        let mut m = FixedMetrics::default();
+        let id = Id::new("fresh/hit");
+        let frame = |g: &mut Game, ui: &Ui, m: &mut FixedMetrics| {
+            g.pointer(ui.hover(), ui.pressed());
+            g.scene(0.0, m).display
+        };
+        let up = frame(&mut g, &ui, &mut m);
+        let e = up.semantics.iter().find(|e| e.id == Some(id)).unwrap();
+        let p = Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+
+        ui.event(Event::down(p, 0.0), &up);
+        let held = frame(&mut g, &ui, &mut m);
+        // The button and the label sitting on it go down together.
+        let face = |d: &fairlightui_core::display::DisplayList| {
+            d.snapshot().lines().filter(|l| l.contains("elev=-0.5")).count()
+        };
+        assert_eq!((face(&up), face(&held)), (0, 2), "held, the button sits below the panel");
+
+        for a in ui.event(Event::up(p, 0.05), &held) {
+            g.apply(a);
+        }
+        let after = frame(&mut g, &ui, &mut m);
+        assert_eq!(face(&after), face(&up), "it springs back");
     }
 
     #[test]

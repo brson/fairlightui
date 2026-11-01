@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Document, Hosted};
@@ -181,6 +182,10 @@ impl App for DocumentApp {
 
     fn apply(&mut self, action: Action) {
         self.hosted.borrow_mut().apply(action);
+    }
+
+    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+        self.hosted.borrow().doc.pointer(hover, pressed);
     }
 
     fn title(&self) -> &str {

@@ -74,6 +74,9 @@ pub struct Document {
     unwritten: RefCell<Vec<(String, Value)>>,
     /// The last frame's instances that have ids.
     instances: RefCell<Vec<Seen>>,
+    /// The control under the pointer and the one held down, as the host's
+    /// router last said, for `hovered` and `pressed`.
+    pointer: Cell<(Option<Id>, Option<Id>)>,
     /// The standard table plus the document's own. Static, unlike the rig:
     /// a material id is baked into the display list, so the table is identity
     /// rather than value and there is nothing sensible for a frame to vary.
@@ -141,6 +144,7 @@ impl Document {
             current: Cell::new(0),
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
+            pointer: Cell::new((None, None)),
             materials: theme::standard_materials(),
             lighting: Lighting::STUDIO,
             model: Model::new(),
@@ -672,7 +676,7 @@ impl Document {
         // is wanted is the slot's *name* and evaluating it would give its
         // contents. This is the whole data model: `bind` names the slot a
         // control reads for its display and writes when the user acts.
-        let bound = match self.bind_of(e, env) {
+        let mut bound = match self.bind_of(e, env) {
             Ok(b) => b,
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
@@ -681,6 +685,20 @@ impl Document {
             }
         };
 
+        // A control's own properties, and everything inside it, may ask
+        // whether it is held down or under the pointer. An `id` that will not
+        // read is said below, where the bag reads it.
+        let scope = env.mark();
+        if let Some(p) = e.props.iter().find(|p| p.name == "id")
+            && let Ok(v) = eval(&p.value, env)
+            && let Some(id) = crate::props::scoped_id(&v, &env.instance.prefix)
+        {
+            let (hover, pressed) = self.pointer.get();
+            bound.pressed = pressed == Some(id);
+            env.push("pressed", Value::Bool(pressed == Some(id)));
+            env.push("hovered", Value::Bool(hover == Some(id)));
+        }
+
         // Nothing to read the placeholder's own box off yet: a property whose
         // expression will not evaluate takes the whole bag with it.
         let props = match self.props(&e.name, e.span, &e.props, env) {
@@ -688,6 +706,7 @@ impl Document {
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
                 b.leaf(build::placeholder(None));
+                env.truncate(scope);
                 return;
             }
         };
@@ -700,6 +719,7 @@ impl Document {
             Ok(())
         };
         let out = ctor(b, &props, &bound, &mut kids);
+        cell.into_inner().truncate(scope);
 
         match out {
             // Recorded after the build rather than before it. While a failed
@@ -914,7 +934,7 @@ impl Document {
         let payload = payload_of("value")?;
         let alt_payload = payload_of("alt_value")?;
         let active = payload.as_ref().map(|p| held.equals(p)).unwrap_or(false);
-        Ok(Bound { slot: Some(slot), value: held.as_num().unwrap_or(0.0), payload, alt_payload, active })
+        Ok(Bound { slot: Some(slot), value: held.as_num().unwrap_or(0.0), payload, alt_payload, active, pressed: false })
     }
 
     fn props(
@@ -939,6 +959,12 @@ impl Document {
         // is marked read before the element ever sees the bag.
         out.claim(Prop::Bind);
         Ok(out)
+    }
+
+    /// Say which control is under the pointer and which is held down, for
+    /// the frames that follow to draw them so.
+    pub fn pointer(&self, hover: Option<Id>, pressed: Option<Id>) {
+        self.pointer.set((hover, pressed));
     }
 
     /// Apply one intent. This is the whole of `update` for a self-contained

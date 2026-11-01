@@ -44,6 +44,7 @@ use fairlightui_core::color::Color;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
+use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_gpu::{best_adapter, surface_choice, Frame, Renderer};
@@ -70,6 +71,15 @@ pub trait App {
     /// The default ignores them, which is what a scene with no controls wants.
     fn apply(&mut self, action: Action) {
         let _ = action;
+    }
+
+    /// Where the pointer is and what it holds down, before each frame.
+    ///
+    /// For drawing a control as hovered or pressed, which is the router's
+    /// knowledge and not the application's state: nothing writes it, nothing
+    /// undoes it. The default ignores it.
+    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+        let _ = (hover, pressed);
     }
 
     /// The window title.
@@ -1268,6 +1278,7 @@ mod window {
                 WindowEvent::RedrawRequested => {
                     let t = self.start.elapsed().as_secs_f32();
                     let target = Size::new(state.config.width as f32, state.config.height as f32);
+                    self.app.pointer(self.ui.hover(), self.ui.pressed());
                     let scene = self.app.scene(t, &mut self.metrics);
                     if let Some(insp) = self.inspector.as_mut() {
                         insp.observe(scene.lighting);
