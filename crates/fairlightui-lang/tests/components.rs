@@ -599,8 +599,8 @@ fn pressed_and_hovered_are_a_controls_own_and_false_elsewhere() {
         "main.fui",
         "scene { size = (100px, 100px); column {\n\
            text { content = \"{pressed} {hovered}\" }\n\
-           stack { id = a; role = button; text { content = \"a {pressed} {hovered}\" } }\n\
-           stack { id = b; role = button; text { content = \"b {pressed} {hovered}\" } } } }\n",
+           stack { id = a; role = button; size = (60px, 20px); text { content = \"a {pressed} {hovered}\" } }\n\
+           stack { id = b; role = button; size = (60px, 20px); text { content = \"b {pressed} {hovered}\" } } } }\n",
     )]);
     let doc = open(&main);
     assert_eq!(texts(&doc), ["false false", "a false false", "b false false"]);

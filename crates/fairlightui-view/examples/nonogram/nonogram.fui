@@ -82,7 +82,9 @@ scene {
     // The full width, so the title stays put when the buttons change.
     row {
       w = 440px; gap = 12px; align = center
-      stack {
+      // A row rather than a stack, which takes no size from what is in it
+      // and would centre nothing: the title would hang from the middle.
+      row {
         grow = 1
         heading {
           content = if model.options { "OPTIONS" } else { if model.solved { "SOLVED" } else { "NONOGRAM" } }

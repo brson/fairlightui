@@ -773,7 +773,7 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)]) -> Vec<Dia
 
     if let Some(scene) = &ast.scene {
         element_props(&scope, "scene", scene.span, &scene.props, &mut out);
-        items(&mut scope, &scene.body, &mut out);
+        items(&mut scope, &scene.body, None, &mut out);
     }
     out
 }
@@ -809,7 +809,9 @@ fn fields(
     }
 }
 
-fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
+/// Check a body, whose elements are laid out by `parent` when it is an
+/// element rather than a scene or a component's caller.
+fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, out: &mut Vec<Diag>) {
     let mark = scope.mark();
     for item in body {
         match item {
@@ -818,9 +820,13 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
                 scope.push(name, t);
             }
             Item::Element(e) => {
-                match scope.uses.iter().find(|(alias, _)| *alias == e.name) {
-                    Some((_, comp)) => instance(scope, e, comp, out),
+                let comp = scope.uses.iter().find(|(alias, _)| *alias == e.name).map(|(_, c)| *c);
+                match comp {
+                    Some(comp) => instance(scope, e, comp, out),
                     None => {
+                        if let Some(parent) = parent {
+                            sizeless_stack(e, parent, out);
+                        }
                         element_props(scope, &e.name, e.span, &e.props, out);
                         if let Some(p) = e.props.iter().find(|p| p.name == "bind") {
                             writes_input(scope, &p.value, "a control bound to it writes it", out);
@@ -828,15 +834,15 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
                     }
                 }
                 // A component's children are the caller's, in the caller's
-                // scope, which is this one.
-                items(scope, &e.body, out);
+                // scope, which is this one, laid out wherever it puts them.
+                items(scope, &e.body, if comp.is_some() { None } else { Some(e) }, out);
             }
             // Both arms, which is the whole point: a page behind an `if` is
             // checked at load rather than when the tab is clicked.
             Item::If { cond, then, otherwise } => {
                 synth(scope, cond, out);
-                items(scope, then, out);
-                items(scope, otherwise, out);
+                items(scope, then, parent, out);
+                items(scope, otherwise, parent, out);
             }
             Item::For { index, binding, seq, body, .. } => {
                 let each = match synth(scope, seq, out) {
@@ -849,7 +855,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
                     scope.push(i, Ty::num(Unit::None));
                 }
                 scope.push(binding, each);
-                items(scope, body, out);
+                items(scope, body, parent, out);
                 scope.truncate(inner);
             }
             Item::Children(_) => {}
@@ -899,6 +905,55 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
                     .note(format!("available: id {}", names.join(" "))),
             );
         }
+    }
+}
+
+/// Complain of a `stack` that a `row` or `column` gives no length on an axis
+/// and that gives itself none.
+///
+/// A stack places its children by their own insets, so it takes no size from
+/// them: unsized in a row, it is a box of no width, and what is in it hangs
+/// off its corner -- or off the middle of the row, when the row centres it.
+/// Only what the source says for certain is complained of: a stack in a box
+/// whose `align` is computed, or one positioned itself, is left alone.
+fn sizeless_stack(e: &ast::Element, parent: &ast::Element, out: &mut Vec<Diag>) {
+    if e.name != "stack" || e.body.is_empty() {
+        return;
+    }
+    let row = match parent.name.as_str() {
+        "row" => true,
+        "column" => false,
+        _ => return,
+    };
+    let says = |names: &[&str]| e.props.iter().any(|p| names.contains(&p.name.as_str()));
+    if says(&["pin", "pin_x", "at"]) {
+        return;
+    }
+    let both = ["size", "aspect", "square"];
+    let (main, cross) = if row { (["w", "min_w"], ["h", "min_h"]) } else { (["h", "min_h"], ["w", "min_w"]) };
+    let sized = |axis: [&str; 2]| says(&axis) || says(&both);
+    // What the parent aligns its children to, when it is written as a word
+    // other than the default.
+    let aligned = parent.props.iter().find(|p| p.name == "align").and_then(|p| match &p.value.kind {
+        ExprKind::Name(n) if n != "stretch" => Some(n.as_str()),
+        _ => None,
+    });
+    let (word, cross_word) = if row { ("width", "height") } else { ("height", "width") };
+    let missing = if !sized(main) && !says(&["grow"]) {
+        Some((word, format!("the `{}` around it gives it none unless it grows", parent.name)))
+    } else if !sized(cross)
+        && let Some(a) = aligned
+    {
+        Some((cross_word, format!("the `{}` around it, at `align = {a}`, does not stretch it", parent.name)))
+    } else {
+        None
+    };
+    if let Some((axis, why)) = missing {
+        out.push(
+            Diag::new(e.span, format!("this `stack` has no {axis}: it takes none from what is in it, and {why}"))
+                .about(format!("no {axis}"))
+                .note("a stack lays its children over its own box; give it a size, or use a `row` or `column`, which is sized by what is in it"),
+        );
     }
 }
 
@@ -1199,5 +1254,35 @@ mod tests {
              scene { size = (10px, 10px)\n  stack { gap = model[k] } }\n"
         )
         .is_empty());
+    }
+
+    /// A stack takes no size from what is in it, which in a row is a box of
+    /// no width, or of no height when the row centres it.
+    #[test]
+    fn a_stack_a_row_gives_no_size_is_said() {
+        let row = |align: &str, stack: &str| {
+            format!("scene {{ size = (100px, 40px)\n  row {{ w = 100px; {align}\n    stack {{ {stack} text {{ content = \"x\" }} }} }} }}\n")
+        };
+        let out = one(&row("align = center", "grow = 1;"));
+        assert!(out.contains("this `stack` has no height"), "{out}");
+        assert!(out.contains("at `align = center`, does not stretch it"), "{out}");
+        let out = one(&row("", ""));
+        assert!(out.contains("this `stack` has no width"), "{out}");
+        let out = one("scene { size = (100px, 40px)\n  column { stack { text { content = \"x\" } } } }\n");
+        assert!(out.contains("this `stack` has no height"), "{out}");
+
+        // Stretched, sized, grown, positioned, empty, or aligned by a
+        // computed word: none is said.
+        for ok in [
+            row("", "grow = 1;"),
+            row("align = center", "grow = 1; h = 20px;"),
+            row("align = center", "size = (20px, 20px);"),
+            row("align = center", "pin = 0px;"),
+            row("align = if true { center } else { stretch }", "grow = 1;"),
+            "scene { size = (100px, 40px)\n  row { align = center; stack { } } }\n".to_string(),
+            "scene { size = (100px, 40px)\n  stack { stack { text { content = \"x\" } } } }\n".to_string(),
+        ] {
+            assert!(found(&ok).is_empty(), "{ok}");
+        }
     }
 }

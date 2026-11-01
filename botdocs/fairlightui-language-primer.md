@@ -832,6 +832,18 @@ sized — and none of the paint, relief or semantics, so `finish` on a panel is
 reported and dropped. What a panel is made of is the panel's business, and
 `inset` is the only choice it offers.
 
+**A `stack` is not sized by what is in it.** It lays its children over its own
+box, each where its own `pin` or `at` puts it, filling the box if it says
+nothing, so it has only the size it is given. In a `row` that is no width at
+all unless it says `w` or `grows`, and no height either when the row says
+`align = center`, since then the row does not stretch it. What is inside still
+draws, hanging from the empty box's corner, which in a centred header is a
+title sitting below the middle of the buttons beside it. Wrap a text in a `row`
+or `column`, which is sized by what is in it, and keep `stack` for layering on
+a box with a size. The check pass says so where it can be sure, as "this
+stack has no height: it takes none from what is in it, and the row around it,
+at align = center, does not stretch it".
+
 **A property written twice is read once**, and the first is the one that counts.
 Both are underlined, one as the one that is read and one as the one that is
 discarded. This is the mistake an edit made by copying a line down the page
