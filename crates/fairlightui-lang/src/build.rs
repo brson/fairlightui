@@ -31,6 +31,8 @@ use crate::value::Value;
 pub struct Bound {
     /// The model slot this control reads and writes.
     pub slot: Option<String>,
+    /// The element of the slot it is bound to, when the slot is a list.
+    pub index: Option<usize>,
     /// The control's position in its range, 0 to 1.
     pub value: f32,
     /// What an activation writes, for a button.

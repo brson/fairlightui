@@ -323,7 +323,9 @@ brace matcher and would swallow the rest of the file, so the dot is the escape;
 `if c { a } else { b }` is also an expression, and both arms are required.
 
 **The functions, and this list is closed:** `lerp` `clamp` `min` `max` `abs`
-`floor` `round` `sin` `cos` `sqrt` `format` `indicator`. All are arity-checked.
+`floor` `round` `sin` `cos` `sqrt` `format` `indicator` `fill`. All are
+arity-checked. `fill(0, 100)` is a list of a hundred zeros, which is how a
+grid's worth of state is declared.
 `format` is variadic and concatenates its arguments' display forms, and
 `indicator` takes one colour and gives back a whole finish — §5. `pressed` and
 `hovered` are booleans about the enclosing control — §9. `t`, the time
@@ -652,6 +654,7 @@ knob   { id = input;  bind = model.input }      // reads and writes model.input
 slider { id = cfg[i]; bind = model[p.slot] }    // the slot can be computed
 button { id = btn[i]; bind = model.tab; value = i }   // activation writes `i`
 button { id = byp; bind = model.bypass; value = not model.bypass }   // a toggle
+stack  { id = c[i]; bind = model.cells[i]; value = 1; role = button } // one element of a list
 meter  { level = model.meters_in }              // no bind, so read-only
 knob   { id = ratio; value = model.a * model.b }   // displays; not dragged
 ```
@@ -672,6 +675,12 @@ own. Three buttons bound to one slot, each writing its own index, is a tab row,
 and each lights when the slot equals its payload. A toggle whose payload is
 `not` its slot therefore never lights on its own — say `active` out loud for
 that one.
+
+**A list's element is a place too.** `bind = model.cells[i]` reads element `i`
+of the slot `cells` and writes only that element, which is how a grid is one
+slot declared with `cells = fill(0, 100)` rather than a hundred. An element
+past the end of the list is a mistake, said where it is bound. A component's
+model slot is passed a whole slot, never one element of one.
 
 A model slot written by a gesture receives a normalized 0..1 number. Where a
 control shows display units, the range is the control's business:
@@ -1040,7 +1049,7 @@ before that frame is shown, and hears of its instance three ways: `start`,
 `apply` for every intent on a control inside the instance, and `changed` for
 a slot it reads -- anything not `out` -- that something else wrote. It reads
 and writes its slots by their short names through a `Scope`, which for a
-passed slot is the caller's place.
+passed slot is the caller's place, and only those the component declares.
 
 `changed` is how instances talk. The nonogram's header has a NEW button
 writing `model.fresh`, which is passed to the board as its `in fresh`, and the

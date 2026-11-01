@@ -38,6 +38,9 @@ pub struct Binding {
     /// The path of the component instance the control is in: `""` at the
     /// top, `board/` inside the instance whose id is `board`.
     pub instance: String,
+    /// The element of the slot's list the control is bound to, for
+    /// `bind = model.cells[i]`.
+    pub index: Option<usize>,
 }
 
 /// An instance a frame drew, as its controller needs to know it.
@@ -762,6 +765,7 @@ impl Document {
                             payload: bound.payload.clone(),
                             alt_payload: bound.alt_payload.clone(),
                             instance,
+                            index: bound.index,
                         },
                     ));
                 }
@@ -804,7 +808,12 @@ impl Document {
                 }
             } else if ast.model.iter().any(|(n, ..)| *n == p.name) {
                 match self.place(&p.value, env) {
-                    Ok((_, stored)) => passed.push((p.name.clone(), stored)),
+                    Ok((_, stored, None)) => passed.push((p.name.clone(), stored)),
+                    Ok((.., Some(_))) => self.damaged(
+                        Diag::new(p.value.span, "this names one element of a model slot")
+                            .note(format!("`{}` is a model slot of `{}`, so it is passed a whole slot: `model.x`", p.name, e.name)),
+                        "keeping it the instance's own",
+                    ),
                     Err(d) => self.damaged(
                         d.note(format!("`{}` is a model slot of `{}`, so it is passed a place: `model.x`", p.name, e.name)),
                         "keeping it the instance's own",
@@ -885,11 +894,33 @@ impl Document {
     }
 
     /// The model slot `e` names, as the name it is known by here and the name
-    /// it is stored under.
+    /// it is stored under, and the element of it if `e` names one:
+    /// `model.cells[i]` is element `i` of the slot `cells`.
     ///
     /// Resolved from the AST rather than the value, because what is wanted is
     /// the slot's *name* and evaluating it would give its contents.
-    fn place(&self, e: &ast::Expr, env: &Env<'_>) -> Result<(String, String), Diag> {
+    fn place(&self, e: &ast::Expr, env: &Env<'_>) -> Result<(String, String, Option<usize>), Diag> {
+        if let ast::ExprKind::Index(base, ix) = &e.kind
+            && is_slot(base)
+        {
+            let (name, stored, _) = self.place(base, env)?;
+            let i = eval(ix, env)?;
+            let i = match i.as_num() {
+                Some(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
+                _ => return Err(Diag::new(ix.span, format!("an element is numbered from 0, found {}", i.described()))),
+            };
+            let len = match env.slot(&name) {
+                Some(Value::List(xs)) => xs.len(),
+                Some(other) => {
+                    return Err(Diag::new(base.span, format!("`{name}` holds {}, which has no elements", other.described())));
+                }
+                None => unreachable!("`place` found `{name}`"),
+            };
+            if i >= len {
+                return Err(Diag::new(ix.span, format!("element {i} is past the end of `{name}`, which holds {len}")));
+            }
+            return Ok((name, stored, Some(i)));
+        }
         let name = match &e.kind {
             ast::ExprKind::Field(base, name)
                 if matches!(&base.kind, ast::ExprKind::Name(r) if r == "model") =>
@@ -918,7 +949,7 @@ impl Document {
         let stored = env.stored(&name).ok_or_else(|| {
             Diag::new(e.span, format!("no model slot named `{name}`")).did_you_mean(&name, env.slot_names())
         })?;
-        Ok((name, stored))
+        Ok((name, stored, None))
     }
 
     /// Move whatever the property bag repaired into the document's own list,
@@ -934,10 +965,14 @@ impl Document {
         let Some(prop) = e.props.iter().find(|p| p.name == "bind") else {
             return Ok(Bound::default());
         };
-        let (name, slot) = self.place(&prop.value, env).map_err(|d| {
-            d.note("`bind` is written `bind = model.attack` or `bind = model[p.slot]`")
+        let (name, slot, index) = self.place(&prop.value, env).map_err(|d| {
+            d.note("`bind` is written `bind = model.attack`, `bind = model[p.slot]` or `bind = model.cells[i]`")
         })?;
         let held = env.slot(&name).expect("a slot `place` found");
+        let held = match index {
+            Some(i) => held.index(i).expect("an element `place` found"),
+            None => held,
+        };
 
         // `value` on an activatable control is the payload an activation
         // writes, not what the control displays -- "activate" carries none. A
@@ -954,7 +989,15 @@ impl Document {
         let payload = payload_of("value")?;
         let alt_payload = payload_of("alt_value")?;
         let active = payload.as_ref().map(|p| held.equals(p)).unwrap_or(false);
-        Ok(Bound { slot: Some(slot), value: held.as_num().unwrap_or(0.0), payload, alt_payload, active, pressed: false })
+        Ok(Bound {
+            slot: Some(slot),
+            index,
+            value: held.as_num().unwrap_or(0.0),
+            payload,
+            alt_payload,
+            active,
+            pressed: false,
+        })
     }
 
     fn props(
@@ -981,6 +1024,36 @@ impl Document {
         Ok(out)
     }
 
+    /// What a control's binding holds now.
+    fn read(&self, b: &Binding) -> Option<Value> {
+        let v = self.model.get(&b.slot)?;
+        match b.index {
+            Some(i) => v.index(i),
+            None => Some(v.clone()),
+        }
+    }
+
+    /// Write through a control's binding: the slot, or one element of it.
+    ///
+    /// An element is checked against the list when the control is built, and
+    /// the list only changes length when the controller deals a new board, so
+    /// an element past the end is a binding that outlived its frame.
+    fn write(&mut self, b: &Binding, v: Value) {
+        let v = match b.index {
+            None => v,
+            Some(i) => {
+                let Some(Value::List(xs)) = self.model.get(&b.slot) else {
+                    panic!("`{}` is no longer a list, though a control is bound to its element {i}", b.slot);
+                };
+                assert!(i < xs.len(), "element {i} of `{}` is past its end, {}", b.slot, xs.len());
+                let mut xs = xs.to_vec();
+                xs[i] = v;
+                Value::List(xs.into())
+            }
+        };
+        self.model.set(&b.slot, v);
+    }
+
     /// Say which control is under the pointer and which is held down, for
     /// the frames that follow to draw them so.
     pub fn pointer(&self, hover: Option<Id>, pressed: Option<Id>) {
@@ -1003,12 +1076,12 @@ impl Document {
         match action {
             Action::Begin { id } => {
                 if let Some(b) = binding(id) {
-                    self.pending = self.model.get(&b.slot).cloned().map(|v| (id, v));
+                    self.pending = self.read(&b).map(|v| (id, v));
                 }
             }
             Action::SetValue { id, normalized } => {
                 if let Some(b) = binding(id) {
-                    self.model.set(&b.slot, Value::Num(normalized, Unit::None));
+                    self.write(&b, Value::Num(normalized, Unit::None));
                 }
             }
             Action::End { id } => {
@@ -1022,26 +1095,26 @@ impl Document {
                     && k == id
                     && let Some(b) = binding(id)
                 {
-                    self.model.set(&b.slot, v);
+                    self.write(&b, v);
                 }
             }
             Action::Activate { id } | Action::AltActivate { id } => {
                 let alt = matches!(action, Action::AltActivate { .. });
                 if let Some(b) = binding(id)
-                    && let Some(v) = if alt { b.alt_payload } else { b.payload }
+                    && let Some(v) = if alt { b.alt_payload.clone() } else { b.payload.clone() }
                 {
                     // Kept for a stroke, which only a stroked control begins,
                     // and dropped at the `End` every gesture finishes with.
-                    self.stroke = self.model.get(&b.slot).cloned().map(|from| (from, v.clone()));
-                    self.model.set(&b.slot, v);
+                    self.stroke = self.read(&b).map(|from| (from, v.clone()));
+                    self.write(&b, v);
                 }
             }
             Action::StrokeOver { id } => {
                 if let Some((from, to)) = self.stroke.clone()
                     && let Some(b) = binding(id)
-                    && self.model.get(&b.slot).is_some_and(|v| v.equals(&from))
+                    && self.read(&b).is_some_and(|v| v.equals(&from))
                 {
-                    self.model.set(&b.slot, to);
+                    self.write(&b, to);
                 }
             }
         }
@@ -1056,6 +1129,15 @@ pub(crate) fn unknown_theme_entry(p: &ast::Prop) -> Diag {
         .about("not a theme entry")
         .did_you_mean(&p.name, THEME_NAMES.iter().copied())
         .note(format!("a theme block replaces entries; available: {}", THEME_NAMES.join(" ")))
+}
+
+/// Whether `e` is written as a whole model slot: `model.x` or `model[name]`.
+fn is_slot(e: &ast::Expr) -> bool {
+    matches!(
+        &e.kind,
+        ast::ExprKind::Field(base, _) | ast::ExprKind::Index(base, _)
+            if matches!(&base.kind, ast::ExprKind::Name(r) if r == "model")
+    )
 }
 
 /// An instance's `id` as the piece of path it adds: `board`, or `cells[3]`.
@@ -1171,11 +1253,10 @@ pub trait Controller: Any {
 
 /// One instance's part of the model, by the names its component uses.
 ///
-/// A declared slot is wherever this instance keeps it: the caller's, for a
-/// slot the caller passed a place for, and under the instance's path
-/// otherwise. A name the component does not declare is under its path, which
-/// is how a controller gives it slots whose names it computes, as a board's
-/// `c37`.
+/// A slot is wherever this instance keeps it: the caller's, for a slot the
+/// caller passed a place for, and under the instance's path otherwise. Every
+/// name is one the component declares, so the file says everything its
+/// controller reads and writes, and draws without it.
 pub struct Scope<'m> {
     model: &'m mut Model,
     /// The instance's path, ending in `/`.
@@ -1192,26 +1273,33 @@ impl Scope<'_> {
         self.prefix.trim_end_matches('/')
     }
 
-    pub fn get(&self, name: &str) -> Option<&Value> {
-        match self.slots.iter().find(|s| s.name == name) {
-            Some(s) => Some(self.model.get(&s.stored).unwrap_or(&s.default)),
-            None => self.model.get(&format!("{}{name}", self.prefix)),
-        }
+    /// What a slot holds.
+    ///
+    /// Panics on a name the component does not declare.
+    pub fn get(&self, name: &str) -> &Value {
+        let s = self.declared(name);
+        self.model.get(&s.stored).unwrap_or(&s.default)
     }
 
     /// Write a slot.
     ///
-    /// Panics on an `in` slot, which is its caller's to write.
+    /// Panics on a name the component does not declare, and on an `in` slot,
+    /// which is its caller's to write.
     pub fn set(&mut self, name: &str, v: Value) {
-        let stored = match self.slots.iter().find(|s| s.name == name) {
-            Some(s) if s.flow == ast::Flow::In => {
-                panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path())
-            }
-            Some(s) => s.stored.clone(),
-            None => format!("{}{name}", self.prefix),
-        };
+        let s = self.declared(name);
+        if s.flow == ast::Flow::In {
+            panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path());
+        }
+        let stored = s.stored.clone();
         self.model.set(&stored, v);
         self.wrote.push(stored);
+    }
+
+    fn declared(&self, name: &str) -> &Slot {
+        self.slots.iter().find(|s| s.name == name).unwrap_or_else(|| {
+            let names: Vec<&str> = self.slots.iter().map(|s| s.name.as_str()).collect();
+            panic!("`{}` has no model slot `{name}`; it has {}", self.path(), names.join(", "))
+        })
     }
 
     /// The id a control inside the instance has, by the name it is written

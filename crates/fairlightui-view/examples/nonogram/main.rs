@@ -76,7 +76,7 @@ impl Board {
     /// A level the picture or size does not offer becomes the nearest one it
     /// does, and the level buttons show the change.
     fn fresh(&mut self, scope: &Scope<'_>) {
-        let num = |name: &str| scope.get(name).and_then(Value::as_num).expect("the board's slots are numbers");
+        let num = |name: &str| scope.get(name).as_num().expect("the board's slots are numbers");
         let n = num("n") as usize;
         let pattern = Pattern::ALL[num("pattern") as usize];
         let asked = Tier::ALL[num("level") as usize];
@@ -95,11 +95,10 @@ impl Board {
     /// Read back what the grid wrote.
     fn absorb(&mut self, scope: &Scope<'_>) {
         let n = self.size();
-        for r in 0..n {
-            for c in 0..n {
-                let s = scope.get(&slot(n, r, c)).and_then(Value::as_num).expect("the board writes every cell");
-                self.cells[r][c] = s as u8;
-            }
+        let Value::List(cells) = scope.get("cells") else { panic!("the board's cells are a list") };
+        assert_eq!(cells.len(), n * n, "the grid wrote a board of another size");
+        for (i, s) in cells.iter().enumerate() {
+            self.cells[i / n][i % n] = s.as_num().expect("a cell is a number") as u8;
         }
     }
 
@@ -127,11 +126,7 @@ impl Board {
         scope.set("level", Value::num(self.tier as u8 as f32));
         scope.set("pattern", Value::num(self.pattern as u8 as f32));
         scope.set("offered", list(Tier::ALL.into_iter().map(|t| Value::Bool(self.pattern.offers(self.size(), t)))));
-        for (r, row) in self.cells.iter().enumerate() {
-            for (c, &s) in row.iter().enumerate() {
-                scope.set(&slot(self.size(), r, c), Value::num(s as f32));
-            }
-        }
+        scope.set("cells", list(self.cells.iter().flatten().map(|&s| Value::num(s as f32))));
     }
 
     fn is_cell(&self, scope: &Scope<'_>, id: fairlightui_core::node::Id) -> bool {
@@ -145,18 +140,18 @@ impl Controller for Board {
     }
 
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        // A `Begin` writes nothing, so the cells are still as they were; what
+        // the gesture goes on to write is heard as `cells` changing.
         if let Action::Begin { id } = action
             && self.is_cell(scope, id)
         {
-            // A `Begin` writes nothing, so the cells are still as they were.
             self.history.push(self.cells.clone());
         }
-        self.absorb(scope);
-        self.sync(scope);
     }
 
     fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
         match slot {
+            "cells" => self.absorb(scope),
             "fresh" | "n" | "level" | "pattern" => self.fresh(scope),
             "clear" => {
                 let n = self.size();
@@ -236,10 +231,6 @@ impl fairlightui_view::App for Nonogram {
     fn title(&self) -> &str {
         "fairlightui - nonogram"
     }
-}
-
-fn slot(n: usize, r: usize, c: usize) -> String {
-    format!("c{}", r * n + c)
 }
 
 fn list(xs: impl Iterator<Item = Value>) -> Value {

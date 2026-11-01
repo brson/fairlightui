@@ -300,17 +300,15 @@ use std::rc::Rc;
 
 use fairlightui_lang::{Controller, Hosted, Scope, Value};
 
-/// A tally, whose note its controller writes. `c0` is not declared at all:
-/// the controller stores it, as a board stores its cells.
+/// A tally, whose note and count its controller writes.
 const TALLY: &str = r#"
 use "press.fui" as press
-model { note = "" }
+model { note = ""; starts = 0 }
 scene {
   size = (40px, 20px)
   column {
     press { id = up }
-    let c0 = model[format("c", 0)]
-    text { content = "{model.note} {c0}" }
+    text { content = "{model.note} {model.starts}" }
   }
 }
 "#;
@@ -346,7 +344,7 @@ impl Controller for Tally {
 impl Tally {
     fn write(&self, scope: &mut Scope<'_>) {
         scope.set("note", Value::Str(format!("{}:{}", scope.path(), self.presses).into()));
-        scope.set("c0", Value::num(self.starts as f32));
+        scope.set("starts", Value::num(self.starts as f32));
     }
 }
 
@@ -455,7 +453,7 @@ impl Controller for Echo {
 
     fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
         self.heard.borrow_mut().push(format!("{} {slot}", scope.path()));
-        let ask = scope.get("ask").and_then(Value::as_num).unwrap();
+        let ask = scope.get("ask").as_num().unwrap();
         scope.set("said", Value::num(ask * 10.0));
     }
 }
@@ -518,7 +516,7 @@ impl Controller for Upper {
     fn start(&mut self, _: &mut Scope<'_>) {}
 
     fn changed(&mut self, scope: &mut Scope<'_>, _: &str) {
-        let n = scope.get("n").and_then(Value::as_num).unwrap();
+        let n = scope.get("n").as_num().unwrap();
         scope.set("n", Value::num(n + 1.0));
     }
 }
@@ -649,4 +647,98 @@ fn a_theme_block_replaces_entries_and_adds_none() {
     let err = Document::open_strict(&main).err().expect("strict refuses it");
     assert!(err.contains("the theme has no `bg_insett`"), "{err}");
     assert!(err.contains("did you mean `bg_inset`"), "{err}");
+}
+
+/// A row of four cells, each bound to one element of a list.
+const ROW: &str = r#"
+model { cells = fill(0, 4) }
+scene {
+  size = (100px, 20px)
+  row {
+    for i in 0 .. 4 {
+      stack { size = (20px, 20px); id = c[i]; bind = model.cells[i]; value = model.cells[i] + 1; role = button }
+    }
+  }
+}
+"#;
+
+fn cells(doc: &Document) -> Vec<f32> {
+    let Some(Value::List(xs)) = doc.model.get("cells") else { panic!("cells is a list") };
+    xs.iter().map(|x| x.as_num().unwrap()).collect()
+}
+
+#[test]
+fn a_control_may_be_bound_to_one_element_of_a_list() {
+    let (_dir, main) = files(&[("main.fui", ROW)]);
+    let mut doc = open(&main);
+    drawn(&doc);
+    assert_eq!(cells(&doc), [0.0; 4]);
+    doc.apply(Action::Activate { id: Id::new("c").indexed(2) });
+    assert_eq!(cells(&doc), [0.0, 0.0, 1.0, 0.0]);
+    drawn(&doc);
+    doc.apply(Action::Activate { id: Id::new("c").indexed(2) });
+    doc.apply(Action::Activate { id: Id::new("c").indexed(0) });
+    assert_eq!(cells(&doc), [1.0, 0.0, 2.0, 0.0]);
+}
+
+#[test]
+fn an_element_past_the_end_is_said_and_not_bound() {
+    let (_dir, main) = files(&[("main.fui", &ROW.replace("0 .. 4", "0 .. 5"))]);
+    let err = Document::open_strict(&main)
+        .and_then(|d| d.scene(0.0, &mut FixedMetrics::default()).map(|_| ()))
+        .expect_err("strict refuses it");
+    assert!(err.contains("element 4 is past the end of `cells`, which holds 4"), "{err}");
+}
+
+#[test]
+fn a_components_slot_is_passed_a_whole_slot() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            "use \"counter.fui\" as counter\nmodel { xs = fill(0, 2) }\n\
+             scene { size = (100px, 100px); counter { id = a; total = model.xs[1] } }\n",
+        ),
+        ("counter.fui", COUNTER),
+    ]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("this names one element of a model slot"), "{err}");
+}
+
+#[test]
+fn fill_counts_in_whole_numbers() {
+    let (_dir, main) = files(&[("main.fui", "model { xs = fill(0, 2.5) }\nscene { size = (1px, 1px) }\n")]);
+    let err = Document::open_strict(&main).err().expect("it does not load");
+    assert!(err.contains("a count is a whole number, found 2.5"), "{err}");
+}
+
+#[test]
+fn binding_an_element_of_an_input_writes_the_input() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"bad.fui\" as bad\nscene { size = (100px, 100px); bad { id = b } }\n"),
+        (
+            "bad.fui",
+            "model { in xs = fill(0, 2) }\n\
+             scene { size = (10px, 10px); stack { id = hit; bind = model.xs[0]; value = 1; role = button } }\n",
+        ),
+    ]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("`xs` is an input, and a control bound to it writes it"), "{err}");
+}
+
+struct Typo;
+
+impl Controller for Typo {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        scope.set("notee", Value::num(1.0));
+    }
+}
+
+#[test]
+#[should_panic(expected = "`a` has no model slot `notee`")]
+fn a_controller_writes_only_slots_its_component_declares() {
+    let (_dir, main) =
+        files(&[("main.fui", TWO_TALLIES), ("tally.fui", TALLY), ("press.fui", PRESS)]);
+    let mut h = Hosted::new(open(&main));
+    h.control(main.parent().unwrap().join("tally.fui"), |_| Box::new(Typo));
+    h.frame(0.0, &mut FixedMetrics::default());
 }

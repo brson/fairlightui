@@ -67,7 +67,7 @@ pub struct Env<'a> {
 ///
 /// The model is one flat table whatever is instanced in it, so that a binding
 /// is a name and `Document::apply` needs to know nothing about components. An
-/// instance's own slot is stored under its path, `board/c37`; a slot its
+/// instance's own slot is stored under its path, `board/cells`; a slot its
 /// caller passed is stored under whatever the caller's name for it is.
 #[derive(Default)]
 pub struct Instance<'a> {
@@ -135,20 +135,12 @@ impl<'a> Env<'a> {
 
     /// The name a model slot is stored under, if there is such a slot here.
     ///
-    /// Inside an instance, a slot the component declares is wherever this
-    /// instance keeps it. One it does not declare is still found if something
-    /// stored it under the instance's path, which is how a controller gives
-    /// a component slots it computes the names of, like a board's `c37`.
+    /// Inside an instance, a slot is one the component declares, wherever
+    /// this instance keeps it.
     pub fn stored(&self, name: &str) -> Option<String> {
         match &self.instance.slots {
             None => self.model.get(name).map(|_| name.to_string()),
-            Some(slots) => match slots.iter().find(|s| s.name == name) {
-                Some(s) => Some(s.stored.clone()),
-                None => {
-                    let stored = format!("{}{name}", self.instance.prefix);
-                    self.model.get(&stored).map(|_| stored)
-                }
-            },
+            Some(slots) => slots.iter().find(|s| s.name == name).map(|s| s.stored.clone()),
         }
     }
 
@@ -156,10 +148,9 @@ impl<'a> Env<'a> {
     pub fn slot(&self, name: &str) -> Option<Value> {
         match &self.instance.slots {
             None => self.model.get(name).cloned(),
-            Some(slots) => match slots.iter().find(|s| s.name == name) {
-                Some(s) => Some(self.model.get(&s.stored).unwrap_or(&s.default).clone()),
-                None => self.model.get(&format!("{}{name}", self.instance.prefix)).cloned(),
-            },
+            Some(slots) => {
+                slots.iter().find(|s| s.name == name).map(|s| self.model.get(&s.stored).unwrap_or(&s.default).clone())
+            }
         }
     }
 
@@ -213,7 +204,7 @@ pub const THEME_NAMES: &[&str] = &[
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "format",
-    "indicator",
+    "indicator", "fill",
 ];
 
 pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
@@ -515,6 +506,20 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             return Err(Diag::new(span, "`indicator` takes a colour"));
         };
         return Ok(Value::Finish(theme::indicator(Emission { chroma: c, strength: Emission::INDICATOR })));
+    }
+
+    // One value, `count` times: how a grid's worth of state is declared
+    // without writing out a hundred zeros.
+    if name == "fill" {
+        let [value, count] = args else {
+            return Err(Diag::new(span, "`fill` takes a value and a count: `fill(0, 100)`"));
+        };
+        let value = eval(value, env)?;
+        let n = number(count, env)?;
+        if n < 0.0 || n.fract() != 0.0 {
+            return Err(Diag::new(count.span, format!("a count is a whole number, found {}", format_num(n))));
+        }
+        return Ok(Value::List(std::iter::repeat_n(value, n as usize).collect()));
     }
 
     if !FUNCTIONS.contains(&name) {

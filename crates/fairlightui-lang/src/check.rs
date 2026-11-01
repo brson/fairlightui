@@ -300,13 +300,17 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     match name {
         "format" | "indicator" => {}
         "lerp" | "clamp" => arity(3),
-        "min" | "max" => arity(2),
+        "min" | "max" | "fill" => arity(2),
         _ => arity(1),
     }
 
     match name {
         "format" => Ty::Str,
         "indicator" => Ty::Finish,
+        "fill" => match tys.first() {
+            Some(t) => Ty::List(Box::new(t.clone())),
+            None => Ty::Unknown,
+        },
         // An angle in, a ratio out. The argument's want is the reason `sin`
         // and `cos` stopped taking a bare number.
         "sin" | "cos" => {
@@ -863,12 +867,17 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
         if p.name == "id" || comp.props.iter().any(|(n, ..)| *n == p.name) {
             synth(scope, &p.value, out);
         } else if comp.model.iter().any(|(n, ..)| *n == p.name) {
-            let place = matches!(
-                &p.value.kind,
-                ExprKind::Field(base, _) | ExprKind::Index(base, _)
-                    if matches!(&base.kind, ExprKind::Name(r) if r == "model")
-            );
-            match place {
+            if let ExprKind::Index(base, _) = &p.value.kind
+                && is_slot(base)
+            {
+                synth(scope, &p.value, out);
+                out.push(Diag::new(p.value.span, "this names one element of a model slot").note(format!(
+                    "`{}` is a model slot of `{}`, so it is passed a whole slot: `model.x`",
+                    p.name, e.name
+                )));
+                continue;
+            }
+            match is_slot(&p.value) {
                 true => {
                     synth(scope, &p.value, out);
                     let flow = comp.model.iter().find(|(n, ..)| *n == p.name).map(|(.., f)| *f);
@@ -893,8 +902,23 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
     }
 }
 
+/// Whether `e` is written as a whole model slot: `model.x` or `model[name]`.
+fn is_slot(e: &ast::Expr) -> bool {
+    matches!(
+        &e.kind,
+        ExprKind::Field(base, _) | ExprKind::Index(base, _)
+            if matches!(&base.kind, ExprKind::Name(r) if r == "model")
+    )
+}
+
 /// Complain if `place` is one of the document's inputs, which `why` writes.
+///
+/// One element of a slot is the slot, as far as who writes it goes.
 fn writes_input(scope: &Scope<'_>, place: &ast::Expr, why: &str, out: &mut Vec<Diag>) {
+    let place = match &place.kind {
+        ExprKind::Index(base, _) if is_slot(base) => base,
+        _ => place,
+    };
     if let ExprKind::Field(base, name) = &place.kind
         && matches!(&base.kind, ExprKind::Name(r) if r == "model")
         && scope.inputs.contains(&name.as_str())

@@ -9,8 +9,8 @@
 //
 // The controller generates the puzzle and judges it; this side only draws.
 // They meet in the board's slots: the controller writes the clues, which lines
-// are satisfied and whether the puzzle is solved, and the cells are slots `c0`
-// .. `c99` under the board's path that both sides read and the grid writes.
+// are satisfied and whether the puzzle is solved, and `cells` is the grid, row
+// by row, which both sides read and each cell writes its own element of.
 // `n` is the size, 5 or 10, and the grid is drawn in blocks of five so the
 // same loops draw either. A cell is 0 empty, 1 filled, 2 marked. A left click
 // toggles the fill and a right click the mark, and either one replaces the
@@ -29,7 +29,8 @@
 // `clear` empties the board, so a button that means "again" counts its
 // presses into them. The controller writes `level` back when the picture does
 // not offer it, and says which levels it does in `offered`. Opened on its own
-// the board is the placeholders below, and is drawn but not played.
+// the board is the placeholders below: an empty grid that takes clicks and
+// strokes, with no puzzle behind it.
 
 use "../../../../uilib/button.fui" as toolbar_button
 use "clue.fui" as clue
@@ -58,6 +59,7 @@ model {
   cols = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
   row_done = [false, false, false, false, false, false, false, false, false, false]
   col_done = [false, false, false, false, false, false, false, false, false, false]
+  cells = fill(0, 100)
   marking = false
   undo = 0
 }
@@ -135,12 +137,12 @@ scene {
                       gap = 2px
                       for cj in 0 .. 5 {
                         let i = r * model.n + ci * 5 + cj
-                        let s = model[format("c", i)]
+                        let s = model.cells[i]
                         let to_fill = if s == 1 { 0 } else { 1 }
                         let to_mark = if s == 2 { 0 } else { 2 }
                         stack {
                           size = (cell, cell); radius = 3px
-                          id = cells[i]; bind = model[format("c", i)]; role = button; strokable
+                          id = cells[i]; bind = model.cells[i]; role = button; strokable
                           value = if model.marking { to_mark } else { to_fill }
                           alt_value = if model.marking { to_fill } else { to_mark }
                           finish = if s == 1 { ink } else { hole }

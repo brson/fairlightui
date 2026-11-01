@@ -84,10 +84,10 @@ slot of its own -- one its caller did not pass -- must have an `id`, because
 otherwise two of them would share the state silently.
 
 The model stays one flat table. An instance's own slot is stored under its
-path, `board/c37`, and an aliased slot under whatever the caller's name
+path, `board/cells`, and an aliased slot under whatever the caller's name
 resolves to. A binding records the resolved name, so `apply` is unchanged, the
 inspector shows every instance's state, and a Rust host reads
-`doc.model.get("board/c37")`. That is also the first step of scoping Rust to a
+`doc.model.get("board/cells")`. That is also the first step of scoping Rust to a
 component (§7): a scope is a prefix.
 
 ## 5. Children
@@ -187,10 +187,13 @@ Step 5, as an API: `Controller`, `Scope` and `Hosted::control` in
   `if` that goes and comes back finds the controller it had, as it finds its
   slots. `Hosted::reload` keeps them and runs each `start` again, into the
   fresh model.
-- `Scope` is the model under the instance's path, by short name, and
-  `scope.id("hit")` the id of a control inside it. A component may read a
-  slot it never declared if something stored it under its path, which is how
-  a controller gives it slots whose names it computes, as a board's `c37`.
+- `Scope` is the instance's slots, by short name, and `scope.id("hit")` the
+  id of a control inside it. It reads and writes only slots the component
+  declares, and panics on any other name: the file says everything its
+  controller reads and writes, and draws without it. (A board's cells were
+  once slots `c0` .. `c99`, named by the controller and declared nowhere, and
+  the board drew placeholders when opened alone. They are one `cells` list
+  now, each cell bound to its element: `bind = model.cells[i]`.)
 
 ### Controllers talk through the slots they are passed
 
