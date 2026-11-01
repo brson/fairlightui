@@ -47,8 +47,11 @@ theme {
 }
 
 lighting {
-  key_azimuth = -25deg; key_elevation = 55deg; key_intensity = 1.05
-  ambient = 0.14; exposure = 1.0
+  key_azimuth = -25deg
+  key_elevation = 55deg
+  key_intensity = 1.05
+  ambient = 0.14
+  exposure = 1.0
   bloom_strength = 0.05
   normalize
 }
