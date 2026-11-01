@@ -609,3 +609,44 @@ fn pressed_and_hovered_are_a_controls_own_and_false_elsewhere() {
     doc.pointer(Some(Id::new("b")), Some(Id::new("a")));
     assert_eq!(texts(&doc), ["false false", "a true false", "b false true"]);
 }
+
+/// A label in the theme's colour, with a theme of its own for opening alone.
+const LABEL: &str = r#"
+theme { text_label = { albedo = #30a030, material = satin_paint } }
+scene { size = (40px, 20px); text { content = "x"; finish = theme.text_label } }
+"#;
+
+#[test]
+fn a_documents_theme_reaches_every_component_in_it() {
+    let red = "{ albedo = #a03030, material = satin_paint }";
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            &format!(
+                "use \"label.fui\" as label\ntheme {{ text_label = {red} }}\n\
+                 scene {{ size = (100px, 100px); column {{ label {{ }}; text {{ content = \"y\"; finish = theme.bg_inset }} }} }}\n"
+            ),
+        ),
+        ("label.fui", LABEL),
+        (
+            "same.fui",
+            &format!(
+                "scene {{ size = (100px, 100px); column {{ text {{ content = \"x\"; finish = {red} }}; \
+                 text {{ content = \"y\"; finish = theme.bg_inset }} }} }}\n"
+            ),
+        ),
+    ]);
+    // The component's own theme is for opening it alone, and the entry the
+    // document did not replace is the built-in one.
+    let same = open(&main.with_file_name("same.fui"));
+    assert_eq!(drawn(&open(&main)).snapshot(), drawn(&same).snapshot());
+}
+
+#[test]
+fn a_theme_block_replaces_entries_and_adds_none() {
+    let (_dir, main) =
+        files(&[("main.fui", "theme { bg_insett = { albedo = #ff0000, material = satin_paint } }\nscene { size = (1px, 1px) }\n")]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("the theme has no `bg_insett`"), "{err}");
+    assert!(err.contains("did you mean `bg_inset`"), "{err}");
+}

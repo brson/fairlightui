@@ -29,6 +29,23 @@ use "setting.fui" as setting
 use "choice.fui" as choice
 use "board.fui" as board
 
+// The whole theme, at the values it has when nothing replaces it, so every
+// surface the game shares with its components is here to change. It reaches
+// into `board.fui`, `choice.fui` and the rest, which ask for these by role.
+// `heading` is a Rust widget and reads the built-in theme whatever this says.
+theme {
+  bg_backdrop = { albedo = #27272d, material = matte_plastic }
+  bg_inset = { albedo = #2b2b31, material = matte_plastic }
+  bg = { albedo = #343434, material = matte_plastic }
+  bg_panel = { albedo = #3f3f3f, material = matte_plastic }
+  knob_surface = { albedo = #424648, material = anodised_aluminium }
+  text_label = { albedo = #9898a8, material = satin_paint }
+  text_on_lit = { albedo = #343434, material = satin_paint }
+  accent_input = indicator(#4fc3f7)
+  accent_gr = indicator(#ff8a65)
+  accent_output = indicator(#aed581)
+}
+
 lighting {
   key_azimuth = -25deg; key_elevation = 55deg; key_intensity = 1.05
   ambient = 0.14; exposure = 1.0
@@ -37,7 +54,7 @@ lighting {
 }
 
 palette {
-  tray = { albedo = #2b2b31, material = matte_plastic }
+  tray = theme.bg_inset
 }
 
 // The board writes `solved`, `offered` and perhaps `level` before the first

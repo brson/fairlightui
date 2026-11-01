@@ -51,7 +51,7 @@
 ;;; Vocabulary
 
 (defconst fairlightui-block-keywords
-  '("lighting" "materials" "palette" "model" "props" "scene")
+  '("lighting" "materials" "palette" "theme" "model" "props" "scene")
   "Top-level blocks, each a name followed by a brace.")
 
 (defconst fairlightui-elements

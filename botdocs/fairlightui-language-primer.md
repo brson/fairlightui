@@ -96,13 +96,14 @@ same ones.
 
 ## 2. The shape of a document
 
-Eight kinds of thing at the top level. All are optional except `scene`:
+Nine kinds of thing at the top level. All are optional except `scene`:
 
 ```text
 use "file.fui" as name  // a component, used as the element `name` (§13)
 lighting { … }          // the rig
 materials { … }         // extra entries in the material table
 palette { … }           // named finishes
+theme { … }             // the theme's entries replaced, for every component too (§5)
 model { … }             // the state this document owns; `in`/`out` marks (§13)
 props { … }             // what a caller may pass, used as a component (§13)
 let name = expr         // a document-level binding, any number of them
@@ -418,6 +419,30 @@ palette {
 ```
 
 Palette entries are evaluated per frame and may read the model.
+
+**A `theme` block replaces entries of the theme**, for the document and for
+every component it uses:
+
+```fui
+theme {
+    bg_inset = { albedo = #303a48, material = matte_plastic }
+    accent_input = indicator(#ffb74d)
+}
+```
+
+It replaces and does not add: a name that is not one of the ten is a mistake,
+since a component that asked for `theme.danger` would depend on whoever used it
+having said what that is. An entry not replaced is the built-in one. The block
+binds before the palette, so `chassis = theme.bg_inset` follows it, and an
+entry may read one above it.
+
+That is the difference from a palette. A palette is a file's own and nothing
+outside the file sees it; the theme is shared down the tree, so a component
+asks for `theme.bg_inset` as a *role* and the document it is used in says what
+that role looks like. A component's own `theme` block is for opening it alone
+and is ignored when it is used, as its `lighting` is: one picture has one
+theme. The Rust widgets -- `heading`, `knob`, `button` and the rest built in
+Rust -- read the built-in theme whatever a document says.
 
 ---
 
@@ -953,8 +978,9 @@ sizing from outside declares it as a prop, as `nonogram/clue.fui` does with
 `w` and `h`.
 
 **What travels.** The component's palette, materials, props and `let`s go with
-it, and nothing of the caller's reaches in except through an argument; `theme`
-and `t` are everyone's. Its `lighting` and its `scene`'s `size` and `finish`
+it, and nothing of the caller's reaches in except through an argument -- bar
+the theme, which is the document's and reaches every component in it, and `t`,
+which is everyone's. Its `lighting` and its `scene`'s `size` and `finish`
 are for opening it alone, and are ignored when it is used: one picture has one
 rig. Materials join the scene's one table, so two files cannot both define a
 `chrome`.

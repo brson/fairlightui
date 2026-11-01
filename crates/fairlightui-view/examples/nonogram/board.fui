@@ -35,7 +35,7 @@ use "../../../../uilib/button.fui" as toolbar_button
 use "clue.fui" as clue
 
 palette {
-  board = { albedo = #2b2b31, material = matte_plastic }
+  board = theme.bg_inset
   hole = { albedo = #3a3a40, material = satin_paint }
   ink = if model.solved {
     { albedo = #1a2a1a, emission = #aed581 * 4, material = lens }

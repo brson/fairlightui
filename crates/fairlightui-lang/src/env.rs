@@ -57,6 +57,10 @@ pub struct Env<'a> {
     locals: Vec<(String, Value)>,
     /// Which component instance this is evaluating, if any.
     pub instance: Rc<Instance<'a>>,
+    /// The theme entries the document replaced, which every instance in it
+    /// sees: a component asks for `theme.bg_inset` as a role, and the
+    /// document it is used in says what that role looks like.
+    pub theme: Rc<Vec<(String, Value)>>,
 }
 
 /// Where a component instance keeps its state and its ids.
@@ -92,13 +96,19 @@ pub struct Slot {
 
 impl<'a> Env<'a> {
     pub fn new(model: &'a Model, t: f32) -> Self {
-        Env { model, t, locals: Vec::new(), instance: Rc::new(Instance::default()) }
+        Env { model, t, locals: Vec::new(), instance: Rc::new(Instance::default()), theme: Rc::default() }
     }
 
     /// A fresh scope for a component instance: nothing of the caller's is in
-    /// it, bar the model it is all stored in and the clock.
+    /// it, bar the model it is all stored in, the clock and the theme.
     pub fn instance(&self, instance: Instance<'a>) -> Self {
-        Env { model: self.model, t: self.t, locals: Vec::new(), instance: Rc::new(instance) }
+        Env {
+            model: self.model,
+            t: self.t,
+            locals: Vec::new(),
+            instance: Rc::new(instance),
+            theme: self.theme.clone(),
+        }
     }
 
     pub fn push(&mut self, name: &str, v: Value) {
@@ -245,6 +255,9 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             // they are resolved before the base is evaluated.
             if let ExprKind::Name(root) = &base.kind {
                 if root == "theme" && env.lookup("theme").is_none() {
+                    if let Some((_, v)) = env.theme.iter().find(|(k, _)| k == name) {
+                        return Ok(v.clone());
+                    }
                     return theme_entry(name).ok_or_else(|| {
                         Diag::new(e.span, format!("the theme has no `{name}`"))
                             .did_you_mean(name, THEME_NAMES.iter().copied())

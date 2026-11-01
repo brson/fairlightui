@@ -743,6 +743,12 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)]) -> Vec<Dia
 
     let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs };
 
+    for p in &ast.theme {
+        match THEME_NAMES.contains(&p.name.as_str()) {
+            true => check(&scope, &p.value, &Want::Finish, &p.name, &mut out),
+            false => out.push(crate::doc::unknown_theme_entry(p)),
+        }
+    }
     for (name, e) in &ast.palette {
         check(&scope, e, &Want::Finish, name, &mut out);
         scope.push(name, Ty::Finish);

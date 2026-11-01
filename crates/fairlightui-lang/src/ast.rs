@@ -14,6 +14,9 @@ pub struct Document {
     /// Named finishes: a table of surfaces, which is what a palette is once
     /// paint, material and light travel together.
     pub palette: Vec<(String, Expr)>,
+    /// Entries of the theme replaced for this document and every component
+    /// it uses, by `theme` name. Ignored in a component, as `lighting` is.
+    pub theme: Vec<Prop>,
     /// The state the document owns, with its initial value. Used as a
     /// component, these are the slots a caller may bind, and which way each
     /// carries state.

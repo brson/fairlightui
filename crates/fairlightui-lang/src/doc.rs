@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::path::{Path, PathBuf};
 
 use fairlightui_core::build::Builder;
@@ -18,7 +19,7 @@ use fairlightui_widgets::theme;
 use crate::ast;
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
-use crate::env::{Env, Instance, Model, Slot, eval};
+use crate::env::{Env, Instance, Model, Slot, THEME_NAMES, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props};
@@ -361,6 +362,25 @@ impl Document {
     /// the `let`s bind in order, so a later one may use an earlier.
     fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
         let ast = &self.modules[module].ast;
+        // The document's theme, before its palette so a palette entry may
+        // build on it, and in order so an entry may build on one above it.
+        // A component's is for opening it alone: one picture has one theme,
+        // and it is the document's, as its rig is.
+        if module == 0 {
+            let mut theme = Vec::new();
+            for p in &ast.theme {
+                if !THEME_NAMES.contains(&p.name.as_str()) {
+                    self.damaged(unknown_theme_entry(p), "leaving the theme as it was");
+                    continue;
+                }
+                let v = eval(&p.value, env)?;
+                let props = self.props("theme", p.value.span, &[], env)?;
+                let f = props.finish_value(&v, p.value.span, &p.name)?;
+                self.drain(&props);
+                theme.push((p.name.clone(), Value::Finish(f)));
+                env.theme = Rc::new(theme.clone());
+            }
+        }
         for (name, e) in &ast.palette {
             // A palette entry is a finish, because a palette is a table of
             // surfaces: the panel colour and the plastic it is made of are one
@@ -1026,6 +1046,16 @@ impl Document {
             }
         }
     }
+}
+
+/// A `theme` block entry for a name the theme does not have.
+///
+/// `check.rs` says the same sentence, so the two count as one complaint.
+pub(crate) fn unknown_theme_entry(p: &ast::Prop) -> Diag {
+    Diag::new(p.name_span, format!("the theme has no `{}`", p.name))
+        .about("not a theme entry")
+        .did_you_mean(&p.name, THEME_NAMES.iter().copied())
+        .note(format!("a theme block replaces entries; available: {}", THEME_NAMES.join(" ")))
 }
 
 /// An instance's `id` as the piece of path it adds: `board`, or `cells[3]`.

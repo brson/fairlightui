@@ -327,6 +327,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
         lighting: Vec::new(),
         materials: Vec::new(),
         palette: Vec::new(),
+        theme: Vec::new(),
         model: Vec::new(),
         props: Vec::new(),
         uses: Vec::new(),
@@ -349,6 +350,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                 // replaced instead threw away every field of the block above
                 // it without a word.
                 "lighting" => doc.lighting.extend(block_props(e)?),
+                "theme" => doc.theme.extend(block_props(e)?),
                 "model" => {
                     for p in block_props(e)? {
                         let flow = p.flow.map(|(f, _)| f).unwrap_or(Flow::Both);
@@ -394,7 +396,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                     return Err(Diag::new(e.span, format!("`{other}` is not a top-level block"))
                         .did_you_mean(
                             other,
-                            ["lighting", "materials", "palette", "model", "props", "scene"],
+                            ["lighting", "materials", "palette", "theme", "model", "props", "scene"],
                         )
                         .note(BLOCKS));
                 }
@@ -416,7 +418,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
 }
 
 /// What may appear at the top level, for a complaint's `available:`.
-const TOP: &str = "available: use lighting materials palette model props let scene";
+const TOP: &str = "available: use lighting materials palette theme model props let scene";
 
 /// A block whose members are all properties: `lighting`, `model`, `props`,
 /// `palette`, `materials`.

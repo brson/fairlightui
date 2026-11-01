@@ -57,6 +57,7 @@ an error naming the files on it.
 | Block | Opened alone | Used as a component |
 |---|---|---|
 | `lighting` | lights the preview | ignored: one picture has one rig, and it is the host's |
+| `theme` | replaces theme entries for it and everything it uses | ignored: the document's theme reaches in instead |
 | `scene { size; finish }` | the preview's viewport and backdrop | ignored |
 | `scene`'s body | the picture | what an instance builds, in place of the instance |
 | `palette`, `let`s, `props` | evaluated | evaluated, in the component's own scope |
@@ -64,8 +65,10 @@ an error naming the files on it.
 | `model` | the document's state | the instance's interface |
 
 A component sees only its own palette, lets, props and model. Nothing in the
-caller's scope reaches it except through an argument. `theme` and `t` are
-global.
+caller's scope reaches it except through an argument, bar the theme: a
+document's `theme` block replaces entries for every component it uses, so a
+component asks for `theme.bg_inset` as a role and its user says what that
+looks like. `t` is global.
 
 Materials are baked into the display list by index, so there is one table per
 scene. A component's materials are merged into it; two files defining the
