@@ -111,8 +111,9 @@ edit to `button.fui` redraws everything that uses it.
 In rough order:
 
 - **Rust scoped to a component.** A controller registered against a component
-  file, one per instance, created when the instance first appears and dropped
-  when it goes. It sees a `Scope` -- the instance's slots, by their short
+  file, one per instance, created when the instance first appears. (Built:
+  it lives as long as the document instead of dropping when the instance
+  goes; see §8.) It sees a `Scope` -- the instance's slots, by their short
   names -- and only the intents of ids under the instance's path. The file
   stays previewable without Rust, because the model defaults stand in.
 - **Keys for `for`.** Index paths move state between instances when a list
@@ -188,10 +189,43 @@ Step 5, as an API: `Controller`, `Scope` and `Hosted::control` in
   slot it never declared if something stored it under its path, which is how
   a controller gives it slots whose names it computes, as a board's `c37`.
 
-Not done: the nonogram's game as a controller. It reacts to NEW, CLEAR and
-the options, which are outside the board, so it wants either a controller for
-the document itself or controllers told when a slot they were passed changes.
-That is the next decision.
+### Controllers talk through the slots they are passed
+
+The nonogram's game reacts to NEW, CLEAR and the options, which are outside
+the board. Of the ways to reach it -- a controller for the document that
+calls into the board's, a controller told when a slot it was passed changes,
+or named events -- the second was taken, because it keeps the whole contract
+in the `.fui`: the use site, `board { fresh = model.fresh; offered =
+model.offered; … }`, shows everything the board reads and writes, and the
+host's Rust names no instance paths.
+
+- **Directions.** A model slot is `in`, `out`, or unmarked for both, as
+  Slint's properties are. The check pass refuses a control bound to an `in`
+  slot, and an `in` slot passed to an instance for a slot that instance
+  writes; `Scope::set` on one panics. An `out` slot is never delivered to its
+  own controller, which is what writes it.
+- **Delivery.** `Controller::changed(scope, slot)` is called for each slot
+  the instance reads that holds something new and whose last writer was not
+  this controller. The document's bindings are nobody, so a board hears its
+  own UNDO button's slot change as well as the header's NEW. Only a change is
+  delivered: a press that means "again" counts, `value = model.fresh + 1`.
+- **Rounds.** `Hosted::apply` snapshots every slot a controller reads, applies
+  the binding and the innermost controller's `apply`, then delivers what
+  changed; what the controllers wrote in answer is the next round. The same
+  follows `start`, on attach and on reload. A change undone within a round is
+  no change. After 32 rounds it panics with the slots still changing: a
+  controller loop is a bug in Rust, and the frame cannot be drawn honestly.
+  React stops at 50 nested updates and Vue at 100 for the same reason.
+- **Hidden instances hear.** A controller keeps the slot wiring of its
+  instance's last frame, so the board, behind an `if` while the options are
+  showing, deals a new puzzle when the size changes, and is that size when it
+  comes back.
+- **Looking in.** `Hosted::controller::<T>(path)` downcasts a controller for a
+  host or a test to read. It is not how controllers talk.
+
+The nonogram's game is now `Board`, the controller of `board.fui`, and
+`main.rs`'s app is a host that reloads. `nonogram.fui` is the header and the
+options screen; it draws pixel for pixel what it drew before.
 
 ### What the implementation decided that the plan did not
 

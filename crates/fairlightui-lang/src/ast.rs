@@ -15,8 +15,9 @@ pub struct Document {
     /// paint, material and light travel together.
     pub palette: Vec<(String, Expr)>,
     /// The state the document owns, with its initial value. Used as a
-    /// component, these are the slots a caller may bind.
-    pub model: Vec<(String, Expr, Span)>,
+    /// component, these are the slots a caller may bind, and which way each
+    /// carries state.
+    pub model: Vec<(String, Expr, Span, Flow)>,
     /// The values a caller may pass when this is used as a component, with
     /// what they are when it is not. Each is a `let` the caller may override.
     pub props: Vec<(String, Expr, Span)>,
@@ -51,6 +52,34 @@ pub struct Prop {
     pub name: String,
     pub value: Expr,
     pub name_span: Span,
+    /// `in` or `out` before the name, which only a `model` slot may say.
+    pub flow: Option<(Flow, Span)>,
+}
+
+/// Which way a component's model slot carries state between the instance and
+/// its caller.
+///
+/// A slot is written `in fresh = 0`, `out solved = false`, or with neither for
+/// both. What it constrains is the component's controller: it may not write
+/// an input, and it is not told when an output changes, since it is what
+/// changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    In,
+    Out,
+    Both,
+}
+
+impl Flow {
+    /// Whether the component reads the slot, and so hears when it changes.
+    pub fn reads(self) -> bool {
+        self != Flow::Out
+    }
+
+    /// Whether the component writes the slot.
+    pub fn writes(self) -> bool {
+        self != Flow::In
+    }
 }
 
 #[derive(Clone, Debug)]

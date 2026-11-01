@@ -1,5 +1,6 @@
 //! A loaded document: evaluate to a scene, route intents back to the model.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
@@ -38,6 +39,15 @@ pub struct Binding {
     pub instance: String,
 }
 
+/// An instance a frame drew, as its controller needs to know it.
+#[derive(Clone)]
+struct Seen {
+    /// Ending in `/`: `board/`.
+    path: String,
+    module: usize,
+    slots: Vec<Slot>,
+}
+
 /// One file of a document: the document itself, or a component it uses.
 struct Module {
     path: String,
@@ -49,8 +59,8 @@ struct Module {
     /// Each `use`, as the alias it declares and the module it names.
     uses: Vec<(String, usize)>,
     /// Each model slot's initial value, which is an instance's own slot's
-    /// value until something writes it.
-    defaults: Vec<(String, Value)>,
+    /// value until something writes it, and which way it flows.
+    defaults: Vec<(String, Value, ast::Flow)>,
 }
 
 /// A parsed document, ready to evaluate.
@@ -62,8 +72,8 @@ pub struct Document {
     /// Instance slots that were read at their default and not yet stored,
     /// stored before the next intent is applied so it finds them.
     unwritten: RefCell<Vec<(String, Value)>>,
-    /// The last frame's instances that have ids, by path, with their module.
-    instances: RefCell<Vec<(String, usize)>>,
+    /// The last frame's instances that have ids.
+    instances: RefCell<Vec<Seen>>,
     /// The standard table plus the document's own. Static, unlike the rig:
     /// a material id is baked into the display list, so the table is identity
     /// rather than value and there is nothing sensible for a frame to vary.
@@ -305,13 +315,13 @@ impl Document {
         // slot holds until it is written.
         for mi in 0..self.modules.len() {
             let mut defaults = Vec::new();
-            for (name, init, _) in &self.modules[mi].ast.model {
+            for (name, init, _, flow) in &self.modules[mi].ast.model {
                 let v = eval(init, &env).map_err(|d| self.render(mi, &d))?;
-                defaults.push((name.clone(), v));
+                defaults.push((name.clone(), v, *flow));
             }
             self.modules[mi].defaults = defaults;
         }
-        for (name, v) in self.modules[0].defaults.clone() {
+        for (name, v, _) in self.modules[0].defaults.clone() {
             self.model.set(&name, v);
         }
 
@@ -782,9 +792,6 @@ impl Document {
             Some(s) => format!("{}{s}/", env.instance.prefix),
             None => env.instance.prefix.clone(),
         };
-        if segment.is_some() {
-            self.instances.borrow_mut().push((prefix.clone(), m));
-        }
         if segment.is_none() && !own.is_empty() {
             self.damaged(
                 Diag::new(e.span, format!("`{}` needs an `id`", e.name))
@@ -796,10 +803,10 @@ impl Document {
             return;
         }
 
-        let slots = comp
+        let slots: Vec<Slot> = comp
             .defaults
             .iter()
-            .map(|(name, default)| {
+            .map(|(name, default, flow)| {
                 let stored = match passed.iter().find(|(k, _)| k == name) {
                     Some((_, s)) => s.clone(),
                     None => {
@@ -810,9 +817,12 @@ impl Document {
                         stored
                     }
                 };
-                Slot { name: name.clone(), stored, default: default.clone() }
+                Slot { name: name.clone(), stored, default: default.clone(), flow: *flow }
             })
             .collect();
+        if segment.is_some() {
+            self.instances.borrow_mut().push(Seen { path: prefix.clone(), module: m, slots: slots.clone() });
+        }
         let mut inner = env.instance(Instance {
             prefix,
             slots: Some(slots),
@@ -1004,7 +1014,7 @@ fn id_segment(v: &Value, span: Span) -> Result<String, Diag> {
 
 /// What an instance of the component `ast` may be passed, besides `id`.
 fn interface_names(ast: &ast::Document) -> Vec<String> {
-    ast.props.iter().chain(&ast.model).map(|(n, ..)| n.clone()).collect()
+    ast.props.iter().map(|(n, ..)| n).chain(ast.model.iter().map(|(n, ..)| n)).cloned().collect()
 }
 
 /// Parse `src` and every component it uses, depth first, each file once.
@@ -1070,7 +1080,13 @@ fn load_module(
 /// One is made for each instance with an `id`, when it is first drawn, and
 /// lives as long as the document is hosted: an instance behind an `if` that
 /// goes and comes back finds the controller it had, as it finds its slots.
-pub trait Controller {
+///
+/// It hears of its instance three ways: `start`, `apply` for an intent on a
+/// control inside it, and `changed` for a slot it reads that something else
+/// wrote. The last is how instances talk to each other: a header's NEW
+/// button writes `model.fresh`, which the board was passed, and the board's
+/// controller is told.
+pub trait Controller: Any {
     /// Write what the instance shows.
     ///
     /// Called before the instance's first frame is drawn, and again after a
@@ -1082,18 +1098,36 @@ pub trait Controller {
     ///
     /// A control inside a nested instance with no controller of its own comes
     /// here too, so a board hears the buttons it is built with.
-    fn apply(&mut self, scope: &mut Scope<'_>, action: Action);
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        let _ = (scope, action);
+    }
+
+    /// A model slot the instance reads holds something new, and this
+    /// controller did not put it there.
+    ///
+    /// `slot` is the component's name for it. Only a change is heard, so a
+    /// button that means "again" counts its presses: `value = model.fresh + 1`.
+    /// An `out` slot is never heard, since the controller is what writes it.
+    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+        let _ = (scope, slot);
+    }
 }
 
 /// One instance's part of the model, by the names its component uses.
 ///
-/// What is here is what is stored under the instance's path: its own slots,
-/// and any its controller adds. A slot its caller passed a place for is the
-/// caller's, and is not.
+/// A declared slot is wherever this instance keeps it: the caller's, for a
+/// slot the caller passed a place for, and under the instance's path
+/// otherwise. A name the component does not declare is under its path, which
+/// is how a controller gives it slots whose names it computes, as a board's
+/// `c37`.
 pub struct Scope<'m> {
     model: &'m mut Model,
     /// The instance's path, ending in `/`.
     prefix: &'m str,
+    slots: &'m [Slot],
+    /// Where everything written through this scope is stored, so that the
+    /// writer is not told of its own change.
+    wrote: &'m mut Vec<String>,
 }
 
 impl Scope<'_> {
@@ -1103,11 +1137,25 @@ impl Scope<'_> {
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.model.get(&format!("{}{name}", self.prefix))
+        match self.slots.iter().find(|s| s.name == name) {
+            Some(s) => Some(self.model.get(&s.stored).unwrap_or(&s.default)),
+            None => self.model.get(&format!("{}{name}", self.prefix)),
+        }
     }
 
+    /// Write a slot.
+    ///
+    /// Panics on an `in` slot, which is its caller's to write.
     pub fn set(&mut self, name: &str, v: Value) {
-        self.model.set(&format!("{}{name}", self.prefix), v);
+        let stored = match self.slots.iter().find(|s| s.name == name) {
+            Some(s) if s.flow == ast::Flow::In => {
+                panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path())
+            }
+            Some(s) => s.stored.clone(),
+            None => format!("{}{name}", self.prefix),
+        };
+        self.model.set(&stored, v);
+        self.wrote.push(stored);
     }
 
     /// The id a control inside the instance has, by the name it is written
@@ -1118,6 +1166,23 @@ impl Scope<'_> {
 }
 
 type Factory = Box<dyn FnMut(&str) -> Box<dyn Controller>>;
+
+/// A controller, and the instance it is behind as it was last drawn.
+struct Controlled {
+    /// Ending in `/`.
+    path: String,
+    /// Kept while the instance is not drawn, so a board behind an `if` still
+    /// hears that the size it was passed has changed.
+    slots: Vec<Slot>,
+    controller: Box<dyn Controller>,
+}
+
+/// How many times the controllers may answer each other's changes before
+/// they are taken to be answering forever.
+///
+/// Nothing a document does needs more than a few: a button writes, the board
+/// hears it and writes what it shows, and whoever reads that hears it.
+const ROUNDS: usize = 32;
 
 /// A document as a `fairlightui_view::App`, so one line hosts it.
 ///
@@ -1130,8 +1195,8 @@ pub struct Hosted {
     error: RefCell<Option<String>>,
     /// What makes a controller, by the component file it is for.
     factories: Vec<(PathBuf, Factory)>,
-    /// The controllers made so far, by the path of their instance.
-    controllers: Vec<(String, Box<dyn Controller>)>,
+    /// The controllers made so far, in the order they were.
+    controllers: Vec<Controlled>,
 }
 
 impl Hosted {
@@ -1161,15 +1226,22 @@ impl Hosted {
         self.factories.push((key, Box::new(make)));
     }
 
+    /// The controller of the instance at `path`, if it has one of type `T`.
+    ///
+    /// For a host or a test to look at; what a controller says to another
+    /// goes through the slots they share.
+    pub fn controller<T: Controller>(&self, path: &str) -> Option<&T> {
+        let c = self.controllers.iter().find(|c| c.path.trim_end_matches('/') == path)?;
+        (c.controller.as_ref() as &dyn Any).downcast_ref()
+    }
+
     /// Replace the document with a reloaded one, keeping the controllers,
     /// which write their instances' state into its fresh model.
     pub fn reload(&mut self, doc: Document) {
         self.doc = doc;
         *self.error.borrow_mut() = None;
-        let model = &mut self.doc.model;
-        for (path, c) in &mut self.controllers {
-            c.start(&mut Scope { model, prefix: path });
-        }
+        let all: Vec<usize> = (0..self.controllers.len()).collect();
+        self.step(|h, wrote| h.start(&all, wrote));
     }
 
     /// The diagnostic from the most recent failed frame, if any.
@@ -1210,49 +1282,138 @@ impl Hosted {
         }
     }
 
-    /// Make and start a controller for each controlled instance the last
-    /// frame drew for the first time, and say whether there were any.
+    /// Note where the last frame's controlled instances keep their slots,
+    /// make and start a controller for each drawn for the first time, and
+    /// say whether there were any.
     fn attach(&mut self) -> bool {
-        let live = self.doc.instances.borrow().clone();
-        let mut started = false;
-        for (path, m) in live {
-            if self.controllers.iter().any(|(p, _)| *p == path) {
+        let seen = self.doc.instances.borrow().clone();
+        let mut new = Vec::new();
+        for s in seen {
+            if let Some(c) = self.controllers.iter_mut().find(|c| c.path == s.path) {
+                c.slots = s.slots;
                 continue;
             }
-            let key = &self.doc.modules[m].key;
+            let key = &self.doc.modules[s.module].key;
             let Some((_, make)) = self.factories.iter_mut().find(|(k, _)| k == key) else {
                 continue;
             };
-            let mut c = make(path.trim_end_matches('/'));
-            c.start(&mut Scope { model: &mut self.doc.model, prefix: &path });
-            self.controllers.push((path, c));
-            started = true;
+            let controller = make(s.path.trim_end_matches('/'));
+            new.push(self.controllers.len());
+            self.controllers.push(Controlled { path: s.path, slots: s.slots, controller });
         }
-        started
+        if new.is_empty() {
+            return false;
+        }
+        self.step(|h, wrote| h.start(&new, wrote));
+        true
+    }
+
+    fn start(&mut self, which: &[usize], wrote: &mut Vec<(usize, String)>) {
+        for &i in which {
+            self.with(i, wrote, |c, scope| c.start(scope));
+        }
     }
 
     /// Apply one intent: the document's binding, then the controller of the
-    /// innermost controlled instance the control is in, if there is one.
+    /// innermost controlled instance the control is in, if there is one, and
+    /// then whatever that changed to whoever reads it.
     pub fn apply(&mut self, action: Action) {
         let instance = self.doc.binding_of(action_id(action)).map(|b| b.instance);
-        self.doc.apply(action);
-        let Some(instance) = instance else { return };
-        let mut path = instance.as_str();
-        loop {
-            if let Some((p, c)) = self.controllers.iter_mut().find(|(p, _)| p == path) {
-                c.apply(&mut Scope { model: &mut self.doc.model, prefix: p }, action);
+        self.step(|h, wrote| {
+            h.doc.apply(action);
+            let Some(instance) = instance else { return };
+            let mut path = instance.as_str();
+            loop {
+                if let Some(i) = h.controllers.iter().position(|c| c.path == path) {
+                    h.with(i, wrote, |c, scope| c.apply(scope, action));
+                    return;
+                }
+                if path.is_empty() {
+                    return;
+                }
+                // The enclosing instance: `board/undo/` to `board/`.
+                let inner = &path[..path.len() - 1];
+                path = match inner.rfind('/') {
+                    Some(i) => &path[..=i],
+                    None => "",
+                };
+            }
+        });
+    }
+
+    /// Run controller `i` against its scope, noting what it writes as its.
+    fn with(
+        &mut self,
+        i: usize,
+        wrote: &mut Vec<(usize, String)>,
+        f: impl FnOnce(&mut dyn Controller, &mut Scope<'_>),
+    ) {
+        let c = &mut self.controllers[i];
+        let mut mine = Vec::new();
+        let mut scope = Scope { model: &mut self.doc.model, prefix: &c.path, slots: &c.slots, wrote: &mut mine };
+        f(c.controller.as_mut(), &mut scope);
+        wrote.extend(mine.into_iter().map(|k| (i, k)));
+    }
+
+    /// Run `f`, then tell every controller of each slot it reads that `f`
+    /// changed, unless it changed it itself, and so on until nothing changes.
+    ///
+    /// Each round is told what the round before it changed. A change that is
+    /// undone within a round is no change, and a controller is not told of a
+    /// value it wrote last, so a controller that only answers what it hears
+    /// with what it shows settles in a round. One that another overwrote is
+    /// told, since what it wrote is not what is there. Controllers that answer each
+    /// other forever are a bug in one of them, and say so after `ROUNDS`.
+    fn step(&mut self, f: impl FnOnce(&mut Self, &mut Vec<(usize, String)>)) {
+        let mut before = self.watched();
+        let mut wrote = Vec::new();
+        f(self, &mut wrote);
+        for round in 0.. {
+            let now = self.watched();
+            let changed: Vec<&str> = now
+                .iter()
+                .filter(|(k, v)| before.iter().find(|(b, _)| b == k).is_none_or(|(_, w)| !v.equals(w)))
+                .map(|(k, _)| k.as_str())
+                .collect();
+            let mut heard = Vec::new();
+            for (i, c) in self.controllers.iter().enumerate() {
+                for s in &c.slots {
+                    if s.flow.reads()
+                        && changed.contains(&s.stored.as_str())
+                        && !wrote.iter().rev().find(|(_, k)| *k == s.stored).is_some_and(|(j, _)| *j == i)
+                    {
+                        heard.push((i, s.name.clone()));
+                    }
+                }
+            }
+            if heard.is_empty() {
                 return;
             }
-            if path.is_empty() {
-                return;
+            if round == ROUNDS {
+                let busy: Vec<String> = changed.iter().map(|k| format!("`{k}`")).collect();
+                panic!(
+                    "the controllers did not settle: after {ROUNDS} rounds of answering each other they were still changing {}",
+                    busy.join(", ")
+                );
             }
-            // The enclosing instance: `board/undo/` to `board/`.
-            let inner = &path[..path.len() - 1];
-            path = match inner.rfind('/') {
-                Some(i) => &path[..=i],
-                None => "",
-            };
+            before = now;
+            wrote.clear();
+            for (i, name) in heard {
+                self.with(i, &mut wrote, |c, scope| c.changed(scope, &name));
+            }
         }
+    }
+
+    /// Every slot a controller reads, by where it is stored, with what it
+    /// holds.
+    fn watched(&self) -> Vec<(String, Value)> {
+        let mut out: Vec<(String, Value)> = Vec::new();
+        for s in self.controllers.iter().flat_map(|c| &c.slots).filter(|s| s.flow.reads()) {
+            if !out.iter().any(|(k, _)| *k == s.stored) {
+                out.push((s.stored.clone(), self.doc.model.get(&s.stored).unwrap_or(&s.default).clone()));
+            }
+        }
+        out
     }
 }
 

@@ -109,6 +109,9 @@ pub struct Scope<'a> {
     locals: Vec<(String, Ty)>,
     /// The components in scope, by the element name each is used as.
     uses: &'a [(&'a str, &'a ast::Document)],
+    /// The document's model slots marked `in`, which nothing inside it may
+    /// write.
+    inputs: &'a [&'a str],
 }
 
 impl<'a> Scope<'a> {
@@ -729,13 +732,15 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)]) -> Vec<Dia
     // which is what makes everything downstream of `model.x` decidable.
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
-    for (name, init, _) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses };
+    for (name, init, ..) in &ast.model {
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[] };
         let t = synth(&scope, init, &mut out);
         model.push((name.clone(), t));
     }
+    let inputs: Vec<&str> =
+        ast.model.iter().filter(|(.., f)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs };
 
     for (name, e) in &ast.palette {
         check(&scope, e, &Want::Finish, name, &mut out);
@@ -804,7 +809,12 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
             Item::Element(e) => {
                 match scope.uses.iter().find(|(alias, _)| *alias == e.name) {
                     Some((_, comp)) => instance(scope, e, comp, out),
-                    None => element_props(scope, &e.name, e.span, &e.props, out),
+                    None => {
+                        element_props(scope, &e.name, e.span, &e.props, out);
+                        if let Some(p) = e.props.iter().find(|p| p.name == "bind") {
+                            writes_input(scope, &p.value, "a control bound to it writes it", out);
+                        }
+                    }
                 }
                 // A component's children are the caller's, in the caller's
                 // scope, which is this one.
@@ -841,7 +851,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], out: &mut Vec<Diag>) {
 ///
 /// The sentences are `doc.rs`'s, so the two count as one complaint.
 fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut Vec<Diag>) {
-    let names: Vec<&str> = comp.props.iter().chain(&comp.model).map(|(n, ..)| n.as_str()).collect();
+    let names: Vec<&str> = comp.props.iter().map(|(n, ..)| n.as_str()).chain(comp.model.iter().map(|(n, ..)| n.as_str())).collect();
     for p in &e.props {
         if p.name == "id" || comp.props.iter().any(|(n, ..)| *n == p.name) {
             synth(scope, &p.value, out);
@@ -854,6 +864,11 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
             match place {
                 true => {
                     synth(scope, &p.value, out);
+                    let flow = comp.model.iter().find(|(n, ..)| *n == p.name).map(|(.., f)| *f);
+                    if flow.is_some_and(ast::Flow::writes) {
+                        let why = format!("`{}`'s `{}` writes it", e.name, p.name);
+                        writes_input(scope, &p.value, &why, out);
+                    }
                 }
                 false => out.push(Diag::new(p.value.span, "this names no model slot").note(format!(
                     "`{}` is a model slot of `{}`, so it is passed a place: `model.x`",
@@ -868,6 +883,20 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
                     .note(format!("available: id {}", names.join(" "))),
             );
         }
+    }
+}
+
+/// Complain if `place` is one of the document's inputs, which `why` writes.
+fn writes_input(scope: &Scope<'_>, place: &ast::Expr, why: &str, out: &mut Vec<Diag>) {
+    if let ExprKind::Field(base, name) = &place.kind
+        && matches!(&base.kind, ExprKind::Name(r) if r == "model")
+        && scope.inputs.contains(&name.as_str())
+    {
+        out.push(
+            Diag::new(place.span, format!("`{name}` is an input, and {why}"))
+                .about("an input")
+                .note("an `in` slot is the caller's to write; mark it neither `in` nor `out` if both write it"),
+        );
     }
 }
 

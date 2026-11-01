@@ -80,12 +80,14 @@ pub struct Instance<'a> {
 }
 
 /// One of a component's model slots, as one instance resolves it.
+#[derive(Clone, Debug)]
 pub struct Slot {
     pub name: String,
     /// The name in the model.
     pub stored: String,
     /// What it reads as before anything has written it.
     pub default: Value,
+    pub flow: crate::ast::Flow,
 }
 
 impl<'a> Env<'a> {

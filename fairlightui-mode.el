@@ -182,6 +182,10 @@ value."
     ;; Where a component puts its caller's body.
     ("\\_<children\\_>" 0 font-lock-keyword-face)
 
+    ;; `in fresh = 0' and `out solved = false', a model slot's direction.
+    (,(concat "^[ \t]*\\(in\\|out\\)[ \t]+" fairlightui--ident "[ \t]*=")
+     1 font-lock-keyword-face)
+
     ;; `for x in xs' and `for (i, x) in xs'.
     (,(concat "\\_<\\(for\\)\\_>[ \t]*(?[ \t]*\\(" fairlightui--ident
               "\\)\\(?:[ \t]*,[ \t]*\\(" fairlightui--ident "\\)\\)?")

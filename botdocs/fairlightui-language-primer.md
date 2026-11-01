@@ -103,7 +103,7 @@ use "file.fui" as name  // a component, used as the element `name` (§13)
 lighting { … }          // the rig
 materials { … }         // extra entries in the material table
 palette { … }           // named finishes
-model { … }             // the state this document owns
+model { … }             // the state this document owns; `in`/`out` marks (§13)
 props { … }             // what a caller may pass, used as a component (§13)
 let name = expr         // a document-level binding, any number of them
 scene { size = (W, H); … }
@@ -970,12 +970,40 @@ A mistake in a component is reported against the component's file. Every host
 that watches a document for edits watches every file it uses, so saving
 `button.fui` redraws everything with a button in it.
 
+**Which way a slot flows.** A model slot may be marked `in` or `out`:
+
+```fui
+model {
+  n = 10                 // both: the caller chooses it, the board corrects it
+  in fresh = 0           // the caller's to write; nothing inside may
+  out solved = false     // the component's to write; the caller reads it
+  marking = false        // not passed by anyone, so the instance's own
+}
+```
+
+What the marks constrain is the component and its controller (below). A
+control inside it bound to an `in` slot, or an instance inside it passed one
+for a slot that instance writes, is a mistake said at load; its controller
+writing one panics. Unmarked is both ways, which is what a button's `slot` is.
+
 **Rust behind a component.** A host can put a controller behind every
 instance of a component file: `hosted.control("board.fui", |path| …)`. It is
 made when an instance with an `id` is first drawn, writes the instance's state
-before that frame is shown, and hears every intent on a control inside the
-instance. It reads and writes the instance's own slots by their short names,
-through a `Scope`. See `botdocs/proposal-components.md` for the details.
+before that frame is shown, and hears of its instance three ways: `start`,
+`apply` for every intent on a control inside the instance, and `changed` for
+a slot it reads -- anything not `out` -- that something else wrote. It reads
+and writes its slots by their short names through a `Scope`, which for a
+passed slot is the caller's place.
+
+`changed` is how instances talk. The nonogram's header has a NEW button
+writing `model.fresh`, which is passed to the board as its `in fresh`, and the
+board's controller hears `changed("fresh")` and deals a new puzzle. Only a
+change is heard, so a button that means "again" counts its presses:
+`value = model.fresh + 1`. A controller is not told of a value it wrote
+itself, and what it writes in answer is delivered in turn, round by round,
+until nothing changes. Controllers that keep answering each other are a bug,
+and panic after 32 rounds naming the slots. See
+`botdocs/proposal-components.md` for the details.
 
 `uilib/` is where shared components live. A component there that stands in
 for a Rust widget is held to it by `crates/fairlightui-lang/tests/uilib.rs`,

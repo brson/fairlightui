@@ -388,7 +388,7 @@ fn a_controller_writes_its_instance_before_the_instance_is_first_seen() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut h = hosted(&main, &log);
     assert_eq!(frame_texts(&mut h), ["a:0 1", "b:0 1"]);
-    assert_eq!(*log.borrow(), ["make a", "start a", "make b", "start b"]);
+    assert_eq!(*log.borrow(), ["make a", "make b", "start a", "start b"]);
 }
 
 #[test]
@@ -423,4 +423,174 @@ fn a_controller_outlives_its_instance_going_away_and_a_reload() {
     h.reload(open(&main));
     assert_eq!(frame_texts(&mut h), ["a:0 2", "b:1 2"]);
     assert_eq!(log.borrow().iter().filter(|l| l.starts_with("make")).count(), 2, "{:?}", log.borrow());
+}
+
+/// Asked a number, answers ten times it. `ask` comes in and `said` goes out.
+const ECHO: &str = r#"
+model { in ask = 0; out said = 0 }
+scene { size = (10px, 10px); text { content = "{model.ask}>{model.said}" } }
+"#;
+
+/// A button that counts its presses into `ask`, which one echo is passed, and
+/// a second echo asked whatever the first said.
+const CHAIN: &str = r#"
+use "echo.fui" as echo
+model { ask = 0; said = 0; show = true }
+scene {
+  size = (100px, 100px)
+  column {
+    stack { id = go; bind = model.ask; value = model.ask + 1; role = button }
+    if model.show { echo { id = e; ask = model.ask; said = model.said } }
+    echo { id = f; ask = model.said }
+  }
+}
+"#;
+
+struct Echo {
+    heard: Rc<RefCell<Vec<String>>>,
+}
+
+impl Controller for Echo {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+        self.heard.borrow_mut().push(format!("{} {slot}", scope.path()));
+        let ask = scope.get("ask").and_then(Value::as_num).unwrap();
+        scope.set("said", Value::num(ask * 10.0));
+    }
+}
+
+fn echoes(main: &Path, heard: &Rc<RefCell<Vec<String>>>) -> Hosted {
+    let mut h = Hosted::new(open(main));
+    let heard = heard.clone();
+    h.control(main.parent().unwrap().join("echo.fui"), move |_| Box::new(Echo { heard: heard.clone() }));
+    frame_texts(&mut h);
+    h
+}
+
+#[test]
+fn a_controller_hears_a_slot_it_was_passed_change_and_what_it_writes_goes_on() {
+    let (_dir, main) = files(&[("main.fui", CHAIN), ("echo.fui", ECHO)]);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let mut h = echoes(&main, &heard);
+    assert!(heard.borrow().is_empty(), "nothing has changed yet: {:?}", heard.borrow());
+
+    h.apply(Action::Activate { id: Id::new("go") });
+    // `e` hears its `ask`, writes the caller's `said`, which is `f`'s `ask`.
+    // Neither hears its own `said`, which is an output.
+    assert_eq!(*heard.borrow(), ["e ask", "f ask"]);
+    assert_eq!(frame_texts(&mut h), ["1>10", "10>100"]);
+}
+
+#[test]
+fn only_a_change_is_heard() {
+    let (_dir, main) = files(&[("main.fui", CHAIN), ("echo.fui", ECHO)]);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let mut h = echoes(&main, &heard);
+    // The model is the host's to write, and writing what is there is nothing.
+    h.doc.model.set("ask", Value::num(0.0));
+    h.apply(Action::Activate { id: Id::new("nothing") });
+    assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
+}
+
+#[test]
+fn an_instance_that_is_not_drawn_still_hears_what_it_was_passed() {
+    let (_dir, main) = files(&[("main.fui", CHAIN), ("echo.fui", ECHO)]);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let mut h = echoes(&main, &heard);
+    h.doc.model.set("show", Value::Bool(false));
+    assert_eq!(frame_texts(&mut h), ["0>0"]);
+    h.apply(Action::Activate { id: Id::new("go") });
+    assert_eq!(*heard.borrow(), ["e ask", "f ask"]);
+    assert_eq!(num(&h.doc, "said"), Some(10.0));
+}
+
+/// Hears its `n` and writes it back one more, which is fine alone and a loop
+/// with two sharing it.
+const UPPER: &str = r#"
+model { n = 0 }
+scene { size = (10px, 10px); text { content = "{model.n}" } }
+"#;
+
+struct Upper;
+
+impl Controller for Upper {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn changed(&mut self, scope: &mut Scope<'_>, _: &str) {
+        let n = scope.get("n").and_then(Value::as_num).unwrap();
+        scope.set("n", Value::num(n + 1.0));
+    }
+}
+
+fn uppers(main: &str) -> (TempDir, Hosted) {
+    let (dir, main) = files(&[("main.fui", main), ("upper.fui", UPPER)]);
+    let mut h = Hosted::new(open(&main));
+    h.control(dir.path().join("upper.fui"), |_| Box::new(Upper));
+    frame_texts(&mut h);
+    (dir, h)
+}
+
+#[test]
+fn a_controller_is_not_told_of_its_own_writes() {
+    let (_dir, mut h) = uppers(
+        "use \"upper.fui\" as upper\nmodel { n = 0 }\n\
+         scene { size = (100px, 100px); column { stack { id = go; bind = model.n; value = 5; role = button }; upper { id = a; n = model.n } } }\n",
+    );
+    h.apply(Action::Activate { id: Id::new("go") });
+    assert_eq!(num(&h.doc, "n"), Some(6.0));
+}
+
+#[test]
+#[should_panic(expected = "the controllers did not settle")]
+fn controllers_answering_each_other_forever_are_stopped() {
+    let (_dir, mut h) = uppers(
+        "use \"upper.fui\" as upper\nmodel { n = 0 }\n\
+         scene { size = (100px, 100px); column {\n\
+           stack { id = go; bind = model.n; value = 5; role = button }\n\
+           upper { id = a; n = model.n }; upper { id = b; n = model.n } } }\n",
+    );
+    h.apply(Action::Activate { id: Id::new("go") });
+}
+
+struct Rude;
+
+impl Controller for Rude {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        scope.set("ask", Value::num(1.0));
+    }
+}
+
+#[test]
+#[should_panic(expected = "`ask` is an input of `e`")]
+fn a_controller_may_not_write_an_input() {
+    let (_dir, main) = files(&[("main.fui", CHAIN), ("echo.fui", ECHO)]);
+    let mut h = Hosted::new(open(&main));
+    h.control(main.parent().unwrap().join("echo.fui"), |_| Box::new(Rude));
+    h.frame(0.0, &mut FixedMetrics::default());
+}
+
+#[test]
+fn a_control_inside_a_component_may_not_write_its_input() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"bad.fui\" as bad\nscene { size = (100px, 100px); bad { id = b } }\n"),
+        (
+            "bad.fui",
+            "use \"echo.fui\" as echo\nmodel { in ask = 0; in other = 0 }\n\
+             scene { size = (10px, 10px); column {\n\
+               stack { id = hit; bind = model.ask; value = 1; role = button }\n\
+               echo { id = e; said = model.other } } }\n",
+        ),
+        ("echo.fui", ECHO),
+    ]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("`ask` is an input, and a control bound to it writes it"), "{err}");
+    assert!(err.contains("`other` is an input, and `echo`'s `said` writes it"), "{err}");
+}
+
+#[test]
+fn in_and_out_belong_to_a_model() {
+    let (_dir, main) = files(&[("main.fui", "props { in x = 0 }\nscene { size = (1px, 1px) }\n")]);
+    let err = Document::open_strict(&main).err().expect("it does not parse");
+    assert!(err.contains("`in` marks a component's model slot, and this is in `props`"), "{err}");
 }

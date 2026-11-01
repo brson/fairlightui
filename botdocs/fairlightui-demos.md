@@ -92,14 +92,18 @@ Three worked examples:
   placement of a line's runs, hard a few suppositions refuted by line logic,
   and expert four or more at 10x10 (two at 5x5). A picture offers only the
   levels it reaches in at least one draw in two thousand, and the rest are
-  drawn dim; `main.rs` hosts `nonogram.fui` against a model it writes -- the
-  clues, the cells, which lines are satisfied -- and reads back what a click
-  wrote. The document reloads on save and the game keeps its place, because
-  the state is the Rust side's. Settings live on an OPTIONS screen, which is
-  an `if` on a slot only the document reads. The board is built of components:
-  the buttons are `uilib/button.fui`, and `setting.fui`, `choice.fui` and
-  `clue.fui` beside the document are its settings rows, their choices and its
-  clues, each of which opens in the viewer on its own. `NONOGRAM_SEED=7` fixes the puzzle and
+  drawn dim. The board is a component, `board.fui`, and the game is its
+  controller, `Board` in `main.rs`: it writes the clues, the cells and which
+  lines are satisfied into the board's slots, reads back what a click wrote,
+  and hears NEW, CLEAR and the options through the slots `nonogram.fui`
+  passes the board (`in fresh`, `in clear`, `n`, `level`, `pattern`) -- the
+  first demo of controllers talking through slots. The documents reload on
+  save and the game keeps its place, because the state is the Rust side's.
+  Settings live on an OPTIONS screen, which is an `if` on a slot only the
+  document reads. The rest is components too: the buttons are
+  `uilib/button.fui`, and `setting.fui`, `choice.fui` and `clue.fui` are the
+  settings rows, their choices and the clues, each of which opens in the
+  viewer on its own. `NONOGRAM_SEED=7` fixes the puzzle and
   `NONOGRAM_SIZE=5`, `NONOGRAM_LEVEL=hard` and `NONOGRAM_PICTURE=pipes` the
   starting size, level and picture. Its unit tests run with the suite
   (`test = true` in the manifest), and play a game through the real router.

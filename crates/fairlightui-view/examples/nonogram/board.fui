@@ -1,0 +1,168 @@
+// The nonogram's board: the clues, the grid, and the two buttons used
+// mid-solve, with the game behind it in `main.rs` as the board's controller.
+//
+//     board {
+//       id = board; n = model.n; level = model.level; pattern = model.pattern
+//       fresh = model.fresh; clear = model.clear
+//       solved = model.solved; offered = model.offered
+//     }
+//
+// The controller generates the puzzle and judges it; this side only draws.
+// They meet in the board's slots: the controller writes the clues, which lines
+// are satisfied and whether the puzzle is solved, and the cells are slots `c0`
+// .. `c99` under the board's path that both sides read and the grid writes.
+// `n` is the size, 5 or 10, and the grid is drawn in blocks of five so the
+// same loops draw either. A cell is 0 empty, 1 filled, 2 marked. A left click
+// toggles the fill and a right click the mark, and either one replaces the
+// other.
+//
+// A press acts at once, and dragging carries it along the row or column it
+// started in: to every cell that was as the first cell was, so a stroke that
+// began by filling an empty cell fills empty cells and passes over the rest.
+//
+// FILL/MARK swaps the two mouse buttons, for a pointer with only one: in MARK
+// mode a left click marks and a right click fills. UNDO takes back the last
+// click or stroke, or a CLEAR.
+//
+// What the caller passes is how it talks to the game. A new `n`, `level` or
+// `pattern` is a new puzzle, and so is a change to `fresh`; a change to
+// `clear` empties the board, so a button that means "again" counts its
+// presses into them. The controller writes `level` back when the picture does
+// not offer it, and says which levels it does in `offered`. Opened on its own
+// the board is the placeholders below, and is drawn but not played.
+
+use "../../../../uilib/button.fui" as toolbar_button
+use "clue.fui" as clue
+
+palette {
+  board = { albedo = #2b2b31, material = matte_plastic }
+  hole = { albedo = #3a3a40, material = satin_paint }
+  ink = if model.solved {
+    { albedo = #1a2a1a, emission = #aed581 * 4, material = lens }
+  } else {
+    { albedo = #c8c8cc, material = anodised_aluminium }
+  }
+  mark = { albedo = #8a8a98, material = satin_paint }
+}
+
+model {
+  n = 10
+  level = 1
+  pattern = 0
+  in fresh = 0
+  in clear = 0
+  out solved = false
+  out offered = [true, true, true, true]
+
+  rows = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
+  cols = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
+  row_done = [false, false, false, false, false, false, false, false, false, false]
+  col_done = [false, false, false, false, false, false, false, false, false, false]
+  marking = false
+  undo = 0
+}
+
+let cell = 30px
+// A line of `n` holds at most half that many runs, rounded up, and the clue
+// strips are sized for that many numbers.
+let clue_w = if model.n == 5 { 56px } else { 84px }
+let clue_h = if model.n == 5 { 60px } else { 96px }
+
+scene {
+  size = (470px, 470px)
+  finish = theme.bg_backdrop
+
+  // Centred in whatever it is put in.
+  column {
+    grow = 1; justify = center; align = center
+
+    column {
+      finish = board; radius = 6px; padding = 14px; elevation = 2px; gap = 6px
+
+      // Column clues, read top to bottom and sitting on the board.
+      row {
+        gap = 6px
+        // The corner the clues leave empty, and far from the header's
+        // buttons, which is where what is used mid-solve belongs.
+        column {
+          w = clue_w; gap = 8px; justify = center; align = center
+          toolbar_button {
+            id = mode; slot = model.marking; value = not model.marking; active = model.marking
+            label = if model.marking { "MARK" } else { "FILL" }
+          }
+          toolbar_button { id = undo; slot = model.undo; value = model.undo + 1; label = "UNDO" }
+        }
+        for bi in 0 .. model.n / 5 {
+          row {
+            gap = 2px
+            for bj in 0 .. 5 {
+              let c = bi * 5 + bj
+              clue { numbers = model.cols[c]; done = model.col_done[c]; w = cell; h = clue_h }
+            }
+          }
+        }
+      }
+
+      row {
+        gap = 6px
+
+        // Row clues, read left to right and ending at the board.
+        column {
+          gap = 6px
+          for bi in 0 .. model.n / 5 {
+            column {
+              gap = 2px
+              for bj in 0 .. 5 {
+                let r = bi * 5 + bj
+                clue { numbers = model.rows[r]; done = model.row_done[r]; across = true; w = clue_w; h = cell }
+              }
+            }
+          }
+        }
+
+        // The grid, in blocks of five each way so the eye can count.
+        column {
+          gap = 6px
+          for bi in 0 .. model.n / 5 {
+            column {
+              gap = 2px
+              for bj in 0 .. 5 {
+                let r = bi * 5 + bj
+                row {
+                  gap = 6px
+                  for ci in 0 .. model.n / 5 {
+                    row {
+                      gap = 2px
+                      for cj in 0 .. 5 {
+                        let i = r * model.n + ci * 5 + cj
+                        let s = model[format("c", i)]
+                        let to_fill = if s == 1 { 0 } else { 1 }
+                        let to_mark = if s == 2 { 0 } else { 2 }
+                        stack {
+                          size = (cell, cell); radius = 3px
+                          id = cells[i]; bind = model[format("c", i)]; role = button; strokable
+                          value = if model.marking { to_mark } else { to_fill }
+                          alt_value = if model.marking { to_fill } else { to_mark }
+                          finish = if s == 1 { ink } else { hole }
+                          elevation = if s == 1 { 3px } else { -1px }
+                          profile = bevel(2px)
+                          if s == 2 {
+                            path {
+                              pin = 9px
+                              d = "M 0,0 L 1,1 M 1,0 L 0,1"
+                              stroke = (2px, mark); cap = round
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

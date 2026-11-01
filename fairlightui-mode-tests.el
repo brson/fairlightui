@@ -102,6 +102,7 @@
                   "crates/fairlightui-view/examples/nonogram/setting.fui"
                   "crates/fairlightui-view/examples/nonogram/choice.fui"
                   "crates/fairlightui-view/examples/nonogram/clue.fui"
+                  "crates/fairlightui-view/examples/nonogram/board.fui"
                   "uilib/button.fui"
                   "uilib/knob-30.fui"))
     (let* ((src (with-temp-buffer (insert-file-contents path) (buffer-string)))
@@ -120,6 +121,12 @@
     (should (eq (fui--face-of src "toolbar_button") 'font-lock-function-name-face))
     (should (eq (fui--face-of src "props") 'font-lock-keyword-face))
     (should (eq (fui--face-of src "children") 'font-lock-keyword-face))))
+
+(ert-deftest fui-a-slot-is-marked-in-or-out ()
+  (let ((src "model {\n  in fresh = 0\n  out solved = false\n}\n"))
+    (should (eq (fui--face-of src "in") 'font-lock-keyword-face))
+    (should (eq (fui--face-of src "out") 'font-lock-keyword-face))
+    (should (eq (fui--face-of src "fresh") 'font-lock-variable-name-face))))
 
 (ert-deftest fui-imenu-finds-controls-and-bindings ()
   (with-temp-buffer

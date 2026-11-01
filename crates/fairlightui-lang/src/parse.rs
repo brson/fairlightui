@@ -38,7 +38,7 @@ use bct::text::Text;
 use bct::{source_map, split};
 use salsa::Database as Db;
 
-use crate::ast::{Document, Element, Expr, ExprKind, Item, Prop, Scene};
+use crate::ast::{Document, Element, Expr, ExprKind, Flow, Item, Prop, Scene};
 use crate::diag::{Diag, Span};
 use crate::unit::Unit;
 
@@ -158,6 +158,17 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
         "for" => return for_member(&mut s, span),
         "use" => return use_member(&mut s, span),
         "children" if s.at_end() => return Ok(Member::Children(name_span)),
+        // `in fresh = 0`: a word after `in` is a slot being marked, where
+        // `in = 0` would be a property called `in`.
+        "in" | "out" if s.peek_word().is_some() => {
+            let flow = if name == "in" { Flow::In } else { Flow::Out };
+            let bad = || Diag::new(span, format!("`{name}` marks a model slot: `{name} slot = value`"));
+            let (slot, slot_span) = s.name().ok_or_else(bad)?;
+            s.want(Sigil::Equals, &format!("`{name} {slot}` is followed by its initial value: `{name} {slot} = …`"))?;
+            let value = expr(&mut s)?;
+            s.expect_end(&format!("`{name} {slot} = …`"))?;
+            return Ok(Member::Prop(Prop { name: slot, value, name_span: slot_span, flow: Some((flow, name_span)) }));
+        }
         "if" => return if_member(&mut s, span),
         _ => {}
     }
@@ -170,7 +181,7 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
         s.expect_end(&format!("`{name} = …`")).map_err(|d| {
             d.note("a newline, a `;` or a `,` separates one member from the next")
         })?;
-        return Ok(Member::Prop(Prop { name, value, name_span }));
+        return Ok(Member::Prop(Prop { name, value, name_span, flow: None }));
     }
 
     // `name { … }`
@@ -183,7 +194,7 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
     // `name`
     if s.at_end() {
         let value = Expr::new(ExprKind::Bool(true), name_span);
-        return Ok(Member::Prop(Prop { name, value, name_span }));
+        return Ok(Member::Prop(Prop { name, value, name_span, flow: None }));
     }
 
     Err(Diag::new(s.here(), format!("`{name}` is not a property, an element or a flag"))
@@ -264,6 +275,11 @@ fn element(name: String, span: Span, body: Vec<Member>) -> Result<Element, Diag>
     let mut items = Vec::new();
     for m in body {
         match m {
+            Member::Prop(Prop { flow: Some((flow, at)), .. }) if name != "model" => {
+                let word = if flow == Flow::In { "in" } else { "out" };
+                return Err(Diag::new(at, format!("`{word}` marks a component's model slot, and this is in `{name}`"))
+                    .note("it is written inside `model { … }`: `in fresh = 0`, `out solved = false`"));
+            }
             Member::Prop(p) => props.push(p),
             other => items.push(item(other)?),
         }
@@ -335,7 +351,8 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                 "lighting" => doc.lighting.extend(block_props(e)?),
                 "model" => {
                     for p in block_props(e)? {
-                        doc.model.push((p.name, p.value, p.name_span));
+                        let flow = p.flow.map(|(f, _)| f).unwrap_or(Flow::Both);
+                        doc.model.push((p.name, p.value, p.name_span, flow));
                     }
                 }
                 "props" => {
@@ -362,7 +379,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                         };
                         let props = fields
                             .into_iter()
-                            .map(|(name, value)| Prop { name, value, name_span: span })
+                            .map(|(name, value)| Prop { name, value, name_span: span, flow: None })
                             .collect();
                         doc.materials.push((p.name, props, span));
                     }

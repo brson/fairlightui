@@ -1,41 +1,33 @@
-// nonogram.fui -- the board for `examples/nonogram`, which owns the puzzle.
+// nonogram.fui -- the screen for `examples/nonogram`: a header, and under it
+// the board or the options.
 //
 //     cargo run -p fairlightui-view --example nonogram
 //
-// The Rust side generates the puzzle and judges it; this side only draws. What
-// passes between them is the model: Rust writes the clues and which lines are
-// satisfied, and the cells are slots `c0` .. `c99` that both sides read and
-// the board writes. `n` is the board's size, 5 or 10, and the grid is drawn in
-// blocks of five so the same loops draw either. A cell is 0 empty, 1 filled,
-// 2 marked. A left click toggles the fill and a right click the mark, and
-// either one replaces the other.
-//
-// A press acts at once, and dragging carries it along the row or column it
-// started in: to every cell that was as the first cell was, so a stroke that
-// began by filling an empty cell fills empty cells and passes over the rest.
-//
-// The board's empty corner holds the two buttons used mid-solve. FILL/MARK
-// swaps the two mouse buttons, for a pointer with only one: in MARK mode a
-// left click marks and a right click fills. UNDO takes back the last click or
-// stroke, or a CLEAR.
+// The board is `board.fui`, and the game is its controller, in `main.rs`.
+// This file only says what the header and the options do to it, through the
+// slots it passes the board: NEW counts its presses into `fresh` and CLEAR
+// into `clear`, the size buttons write `n`, the level buttons `level`, from 0
+// for easy to 3 for expert, and the picture buttons `pattern`, and the board
+// answers each with a new puzzle or an empty grid. Not every picture comes at
+// every level, and the board says in `offered` which levels the current one
+// does; the rest are drawn dim and cannot be pressed. It says in `solved`
+// when it is solved, which the title shows.
 //
 // OPTIONS swaps the board for the settings, and DONE swaps it back. Which
-// screen is showing is the document's own business, and the game never reads
-// it. The size buttons write `n`, the level buttons `level`, from 0 for easy
-// to 3 for expert, and the picture buttons `pattern`, and the game answers
-// any of them with a new puzzle. Not every picture comes at every level, and
-// `offered` says which levels the current one does; the rest are drawn dim
-// and cannot be pressed.
+// screen is showing is this file's own business, and the game never reads it.
+// The board hears a change of size while it is not drawn, and is the new
+// size when it comes back.
 //
-// The buttons, the settings, their choices and the clues are components, in
-// the files `use`d below, and each button inside one is pressed by its path:
-// `fresh/hit`, `level[2]/pick/hit`. The file is reloaded when it or any of
-// them is saved, and the game keeps its place.
+// The buttons, the settings, their choices, the board and its clues are
+// components, in the files `use`d below, and each control inside one is
+// pressed by its path: `fresh/hit`, `level[2]/pick/hit`, `board/cells[37]`.
+// The file is reloaded when it or any of them is saved, and the game keeps
+// its place.
 
 use "../../../../uilib/button.fui" as toolbar_button
 use "setting.fui" as setting
 use "choice.fui" as choice
-use "clue.fui" as clue
+use "board.fui" as board
 
 lighting {
   key_azimuth = -25deg; key_elevation = 55deg; key_intensity = 1.05
@@ -45,41 +37,23 @@ lighting {
 }
 
 palette {
-  board = { albedo = #2b2b31, material = matte_plastic }
-  hole = { albedo = #3a3a40, material = satin_paint }
-  ink = if model.solved {
-    { albedo = #1a2a1a, emission = #aed581 * 4, material = lens }
-  } else {
-    { albedo = #c8c8cc, material = anodised_aluminium }
-  }
-  mark = { albedo = #8a8a98, material = satin_paint }
+  tray = { albedo = #2b2b31, material = matte_plastic }
 }
 
-// Placeholders for a document opened on its own. The game overwrites every
-// one of them, and writes the cells, before the first frame.
+// The board writes `solved`, `offered` and perhaps `level` before the first
+// frame.
 model {
-  rows = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
-  cols = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
-  row_done = [false, false, false, false, false, false, false, false, false, false]
-  col_done = [false, false, false, false, false, false, false, false, false, false]
-  solved = false
   n = 10
   level = 1
   pattern = 0
   offered = [true, true, true, true]
-  marking = false
+  solved = false
   fresh = 0
   clear = 0
-  undo = 0
   options = false
 }
 
-let cell = 30px
 let pictures = ["RANDOM", "SHAPES", "BLOBS", "CAVES", "TRUCHET", "MIRROR", "PIPES", "CIRCUIT"]
-// A line of `n` holds at most half that many runs, rounded up, and the clue
-// strips are sized for that many numbers.
-let clue_w = if model.n == 5 { 56px } else { 84px }
-let clue_h = if model.n == 5 { 60px } else { 96px }
 
 scene {
   size = (520px, 600px)
@@ -102,15 +76,15 @@ scene {
         toolbar_button { id = done; slot = model.options; value = false; label = "DONE" }
       } else {
         toolbar_button { id = options; slot = model.options; value = true; label = "OPTIONS" }
-        toolbar_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" }
-        toolbar_button { id = clear; slot = model.clear; value = 1; label = "CLEAR" }
+        toolbar_button { id = fresh; slot = model.fresh; value = model.fresh + 1; label = "NEW" }
+        toolbar_button { id = clear; slot = model.clear; value = model.clear + 1; label = "CLEAR" }
       }
     }
 
     // One setting per row, which is where new ones go.
     if model.options {
       column {
-        w = 440px; finish = board; radius = 6px; padding = 14px; elevation = 2px; gap = 12px
+        w = 440px; finish = tray; radius = 6px; padding = 14px; elevation = 2px; gap = 12px
         setting {
           label = "SIZE"
           row { gap = 12px; for k in [5, 10] { choice { id = size[k]; slot = model.n; value = k; label = format(k, "x", k) } } }
@@ -138,99 +112,10 @@ scene {
         }
       }
     } else {
-
-      // The board, centred in whatever the header leaves.
-      column {
-        grow = 1; justify = center; align = center
-
-        column {
-          finish = board; radius = 6px; padding = 14px; elevation = 2px; gap = 6px
-
-          // Column clues, read top to bottom and sitting on the board.
-          row {
-            gap = 6px
-            // The corner the clues leave empty, and far from the header's
-            // buttons, which is where what is used mid-solve belongs.
-            column {
-              w = clue_w; gap = 8px; justify = center; align = center
-              toolbar_button {
-                id = mode; slot = model.marking; value = not model.marking; active = model.marking
-                label = if model.marking { "MARK" } else { "FILL" }
-              }
-              toolbar_button { id = undo; slot = model.undo; value = 1; label = "UNDO" }
-            }
-            for bi in 0 .. model.n / 5 {
-              row {
-                gap = 2px
-                for bj in 0 .. 5 {
-                  let c = bi * 5 + bj
-                  clue { numbers = model.cols[c]; done = model.col_done[c]; w = cell; h = clue_h }
-                }
-              }
-            }
-          }
-
-          row {
-            gap = 6px
-
-            // Row clues, read left to right and ending at the board.
-            column {
-              gap = 6px
-              for bi in 0 .. model.n / 5 {
-                column {
-                  gap = 2px
-                  for bj in 0 .. 5 {
-                    let r = bi * 5 + bj
-                    clue { numbers = model.rows[r]; done = model.row_done[r]; across = true; w = clue_w; h = cell }
-                  }
-                }
-              }
-            }
-
-            // The grid, in blocks of five each way so the eye can count.
-            column {
-              gap = 6px
-              for bi in 0 .. model.n / 5 {
-                column {
-                  gap = 2px
-                  for bj in 0 .. 5 {
-                    let r = bi * 5 + bj
-                    row {
-                      gap = 6px
-                      for ci in 0 .. model.n / 5 {
-                        row {
-                          gap = 2px
-                          for cj in 0 .. 5 {
-                            let i = r * model.n + ci * 5 + cj
-                            let s = model[format("c", i)]
-                            let to_fill = if s == 1 { 0 } else { 1 }
-                            let to_mark = if s == 2 { 0 } else { 2 }
-                            stack {
-                              size = (cell, cell); radius = 3px
-                              id = cells[i]; bind = model[format("c", i)]; role = button; strokable
-                              value = if model.marking { to_mark } else { to_fill }
-                              alt_value = if model.marking { to_fill } else { to_mark }
-                              finish = if s == 1 { ink } else { hole }
-                              elevation = if s == 1 { 3px } else { -1px }
-                              profile = bevel(2px)
-                              if s == 2 {
-                                path {
-                                  pin = 9px
-                                  d = "M 0,0 L 1,1 M 1,0 L 0,1"
-                                  stroke = (2px, mark); cap = round
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
+      board {
+        id = board; n = model.n; level = model.level; pattern = model.pattern
+        fresh = model.fresh; clear = model.clear
+        solved = model.solved; offered = model.offered
       }
     }
   }
