@@ -747,9 +747,9 @@ dependencies = [
 
 [[package]]
 name = "comrak"
-version = "0.57.0"
+version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5ef59c72b988dfc7c73ec58ec0dc50f95dd87d7f1f39f428902bc379cea8507"
+checksum = "3adf553d37681e21753316065ad5a763d9513f81c910e250576c572114a8eb06"
 dependencies = [
  "caseless",
  "entities",
@@ -1320,7 +1320,7 @@ dependencies = [
 name = "fairlightui"
 version = "0.1.0"
 dependencies = [
- "rustmax 0.0.11",
+ "rustmax 0.0.12",
 ]
 
 [[package]]
@@ -1345,14 +1345,14 @@ name = "fairlightui-cli"
 version = "0.1.0"
 dependencies = [
  "fairlightui",
- "rustmax 0.0.11",
+ "rustmax 0.0.12",
 ]
 
 [[package]]
 name = "fairlightui-core"
 version = "0.1.0"
 dependencies = [
- "rustmax 0.0.11",
+ "rustmax 0.0.12",
  "taffy",
 ]
 
@@ -1373,7 +1373,7 @@ version = "0.1.0"
 dependencies = [
  "fairlightui-core",
  "postcard",
- "rustmax 0.0.11",
+ "rustmax 0.0.12",
 ]
 
 [[package]]
@@ -1385,7 +1385,7 @@ dependencies = [
  "fairlightui-io",
  "fairlightui-test",
  "fairlightui-widgets",
- "rustmax 0.0.11",
+ "rustmax 0.0.12",
  "salsa",
 ]
 
@@ -1416,7 +1416,7 @@ dependencies = [
  "fairlightui-widgets",
  "png",
  "pollster",
- "rustmax 0.0.11",
+ "rustmax 0.0.12",
  "wgpu",
  "winit",
 ]
@@ -3879,9 +3879,9 @@ dependencies = [
 
 [[package]]
 name = "rustmax"
-version = "0.0.11"
+version = "0.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3352a708736dea330b9d7806a505f68c42a8bae721c9c9b8e863ee62bfad03b3"
+checksum = "4d8a53cd5c56214218a9675f3026d3e64fee63f075e27562bd4249cda18f974f"
 dependencies = [
  "ahash",
  "anyhow",
@@ -3893,15 +3893,13 @@ dependencies = [
  "cfg-if",
  "chrono",
  "clap",
- "comrak 0.57.0",
+ "comrak 0.59.0",
  "crossbeam",
- "cxx",
  "derive_more",
  "env_logger",
  "extension-trait",
  "flate2",
  "futures",
- "getrandom 0.2.17",
  "glob",
  "hex",
  "http",
@@ -3952,9 +3950,9 @@ dependencies = [
 
 [[package]]
 name = "rustmax-macros"
-version = "0.0.11"
+version = "0.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dee220d7760ec4e7f2f8e4c06e2610390769268f917174fe6ea4cfb4cddbad03"
+checksum = "5ac660dc94d2d3fa68d2538a76fedb18a6531fa5375e8f92206bb233bb37cdd3"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
