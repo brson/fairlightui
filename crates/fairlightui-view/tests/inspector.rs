@@ -18,12 +18,27 @@ use fairlightui_text::bundled;
 use fairlightui_view::demo;
 use fairlightui_view::inspector::{Inspector, Source, Tab};
 
-fn renderer() -> Option<Renderer> {
-    pollster::block_on(async {
-        let instance = wgpu::Instance::default();
-        let adapter = fairlightui_gpu::best_adapter(&instance, None).await?;
-        Renderer::with_adapter(&adapter).await.ok()
-    })
+/// The suite's one renderer, locked for the calling test.
+///
+/// A device per test meant several Vulkan devices alive at once in one
+/// process, and that segfaulted a few runs in a hundred inside the Vulkan
+/// loader's `vkSetDebugUtilsObjectNameEXT`. `fairlightui-gpu`'s render tests
+/// share one device for the same reason.
+///
+/// Poisoning is ignored: a failed assertion in one test says nothing about the
+/// device.
+fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
+    static SHARED: std::sync::OnceLock<Option<std::sync::Mutex<Renderer>>> =
+        std::sync::OnceLock::new();
+    let shared = SHARED.get_or_init(|| {
+        pollster::block_on(async {
+            let instance = wgpu::Instance::default();
+            let adapter = fairlightui_gpu::best_adapter(&instance, None).await?;
+            Renderer::with_adapter(&adapter).await.ok()
+        })
+        .map(std::sync::Mutex::new)
+    });
+    Some(shared.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 fn atlas_for(list: &DisplayList) -> GlyphAtlas {
