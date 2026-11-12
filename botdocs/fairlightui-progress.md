@@ -434,10 +434,15 @@ for text input, once its font stack catches up.
 
 ## The font ships with the toolkit
 
-`crates/fairlightui-text/fonts/Roboto-Regular.ttf`, the face the Slint UIs
-already use: first Roboto 1.100141 (2013, 145 KB, Apache-2.0), since replaced
-by Roboto 3.016 (397 KB, OFL-1.1), which has the kerning, mark positioning and
-GDEF the older build lacked. `fonts/README.md` has what changed. `bundled::sans()` is the default and it is
+`crates/fairlightui-text/fonts/Roboto[wght].ttf`, the face the Slint UIs
+already use: first Roboto 1.100141 (2013, 145 KB, Apache-2.0, Regular only),
+since replaced by Roboto 3.016 (OFL-1.1), which has the kerning, mark
+positioning and GDEF the older build lacked, and is now the variable font cut
+down to its weight axis (824 KB). Roboto Mono is its variable font too. A
+`Font`'s `weight` is a point on that axis, 100 to 900, and reaches the
+shaper, the advances and the outlines; it had been carried since M2 and
+ignored, so every label that asked for 700 drew at 400 until then.
+`fonts/README.md` has what changed and how the file was derived. `bundled::sans()` is the default and it is
 infallible. `system::find_font()` still exists but is opt-in.
 
 The reason is not convenience. **Layout is computed from font metrics**, so a
@@ -457,7 +462,7 @@ Digits all have the same advance, checked by `digits_are_the_same_width`, so
 animated numeric readouts do not jitter without asking the shaper for `tnum`.
 
 Not subset. The full face ships including coverage nothing here uses; Latin-1
-would cut it by about three quarters, but that is a build step and 397 KB has
+would cut it by about three quarters, but that is a build step and 824 KB has
 not earned one.
 
 ## Presenting a scene at a size other than its own

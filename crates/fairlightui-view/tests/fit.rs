@@ -200,3 +200,62 @@ fn a_degenerate_window_does_not_panic() {
     let px = shoot(&mut r, 1, 1);
     assert_eq!(px.len(), 4);
 }
+
+/// Total brightness of one line of white text at `weight`, on black.
+fn ink(r: &mut Renderer, weight: u16) -> f32 {
+    use fairlightui_core::prelude::*;
+    let (w, h) = (320u32, 48u32);
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::BLACK), |b| {
+        b.leaf(Node::text(
+            Style::inset_fill(4.0),
+            TextSpec::new("HAMBURGEFONSTIV", fairlightui_core::text::Font::new(28.0).weight(weight)),
+            Color::WHITE,
+        ));
+    });
+    let mut m = bundled::shaper();
+    let l = layout::solve(tree, Size::new(w as f32, h as f32), &mut m);
+    let display = display::flatten(tree, &l);
+    let built = fairlightui_text::atlas::build(&display, &m);
+    let atlas = fairlightui_gpu::GlyphAtlas {
+        curves: built.curves,
+        placements: built
+            .placements
+            .iter()
+            .map(|p| fairlightui_gpu::GlyphPlacement {
+                cmd: p.cmd,
+                origin: p.origin,
+                font_size: p.font_size,
+                bounds: p.bounds,
+                first_curve: p.first_curve,
+                curve_count: p.curve_count,
+                color: p.color,
+            })
+            .collect(),
+    };
+    let img = r.render_to_image(
+        &Frame {
+            display: &display,
+            materials: &fairlightui_widgets::theme::standard_materials(),
+            lighting: Lighting::STUDIO,
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: 1.0,
+            glyphs: &atlas,
+        },
+        w,
+        h,
+    );
+    img.pixels.chunks_exact(4).map(|p| p[1] as f32 / 255.0).sum()
+}
+
+#[test]
+fn a_heavier_weight_puts_more_ink_on_the_screen() {
+    // End to end: the weight reaches the shaper, the outlines and the GPU.
+    let Some(mut r) = renderer() else { return };
+    let (thin, regular, bold, black) = (ink(&mut r, 100), ink(&mut r, 400), ink(&mut r, 700), ink(&mut r, 900));
+    assert!(thin < regular && regular < bold && bold < black, "{thin} {regular} {bold} {black}");
+    // Not a rounding difference: measured, black has about a third more
+    // ink than regular at this size.
+    assert!(black > regular * 1.2, "{regular} {black}");
+}

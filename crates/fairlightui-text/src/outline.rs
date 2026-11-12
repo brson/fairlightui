@@ -52,7 +52,8 @@ impl GlyphRange {
 #[derive(Clone, Debug, Default)]
 pub struct GlyphOutlines {
     pub curves: Vec<Quad>,
-    ranges: Vec<((Face, u32), GlyphRange)>,
+    /// By face, the weight it was drawn at, and glyph id.
+    ranges: Vec<((Face, u16, u32), GlyphRange)>,
 }
 
 impl GlyphOutlines {
@@ -64,19 +65,22 @@ impl GlyphOutlines {
     /// its curves are.
     ///
     /// `font` must be the font that sets `face`. The face is the key because
-    /// glyph ids are only unique within one font.
-    pub fn insert(&mut self, font: &Font, face: Face, glyph: GlyphId) -> GlyphRange {
-        let key = (face, glyph.to_u32());
+    /// glyph ids are only unique within one font, and the weight because one
+    /// glyph of a variable font has a different outline at each.
+    pub fn insert(&mut self, font: &Font, face: Face, weight: u16, glyph: GlyphId) -> GlyphRange {
+        let instance = font.instance(weight);
+        let key = (face, instance.weight, glyph.to_u32());
         if let Some((_, r)) = self.ranges.iter().find(|(k, _)| *k == key) {
             return *r;
         }
-        let range = self.extract(font, glyph);
+        let range = self.extract(font, &instance, glyph);
         self.ranges.push((key, range));
         range
     }
 
-    pub fn get(&self, face: Face, glyph: GlyphId) -> Option<GlyphRange> {
-        let key = (face, glyph.to_u32());
+    /// `weight` is the weight the font drew, after [`Font::weight_for`].
+    pub fn get(&self, face: Face, weight: u16, glyph: GlyphId) -> Option<GlyphRange> {
+        let key = (face, weight, glyph.to_u32());
         self.ranges.iter().find(|(k, _)| *k == key).map(|(_, r)| *r)
     }
 
@@ -88,7 +92,7 @@ impl GlyphOutlines {
         self.ranges.is_empty()
     }
 
-    fn extract(&mut self, font: &Font, glyph: GlyphId) -> GlyphRange {
+    fn extract(&mut self, font: &Font, instance: &crate::Instance, glyph: GlyphId) -> GlyphRange {
         let start = self.curves.len() as u32;
         let scale = 1.0 / font.units_per_em();
         let f = font.font_ref_for_outlines();
@@ -97,7 +101,7 @@ impl GlyphOutlines {
             return GlyphRange { start, count: 0, bounds: [0.0; 4] };
         };
         let mut pen = QuadPen { out: Some(&mut self.curves), scale, ..Default::default() };
-        let settings = DrawSettings::unhinted(SkSize::unscaled(), LocationRef::default());
+        let settings = DrawSettings::unhinted(SkSize::unscaled(), instance.location());
         if g.draw(settings, &mut pen).is_err() {
             self.curves.truncate(start as usize);
             return GlyphRange { start, count: 0, bounds: [0.0; 4] };
@@ -246,7 +250,7 @@ mod tests {
     fn a_glyph_yields_curves_inside_its_em_box() {
         let f = font();
         let mut o = GlyphOutlines::new();
-        let r = o.insert(&f, Face::Sans, f.glyph_for('M').unwrap());
+        let r = o.insert(&f, Face::Sans, 400, f.glyph_for('M').unwrap());
         assert!(r.count > 4, "M should have several curves, got {}", r.count);
         // Em space: roughly 0..1 across, baseline at 0, cap height under 1.
         assert!(r.bounds[0] > -0.2 && r.bounds[2] < 1.5, "{:?}", r.bounds);
@@ -257,9 +261,9 @@ mod tests {
     fn a_descender_goes_below_the_baseline() {
         let f = font();
         let mut o = GlyphOutlines::new();
-        let g = o.insert(&f, Face::Sans, f.glyph_for('g').unwrap());
+        let g = o.insert(&f, Face::Sans, 400, f.glyph_for('g').unwrap());
         assert!(g.bounds[1] < -0.01, "g should descend: {:?}", g.bounds);
-        let m = o.insert(&f, Face::Sans, f.glyph_for('M').unwrap());
+        let m = o.insert(&f, Face::Sans, 400, f.glyph_for('M').unwrap());
         assert!(m.bounds[1] >= -0.01, "M should sit on the baseline: {:?}", m.bounds);
     }
 
@@ -271,7 +275,7 @@ mod tests {
         let mut o = GlyphOutlines::new();
         for ch in ['A', 'O', 'g', '8', 'i', 'W'] {
             let start_len = o.curves.len();
-            let r = o.insert(&f, Face::Sans, f.glyph_for(ch).unwrap());
+            let r = o.insert(&f, Face::Sans, 400, f.glyph_for(ch).unwrap());
             let curves = &o.curves[start_len..start_len + r.count as usize];
             // Walk the chain: each curve's end must be the next one's start,
             // and each contour must return to where it began.
@@ -299,7 +303,7 @@ mod tests {
         let mut o = GlyphOutlines::new();
         let mut expected = 0u32;
         for ch in ['A', 'B', 'C'] {
-            let r = o.insert(&f, Face::Sans, f.glyph_for(ch).unwrap());
+            let r = o.insert(&f, Face::Sans, 400, f.glyph_for(ch).unwrap());
             assert_eq!(r.start, expected);
             expected += r.count;
         }
@@ -312,9 +316,9 @@ mod tests {
         let f = font();
         let mut o = GlyphOutlines::new();
         let gid = f.glyph_for('A').unwrap();
-        let a = o.insert(&f, Face::Sans, gid);
+        let a = o.insert(&f, Face::Sans, 400, gid);
         let n = o.curves.len();
-        let b = o.insert(&f, Face::Sans, gid);
+        let b = o.insert(&f, Face::Sans, 400, gid);
         assert_eq!(a, b);
         assert_eq!(o.curves.len(), n, "the glyph was extracted twice");
     }
@@ -327,18 +331,18 @@ mod tests {
         let mono = crate::bundled::mono();
         let gid = sans.glyph_for('A').unwrap();
         let mut o = GlyphOutlines::new();
-        let a = o.insert(&sans, Face::Sans, gid);
-        let b = o.insert(&mono, Face::Mono, gid);
+        let a = o.insert(&sans, Face::Sans, 400, gid);
+        let b = o.insert(&mono, Face::Mono, 400, gid);
         assert_ne!(a.start, b.start, "the mono glyph reused the sans extraction");
-        assert_eq!(o.get(Face::Sans, gid), Some(a));
-        assert_eq!(o.get(Face::Mono, gid), Some(b));
+        assert_eq!(o.get(Face::Sans, 400, gid), Some(a));
+        assert_eq!(o.get(Face::Mono, 400, gid), Some(b));
     }
 
     #[test]
     fn a_blank_glyph_has_no_curves() {
         let f = font();
         let mut o = GlyphOutlines::new();
-        let r = o.insert(&f, Face::Sans, f.glyph_for(' ').unwrap());
+        let r = o.insert(&f, Face::Sans, 400, f.glyph_for(' ').unwrap());
         assert!(r.is_empty(), "space should have no outline");
     }
 }

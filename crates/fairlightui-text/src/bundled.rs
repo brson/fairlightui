@@ -16,11 +16,13 @@ use std::sync::OnceLock;
 use crate::emoji::EmojiTables;
 use crate::{Font, Shaper};
 
-/// Roboto 3.016 Regular, OFL-1.1. See `fonts/README.md`.
-pub const SANS_BYTES: &[u8] = include_bytes!("../fonts/Roboto-Regular.ttf");
+/// Roboto 3.016, variable in weight from 100 to 900, OFL-1.1. See
+/// `fonts/README.md`.
+pub const SANS_BYTES: &[u8] = include_bytes!("../fonts/Roboto[wght].ttf");
 
-/// Roboto Mono Regular, OFL-1.1. See `fonts/README.md`.
-pub const MONO_BYTES: &[u8] = include_bytes!("../fonts/RobotoMono-Regular.ttf");
+/// Roboto Mono 3.001, variable in weight from 100 to 700, OFL-1.1. See
+/// `fonts/README.md`.
+pub const MONO_BYTES: &[u8] = include_bytes!("../fonts/RobotoMono[wght].ttf");
 
 /// Twemoji 14.0.1 as Mozilla's COLRv0 build, CC-BY-4.0 artwork. See
 /// `fonts/README.md`.
@@ -168,6 +170,88 @@ mod tests {
     }
 
     #[test]
+    fn both_text_faces_vary_in_weight_and_the_emoji_face_does_not() {
+        assert!(sans().is_variable_weight());
+        assert!(mono().is_variable_weight());
+        assert!(!emoji().is_variable_weight());
+        assert_eq!(emoji().weight_for(700), 400, "a static face draws its own weight");
+    }
+
+    #[test]
+    fn a_weight_is_clamped_to_the_axis() {
+        assert_eq!(sans().weight_for(50), 100);
+        assert_eq!(sans().weight_for(1000), 900);
+        assert_eq!(mono().weight_for(900), 700, "Roboto Mono stops at bold");
+        assert_eq!(sans().weight_for(650), 650, "anywhere on the axis, not only named instances");
+    }
+
+    fn measure(text: &'static str, face: Face, weight: u16) -> f32 {
+        use fairlightui_core::text::TextMeasure;
+        shaper().measure(&TextSpec::new(text, SpecFont::new(10.0).face(face).weight(weight)), None).w
+    }
+
+    #[test]
+    fn bold_sans_is_wider_and_light_is_narrower() {
+        let (light, regular, bold) =
+            (measure("RATIO", Face::Sans, 300), measure("RATIO", Face::Sans, 400), measure("RATIO", Face::Sans, 700));
+        assert!(light < regular && regular < bold, "{light} {regular} {bold}");
+        // Advances move continuously along the axis rather than snapping to
+        // the nearest named instance.
+        let between = measure("RATIO", Face::Sans, 550);
+        assert!(regular < between && between < bold, "{regular} {between} {bold}");
+    }
+
+    #[test]
+    fn mono_stays_fixed_width_at_every_weight() {
+        for w in [100, 400, 700] {
+            assert_eq!(measure("iiii", Face::Mono, w), measure("MMMM", Face::Mono, w), "at {w}");
+        }
+        assert_eq!(measure("RATIO", Face::Mono, 700), measure("RATIO", Face::Mono, 400));
+    }
+
+    #[test]
+    fn the_measure_cache_keeps_weights_apart() {
+        use fairlightui_core::text::TextMeasure;
+        let mut s = shaper();
+        let spec = |w| TextSpec::new("RATIO", SpecFont::new(10.0).weight(w));
+        let regular = s.measure(&spec(400), None);
+        let bold = s.measure(&spec(700), None);
+        assert_ne!(regular, bold, "the bold measurement was served from the regular one");
+    }
+
+    #[test]
+    fn a_heavier_glyph_has_more_ink() {
+        // The outline itself changes, not just the advance: the stems of a
+        // bold H are wider, so its outline encloses more area.
+        use crate::outline::GlyphOutlines;
+        let f = sans();
+        let h = f.glyph_for('H').unwrap();
+        let mut o = GlyphOutlines::new();
+        let area = |o: &mut GlyphOutlines, w| {
+            let r = o.insert(&f, Face::Sans, w, h);
+            // Shoelace over the curve endpoints; the curves of an H are lines.
+            o.curves[r.start as usize..(r.start + r.count) as usize]
+                .iter()
+                .map(|q| q.p0[0] * q.p2[1] - q.p2[0] * q.p0[1])
+                .sum::<f32>()
+                .abs()
+                / 2.0
+        };
+        let (thin, regular, black) = (area(&mut o, 100), area(&mut o, 400), area(&mut o, 900));
+        assert!(thin < regular && regular < black, "{thin} {regular} {black}");
+        assert_eq!(o.len(), 3, "three weights, three extractions");
+        assert!(o.get(Face::Sans, 900, h).is_some());
+    }
+
+    #[test]
+    fn regular_is_the_default_location() {
+        // Weight 400 is where both axes default, so the variable faces draw
+        // exactly what the static Regular files did.
+        assert!(sans().instance(400).location().coords().iter().all(|c| c.to_bits() == 0));
+        assert!(mono().instance(400).location().coords().iter().all(|c| c.to_bits() == 0));
+    }
+
+    #[test]
     fn measuring_does_not_depend_on_the_machine() {
         // The point of bundling: this number is a constant of the source tree,
         // not of whatever fonts happen to be installed.
@@ -178,5 +262,8 @@ mod tests {
         assert!((size.w - 27.62).abs() < 0.05, "width drifted: {}", size.w);
         let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0).face(Face::Mono)), None);
         assert!((size.w - 30.00).abs() < 0.05, "mono width drifted: {}", size.w);
+        let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0).weight(700)), None);
+        // What HarfBuzz itself gives at wght=700, which is how 28.54 was found.
+        assert!((size.w - 28.54).abs() < 0.05, "bold width drifted: {}", size.w);
     }
 }

@@ -60,16 +60,18 @@ pub use outline::{GlyphOutlines, Quad};
 #[derive(Clone)]
 pub struct Font {
     data: Arc<Vec<u8>>,
-    /// The same bytes, as HarfRust's font, which keeps its own parsed
-    /// layout tables and so is made once per font rather than per run.
+    /// The same bytes, as HarfRust's font at its default location. Every
+    /// [`Instance`] is built from this one.
     shaping: harfrust::Font,
-    /// Compiled shape plans, by the segment properties they were made for.
-    ///
-    /// Compiling a plan resolves the font's features into lookups, and doing
-    /// it per run made layout half again as slow; a UI's text is nearly all
-    /// one script, so this holds a plan or two. Behind the `Arc` so every
-    /// clone of the font shares it.
-    plans: Arc<std::sync::Mutex<Vec<(PlanKey, Arc<harfrust::ShapePlan>)>>>,
+    /// The weight axis's minimum and maximum, or `None` for a font that has
+    /// one weight.
+    weight_axis: Option<(f32, f32)>,
+    /// The weight a static font is, from its OS/2 table.
+    own_weight: u16,
+    /// One per weight drawn so far. Behind the `Arc` so every clone of the
+    /// font shares them: a UI uses two or three weights, and each instance
+    /// keeps the shape plans compiled for it.
+    instances: Arc<std::sync::Mutex<Vec<Arc<Instance>>>>,
     units_per_em: f32,
     ascent: f32,
     descent: f32,
@@ -84,9 +86,17 @@ impl Font {
         let upem = m.units_per_em as f32;
         let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = data.clone();
         let shaping = harfrust::Font::new(bytes, 0)?;
+        let weight_axis = f
+            .axes()
+            .iter()
+            .find(|a| a.tag() == skrifa::Tag::new(b"wght"))
+            .map(|a| (a.min_value(), a.max_value()));
+        let own_weight = f.attributes().weight.value().round() as u16;
         Some(Font {
             shaping,
-            plans: Arc::default(),
+            weight_axis,
+            own_weight,
+            instances: Arc::default(),
             units_per_em: upem,
             ascent: m.ascent,
             descent: m.descent,
@@ -155,7 +165,30 @@ impl Font {
 
 type PlanKey = (harfrust::Direction, Option<harfrust::Script>, Option<harfrust::Language>);
 
-impl Font {
+/// A font at one weight.
+///
+/// Holds what drawing and shaping need at that point on the weight axis: the
+/// normalized coordinates outlines are drawn at, the HarfRust font that
+/// shapes with the same coordinates, and the plans compiled for it.
+pub struct Instance {
+    /// The weight this draws, after clamping to the font's axis.
+    pub weight: u16,
+    coords: Vec<skrifa::instance::NormalizedCoord>,
+    shaping: harfrust::Font,
+    /// Compiled shape plans, by the segment properties they were made for.
+    ///
+    /// Compiling a plan resolves the font's features into lookups, which is
+    /// too much to do per run; a UI's text is nearly all one script, so this
+    /// holds a plan or two.
+    plans: std::sync::Mutex<Vec<(PlanKey, Arc<harfrust::ShapePlan>)>>,
+}
+
+impl Instance {
+    /// Where on the font's axes this instance is, for drawing outlines.
+    pub fn location(&self) -> LocationRef<'_> {
+        LocationRef::new(&self.coords)
+    }
+
     /// The shape plan for a buffer with these properties, compiled once.
     fn plan(&self, buf: &harfrust::Buffer) -> Arc<harfrust::ShapePlan> {
         let key: PlanKey = (buf.direction(), buf.script(), buf.language().cloned());
@@ -166,6 +199,43 @@ impl Font {
         let plan = Arc::new(harfrust::ShapePlan::new(&self.shaping, key.0, key.1, key.2.as_ref(), &[]));
         plans.push((key, plan.clone()));
         plan
+    }
+}
+
+impl Font {
+    /// The weight `requested` is drawn at: clamped to the weight axis, or
+    /// the font's own weight if it has no axis.
+    pub fn weight_for(&self, requested: u16) -> u16 {
+        match self.weight_axis {
+            Some((min, max)) => (requested as f32).clamp(min, max).round() as u16,
+            None => self.own_weight,
+        }
+    }
+
+    /// Whether the font has a weight axis.
+    pub fn is_variable_weight(&self) -> bool {
+        self.weight_axis.is_some()
+    }
+
+    /// This font at `requested` weight, made on first use and then shared.
+    pub fn instance(&self, requested: u16) -> Arc<Instance> {
+        let weight = self.weight_for(requested);
+        let mut all = self.instances.lock().expect("no instance is made while panicking");
+        if let Some(i) = all.iter().find(|i| i.weight == weight) {
+            return i.clone();
+        }
+        let coords: Vec<_> = match self.weight_axis {
+            Some(_) => {
+                let loc = self.font_ref().axes().location([("wght", weight as f32)]);
+                loc.coords().to_vec()
+            }
+            None => Vec::new(),
+        };
+        let shaping = self.shaping.instance_builder().normalized_coords(coords.iter().copied()).build();
+        let instance =
+            Arc::new(Instance { weight, coords, shaping, plans: std::sync::Mutex::new(Vec::new()) });
+        all.push(instance.clone());
+        instance
     }
 }
 
@@ -198,6 +268,9 @@ pub struct ShapedRun {
     /// The face that was asked for, whose line metrics the run uses. Each
     /// glyph says which face it was actually found in.
     pub face: Face,
+    /// The weight that was asked for. Each face draws it as near as it can:
+    /// see [`Font::weight_for`].
+    pub weight: u16,
 }
 
 /// Remembers measured sizes so layout does not reshape the same string.
@@ -218,11 +291,18 @@ struct MeasureCache {
 
 struct Entry {
     text: Box<str>,
+    key: Key,
+    result: Size,
+}
+
+/// Everything besides the text that changes a measurement.
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
     face: Face,
+    weight: u16,
     size: u32,
     spacing: u32,
     width: u32,
-    result: Size,
 }
 
 /// Cleared wholesale past this many entries.
@@ -234,7 +314,7 @@ struct Entry {
 const CACHE_CAP: usize = 512;
 
 impl MeasureCache {
-    fn key(spec: &TextSpec, available_width: Option<f32>) -> (u64, Face, u32, u32, u32) {
+    fn key(spec: &TextSpec, available_width: Option<f32>) -> (u64, Key) {
         // FNV-1a, as used for `Id`, over the text and the metrics that change
         // the answer.
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -244,35 +324,36 @@ impl MeasureCache {
                 h = h.wrapping_mul(0x1000_0000_01b3);
             }
         };
-        let size = spec.font.size.to_bits();
-        let spacing = spec.font.letter_spacing.to_bits();
-        // Width is part of the key so that adding wrapping later cannot
-        // silently serve a size measured against a different constraint.
-        let width = available_width.map_or(u32::MAX, f32::to_bits);
-        let face = spec.font.face;
+        let key = Key {
+            face: spec.font.face,
+            weight: spec.font.weight,
+            size: spec.font.size.to_bits(),
+            spacing: spec.font.letter_spacing.to_bits(),
+            // Width is part of the key so that adding wrapping later cannot
+            // silently serve a size measured against a different constraint.
+            width: available_width.map_or(u32::MAX, f32::to_bits),
+        };
         eat(spec.text.as_str().as_bytes());
-        eat(&[face as u8]);
-        eat(&size.to_le_bytes());
-        eat(&spacing.to_le_bytes());
-        eat(&width.to_le_bytes());
-        (h, face, size, spacing, width)
+        eat(&[key.face as u8]);
+        eat(&key.weight.to_le_bytes());
+        eat(&key.size.to_le_bytes());
+        eat(&key.spacing.to_le_bytes());
+        eat(&key.width.to_le_bytes());
+        (h, key)
     }
 
     fn get(&self, spec: &TextSpec, available_width: Option<f32>) -> Option<Size> {
-        let (h, face, size, spacing, width) = Self::key(spec, available_width);
+        let (h, key) = Self::key(spec, available_width);
         let e = self.map.get(&h)?;
-        (e.face == face
-            && e.size == size && e.spacing == spacing && e.width == width
-            && &*e.text == spec.text.as_str())
-            .then_some(e.result)
+        (e.key == key && &*e.text == spec.text.as_str()).then_some(e.result)
     }
 
     fn put(&mut self, spec: &TextSpec, available_width: Option<f32>, result: Size) {
-        let (h, face, size, spacing, width) = Self::key(spec, available_width);
+        let (h, key) = Self::key(spec, available_width);
         if self.map.len() >= CACHE_CAP {
             self.map.clear();
         }
-        self.map.insert(h, Entry { text: spec.text.as_str().into(), face, size, spacing, width, result });
+        self.map.insert(h, Entry { text: spec.text.as_str().into(), key, result });
     }
 }
 
@@ -383,8 +464,8 @@ impl Shaper {
     ///
     /// The text either side is passed as context, so a contextual form at a
     /// face boundary is chosen as it would be without the boundary.
-    fn shape_run(&self, text: &str, run: &FaceRun) -> harfrust::Buffer {
-        let source = self.font(run.face);
+    fn shape_run(&self, text: &str, run: &FaceRun, weight: u16) -> harfrust::Buffer {
+        let source = self.font(run.face).instance(weight);
         let font = harfrust::ShaperFont::new(&source.shaping);
         let mut buf = harfrust::Buffer::new();
         buf.push_str(&text[run.range.clone()]);
@@ -420,7 +501,7 @@ impl Shaper {
         let mut pen = 0.0f32;
         let mut last_cluster: Option<u32> = None;
         for run in self.itemize(face, text) {
-            let buf = self.shape_run(text, &run);
+            let buf = self.shape_run(text, &run, spec.font.weight);
             let k = size / self.font(run.face).units_per_em();
             for (info, pos) in buf.glyph_infos().iter().zip(buf.glyph_positions()) {
                 // `.notdef`: a character no face has. Dropped, advance and
@@ -453,6 +534,7 @@ impl Shaper {
             height: line.line_height_em() * size,
             font_size: size,
             face,
+            weight: spec.font.weight,
         }
     }
 

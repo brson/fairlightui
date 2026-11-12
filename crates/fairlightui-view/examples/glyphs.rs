@@ -25,7 +25,7 @@ use fairlightui_io::Scene;
 use fairlightui_widgets::{Build, ConfigSlider, Switch, theme, theme::material};
 
 const W: f32 = 980.0;
-const H: f32 = 660.0;
+const H: f32 = 716.0;
 const COLS: usize = 10;
 const ROWS: usize = 7;
 const PER_PAGE: usize = COLS * ROWS;
@@ -230,6 +230,7 @@ impl fairlightui_view::App for Glyphs {
                     sidebar(b, self);
                 });
                 mixed_text(b);
+                weights(b);
             });
         });
         let l = layout::solve(tree, Size::new(W, H), metrics);
@@ -567,6 +568,34 @@ fn mixed_text(b: Build<'_>) {
                 }
             },
         );
+    });
+}
+
+/// Every hundred of the weight axis, in both text faces.
+///
+/// Both are variable fonts, so a weight is a point on an axis rather than a
+/// file: 550 is as available as 500. Roboto Mono's axis stops at 700, so its
+/// last two are drawn at 700.
+fn weights(b: Build<'_>) {
+    fairlightui_widgets::panel_with(b, Style::stack().h(46.0), false, |b| {
+        b.child(Node::new(Style::column().pin(6.0).gap(2.0).justify(Justify::Center)), |b| {
+            for face in [Face::Sans, Face::Mono] {
+                b.child(Node::new(Style::row().h(16.0).gap(14.0).align(Align::Center)), |b| {
+                    for w in (100..=900).step_by(100) {
+                        b.leaf(Node::text(
+                            Style::stack(),
+                            TextSpec {
+                                text: format!("Weight {w}").into(),
+                                font: theme::label_font(12.0).face(face).weight(w),
+                                valign: TextValign::Center,
+                                ..Default::default()
+                            },
+                            theme::reflective(theme::TEXT_LABEL.brighter(1.6), material::PAINT),
+                        ));
+                    }
+                });
+            }
+        });
     });
 }
 

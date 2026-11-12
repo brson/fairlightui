@@ -84,7 +84,8 @@ Four worked examples:
   icon (`fairlightui-icons`) and every Twemoji emoji (the emoji face in
   `fairlightui-text`) in a paged grid, with the selected one drawn large, at
   12 to 48 pixels, and in four finishes -- paint, lit, gold, engraved -- plus
-  a line of running text with flags, skin tones and joined sequences in it.
+  a line of running text with flags, skin tones and joined sequences in it,
+  and both text faces at every hundred of the weight axis.
   Icons take a stroke weight in grid units or in pixels. `GLYPHS_TAB=emoji`,
   `GLYPHS_PAGE=3`, `GLYPHS_PICK=settings` (or a code point in hex, `1f680`)
   and `GLYPHS_FINISH=3` pick the starting state for `--png`. Why these two

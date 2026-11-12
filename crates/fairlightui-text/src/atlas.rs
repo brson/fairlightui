@@ -68,7 +68,7 @@ pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
         for g in &run.glyphs {
             let origin = [x + g.x, baseline + g.y];
             let mut place = |glyph, color| {
-                let r = outlines.insert(shaper.font(g.face), g.face, glyph);
+                let r = outlines.insert(shaper.font(g.face), g.face, run.weight, glyph);
                 if !r.is_empty() {
                     placements.push(Placement {
                         cmd: i as u32,

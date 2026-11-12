@@ -364,7 +364,12 @@ anything that should line up in columns). Either falls back to a bundled
 colour emoji face for any character it lacks, so an emoji typed into
 `content` draws the picture with no markup.
 `face = emoji` asks for the emoji form of the characters that have both, such
-as digits and `©`. There is no family name to give,
+as digits and `©`.
+
+Both text faces are variable in weight, so `weight` is any number on the
+axis rather than a choice of files: 100 to 900 for `sans`, 100 to 700 for
+`mono`, and the end of the axis past either end. `weight = 550` is as good as
+`weight = 500`. Emoji have one weight and ignore it. There is no family name to give,
 because layout is computed from font metrics and a face resolved from the
 machine's installed fonts would lay out differently on every machine.
 
