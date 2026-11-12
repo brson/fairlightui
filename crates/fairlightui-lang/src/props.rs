@@ -9,6 +9,7 @@ use std::cell::RefCell;
 
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::finish::Finish;
+use fairlightui_core::geom::Corners;
 use fairlightui_core::lighting::ALBEDO_CEILING;
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
@@ -62,6 +63,7 @@ pub enum Read {
     Angle(f32),
     Pair(Dim, Dim),
     Edges(Edges),
+    Corners(Corners),
     Str(Str),
     Bool(bool),
     Range(f32, f32),
@@ -90,6 +92,7 @@ impl Read {
             Read::Angle(_) => "an angle",
             Read::Pair(..) => "a pair",
             Read::Edges(_) => "edges",
+            Read::Corners(_) => "corners",
             Read::Str(_) => "a string",
             Read::Bool(_) => "a flag",
             Read::Range(..) => "a range",
@@ -250,6 +253,13 @@ impl Props {
         })
     }
 
+    pub fn opt_corners(&self, name: Prop) -> Option<Corners> {
+        self.expect(name, |r| match r {
+            Read::Corners(v) => Some(v),
+            _ => None,
+        })
+    }
+
     pub fn opt_str(&self, name: Prop) -> Option<Str> {
         self.expect(name, |r| match r {
             Read::Str(v) => Some(v),
@@ -376,6 +386,10 @@ impl Props {
             },
             Want::Edges => match self.edge_lengths(name)? {
                 Some(e) => Read::Edges(e),
+                None => return Ok(None),
+            },
+            Want::Corners => match self.corner_lengths(name)? {
+                Some(c) => Read::Corners(c),
                 None => return Ok(None),
             },
             Want::Str => match self.string(name)? {
@@ -648,6 +662,25 @@ impl Props {
 
     /// One, two or four edge lengths: `padding = 6px`, `padding = (8px, 4px)`,
     /// `pin = (6px, 6px, 6px, 0px)`.
+    /// One radius for every corner, or four in CSS order.
+    fn corner_lengths(&self, name: Prop) -> Result<Option<Corners>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let px = |v: &Value| match v {
+            Value::Num(x, Unit::Px) => Ok(*x),
+            Value::Num(v, u) => Err(self.wrong_unit(name, e.span, *v, *u)),
+            _ => Err(self.wrong(e, "corner radii")),
+        };
+        Ok(Some(match &e.value {
+            Value::Num(..) => Corners::uniform(px(&e.value)?),
+            Value::List(xs) if xs.len() == 4 => Corners { tl: px(&xs[0])?, tr: px(&xs[1])?, br: px(&xs[2])?, bl: px(&xs[3])? },
+            Value::List(xs) => {
+                return Err(Diag::new(e.span, format!("`{name}` takes one length or four, given {}", xs.len()))
+                    .note("four go round from the top left: `(12px, 2px, 12px, 2px)`"));
+            }
+            _ => return Err(self.wrong(e, "one radius, or four")),
+        }))
+    }
+
     fn edge_lengths(&self, name: Prop) -> Result<Option<Edges>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         let px = |v: &Value| match v {
@@ -750,7 +783,7 @@ impl Props {
         let mut f = Finish::NONE;
         for (key, value) in fields {
             match key.as_str() {
-                "albedo" => f.albedo = Brush::Solid(self.albedo_value(value, span)?),
+                "albedo" => f.albedo = self.albedo_brush(value, span)?,
                 "emission" => f.emission = self.colour_value(value, span, "emission")?,
                 "material" => {
                     if let Some(m) = self.material_value(value, span)? {
@@ -765,6 +798,24 @@ impl Props {
             }
         }
         Ok(f)
+    }
+
+    /// What `albedo` paints: a colour, or `linear(angle, from, to)`, a
+    /// gradient between two, each held to the physical range as one alone
+    /// is. The angle is the direction the colour runs from `from` to `to`.
+    fn albedo_brush(&self, v: &Value, span: Span) -> Result<Brush, Diag> {
+        let Value::Call(tag, args) = v else { return Ok(Brush::Solid(self.albedo_value(v, span)?)) };
+        let [angle, from, to] = &args[..] else {
+            return Err(Diag::new(span, format!("`albedo` is a colour or `linear(angle, from, to)`, found `{tag}(…)` with {} arguments", args.len())));
+        };
+        if &**tag != "linear" {
+            return Err(Diag::new(span, format!("`albedo` is a colour or `linear(angle, from, to)`, found `{tag}(…)`")));
+        }
+        let angle_deg = match angle {
+            Value::Num(a, u) if u.is_angle() => u.to_radians(*a).to_degrees(),
+            other => return Err(Diag::new(span, format!("a gradient's angle is an angle, `180deg`, found {}", other.described()))),
+        };
+        Ok(Brush::Linear { angle_deg, from: self.albedo_value(from, span)?, to: self.albedo_value(to, span)? })
     }
 
     /// A colour in the `albedo` field, held to the physical range.

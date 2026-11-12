@@ -140,7 +140,7 @@ fn the_switch_placed_by_its_caller_is_the_widget_given_that_box() {
     assert_eq!(hit.rect.w, 100.0, "it took the row");
 }
 
-/// The captioned cell `examples/showcase.rs` builds, in a row of `w`, with a
+/// The captioned cell the Rust showcase built before it was a document, in a row of `w`, with a
 /// 40px square inside: fixed at `fixed` wide, or growing when that is `None`.
 fn rust_cell(w: f32, fixed: Option<f32>) -> DisplayList {
     use fairlightui_core::text::TextSpec;

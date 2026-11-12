@@ -2792,6 +2792,28 @@ material and the document paints in the theme's plastic, and the gold, whose
 red the albedo ceiling holds at 0.9. Splitting a string into characters is the
 one thing written out by hand: the "a character at a time" rows are lists.
 
+## One showcase, a document
+
+There were two: `showcase.rs`, and `showcase.fui`, the same pages written again
+with a still waveform and three cells it could not say. Now there is
+`examples/showcase/`, the document and a Rust host whose whole job is the
+signal: 2048 `{ lo, hi }` columns and a 256-point path, written into the model
+before each frame. The language took the last two things the Rust had over it:
+**`radius` takes four lengths**, round from the top left, and **`albedo` takes
+`linear(angle, from, to)`**, a gradient whose ends are each held to the paint
+ceiling. The SHAPES page took the Rust's cell widths, and the emitter swatches,
+the dimmed lamps and the clipped bar took `theme::emissive`'s face -- the
+accent's own hue lit, which a document writes out as `albedo`, `emission` and
+`lens` -- where they had been an indicator's dark window.
+
+Every page renders within 2% per pixel of the Rust one bar 0.3 to 1.4% of the
+frame, all accounted for: the RIG tab, the metals and the input blue's face
+(the Rust painted above the albedo ceiling; a document holds them at 0.9), the
+cubic in PATHS (the Rust's stroke is the accent's full hue as paint), and two
+captions the document words for itself. The CONTROLS page keeps the document's
+narrower cells, because at the Rust's widths its meters ran 8px off the edge,
+which the document's size check had already caught once.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

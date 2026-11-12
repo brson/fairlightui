@@ -305,10 +305,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
 }
 
 fn corners(p: &Props) -> Result<Corners, Diag> {
-    Ok(match p.opt_len(Prop::Radius) {
-        Some(r) => Corners::uniform(r),
-        None => Corners::ZERO,
-    })
+    Ok(p.opt_corners(Prop::Radius).unwrap_or(Corners::ZERO))
 }
 
 /// A `(width, finish)` tuple, which is how a border and a stroke are both

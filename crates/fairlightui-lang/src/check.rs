@@ -542,9 +542,22 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
                 }
             }
         }
-        (ExprKind::List(xs), Want::Edges | Want::Pair) => {
+        // A gradient is the one form `albedo` takes besides a colour.
+        (ExprKind::Call(tag, args), Want::Colour) if name == "albedo" && tag == "linear" => {
+            if let [angle, from, to] = &args[..] {
+                check(scope, angle, &Want::Angle, "a gradient's angle", out);
+                check(scope, from, &Want::Colour, name, out);
+                check(scope, to, &Want::Colour, name, out);
+            } else {
+                out.push(
+                    Diag::new(e.span, format!("`albedo` is a colour or `linear(angle, from, to)`, found `linear(…)` with {} arguments", args.len()))
+                        .about("the wrong number of arguments"),
+                );
+            }
+        }
+        (ExprKind::List(xs), Want::Edges | Want::Pair | Want::Corners) => {
             let each = match want {
-                Want::Edges => Want::Length,
+                Want::Edges | Want::Corners => Want::Length,
                 _ => Want::Dim,
             };
             for x in xs {
@@ -687,7 +700,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
         },
         // A square written as one number is still a length, so the unit is
         // held to the same rule it is inside a list.
-        Want::Edges | Want::Pair => match ty {
+        Want::Edges | Want::Pair | Want::Corners => match ty {
             Ty::List(_) => Ok(()),
             Ty::Num(UnitOf::Unknown) => Ok(()),
             Ty::Num(UnitOf::Known(u)) if *u == Unit::Px || *u == Unit::Pct => Ok(()),
@@ -1083,7 +1096,7 @@ mod tests {
         for path in [
             "examples/swatches.fui",
             "examples/compressor.fui",
-            "examples/showcase.fui",
+            "../fairlightui-view/examples/showcase/showcase.fui",
             "../../uilib/knob-30.fui",
         ] {
             let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));

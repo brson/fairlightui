@@ -1,46 +1,44 @@
-// showcase.fui -- every capability the *language* has, on four pages, in one
-// window. It is `crates/fairlightui-view/examples/showcase.rs`, a thousand
-// lines of Rust, as a document.
+// Every capability the toolkit has, on five pages, in one window.
 //
-//     cargo run --release -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui
-//     cargo run --release -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui --zoom 2
-//     cargo run --release -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui --png /tmp/s.png
+//     cargo run --release -p fairlightui-view --example showcase
+//     cargo run --release -p fairlightui-view --example showcase -- --zoom 2
+//     cargo run --release -p fairlightui-view --example showcase -- --png /tmp/s.png
 //
 // Written to be *read* as much as run: each page is one `if` arm, and each
 // group inside it is the smallest thing that demonstrates one feature. Where a
 // feature has a non-obvious rule, the group is arranged so the rule is visible
 // rather than described -- a bevel next to the same bevel at a negative
-// elevation, a dimmed row next to the same row undimmed, a column series next
-// to the same samples as a stroked path.
+// elevation, an elided cell beside a fixed column, a column series next to the
+// same samples as a stroked path.
 //
 // The tabs switch the pages, and they switch them the only way a document can:
-// four buttons bound to one slot, each writing its own index, and an `if` on
-// the slot. There is no Rust here, and nothing in the file holds a callback.
+// five buttons bound to one slot, each writing its own index, and an `if` on
+// the slot. Nothing in the file holds a callback.
+//
+// The waveform on the first page is the one thing here that is not the
+// document's: 2048 samples moving every frame are a signal, and a signal is
+// computed, so `main.rs` writes them into `series` and `wave` before each
+// frame and the document draws whatever is there. Opened alone in the viewer
+// it draws the flat line those slots start as.
 //
 // The rig is a document's to drive, not just to declare. The RIG page puts
 // every field of it on a slider -- where the key is, how hard it is, the fill,
 // the exposure, the specular and relief multipliers, both occlusion terms and
 // all three bloom terms -- and the SHADING row switches six of them off a layer
-// at a time. Both work the same way, and it is the ordinary way: a `slider`
-// bound to a slot the `lighting` block reads. Nothing on that page is a control
-// that knows about light.
+// at a time. Both work the same way, and it is the ordinary way: a control
+// bound to a slot the `lighting` block reads. Nothing on that page is a
+// control that knows about light.
 //
-// The SHADING row switches each layer of the shading chain off on its own, and
-// it is a document doing it: every one of those six is a field of the rig, the
-// rig is evaluated every frame like everything else, and a lighting field may
-// read the model. With all six off the frame goes dark rather than flat --
-// with no key and no ambient there is no light to return, and what is left is
-// only the things that make their own. The row goes dark with it; hit-testing
-// reads the semantics plane and does not care how lit a control is, so the
-// buttons still work and simply cannot be seen.
+// With all six layers off the frame goes dark rather than flat -- with no key
+// and no ambient there is no light to return, and what is left is only the
+// things that make their own. The row goes dark with it; hit-testing reads the
+// semantics plane and does not care how lit a control is, so the switches
+// still work and simply cannot be seen.
 //
-// Two things the Rust showcase does are not written here, because the language
-// cannot say them rather than because they were not worth saying:
-//
-//   * The gradient cell. `albedo:` and `emission:` make a solid brush; there
-//     is no property that reaches `Brush::Linear`.
-//   * Per-corner radii and elided text. `radius` is uniform, and a `text` has
-//     no `overflow`, so the RECTANGLES and TEXT cells show what is reachable.
+// Metals are the one thing drawn darker than it could be: a metal's colour is
+// its reflectance, the measured values are brighter than any paint, and a
+// document holds every albedo to 0.9.
+
 // The rig, and the SHADING row's other half. Each of these is switched by a
 // slot the row writes, and zero rather than a flag because every one of them
 // is already a magnitude: there is nothing to add to the renderer to make them
@@ -99,9 +97,9 @@ palette {
 // these are the closest legal approximations and they are deliberately dark.
 // Every group on every page is a captioned cell, the same one each time, and
 // the buttons and switches are the library's too.
-use "../../../uilib/cell.fui" as lib_cell
-use "../../../uilib/button.fui" as lib_button
-use "../../../uilib/switch.fui" as lib_switch
+use "../../../../uilib/cell.fui" as lib_cell
+use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/switch.fui" as lib_switch
 
 // The state the document owns. The tab row writes `page`, page four writes the
 // control values, and the SHADING row writes the six switches the rig reads.
@@ -131,6 +129,12 @@ model {
   relief = true
   ao = true
   bloom = true
+
+  // The waveform, written by `main.rs` before each frame: the column series'
+  // envelope, one `{ lo, hi }` per sample, and the same signal as a path.
+  // What is here is only the flat line it is before anything has run.
+  series = [{ lo = 0.5, hi = 0.5 }]
+  wave = "M 0,0.5 L 1,0.5"
 }
 
 // The rig, normalized. Every one of these is `Lighting::STUDIO`'s value
@@ -168,28 +172,17 @@ let missing = if not model.key { layers[0].does } else { if not model.amb { laye
 // is left is only the things that make their own.
 let caption = if off == 0 { "switch a layer off to see what it was doing" } else { if off == 6 { "no light at all; only what makes its own" } else { if off == 1 { "without " + missing } else { format(off, " layers off") } } }
 
-// A deterministic stand-in for a signal, used by both the column series and
-// the stroked path so the two can be compared on the same data. A document
-// cannot compute a list -- §7's rule that logic belongs in Rust and arrives in
-// the model -- so the samples are written out, which is itself the honest
-// picture of where the line is.
-//
-// This table is why the comma in a list is required rather than optional, and
-// why an element that is a bare `-` is refused: written without them,
-// `0.02 -0.05` is one element and a subtraction, the list comes out half as
-// long as it reads, and the waveform is noise with nothing to point at.
-let wave = (0, 0.01, 0.02, 0.05, 0.06, 0.07, 0.05, 0.02, -0.02, -0.05, -0.06, -0.05, -0.01, 0.07, 0.16, 0.26, 0.33, 0.36, 0.35, 0.28, 0.18, 0.06, -0.04, -0.11, -0.11, -0.06, 0.05, 0.19, 0.33, 0.44, 0.49, 0.46, 0.35, 0.17, -0.03, -0.23, -0.37, -0.44, -0.41, -0.3, -0.13, 0.05, 0.21, 0.29, 0.28, 0.16, -0.03, -0.28, -0.52, -0.71, -0.81, -0.81, -0.69, -0.49, -0.25, -0.03, 0.12, 0.18, 0.13, -0.02, -0.24, -0.48, -0.68, -0.79, -0.79, -0.67, -0.45, -0.19, 0.09, 0.31, 0.43, 0.45, 0.35, 0.17, -0.04, -0.24, -0.37, -0.4, -0.32, -0.15, 0.09, 0.34, 0.55, 0.69, 0.73, 0.66, 0.51, 0.31, 0.11, -0.05, -0.14, -0.13, -0.04, 0.12, 0.29, 0.45, 0.56, 0.59, 0.54, 0.42, 0.25, 0.08, -0.07, -0.17, -0.21, -0.17, -0.09, 0.01, 0.11, 0.19, 0.22, 0.2, 0.14, 0.05, -0.05, -0.13, -0.18, -0.2, -0.18, -0.14, -0.09, -0.04, 0, 0.02, 0.02, 0.01, -0, -0.01)
-
-// The same signal at 64 points. A `d` is a string and a document has no way to
-// build one from `wave`, so it is written out too; `+` joins the pieces so it
-// can be read four lines at a time.
-let wave_path = "M 0.000,0.500 L 0.016,0.487 L 0.032,0.468 L 0.048,0.475 L 0.063,0.510 L 0.079,0.533 L 0.095,0.497 L 0.111,0.408 L 0.127,0.329 L 0.143,0.334 L 0.159,0.428 L 0.175,0.534 L 0.190,0.550 L 0.206,0.447 L 0.222,0.305 L 0.238,0.257 " + "L 0.254,0.369 L 0.270,0.571 L 0.286,0.709 L 0.302,0.676 L 0.317,0.507 L 0.333,0.365 L 0.349,0.396 L 0.365,0.605 L 0.381,0.837 L 0.397,0.909 L 0.413,0.765 L 0.429,0.531 L 0.444,0.409 L 0.460,0.504 L 0.476,0.734 L 0.492,0.894 " + "L 0.508,0.833 L 0.524,0.586 L 0.540,0.340 L 0.556,0.280 L 0.571,0.429 L 0.587,0.633 L 0.603,0.697 L 0.619,0.549 L 0.635,0.299 L 0.651,0.143 L 0.667,0.191 L 0.683,0.383 L 0.698,0.548 L 0.714,0.550 L 0.730,0.402 L 0.746,0.243 " + "L 0.762,0.213 L 0.778,0.335 L 0.794,0.508 L 0.810,0.601 L 0.825,0.563 L 0.841,0.458 L 0.857,0.393 L 0.873,0.423 L 0.889,0.514 L 0.905,0.588 L 0.921,0.593 L 0.937,0.546 L 0.952,0.501 L 0.968,0.490 L 0.984,0.501 L 1.000,0.500"
-
 // `theme.accent_input` is an indicator, which is six times diffuse white, so a
 // named strength is written as a fraction of it: `* (0.5 / 6)` is Emission::DIM
 // and `* (12 / 6)` is Emission::ALARM. The row is here rather than in the page
 // because a `let` at document scope is in scope everywhere.
 let drives = (0.5, 2, 6, 12)
+
+// The accents' own hues as paint, for a face that is the colour of its light
+// rather than a dark window in front of it. Input's blue is a touch past what
+// paint can return, so its face is held at the ceiling; its light is not.
+let input_face = #4fc3f3
+let output_face = #aed581
 
 // The four config sliders on page four. `slot` is the model slot each one
 // reads and writes; `max` is the top of the range it is *labelled* in. Every
@@ -271,7 +264,7 @@ scene {
             gap = 10px; h = 150px
 
             lib_cell {
-              caption = "RECTANGLES"; w = 240px
+              caption = "RECTANGLES"; w = 200px
 
               // Raised, because a panel-coloured shape on
               // a panel is invisible until something
@@ -300,38 +293,53 @@ scene {
                 content = "square, rounded, circle"; size = 7px
                 valign = center
               }
-              // A border is a width and a colour, and it
-              // is drawn inside the radius.
+              // Four radii go round from the top left, and
+              // a border is a width and a finish, drawn
+              // inside them.
               stack {
-                w = 88px; h = 26px; radius = 6px; finish = theme.bg
-                border = (1px, theme.text_label)
+                w = 88px; h = 26px; radius = (12px, 2px, 12px, 2px)
+                finish = theme.bg; border = (1px, theme.text_label)
               }
               text {
-                content = "uniform radius, border"; size = 7px
+                content = "per-corner radii, border"; size = 7px
                 valign = center
               }
             }
             lib_cell {
-              caption = "TEXT"; w = 260px
+              caption = "GRADIENT"; w = 150px
+
+              // Paint that runs from one colour to another,
+              // each end held to what paint can be. Nothing
+              // about the light is in it: the rims are the
+              // renderer's, as on any other face.
+              for angle in [180deg, 90deg] {
+                stack {
+                  size = (120px, 30px)
+                  finish = { albedo = linear(angle, theme.text_label.albedo, theme.bg_inset.albedo) }
+                }
+              }
+              text {
+                content = "two stops; rims are computed, not painted"
+                size = 7px; valign = center
+              }
+            }
+            lib_cell {
+              caption = "TEXT"; w = 200px
 
               text { content = "Weights 400 / 700"; size = 11px }
               text {
                 content = "TRACKED CAPS"; size = 9px; weight = 700
                 tracking = 2px
               }
-              // A string interpolates an expression, so a
-              // legend can read the model without a
-              // format call in Rust.
-              text {
-                content = "gain is {model.gain}, and t is {round(t)}"
-                size = 8px
-              }
+              // The elision rule: a text that may elide
+              // must also be allowed to shrink, or it
+              // simply demands its full width.
               row {
                 gap = 4px
 
                 text {
-                  content = "BD_808.wav"; size = 8px; grow = 1
-                  shrink = 1
+                  content = "BD_808_Punchy_Long.wav"; size = 8px
+                  grow = 1; shrink = 1; overflow = elide
                 }
                 text {
                   content = "156K"; size = 8px; w = 34px
@@ -339,12 +347,12 @@ scene {
                 }
               }
               text {
-                content = "interpolated; right-aligned column"
+                content = "elided against a fixed column"
                 size = 7px; valign = center
               }
             }
             lib_cell {
-              caption = "PATHS"; w = 320px
+              caption = "PATHS"; w = 260px
 
               // Stroked, filled, and both on one path,
               // then a cubic to show that flattening
@@ -389,7 +397,7 @@ scene {
             gap = 10px; grow = 1
 
             lib_cell {
-              caption = "COLUMN SERIES -- 128 SAMPLES, ONE COMMAND"; w = 520px
+              caption = "COLUMN SERIES \u{2014} 2048 SAMPLES, ONE COMMAND"; w = 520px
 
               // A series is not its own primitive by the
               // time it reaches the GPU: it expands into
@@ -397,7 +405,7 @@ scene {
               // carrying this surface, so it emits and
               // blooms exactly as a rect does.
               columns {
-                data = wave; grow = 1
+                data = model.series; grow = 1
                 finish = theme.accent_input * (1.8 / 6)
               }
               text {
@@ -406,7 +414,7 @@ scene {
               }
             }
             lib_cell {
-              caption = "THE SAME DATA AS A PATH"; grow = 1
+              caption = "THE SAME DATA AS A PATH"; w = 300px
 
               // 2.5 where the series next door needs only
               // 1.8 for a matching halo, and the
@@ -416,7 +424,7 @@ scene {
               // two, so its glow has to come from the
               // broad levels. Same size, different shape.
               path {
-                d = wave_path; grow = 1
+                d = model.wave; grow = 1
                 stroke = (1.5px, theme.accent_output * (2.5 / 6))
               }
               text {
@@ -531,7 +539,7 @@ scene {
                 }
               }
               lib_cell {
-                caption = "EMISSION -- HDR"; grow = 1
+                caption = "EMISSION \u{2014} HDR"; w = 240px
 
                 // The *named* strengths, which is what an
                 // author writes. On an SDR panel the tone
@@ -544,19 +552,23 @@ scene {
                   gap = 6px; align = center
 
                   for d in drives {
+                    // The face is the accent's own hue rather
+                    // than a dark window, which is what makes
+                    // this a swatch of the light and not of an
+                    // indicator.
                     stack {
                       size = (38px, 30px); radius = 4px
-                      finish = theme.accent_input * (d / 6)
+                      finish = { albedo = input_face, emission = theme.accent_input.emission * (d / 6), material = lens }
                     }
                   }
                 }
                 text {
-                  content = "dim, 2x, indicator, alarm -- 0.5, 2, 6, 12"
+                  content = "dim, 2x, indicator, alarm \u{2014} 0.5, 2, 6, 12"
                   size = 7px; valign = center
                 }
                 stack {
                   h = 14px; radius = 3px
-                  finish = theme.accent_output * ((0.3 + (0.5 + 0.5 * sin(t * 1.6rad)) * 8) / 6)
+                  finish = { albedo = output_face, emission = theme.accent_output.emission * ((0.3 + (0.5 + 0.5 * sin(t * 1.6rad)) * 8) / 6), material = lens }
                 }
                 text {
                   content = "driven from the clock; the halo carries the top half"
@@ -617,7 +629,7 @@ scene {
                       }
                       stack {
                         size = (40px, 10px); radius = 2px
-                        finish = theme.accent_input
+                        finish = { albedo = input_face, emission = theme.accent_input.emission, material = lens }
                       }
                       text {
                         content = r.label; size = 8px
@@ -632,7 +644,7 @@ scene {
                 }
               }
               lib_cell {
-                caption = "OCCLUSION"; grow = 1
+                caption = "OCCLUSION"; w = 260px
 
                 // Steps of increasing height against a flat
                 // ground, so the shadow lengthens with what
@@ -667,7 +679,7 @@ scene {
                 gap = 10px; h = 150px
 
                 lib_cell {
-                  caption = "GROW"; w = 210px
+                  caption = "GROW"; w = 200px
 
                   row {
                     gap = 4px; h = 24px
@@ -694,7 +706,7 @@ scene {
                   }
                 }
                 lib_cell {
-                  caption = "SHRINK"; w = 210px
+                  caption = "SHRINK"; w = 200px
 
                   // Default is 0, unlike CSS: a control that
                   // asks for a size means it. The first box
@@ -719,7 +731,7 @@ scene {
                   }
                 }
                 lib_cell {
-                  caption = "WRAP"; w = 210px
+                  caption = "WRAP"; w = 200px
 
                   row {
                     wrap; gap = 4px
@@ -739,7 +751,7 @@ scene {
                   }
                 }
                 lib_cell {
-                  caption = "ASPECT"; grow = 1
+                  caption = "ASPECT"; w = 200px
 
                   row {
                     gap = 8px; align = center
@@ -765,7 +777,7 @@ scene {
                 gap = 10px; grow = 1
 
                 lib_cell {
-                  caption = "ANCHOR -- CENTRED ON A FRACTION, CLAMPED"; w = 260px
+                  caption = "ANCHOR \u{2014} CENTRED ON A FRACTION, CLAMPED"; w = 260px
 
                   // The tick-column idiom: the engine knows
                   // the parent's height and the label's, so
@@ -816,7 +828,7 @@ scene {
                   }
                 }
                 lib_cell {
-                  caption = "CLIP"; grow = 1
+                  caption = "CLIP"; w = 260px
 
                   stack {
                     grow = 1; clip; radius = 4px
@@ -826,7 +838,7 @@ scene {
                     stack {
                       at = (30px, 12px); size = (300px, 40px)
                       radius = 6px
-                      finish = theme.accent_output * (1.5 / 6)
+                      finish = { albedo = output_face, emission = theme.accent_output.emission * (1.5 / 6), material = lens }
                     }
                   }
                   text {
@@ -903,7 +915,7 @@ scene {
                   grow = 1; gap = 6px
 
                   text {
-                    content = "METERS -- DRIVEN, NOT PAINTED"; h = 10px
+                    content = "METERS \u{2014} DRIVEN, NOT PAINTED"; h = 10px
                     size = 7px; weight = 700; tracking = 0.8px
                   }
                   panel {

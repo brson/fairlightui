@@ -7,7 +7,7 @@ reloaded by the viewer without a Rust compile.
 about 11,700 lines with tests: 9,050 in `src/`, unit tests included, and 2,660
 in `tests/`. Both worked examples in this document are checked in at
 `crates/fairlightui-lang/examples/` — byte for byte, bar a header comment —
-together with `showcase.fui` (§5.1), and all three are exercised end to end by
+and with `fairlightui-view/examples/showcase/showcase.fui` (§5.1) all three are exercised end to end by
 `tests/documents.rs`: parsed, evaluated, laid out, and driven with synthetic
 gestures. `uilib/knob-30.fui` is a fourth document the check pass is held
 silent against (§8.3). Components (§3.8) are exercised by `tests/components.rs`,
@@ -1145,18 +1145,20 @@ Save the file; the window updates. A material name that is not in the table, or
 an albedo outside the physical range, is a message in the window and the last
 good scene stays on screen.
 
-### 5.1 The reference sheet, and the two things it cannot say
+### 5.1 The reference sheet
 
-`showcase.fui` is `fairlightui-view/examples/showcase.rs` — 1100 lines of Rust,
-every capability the toolkit has on four tabbed pages — as a document, with a
-fifth page of its own. It is the widest use the language has had, and the honest
-measure of it: the five pages are one `if` chain on one model slot, the tabs are
-five buttons bound to that slot, and every table on every page is a `for` over a
-list of records.
-`cargo run -p fairlightui-view -- crates/fairlightui-lang/examples/showcase.fui`.
+`fairlightui-view/examples/showcase/showcase.fui` is every capability the
+toolkit has on five tabbed pages. It began as `showcase.rs`, 1100 lines of
+Rust, written again as a document, and the two were kept side by side until
+the document could say all of it; the Rust is now only the waveform, 2048
+samples a frame written into the model. It is the widest use the language has
+had, and the honest measure of it: the five pages are one `if` chain on one
+model slot, the tabs are five buttons bound to that slot, and every table on
+every page is a `for` over a list of records.
+`cargo run -p fairlightui-view --example showcase`.
 
-The SHADING row is here too, and so is that fifth page the Rust demo does not
-have: RIG, which is every field of the rig on a slider with a strip of
+The SHADING row is here too, and so is the fifth page the Rust demo never
+had: RIG, which is every field of the rig on a slider with a strip of
 specimens — relief, metal, emitters, steps — to watch while they move. It took
 no new vocabulary, which is the point of it; it is the `slider` page four uses,
 bound to slots §3.5's `lighting` block reads. Both are the reason the rig is
@@ -1168,13 +1170,11 @@ goes dark with it and still routes, which is what "hit-testing reads the
 semantics plane" means, and
 `the_shading_row_switches_the_rig_the_showcase_declares` drives exactly that.
 
-Two of the Rust demo's cells have no document form, and they are the language's
-open edges rather than oversights:
-
-- **Gradients**, on a face, a border or a stroke. A finish's `albedo` is one
-  colour, and `Brush::Linear` has no spelling anywhere in the language.
-- **Per-corner radii.** `radius` is uniform. (Elided text was here too, until
-  `text` took `overflow = clip | elide`.)
+Three of the Rust demo's cells had no document form, and were what kept the two
+apart: a gradient, per-corner radii and elided text. `text` took `overflow =
+clip | elide`, `radius` takes four lengths, and `albedo` takes
+`linear(angle, from, to)`. A gradient is paint only: a light and a stroke's
+band are still one colour.
 
 One thing it needs that a widget cannot give it: a `button` lights when its slot
 holds its value, and a toggle whose payload is `not` its slot therefore never

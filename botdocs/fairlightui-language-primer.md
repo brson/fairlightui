@@ -251,7 +251,7 @@ panel is laid out like a box and painted like a widget. See §11.
 | `padding`, `margin` | 1, 2 or 4 lengths | `(8px, 4px)` is x then y |
 | `align` | `stretch` `start` `center` `end` | across the axis; on a `text` it is `left` `center` `right` for the glyphs |
 | `justify` | `start` `center` `end` `space_between` | along the axis |
-| `radius` | a length | uniform; per-corner radii are not expressible |
+| `radius` | a length, or four | one for every corner, or four going round from the top left: `(12px, 2px, 12px, 2px)` |
 | `border` | `(width, finish)` | |
 | `dim` | 0..1 | turns a whole subtree down, diffuse and specular and emission together, and multiplies down the tree. Greying out is `dim = 0.4`, never a paler colour |
 | `visible` | bool | |
@@ -373,7 +373,13 @@ whole.
 { albedo = #c8c8c8, material = polished_metal }  a colour and what it is made of
 { albedo = #0a0a0a, emission = #4fc3f7 * 6 }  a dark window, a lamp behind it
 indicator(#4fc3f7)                            the window, the lens and the lamp
+{ albedo = linear(90deg, #9898a8, #2b2b31) }  paint running from one colour to another
 ```
+
+`albedo` may be a gradient, `linear(angle, from, to)`: the angle is the
+direction the paint runs from `from` to `to`, and each end is paint, held to
+the ceiling below as one colour alone is. Read back, `.albedo` of a gradient is
+its first colour.
 
 Three fields, any subset, in any order. `albedo` is reflectance — the fraction
 of incident light the surface returns. `emission` is the light it makes, in the
@@ -1155,8 +1161,9 @@ stands in for no widget, and is held to the `cell` the Rust showcase builds.
 
 ## 14. What the language does not have
 
-No functions of your own, no gradients (a finish's `albedo` is one colour), no
-per-corner radii, no taking a string apart, and no animation beyond `t` with
+No functions of your own, no gradient on a light or a stroke's band (only
+paint may run between two colours), no taking a string apart, and no
+animation beyond `t` with
 `sin` and `cos`. A document is a *view*; anything that wants more belongs in
 Rust, computed into the model -- by the host, or by a component's controller
 (§13) -- before the document sees it.
@@ -1177,11 +1184,6 @@ what else is not done yet.
 - `swatches.fui` — materials and relief, no model and no controls. The file to
   copy when tuning a look.
 - `compressor.fui` — a whole front panel, fully interactive, no Rust.
-- `showcase.fui` — the elements, finishes, relief and the rig on five tabbed
-  pages, including a RIG page that drives the twelve numeric lighting fields
-  from sliders. Its groups are `uilib/cell.fui`, placed by `w` or `grow`;
-  otherwise it predates components, `theme`, `pressed`, strokes and list
-  binding.
 - `tiles.fui` — a 1920x1080 scene on a 30px tile module, positioned by
   arithmetic on `at` and `size`; `fairlightui-view/examples/tiles.rs` measures
   what it costs.
@@ -1195,6 +1197,12 @@ grid. `knob-30.fui` is the fourth document the check pass is held silent
 against, so it is a worked example of a hand-assembled control as well as a
 knob. `button.fui` and `switch.fui` are components that stand in for the
 `button` and `switch` widgets, and are held to them by `tests/uilib.rs`.
+
+`crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
+finishes, relief and the rig on five tabbed pages, including a RIG page that
+drives the twelve numeric lighting fields from sliders. Its groups are
+`uilib/cell.fui`, placed by `w` or `grow`, and its waveform is written into the
+model by the Rust beside it, which is all of the example that is Rust.
 
 `crates/fairlightui-view/examples/nonogram/` is the worked example of
 everything since: `nonogram.fui` uses `button.fui` and the components

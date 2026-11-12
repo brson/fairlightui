@@ -13,6 +13,10 @@ use fairlightui_core::ui::{Action, Ui};
 use fairlightui_core::color::Color;
 use fairlightui_lang::{Document, Value};
 
+/// The showcase lives with the Rust that writes its waveform, and is reached
+/// from here the way the others are, as a path under `examples/`.
+const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
+
 fn open(name: &str) -> Document {
     let path = format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"));
     Document::open(&path).unwrap_or_else(|e| panic!("{e}"))
@@ -984,6 +988,48 @@ fn overflow_says_how_a_text_that_does_not_fit_is_cut() {
     assert!(e.contains("elide"), "the message should say what is allowed: {e}");
 }
 
+/// The one rect a one-element document draws.
+fn the_rect(src: &str) -> (fairlightui_core::geom::Corners, fairlightui_core::finish::Finish) {
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    scene(&doc, 0.0)
+        .display
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            fairlightui_core::display::Cmd::Rect { radius, finish, .. } => Some((*radius, finish.clone())),
+            _ => None,
+        })
+        .expect("a rect")
+}
+
+#[test]
+fn a_radius_is_one_for_every_corner_or_four_round_from_the_top_left() {
+    use fairlightui_core::geom::Corners;
+    let (one, _) = the_rect("scene { size = (100px, 50px); stack { size = (88px, 26px); finish = theme.bg; radius = 6px } }");
+    assert_eq!(one, Corners::uniform(6.0));
+    let (four, _) = the_rect("scene { size = (100px, 50px); stack { size = (88px, 26px); finish = theme.bg; radius = (12px, 2px, 12px, 2px) } }");
+    assert_eq!(four, Corners { tl: 12.0, tr: 2.0, br: 12.0, bl: 2.0 });
+    let e = error("scene { size = (10px, 10px); stack { finish = theme.bg; radius = (1px, 2px, 3px) } }");
+    assert!(e.contains("one length or four, given 3"), "{e}");
+}
+
+#[test]
+fn an_albedo_may_be_a_gradient_between_two() {
+    use fairlightui_core::color::Brush;
+    let (_, f) = the_rect(
+        "scene { size = (100px, 50px); stack { size = (60px, 20px); finish = { albedo = linear(90deg, theme.text_label.albedo, #2b2b31) } } }",
+    );
+    let Brush::Linear { angle_deg, from, to } = f.albedo else { panic!("not a gradient: {:?}", f.albedo) };
+    assert!((angle_deg - 90.0).abs() < 1e-4);
+    assert_eq!(from.to_srgb8(), [0x98, 0x98, 0xa8, 0xff]);
+    assert_eq!(to.to_srgb8(), [0x2b, 0x2b, 0x31, 0xff]);
+    // Both ends are paint, held to the ceiling as one colour alone is.
+    let e = error("scene { size = (10px, 10px); stack { finish = { albedo = linear(90deg, #ffffff, #000000) } } }");
+    assert!(e.contains("albedo"), "{e}");
+    let e = error("scene { size = (10px, 10px); stack { finish = { albedo = linear(#ffffff, #000000) } } }");
+    assert!(e.contains("linear(angle, from, to)"), "{e}");
+}
+
 #[test]
 fn lines_must_be_a_whole_count() {
     for bad in ["0", "1.5", "-2"] {
@@ -1076,7 +1122,7 @@ fn the_checked_in_documents_fit_the_size_they_declare() {
     // host opens it at exactly that. Content past the edge is simply lost, so
     // it is worth a guard: `swatches.fui` declared 260 before it had ever been
     // laid out, and its last row hung 12px off the bottom.
-    for name in ["swatches.fui", "compressor.fui", "showcase.fui"] {
+    for name in ["swatches.fui", "compressor.fui", SHOWCASE] {
         let doc = open(name);
         let s = scene(&doc, 0.0);
         let r = reach(&s);
@@ -1086,7 +1132,7 @@ fn the_checked_in_documents_fit_the_size_they_declare() {
 }
 
 // ---------------------------------------------------------------------------
-// The showcase: the reference sheet, four pages behind one `if`
+// The showcase: the reference sheet, five pages behind one `if`
 // ---------------------------------------------------------------------------
 
 /// Click a tab, which is the only way a document changes page.
@@ -1100,7 +1146,7 @@ fn turn_to(doc: &mut Document, ui: &mut Ui, page: usize) {
 fn every_page_of_the_showcase_fits_the_size_it_declares() {
     // The guard above only ever sees the page the document opens on, and a
     // page nobody has laid out is exactly where content hangs off the edge.
-    let mut doc = open("showcase.fui");
+    let mut doc = open(SHOWCASE);
     let mut ui = Ui::new();
     for page in 0..5 {
         if page > 0 {
@@ -1117,7 +1163,7 @@ fn every_page_of_the_showcase_fits_the_size_it_declares() {
 fn a_page_is_an_if_on_the_slot_the_tabs_write() {
     // Four buttons, one slot, one index each, and an `if` on the slot. That is
     // the whole of what a Rust demo spends a `match` and an `apply` on.
-    let mut doc = open("showcase.fui");
+    let mut doc = open(SHOWCASE);
     let mut ui = Ui::new();
     let showing = |d: &Document, id: Id| {
         scene(d, 0.0).display.semantics.iter().any(|e| e.id == Some(id))
@@ -1202,7 +1248,7 @@ fn normalize_rebalances_the_key_against_the_ambient() {
 
 #[test]
 fn the_shading_row_switches_the_rig_the_showcase_declares() {
-    let mut doc = open("showcase.fui");
+    let mut doc = open(SHOWCASE);
     let mut ui = Ui::new();
     let lit = scene(&doc, 0.0).lighting;
     assert!(lit.key_intensity > 1.0 && lit.ambient > 0.0 && lit.bloom_strength > 0.0);
@@ -1258,7 +1304,7 @@ fn a_slider_moves_the_key_light() {
     // A control bound to a slot the `lighting` block reads relights the whole
     // frame, and nothing about the slider knows that is what it does: the rig
     // is data like everything else.
-    let mut doc = open("showcase.fui");
+    let mut doc = open(SHOWCASE);
     let mut ui = Ui::new();
     turn_to(&mut doc, &mut ui, 4);
 
@@ -1290,7 +1336,7 @@ fn every_field_of_the_rig_is_on_a_slider() {
     // block reads. Nothing on it is a rig control in the sense of a widget that
     // knows about light, which is the claim worth pinning: drag each one and
     // the field it names moves, and nothing else does.
-    let mut doc = open("showcase.fui");
+    let mut doc = open(SHOWCASE);
     let mut ui = Ui::new();
     turn_to(&mut doc, &mut ui, 4);
 
@@ -1335,7 +1381,7 @@ fn every_field_of_the_rig_is_on_a_slider() {
 fn a_switch_gates_the_slider_rather_than_replacing_it() {
     // The SHADING row zeroes a field the RIG page sets, so a layer can be taken
     // out and put back without losing where its slider was.
-    let mut doc = open("showcase.fui");
+    let mut doc = open(SHOWCASE);
     let mut ui = Ui::new();
     let lit = scene(&doc, 0.0).lighting.key_intensity;
     assert!(lit > 1.0);
@@ -1353,7 +1399,7 @@ fn the_shading_row_is_switches_and_quieter_than_the_tabs() {
     // Six lit accents is a lot of glare from something that is chrome rather
     // than content, so the row is switches, which glow at about a quarter of
     // a lit button, rather than buttons turned down.
-    let doc = open("showcase.fui");
+    let doc = open(SHOWCASE);
     let s = scene(&doc, 0.0);
     let face = |id: Id| {
         s.display.cmds.iter().find(|c| c.id() == Some(id)).expect("drawn").clone()
@@ -1569,7 +1615,7 @@ fn strict_refuses_and_reports_all_of_it() {
 /// A document that is whole is whole under either.
 #[test]
 fn strict_says_nothing_about_the_checked_in_documents() {
-    for name in ["swatches.fui", "compressor.fui", "showcase.fui"] {
+    for name in ["swatches.fui", "compressor.fui", SHOWCASE] {
         let path = format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"));
         let doc = Document::open_strict(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let mut m = FixedMetrics::default();

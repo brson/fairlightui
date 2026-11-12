@@ -67,19 +67,20 @@ and nothing about it changes.
 
 Five worked examples:
 
-- **`examples/showcase.rs`** -- every capability the toolkit has, on four tabbed
-  pages: shapes, surface, layout, controls. Written to be read as much as run,
+- **`examples/showcase/`** -- every capability the toolkit has, on five tabbed
+  pages: shapes, surface, layout, controls and the rig. Written to be read as much as run,
   and arranged so each rule is *visible* rather than described: an elided cell
   beside a fixed column, a dimmed row beside the same row undimmed, 2048
   samples as a column series beside the same data as a stroked path.
   A SHADING row switches each layer of the chain -- key, ambient, specular,
   relief, occlusion, bloom -- off on its own, so what each contributes can be
-  seen rather than argued about. Its MATERIAL cell also shows how a demo
-  extends a theme: `demo_material` clones `standard_materials` and pushes the
-  two grain strengths the theme has no reason to carry, which is all a material
-  table is. `SHOWCASE_PAGE=2` picks the starting page and
-  `SHOWCASE_LAYERS=111011` the switches, so `--png` can capture any state
-  without a display.
+  seen rather than argued about, and the RIG page puts every field of the rig
+  on a slider. Its MATERIAL cell also shows how a document extends a theme: a
+  `materials` block adds the two grain strengths the theme has no reason to
+  carry. `showcase.fui` is all of it but the waveform, which `main.rs` writes
+  into the model before each frame. `SHOWCASE_PAGE=2` picks the starting page
+  and `SHOWCASE_LAYERS=111011` the switches, so `--png` can capture any state
+  without a display. Its unit tests run with the suite.
 - **`examples/typography/`** -- everything the toolkit does with text, on
   four pages. TYPE: the faces, sizes, the weight axis with a slider, tracking,
   and an animated readout whose digits hold still. SHAPING: kerning,
@@ -145,15 +146,6 @@ Five worked examples:
   starting size, level and picture. Its unit tests run with the suite
   (`test = true` in the manifest), and play a game through the real router.
 
-The showcase also exists as a document, `fairlightui-lang/examples/showcase.fui`,
-which is the same four pages with no Rust at all -- `cargo run -p fairlightui-view
--- crates/fairlightui-lang/examples/showcase.fui`. The SHADING row is in it: a
-document's rig is evaluated per frame and a lighting field may read the model,
-so the six switches are six buttons and an `if` per rig field. It also has a
-fifth page the Rust one does not: RIG, every field of the lighting rig on a
-slider, with specimens to watch while they move. What it still
-leaves out -- gradients, per-corner radii, elided text -- is listed in §5.1 of
-`botdocs/fairlightui-language.md`.
 
 ## 2. What the host gives you, and what it does not
 
@@ -181,7 +173,7 @@ Four rules the trait encodes:
   `&mut self` because `scene` cannot write, so an app that wants a button to
   sink keeps `pressed` and passes `pressed == Some(id)` to
   `button(b, id, text, active, pressed, scale)`. The default ignores
-  both, and the Rust showcase still passes `false`.
+  both.
 - **A right click is an intent of its own.** A secondary press and release on
   a control that takes `Activate` is `Action::AltActivate`, and what it means
   is the application's; ignoring it is what a plain button should do. A

@@ -96,7 +96,7 @@
   ;; formatted the way its author wants, so reindenting must be a no-op.
   (dolist (path '("crates/fairlightui-lang/examples/swatches.fui"
                   "crates/fairlightui-lang/examples/compressor.fui"
-                  "crates/fairlightui-lang/examples/showcase.fui"
+                  "crates/fairlightui-view/examples/showcase/showcase.fui"
                   "crates/fairlightui-lang/examples/tiles.fui"
                   "crates/fairlightui-view/examples/nonogram/nonogram.fui"
                   "crates/fairlightui-view/examples/nonogram/setting.fui"

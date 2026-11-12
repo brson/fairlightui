@@ -164,6 +164,9 @@ pub enum Want {
     Pair,
     /// One, two or four lengths.
     Edges,
+    /// One length, or four in CSS order: top left, top right, bottom right,
+    /// bottom left.
+    Corners,
     Str,
     Bool,
     /// A quantity of light, and nothing about what it is for. Legal only
@@ -374,7 +377,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Clip, Want::Bool, Default_::Bool(false)),
     prop(Prop::Visible, Want::Bool, Default_::Bool(true)),
     prop(Prop::Finish, Want::Finish, Default_::None),
-    prop(Prop::Radius, Want::Length, Default_::Length(0.0)),
+    prop(Prop::Radius, Want::Corners, Default_::Length(0.0)),
     prop(Prop::Border, Want::Outline, Default_::None),
     prop(Prop::Elevation, Want::Length, Default_::Length(0.0)),
     prop(Prop::Profile, Want::Profile, Default_::Name("flat")),
@@ -709,7 +712,7 @@ mod tests {
     fn sample(w: Want) -> &'static str {
         match w {
             Want::Ratio | Want::Payload => "0.5",
-            Want::Length | Want::Dim | Want::Edges => "4px",
+            Want::Length | Want::Dim | Want::Edges | Want::Corners => "4px",
             Want::Angle => "30deg",
             Want::Pair => "(4px, 4px)",
             Want::Str => "\"x\"",
