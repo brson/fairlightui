@@ -120,14 +120,14 @@ each, which is all the pipeline needed: `GlyphPlacement` grew an
 - **OpenMoji** is share-alike, which is a question for whoever ships a binary
   that embeds it; CC-BY is not.
 
-### Sequences without a shaper
+### Sequences
 
 Flags, skin tones, keycaps and zero-width-joined families are several code
 points making one picture, and need shaping. Twemoji does all of them with a
 **single GSUB ligature lookup** under `ccmp` (measured: one lookup, type 4,
-182 first glyphs). `fairlightui_text::emoji::EmojiTables` reads it once and
-applies it greedily, longest match first, to runs in the emoji face. Text
-faces are still set one character per glyph, as before.
+182 first glyphs). That lookup was first applied by hand, since there was no
+shaper; text is now shaped by HarfRust, which forms the sequences from the
+same table along with everything else the fonts ask for.
 
 ### Fallback
 

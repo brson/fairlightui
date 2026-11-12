@@ -8,4 +8,5 @@ description = "Font loading, layout and Slug outline data for fairlightui"
 
 [dependencies]
 fairlightui-core = { path = "../fairlightui-core" }
+harfrust = "0.16"
 skrifa = "0.50"

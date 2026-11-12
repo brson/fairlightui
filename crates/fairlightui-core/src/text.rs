@@ -2,8 +2,9 @@
 //!
 //! This crate deliberately has no font dependency. Layout needs to know how
 //! big a string is, so it asks a [`TextMeasure`] and the caller decides what
-//! provides one. In M2 that is parley; in tests it is [`FixedMetrics`], which
-//! keeps layout snapshots hermetic and independent of installed fonts.
+//! provides one. In a running UI that is `fairlightui-text`'s shaper; in tests
+//! it is [`FixedMetrics`], which keeps layout snapshots hermetic and
+//! independent of installed fonts.
 
 use std::sync::Arc;
 

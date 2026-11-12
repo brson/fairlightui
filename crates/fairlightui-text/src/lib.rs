@@ -15,19 +15,26 @@
 //!
 //! # Layout
 //!
-//! Deliberately simple for now: one line, real advances, no shaping. The
-//! design calls for parley, and this is a staging decision rather than a
-//! reversal — text input is out of MVP scope, so parley's editor is not needed
-//! yet, and the genuinely novel risk in this milestone is the shader rather
-//! than the layout. [`Shaper`] is the seam parley slots into.
+//! One line, shaped by HarfRust, the Rust port of HarfBuzz: kerning,
+//! ligatures, marks placed on their bases, contextual forms, and emoji
+//! sequences, all from the fonts' own tables. HarfRust rather than parley,
+//! which the design once called for, because parley pins an older skrifa and
+//! brings system font discovery, and the faces here are bundled on purpose;
+//! HarfRust reads fonts with the same read-fonts this crate already does.
+//!
+//! What is still missing is everything above shaping. There is no line
+//! breaking, and no bidirectional reordering: a run is shaped in its own
+//! direction, so right-to-left text on its own is correct, but mixed with
+//! left-to-right text its runs stay in the order they were typed. None of the
+//! bundled faces has a right-to-left script, so this waits for one that does.
 //!
 //! # Emoji
 //!
 //! A character the requested face lacks is looked up in the bundled emoji
-//! face instead, so a label can hold emoji with no markup. That face is the
-//! one place anything like shaping happens: its sequences -- flags, skin tones,
-//! zero-width-joined families -- are a single ligature lookup, applied in
-//! [`emoji`]. Each emoji is drawn as a stack of coloured glyph layers.
+//! face instead, so a label can hold emoji with no markup. Flags, skin tones
+//! and zero-width-joined families are the emoji face's own ligatures, formed
+//! by shaping like any other. Each emoji is drawn as a stack of coloured glyph
+//! layers, read in [`emoji`].
 
 pub mod atlas;
 pub mod bundled;
@@ -53,6 +60,16 @@ pub use outline::{GlyphOutlines, Quad};
 #[derive(Clone)]
 pub struct Font {
     data: Arc<Vec<u8>>,
+    /// The same bytes, as HarfRust's font, which keeps its own parsed
+    /// layout tables and so is made once per font rather than per run.
+    shaping: harfrust::Font,
+    /// Compiled shape plans, by the segment properties they were made for.
+    ///
+    /// Compiling a plan resolves the font's features into lookups, and doing
+    /// it per run made layout half again as slow; a UI's text is nearly all
+    /// one script, so this holds a plan or two. Behind the `Arc` so every
+    /// clone of the font shares it.
+    plans: Arc<std::sync::Mutex<Vec<(PlanKey, Arc<harfrust::ShapePlan>)>>>,
     units_per_em: f32,
     ascent: f32,
     descent: f32,
@@ -65,7 +82,11 @@ impl Font {
         let f = FontRef::new(&data).ok()?;
         let m = f.metrics(SkSize::unscaled(), LocationRef::default());
         let upem = m.units_per_em as f32;
+        let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = data.clone();
+        let shaping = harfrust::Font::new(bytes, 0)?;
         Some(Font {
+            shaping,
+            plans: Arc::default(),
             units_per_em: upem,
             ascent: m.ascent,
             descent: m.descent,
@@ -132,6 +153,22 @@ impl Font {
     }
 }
 
+type PlanKey = (harfrust::Direction, Option<harfrust::Script>, Option<harfrust::Language>);
+
+impl Font {
+    /// The shape plan for a buffer with these properties, compiled once.
+    fn plan(&self, buf: &harfrust::Buffer) -> Arc<harfrust::ShapePlan> {
+        let key: PlanKey = (buf.direction(), buf.script(), buf.language().cloned());
+        let mut plans = self.plans.lock().expect("no plan is compiled while panicking");
+        if let Some((_, plan)) = plans.iter().find(|(k, _)| *k == key) {
+            return plan.clone();
+        }
+        let plan = Arc::new(harfrust::ShapePlan::new(&self.shaping, key.0, key.1, key.2.as_ref(), &[]));
+        plans.push((key, plan.clone()));
+        plan
+    }
+}
+
 /// One glyph placed on a line.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PlacedGlyph {
@@ -139,6 +176,9 @@ pub struct PlacedGlyph {
     /// The face `glyph` indexes into, which is the run's own face unless the
     /// character fell back to another.
     pub face: Face,
+    /// The byte offset in the text of the first character this glyph draws.
+    /// Glyphs from one character, or from several joined into one, share it.
+    pub cluster: u32,
     /// Pen position of this glyph's origin, in logical pixels, relative to the
     /// run's origin. The baseline is at y = 0.
     pub x: f32,
@@ -238,13 +278,15 @@ impl MeasureCache {
 
 /// Turns a [`TextSpec`] into positioned glyphs.
 ///
-/// The seam parley replaces: swapping in real shaping means implementing this
-/// differently and changing nothing else.
+/// Two steps. Each character is given a face -- the requested one, or the
+/// emoji face for what it lacks -- and each run of characters in one face is
+/// then shaped by HarfRust with that face's own tables: kerning, ligatures,
+/// mark positioning, contextual forms, and the emoji face's sequences.
 pub struct Shaper {
     pub sans: Font,
     pub mono: Font,
-    /// Always the bundled face: its ligatures and layers are read once for
-    /// the process, and a second emoji font would need its own.
+    /// Always the bundled face: its layers are read once for the process,
+    /// and a second emoji font would need its own.
     pub emoji: Font,
     pub emoji_tables: &'static emoji::EmojiTables,
     cache: MeasureCache,
@@ -259,6 +301,13 @@ fn continues_emoji(ch: char) -> bool {
         | '\u{20E3}'                   // combining keycap
         | '\u{1F3FB}'..='\u{1F3FF}'    // skin tones
         | '\u{E0020}'..='\u{E007F}')   // tags, for subdivision flags
+}
+
+/// A stretch of the text set in one face, as a byte range.
+#[derive(Clone, PartialEq, Debug)]
+struct FaceRun {
+    face: Face,
+    range: std::ops::Range<usize>,
 }
 
 impl Shaper {
@@ -282,62 +331,80 @@ impl Shaper {
         }
     }
 
-    /// Which face draws each character, and with which glyph.
+    /// The text face behind `face`: itself, or sans for [`Face::Emoji`].
+    fn text_face(face: Face) -> Face {
+        match face {
+            Face::Mono => Face::Mono,
+            Face::Sans | Face::Emoji => Face::Sans,
+        }
+    }
+
+    /// Split `text` into runs by the face that draws each character.
     ///
     /// The requested face first and the emoji face second, except where the
     /// text asks for the emoji form: a character followed by U+FE0F, anything
     /// continuing an emoji sequence, and everything in [`Face::Emoji`]. A
-    /// character neither face has is dropped. Emoji sequences are then joined
-    /// into their ligatures, and a presentation selector left over -- one the
-    /// font had no ligature for -- is dropped, since it only ever chose a form.
-    fn resolve(&self, primary: Face, text: &str) -> Vec<(Face, GlyphId)> {
-        let text_face = match primary {
-            Face::Mono => Face::Mono,
-            Face::Sans | Face::Emoji => Face::Sans,
-        };
-        let primary_ref = self.font(text_face).font_ref();
+    /// character neither face has stays in the text face, where shaping
+    /// finds no glyph for it and [`Shaper::shape`] drops it.
+    fn itemize(&self, primary: Face, text: &str) -> Vec<FaceRun> {
+        let text_face = Self::text_face(primary);
+        let text_ref = self.font(text_face).font_ref();
         let emoji_ref = self.emoji.font_ref();
-        let (text_map, emoji_map) = (primary_ref.charmap(), emoji_ref.charmap());
+        let (text_map, emoji_map) = (text_ref.charmap(), emoji_ref.charmap());
 
-        let chars: Vec<char> = text.chars().collect();
-        let mut items: Vec<(Face, GlyphId, char)> = Vec::with_capacity(chars.len());
-        for (i, &ch) in chars.iter().enumerate() {
-            let after_emoji = items.last().is_some_and(|&(f, _, prev)| {
-                f == Face::Emoji && (continues_emoji(ch) || prev == '\u{200D}')
+        let mut runs: Vec<FaceRun> = Vec::new();
+        let mut prev: Option<(Face, char)> = None;
+        let mut chars = text.char_indices().peekable();
+        while let Some((i, ch)) = chars.next() {
+            let after_emoji = prev.is_some_and(|(f, p)| {
+                f == Face::Emoji && (continues_emoji(ch) || p == '\u{200D}')
             });
-            let wants_emoji = primary == Face::Emoji
-                || after_emoji
-                || chars.get(i + 1) == Some(&'\u{FE0F}');
+            let next = chars.peek().map(|&(_, c)| c);
+            let wants_emoji = primary == Face::Emoji || after_emoji || next == Some('\u{FE0F}');
             let order = if wants_emoji { [Face::Emoji, text_face] } else { [text_face, Face::Emoji] };
-            let found = order.into_iter().find_map(|face| {
-                let map = if face == Face::Emoji { &emoji_map } else { &text_map };
-                map.map(ch).map(|g| (face, g, ch))
-            });
-            items.extend(found);
+            let face = order
+                .into_iter()
+                .find(|&f| {
+                    let map = if f == Face::Emoji { &emoji_map } else { &text_map };
+                    map.map(ch).is_some()
+                })
+                .unwrap_or(text_face);
+            let end = i + ch.len_utf8();
+            match runs.last_mut() {
+                Some(r) if r.face == face => r.range.end = end,
+                _ => runs.push(FaceRun { face, range: i..end }),
+            }
+            prev = Some((face, ch));
         }
+        runs
+    }
 
-        let mut out = Vec::with_capacity(items.len());
-        let mut k = 0;
-        while k < items.len() {
-            if items[k].0 != Face::Emoji {
-                out.push((items[k].0, items[k].1));
-                k += 1;
-                continue;
-            }
-            let end = items[k..].iter().position(|it| it.0 != Face::Emoji).map_or(items.len(), |n| k + n);
-            let mut glyphs: Vec<GlyphId> = items[k..end].iter().map(|it| it.1).collect();
-            let spans = self.emoji_tables.ligate(&mut glyphs);
-            let mut at = k;
-            for (g, span) in glyphs.into_iter().zip(spans) {
-                let lone_selector = span == 1 && matches!(items[at].2, '\u{FE00}'..='\u{FE0F}');
-                if !lone_selector {
-                    out.push((Face::Emoji, g));
-                }
-                at += span;
-            }
-            k = end;
+    /// Shape one run with HarfRust, in font units.
+    ///
+    /// The text either side is passed as context, so a contextual form at a
+    /// face boundary is chosen as it would be without the boundary.
+    fn shape_run(&self, text: &str, run: &FaceRun) -> harfrust::Buffer {
+        let source = self.font(run.face);
+        let font = harfrust::ShaperFont::new(&source.shaping);
+        let mut buf = harfrust::Buffer::new();
+        buf.push_str(&text[run.range.clone()]);
+        buf.set_pre_context(&text[..run.range.start]);
+        buf.set_post_context(&text[run.range.end..]);
+        buf.guess_segment_properties();
+        // Joiners and selectors have done their work once the sequence they
+        // were part of is formed. Left in, they would be zero-width spaces.
+        let mut flags = harfrust::BufferFlags::REMOVE_DEFAULT_IGNORABLES;
+        if run.range.start == 0 {
+            flags |= harfrust::BufferFlags::BEGINNING_OF_TEXT;
         }
-        out
+        if run.range.end == text.len() {
+            flags |= harfrust::BufferFlags::END_OF_TEXT;
+        }
+        buf.set_flags(flags);
+        let plan = source.plan(&buf);
+        harfrust::shape(&font, &mut buf, harfrust::ShapeOptions::new().plan(Some(&plan)))
+            .unwrap_or_else(|e| panic!("shaping {:?} in {:?}: {e:?}", &text[run.range.clone()], run.face));
+        buf
     }
 
     pub fn shape(&self, spec: &TextSpec) -> ShapedRun {
@@ -346,40 +413,44 @@ impl Shaper {
         // The line is the text face's even for `Face::Emoji`, whose own
         // ascent and descent are for pictures rather than for lines of type,
         // so that swapping a face never moves a baseline.
-        let font = match face {
-            Face::Mono => &self.mono,
-            Face::Sans | Face::Emoji => &self.sans,
-        };
+        let line = self.font(Self::text_face(face));
+        let text = spec.text.as_str();
 
-        // Parse each font once for the whole run.
-        //
-        // `Font::glyph_for` and `Font::advance_em` each build a `FontRef` from
-        // the raw bytes, so going through them per character re-parsed the
-        // table directory twice per glyph. That was about half of layout, and
-        // layout is 94% of a frame. The charmap and metrics views are cheap to
-        // hold and valid for the whole run.
-        let (text_ref, emoji_ref) = (font.font_ref(), self.emoji.font_ref());
-        let metrics = [
-            (font.units_per_em(), text_ref.glyph_metrics(SkSize::unscaled(), LocationRef::default())),
-            (self.emoji.units_per_em(), emoji_ref.glyph_metrics(SkSize::unscaled(), LocationRef::default())),
-        ];
-
-        let resolved = self.resolve(face, spec.text.as_str());
-        let mut glyphs = Vec::with_capacity(resolved.len());
+        let mut glyphs = Vec::with_capacity(text.len());
         let mut pen = 0.0f32;
-        for (k, (gface, gid)) in resolved.into_iter().enumerate() {
-            if k > 0 {
-                pen += spec.font.letter_spacing;
+        let mut last_cluster: Option<u32> = None;
+        for run in self.itemize(face, text) {
+            let buf = self.shape_run(text, &run);
+            let k = size / self.font(run.face).units_per_em();
+            for (info, pos) in buf.glyph_infos().iter().zip(buf.glyph_positions()) {
+                // `.notdef`: a character no face has. Dropped, advance and
+                // all, rather than drawn as a box.
+                if info.glyph_id == 0 {
+                    continue;
+                }
+                let cluster = run.range.start as u32 + info.cluster;
+                // Tracking goes between clusters, not inside one: a base and
+                // the mark on it, or the pieces of a ligature, stay together.
+                if last_cluster.is_some_and(|c| c != cluster) {
+                    pen += spec.font.letter_spacing;
+                }
+                last_cluster = Some(cluster);
+                glyphs.push(PlacedGlyph {
+                    glyph: GlyphId::new(info.glyph_id),
+                    face: run.face,
+                    cluster,
+                    x: pen + pos.x_offset as f32 * k,
+                    // Font y grows up, the line's y grows down.
+                    y: -(pos.y_offset as f32) * k,
+                });
+                pen += pos.x_advance as f32 * k;
             }
-            glyphs.push(PlacedGlyph { glyph: gid, face: gface, x: pen, y: 0.0 });
-            let (upem, m) = &metrics[usize::from(gface == Face::Emoji)];
-            pen += m.advance_width(gid).unwrap_or(0.0) / upem * size;
         }
         ShapedRun {
             glyphs,
             width: pen,
-            baseline: font.ascent_em() * size,
-            height: font.line_height_em() * size,
+            baseline: line.ascent_em() * size,
+            height: line.line_height_em() * size,
             font_size: size,
             face,
         }
@@ -387,11 +458,9 @@ impl Shaper {
 
     /// Shape `spec`, truncating with an ellipsis if it would exceed `max_width`.
     ///
-    /// Truncation happens after shaping rather than by trimming the string,
-    /// because how much fits is a question about advances and only the shaped
-    /// run knows them. That also means this is the seam where a real shaper
-    /// would need to re-shape the truncated text — cluster boundaries can move
-    /// under it — which is noted here rather than discovered later.
+    /// The cut is at a cluster boundary, and what is kept is shaped again with
+    /// the ellipsis after it rather than sliced out of the full run: a kerning
+    /// pair or a ligature that spanned the cut is no longer there.
     ///
     /// If not even the ellipsis fits, the ellipsis is what is returned. Keeping
     /// the box's promise is the parent's job, via `clip`.
@@ -400,36 +469,38 @@ impl Shaper {
         if run.width <= max_width {
             return run;
         }
-
-        let ls = spec.font.letter_spacing;
-        let ellipsis = self.shape(&TextSpec {
-            text: "\u{2026}".into(),
-            font: spec.font.clone(),
-            ..Default::default()
-        });
-
-        // `glyphs[k].x` is the pen position before glyph k, which includes the
-        // letter spacing that precedes it; the first k glyphs alone are that
-        // much less one gap.
-        let prefix = |k: usize| -> f32 {
-            match k {
-                0 => 0.0,
-                k if k >= run.glyphs.len() => run.width,
-                k => run.glyphs[k].x - ls,
-            }
+        let text = spec.text.as_str();
+        let with_ellipsis = |cut: usize| {
+            let head = text[..cut].trim_end();
+            let spec = TextSpec { text: format!("{head}\u{2026}").into(), ..spec.clone() };
+            self.shape(&spec)
         };
-        let total = |k: usize| prefix(k) + if k > 0 { ls } else { 0.0 } + ellipsis.width;
 
-        let mut keep = 0;
-        while keep < run.glyphs.len() && total(keep + 1) <= max_width {
-            keep += 1;
+        // Every place the text may be cut, longest first. A cluster start in
+        // the full run is a boundary its shaping agreed to.
+        let mut cuts: Vec<usize> = run.glyphs.iter().map(|g| g.cluster as usize).collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        cuts.reverse();
+        cuts.push(0);
+        cuts.dedup();
+
+        // Cheapest first: the full run says roughly where to start, and
+        // re-shaping walks back from there until the result fits.
+        let guess = run
+            .glyphs
+            .iter()
+            .filter(|g| g.x <= max_width)
+            .map(|g| g.cluster as usize)
+            .max()
+            .unwrap_or(0);
+        for &cut in cuts.iter().filter(|&&c| c <= guess) {
+            let e = with_ellipsis(cut);
+            if e.width <= max_width || cut == 0 {
+                return e;
+            }
         }
-
-        let pen = prefix(keep) + if keep > 0 { ls } else { 0.0 };
-        let mut glyphs: Vec<PlacedGlyph> = run.glyphs[..keep].to_vec();
-        glyphs.extend(ellipsis.glyphs.iter().map(|g| PlacedGlyph { x: g.x + pen, ..*g }));
-
-        ShapedRun { glyphs, width: pen + ellipsis.width, ..run }
+        unreachable!("the list of cuts ends with zero, which always returns")
     }
 }
 
@@ -706,6 +777,54 @@ mod tests {
         let sans = s.shape(&TextSpec::new("x", SpecFont::new(12.0)));
         let emoji = s.shape(&TextSpec::new("x", SpecFont::new(12.0).face(Face::Emoji)));
         assert_eq!((sans.baseline, sans.height), (emoji.baseline, emoji.height));
+    }
+
+    fn width(text: &'static str) -> f32 {
+        crate::bundled::shaper().shape(&TextSpec::new(text, SpecFont::new(100.0))).width
+    }
+
+    #[test]
+    fn kerning_pairs_are_closer_than_their_advances() {
+        // The sum of the two advances is what one-glyph-per-character gave.
+        // Pairs this Roboto kerns; it has V-A, but no A-V.
+        for pair in ["VA", "To", "Wa", "LT"] {
+            let mut cs = pair.chars();
+            let (a, b) = (cs.next().unwrap(), cs.next().unwrap());
+            let f = font();
+            let apart = (f.advance_em(f.glyph_for(a).unwrap()) + f.advance_em(f.glyph_for(b).unwrap())) * 100.0;
+            assert!(width(pair) < apart - 1.0, "{pair} is not kerned: {} vs {apart}", width(pair));
+        }
+    }
+
+    #[test]
+    fn a_decomposed_accent_composes_to_the_precomposed_glyph() {
+        // "e" and a combining acute is the same text as "é", and with a
+        // precomposed glyph in the font it draws as that glyph.
+        let s = crate::bundled::shaper();
+        let decomposed = s.shape(&TextSpec::new("e\u{301}", SpecFont::new(12.0)));
+        let composed = s.shape(&TextSpec::new("\u{E9}", SpecFont::new(12.0)));
+        assert_eq!(decomposed.glyphs.len(), 1, "{:?}", decomposed.glyphs);
+        assert_eq!(decomposed.glyphs[0].glyph, composed.glyphs[0].glyph);
+    }
+
+    #[test]
+    fn a_mark_with_no_precomposed_form_takes_no_room() {
+        // "q" with an acute has no single glyph. The mark is drawn over the q,
+        // so the pair is no wider than the q, and both are one cluster.
+        let s = crate::bundled::shaper();
+        let q = s.shape(&TextSpec::new("q", SpecFont::new(12.0)));
+        let marked = s.shape(&TextSpec::new("q\u{301}", SpecFont::new(12.0)));
+        assert_eq!(marked.glyphs.len(), 2);
+        assert_eq!(marked.width, q.width);
+        assert_eq!(marked.glyphs[0].cluster, marked.glyphs[1].cluster);
+    }
+
+    #[test]
+    fn tracking_does_not_separate_a_mark_from_its_base() {
+        let s = crate::bundled::shaper();
+        let plain = s.shape(&TextSpec::new("q\u{301}q", SpecFont::new(12.0)));
+        let tracked = s.shape(&TextSpec::new("q\u{301}q", SpecFont::new(12.0).tracking(5.0)));
+        assert!((tracked.width - plain.width - 5.0).abs() < 0.01, "one gap, between the clusters");
     }
 
     #[test]

@@ -61,7 +61,7 @@ pub fn emoji() -> Font {
     .clone()
 }
 
-/// The emoji face's colour layers and ligatures, read once.
+/// The emoji face's colour layers, read once.
 pub fn emoji_tables() -> &'static EmojiTables {
     static TABLES: OnceLock<EmojiTables> = OnceLock::new();
     TABLES.get_or_init(|| EmojiTables::read(&emoji()))
@@ -112,8 +112,8 @@ mod tests {
     #[test]
     fn digits_are_the_same_width() {
         // Numeric readouts animate. Proportional figures would make a value
-        // jitter horizontally as its digits change, which no shaper is
-        // available to fix here because `tnum` needs one.
+        // jitter horizontally as its digits change. Shaping could ask for
+        // `tnum`, but this face needs no asking.
         let f = sans();
         let w: Vec<f32> =
             "0123456789".chars().map(|c| f.advance_em(f.glyph_for(c).unwrap())).collect();

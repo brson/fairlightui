@@ -1,7 +1,4 @@
-//! What a colour emoji font has beyond outlines: layers, a palette, and the
-//! ligatures that turn a sequence of code points into one picture.
-//!
-//! # Layers
+//! What a colour emoji font has beyond outlines: layers and a palette.
 //!
 //! The bundled face is COLRv0. Each emoji is a stack of ordinary glyphs, each
 //! filled with one flat colour from the palette, painted bottom to top. That
@@ -10,21 +7,14 @@
 //! new in the shader. COLRv1, which adds gradients, blend modes and transforms,
 //! would not be; this is why the face is Twemoji and not Noto Color Emoji.
 //!
-//! # Sequences
-//!
-//! Flags, skin tones, keycaps and every family or profession made with a
-//! zero-width joiner are not single code points. The font maps each piece to a
-//! glyph and then joins them with one GSUB ligature lookup under `ccmp`.
-//! There is no shaper here (see the crate docs), so that one lookup type is
-//! applied directly: longest match first, at each position. Only the emoji
-//! face gets it; the text faces are still set one character at a time.
+//! Sequences -- flags, skin tones, keycaps, zero-width-joined families -- are
+//! the face's GSUB ligatures, and shaping forms them like any other.
 
 use std::collections::HashMap;
 
 use fairlightui_core::color::Color;
 use skrifa::GlyphId;
 use skrifa::raw::TableProvider;
-use skrifa::raw::tables::gsub::{LigatureSubst, SubstitutionLookup};
 
 use crate::Font;
 
@@ -36,26 +26,22 @@ pub struct Layer {
     pub color: Option<Color>,
 }
 
-/// The colour and ligature tables of one font, read once.
+/// The colour tables of one font, read once.
 #[derive(Clone, Debug, Default)]
 pub struct EmojiTables {
     layers: HashMap<u32, Vec<Layer>>,
-    /// By first component: the rest of each sequence and what it becomes,
-    /// longest first so the first match is the one to take.
-    ligatures: HashMap<u32, Vec<(Vec<u32>, GlyphId)>>,
 }
 
 impl EmojiTables {
-    /// Read the tables from `font`, which must have COLR, CPAL and GSUB.
+    /// Read the tables from `font`, which must have COLR and CPAL.
     ///
     /// Only ever given the bundled face, so a malformed table is a bad file in
     /// `fonts/` and the tests below say so; it panics rather than drawing
-    /// emoji monochrome or unjoined and looking almost right.
+    /// emoji monochrome and looking almost right.
     pub fn read(font: &Font) -> EmojiTables {
         let f = font.font_ref_for_outlines();
         EmojiTables {
             layers: read_layers(&f),
-            ligatures: read_ligatures(&f),
         }
     }
 
@@ -68,37 +54,6 @@ impl EmojiTables {
     /// How many colour glyphs the font has.
     pub fn colour_glyphs(&self) -> usize {
         self.layers.len()
-    }
-
-    /// Replace each ligated sequence in `glyphs` with its ligature, in place.
-    ///
-    /// Returns, per output glyph, how many input glyphs it consumed, so the
-    /// caller can keep whatever it tracks per character aligned.
-    pub fn ligate(&self, glyphs: &mut Vec<GlyphId>) -> Vec<usize> {
-        let mut out = Vec::with_capacity(glyphs.len());
-        let mut spans = Vec::with_capacity(glyphs.len());
-        let mut k = 0;
-        while k < glyphs.len() {
-            let first = glyphs[k].to_u32();
-            let hit = self.ligatures.get(&first).and_then(|cands| {
-                cands.iter().find(|(rest, _)| {
-                    glyphs.len() - k > rest.len()
-                        && rest
-                            .iter()
-                            .zip(&glyphs[k + 1..])
-                            .all(|(a, b)| *a == b.to_u32())
-                })
-            });
-            let (glyph, span) = match hit {
-                Some((rest, lig)) => (*lig, rest.len() + 1),
-                None => (glyphs[k], 1),
-            };
-            out.push(glyph);
-            spans.push(span);
-            k += span;
-        }
-        *glyphs = out;
-        spans
     }
 }
 
@@ -139,44 +94,6 @@ fn read_layers(f: &skrifa::FontRef<'_>) -> HashMap<u32, Vec<Layer>> {
     out
 }
 
-fn read_ligatures(f: &skrifa::FontRef<'_>) -> HashMap<u32, Vec<(Vec<u32>, GlyphId)>> {
-    const BAD: &str = "the emoji face's GSUB table is checked by a test";
-    let gsub = f.gsub().expect(BAD);
-    let mut out: HashMap<u32, Vec<(Vec<u32>, GlyphId)>> = HashMap::new();
-    for lookup in gsub.lookup_list().expect(BAD).lookups().iter() {
-        // Every other lookup type is a shaper's business; Twemoji has none.
-        let SubstitutionLookup::Ligature(lookup) = lookup.expect(BAD) else {
-            continue;
-        };
-        for sub in lookup.subtables().iter() {
-            let sub = match sub.expect(BAD) {
-                LigatureSubst::Format1(sub) => sub,
-                // The 24-bit glyph id form, for fonts past 65535 glyphs.
-                LigatureSubst::Format2(_) => todo!("GSUB ligatures with 24-bit glyph ids"),
-            };
-            let firsts = sub.coverage().expect(BAD).iter();
-            for (first, set) in firsts.zip(sub.ligature_sets().iter()) {
-                for lig in set.expect(BAD).ligatures().iter() {
-                    let lig = lig.expect(BAD);
-                    let rest = lig
-                        .component_glyph_ids()
-                        .iter()
-                        .map(|g| g.get().to_u32())
-                        .collect();
-                    out.entry(first.to_u32())
-                        .or_default()
-                        .push((rest, GlyphId::from(lig.ligature_glyph().to_u16())));
-                }
-            }
-        }
-    }
-    for cands in out.values_mut() {
-        // Stable, so among equal lengths the font's own order is kept.
-        cands.sort_by_key(|(rest, _)| std::cmp::Reverse(rest.len()));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,11 +130,21 @@ mod tests {
         );
     }
 
+    /// The emoji glyphs `text` shapes to.
+    fn shaped(text: &'static str) -> Vec<GlyphId> {
+        use fairlightui_core::text::{Face, Font as SpecFont, TextSpec};
+        crate::bundled::shaper()
+            .shape(&TextSpec::new(text, SpecFont::new(12.0).face(Face::Emoji)))
+            .glyphs
+            .iter()
+            .map(|g| g.glyph)
+            .collect()
+    }
+
     #[test]
     fn two_regional_indicators_become_one_flag() {
-        let mut g = vec![gid('\u{1F1FA}'), gid('\u{1F1F8}')];
-        let spans = tables().ligate(&mut g);
-        assert_eq!(spans, [2]);
+        let g = shaped("\u{1F1FA}\u{1F1F8}");
+        assert_eq!(g.len(), 1, "{g:?}");
         assert!(
             tables().layers(g[0]).is_some(),
             "the flag should be a colour glyph"
@@ -227,26 +154,23 @@ mod tests {
     #[test]
     fn a_zwj_family_is_one_glyph() {
         // MAN, ZWJ, WOMAN, ZWJ, GIRL.
-        let mut g: Vec<GlyphId> = [
-            '\u{1F468}',
-            '\u{200D}',
-            '\u{1F469}',
-            '\u{200D}',
-            '\u{1F467}',
-        ]
-        .map(gid)
-        .into();
-        let spans = tables().ligate(&mut g);
-        assert_eq!(spans, [5], "{g:?}");
+        let g = shaped("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}");
+        assert_eq!(g.len(), 1, "{g:?}");
+        assert!(tables().layers(g[0]).is_some());
     }
 
     #[test]
-    fn the_longest_sequence_wins() {
-        // A thumbs up with a skin tone is a two-glyph ligature; without the
-        // modifier the base stays as it is.
-        let mut toned = vec![gid('\u{1F44D}'), gid('\u{1F3FD}')];
-        assert_eq!(tables().ligate(&mut toned), [2]);
-        let mut plain = vec![gid('\u{1F44D}'), gid('\u{1F600}')];
-        assert_eq!(tables().ligate(&mut plain), [1, 1]);
+    fn a_skin_tone_joins_its_base_and_nothing_else() {
+        let toned = shaped("\u{1F44D}\u{1F3FD}");
+        assert_eq!(toned.len(), 1);
+        assert_ne!(
+            toned[0],
+            gid('\u{1F44D}'),
+            "the toned thumb is its own picture"
+        );
+        assert_eq!(
+            shaped("\u{1F44D}\u{1F600}"),
+            [gid('\u{1F44D}'), gid('\u{1F600}')]
+        );
     }
 }

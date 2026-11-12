@@ -397,14 +397,30 @@ Both are recorded next to the code, not just here.
   glyph has tens of curves and the straightforward loop is affordable.
   `outline.rs` says where they go if profiling disagrees.
 
-### parley is deferred, not rejected
+### Shaping is HarfRust; parley is still deferred
 
-The design named parley. M2 ships one-line layout over skrifa advances instead.
-Text *input* is out of MVP scope, so parley's editor buys nothing yet, and the
-genuinely novel risk in this milestone was the shader rather than the layout.
-`Shaper` is the seam: real shaping means reimplementing one trait and changing
-nothing else. No shaping means no bidi, no ligatures, no complex scripts --
-fine for "ATK" and "-20", not fine for a text field.
+The design named parley. M2 shipped one-line layout over skrifa advances
+instead: one glyph per character, no kerning, no ligatures, no marks. Text
+*input* is out of MVP scope, so parley's editor bought nothing, and the novel
+risk was the shader rather than the layout.
+
+`Shaper` was the seam, and shaping has since gone into it as **HarfRust**, the
+Rust port of HarfBuzz, rather than as parley. Parley 0.12 pins skrifa 0.44 and
+read-fonts 0.41 against this crate's 0.50 and 0.47, which would put two copies
+of the font stack in every build, and it brings fontique's system font
+discovery, which the bundled faces exist to avoid. HarfRust 0.16 is built on
+the read-fonts this crate already uses. Each run of text in one face is shaped
+with that face's tables: kerning, ligatures, mark positioning, contextual
+forms, and the emoji face's sequences, which had briefly been a hand-applied
+GSUB lookup. Shape plans are cached per font. Measured against the commit
+before, interleaved: layout costs the same (the measure cache absorbs it), and
+re-shaping the compressor's 142 glyphs for drawing went from about 65 to 70 us
+a frame.
+
+What is still missing is above shaping: line breaking, and bidi reordering
+across runs. A right-to-left run on its own shapes correctly, but no bundled
+face has a right-to-left script. Parley remains the candidate for both, and
+for text input, once its font stack catches up.
 
 ### Two things worth knowing
 
@@ -832,9 +848,9 @@ browser's name column and its track name both want it. It needed both halves:
   still wins.
 - **Rendering**: `Shaper::shape_elided` truncates the shaped run and appends
   U+2026. It works on the shaped run rather than the string because how much
-  fits is a question about advances. That is also the note for later: a real
-  shaper can move cluster boundaries under a truncation, so parley will want to
-  re-shape rather than trim.
+  fits is a question about advances. With real shaping it now cuts at a
+  cluster boundary and shapes the kept head again with the ellipsis, since a
+  kerning pair or ligature across the cut is no longer there.
 
 Line metrics are deliberately untouched by elision — an elided cell must not
 sit at a different height from its neighbours.

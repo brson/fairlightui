@@ -861,7 +861,8 @@ Small, single-purpose, permissive. No integrated vendor stack.
 | Layer | Crate | License | Why |
 | --- | --- | --- | --- |
 | Layout | **taffy** 0.15 | MIT | Already in our `Cargo.lock` (Slint pulls it in). Covers flex row/column, gap, padding, align, grow, %, and `position: absolute` with 4-sided inset — which is exactly the `x: inset; width: parent.width - inset*2` idiom throughout the knob and panel rims. Text measured via `compute_layout_with_measure`. |
-| Text shaping/layout/editing | **parley**, deferred | Apache-2.0/MIT | Shaping, line breaking, bidi, and `parley::editing`. Not yet a dependency: M2 ships one-line layout over skrifa advances, and `Shaper` is the seam parley slots into. Needed for text input. |
+| Text shaping | **HarfRust** | MIT | The Rust port of HarfBuzz, on the same read-fonts as skrifa. Shapes each run of one face inside `Shaper`; see `fairlightui-progress.md` for why not parley. |
+| Text layout/editing | **parley**, deferred | Apache-2.0/MIT | Line breaking, bidi, and `parley::editing`. Not yet a dependency: text is one line, and parley 0.12 pins an older font stack than this one. Needed for text input. |
 | Glyph outlines | **skrifa** | Apache-2.0/MIT | Outline extraction for Slug's curve/band textures. |
 | Glyph rasterization | **Slug**, ported to WGSL | patent public domain 2026-03-17; MIT reference shaders | §2.1. `sluggrs` is an existing WGSL/wgpu port. |
 | Path tessellation | ~~**lyon**~~ **none** | — | Never used. `fairlightui-core/src/path.rs` flattens curves in about 300 lines; the shader does the rest, by distance for a stroke and by winding for a fill. See `report-gpu-stroking.md`. |
@@ -1051,10 +1052,11 @@ checking the layout against the source arithmetic by hand.
   dropped the bottom bar of an L at 6 px, so both axes are cast and averaged
   after all. The other stands -- no bands, an acceleration structure whose
   split variant the paper says hurts at small sizes.
-- **parley is deferred, not rejected.** M2 ships one-line layout over skrifa
+- **parley is deferred, not rejected.** M2 shipped one-line layout over skrifa
   advances. Text *input* is out of MVP scope, so parley's editor buys nothing
-  yet, and the novel risk was the shader rather than the layout. `Shaper` is
-  the seam it slots into: real shaping means reimplementing one trait.
+  yet, and the novel risk was the shader rather than the layout. `Shaper` was
+  the seam, and shaping has since gone into it as HarfRust rather than parley;
+  line breaking, bidi and editing are still parley's to bring.
 - **Do not port `synth4-wt-app` during the MVP.** It stays on Slint. Two
   toolkits coexisting for one quarter is acceptable; scope creep into
   `ScrollView`/`ListView`/`TextInput` before the plugin ships is not.
@@ -1063,7 +1065,7 @@ checking the layout against the source arithmetic by hand.
 
 ## 8. Risks
 
-- **Text quality.** parley handles shaping; Slug handles rasterization; the
+- **Text quality.** HarfRust handles shaping; Slug handles rasterization; the
   gap between "glyphs appear" and "glyphs look right" is subpixel positioning,
   gamma, and stem darkening. This is where home-grown toolkits look subtly
   wrong. Get the golden contact sheet running in M0.
