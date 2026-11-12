@@ -299,13 +299,21 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     };
     match name {
         "format" | "indicator" => {}
+        "fixed" | "signed" => {
+            if !(2..=3).contains(&tys.len()) {
+                out.push(
+                    Diag::new(span, format!("`{name}` takes a number, a count of places and, optionally, a width"))
+                        .about("the wrong number of arguments"),
+                );
+            }
+        }
         "lerp" | "clamp" => arity(3),
         "min" | "max" | "fill" => arity(2),
         _ => arity(1),
     }
 
     match name {
-        "format" => Ty::Str,
+        "format" | "fixed" | "signed" => Ty::Str,
         "indicator" => Ty::Finish,
         "fill" => match tys.first() {
             Some(t) => Ty::List(Box::new(t.clone())),

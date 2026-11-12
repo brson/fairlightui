@@ -2771,6 +2771,27 @@ the same bar its width or `grow`, which is placement, and three with a tighter
 page's display list and semantics are what they were. Two groups that lay out
 a row inside, one with wider padding, are still written out.
 
+## The typography example is a document
+
+`examples/typography/` is `typography.fui`, a `group.fui` of its own, and a
+Rust host. The language took three things for it. **A string names a character
+by its code point**, `\u{301}`, which the SHAPING page is made of: combining
+marks, joiners, flags and keycaps cannot be read pasted in. **`fixed` and
+`signed`** write a number to a count of places, padded if asked, which is what
+"digits hold still" needs: `format` writes `12.0` as `12` and the readout
+jumped. **`text` takes `overflow = clip | elide`**, defaulting as before.
+
+What a document cannot know is how the shaper laid out its paragraph. The host
+finds the paragraph's text command after each frame by its id, measures that
+spec -- lines, size, narrowest and widest -- and writes the numbers into the
+model, drawing again only when they changed, so the paragraph's font, width,
+alignment and cap are said once, in the document. Every page and wrapping
+state matches the Rust version within 2% per pixel; what differs inside that
+is the backdrop and the wells, which the Rust example painted in the default
+material and the document paints in the theme's plastic, and the gold, whose
+red the albedo ceiling holds at 0.9. Splitting a string into characters is the
+one thing written out by hand: the "a character at a time" rows are lists.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

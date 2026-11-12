@@ -15,7 +15,7 @@ use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
 use fairlightui_core::relief::Profile;
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
-use fairlightui_core::text::{Face, Str, TextAlign, TextValign};
+use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
 
 use crate::diag::{Diag, Span};
 use crate::schema::{Default_, Prop, PropSpec, Want};
@@ -989,6 +989,15 @@ impl Props {
             "right" => TextAlign::Right,
             other => unreachable!("`{other}` passed `Want::OneOf(TEXT_ALIGNS)`"),
         }
+    }
+
+    /// `None` where the document did not say, so the caller decides.
+    pub fn opt_overflow(&self, name: Prop) -> Option<Overflow> {
+        self.has(name).then(|| match self.setting(name) {
+            "clip" => Overflow::Clip,
+            "elide" => Overflow::Elide,
+            other => unreachable!("`{other}` passed `Want::OneOf(OVERFLOWS)`"),
+        })
     }
 
     pub fn face(&self, name: Prop) -> Face {

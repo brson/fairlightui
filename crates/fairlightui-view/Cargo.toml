@@ -33,3 +33,7 @@ test = true
 [[example]]
 name = "mixer"
 test = true
+
+[[example]]
+name = "typography"
+test = true

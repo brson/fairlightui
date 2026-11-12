@@ -1,0 +1,337 @@
+// Everything the toolkit does with text, on four pages.
+//
+//     cargo run --release -p fairlightui-view --example typography
+//
+// TYPE is the faces and what can be asked of them: size, weight anywhere on
+// the axis, tracking, and digits that hold still as they change. SHAPING is
+// what HarfRust does that one glyph per character could not, each shown
+// beside the same characters set one at a time so the difference is there to
+// see: kerning, ligatures, accents placed on their letters, and emoji built
+// from sequences. WRAPPING is a paragraph in a box you can resize, align and
+// cap. SURFACE is text as a surface like any other: painted, lit, metal,
+// engraved and embossed.
+//
+// All of it is this document but one line. The WRAPPING page says how many
+// lines the paragraph took and how narrow and wide it can go, which only the
+// shaper knows; `main.rs` asks it about the paragraph this document drew and
+// writes the answers into the `para_*` slots.
+
+use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/switch.fui" as lib_switch
+use "group.fui" as group
+
+palette {
+  // The label colour, brighter: what is being shown, against what labels it.
+  ink = { albedo = #ddddf3, material = satin_paint }
+  // A metal's colour is its reflectance, and gold's red is brighter than the
+  // 0.9 a document allows, so this is gold with its red at that ceiling.
+  gold = { albedo = #f3e39d, material = polished_metal }
+  plate = { albedo = theme.bg_panel.albedo, material = satin_paint }
+}
+
+model {
+  page = 0
+  // The specimen's weight, 0 to 1 over 100 to 900.
+  weight = 0.375
+  // The paragraph's box, 0 to 1 over 80px to 560px. Narrower than the long
+  // word, so it opens on an emergency break.
+  width = 0.3
+  align = 0
+  cap = 0
+
+  // Each sentence exercises one rule.
+  paragraph = "Lines break where Unicode allows: after spaces and hyphens in well-known places, never between 10\u{A0}dB and its unit, which a no-break space holds together. A word longer than the line, like SUPERCALIFRAGILISTICEXPIALIDOCIOUS, breaks between letters rather than running off the edge. Emoji \u{1F3B5}\u{1F3A7} wrap like words.\nA newline always starts a new line."
+
+  // Written by `main.rs` from the shaper; these are only what is shown
+  // before it has.
+  para_lines = 0
+  para_w = 0
+  para_h = 0
+  para_min = 0
+  para_max = 0
+}
+
+let pages = ["TYPE", "SHAPING", "WRAPPING", "SURFACE"]
+let aligns = [{ name = "LEFT", is = left }, { name = "CENTER", is = center }, { name = "RIGHT", is = right }]
+let caps = [{ name = "ALL LINES", n = 0 }, { name = "3 LINES", n = 3 }, { name = "1 LINE", n = 1 }]
+
+let specimen = round(100 + model.weight * 800)
+let box_w = 80px + model.width * 480px
+
+// A readout animating every frame. Roboto's figures share one advance, so
+// neither line jitters sideways as it changes.
+let readout = format(signed(sin(t * 1.7rad + 1rad) * 48 + sin(t * 5.3rad) * 11, 1, 6), " dB")
+
+// Shaped as one run, and set one character per node, which is what text was
+// before shaping. The second has no kerning, no ligatures and no marks placed
+// on their bases. There is no taking a string apart, so each is written out.
+let comparisons = [
+  { caption = "KERNING", text = "VAT To Wave", chars = ["V", "A", "T", " ", "T", "o", " ", "W", "a", "v", "e"] }
+  { caption = "LIGATURES", text = "fifl office waffle", chars = ["f", "i", "f", "l", " ", "o", "f", "f", "i", "c", "e", " ", "w", "a", "f", "f", "l", "e"] }
+  // Letters followed by two combining marks each, with no precomposed form.
+  // Shaped, the second mark is lifted clear of the first; a character at a
+  // time, both sit at their default height, on top of each other.
+  {
+    caption = "MARKS STACKED ON THEIR LETTERS"
+    text = "q\u{302}\u{301} k\u{303}\u{301} x\u{308}\u{304} g\u{306}\u{301}"
+    chars = ["q", "\u{302}", "\u{301}", " ", "k", "\u{303}", "\u{301}", " ", "x", "\u{308}", "\u{304}", " ", "g", "\u{306}", "\u{301}"]
+  }
+]
+
+let scripts = [
+  "Latin: Tiếng Việt, Łódź, Ærøskøbing"
+  "Greek: Καλημέρα κόσμε"
+  "Cyrillic: Съешь же ещё этих"
+  "Symbols: \u{2264} \u{2265} \u{B1} \u{D7} \u{F7} \u{2212} \u{B0} \u{221E} \u{2030} \u{B5} \u{20AC}"
+]
+
+let sequences = [
+  { what = "flags", s = "\u{1F1EF}\u{1F1F5} \u{1F1EB}\u{1F1F7} \u{1F1E7}\u{1F1F7} \u{1F1FA}\u{1F1E6}" }
+  { what = "skin tones", s = "\u{1F44D}\u{1F3FB} \u{1F44D}\u{1F3FD} \u{1F44D}\u{1F3FF}" }
+  { what = "joined", s = "\u{1F469}\u{200D}\u{1F4BB} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F3F3}\u{FE0F}\u{200D}\u{1F308}" }
+  { what = "keycaps", s = "1\u{FE0F}\u{20E3} 2\u{FE0F}\u{20E3} #\u{FE0F}\u{20E3}" }
+  { what = "text or emoji", s = "\u{2764} \u{2764}\u{FE0F}" }
+]
+
+// The same five words in each finish; relief is the box's, so engraving and
+// embossing are an elevation on the text like on anything else.
+let finishes = [
+  { name = "PAINTED", finish = ink, e = 0px }
+  { name = "LIT", finish = theme.accent_input, e = 0px }
+  { name = "GOLD", finish = gold, e = 0px }
+  { name = "ENGRAVED", finish = plate, e = -1.5px }
+  { name = "EMBOSSED", finish = plate, e = 1.5px }
+]
+
+scene {
+  size = (1000px, 700px)
+  finish = theme.bg_backdrop
+
+  column {
+    pin = 12px; gap = 10px
+
+    panel {
+      h = 38px
+      row {
+        pin = 5px; gap = 6px; align = center
+        for (i, name) in pages {
+          lib_button { id = page[i]; slot = model.page; value = i; label = name }
+        }
+        stack { grow = 1 }
+        text {
+          content = "Roboto 3.016 \u{B7} Roboto Mono 3.001 \u{B7} Twemoji 14 \u{B7} shaped by HarfRust"
+          size = 8px; valign = center
+        }
+      }
+    }
+
+    stack {
+      grow = 1
+
+      // --- TYPE ------------------------------------------------------------
+      if model.page == 0 {
+        column {
+          w = 100pct; h = 100pct; gap = 10px
+
+          row {
+            gap = 10px
+            group {
+              caption = "FACES"; grow = 1; h = 150px
+              text { content = "Roboto, proportional"; size = 24px; finish = ink }
+              text { content = "Roboto Mono, fixed width"; size = 24px; face = mono; finish = ink }
+              text { content = "Emoji \u{1F600}\u{1F680}\u{1F3B9} from Twemoji, by fallback"; size = 18px; finish = ink }
+            }
+            group {
+              caption = "DIGITS HOLD STILL"; w = 330px; h = 150px
+              text { content = readout; size = 28px; finish = ink }
+              text { content = readout; size = 28px; face = mono; finish = ink }
+            }
+          }
+
+          group {
+            caption = "SIZE"; h = 96px
+            row {
+              gap = 18px; align = end
+              for s in [8, 10, 12, 16, 20, 28, 40, 56] {
+                text { content = "Ag{s}"; size = s * 1px; finish = ink }
+              }
+            }
+          }
+
+          group {
+            caption = "WEIGHT, ANYWHERE ON THE AXIS"; grow = 1
+            for face in [sans, mono] {
+              row {
+                gap = 12px; align = end
+                for w in [100, 200, 300, 400, 500, 600, 700, 800, 900] {
+                  text { content = "{w}"; size = 16px; face = face; weight = w; finish = ink }
+                }
+              }
+            }
+            row {
+              gap = 16px; align = center
+              column {
+                w = 260px
+                slider { id = weight; bind = model.weight; label = "WEIGHT"; range = 100 .. 900 }
+              }
+              text { content = "{specimen}"; size = 28px; face = mono; weight = specimen; finish = ink }
+            }
+            text { content = "Hamburgefonstiv"; size = 88px; weight = specimen; finish = ink }
+          }
+
+          group {
+            caption = "TRACKING"; h = 72px
+            row {
+              gap = 28px; align = end
+              for px in [0, 1, 2, 4] {
+                text { content = "TRACK {px}PX"; size = 14px; weight = 700; tracking = px * 1px; finish = ink }
+              }
+            }
+          }
+        }
+      }
+
+      // --- SHAPING ---------------------------------------------------------
+      if model.page == 1 {
+        row {
+          w = 100pct; h = 100pct; gap = 10px
+
+          column {
+            grow = 1; gap = 10px
+            for c in comparisons {
+              group {
+                caption = c.caption; grow = 1
+                row {
+                  gap = 36px; align = end
+                  column {
+                    gap = 2px
+                    text { content = c.text; size = 36px; finish = ink }
+                    text { content = "shaped"; size = 7px }
+                  }
+                  column {
+                    gap = 2px
+                    row {
+                      for ch in c.chars { text { content = ch; size = 36px } }
+                    }
+                    text { content = "a character at a time"; size = 7px }
+                  }
+                }
+              }
+            }
+          }
+
+          column {
+            w = 380px; gap = 10px
+            group {
+              caption = "SCRIPTS"; grow = 1
+              for s in scripts { text { content = s; size = 16px; finish = ink } }
+            }
+            group {
+              caption = "EMOJI SEQUENCES"; grow = 1
+              for q in sequences {
+                row {
+                  gap = 10px; align = center
+                  text { content = q.what; w = 90px; size = 9px }
+                  text { content = q.s; size = 22px; finish = ink }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // --- WRAPPING --------------------------------------------------------
+      if model.page == 2 {
+        row {
+          w = 100pct; h = 100pct; gap = 10px
+
+          group {
+            caption = "A PARAGRAPH IN A BOX"; grow = 1
+            row {
+              gap = 10px; align = center
+              column {
+                w = 300px
+                slider { id = width; bind = model.width; label = "WIDTH"; unit = "px"; range = 80 .. 560 }
+              }
+              row {
+                gap = 4px
+                for (i, a) in aligns {
+                  lib_switch { id = align[i]; slot = model.align; value = i; label = a.name; w = 74px }
+                }
+              }
+            }
+            row {
+              gap = 10px; align = center
+              row {
+                gap = 4px
+                for (i, c) in caps {
+                  lib_switch { id = cap[i]; slot = model.cap; value = i; label = c.name; w = 74px }
+                }
+              }
+              text {
+                content = "{model.para_lines} lines, {fixed(model.para_w, 0)} x {fixed(model.para_h, 0)} px. Narrowest it goes: {fixed(model.para_min, 0)} px. Widest it wants: {fixed(model.para_max, 0)} px."
+                size = 9px
+              }
+            }
+            // The box is drawn so the measure is visible: the paragraph is
+            // laid out against its inner width, and the box is as tall as
+            // that made it.
+            column {
+              w = box_w + 16px; padding = 8px
+              finish = theme.bg_inset; radius = 3px; elevation = -1px
+              if caps[model.cap].n == 0 {
+                text {
+                  id = paragraph; content = model.paragraph; w = box_w; size = 14px
+                  align = aligns[model.align].is; wrap; overflow = elide; finish = ink
+                }
+              } else {
+                text {
+                  id = paragraph; content = model.paragraph; w = box_w; size = 14px
+                  align = aligns[model.align].is; lines = caps[model.cap].n; overflow = elide; finish = ink
+                }
+              }
+            }
+          }
+
+          group {
+            caption = "ONE LINE THAT DOES NOT FIT"; w = 280px
+            for o in [{ what = "clipped", how = clip }, { what = "elided", how = elide }] {
+              text { content = o.what; size = 8px }
+              stack {
+                w = 180px; h = 22px; clip
+                finish = theme.bg_inset; radius = 3px
+                text {
+                  content = "BD_808_Punchy_Long_Tail_Room.wav"; pin = 4px
+                  overflow = o.how; valign = center; finish = ink
+                }
+              }
+            }
+            text {
+              content = "Without wrapping a label is one line whatever its box. Elided, the cut is at a character and marked; clipped, the box hides the rest."
+              w = 250px; wrap; size = 9px
+            }
+          }
+        }
+      }
+
+      // --- SURFACE ---------------------------------------------------------
+      if model.page == 3 {
+        column {
+          w = 100pct; h = 100pct; gap = 10px
+          for f in finishes {
+            group {
+              caption = f.name; grow = 1
+              row {
+                gap = 28px; align = center
+                text { content = "GAIN"; size = 48px; weight = 800; tracking = 2px; finish = f.finish; elevation = f.e }
+                text { content = "-12.0 dB"; size = 40px; face = mono; weight = 500; finish = f.finish; elevation = f.e }
+                text { content = "Threshold"; size = 36px; weight = 300; finish = f.finish; elevation = f.e }
+                text { content = "\u{1F3B5}\u{1F525}"; size = 36px; finish = f.finish; elevation = f.e }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

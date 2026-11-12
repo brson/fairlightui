@@ -254,7 +254,7 @@ pub const THEME_NAMES: &[&str] = &[
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "format",
-    "indicator", "fill",
+    "indicator", "fill", "fixed", "signed",
 ];
 
 pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
@@ -542,6 +542,39 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
         return Ok(Value::Str(Str::from(out)));
     }
 
+    // A number written with a fixed count of places, so a readout that changes
+    // every frame keeps its width: `fixed(12, 1)` is `12.0` where `format`
+    // says `12`. `signed` always writes the sign. A third argument pads the
+    // whole, sign included, to that many characters with leading zeros, so
+    // `signed(12.34, 1, 6)` is `+012.3`, Rust's `{:+06.1}`.
+    if name == "fixed" || name == "signed" {
+        let (v, places, width) = match args {
+            [v, p] => (v, p, None),
+            [v, p, w] => (v, p, Some(w)),
+            _ => {
+                return Err(Diag::new(span, format!("`{name}` takes a number, a count of places and, optionally, a width"))
+                    .note(format!("`{name}(model.gain, 1)`, or `{name}(model.gain, 1, 6)` padded with zeros to six")));
+            }
+        };
+        let whole = |e: &Expr, what: &str| -> Result<usize, Diag> {
+            let n = number(e, env)?;
+            if n < 0.0 || n.fract() != 0.0 || n > 32.0 {
+                return Err(Diag::new(e.span, format!("{what} is a whole number up to 32, found {}", format_num(n))));
+            }
+            Ok(n as usize)
+        };
+        let v = number(v, env)?;
+        let places = whole(places, "a count of places")?;
+        let width = match width {
+            Some(w) => whole(w, "a width")?,
+            None => 0,
+        };
+        return Ok(Value::Str(Str::from(match name {
+            "signed" => format!("{v:+0width$.places$}"),
+            _ => format!("{v:0width$.places$}"),
+        })));
+    }
+
     // An indicator is one decision, so it is one call here as it is in Rust:
     // the dark tinted window, the lens it is made of, and the light behind it.
     // Written out it is `{albedo:c * 0.15 material:lens emission:c * 6}`, which
@@ -680,6 +713,24 @@ mod tests {
         // number, since it is a multiplier on an emitter's drive.
         assert!(matches!(ev("100px * 1.28"), Value::Num(v, Unit::Px) if (v - 128.0).abs() < 1e-4));
         assert!(matches!(ev("(1 + 1) / 4"), Value::Num(v, Unit::None) if v == 0.5));
+    }
+
+    #[test]
+    fn fixed_and_signed_keep_a_readout_the_same_width() {
+        let s = |src: &str| match ev(src) {
+            Value::Str(s) => s.as_str().to_string(),
+            other => panic!("{src} is {other:?}"),
+        };
+        assert_eq!(s("fixed(12, 1)"), "12.0");
+        assert_eq!(s("fixed(2.345, 2)"), "2.35");
+        assert_eq!(s("fixed(-3.7, 0)"), "-4");
+        assert_eq!(s("signed(12.34, 1, 6)"), "+012.3");
+        assert_eq!(s("signed(-5, 1, 6)"), "-005.0");
+        assert_eq!(s("signed(0, 1)"), "+0.0");
+        // A unit is not written: the caller says what it is.
+        assert_eq!(s("fixed(3db, 1)"), "3.0");
+        assert!(err("fixed(1, 1.5)").message.contains("a count of places is a whole number"));
+        assert!(err("signed(1)").message.contains("takes a number, a count of places"));
     }
 
     #[test]

@@ -965,6 +965,26 @@ fn wrap_on_text_wraps_the_text_and_lines_caps_it() {
 }
 
 #[test]
+fn overflow_says_how_a_text_that_does_not_fit_is_cut() {
+    use fairlightui_core::text::Overflow;
+    let overflow = |props: &str| {
+        let doc = Document::parse(
+            "t.fui",
+            &format!(r#"scene {{ size = (100px, 20px); text {{ content = "BD_808_Punchy_Long_Tail_Room.wav"; w = 60px; {props} }} }}"#),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        the_text(&scene(&doc, 0.0)).0.overflow
+    };
+    // Unsaid, a single line clips at its box and a capped one elides.
+    assert_eq!(overflow(""), Overflow::Clip);
+    assert_eq!(overflow("lines = 1"), Overflow::Elide);
+    assert_eq!(overflow("overflow = elide"), Overflow::Elide);
+    assert_eq!(overflow("lines = 1; overflow = clip"), Overflow::Clip);
+    let e = error(r#"scene { size = (10px, 10px); text { content = "x"; overflow = fade } }"#);
+    assert!(e.contains("elide"), "the message should say what is allowed: {e}");
+}
+
+#[test]
 fn lines_must_be_a_whole_count() {
     for bad in ["0", "1.5", "-2"] {
         let e = error(&format!(r#"scene {{ size = (10px, 10px); text {{ content = "x"; lines = {bad} }} }}"#));

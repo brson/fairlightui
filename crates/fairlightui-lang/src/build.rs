@@ -432,7 +432,9 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         valign: p.valign(Prop::Valign),
         wrap,
         max_lines,
-        overflow: if max_lines.is_some() { Overflow::Elide } else { Overflow::Clip },
+        // Said, or else a capped text elides, so the cut shows, and an
+        // uncapped one clips at its box.
+        overflow: p.opt_overflow(Prop::Overflow).unwrap_or(if max_lines.is_some() { Overflow::Elide } else { Overflow::Clip }),
     };
     let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, finish);
     node.relief = relief_of(p)?;

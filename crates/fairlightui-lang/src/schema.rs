@@ -94,6 +94,7 @@ props! {
     Level = "level",
     Lines = "lines",
     Margin = "margin",
+    Overflow = "overflow",
     Marks = "marks",
     Material = "material",
     MaxH = "max_h",
@@ -324,6 +325,9 @@ pub const TEXT_ALIGNS: &[&str] = &["left", "center", "right"];
 pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
 pub const FACES: &[&str] = &["sans", "mono", "emoji"];
 pub const CAPS: &[&str] = &["butt", "round", "square"];
+/// What a `text` does with what does not fit: cut it at the box, or end the
+/// last line that fits with an ellipsis.
+pub const OVERFLOWS: &[&str] = &["clip", "elide"];
 pub const ROLES: &[&str] = &[
     "none",
     "group",
@@ -448,6 +452,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop(Prop::Valign, Want::OneOf(VALIGNS), Default_::Name("top")),
             prop(Prop::Face, Want::OneOf(FACES), Default_::Name("sans")),
             prop(Prop::Lines, Want::Ratio, Default_::None),
+            prop(Prop::Overflow, Want::OneOf(OVERFLOWS), Default_::None),
         ],
         &[
             // The type size, not the box: a `text` that wants a box says `w`.

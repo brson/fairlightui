@@ -1,0 +1,25 @@
+// A captioned group: a raised panel with a small heading inside it, and below
+// the heading whatever the caller puts in it, 8px apart.
+//
+//     group { caption = "FACES"; grow = 1; h = 150px; text { … } }
+//
+// Unlike `uilib/cell.fui`, whose caption sits above an inset panel, this one
+// is a panel of its own with the caption in it. It has no size of its own;
+// the caller places it.
+
+props {
+  caption = "GROUP"
+}
+
+scene {
+  size = (300px, 120px)
+  finish = theme.bg_backdrop
+
+  panel {
+    column {
+      pin = 10px; gap = 8px
+      text { content = caption; size = 8px; weight = 700; tracking = 0.8px }
+      children
+    }
+  }
+}

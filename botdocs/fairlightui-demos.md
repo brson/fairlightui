@@ -80,7 +80,7 @@ Five worked examples:
   table is. `SHOWCASE_PAGE=2` picks the starting page and
   `SHOWCASE_LAYERS=111011` the switches, so `--png` can capture any state
   without a display.
-- **`examples/typography.rs`** -- everything the toolkit does with text, on
+- **`examples/typography/`** -- everything the toolkit does with text, on
   four pages. TYPE: the faces, sizes, the weight axis with a slider, tracking,
   and an animated readout whose digits hold still. SHAPING: kerning,
   ligatures and stacked combining marks, each beside the same characters set
@@ -90,7 +90,12 @@ Five worked examples:
   count and min- and max-content widths, beside a single line clipped and
   elided. SURFACE: text painted, lit, gold, engraved and embossed.
   `TYPO_PAGE`, `TYPO_WEIGHT`, `TYPO_WIDTH`, `TYPO_ALIGN` and `TYPO_LINES` set
-  the starting state for `--png`.
+  the starting state for `--png`. `typography.fui` draws all of it, with
+  `uilib/button.fui` for the tabs, `uilib/switch.fui` for the choices and a
+  `group.fui` of its own for the captioned panels; `main.rs` hosts it and,
+  after each frame, measures the paragraph the document drew -- found by its
+  id, so its font, width and cap are said once -- and writes the line count
+  and widths into the document's model. Its unit tests run with the suite.
 - **`examples/glyphs.rs`** -- the two bundled glyph libraries: every Lucide
   icon (`fairlightui-icons`) and every Twemoji emoji (the emoji face in
   `fairlightui-text`) in a paged grid, with the selected one drawn large, at

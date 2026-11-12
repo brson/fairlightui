@@ -722,6 +722,36 @@ fn string(raw: &str, span: Span) -> Result<Expr, Diag> {
         at += c.len_utf8();
         match c {
             '\\' => match chars.next() {
+                // A character by its code point, `\u{301}`, for the ones that
+                // cannot be read when they are written: combining marks,
+                // joiners, variation selectors.
+                Some('u') => {
+                    at += 1;
+                    let start = at - 2;
+                    if chars.next() != Some('{') {
+                        return Err(Diag::new(Span::new(start, at), "`\\u` is followed by a code point in braces: `\\u{301}`"));
+                    }
+                    at += 1;
+                    let mut hex = String::new();
+                    loop {
+                        match chars.next() {
+                            Some('}') => break,
+                            Some(c) => {
+                                at += c.len_utf8();
+                                hex.push(c);
+                            }
+                            None => return Err(Diag::new(Span::new(start, at), "`\\u{` is not closed")),
+                        }
+                    }
+                    at += 1;
+                    let here = Span::new(start, at);
+                    let c = u32::from_str_radix(&hex, 16)
+                        .ok()
+                        .filter(|_| (1..=6).contains(&hex.len()))
+                        .and_then(char::from_u32)
+                        .ok_or_else(|| Diag::new(here, format!("`{hex}` is not a code point")).note("one to six hex digits, naming a character: `\\u{1F600}`"))?;
+                    parts.last_mut().expect("checked by the caller").push(c);
+                }
                 Some(escaped) => {
                     at += escaped.len_utf8();
                     parts.last_mut().expect("checked by the caller").push(match escaped {
@@ -1217,6 +1247,24 @@ mod tests {
         let Item::Element(t) = &doc.scene.as_ref().unwrap().body[0] else { panic!() };
         let ExprKind::Str { parts, .. } = &t.props[0].value.kind else { panic!() };
         assert_eq!(parts[0], "a\nb\"c");
+    }
+
+    #[test]
+    fn a_character_may_be_named_by_its_code_point() {
+        let src = "scene { size = (1px,1px)\n  text { content = \"q\\u{302}\\u{1F1EF}\\u{1f1f5}!\" } }";
+        let doc = parse(src).expect("it parses");
+        let Item::Element(t) = &doc.scene.as_ref().unwrap().body[0] else { panic!() };
+        let ExprKind::Str { parts, .. } = &t.props[0].value.kind else { panic!() };
+        assert_eq!(parts[0], "q\u{302}\u{1F1EF}\u{1F1F5}!");
+    }
+
+    #[test]
+    fn a_code_point_that_names_no_character_says_so() {
+        for (bad, says) in [("\\u{D800}", "not a code point"), ("\\u{}", "not a code point"), ("\\u301", "in braces"), ("\\u{301", "not closed")] {
+            let src = format!("scene {{ size = (1px,1px)\n  text {{ content = \"{bad}\" }} }}");
+            let out = sketch(&src);
+            assert!(out.contains(says), "{bad}: {out}");
+        }
     }
 
     #[test]

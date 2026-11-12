@@ -268,7 +268,7 @@ error naming the property, and a unit in a bare-number position — `grow = 1px`
 | element | its own properties |
 | --- | --- |
 | `row`, `column`, `stack` | `value`, `alt_value`: a click's payloads, which make a box a button (§9) |
-| `text` | `content`; `size` (type, default 12px), `weight` (400; anywhere from 100 to 900, mono stopping at 700), `tracking` (0px), `align` (`left` `center` `right`, default `left`), `valign` (`top` `center` `bottom`, default `top`), `face` (`sans` `mono` `emoji`, default `sans`; emoji fall back from either text face on their own), `wrap` (flag, default off: one line), `lines` (a whole number; caps wrapped lines, ends the last in an ellipsis, and wraps on its own) |
+| `text` | `content`; `size` (type, default 12px), `weight` (400; anywhere from 100 to 900, mono stopping at 700), `tracking` (0px), `align` (`left` `center` `right`, default `left`), `valign` (`top` `center` `bottom`, default `top`), `face` (`sans` `mono` `emoji`, default `sans`; emoji fall back from either text face on their own), `wrap` (flag, default off: one line), `lines` (a whole number; caps wrapped lines, ends the last in an ellipsis, and wraps on its own), `overflow` (`clip` or `elide`: what is cut where the text does not fit; unsaid, a text capped by `lines` elides and any other clips) |
 | `path` | `d`, `fill`, `stroke = (width, finish)`, `cap` (`butt` `round` `square`, default `butt`). Needs a fill, a stroke, or both |
 | `columns` | `data` |
 | `panel` | `inset` (flag) |
@@ -307,7 +307,7 @@ is a fraction of the scale and carries no unit.
 | length | `200px`, `50pct` |
 | decibels | `-36db` |
 | angle | `55deg`, `1.5rad` |
-| string | `"ATK"`, `"{model.gain} dB"` — `{}` interpolates an expression |
+| string | `"ATK"`, `"{model.gain} dB"` — `{}` interpolates an expression; `\n`, `\t`, and `\u{301}` for a character by its code point, which is how a combining mark, a joiner or a variation selector is written so it can be read |
 | bool | `true`, `false` |
 | colour | `#3f3f3f` |
 | range | `0.01 .. 200`, `-36db .. 36db` |
@@ -339,11 +339,15 @@ brace matcher and would swallow the rest of the file, so the dot is the escape;
 `if c { a } else { b }` is also an expression, and both arms are required.
 
 **The functions, and this list is closed:** `lerp` `clamp` `min` `max` `abs`
-`floor` `round` `sin` `cos` `sqrt` `format` `indicator` `fill`. All are
-arity-checked. `fill(0, 100)` is a list of a hundred zeros, which is how a
-grid's worth of state is declared; the count is a whole number.
-`format` is variadic and concatenates its arguments' display forms, and
-`indicator` takes one colour and gives back a whole finish — §5.
+`floor` `round` `sin` `cos` `sqrt` `format` `fixed` `signed` `indicator`
+`fill`. All are arity-checked. `fill(0, 100)` is a list of a hundred zeros,
+which is how a grid's worth of state is declared; the count is a whole number.
+`format` is variadic and concatenates its arguments' display forms, which are
+as short as they can be: `12.0` is `12`. `fixed(v, places)` writes a number
+with that many places whatever it is, so a readout that changes every frame
+keeps its width, and `signed` always writes the sign; a third argument pads
+the whole, sign included, with leading zeros, so `signed(12.34, 1, 6)` is
+`+012.3`. `indicator` takes one colour and gives back a whole finish — §5.
 
 Three names are bound everywhere without being declared. `t` is the time in
 seconds since the host started, and `pressed` and `hovered` are booleans about
@@ -1152,7 +1156,7 @@ stands in for no widget, and is held to the `cell` the Rust showcase builds.
 ## 14. What the language does not have
 
 No functions of your own, no gradients (a finish's `albedo` is one colour), no
-per-corner radii, no text overflow or elision, and no animation beyond `t` with
+per-corner radii, no taking a string apart, and no animation beyond `t` with
 `sin` and `cos`. A document is a *view*; anything that wants more belongs in
 Rust, computed into the model -- by the host, or by a component's controller
 (§13) -- before the document sees it.

@@ -196,7 +196,8 @@ an unclosed `{` still yields its subtree and a stray `}` is dropped, both with
 a span. Nothing above reads that partial tree yet -- see §9.
 
 Comments are `//` to end of line and `/* */`. In a string, `\` escapes the
-character after it, with `\n` and `\t` the two that mean something else.
+character after it, with `\n` and `\t` the two that mean something else, and
+`\u{301}` a character by its code point, one to six hex digits.
 
 ### 3.2 Values
 
@@ -320,8 +321,11 @@ nearest possible brightness rather than a stand-in. Each distinct warning is
 printed once, not once per frame.
 
 Functions, and this list is closed: `lerp`, `clamp`, `min`, `max`, `abs`,
-`floor`, `round`, `sin`, `cos`, `sqrt`, `format`, `indicator`, `fill`. Every
-one is arity-checked bar `format`, which is variadic. `fill(value, count)` is a
+`floor`, `round`, `sin`, `cos`, `sqrt`, `format`, `fixed`, `signed`,
+`indicator`, `fill`. Every one is arity-checked bar `format`, which is
+variadic. `fixed(v, places)` and `signed(v, places)` write a number with a
+fixed count of places, the second always with its sign, and a third argument
+zero-pads to a width: `signed(12.34, 1, 6)` is `+012.3`. `fill(value, count)` is a
 list of `count` copies of `value` -- `cells = fill(0, 100)` is how a grid's
 worth of state is declared as one slot -- and the count must be a whole
 number. `t`, the time in seconds since the host started, is in scope
@@ -1169,8 +1173,8 @@ open edges rather than oversights:
 
 - **Gradients**, on a face, a border or a stroke. A finish's `albedo` is one
   colour, and `Brush::Linear` has no spelling anywhere in the language.
-- **Per-corner radii and elided text.** `radius` is uniform, and a `text` has
-  no `overflow`.
+- **Per-corner radii.** `radius` is uniform. (Elided text was here too, until
+  `text` took `overflow = clip | elide`.)
 
 One thing it needs that a widget cannot give it: a `button` lights when its slot
 holds its value, and a toggle whose payload is `not` its slot therefore never
