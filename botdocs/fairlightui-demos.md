@@ -278,7 +278,8 @@ that is not a Rust binary, or to inspect a dump. `cargo run -p fairlightui-io
 - `fairlightui_baseview::PluginApp` and `fairlightui_baseview::open` -- the
   same `scene` and `apply` hosted in a window the plugin does not own, the
   child a CLAP host hands over. No winit, so no `App`: `PluginApp` has no
-  `title` and no `pointer`, and adds `needs_redraw`.
+  `title` and no `pointer`, and adds `next_frame`, which says when the
+  editor next needs drawing.
 
 What to draw *inside* the scene, and which primitive to reach for, is
 `botdocs/fairlightui-authoring.md` §7. The one non-obvious rule: a waveform is

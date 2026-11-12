@@ -2719,6 +2719,42 @@ and no height when the row centres it. The nonogram's title was in one and hung
 from the middle of the header. The check pass says so where the source makes it
 certain.
 
+## baseview from crates.io, and the editor draws only when it has to
+
+baseview is published now, and `fairlightui-baseview` takes 0.4.2 from
+crates.io instead of a git rev that was 0.3.2. synth4 must make the same move:
+`open` returns baseview's `Window` and `Error`, and a git baseview and a
+crates.io one are different crates to Cargo even at one version.
+
+0.4 stopped calling the handler every frame. `on_frame` is gone; `draw` runs
+when the window is shown, exposed or resized and when the handler asks, and a
+`poll` hook runs on a wake and before each frame. Its wakers are `Send + Sync`
+but not safe from the audio thread: X11 takes a mutex and writes an eventfd,
+Win32 posts a message. So this is push where something can push and a poll at
+the editor's own rate where it cannot:
+
+- `PluginApp::needs_redraw(t) -> bool` is now `next_frame(t) -> NextFrame`:
+  `Now`, `After(duration)` or `Idle`, asked after each frame and on each wake.
+  The default stays a frame every refresh. A meter answers `After` while it
+  moves and `Idle` at rest.
+- Input that produced an intent asks for a frame itself. A resize or an expose
+  is drawn by baseview without asking.
+- State that changes on the host's side wakes the editor with
+  `Window::request_poll` or a `WindowWaker` from `Window::waker`.
+- `Options::with_pending_size` is gone. The plugin resizes with
+  `Window::resize` from CLAP's `gui.set_size`, which does not echo back to the
+  host as a resize request. The check that skipped resizing to the current size
+  moves to synth4 with it.
+
+Two things in baseview are easy to get wrong. Every `request_redraw_after` arms
+a timer of its own, and the app is asked on every frame and every wake, so the
+host keeps one request outstanding and folds a later one into an earlier one.
+Without that, each wake starts another chain of frames. And on X11 a timer
+whose `TimerHandle` is dropped keeps running but stops calling `on_timer`, so the
+handle has to be stored. That is how the nested test's host stand-in first hung.
+`tests/scheduling.rs` covers an idle editor drawing once until it is woken, and
+`After` holding its pace while another thread wakes the window every 5ms.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is now ahead of its deployment. `synth4-effects` still

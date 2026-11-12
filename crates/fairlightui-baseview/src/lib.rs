@@ -51,13 +51,28 @@
 //! [`PlatformHandle`](baseview::PlatformHandle) rather than an `Arc<Window>`,
 //! so it cannot be the last owner -- but the ordering costs nothing to get
 //! right and a great deal to get wrong.
+//!
+//! # When it draws
+//!
+//! Only when there is something new to show. baseview calls
+//! [`WindowHandler::draw`] when the window is first shown, exposed or resized,
+//! and when the handler asks for a frame; it does not tick. This crate asks for
+//! one when input produced an intent, and otherwise when
+//! [`PluginApp::next_frame`] says so. An editor whose state changes somewhere
+//! else -- host automation, a preset load on the host's thread -- wakes the
+//! window with [`Window::request_poll`] or a [`baseview::WindowWaker`] from
+//! [`Window::waker`], and is asked again.
+//!
+//! Neither is safe from the audio thread: waking takes a lock or posts a
+//! platform message. A meter fed by the audio thread is therefore polled, by
+//! answering [`NextFrame::After`] at its own rate for as long as it moves.
 
 use std::cell::{Cell, RefCell};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use baseview::{
-    DamageArea, Event as BaseviewEvent, EventStatus, HandlerError, MouseButton, MouseEvent,
-    ScrollDelta, Window, WindowContext, WindowHandler, WindowSettings, WindowSize,
+    Event as BaseviewEvent, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta,
+    TimerHandle, Window, WindowContext, WindowHandler, WindowSettings, WindowSize,
 };
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
@@ -89,20 +104,34 @@ pub trait PluginApp: Send + 'static {
         let _ = action;
     }
 
-    /// Whether the editor needs redrawing.
+    /// When the editor next needs a frame that nothing else will ask for.
     ///
-    /// Returning `true` every time is correct and wasteful; the default is
-    /// that, because an editor that does not answer should still draw. An
-    /// editor whose meters move ten times a second and whose controls move
-    /// only under the pointer should say so, and save sixty frames a second of
-    /// a GPU the audio thread is sharing a machine with.
+    /// Input that produced an intent, a resize and an expose are drawn
+    /// regardless; this is for everything else, at time `t`. Asked after every
+    /// frame, and whenever the window is woken (see the module note on when it
+    /// draws).
     ///
-    /// Called once per frame. The host redraws when this returns true, when an
-    /// event produced an intent, or when the window was resized.
-    fn needs_redraw(&self, t: f32) -> bool {
+    /// The default is [`NextFrame::Now`], a frame at every display refresh:
+    /// correct for anything and wasteful for most, because an editor that does
+    /// not answer should still draw. An editor whose meters move ten times a
+    /// second should answer `After` a tenth of a second while they move and
+    /// [`NextFrame::Idle`] once they rest, and leave the GPU to the audio
+    /// thread it shares a machine with.
+    fn next_frame(&self, t: f32) -> NextFrame {
         let _ = t;
-        true
+        NextFrame::Now
     }
+}
+
+/// When an editor next needs drawing, by its own account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextFrame {
+    /// At the next display refresh.
+    Now,
+    /// Once this long has passed, for something that moves at its own rate.
+    After(Duration),
+    /// Not until something wakes the window.
+    Idle,
 }
 
 /// How to open the editor.
@@ -133,10 +162,9 @@ pub struct Options {
     /// Close after this many frames.
     ///
     /// For tests and CI, which need a window that goes away on its own.
-    /// `fairlightui-view` has `--frames` for the same reason.
+    /// `fairlightui-view` has `--frames` for the same reason. Only frames that
+    /// are drawn count, so an editor that goes [`NextFrame::Idle`] stays open.
     pub frames: Option<u64>,
-    /// Where to ask whether the host has resized the editor.
-    pub pending_size: Option<PendingSize>,
     /// Where a line of diagnostics goes.
     ///
     /// Defaults to stderr, which a plugin does not reliably have: a host runs
@@ -153,16 +181,6 @@ pub struct Options {
 
 /// Where a line of diagnostics goes.
 pub type Logger = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
-
-/// Asked, once a frame, whether the host has resized the editor.
-///
-/// Returns a size in **physical** pixels, or nothing. A plugin's window is a
-/// child of its host's, and resizing the parent does not resize the child: the
-/// host says so out of band -- CLAP's `gui.set_size` -- and something has to
-/// carry that to the window. This is that something, polled rather than pushed
-/// because the host says it on its own thread and the window must be resized
-/// on the window's.
-pub type PendingSize = std::sync::Arc<dyn Fn() -> Option<(u32, u32)> + Send + Sync>;
 
 /// Somewhere for a test to find the last frame that was drawn.
 #[derive(Clone, Default)]
@@ -192,7 +210,6 @@ impl Options {
             natural: None,
             title: String::from("fairlightui"),
             scale: 1.0,
-            pending_size: None,
             log: None,
             frames: None,
             capture: None,
@@ -215,12 +232,6 @@ impl Options {
         if scale.is_finite() && scale > 0.0 {
             self.scale = scale;
         }
-        self
-    }
-
-    /// Poll `pending` once a frame for a size the host has asked for.
-    pub fn with_pending_size(mut self, pending: PendingSize) -> Self {
-        self.pending_size = Some(pending);
         self
     }
 
@@ -247,6 +258,16 @@ impl Options {
 ///
 /// Returns baseview's handle. Dropping it destroys the window, which is what a
 /// CLAP `gui.destroy` does with it.
+///
+/// The handle is also how the host's side reaches the editor. A plugin's
+/// window is a child of its host's, and resizing the parent does not resize
+/// the child: the host says so out of band, with CLAP's `gui.set_size`, and the
+/// plugin passes it on with [`Window::resize`] in physical pixels. That does
+/// not echo back to the host as a resize request. A host confirms a size it
+/// accepted by setting it, so most such calls change nothing; skip those
+/// rather than make the display server resize a window to its own size.
+/// [`Window::request_poll`] asks the editor's [`PluginApp::next_frame`] again,
+/// for state that changed on the host's side.
 pub fn open<A: PluginApp>(
     parent: Option<&impl raw_window_handle::HasWindowHandle>,
     options: Options,
@@ -273,7 +294,6 @@ pub fn open<A: PluginApp>(
     let frames = options.frames;
     let log = options.log.clone();
 
-    let pending_size = options.pending_size.clone();
     let host_scale = options.scale;
 
     Window::create(settings, move |ctx: WindowContext| {
@@ -314,10 +334,9 @@ pub fn open<A: PluginApp>(
             last: RefCell::new(None),
             cursor: Cell::new(Point::new(0.0, 0.0)),
             mods: Cell::new(Modifiers::default()),
-            dirty: Cell::new(true),
+            due: Cell::new(None),
             frames_left: Cell::new(frames),
             capture,
-            pending_size,
             natural,
             start: Instant::now(),
             ctx,
@@ -364,7 +383,12 @@ pub fn open_nested_for_test<A: PluginApp>(
             )
             .map_err(|e| HandlerError::from_boxed(Box::new(e)))?;
             let _ = child.show();
-            Ok(NestHost { child: Some(child), ctx })
+            // Not drawn into, so nothing asks for frames; the timer is what
+            // notices the child closing.
+            let watch = ctx
+                .create_timer(Duration::from_millis(50))
+                .map_err(|e| HandlerError::from_boxed(Box::new(e)))?;
+            Ok(NestHost { child: Some(child), ctx, _watch: watch })
         },
     )
 }
@@ -373,16 +397,21 @@ pub fn open_nested_for_test<A: PluginApp>(
 struct NestHost {
     child: Option<Window>,
     ctx: WindowContext,
+    /// Kept because on X11 a timer whose handle is dropped keeps running but
+    /// stops calling [`WindowHandler::on_timer`], whatever baseview's docs
+    /// say about the handle having no effect on the timer.
+    _watch: TimerHandle,
 }
 
 impl WindowHandler for NestHost {
-    /// Draws nothing; it is called each frame only to notice the child closing.
     fn draw(&self) -> Result<(), HandlerError> {
+        Ok(())
+    }
+
+    fn on_timer(&self, _timer: &TimerHandle) {
         if !self.child.as_ref().is_some_and(Window::is_open) {
             self.ctx.request_close();
         }
-        self.ctx.request_redraw();
-        Ok(())
     }
 
     fn resized(&self, _new_size: WindowSize) -> Result<(), HandlerError> {
@@ -517,11 +546,6 @@ impl Gpu {
         Size::new(self.config.width as f32, self.config.height as f32)
     }
 
-    /// The swapchain's size, to compare a requested one against.
-    fn config_size(&self) -> (u32, u32) {
-        (self.config.width, self.config.height)
-    }
-
     /// The next frame, reconfiguring once if the swapchain has gone stale.
     ///
     /// **A surface that hands back no texture has to be reconfigured**, and an
@@ -629,12 +653,11 @@ struct Host<A: PluginApp> {
     last: RefCell<Option<fairlightui_core::display::DisplayList>>,
     cursor: Cell<Point>,
     mods: Cell<Modifiers>,
-    /// Set when something happened that the next frame should show.
-    dirty: Cell<bool>,
+    /// When the frame already asked of baseview is due, if one is.
+    due: Cell<Option<Instant>>,
     /// Frames before closing, for tests.
     frames_left: Cell<Option<u64>>,
     capture: Option<Capture>,
-    pending_size: Option<PendingSize>,
     natural: Size,
     start: Instant,
     ctx: WindowContext,
@@ -668,51 +691,67 @@ impl<A: PluginApp> Host<A> {
         for action in actions {
             app.apply(action);
         }
-        self.dirty.set(true);
+        self.redraw_at(Instant::now());
         EventStatus::Captured
+    }
+
+    /// Ask the app when it next wants a frame, and see that one comes by then.
+    fn schedule(&self) {
+        let next = self.app.borrow().next_frame(self.elapsed());
+        let now = Instant::now();
+        match next {
+            NextFrame::Now => self.redraw_at(now),
+            // Too far off to represent is never.
+            NextFrame::After(wait) => {
+                if let Some(at) = now.checked_add(wait) {
+                    self.redraw_at(at);
+                }
+            }
+            NextFrame::Idle => {}
+        }
+    }
+
+    /// Ask baseview for a frame at `at`, unless one is already coming sooner.
+    ///
+    /// Each delayed request arms a timer of its own, and the app is asked on
+    /// every frame and every poll. Asking baseview each time would start a new
+    /// chain of frames on every wake and never retire the old ones, so one
+    /// request is kept outstanding and a later one is folded into it. A request
+    /// already due is made again: it may have been dropped, since baseview
+    /// discards one made in the poll just before a frame, and asking for an
+    /// immediate frame twice arms nothing.
+    fn redraw_at(&self, at: Instant) {
+        let now = Instant::now();
+        if let Some(due) = self.due.get()
+            && due > now
+            && due <= at
+        {
+            return;
+        }
+        self.due.set(Some(at));
+        match at.checked_duration_since(now) {
+            Some(wait) if !wait.is_zero() => self.ctx.request_redraw_after(wait),
+            _ => self.ctx.request_redraw(),
+        }
     }
 }
 
 impl<A: PluginApp> WindowHandler for Host<A> {
-    /// Called once a frame, because it asks for the next frame before returning.
-    ///
-    /// baseview calls `draw` only on demand: when the window is exposed or
-    /// resized, or after `request_redraw`. Requesting a redraw from inside
-    /// `draw` schedules one for the next frame interval, which keeps the
-    /// per-frame checks below -- a size the host asked for, and
-    /// [`PluginApp::needs_redraw`] -- running the way they did when baseview
-    /// called its handlers every frame.
+    /// Draws a frame. baseview calls this only when one is wanted; see the
+    /// module note on when it draws.
     fn draw(&self) -> Result<(), HandlerError> {
-        self.ctx.request_redraw();
-
-        // A size the host asked for, before anything is drawn at the old one.
-        //
-        // Skipped when it is the size already in force. A host confirms the
-        // size it accepted from a resize request by asking for it, so the
-        // common case is a request to change nothing -- and asking the display
-        // server to resize a window to its own size is a round trip and a
-        // reconfigure for no result.
-        if let Some(pending) = self.pending_size.as_ref()
-            && let Some((width, height)) = pending()
-        {
-            let current = self.gpu.borrow().config_size();
-            if current != (width, height) {
-                let _ = self
-                    .ctx
-                    .resize(baseview::dpi::PhysicalSize::new(width, height));
-                self.dirty.set(true);
-            }
+        if self.due.get().is_some_and(|due| due <= Instant::now()) {
+            self.due.set(None);
         }
 
         let t = self.elapsed();
-        if !self.dirty.replace(false) && !self.app.borrow().needs_redraw(t) {
-            return Ok(());
-        }
-
         let mut gpu = self.gpu.borrow_mut();
         let target = gpu.size();
 
+        // No texture to draw into, which a surface mid-reconfigure can do.
+        // Nothing else will ask for this frame again, so this does.
         let Some(surface_tex) = gpu.acquire() else {
+            self.redraw_at(Instant::now());
             return Ok(());
         };
         let view = surface_tex.texture.create_view(&Default::default());
@@ -757,22 +796,24 @@ impl<A: PluginApp> WindowHandler for Host<A> {
             self.frames_left.set(Some(left));
             if left == 0 {
                 self.ctx.request_close();
+                return Ok(());
             }
         }
+
+        self.schedule();
         Ok(())
     }
 
-    /// Damage from the platform, such as an obscuring window moving away.
-    ///
-    /// The next `draw` must repaint even if the app has nothing new to show.
-    fn damage(&self, _area: DamageArea) {
-        self.dirty.set(true);
+    /// Asks the app again, because something woke the window or a frame is
+    /// about to be drawn.
+    fn poll(&self) {
+        self.schedule();
     }
 
+    /// baseview draws after a resize of its own accord.
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
         let physical: baseview::dpi::PhysicalSize<u32> = new_size.into();
         self.gpu.borrow_mut().resize(physical.width, physical.height);
-        self.dirty.set(true);
         Ok(())
     }
 
