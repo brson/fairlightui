@@ -101,7 +101,10 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                         b.leaf(Node::path(
                             Style::inset_fill(0.0),
                             pointer_path(k.value),
-                            Stroke::new(Color::WHITE, size * 0.02).cap(LineCap::Round),
+                            // The whitest paint there is, at the 0.9 ceiling: a
+                            // white beyond it is a light, and the pointer is
+                            // engraved paint, not a lamp.
+                            Stroke::new(Albedo::hex(0xf3f3f3), size * 0.02).cap(LineCap::Round),
                         ));
                     },
                 );
@@ -115,7 +118,7 @@ pub fn knob(b: Build<'_>, k: Knob) -> NodeId {
                     align: TextAlign::Center,
                     ..Default::default()
                 },
-                theme::TEXT_LABEL,
+                theme::reflective(theme::TEXT_LABEL, material::PAINT),
             ));
         },
     )
@@ -199,7 +202,7 @@ pub fn scale_mark(b: Build<'_>, text: impl Into<Str>, pos: f32, scale: f32) {
     b.leaf(Node::text(
         style,
         TextSpec { text: text.into(), font, align: TextAlign::Center, ..Default::default() },
-        theme::TEXT_LABEL,
+        theme::reflective(theme::TEXT_LABEL, material::PAINT),
     ));
 }
 
@@ -243,7 +246,7 @@ pub fn stereo_meter(b: Build<'_>, m: StereoMeter) -> NodeId {
                     align: TextAlign::Center,
                     ..Default::default()
                 },
-                theme::TEXT_LABEL,
+                theme::reflective(theme::TEXT_LABEL, material::PAINT),
             ));
         },
     )
@@ -340,7 +343,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                 b.leaf(Node::text(
                     Style::stack().at(0.0, 0.0),
                     TextSpec { text: "FAST".into(), font: font.clone(), ..Default::default() },
-                    theme::TEXT_LABEL,
+                    theme::reflective(theme::TEXT_LABEL, material::PAINT),
                 ));
                 let mut right = Style::stack();
                 right.position = Position::Absolute {
@@ -352,7 +355,7 @@ pub fn response_slider(b: Build<'_>, r: ResponseSlider) -> NodeId {
                 b.leaf(Node::text(
                     right,
                     TextSpec { text: "SLOW".into(), font, ..Default::default() },
-                    theme::TEXT_LABEL,
+                    theme::reflective(theme::TEXT_LABEL, material::PAINT),
                 ));
             });
         },
@@ -438,7 +441,7 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
                 valign: TextValign::Center,
                 ..Default::default()
             },
-            theme::TEXT_LABEL,
+            theme::reflective(theme::TEXT_LABEL, material::PAINT),
         ));
 
         b.child(Node::new(Style::stack().grow(1.0).h(row_h)), |b| {
@@ -480,7 +483,7 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
                 valign: TextValign::Center,
                 ..Default::default()
             },
-            theme::TEXT_LABEL,
+            theme::reflective(theme::TEXT_LABEL, material::PAINT),
         ));
     })
 }

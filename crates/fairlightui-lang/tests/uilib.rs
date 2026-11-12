@@ -243,3 +243,184 @@ fn a_bar_is_as_tall_as_what_it_holds() {
     let bar = drawn(&doc).cmds.iter().filter_map(|c| c.rect()).find(|r| r.w == 300.0).expect("the bar is drawn");
     assert_eq!(bar.h, 30.0);
 }
+
+/// The semantics of a list, as the uilib tests compare them: where, what, and
+/// what it says.
+fn said(d: &DisplayList) -> Vec<String> {
+    d.semantics
+        .iter()
+        .map(|e| {
+            let label = e.semantics.label.as_ref().map(|l| l.as_str().to_string());
+            let value = e.semantics.value.as_ref().map(|v| (v.normalized, v.display.as_str().to_string()));
+            format!("{:?} {:?} {:?} {label:?} {value:?} {:?} {:?}", e.rect, e.id, e.semantics.role, e.semantics.actions, e.semantics.control)
+        })
+        .collect()
+}
+
+/// A document using `uilib/{file}` as `alias` with `body` as its scene's
+/// contents, opened strictly.
+fn using(file: &str, alias: &str, top: &str, size: (f32, f32), body: &str) -> (rmx::tempfile::TempDir, Document) {
+    let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+    let main = dir.path().join("main.fui");
+    let lib = format!("{}/../../uilib/{file}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write(&main, format!("use \"{lib}\" as {alias}\n{top}\nscene {{ size = ({}px, {}px)\n{body}\n}}\n", size.0, size.1)).unwrap();
+    let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
+    (dir, doc)
+}
+
+/// What `build` draws inside a column `w` wide, as a document's column would
+/// stretch a control to.
+fn in_column(w: f32, h: f32, build: impl FnOnce(&mut Builder)) -> DisplayList {
+    widget(Size::new(w, h), |b| {
+        b.child(Node::new(Style::column().w(w)), build);
+    })
+}
+
+#[test]
+fn the_slider_draws_what_the_widget_draws_and_says_what_it_says() {
+    for (v, range, unit, min, max) in [(0.0, "0 .. 1", "", 0.0, 1.0), (0.3, "0 .. 100", "ms", 0.0, 100.0), (0.7, "0 .. 24", "dB", 0.0, 24.0), (1.0, "-100 .. 100", "", -100.0, 100.0)] {
+        let (_dir, doc) = using(
+            "slider.fui",
+            "lib_slider",
+            &format!("model {{ x = {v} }}"),
+            (240.0, 18.0),
+            &format!("column {{ w = 240px; lib_slider {{ id = s; slot = model.x; label = \"ATK\"; unit = \"{unit}\"; range = {range} }} }}"),
+        );
+        let ours = drawn(&doc);
+        let theirs = in_column(240.0, 18.0, |b| {
+            fairlightui_widgets::config_slider(
+                b,
+                fairlightui_widgets::ConfigSlider { id: Id::new("s/hit"), label: "ATK".into(), unit: unit.into(), value: v, min, max, scale: 1.0 },
+            );
+        });
+        assert_eq!(ours.snapshot(), theirs.snapshot(), "value = {v}");
+        assert_eq!(said(&ours), said(&theirs), "value = {v}");
+    }
+}
+
+#[test]
+fn the_meter_draws_what_the_widget_draws_up_and_down() {
+    for (level, down) in [(0.0, false), (0.35, false), (0.8, true), (1.4, false)] {
+        let (_dir, doc) = using(
+            "meter.fui",
+            "lib_meter",
+            "",
+            (40.0, 120.0),
+            &format!("row {{ h = 120px; lib_meter {{ level = {level}; top_down = {down}; accent = theme.accent_output; width = 16px }} }}"),
+        );
+        let theirs = widget(Size::new(40.0, 120.0), |b| {
+            b.child(Node::new(Style::row().h(120.0)), |b| {
+                fairlightui_widgets::meter_bar(b, fairlightui_widgets::theme::indicator(fairlightui_widgets::theme::ACCENT_OUTPUT), level, down, 16.0);
+            });
+        });
+        assert_eq!(drawn(&doc).snapshot(), theirs.snapshot(), "level = {level}, down = {down}");
+    }
+}
+
+#[test]
+fn the_stereo_meter_draws_what_the_widget_draws() {
+    for down in [false, true] {
+        let (_dir, doc) = using(
+            "stereo_meter.fui",
+            "lib_stereo_meter",
+            "",
+            (120.0, 200.0),
+            &format!(
+                "row {{ h = 200px; lib_stereo_meter {{ label = \"GR\"; accent = theme.accent_gr; left = 0.7; right = 0.4; top_down = {down}
+                   marks = [{{ text = \"+20\", at = 0 }}, {{ text = \"-20\", at = 0.5 }}, {{ text = \"-60\", at = 1 }}] }} }}"
+            ),
+        );
+        let theirs = widget(Size::new(120.0, 200.0), |b| {
+            b.child(Node::new(Style::row().h(200.0)), |b| {
+                fairlightui_widgets::stereo_meter(
+                    b,
+                    fairlightui_widgets::StereoMeter {
+                        label: "GR".into(),
+                        accent: fairlightui_widgets::theme::indicator(fairlightui_widgets::theme::ACCENT_GR),
+                        left: 0.7,
+                        right: 0.4,
+                        top_down: down,
+                        marks: vec![("+20".into(), 0.0), ("-20".into(), 0.5), ("-60".into(), 1.0)],
+                        scale: 1.0,
+                    },
+                );
+            });
+        });
+        assert_eq!(drawn(&doc).snapshot(), theirs.snapshot(), "down = {down}");
+    }
+}
+
+#[test]
+fn the_response_slider_draws_what_the_widget_draws_and_says_what_it_says() {
+    for v in [0.0, 0.5, 0.75, 1.0] {
+        let (_dir, doc) = using(
+            "response_slider.fui",
+            "lib_response_slider",
+            &format!("model {{ x = {v} }}"),
+            (200.0, 40.0),
+            "column { w = 200px; lib_response_slider { id = r; slot = model.x } }",
+        );
+        let ours = drawn(&doc);
+        let theirs = in_column(200.0, 40.0, |b| {
+            fairlightui_widgets::response_slider(b, fairlightui_widgets::ResponseSlider { id: Id::new("r/hit"), value: v, scale: 1.0 });
+        });
+        assert_eq!(ours.snapshot(), theirs.snapshot(), "value = {v}");
+        assert_eq!(said(&ours), said(&theirs), "value = {v}");
+    }
+}
+
+#[test]
+fn the_knob_draws_what_the_widget_draws_and_says_what_it_says() {
+    for (v, size, lo, hi) in [(0.5, 100.0, -36.0, 36.0), (0.0, 64.0, -60.0, 12.0), (0.83, 64.0, -60.0, 12.0), (0.49, 30.0, -1.0, 1.0)] {
+        let (_dir, doc) = using(
+            "knob.fui",
+            "lib_knob",
+            &format!("model {{ x = {v} }}"),
+            (200.0, 200.0),
+            &format!("lib_knob {{ id = k; slot = model.x; label = \"GAIN\"; accent = theme.accent_output; diameter = {size}px; range = {lo}db .. {hi}db }}"),
+        );
+        let ours = drawn(&doc);
+        let theirs = widget(Size::new(200.0, 200.0), |b| {
+            fairlightui_widgets::knob(
+                b,
+                fairlightui_widgets::Knob {
+                    id: Id::new("k/hit"),
+                    label: "GAIN".into(),
+                    accent: fairlightui_widgets::theme::indicator(fairlightui_widgets::theme::ACCENT_OUTPUT),
+                    value: v,
+                    size,
+                    min_db: lo,
+                    max_db: hi,
+                },
+            );
+        });
+        assert_eq!(ours.snapshot(), theirs.snapshot(), "value = {v}, size = {size}");
+        assert_eq!(said(&ours), said(&theirs), "value = {v}, size = {size}");
+        // The snapshot counts a path's segments and not where they go, so the
+        // pointer is compared point by point. The document writes it to six
+        // places, which is all of an f32's worth here.
+        assert_eq!(points(&ours).len(), 4);
+        for (a, b) in points(&ours).iter().zip(points(&theirs)) {
+            assert!((a - b).abs() < 1e-5, "the pointer differs at value = {v}: {:?} against {:?}", points(&ours), points(&theirs));
+        }
+    }
+}
+
+/// Every coordinate of every path in a list, in order.
+fn points(d: &DisplayList) -> Vec<f32> {
+    use fairlightui_core::display::Cmd;
+    use fairlightui_core::node::PathCmd;
+    d.cmds
+        .iter()
+        .flat_map(|c| match c {
+            Cmd::Path { cmds, .. } => cmds.to_vec(),
+            _ => Vec::new(),
+        })
+        .flat_map(|p| match p {
+            PathCmd::MoveTo(x, y) | PathCmd::LineTo(x, y) => vec![x, y],
+            PathCmd::QuadTo(a, b, c, d) => vec![a, b, c, d],
+            PathCmd::CubicTo(a, b, c, d, e, f) => vec![a, b, c, d, e, f],
+            PathCmd::Close => Vec::new(),
+        })
+        .collect()
+}

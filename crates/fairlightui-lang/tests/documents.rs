@@ -1168,16 +1168,16 @@ fn a_page_is_an_if_on_the_slot_the_tabs_write() {
     let showing = |d: &Document, id: Id| {
         scene(d, 0.0).display.semantics.iter().any(|e| e.id == Some(id))
     };
-    assert!(!showing(&doc, Id::new("gain")), "the knob belongs to the fourth page");
+    assert!(!showing(&doc, Id::new("gain/hit")), "the knob belongs to the fourth page");
 
     turn_to(&mut doc, &mut ui, 3);
-    assert!(showing(&doc, Id::new("gain")), "the fourth page did not arrive");
+    assert!(showing(&doc, Id::new("gain/hit")), "the fourth page did not arrive");
     for i in 0..4 {
-        assert!(showing(&doc, Id::new("cfg").indexed(i.min(3))), "slider {i} is missing");
+        assert!(showing(&doc, Id::new(&format!("cfg[{}]/hit", i.min(3)))), "slider {i} is missing");
     }
     // And the tabs are still there to come back on.
     turn_to(&mut doc, &mut ui, 0);
-    assert!(!showing(&doc, Id::new("gain")));
+    assert!(!showing(&doc, Id::new("gain/hit")));
 }
 
 // ---------------------------------------------------------------------------
@@ -1315,7 +1315,7 @@ fn a_slider_moves_the_key_light() {
     // Press, then drag right twice: the azimuth follows, which is the claim.
     // Where the press itself lands is the track's business, so the assertion
     // is between the two moves rather than against the studio angle.
-    let p = centre_of(&doc, Id::new("az"));
+    let p = centre_of(&doc, Id::new("az/hit"));
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(Point::new(p.x + 30.0, p.y), 0.1)]);
     let a = scene(&doc, 0.0).lighting;
     gesture(&mut doc, &mut ui, &[Event::moved(Point::new(p.x + 60.0, p.y), 0.2)]);
@@ -1357,7 +1357,7 @@ fn every_field_of_the_rig_is_on_a_slider() {
 
     for (id, read) in fields {
         let before = scene(&doc, 0.0).lighting;
-        let p = centre_of(&doc, Id::new(id));
+        let p = centre_of(&doc, Id::new(&format!("{id}/hit")));
         // Press, then drag right: where the press lands is the track's
         // business, so the comparison is across the move.
         gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(p, 0.1)]);

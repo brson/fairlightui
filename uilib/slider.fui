@@ -1,0 +1,67 @@
+// A labelled horizontal slider with a readout, the one the `slider` element
+// builds in Rust.
+//
+//     use "../uilib/slider.fui" as lib_slider
+//     lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = 0 .. 100 }
+//
+// The slot holds 0 to 1, as every control's does; `range` only labels it, so
+// the readout says `min + value * (max - min)` in `unit`, to a tenth. The
+// control inside is `hit`: the track the thumb travels, which is grabbed
+// anywhere along it and moves as far as the pointer does. It fills the width
+// its caller gives it, and is 18px tall.
+
+props {
+  label = "ATK"
+  unit = ""
+  range = 0 .. 1
+}
+
+model {
+  slot = 0.3
+}
+
+// What the readout says, and what is announced: the value in the range's
+// terms, to a tenth.
+let shown = format(round((range.lo + model.slot * (range.hi - range.lo)) * 10) / 10, unit)
+
+scene {
+  size = (240px, 18px)
+
+  row {
+    h = 18px; gap = 4px; align = center
+
+    text { content = label; w = 30px; size = 7px; valign = center }
+
+    stack {
+      grow = 1; h = 18px
+
+      // The groove spans the thumb's travel, half a thumb in from each end.
+      stack {
+        pin_x = (5px, 5px); h = 18px
+        stack {
+          at = (0px, 7.5px); w = 100pct; h = 3px; radius = 1.5px
+          finish = { albedo = theme.bg_inset.albedo }
+          elevation = -0.5px; profile = groove(1px)
+        }
+      }
+
+      // The control is the travel box rather than the thumb: its width is
+      // exactly the distance the thumb's centre moves, so the pointer and the
+      // thumb move together, and it can be grabbed anywhere along the track.
+      stack {
+        id = hit; bind = model.slot; role = slider; label = label; readout = shown
+        travel = horizontal(own); wheel = 0.01
+        pin_x = (5px, 5px); h = 18px
+
+        // Centred on the value, by a negative margin of half itself.
+        stack {
+          at = (model.slot * 100pct, 4px); size = (10px, 10px); margin = (-5px, 0px, 0px, 0px)
+          radius = 5px; finish = theme.accent_input * 0.4
+          elevation = 1px; profile = dome
+        }
+      }
+    }
+
+    text { content = shown; w = 40px; size = 7px; align = right; valign = center }
+  }
+}

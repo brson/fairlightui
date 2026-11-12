@@ -14,6 +14,10 @@
 // were.
 
 use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/knob.fui" as lib_knob
+use "../../../../uilib/slider.fui" as lib_slider
+use "../../../../uilib/meter.fui" as lib_meter
+use "../../../../uilib/stereo_meter.fui" as lib_stereo_meter
 
 model {
   gain = [0.8, 0.65, 0.5, 0.72]
@@ -63,10 +67,10 @@ scene {
 
           row {
             justify = center
-            knob {
-              id = gain[i]; bind = model.gain[i]
+            lib_knob {
+              id = gain[i]; slot = model.gain[i]
               label = "GAIN"; accent = s.accent
-              size = 64px; range = -60db .. 12db
+              diameter = 64px; range = -60db .. 12db
             }
           }
 
@@ -74,11 +78,11 @@ scene {
           // should show the signal it is throwing away.
           row {
             h = 120px; gap = 3px; justify = center
-            meter { accent = s.accent; level = model.left[i]; width = 16px }
-            meter { accent = s.accent; level = model.right[i]; width = 16px }
+            lib_meter { accent = s.accent; level = model.left[i]; width = 16px }
+            lib_meter { accent = s.accent; level = model.right[i]; width = 16px }
           }
 
-          slider { id = pan[i]; bind = model.pan[i]; label = "PAN"; range = -100 .. 100 }
+          lib_slider { id = pan[i]; slot = model.pan[i]; label = "PAN"; range = -100 .. 100 }
 
           row {
             justify = center
@@ -100,7 +104,7 @@ scene {
 
         row {
           h = 180px
-          stereo_meter {
+          lib_stereo_meter {
             label = "BUS"; accent = theme.accent_output
             left = model.bus_left; right = model.bus_right
             marks = bus_scale
@@ -121,10 +125,10 @@ scene {
 
         row {
           justify = center
-          knob {
-            id = master; bind = model.master
+          lib_knob {
+            id = master; slot = model.master
             label = "OUT"; accent = theme.accent_output
-            size = 64px; range = -60db .. 6db
+            diameter = 64px; range = -60db .. 6db
           }
         }
 

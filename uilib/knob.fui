@@ -1,0 +1,63 @@
+// A rotary control with a dB readout, the one the `knob` element builds in
+// Rust.
+//
+//     use "../uilib/knob.fui" as lib_knob
+//     lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = -60db .. 12db }
+//
+// The slot holds 0 to 1, and `range` is the dB it spans: the readout above is
+// the value to the nearest dB, signed, and what is announced is the same to a
+// tenth. The control inside is `hit`, the domed body, which turns as the
+// pointer moves up and down it 200px for the whole range. Everything is in
+// proportion to `diameter`, the body's; the knob is 1.28 times that wide.
+// It is `diameter` rather than `size` because `size` is its caller's, as
+// every instance's box is.
+
+props {
+  label = "GAIN"
+  accent = theme.accent_input
+  diameter = 100px
+  range = 0 .. 1
+}
+
+model {
+  slot = 0.5
+}
+
+let db = range.lo + model.slot * (range.hi - range.lo)
+
+// The pointer sweeps 300 degrees, from 240 back from the positive x axis,
+// between two radii of the body's own box.
+let angle = -240deg + model.slot * 300deg
+let pointer = format("M ", fixed(0.5 + cos(angle) * 0.21, 6), ",", fixed(0.5 + sin(angle) * 0.21, 6), " L ", fixed(0.5 + cos(angle) * 0.42, 6), ",", fixed(0.5 + sin(angle) * 0.42, 6))
+
+scene {
+  size = (128px, 150px)
+
+  column {
+    w = diameter * 1.28; gap = diameter * 0.06; justify = center; align = center
+
+    // `+ 0` so that a value just under zero reads `+0`, not `-0`.
+    text {
+      content = format(signed(round(db) + 0, 0), " dB"); size = diameter * 0.14; weight = 500
+      align = center; finish = accent * 0.5
+    }
+
+    row {
+      justify = center
+      stack {
+        id = hit; bind = model.slot; role = knob; label = label; readout = format(fixed(db, 1), " dB")
+        travel = vertical(200px); wheel = 0.01
+        size = (diameter, diameter); radius = diameter / 2
+        finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+        elevation = 4px; profile = dome
+
+        path { pin = 0px; d = pointer; stroke = (diameter * 0.02, { albedo = #f3f3f3 }); cap = round }
+      }
+    }
+
+    text {
+      content = label; size = diameter * 0.12; weight = 700; tracking = diameter * 0.02
+      align = center
+    }
+  }
+}

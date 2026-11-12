@@ -234,7 +234,11 @@ only by `use`, which names a component (§13). Anything else is
 
 **Relief** — `elevation` `profile` `dim`
 
-**Semantics** — `role` `label` `travel` `wheel` `strokable` `id` `bind`
+**Semantics** — `role` `label` `readout` `travel` `wheel` `strokable` `id` `bind`
+
+`readout` is what a bound control announces as its value: `"30ms"` where it
+would otherwise say the bare position, `0.3`. A widget says its own; a control
+assembled by hand says it here.
 
 Understood by *structural elements and drawing leaves*, less two: `text`, `path`
 and `columns` are not rounded rectangles, so `radius` and `border` are not
@@ -719,7 +723,9 @@ model slot may be passed one too (§13).
 
 A model slot written by a gesture receives a normalized 0..1 number. Where a
 control shows display units, the range is the control's business:
-`range = -36db .. 36db` labels the knob, and the slot still holds 0..1.
+`range = -36db .. 36db` labels the knob, and the slot still holds 0..1. A
+range answers to its ends, `range.lo` and `range.hi`, which is how a component
+given one labels a readout with it.
 
 ### A control assembled by hand
 
@@ -1152,8 +1158,14 @@ and panic after 32 rounds naming the slots. See
 
 `uilib/` is where shared components live. A component there that stands in
 for a Rust widget is held to it by `crates/fairlightui-lang/tests/uilib.rs`,
-which builds both and compares what they draw: `button.fui` the `button`
-widget, and `switch.fui` the `switch`, including when its caller places it.
+which builds both and compares what they draw and what they announce:
+`button.fui` the `button` widget, `switch.fui` the `switch`, including when its
+caller places it, and `slider.fui`, `response_slider.fui`, `knob.fui`,
+`meter.fui` and `stereo_meter.fui` the elements of those names. Each takes the
+element's properties bar three: the bound slot is `slot` rather than `bind`, as
+any component's is; a knob's `size` is `diameter`, since `size` is its
+caller's; and none takes `scale`. The control inside each is `hit`, so a
+slider placed as `atk` is pressed as `atk/hit`.
 `cell.fui`, a caption over an inset panel of whatever the caller puts in it,
 stands in for no widget, and is held to the `cell` the Rust showcase built; its
 contents go down a column or, `across`, along a row, with `pad`, `gap`,
@@ -1196,11 +1208,12 @@ The first three are parsed, evaluated, laid out and driven with synthetic
 gestures by `crates/fairlightui-lang/tests/documents.rs`, so they are also the
 answer to "is this still valid syntax".
 
-`uilib/` holds the shared components. `button.fui` and `switch.fui` stand in
-for the `button` and `switch` widgets, and are held to them by
-`tests/uilib.rs`; `cell.fui` and `bar.fui` are the captioned group and the
-raised row the showcase and the typography example are built from. Each opens
-in the viewer on its own.
+`uilib/` holds the shared components. `button.fui`, `switch.fui`,
+`slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui` and
+`stereo_meter.fui` stand in for the widgets of those names, and are held to
+them by `tests/uilib.rs`; `cell.fui` and `bar.fui` are the captioned group and
+the raised row the showcase and the typography example are built from. Each
+opens in the viewer on its own.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that

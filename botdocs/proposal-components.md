@@ -285,7 +285,7 @@ options screen; it drew pixel for pixel what it drew before.
 
 Everything in §7 after controllers: keys for `for`, salsa across reloads
 (`parse` still builds a fresh database per call), the library -- `uilib/`
-holds `button.fui`, `switch.fui`, `cell.fui` and `bar.fui`, but there is no `use "uilib:button"` and
+holds `button.fui`, `switch.fui`, `slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui`, `stereo_meter.fui`, `cell.fui` and `bar.fui`, but there is no `use "uilib:button"` and
 no Rust widget has been removed -- components local to a file, and namespaced
 materials. Nor is there a way for a
 component's control to take the instance's own id (below).

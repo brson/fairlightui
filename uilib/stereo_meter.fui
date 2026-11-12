@@ -1,0 +1,40 @@
+// A stereo pair of meters with a scale between them and a label below, the
+// one the `stereo_meter` element builds in Rust.
+//
+//     use "../uilib/stereo_meter.fui" as lib_stereo_meter
+//     lib_stereo_meter { label = "IN"; left = model.l; right = model.r; marks = db_scale }
+//
+// `marks` are `{ text, at }`, each label centred `at` of the way down the
+// column between the two meters. It is as tall as its caller makes it.
+
+use "meter.fui" as lib_meter
+
+props {
+  label = "IN"
+  accent = theme.accent_input
+  left = 0.6
+  right = 0.5
+  top_down = false
+  marks = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]
+}
+
+scene {
+  size = (100px, 200px)
+
+  column {
+    padding = (4px, 10px, 4px, 4px); gap = 10px
+
+    row {
+      gap = 2px; grow = 1; justify = center
+      lib_meter { accent = accent; level = left; top_down = top_down }
+      stack {
+        w = 28px
+        for m in marks {
+          text { content = m.text; at = (0px, 0px); w = 100pct; place_y = m.at; size = 8px; align = center }
+        }
+      }
+      lib_meter { accent = accent; level = right; top_down = top_down }
+    }
+    text { content = label; size = 8px; weight = 700; tracking = 1px; align = center }
+  }
+}

@@ -299,7 +299,10 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     if b.slot.is_some() {
         let activated = b.payload.is_some() || b.alt_payload.is_some();
         sem.actions = if activated { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
-        sem = sem.value(b.value, crate::value::format_num(b.value));
+        // What is announced is the value as the control shows it, where the
+        // document says; otherwise the bare position, which is all it knows.
+        let text = p.opt_str(Prop::Readout).map(|s| s.to_string()).unwrap_or_else(|| crate::value::format_num(b.value));
+        sem = sem.value(b.value, text);
     }
     Ok(sem)
 }

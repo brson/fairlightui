@@ -2835,6 +2835,31 @@ is the row itself now, with the panel's finish and bevel and 5px of padding,
 and is as tall as what it holds; none of its callers gives a height, and the
 two that were right come out the same.
 
+## Every control the documents use is in the library
+
+`uilib/` took `slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui` and
+`stereo_meter.fui`, each held by `tests/uilib.rs` to the Rust widget of the
+same name for what it draws and what it announces, and the showcase, the
+mixer and typography use them: every page draws and announces what the
+elements did. The knob's test compares its pointer point by point, because the
+snapshot counts a path's segments and not where they go -- the first version
+of it passed with the pointer too long. `compressor.fui` keeps the elements,
+since the language document reproduces it byte for byte.
+
+The language took two things for them. **`readout`** says what a bound control
+announces as its value, which a document could not: it said the bare position,
+`0.3`, where the widget says `30ms`. **A range answers to `.lo` and `.hi`**, so
+a component given `range = -60db .. 12db` can label a readout with it. And the
+Rust widgets took two, so a document can draw what they draw: their labels are
+painted, as the button's and the switch's already were, and the knob's
+pointer is `#f3f3f3`, the whitest paint there is, where it was pure white, a
+light. The compressor's snapshots moved by exactly those two.
+
+What the components do not take: `scale`, which nothing but the compressor's
+toolbar sets; and a knob's `size`, which is `diameter`, since `size` is any
+instance's caller's. The detent dots stay unclickable: the thumb's travel box
+lies over them, as the widget's does.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

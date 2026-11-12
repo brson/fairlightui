@@ -222,6 +222,7 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 // not among them at runtime, so this says nothing about it
                 // rather than promising something the evaluator will refuse.
                 Ty::Finish if name == "albedo" || name == "emission" => Ty::Colour,
+                Ty::Range if name == "lo" || name == "hi" => Ty::num(Unit::None),
                 _ => Ty::Unknown,
             }
         }

@@ -108,7 +108,12 @@
                   "uilib/button.fui"
                   "uilib/switch.fui"
                   "uilib/cell.fui"
-                  "uilib/bar.fui"))
+                  "uilib/bar.fui"
+                  "uilib/slider.fui"
+                  "uilib/response_slider.fui"
+                  "uilib/knob.fui"
+                  "uilib/meter.fui"
+                  "uilib/stereo_meter.fui"))
     (let* ((src (with-temp-buffer (insert-file-contents path) (buffer-string)))
            (out (fui--reindent src)))
       (unless (equal src out)

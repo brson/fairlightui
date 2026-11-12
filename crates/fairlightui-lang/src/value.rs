@@ -101,6 +101,13 @@ impl Value {
             // This is what lets one colour be worn by several materials --
             // `{albedo:theme.knob_surface.albedo material:m}` -- without a
             // second kind of colour value to carry it.
+            // A range answers to its two ends, so a component given one can
+            // label a readout with them.
+            Value::Range(lo, hi) => match name {
+                "lo" => Some(Value::num(*lo)),
+                "hi" => Some(Value::num(*hi)),
+                _ => None,
+            },
             Value::Finish(f) => match name {
                 "albedo" => Some(Value::Colour(match f.albedo {
                     Brush::Solid(c) => c,

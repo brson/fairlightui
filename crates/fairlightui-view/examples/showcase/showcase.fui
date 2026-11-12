@@ -99,6 +99,10 @@ palette {
 // the buttons and switches are the library's too.
 use "../../../../uilib/cell.fui" as lib_cell
 use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/knob.fui" as lib_knob
+use "../../../../uilib/slider.fui" as lib_slider
+use "../../../../uilib/response_slider.fui" as lib_response_slider
+use "../../../../uilib/stereo_meter.fui" as lib_stereo_meter
 use "../../../../uilib/switch.fui" as lib_switch
 use "../../../../uilib/bar.fui" as lib_bar
 
@@ -851,10 +855,10 @@ scene {
                   row {
                     grow = 1; justify = center
 
-                    knob {
-                      id = gain; bind = model.gain
+                    lib_knob {
+                      id = gain; slot = model.gain
                       label = "INPUT"
-                      accent = theme.accent_input; size = 96px
+                      accent = theme.accent_input; diameter = 96px
                       range = -36db .. 36db
                     }
                   }
@@ -873,8 +877,8 @@ scene {
                     grow = 1; gap = 2px
 
                     for (i, p) in params {
-                      slider {
-                        id = cfg[i]; bind = model[p.slot]
+                      lib_slider {
+                        id = cfg[i]; slot = model[p.slot]
                         label = p.label; unit = p.unit
                         range = 0 .. p.max
                       }
@@ -891,8 +895,8 @@ scene {
                   column {
                     grow = 1; justify = center
 
-                    response_slider {
-                      id = detent; bind = model.detent
+                    lib_response_slider {
+                      id = detent; slot = model.detent
                     }
                   }
                   text {
@@ -905,7 +909,7 @@ scene {
                   across; gap = 4px
 
                   for m in meters {
-                    stereo_meter {
+                    lib_stereo_meter {
                       label = m.label; accent = m.accent
                       left = m.left; right = m.right
                       top_down = m.down; marks = db_scale
@@ -932,17 +936,17 @@ scene {
                   lib_cell {
                     caption = "KEY"; w = 290px; gap = 2px
 
-                    slider {
-                      id = az; bind = model.az; label = "AZ"
+                    lib_slider {
+                      id = az; slot = model.az; label = "AZ"
                       unit = "deg"; range = -180 .. 180
                     }
-                    slider {
-                      id = elev; bind = model.elev
+                    lib_slider {
+                      id = elev; slot = model.elev
                       label = "EL"; unit = "deg"
                       range = 10 .. 90
                     }
-                    slider {
-                      id = key_i; bind = model.key_i
+                    lib_slider {
+                      id = key_i; slot = model.key_i
                       label = "LEVEL"; unit = "x"
                       range = 0 .. 2
                     }
@@ -960,23 +964,23 @@ scene {
                   lib_cell {
                     caption = "FILL AND TONE"; w = 290px; gap = 2px
 
-                    slider {
-                      id = amb_i; bind = model.amb_i
+                    lib_slider {
+                      id = amb_i; slot = model.amb_i
                       label = "AMB"; unit = "%"
                       range = 0 .. 50
                     }
-                    slider {
-                      id = exposure; bind = model.exposure
+                    lib_slider {
+                      id = exposure; slot = model.exposure
                       label = "EXP"; unit = "x"
                       range = 0 .. 2
                     }
-                    slider {
-                      id = spec_i; bind = model.spec_i
+                    lib_slider {
+                      id = spec_i; slot = model.spec_i
                       label = "SPEC"; unit = "x"
                       range = 0 .. 2
                     }
-                    slider {
-                      id = relief_i; bind = model.relief_i
+                    lib_slider {
+                      id = relief_i; slot = model.relief_i
                       label = "RELIEF"; unit = "x"
                       range = 0 .. 2
                     }
@@ -989,28 +993,28 @@ scene {
                   lib_cell {
                     caption = "OCCLUSION AND BLOOM"; grow = 1; gap = 2px
 
-                    slider {
-                      id = ao_i; bind = model.ao_i
+                    lib_slider {
+                      id = ao_i; slot = model.ao_i
                       label = "AO"; unit = "x"
                       range = 0 .. 1.5
                     }
-                    slider {
-                      id = ao_r; bind = model.ao_r
+                    lib_slider {
+                      id = ao_r; slot = model.ao_r
                       label = "AO R"; unit = "px"
                       range = 0 .. 8
                     }
-                    slider {
-                      id = bloom_i; bind = model.bloom_i
+                    lib_slider {
+                      id = bloom_i; slot = model.bloom_i
                       label = "BLOOM"; unit = "%"
                       range = 0 .. 50
                     }
-                    slider {
-                      id = bloom_t; bind = model.bloom_t
+                    lib_slider {
+                      id = bloom_t; slot = model.bloom_t
                       label = "THRESH"; unit = "x"
                       range = 0 .. 2
                     }
-                    slider {
-                      id = bloom_r; bind = model.bloom_r
+                    lib_slider {
+                      id = bloom_r; slot = model.bloom_r
                       label = "BLM R"; unit = "px"
                       range = 0 .. 48
                     }

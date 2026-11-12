@@ -17,6 +17,7 @@
 // writes the answers into the `para_*` slots.
 
 use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/slider.fui" as lib_slider
 use "../../../../uilib/switch.fui" as lib_switch
 use "../../../../uilib/bar.fui" as lib_bar
 use "../../../../uilib/cell.fui" as lib_cell
@@ -170,7 +171,7 @@ scene {
               gap = 16px; align = center
               column {
                 w = 260px
-                slider { id = weight; bind = model.weight; label = "WEIGHT"; range = 100 .. 900 }
+                lib_slider { id = weight; slot = model.weight; label = "WEIGHT"; range = 100 .. 900 }
               }
               text { content = "{specimen}"; size = 28px; face = mono; weight = specimen; finish = ink }
             }
@@ -249,7 +250,7 @@ scene {
               gap = 10px; align = center
               column {
                 w = 300px
-                slider { id = width; bind = model.width; label = "WIDTH"; unit = "px"; range = 80 .. 560 }
+                lib_slider { id = width; slot = model.width; label = "WIDTH"; unit = "px"; range = 80 .. 560 }
               }
               row {
                 gap = 4px

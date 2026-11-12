@@ -425,9 +425,10 @@ and `dim` describe the box and land on the node's `Relief`. See §3.4.
 
 **Relief** — `elevation` `profile` `dim`
 
-**Semantics** — `role` `label` `travel` `wheel` `strokable`, for a control
-assembled by hand rather than taken from the registry, plus `id` and `bind`,
-which are §3.6's. A `row`, `column` or `stack` also takes `value` and
+**Semantics** — `role` `label` `readout` `travel` `wheel` `strokable`, for a
+control assembled by hand rather than taken from the registry, plus `id` and
+`bind`, which are §3.6's. `readout` is what the control announces as its
+value, where the bare position would say too little. A `row`, `column` or `stack` also takes `value` and
 `alt_value`, which make it a button assembled by hand (§3.6).
 
 Not every element reads all of it, and which it reads is declared rather than

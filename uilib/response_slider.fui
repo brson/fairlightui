@@ -1,0 +1,71 @@
+// The detented response slider, the one the `response_slider` element builds
+// in Rust: a short track from FAST to SLOW with five detent dots along it.
+//
+//     use "../uilib/response_slider.fui" as lib_response_slider
+//     lib_response_slider { id = resp; slot = model.response }
+//
+// The slot holds 0 to 1. The control inside is `hit`, the travel the thumb
+// covers; the dots are `dot[0]` to `dot[4]`, nodes with ids rather than marks
+// painted on the track. It fills the width its caller gives it, 20px in from
+// each side, and is 40px tall.
+
+props {
+}
+
+model {
+  slot = 0.5
+}
+
+scene {
+  size = (200px, 40px)
+
+  column {
+    h = 40px; gap = 2px; padding = (20px, 0px, 20px, 0px); justify = center
+
+    stack {
+      h = 16px
+
+      // The groove, spanning the thumb's travel.
+      stack {
+        pin_x = (8px, 8px); h = 16px
+        stack {
+          at = (0px, 6px); w = 100pct; h = 4px; radius = 2px
+          finish = { albedo = theme.bg_inset.albedo }
+          elevation = -0.5px; profile = groove(1px)
+        }
+      }
+
+      for i in 0 .. 5 {
+        stack {
+          pin_x = (8px, 8px); h = 16px
+          stack {
+            id = dot[i]
+            at = (i / 4 * 100pct, 2px); size = (12px, 12px); margin = (-6px, 0px, 0px, 0px)
+            radius = 6px; finish = theme.bg_panel
+            elevation = 1px; profile = dome
+            stack { pin = 3px; radius = 3px; finish = { albedo = #878795 } }
+          }
+        }
+      }
+
+      // The control is the travel box rather than the thumb, as a slider's is.
+      stack {
+        id = hit; bind = model.slot; role = slider; label = "RESPONSE"; readout = fixed(model.slot, 2)
+        travel = horizontal(own); wheel = 0.01
+        pin_x = (8px, 8px); h = 16px
+
+        stack {
+          at = (model.slot * 100pct, 0px); size = (16px, 16px); margin = (-8px, 0px, 0px, 0px)
+          radius = 8px; finish = theme.accent_input * 0.4
+          elevation = 1px; profile = dome
+        }
+      }
+    }
+
+    stack {
+      h = 10px
+      text { content = "FAST"; at = (0px, 0px); size = 6px; weight = 700 }
+      text { content = "SLOW"; at = (0px, 0px); place_x = 1; size = 6px; weight = 700 }
+    }
+  }
+}

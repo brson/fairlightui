@@ -267,7 +267,7 @@ mod tests {
         let mut m = Mixer::new(path());
         let mut ui = Ui::new();
         let before = nums(&model(&m), "gain")[2];
-        let p = centre(&m, Id::new("gain").indexed(2));
+        let p = centre(&m, Id::new("gain[2]/hit"));
         let up = Point::new(p.x, p.y - 30.0);
         events(&mut m, &mut ui, [Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
         let after = nums(&model(&m), "gain")[2];
