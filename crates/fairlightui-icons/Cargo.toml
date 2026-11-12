@@ -1,0 +1,10 @@
+[package]
+name = "fairlightui-icons"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "The Lucide icon set as fairlightui paths"
+
+[dependencies]
+fairlightui-core = { path = "../fairlightui-core" }
