@@ -2,10 +2,16 @@
 // from its edges and `gap` apart. A tab row, a row of switches, a toolbar.
 //
 //     use "../uilib/bar.fui" as lib_bar
-//     lib_bar { h = 34px; for (i, name) in pages { lib_button { … } } }
+//     lib_bar { for (i, name) in pages { lib_button { … } } }
 //
-// It has no height of its own; the caller gives it one, and what is in it
-// sits across the middle unless `align` says otherwise.
+// It is as tall as the tallest thing in it, plus its padding, so what it holds
+// always fits: 38px around a button, 30px around a switch. A caller wanting it
+// taller gives it an `h`, and what is in it sits across the middle unless
+// `align` says otherwise.
+//
+// The bar is the row rather than a panel with a row pinned inside it, because
+// a pinned child gives its box no size: the bar would be as tall as its caller
+// guessed, and a guess 4px short hangs the buttons off its bottom edge.
 
 props {
   gap = 5px
@@ -13,10 +19,13 @@ props {
 }
 
 scene {
-  size = (400px, 34px)
+  size = (400px, 38px)
   finish = theme.bg_backdrop
 
-  panel {
-    row { pin = 5px; gap = gap; align = align; children }
+  // The panel's surface: its plastic, a pixel proud, with its bevel.
+  row {
+    padding = 5px; gap = gap; align = align
+    finish = theme.bg_panel; elevation = 1px; profile = bevel(2px)
+    children
   }
 }

@@ -228,3 +228,18 @@ fn a_bar_holds_a_row_across_its_middle() {
     assert_eq!((t[0].x, t[0].y), (5.0, 7.0), "5px in, and centred in 34");
     assert_eq!(t[1].x, 5.0 + 40.0 + 6.0);
 }
+
+#[test]
+fn a_bar_is_as_tall_as_what_it_holds() {
+    // The 20px tiles and 5px either side, with no height given: nothing in a
+    // bar can hang off its edge, because the bar is sized from what it holds.
+    let t = tiles_in("bar.fui", "lib_bar", &format!("lib_bar {{ {TWO_TILES} }}"));
+    assert_eq!((t[0].x, t[0].y), (5.0, 5.0));
+    let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+    let main = dir.path().join("main.fui");
+    let lib = format!("{}/../../uilib/bar.fui", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write(&main, format!("use \"{lib}\" as lib_bar\nscene {{ size = (300px, 120px)\ncolumn {{ w = 300px; lib_bar {{ {TWO_TILES} }} }}\n}}\n")).unwrap();
+    let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
+    let bar = drawn(&doc).cmds.iter().filter_map(|c| c.rect()).find(|r| r.w == 300.0).expect("the bar is drawn");
+    assert_eq!(bar.h, 30.0);
+}

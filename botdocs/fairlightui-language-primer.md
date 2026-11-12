@@ -1157,8 +1157,9 @@ widget, and `switch.fui` the `switch`, including when its caller places it.
 `cell.fui`, a caption over an inset panel of whatever the caller puts in it,
 stands in for no widget, and is held to the `cell` the Rust showcase built; its
 contents go down a column or, `across`, along a row, with `pad`, `gap`,
-`align` and `justify` for that box. `bar.fui` is a raised panel holding a row,
-which is what a tab row and a toolbar are.
+`align` and `justify` for that box. `bar.fui` is a raised row, which is what a
+tab row and a toolbar are; it is as tall as what it holds plus its padding, so
+its caller gives it no height.
 
 ---
 

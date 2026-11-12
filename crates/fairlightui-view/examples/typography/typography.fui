@@ -112,7 +112,7 @@ scene {
     pin = 12px; gap = 10px
 
     lib_bar {
-      h = 38px; gap = 6px
+      gap = 6px
       for (i, name) in pages {
         lib_button { id = page[i]; slot = model.page; value = i; label = name }
       }

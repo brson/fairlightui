@@ -2826,6 +2826,15 @@ the cell is an inset one with its caption above -- is gone, and its eleven
 groups are cells. That one did change the picture, on purpose: the two
 examples now look like one toolkit.
 
+The showcase's tab bar was 34px with 28px buttons in it, 5px in from each
+edge, so the buttons hung 4px past the bar's inner edge -- a number carried
+over from `showcase.rs`, which had the same bar. Typography's was 38px and
+fit. The cause was the bar's shape: a panel with a row pinned inside it, and a
+pinned child gives its box no size, so every caller guessed a height. The bar
+is the row itself now, with the panel's finish and bevel and 5px of padding,
+and is as tall as what it holds; none of its callers gives a height, and the
+two that were right come out the same.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

@@ -208,8 +208,6 @@ scene {
     // entire mechanism, and it is also what makes the current tab look
     // pressed, since a button lights when its slot already holds its value.
     lib_bar {
-      h = 34px; align = stretch
-
       for (i, name) in pages {
         lib_button { id = page[i]; slot = model.page; value = i; label = name }
       }
@@ -219,8 +217,6 @@ scene {
     // what says which way round it looks: a tab lights when its slot holds
     // its value, and a toggle whose payload is `not` its slot never does.
     lib_bar {
-      h = 30px
-
       text {
         content = "SHADING"; w = 52px; size = 7px; weight = 700
         tracking = 0.8px; valign = center
