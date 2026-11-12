@@ -900,7 +900,32 @@ fn text_takes_a_face_and_defaults_to_sans() {
 }
 
 #[test]
-fn a_face_outside_the_bundled_two_is_an_error() {
+fn emoji_in_content_reach_the_display_list_whole() {
+    // The text faces fall back to the emoji face when drawn, so all a
+    // document must do is carry the characters, joiners and all.
+    let doc = Document::parse(
+        "t.fui",
+        "scene { size = (400px, 100px); column {\n\
+            text { content = \"REC \u{1F534} \u{1F469}\u{200D}\u{1F4BB}\" }\n\
+            text { content = \"\u{1F680}\"; face = emoji }\n\
+        } }",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+    let texts: Vec<String> = s
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Text { spec, .. } => Some(spec.text.as_str().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["REC \u{1F534} \u{1F469}\u{200D}\u{1F4BB}", "\u{1F680}"]);
+}
+
+#[test]
+fn a_face_outside_the_bundled_ones_is_an_error() {
     let e = error(r#"scene { size = (10px, 10px); text { content = "x"; face = inter } }"#);
     assert!(e.contains("face"), "{e}");
     assert!(e.contains("mono"), "the message should say what is allowed: {e}");

@@ -321,7 +321,7 @@ pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between"];
 pub const TEXT_ALIGNS: &[&str] = &["left", "center", "right"];
 pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
-pub const FACES: &[&str] = &["sans", "mono"];
+pub const FACES: &[&str] = &["sans", "mono", "emoji"];
 pub const CAPS: &[&str] = &["butt", "round", "square"];
 pub const ROLES: &[&str] = &[
     "none",

@@ -20,9 +20,18 @@
 //! reversal — text input is out of MVP scope, so parley's editor is not needed
 //! yet, and the genuinely novel risk in this milestone is the shader rather
 //! than the layout. [`Shaper`] is the seam parley slots into.
+//!
+//! # Emoji
+//!
+//! A character the requested face lacks is looked up in the bundled emoji
+//! face instead, so a label can hold emoji with no markup. That face is the
+//! one place anything like shaping happens: its sequences -- flags, skin tones,
+//! zero-width-joined families -- are a single ligature lookup, applied in
+//! [`emoji`]. Each emoji is drawn as a stack of coloured glyph layers.
 
 pub mod atlas;
 pub mod bundled;
+pub mod emoji;
 pub mod outline;
 pub mod system;
 
@@ -104,6 +113,15 @@ impl Font {
         self.font_ref().charmap().map(ch)
     }
 
+    /// Every character the font maps, with its glyph, in code point order.
+    pub fn mappings(&self) -> Vec<(char, GlyphId)> {
+        self.font_ref()
+            .charmap()
+            .mappings()
+            .filter_map(|(cp, g)| char::from_u32(cp).map(|c| (c, g)))
+            .collect()
+    }
+
     /// Horizontal advance in ems.
     pub fn advance_em(&self, glyph: GlyphId) -> f32 {
         let f = self.font_ref();
@@ -118,6 +136,9 @@ impl Font {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PlacedGlyph {
     pub glyph: GlyphId,
+    /// The face `glyph` indexes into, which is the run's own face unless the
+    /// character fell back to another.
+    pub face: Face,
     /// Pen position of this glyph's origin, in logical pixels, relative to the
     /// run's origin. The baseline is at y = 0.
     pub x: f32,
@@ -134,7 +155,8 @@ pub struct ShapedRun {
     pub baseline: f32,
     pub height: f32,
     pub font_size: f32,
-    /// The face the glyph ids index into; ids from different faces collide.
+    /// The face that was asked for, whose line metrics the run uses. Each
+    /// glyph says which face it was actually found in.
     pub face: Face,
 }
 
@@ -221,12 +243,34 @@ impl MeasureCache {
 pub struct Shaper {
     pub sans: Font,
     pub mono: Font,
+    /// Always the bundled face: its ligatures and layers are read once for
+    /// the process, and a second emoji font would need its own.
+    pub emoji: Font,
+    pub emoji_tables: &'static emoji::EmojiTables,
     cache: MeasureCache,
 }
 
+/// Selectors and joiners that continue an emoji sequence. After an emoji they
+/// stay in the emoji face, or the ligature they belong to cannot form.
+fn continues_emoji(ch: char) -> bool {
+    matches!(ch,
+        '\u{200D}'                     // zero-width joiner
+        | '\u{FE0F}'                   // emoji presentation selector
+        | '\u{20E3}'                   // combining keycap
+        | '\u{1F3FB}'..='\u{1F3FF}'    // skin tones
+        | '\u{E0020}'..='\u{E007F}')   // tags, for subdivision flags
+}
+
 impl Shaper {
+    /// A shaper over two text faces, with the bundled emoji face behind both.
     pub fn new(sans: Font, mono: Font) -> Self {
-        Shaper { sans, mono, cache: MeasureCache::default() }
+        Shaper {
+            sans,
+            mono,
+            emoji: bundled::emoji(),
+            emoji_tables: bundled::emoji_tables(),
+            cache: MeasureCache::default(),
+        }
     }
 
     /// The font that sets `face`.
@@ -234,37 +278,102 @@ impl Shaper {
         match face {
             Face::Sans => &self.sans,
             Face::Mono => &self.mono,
+            Face::Emoji => &self.emoji,
         }
+    }
+
+    /// Which face draws each character, and with which glyph.
+    ///
+    /// The requested face first and the emoji face second, except where the
+    /// text asks for the emoji form: a character followed by U+FE0F, anything
+    /// continuing an emoji sequence, and everything in [`Face::Emoji`]. A
+    /// character neither face has is dropped. Emoji sequences are then joined
+    /// into their ligatures, and a presentation selector left over -- one the
+    /// font had no ligature for -- is dropped, since it only ever chose a form.
+    fn resolve(&self, primary: Face, text: &str) -> Vec<(Face, GlyphId)> {
+        let text_face = match primary {
+            Face::Mono => Face::Mono,
+            Face::Sans | Face::Emoji => Face::Sans,
+        };
+        let primary_ref = self.font(text_face).font_ref();
+        let emoji_ref = self.emoji.font_ref();
+        let (text_map, emoji_map) = (primary_ref.charmap(), emoji_ref.charmap());
+
+        let chars: Vec<char> = text.chars().collect();
+        let mut items: Vec<(Face, GlyphId, char)> = Vec::with_capacity(chars.len());
+        for (i, &ch) in chars.iter().enumerate() {
+            let after_emoji = items.last().is_some_and(|&(f, _, prev)| {
+                f == Face::Emoji && (continues_emoji(ch) || prev == '\u{200D}')
+            });
+            let wants_emoji = primary == Face::Emoji
+                || after_emoji
+                || chars.get(i + 1) == Some(&'\u{FE0F}');
+            let order = if wants_emoji { [Face::Emoji, text_face] } else { [text_face, Face::Emoji] };
+            let found = order.into_iter().find_map(|face| {
+                let map = if face == Face::Emoji { &emoji_map } else { &text_map };
+                map.map(ch).map(|g| (face, g, ch))
+            });
+            items.extend(found);
+        }
+
+        let mut out = Vec::with_capacity(items.len());
+        let mut k = 0;
+        while k < items.len() {
+            if items[k].0 != Face::Emoji {
+                out.push((items[k].0, items[k].1));
+                k += 1;
+                continue;
+            }
+            let end = items[k..].iter().position(|it| it.0 != Face::Emoji).map_or(items.len(), |n| k + n);
+            let mut glyphs: Vec<GlyphId> = items[k..end].iter().map(|it| it.1).collect();
+            let spans = self.emoji_tables.ligate(&mut glyphs);
+            let mut at = k;
+            for (g, span) in glyphs.into_iter().zip(spans) {
+                let lone_selector = span == 1 && matches!(items[at].2, '\u{FE00}'..='\u{FE0F}');
+                if !lone_selector {
+                    out.push((Face::Emoji, g));
+                }
+                at += span;
+            }
+            k = end;
+        }
+        out
     }
 
     pub fn shape(&self, spec: &TextSpec) -> ShapedRun {
         let size = spec.font.size;
-        let mut glyphs = Vec::with_capacity(spec.text.len());
-        let mut pen = 0.0f32;
-        let mut first = true;
+        let face = spec.font.face;
+        // The line is the text face's even for `Face::Emoji`, whose own
+        // ascent and descent are for pictures rather than for lines of type,
+        // so that swapping a face never moves a baseline.
+        let font = match face {
+            Face::Mono => &self.mono,
+            Face::Sans | Face::Emoji => &self.sans,
+        };
 
-        // Parse the font once for the whole run.
+        // Parse each font once for the whole run.
         //
         // `Font::glyph_for` and `Font::advance_em` each build a `FontRef` from
         // the raw bytes, so going through them per character re-parsed the
         // table directory twice per glyph. That was about half of layout, and
         // layout is 94% of a frame. The charmap and metrics views are cheap to
         // hold and valid for the whole run.
-        let face = spec.font.face;
-        let font = self.font(face);
-        let f = font.font_ref();
-        let charmap = f.charmap();
-        let metrics = f.glyph_metrics(SkSize::unscaled(), LocationRef::default());
-        let upem = font.units_per_em();
+        let (text_ref, emoji_ref) = (font.font_ref(), self.emoji.font_ref());
+        let metrics = [
+            (font.units_per_em(), text_ref.glyph_metrics(SkSize::unscaled(), LocationRef::default())),
+            (self.emoji.units_per_em(), emoji_ref.glyph_metrics(SkSize::unscaled(), LocationRef::default())),
+        ];
 
-        for ch in spec.text.chars() {
-            if !first {
+        let resolved = self.resolve(face, spec.text.as_str());
+        let mut glyphs = Vec::with_capacity(resolved.len());
+        let mut pen = 0.0f32;
+        for (k, (gface, gid)) in resolved.into_iter().enumerate() {
+            if k > 0 {
                 pen += spec.font.letter_spacing;
             }
-            first = false;
-            let Some(gid) = charmap.map(ch) else { continue };
-            glyphs.push(PlacedGlyph { glyph: gid, x: pen, y: 0.0 });
-            pen += metrics.advance_width(gid).unwrap_or(0.0) / upem * size;
+            glyphs.push(PlacedGlyph { glyph: gid, face: gface, x: pen, y: 0.0 });
+            let (upem, m) = &metrics[usize::from(gface == Face::Emoji)];
+            pen += m.advance_width(gid).unwrap_or(0.0) / upem * size;
         }
         ShapedRun {
             glyphs,
@@ -530,6 +639,73 @@ mod tests {
         let full = s.shape(&spec);
         let e = s.shape_elided(&spec, 40.0);
         assert_eq!((e.baseline, e.height, e.font_size), (full.baseline, full.height, full.font_size));
+    }
+
+    fn faces(text: &'static str, face: Face) -> Vec<Face> {
+        crate::bundled::shaper()
+            .shape(&TextSpec::new(text, SpecFont::new(12.0).face(face)))
+            .glyphs
+            .iter()
+            .map(|g| g.face)
+            .collect()
+    }
+
+    #[test]
+    fn a_character_the_face_lacks_falls_back_to_emoji() {
+        assert_eq!(faces("A\u{1F3B5}B", Face::Sans), [Face::Sans, Face::Emoji, Face::Sans]);
+        assert_eq!(faces("A\u{1F3B5}B", Face::Mono), [Face::Mono, Face::Emoji, Face::Mono]);
+    }
+
+    #[test]
+    fn an_emoji_has_the_width_the_emoji_face_gives_it() {
+        let mut s = crate::bundled::shaper();
+        let one = s.measure(&TextSpec::new("\u{1F3B5}", SpecFont::new(20.0)), None).w;
+        let two = s.measure(&TextSpec::new("\u{1F3B5}\u{1F3B5}", SpecFont::new(20.0)), None).w;
+        assert!(one > 15.0, "an emoji is about an em wide: {one}");
+        assert!((two - one * 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_presentation_selector_picks_the_emoji_form_and_then_vanishes() {
+        // Roboto has a heart suit of its own. Followed by U+FE0F, the emoji
+        // is meant, and the selector must not leave a glyph behind.
+        let s = crate::bundled::shaper();
+        let plain = s.shape(&TextSpec::new("\u{2764}", SpecFont::new(12.0)));
+        let asked = s.shape(&TextSpec::new("\u{2764}\u{FE0F}", SpecFont::new(12.0)));
+        assert_eq!(asked.glyphs.len(), 1, "{:?}", asked.glyphs);
+        assert_eq!(asked.glyphs[0].face, Face::Emoji);
+        if crate::bundled::sans().glyph_for('\u{2764}').is_some() {
+            assert_eq!(plain.glyphs[0].face, Face::Sans);
+        }
+    }
+
+    #[test]
+    fn the_emoji_face_draws_a_digit_as_an_emoji() {
+        // A keycap: digit, selector, combining keycap. One picture.
+        let run = crate::bundled::shaper()
+            .shape(&TextSpec::new("1\u{FE0F}\u{20E3}", SpecFont::new(12.0)));
+        assert_eq!(run.glyphs.len(), 1, "{:?}", run.glyphs);
+        assert_eq!(run.glyphs[0].face, Face::Emoji);
+        assert_eq!(faces("1", Face::Sans), [Face::Sans]);
+    }
+
+    #[test]
+    fn a_joined_sequence_is_one_glyph_inside_a_label() {
+        // A woman, a joiner and a laptop: one technologist, between text.
+        let f = faces("A\u{1F469}\u{200D}\u{1F4BB}B", Face::Sans);
+        assert_eq!(f, [Face::Sans, Face::Emoji, Face::Sans]);
+        // A flag between two words.
+        let f = faces("go \u{1F1EF}\u{1F1F5} go", Face::Sans);
+        assert_eq!(f.iter().filter(|f| **f == Face::Emoji).count(), 1, "{f:?}");
+    }
+
+    #[test]
+    fn the_emoji_face_keeps_the_text_faces_line() {
+        // A face change must not move a baseline.
+        let s = crate::bundled::shaper();
+        let sans = s.shape(&TextSpec::new("x", SpecFont::new(12.0)));
+        let emoji = s.shape(&TextSpec::new("x", SpecFont::new(12.0).face(Face::Emoji)));
+        assert_eq!((sans.baseline, sans.height), (emoji.baseline, emoji.height));
     }
 
     #[test]

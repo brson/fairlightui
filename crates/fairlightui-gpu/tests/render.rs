@@ -923,6 +923,7 @@ fn text_scene(s: &str, size: f32) -> Option<(DisplayList, fairlightui_gpu::Glyph
                     bounds: p.bounds,
                     first_curve: p.first_curve,
                     curve_count: p.curve_count,
+                    color: p.color,
                 })
                 .collect(),
         },
@@ -1252,6 +1253,7 @@ fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
                 bounds: [0.1, 0.1, 0.6, 0.6],
                 first_curve: 0,
                 curve_count: 4,
+                color: None,
             }],
         };
         let mats = materials();
@@ -1303,6 +1305,18 @@ fn bar_glyph(y0: f32, y1: f32) -> Vec<[f32; 6]> {
 
 /// Render one glyph of `curves` at `size`, with its origin at `origin`.
 fn shoot_glyph(r: &mut Renderer, curves: Vec<[f32; 6]>, bounds: [f32; 4], size: f32, origin: [f32; 2]) -> Image {
+    shoot_glyph_in(r, curves, bounds, size, origin, None)
+}
+
+/// The same, with the glyph's own colour, as one layer of an emoji has.
+fn shoot_glyph_in(
+    r: &mut Renderer,
+    curves: Vec<[f32; 6]>,
+    bounds: [f32; 4],
+    size: f32,
+    origin: [f32; 2],
+    color: Option<Color>,
+) -> Image {
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
         b.leaf(Node::text(
@@ -1325,6 +1339,7 @@ fn shoot_glyph(r: &mut Renderer, curves: Vec<[f32; 6]>, bounds: [f32; 4], size: 
             bounds,
             first_curve: 0,
             curve_count: count,
+            color,
         }],
     };
     let mats = materials();
@@ -1341,6 +1356,22 @@ fn shoot_glyph(r: &mut Renderer, curves: Vec<[f32; 6]>, bounds: [f32; 4], size: 
         W,
         H,
     )
+}
+
+#[test]
+fn a_glyph_with_its_own_colour_is_drawn_in_it_and_not_the_texts() {
+    // An emoji layer: the text command says white, the placement says red.
+    gpu_test!(r, {
+        let bar = || bar_glyph(0.1, 0.9);
+        let bounds = [0.1, 0.1, 0.9, 0.9];
+        let plain = shoot_glyph(&mut r, bar(), bounds, 40.0, [10.0, 50.0]);
+        let red = shoot_glyph_in(&mut r, bar(), bounds, 40.0, [10.0, 50.0], Some(Color::hex(0xff0000)));
+        let (p, q) = (pixel(&plain, 30, 30), pixel(&red, 30, 30));
+        assert!(p[3] > 200 && q[3] > 200, "the bar did not draw: {p:?} {q:?}");
+        assert!(p[0].abs_diff(p[1]) < 10, "the text's own colour is white: {p:?}");
+        // Lit, so the sheen lifts green and blue off zero; the ratio is the test.
+        assert!(q[0] > 100 && q[0] > q[1] * 4 && q[0] > q[2] * 4, "the layer's red did not reach the pixel: {q:?}");
+    });
 }
 
 /// Total coverage, as a stand-in for how much of the shape survived.

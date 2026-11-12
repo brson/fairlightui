@@ -1,4 +1,5 @@
-//! The fonts that ship with the toolkit: one proportional, one fixed-width.
+//! The fonts that ship with the toolkit: one proportional, one fixed-width,
+//! and one of colour emoji that the other two fall back to.
 //!
 //! This is the default, and system fonts are the opt-in ([`crate::system`]).
 //! The reason is not convenience, it is reproducibility: **layout is computed
@@ -12,6 +13,7 @@
 
 use std::sync::OnceLock;
 
+use crate::emoji::EmojiTables;
 use crate::{Font, Shaper};
 
 /// Roboto Regular, Apache-2.0. See `fonts/README.md`.
@@ -19,6 +21,10 @@ pub const SANS_BYTES: &[u8] = include_bytes!("../fonts/Roboto-Regular.ttf");
 
 /// Roboto Mono Regular, OFL-1.1. See `fonts/README.md`.
 pub const MONO_BYTES: &[u8] = include_bytes!("../fonts/RobotoMono-Regular.ttf");
+
+/// Twemoji 14.0.1 as Mozilla's COLRv0 build, CC-BY-4.0 artwork. See
+/// `fonts/README.md`.
+pub const EMOJI_BYTES: &[u8] = include_bytes!("../fonts/Twemoji.Mozilla.ttf");
 
 /// The bundled proportional face.
 ///
@@ -44,6 +50,23 @@ pub fn mono() -> Font {
     .clone()
 }
 
+/// The bundled emoji face.
+///
+/// Parsed once and shared, like [`sans`].
+pub fn emoji() -> Font {
+    static FONT: OnceLock<Font> = OnceLock::new();
+    FONT.get_or_init(|| {
+        Font::from_bytes(EMOJI_BYTES.to_vec()).expect("the bundled font is checked by a test")
+    })
+    .clone()
+}
+
+/// The emoji face's colour layers and ligatures, read once.
+pub fn emoji_tables() -> &'static EmojiTables {
+    static TABLES: OnceLock<EmojiTables> = OnceLock::new();
+    TABLES.get_or_init(|| EmojiTables::read(&emoji()))
+}
+
 /// A shaper over [`sans`] and [`mono`], for measuring during layout.
 pub fn shaper() -> Shaper {
     Shaper::new(sans(), mono())
@@ -55,6 +78,7 @@ pub fn shaper() -> Shaper {
 pub fn is_valid() -> bool {
     Font::from_bytes(SANS_BYTES.to_vec()).is_some()
         && Font::from_bytes(MONO_BYTES.to_vec()).is_some()
+        && Font::from_bytes(EMOJI_BYTES.to_vec()).is_some()
 }
 
 #[cfg(test)]

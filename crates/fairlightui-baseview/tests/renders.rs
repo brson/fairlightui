@@ -76,6 +76,7 @@ fn atlas_for(list: &fairlightui_core::display::DisplayList) -> fairlightui_gpu::
                 bounds: p.bounds,
                 first_curve: p.first_curve,
                 curve_count: p.curve_count,
+                color: p.color,
             })
             .collect(),
     }

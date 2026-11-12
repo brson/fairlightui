@@ -54,6 +54,10 @@ pub struct GlyphPlacement {
     pub bounds: [f32; 4],
     pub first_curve: u32,
     pub curve_count: u32,
+    /// This glyph's own albedo, for one layer of a colour emoji; `None` takes
+    /// the text command's. Only the paint: the material, relief and emission
+    /// stay the command's, so an emoji in an engraved label is engraved.
+    pub color: Option<Color>,
 }
 
 /// Everything the renderer needs that is not the display list.
@@ -597,6 +601,12 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
         if region.intersect(&rect).is_empty() {
             continue;
         }
+        // A layer's own alpha is coverage within the picture, and the text's
+        // alpha still fades the whole of it.
+        let color = match g.color {
+            Some(c) => [c.r, c.g, c.b, c.a * color[3]],
+            None => color,
+        };
         out.push(GlyphInst {
             rect: [rect.x, rect.y, rect.w, rect.h],
             origin: [g.origin[0], g.origin[1], s, 0.0],

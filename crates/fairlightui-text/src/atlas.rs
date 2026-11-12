@@ -4,6 +4,7 @@
 //! crate knows nothing about wgpu. What crosses between them is a flat list of
 //! quadratics and where each glyph sits.
 
+use fairlightui_core::color::Color;
 use fairlightui_core::display::{Cmd, DisplayList};
 use fairlightui_core::text::{Overflow, TextAlign, TextValign};
 
@@ -18,6 +19,9 @@ pub struct Placement {
     pub bounds: [f32; 4],
     pub first_curve: u32,
     pub curve_count: u32,
+    /// The glyph's own albedo, for a layer of a colour emoji. `None` is the
+    /// text command's finish, which is every other glyph.
+    pub color: Option<Color>,
 }
 
 /// Curves plus placements for every `Cmd::Text` in a display list.
@@ -62,18 +66,31 @@ pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
         };
 
         for g in &run.glyphs {
-            let r = outlines.insert(shaper.font(run.face), run.face, g.glyph);
-            if r.is_empty() {
-                continue;
+            let origin = [x + g.x, baseline + g.y];
+            let mut place = |glyph, color| {
+                let r = outlines.insert(shaper.font(g.face), g.face, glyph);
+                if !r.is_empty() {
+                    placements.push(Placement {
+                        cmd: i as u32,
+                        origin,
+                        font_size: run.font_size,
+                        bounds: r.bounds,
+                        first_curve: r.start,
+                        curve_count: r.count,
+                        color,
+                    });
+                }
+            };
+            // A colour emoji is its layers, bottom first, so that each is
+            // drawn over the one before. The base glyph has no outline.
+            match (g.face, shaper.emoji_tables.layers(g.glyph)) {
+                (fairlightui_core::text::Face::Emoji, Some(layers)) => {
+                    for l in layers {
+                        place(l.glyph, l.color);
+                    }
+                }
+                _ => place(g.glyph, None),
             }
-            placements.push(Placement {
-                cmd: i as u32,
-                origin: [x + g.x, baseline + g.y],
-                font_size: run.font_size,
-                bounds: r.bounds,
-                first_curve: r.start,
-                curve_count: r.count,
-            });
         }
     }
 
@@ -206,6 +223,32 @@ mod tests {
         };
         assert!(right(&elided) < 40.0, "elided run ran past its cell: {}", right(&elided));
         assert!(right(&clipped) > 40.0, "the clipped run should overrun, or this proves nothing");
+    }
+
+    #[test]
+    fn an_emoji_in_a_label_is_drawn_as_coloured_layers() {
+        let s = shaper();
+        let a = build(&list_with("GO \u{1F680}", TextAlign::Left), &s);
+        let (text, layers): (Vec<&Placement>, Vec<&Placement>) =
+            a.placements.iter().partition(|p| p.color.is_none());
+        assert_eq!(text.len(), 2, "G and O keep the label's colour");
+        assert!(layers.len() >= 2, "the rocket should be several layers: {}", layers.len());
+        // All the layers of one emoji share an origin, after the text.
+        let o = layers[0].origin;
+        assert!(layers.iter().all(|p| p.origin == o));
+        assert!(o[0] > text[1].origin[0]);
+    }
+
+    #[test]
+    fn layers_are_drawn_in_the_fonts_order() {
+        // Bottom first: the order of the placements is the paint order.
+        let s = shaper();
+        let a = build(&list_with("\u{1F600}", TextAlign::Left), &s);
+        let emoji = crate::bundled::emoji();
+        let tables = crate::bundled::emoji_tables();
+        let want: Vec<_> = tables.layers(emoji.glyph_for('\u{1F600}').unwrap()).unwrap().iter().map(|l| l.color).collect();
+        let got: Vec<_> = a.placements.iter().map(|p| p.color).collect();
+        assert_eq!(got, want);
     }
 
     #[test]

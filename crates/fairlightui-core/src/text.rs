@@ -135,6 +135,14 @@ pub enum Face {
     Sans,
     /// Fixed-width: every character has the same advance.
     Mono,
+    /// Colour emoji, with every other character set in [`Face::Sans`].
+    ///
+    /// Sans and mono text fall back to this face for any character they do
+    /// not have, so emoji need no face of their own to appear in a label.
+    /// Asking for it outright matters only for the characters that have both
+    /// a text and an emoji form -- digits, `#`, `©`, `↔` -- which it draws as
+    /// emoji.
+    Emoji,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]

@@ -23,6 +23,7 @@ pub fn atlas_for(list: &DisplayList) -> GlyphAtlas {
                 bounds: p.bounds,
                 first_curve: p.first_curve,
                 curve_count: p.curve_count,
+                color: p.color,
             })
             .collect(),
     }

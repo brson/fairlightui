@@ -995,6 +995,7 @@ impl Props {
         match self.setting(name) {
             "sans" => Face::Sans,
             "mono" => Face::Mono,
+            "emoji" => Face::Emoji,
             other => unreachable!("`{other}` passed `Want::OneOf(FACES)`"),
         }
     }

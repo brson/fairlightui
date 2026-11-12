@@ -59,6 +59,7 @@ fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
                 bounds: p.bounds,
                 first_curve: p.first_curve,
                 curve_count: p.curve_count,
+                color: p.color,
             })
             .collect(),
     };

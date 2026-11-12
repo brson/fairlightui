@@ -358,9 +358,13 @@ path { d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
 columns { data = model.waveform; finish = theme.text_label }
 ```
 
-`text` is set in one of two faces that ship with the toolkit: `face = sans`
+`text` is set in one of the faces that ship with the toolkit: `face = sans`
 (the default, proportional) or `face = mono` (fixed-width, for readouts and
-anything that should line up in columns). There is no family name to give,
+anything that should line up in columns). Either falls back to a bundled
+colour emoji face for any character it lacks, so an emoji typed into
+`content` draws the picture with no markup.
+`face = emoji` asks for the emoji form of the characters that have both, such
+as digits and `©`. There is no family name to give,
 because layout is computed from font metrics and a face resolved from the
 machine's installed fonts would lay out differently on every machine.
 

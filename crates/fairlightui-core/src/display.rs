@@ -366,6 +366,7 @@ impl DisplayList {
                         match spec.font.face {
                             Face::Sans => "",
                             Face::Mono => " mono",
+                            Face::Emoji => " emoji",
                         },
                         finish_str(finish),
                         phys_str(physical),

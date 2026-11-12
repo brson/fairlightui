@@ -268,7 +268,7 @@ error naming the property, and a unit in a bare-number position — `grow = 1px`
 | element | its own properties |
 | --- | --- |
 | `row`, `column`, `stack` | `value`, `alt_value`: a click's payloads, which make a box a button (§9) |
-| `text` | `content`; `size` (type, default 12px), `weight` (400), `tracking` (0px), `align` (`left` `center` `right`, default `left`), `valign` (`top` `center` `bottom`, default `top`), `face` (`sans` `mono`, default `sans`) |
+| `text` | `content`; `size` (type, default 12px), `weight` (400), `tracking` (0px), `align` (`left` `center` `right`, default `left`), `valign` (`top` `center` `bottom`, default `top`), `face` (`sans` `mono` `emoji`, default `sans`; emoji fall back from either text face on their own) |
 | `path` | `d`, `fill`, `stroke = (width, finish)`, `cap` (`butt` `round` `square`, default `butt`). Needs a fill, a stroke, or both |
 | `columns` | `data` |
 | `panel` | `inset` (flag) |
