@@ -1,0 +1,139 @@
+// A four-channel mixer: four strips and a master bus.
+//
+//     cargo run -p fairlightui-view --example mixer
+//
+// Everything you can touch is here, and so is everything it holds: the
+// faders, pans and mutes are slots of this document's model, written by the
+// controls bound to them with no Rust in between. What the document cannot
+// say is the signal. `main.rs` stands in for an audio engine, and before each
+// frame it reads those slots and writes back what each channel and the bus are
+// sending, and whether the bus is clipping. So a drag has a visible
+// consequence somewhere other than the control being dragged.
+//
+// The document is reloaded when it is saved, and keeps the faders where they
+// were.
+
+model {
+  gain = [0.8, 0.65, 0.5, 0.72]
+  pan = [0.5, 0.5, 0.3, 0.7]
+  muted = [false, false, false, false]
+  master = 0.75
+
+  // Written by the engine every frame; these are only what is drawn before it
+  // has run.
+  left = [0, 0, 0, 0]
+  right = [0, 0, 0, 0]
+  bus_left = 0
+  bus_right = 0
+  clipping = false
+}
+
+let strips = [
+  { name = "DRUMS", accent = theme.accent_input  }
+  { name = "BASS",  accent = theme.accent_output }
+  { name = "KEYS",  accent = theme.accent_input  }
+  { name = "VOX",   accent = theme.accent_output }
+]
+
+let bus_scale = [
+  { text = "0",   at = 0.0  }
+  { text = "-12", at = 0.35 }
+  { text = "-24", at = 0.6  }
+  { text = "-48", at = 1.0  }
+]
+
+scene {
+  size = (774px, 400px)
+  finish = theme.bg_backdrop
+
+  row {
+    w = 774px; h = 400px; gap = 1px
+    clip
+    finish = theme.bg
+
+    for (i, s) in strips {
+      panel {
+        w = 150px
+        column {
+          pin = 0px; padding = 8px; gap = 6px; justify = center
+
+          heading { content = s.name; size = 8px }
+
+          row {
+            justify = center
+            knob {
+              id = gain[i]; bind = model.gain[i]
+              label = "GAIN"; accent = s.accent
+              size = 64px; range = -60db .. 12db
+            }
+          }
+
+          // Muting is a gain of zero rather than a hidden meter: an audio UI
+          // should show the signal it is throwing away.
+          row {
+            h = 120px; gap = 3px; justify = center
+            meter { accent = s.accent; level = model.left[i]; width = 16px }
+            meter { accent = s.accent; level = model.right[i]; width = 16px }
+          }
+
+          slider { id = pan[i]; bind = model.pan[i]; label = "PAN"; range = -100 .. 100 }
+
+          row {
+            justify = center
+            button {
+              id = mute[i]; bind = model.muted[i]; label = "MUTE"
+              value = not model.muted[i]; active = model.muted[i]
+            }
+          }
+        }
+      }
+    }
+
+    panel {
+      w = 170px
+      column {
+        pin = 0px; padding = 8px; gap = 6px; justify = center
+
+        heading { content = "MASTER"; size = 8px }
+
+        row {
+          h = 180px
+          stereo_meter {
+            label = "BUS"; accent = theme.accent_output
+            left = model.bus_left; right = model.bus_right
+            marks = bus_scale
+          }
+        }
+
+        // A lamp, not a coloured rectangle. Off is the idle drive, 0.5, and
+        // still a tinted window rather than nothing; clipping is the alarm
+        // drive, 12. The accent is lit at 6, so those are a twelfth and twice.
+        row {
+          justify = center
+          stack {
+            size = (46px, 12px); radius = 3px
+            finish = theme.accent_gr * (if model.clipping { 2 } else { 1 / 12 })
+            elevation = 1px; profile = bevel(1px)
+          }
+        }
+
+        row {
+          justify = center
+          knob {
+            id = master; bind = model.master
+            label = "OUT"; accent = theme.accent_output
+            size = 64px; range = -60db .. 6db
+          }
+        }
+
+        row {
+          justify = center
+          button {
+            id = clear; bind = model.muted; label = "UNMUTE"
+            value = fill(false, 4); active = false
+          }
+        }
+      }
+    }
+  }
+}

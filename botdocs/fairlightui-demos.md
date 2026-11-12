@@ -101,8 +101,16 @@ Five worked examples:
   `GLYPHS_PAGE=3`, `GLYPHS_PICK=settings` (or a code point in hex, `1f680`)
   and `GLYPHS_FINISH=3` pick the starting state for `--png`. Why these two
   libraries is `botdocs/report-icons-and-emoji.md`.
-- **`examples/mixer.rs`** -- four channel strips and a master bus, with the
-  meters driven by the model rather than by the clock.
+- **`examples/mixer/`** -- four channel strips and a master bus, with the
+  meters driven by the model rather than by the clock. `mixer.fui` is the
+  whole of the UI and owns the controls' state; `main.rs` hosts it and is the
+  stand-in audio engine, reading the faders, pans and mutes from the
+  document's model before each frame and writing back the channel and bus
+  levels and whether the bus clips. It has no controller: a host may write a
+  document's model directly, which is the simplest shape for a value that
+  changes every frame rather than in answer to a slot. A saved document
+  reloads with the settings kept, by copying the old model's slots into the
+  new one. Its unit tests run with the suite.
 - **`examples/nonogram/`** -- a 10x10 or 5x5 nonogram with a generated puzzle
   per game, and the third shape a demo can take: Rust for what a document
   cannot say, a `.fui` for everything drawn. `pattern.rs` draws grids of the
@@ -167,7 +175,7 @@ Four rules the trait encodes:
   `&mut self` because `scene` cannot write, so an app that wants a button to
   sink keeps `pressed` and passes `pressed == Some(id)` to
   `toolbar_button(b, id, text, active, pressed, scale)`. The default ignores
-  both, and the showcase and the mixer still pass `false`.
+  both, and the Rust showcase still passes `false`.
 - **A right click is an intent of its own.** A secondary press and release on
   a control that takes `Activate` is `Action::AltActivate`, and what it means
   is the application's; ignoring it is what a plain button should do. A

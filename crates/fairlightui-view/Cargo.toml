@@ -29,3 +29,7 @@ rmx.workspace = true
 [[example]]
 name = "nonogram"
 test = true
+
+[[example]]
+name = "mixer"
+test = true
