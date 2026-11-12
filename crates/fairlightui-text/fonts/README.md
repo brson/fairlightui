@@ -2,27 +2,38 @@
 
 ## Roboto-Regular.ttf
 
-Copyright the Roboto Project Authors, licensed under the Apache License 2.0.
+Roboto 3.016, copyright 2011 the Roboto Project Authors, licensed under the
+SIL Open Font License 1.1. The licence text is `Roboto-OFL.txt`, which must
+travel with any binary that embeds the font.
 
-Upstream: <https://github.com/googlefonts/roboto>
+Upstream: <https://github.com/googlefonts/roboto-3-classic>, release v3.016
+(tag commit `5166f3d07889bf7d3732fb72e09623d7e52f862b`), the file
+`unhinted/static/Roboto-Regular.ttf` from `Roboto_v3.016.zip`. SHA-256
+`39548fd9d6250717a5fcfe00b1b0ade234c1f5be8a40818c37e995c13c844df1`.
 
-Apache-2.0 is one of this crate's own licences, so redistribution adds no new
-obligation beyond attribution, which this file provides. Section 4(d) of the
-licence requires that this notice travel with any binary that embeds the font.
+Unhinted because outlines are rasterized analytically and never hinted, so
+hinting tables would only be bytes. Static rather than variable, like Roboto
+Mono, so it loads exactly as before; nothing here sets a weight yet.
 
-### Why a copy rather than a reference
+### What changed from the 2013 face
 
-`crates/synth4-wt-app/ui/fonts/` holds the same file for the Slint UI. The
-duplication is deliberate: fairlightui must not depend on synth4 in any
-direction, because it is leaving this repository. When it does, it takes its
-font with it.
+This replaced Roboto 1.100141 (2013, Apache-2.0), which the Slint UIs had used.
+The newer face has GDEF, mark and mark-to-mark positioning, a much fuller
+kerning table (the old one had no A-V pair), `tnum`, small caps, fractions and
+stylistic sets, and 2796 code points against 876. It is 397 KB against 145 KB.
+
+Two things move. The licence is now OFL-1.1, Roboto having changed licence with
+version 3, so like Roboto Mono it is not under one of this crate's own licences:
+it may be bundled and redistributed with software, with the licence and notice
+alongside, and a modified version may not be called "Roboto". And the line is
+shorter: `hhea` ascent and descent are 1900 and -500 units against 2146 and
+-555, so a line of text is about 11% less tall and its box with it.
 
 ### Why this font
 
-It is what the existing UIs already use, so ported screens keep their look, and
-its digits are the same width to within one unit at 2048 per em -- numeric
-readouts do not jitter as values animate, without needing a shaper to apply
-OpenType `tnum`.
+It is what the existing UIs already used, so ported screens keep their look,
+and its digits all have the same advance -- numeric readouts do not jitter as
+values animate, without asking the shaper for `tnum`.
 
 ## RobotoMono-Regular.ttf
 
@@ -70,5 +81,5 @@ from jdecked/twemoji's SVGs with `nanoemoji` is the upgrade route.
 
 The full faces ship, including coverage no UI here uses. Subsetting the text
 faces to Latin-1 would cut them by roughly three quarters, but that is a build
-step, and 270 KB is not yet worth one. The emoji face is 1.4 MB and is the
+step, and 520 KB is not yet worth one. The emoji face is 1.4 MB and is the
 largest thing in the crate.

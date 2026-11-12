@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use crate::emoji::EmojiTables;
 use crate::{Font, Shaper};
 
-/// Roboto Regular, Apache-2.0. See `fonts/README.md`.
+/// Roboto 3.016 Regular, OFL-1.1. See `fonts/README.md`.
 pub const SANS_BYTES: &[u8] = include_bytes!("../fonts/Roboto-Regular.ttf");
 
 /// Roboto Mono Regular, OFL-1.1. See `fonts/README.md`.
@@ -174,7 +174,8 @@ mod tests {
         let mut s = shaper();
         use fairlightui_core::text::TextMeasure;
         let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0)), None);
-        assert!((size.w - 28.60).abs() < 0.05, "width drifted: {}", size.w);
+        // Roboto 3.016, kerned: R-A and A-T both close up.
+        assert!((size.w - 27.62).abs() < 0.05, "width drifted: {}", size.w);
         let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0).face(Face::Mono)), None);
         assert!((size.w - 30.00).abs() < 0.05, "mono width drifted: {}", size.w);
     }

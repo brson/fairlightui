@@ -434,8 +434,10 @@ for text input, once its font stack catches up.
 
 ## The font ships with the toolkit
 
-`crates/fairlightui-text/fonts/Roboto-Regular.ttf`, 145 KB, Apache-2.0, the
-same face the Slint UIs already use. `bundled::sans()` is the default and it is
+`crates/fairlightui-text/fonts/Roboto-Regular.ttf`, the face the Slint UIs
+already use: first Roboto 1.100141 (2013, 145 KB, Apache-2.0), since replaced
+by Roboto 3.016 (397 KB, OFL-1.1), which has the kerning, mark positioning and
+GDEF the older build lacked. `fonts/README.md` has what changed. `bundled::sans()` is the default and it is
 infallible. `system::find_font()` still exists but is opt-in.
 
 The reason is not convenience. **Layout is computed from font metrics**, so a
@@ -451,13 +453,11 @@ Debian's DejaVu directory but not Fedora's, so it would have found nothing on
 the machine this repo is developed on and text would have silently vanished.
 Both are in the list now, and nothing depends on it.
 
-Digits are the same width to within one unit at 2048 per em, checked by
-`digits_are_the_same_width`, so animated numeric readouts do not jitter. That
-matters here because applying OpenType `tnum` needs a shaper and there isn't
-one; the font has to come that way.
+Digits all have the same advance, checked by `digits_are_the_same_width`, so
+animated numeric readouts do not jitter without asking the shaper for `tnum`.
 
 Not subset. The full face ships including coverage nothing here uses; Latin-1
-would cut it by about three quarters, but that is a build step and 145 KB has
+would cut it by about three quarters, but that is a build step and 397 KB has
 not earned one.
 
 ## Presenting a scene at a size other than its own
