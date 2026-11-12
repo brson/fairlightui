@@ -92,6 +92,7 @@ props! {
     Label = "label",
     Left = "left",
     Level = "level",
+    Lines = "lines",
     Margin = "margin",
     Marks = "marks",
     Material = "material",
@@ -411,6 +412,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop(Prop::Tracking, Want::Length, Default_::Length(0.0)),
             prop(Prop::Valign, Want::OneOf(VALIGNS), Default_::Name("top")),
             prop(Prop::Face, Want::OneOf(FACES), Default_::Name("sans")),
+            prop(Prop::Lines, Want::Ratio, Default_::None),
         ],
         &[
             // The type size, not the box: a `text` that wants a box says `w`.
@@ -691,6 +693,7 @@ mod tests {
     fn literal(p: &PropSpec) -> &'static str {
         match p.name {
             Prop::D => "\"M 0,0 L 1,1\"",
+            Prop::Lines => "2",
             _ => sample(p.want),
         }
     }

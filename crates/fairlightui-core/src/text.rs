@@ -199,9 +199,15 @@ pub struct TextSpec {
     pub align: TextAlign,
     pub valign: TextValign,
     pub overflow: Overflow,
-    /// Whether the text may break across lines. Every label in the UIs being
-    /// ported is single-line.
+    /// Whether the text may break across lines: at the places Unicode allows
+    /// a line break, where it would otherwise pass the width it is given, and
+    /// at every line break written into it. Without it, text is one line
+    /// whatever its box, and a newline in it is not drawn.
     pub wrap: bool,
+    /// The most lines wrapped text is set in. Past it the rest is cut, and
+    /// with [`Overflow::Elide`] the last line kept ends in an ellipsis.
+    /// `None` is as many as it takes. Ignored without [`TextSpec::wrap`].
+    pub max_lines: Option<u16>,
 }
 
 impl TextSpec {
@@ -210,10 +216,27 @@ impl TextSpec {
     }
 }
 
+/// The width text is measured against.
+///
+/// Layout asks three questions of wrapping text, and they are different
+/// questions rather than one with a missing number: how wide it is on as few
+/// lines as it can manage, how narrow it can go before a word has to break,
+/// and how tall it is at a given width. Text that does not wrap has one answer
+/// to all three.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Available {
+    /// As narrow as it goes without breaking inside a word: the widest word.
+    MinContent,
+    /// As wide as it likes: a line per paragraph.
+    MaxContent,
+    /// Exactly this wide.
+    Definite(f32),
+}
+
 /// Supplies the size of a run of text.
 pub trait TextMeasure {
-    /// Measure `spec`, optionally constrained to `available_width`.
-    fn measure(&mut self, spec: &TextSpec, available_width: Option<f32>) -> Size;
+    /// Measure `spec` against the width `available`.
+    fn measure(&mut self, spec: &TextSpec, available: Available) -> Size;
 }
 
 /// A deterministic stand-in for a real font stack.
@@ -240,15 +263,48 @@ impl Default for FixedMetrics {
 }
 
 impl TextMeasure for FixedMetrics {
-    fn measure(&mut self, spec: &TextSpec, _available_width: Option<f32>) -> Size {
-        let n = spec.text.chars().count() as f32;
-        if n == 0.0 {
+    fn measure(&mut self, spec: &TextSpec, available: Available) -> Size {
+        let size = spec.font.size;
+        let line_h = size * self.line_height_ratio;
+        let run = |n: usize| {
+            if n == 0 {
+                0.0
+            } else {
+                n as f32 * size * self.advance_ratio + (n - 1) as f32 * spec.font.letter_spacing
+            }
+        };
+        if !spec.wrap {
             // An empty label still occupies a line, which is what Slint does
             // and what several layouts in the compressor UI depend on.
-            return Size::new(0.0, spec.font.size * self.line_height_ratio);
+            return Size::new(run(spec.text.chars().count()), line_h);
         }
-        let w = n * spec.font.size * self.advance_ratio + (n - 1.0) * spec.font.letter_spacing;
-        Size::new(w, spec.font.size * self.line_height_ratio)
+
+        // Wrapping, in the simplest form that has the right shape: words are
+        // runs between spaces, a word wider than the line gets a line of its
+        // own rather than being broken, and min-content is the widest word.
+        let limit = match available {
+            Available::MinContent => 0.0,
+            Available::MaxContent => f32::INFINITY,
+            Available::Definite(w) => w,
+        };
+        let (mut lines, mut widest) = (0usize, 0.0f32);
+        for para in spec.text.split('\n') {
+            let mut line = 0usize;
+            for word in para.split(' ').map(|w| w.chars().count()) {
+                let joined = if line == 0 { word } else { line + 1 + word };
+                if line > 0 && run(joined) > limit {
+                    widest = widest.max(run(line));
+                    lines += 1;
+                    line = word;
+                } else {
+                    line = joined;
+                }
+            }
+            widest = widest.max(run(line));
+            lines += 1;
+        }
+        let lines = spec.max_lines.map_or(lines, |m| lines.min(m.max(1) as usize));
+        Size::new(widest, lines as f32 * line_h)
     }
 }
 
@@ -279,13 +335,13 @@ mod tests {
     fn fixed_metrics_are_deterministic_and_scale() {
         let mut m = FixedMetrics::default();
         let spec = TextSpec::new("ABCD", Font::new(10.0));
-        let a = m.measure(&spec, None);
-        let b = m.measure(&spec, None);
+        let a = m.measure(&spec, Available::MaxContent);
+        let b = m.measure(&spec, Available::MaxContent);
         assert_eq!(a, b);
         assert_eq!(a, Size::new(20.0, 12.0));
 
         let spec = TextSpec::new("ABCD", Font::new(20.0));
-        assert_eq!(m.measure(&spec, None), Size::new(40.0, 24.0));
+        assert_eq!(m.measure(&spec, Available::MaxContent), Size::new(40.0, 24.0));
     }
 
     #[test]
@@ -293,13 +349,27 @@ mod tests {
         let mut m = FixedMetrics::default();
         let spec = TextSpec::new("AB", Font::new(10.0).tracking(3.0));
         // Two glyphs at 5.0 advance, one gap of 3.0.
-        assert_eq!(m.measure(&spec, None).w, 13.0);
+        assert_eq!(m.measure(&spec, Available::MaxContent).w, 13.0);
+    }
+
+    fn wrapped(text: &'static str, available: Available) -> Size {
+        let spec = TextSpec { wrap: true, ..TextSpec::new(text, Font::new(10.0)) };
+        FixedMetrics::default().measure(&spec, available)
+    }
+
+    #[test]
+    fn fixed_metrics_wrap_at_spaces() {
+        // 5 per character at size 10: "AAA BBB" is 35 wide on one line.
+        assert_eq!(wrapped("AAA BBB", Available::MaxContent), Size::new(35.0, 12.0));
+        assert_eq!(wrapped("AAA BBB", Available::Definite(20.0)), Size::new(15.0, 24.0));
+        assert_eq!(wrapped("AAA BBBBB", Available::MinContent), Size::new(25.0, 24.0));
+        assert_eq!(wrapped("A\nB", Available::MaxContent).h, 24.0, "a newline always breaks");
     }
 
     #[test]
     fn empty_text_still_has_line_height() {
         let mut m = FixedMetrics::default();
-        let s = m.measure(&TextSpec::new("", Font::new(10.0)), None);
+        let s = m.measure(&TextSpec::new("", Font::new(10.0)), Available::MaxContent);
         assert_eq!(s, Size::new(0.0, 12.0));
     }
 }

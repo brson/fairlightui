@@ -16,7 +16,7 @@ use fairlightui_core::node::{
 use fairlightui_core::semantics::{Actions, Semantics};
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::relief::{Profile, Relief};
-use fairlightui_core::text::{Font, Str, TextSpec};
+use fairlightui_core::text::{Font, Overflow, Str, TextSpec};
 use fairlightui_widgets::theme;
 use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
 
@@ -384,12 +384,31 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         .opt_finish(Prop::Finish)
         .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
 
+    // `lines` is a cap on wrapped lines, and a cap is only worth having if the
+    // reader can tell something was cut: it always ends in an ellipsis.
+    let max_lines = match p.opt_f32(Prop::Lines) {
+        None => None,
+        Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= u16::MAX as f32 => Some(n as u16),
+        Some(n) => {
+            return Err(Diag::new(
+                p.span_of(Prop::Lines).unwrap_or(p.span),
+                format!("`lines` is a count of lines, and {n} is not one"),
+            )
+            .note("a whole number, 1 or more"));
+        }
+    };
+    // `wrap` is the flag every element has; on a container it lets the row
+    // wrap, and on `text` it lets the text. A cap on lines says the text has
+    // lines, so `lines` alone wraps it too.
+    let wrap = p.flag(Prop::Wrap) || max_lines.is_some();
     let spec = TextSpec {
         text: content,
         font: font_of(p)?,
         align: p.text_align(Prop::Align),
         valign: p.valign(Prop::Valign),
-        ..Default::default()
+        wrap,
+        max_lines,
+        overflow: if max_lines.is_some() { Overflow::Elide } else { Overflow::Clip },
     };
     let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, finish);
     node.relief = relief_of(p)?;

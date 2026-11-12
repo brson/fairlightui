@@ -65,7 +65,7 @@ core, widgets, text, gpu and io are all in scope with no new manifest. A demo
 that outgrows an example becomes its own crate depending on `fairlightui-view`,
 and nothing about it changes.
 
-Four worked examples:
+Five worked examples:
 
 - **`examples/showcase.rs`** -- every capability the toolkit has, on four tabbed
   pages: shapes, surface, layout, controls. Written to be read as much as run,
@@ -80,6 +80,17 @@ Four worked examples:
   table is. `SHOWCASE_PAGE=2` picks the starting page and
   `SHOWCASE_LAYERS=111011` the switches, so `--png` can capture any state
   without a display.
+- **`examples/typography.rs`** -- everything the toolkit does with text, on
+  four pages. TYPE: the faces, sizes, the weight axis with a slider, tracking,
+  and an animated readout whose digits hold still. SHAPING: kerning,
+  ligatures and stacked combining marks, each beside the same characters set
+  one node per character, which is what text was before shaping, plus other
+  scripts and emoji sequences. WRAPPING: a paragraph in a box with sliders
+  and switches for its width, alignment and line cap, reporting its line
+  count and min- and max-content widths, beside a single line clipped and
+  elided. SURFACE: text painted, lit, gold, engraved and embossed.
+  `TYPO_PAGE`, `TYPO_WEIGHT`, `TYPO_WIDTH`, `TYPO_ALIGN` and `TYPO_LINES` set
+  the starting state for `--png`.
 - **`examples/glyphs.rs`** -- the two bundled glyph libraries: every Lucide
   icon (`fairlightui-icons`) and every Twemoji emoji (the emoji face in
   `fairlightui-text`) in a paged grid, with the selected one drawn large, at

@@ -862,7 +862,8 @@ Small, single-purpose, permissive. No integrated vendor stack.
 | --- | --- | --- | --- |
 | Layout | **taffy** 0.15 | MIT | Already in our `Cargo.lock` (Slint pulls it in). Covers flex row/column, gap, padding, align, grow, %, and `position: absolute` with 4-sided inset — which is exactly the `x: inset; width: parent.width - inset*2` idiom throughout the knob and panel rims. Text measured via `compute_layout_with_measure`. |
 | Text shaping | **HarfRust** | MIT | The Rust port of HarfBuzz, on the same read-fonts as skrifa. Shapes each run of one face inside `Shaper`; see `fairlightui-progress.md` for why not parley. |
-| Text layout/editing | **parley**, deferred | Apache-2.0/MIT | Line breaking, bidi, and `parley::editing`. Not yet a dependency: text is one line, and parley 0.12 pins an older font stack than this one. Needed for text input. |
+| Line breaking | **unicode-linebreak** | Apache-2.0 | UAX #14 break opportunities; the fit itself is `fairlightui-text/src/wrap.rs`. |
+| Text layout/editing | **parley**, deferred | Apache-2.0/MIT | Bidi and `parley::editing`. Not yet a dependency: parley 0.12 pins an older font stack than this one. Needed for text input. |
 | Glyph outlines | **skrifa** | Apache-2.0/MIT | Outline extraction for Slug's curve/band textures. |
 | Glyph rasterization | **Slug**, ported to WGSL | patent public domain 2026-03-17; MIT reference shaders | §2.1. `sluggrs` is an existing WGSL/wgpu port. |
 | Path tessellation | ~~**lyon**~~ **none** | — | Never used. `fairlightui-core/src/path.rs` flattens curves in about 300 lines; the shader does the rest, by distance for a stroke and by winding for a fill. See `report-gpu-stroking.md`. |

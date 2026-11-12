@@ -924,6 +924,54 @@ fn emoji_in_content_reach_the_display_list_whole() {
     assert_eq!(texts, ["REC \u{1F534} \u{1F469}\u{200D}\u{1F4BB}", "\u{1F680}"]);
 }
 
+/// The one text command in a scene: its spec and its box.
+fn the_text(s: &fairlightui_io::Scene) -> (fairlightui_core::text::TextSpec, fairlightui_core::geom::Rect) {
+    s.display
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            fairlightui_core::display::Cmd::Text { spec, rect, .. } => Some((spec.clone(), *rect)),
+            _ => None,
+        })
+        .expect("a text")
+}
+
+#[test]
+fn wrap_on_text_wraps_the_text_and_lines_caps_it() {
+    let doc = |props: &str| {
+        Document::parse(
+            "t.fui",
+            &format!(
+                r#"scene {{ size = (400px, 200px); column {{ w = 60px
+                    text {{ content = "one two three four five six seven"; {props} }}
+                }} }}"#
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let (plain, plain_box) = the_text(&scene(&doc(""), 0.0));
+    assert!(!plain.wrap);
+    let (wrapped, wrapped_box) = the_text(&scene(&doc("wrap = true"), 0.0));
+    assert!(wrapped.wrap);
+    assert_eq!(wrapped.max_lines, None);
+    assert!(wrapped_box.h > plain_box.h * 2.0, "a narrow column should make it several lines");
+    assert!(wrapped_box.w <= 60.0);
+
+    let (capped, capped_box) = the_text(&scene(&doc("lines = 2"), 0.0));
+    assert!(capped.wrap, "a cap on lines wraps on its own");
+    assert_eq!(capped.max_lines, Some(2));
+    assert_eq!(capped.overflow, fairlightui_core::text::Overflow::Elide, "a cap is marked where it cuts");
+    assert!((capped_box.h - plain_box.h * 2.0).abs() < 0.01, "{} vs two lines of {}", capped_box.h, plain_box.h);
+}
+
+#[test]
+fn lines_must_be_a_whole_count() {
+    for bad in ["0", "1.5", "-2"] {
+        let e = error(&format!(r#"scene {{ size = (10px, 10px); text {{ content = "x"; lines = {bad} }} }}"#));
+        assert!(e.contains("lines"), "{bad}: {e}");
+    }
+}
+
 #[test]
 fn a_face_outside_the_bundled_ones_is_an_error() {
     let e = error(r#"scene { size = (10px, 10px); text { content = "x"; face = inter } }"#);

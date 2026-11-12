@@ -87,7 +87,7 @@ pub fn is_valid() -> bool {
 mod tests {
     use super::*;
     use fairlightui_core::text::Font as SpecFont;
-    use fairlightui_core::text::{Face, TextSpec};
+    use fairlightui_core::text::{Available, Face, TextSpec};
 
     #[test]
     fn the_bundled_bytes_parse() {
@@ -163,8 +163,8 @@ mod tests {
         // "iiii" and "MMMM" are the same width only when every advance is.
         use fairlightui_core::text::TextMeasure;
         let mut s = shaper();
-        let narrow = |s: &mut Shaper, face| s.measure(&TextSpec::new("iiii", SpecFont::new(10.0).face(face)), None).w;
-        let wide = |s: &mut Shaper, face| s.measure(&TextSpec::new("MMMM", SpecFont::new(10.0).face(face)), None).w;
+        let narrow = |s: &mut Shaper, face| s.measure(&TextSpec::new("iiii", SpecFont::new(10.0).face(face)), Available::MaxContent).w;
+        let wide = |s: &mut Shaper, face| s.measure(&TextSpec::new("MMMM", SpecFont::new(10.0).face(face)), Available::MaxContent).w;
         assert!(wide(&mut s, Face::Sans) > narrow(&mut s, Face::Sans) * 1.5);
         assert_eq!(wide(&mut s, Face::Mono), narrow(&mut s, Face::Mono));
     }
@@ -187,7 +187,7 @@ mod tests {
 
     fn measure(text: &'static str, face: Face, weight: u16) -> f32 {
         use fairlightui_core::text::TextMeasure;
-        shaper().measure(&TextSpec::new(text, SpecFont::new(10.0).face(face).weight(weight)), None).w
+        shaper().measure(&TextSpec::new(text, SpecFont::new(10.0).face(face).weight(weight)), Available::MaxContent).w
     }
 
     #[test]
@@ -214,8 +214,8 @@ mod tests {
         use fairlightui_core::text::TextMeasure;
         let mut s = shaper();
         let spec = |w| TextSpec::new("RATIO", SpecFont::new(10.0).weight(w));
-        let regular = s.measure(&spec(400), None);
-        let bold = s.measure(&spec(700), None);
+        let regular = s.measure(&spec(400), Available::MaxContent);
+        let bold = s.measure(&spec(700), Available::MaxContent);
         assert_ne!(regular, bold, "the bold measurement was served from the regular one");
     }
 
@@ -257,12 +257,12 @@ mod tests {
         // not of whatever fonts happen to be installed.
         let mut s = shaper();
         use fairlightui_core::text::TextMeasure;
-        let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0)), None);
+        let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0)), Available::MaxContent);
         // Roboto 3.016, kerned: R-A and A-T both close up.
         assert!((size.w - 27.62).abs() < 0.05, "width drifted: {}", size.w);
-        let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0).face(Face::Mono)), None);
+        let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0).face(Face::Mono)), Available::MaxContent);
         assert!((size.w - 30.00).abs() < 0.05, "mono width drifted: {}", size.w);
-        let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0).weight(700)), None);
+        let size = s.measure(&TextSpec::new("RATIO", SpecFont::new(10.0).weight(700)), Available::MaxContent);
         // What HarfBuzz itself gives at wght=700, which is how 28.54 was found.
         assert!((size.w - 28.54).abs() < 0.05, "bold width drifted: {}", size.w);
     }

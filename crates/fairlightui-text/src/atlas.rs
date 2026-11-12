@@ -6,9 +6,9 @@
 
 use fairlightui_core::color::Color;
 use fairlightui_core::display::{Cmd, DisplayList};
-use fairlightui_core::text::{Overflow, TextAlign, TextValign};
+use fairlightui_core::text::{Available, Overflow, TextAlign, TextValign};
 
-use crate::{GlyphOutlines, Shaper};
+use crate::{GlyphOutlines, Line, ShapedText, Shaper};
 
 /// One glyph to draw, in the renderer's terms.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -48,48 +48,65 @@ pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
         // Elision belongs here and not in layout: it needs the box the solver
         // arrived at, and it changes what is drawn rather than how big anything
         // is. `layout.rs` does the other half — letting the box get smaller
-        // than the text in the first place.
-        let run = match spec.overflow {
-            Overflow::Elide => shaper.shape_elided(spec, rect.w),
-            Overflow::Clip => shaper.shape(spec),
-        };
-
-        let x = match spec.align {
-            TextAlign::Left => rect.x,
-            TextAlign::Center => rect.x + (rect.w - run.width) / 2.0,
-            TextAlign::Right => rect.x + rect.w - run.width,
-        };
-        let baseline = match spec.valign {
-            TextValign::Top => rect.y + run.baseline,
-            TextValign::Center => rect.y + (rect.h - run.height) / 2.0 + run.baseline,
-            TextValign::Bottom => rect.y + rect.h - run.height + run.baseline,
-        };
-
-        for g in &run.glyphs {
-            let origin = [x + g.x, baseline + g.y];
-            let mut place = |glyph, color| {
-                let r = outlines.insert(shaper.font(g.face), g.face, run.weight, glyph);
-                if !r.is_empty() {
-                    placements.push(Placement {
-                        cmd: i as u32,
-                        origin,
-                        font_size: run.font_size,
-                        bounds: r.bounds,
-                        first_curve: r.start,
-                        curve_count: r.count,
-                        color,
-                    });
-                }
+        // than the text in the first place. Wrapped text is laid out against
+        // the same box, which is the width its height was measured at.
+        let laid = if spec.wrap {
+            shaper.lay_out(spec, Available::Definite(rect.w))
+        } else {
+            let run = match spec.overflow {
+                Overflow::Elide => shaper.shape_elided(spec, rect.w),
+                Overflow::Clip => shaper.shape(spec),
             };
-            // A colour emoji is its layers, bottom first, so that each is
-            // drawn over the one before. The base glyph has no outline.
-            match (g.face, shaper.emoji_tables.layers(g.glyph)) {
-                (fairlightui_core::text::Face::Emoji, Some(layers)) => {
-                    for l in layers {
-                        place(l.glyph, l.color);
+            ShapedText {
+                width: run.width,
+                line_height: run.height,
+                baseline: run.baseline,
+                font_size: run.font_size,
+                weight: run.weight,
+                lines: vec![Line { glyphs: run.glyphs, width: run.width, range: 0..spec.text.len() }],
+            }
+        };
+
+        // The block is placed by `valign`, and each line within it by
+        // `align`, so centred text is centred line by line.
+        let top = match spec.valign {
+            TextValign::Top => rect.y,
+            TextValign::Center => rect.y + (rect.h - laid.height()) / 2.0,
+            TextValign::Bottom => rect.y + rect.h - laid.height(),
+        };
+        for (k, line) in laid.lines.iter().enumerate() {
+            let x = match spec.align {
+                TextAlign::Left => rect.x,
+                TextAlign::Center => rect.x + (rect.w - line.width) / 2.0,
+                TextAlign::Right => rect.x + rect.w - line.width,
+            };
+            let baseline = top + laid.baseline + k as f32 * laid.line_height;
+            for g in &line.glyphs {
+                let origin = [x + g.x, baseline + g.y];
+                let mut place = |glyph, color| {
+                    let r = outlines.insert(shaper.font(g.face), g.face, laid.weight, glyph);
+                    if !r.is_empty() {
+                        placements.push(Placement {
+                            cmd: i as u32,
+                            origin,
+                            font_size: laid.font_size,
+                            bounds: r.bounds,
+                            first_curve: r.start,
+                            curve_count: r.count,
+                            color,
+                        });
                     }
+                };
+                // A colour emoji is its layers, bottom first, so that each is
+                // drawn over the one before. The base glyph has no outline.
+                match (g.face, shaper.emoji_tables.layers(g.glyph)) {
+                    (fairlightui_core::text::Face::Emoji, Some(layers)) => {
+                        for l in layers {
+                            place(l.glyph, l.color);
+                        }
+                    }
+                    _ => place(g.glyph, None),
                 }
-                _ => place(g.glyph, None),
             }
         }
     }
@@ -249,6 +266,91 @@ mod tests {
         let want: Vec<_> = tables.layers(emoji.glyph_for('\u{1F600}').unwrap()).unwrap().iter().map(|l| l.color).collect();
         let got: Vec<_> = a.placements.iter().map(|p| p.color).collect();
         assert_eq!(got, want);
+    }
+
+    fn wrapped_in(text: &'static str, w: f32, align: TextAlign) -> TextAtlas {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::text(
+                Style::stack().w(w),
+                TextSpec {
+                    text: text.into(),
+                    font: fairlightui_core::text::Font::new(10.0),
+                    align,
+                    wrap: true,
+                    ..Default::default()
+                },
+                Color::WHITE,
+            ));
+        });
+        let mut m = crate::bundled::shaper();
+        let l = layout::solve(tree, Size::new(400.0, 400.0), &mut m);
+        build(&display::flatten(tree, &l), &m)
+    }
+
+    #[test]
+    fn wrapped_text_is_drawn_on_successive_baselines() {
+        let a = wrapped_in("one two three four five six", 40.0, TextAlign::Left);
+        let mut baselines: Vec<f32> = a.placements.iter().map(|p| p.origin[1]).collect();
+        baselines.dedup();
+        assert!(baselines.len() >= 3, "{baselines:?}");
+        let step = baselines[1] - baselines[0];
+        assert!(step > 10.0, "a line apart at size 10: {step}");
+        assert!(baselines.windows(2).all(|w| (w[1] - w[0] - step).abs() < 0.01), "evenly spaced");
+        // Every line starts at the box's left edge.
+        let firsts: Vec<f32> = baselines
+            .iter()
+            .map(|y| a.placements.iter().find(|p| p.origin[1] == *y).unwrap().origin[0])
+            .collect();
+        assert!(firsts.iter().all(|x| (x - firsts[0]).abs() < 1.5), "{firsts:?}");
+    }
+
+    #[test]
+    fn wrapped_text_in_a_row_takes_the_room_left_and_grows_down() {
+        // A row 160 wide holding a fixed 100 and a paragraph: the paragraph
+        // gets the 60 left over and is as tall as it needs to be there.
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::row().fill().align(Align::Start)), |b| {
+            b.leaf(Node::new(Style::stack().size(100.0, 10.0)));
+            b.leaf(Node::text(
+                Style::stack().grow(1.0).shrink(1.0),
+                TextSpec {
+                    text: "the quick brown fox jumps over the lazy dog".into(),
+                    font: fairlightui_core::text::Font::new(10.0),
+                    wrap: true,
+                    ..Default::default()
+                },
+                Color::WHITE,
+            ));
+        });
+        let mut m = crate::bundled::shaper();
+        let l = layout::solve(tree, Size::new(160.0, 200.0), &mut m);
+        let list = display::flatten(tree, &l);
+        let rect = list
+            .cmds
+            .iter()
+            .find_map(|c| match c {
+                Cmd::Text { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        assert!((rect.x - 100.0).abs() < 0.01 && rect.w <= 60.01, "{rect:?}");
+        let one_line = crate::bundled::shaper().shape(&TextSpec::new("x", fairlightui_core::text::Font::new(10.0))).height;
+        assert!(rect.h > one_line * 3.0, "{} is not several lines of {one_line}", rect.h);
+        // And what is drawn stays inside the box it was given.
+        let a = build(&list, &m);
+        assert!(a.placements.iter().all(|p| p.origin[0] >= rect.x - 0.01 && p.origin[0] < rect.x + rect.w));
+        assert!(a.placements.iter().all(|p| p.origin[1] <= rect.y + rect.h));
+    }
+
+    #[test]
+    fn centred_lines_are_centred_one_by_one() {
+        // A short last line under a long first one: centred, it starts
+        // further right.
+        let a = wrapped_in("wwwww wwwww i", 70.0, TextAlign::Center);
+        let first_x = a.placements.first().unwrap().origin[0];
+        let last_x = a.placements.last().unwrap().origin[0];
+        assert!(last_x > first_x + 10.0, "{first_x} {last_x}");
     }
 
     #[test]

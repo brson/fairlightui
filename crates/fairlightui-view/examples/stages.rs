@@ -37,7 +37,7 @@ fn build(n: usize) -> Builder {
 /// Counts measure calls, to tell a per-node cost from a repeated-call one.
 struct Counting<'a> { inner: &'a mut dyn fairlightui_core::text::TextMeasure, calls: usize, distinct: std::collections::HashSet<(String, u32)> }
 impl fairlightui_core::text::TextMeasure for Counting<'_> {
-    fn measure(&mut self, spec: &fairlightui_core::text::TextSpec, w: Option<f32>) -> Size {
+    fn measure(&mut self, spec: &fairlightui_core::text::TextSpec, w: fairlightui_core::text::Available) -> Size {
         self.calls += 1;
         self.distinct.insert((spec.text.to_string(), spec.font.size.to_bits()));
         self.inner.measure(spec, w)

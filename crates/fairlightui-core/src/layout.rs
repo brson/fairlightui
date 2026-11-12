@@ -11,7 +11,7 @@ use taffy::{AvailableSpace, TaffyTree};
 
 use crate::geom::{Rect, Size};
 use crate::node::{Anchor, Dim, Layout as NodeLayout, Node, NodeId, Paint, Position, Tree};
-use crate::text::{Overflow, TextMeasure};
+use crate::text::{Available, Overflow, TextMeasure};
 
 /// Absolute rectangles for every node in a tree, indexed by [`NodeId`].
 #[derive(Clone, Debug, Default)]
@@ -117,11 +117,15 @@ fn measure_node(
         return tf::Size::ZERO;
     };
 
-    let width_limit = known.width.or(match available.width {
-        AvailableSpace::Definite(w) if spec.wrap => Some(w),
-        _ => None,
-    });
-    let s = measure.measure(spec, width_limit);
+    // Text that does not wrap has one size whatever it is offered, so it is
+    // always asked the same question, and the measure cache keeps one entry.
+    let offered = match (known.width, available.width) {
+        _ if !spec.wrap => Available::MaxContent,
+        (Some(w), _) | (None, AvailableSpace::Definite(w)) => Available::Definite(w),
+        (None, AvailableSpace::MinContent) => Available::MinContent,
+        (None, AvailableSpace::MaxContent) => Available::MaxContent,
+    };
+    let s = measure.measure(spec, offered);
     tf::Size { width: known.width.unwrap_or(s.w), height: known.height.unwrap_or(s.h) }
 }
 

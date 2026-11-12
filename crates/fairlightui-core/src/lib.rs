@@ -76,6 +76,8 @@ pub mod prelude {
     };
     pub use crate::material::{Material, MaterialId, MaterialTable};
     pub use crate::relief::{Profile, Relief};
-    pub use crate::text::{Face, FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign};
+    pub use crate::text::{
+        Available, Face, FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign,
+    };
     pub use crate::{display, layout};
 }

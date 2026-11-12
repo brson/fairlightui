@@ -15,18 +15,19 @@
 //!
 //! # Layout
 //!
-//! One line, shaped by HarfRust, the Rust port of HarfBuzz: kerning,
+//! Text is shaped by HarfRust, the Rust port of HarfBuzz: kerning,
 //! ligatures, marks placed on their bases, contextual forms, and emoji
 //! sequences, all from the fonts' own tables. HarfRust rather than parley,
 //! which the design once called for, because parley pins an older skrifa and
 //! brings system font discovery, and the faces here are bundled on purpose;
 //! HarfRust reads fonts with the same read-fonts this crate already does.
 //!
-//! What is still missing is everything above shaping. There is no line
-//! breaking, and no bidirectional reordering: a run is shaped in its own
-//! direction, so right-to-left text on its own is correct, but mixed with
-//! left-to-right text its runs stay in the order they were typed. None of the
-//! bundled faces has a right-to-left script, so this waits for one that does.
+//! Text that wraps is broken into lines in [`wrap`], at the places Unicode's
+//! line breaking algorithm allows. What is still missing is bidirectional
+//! reordering: a run is shaped in its own direction, so right-to-left text on
+//! its own is correct, but mixed with left-to-right text its runs stay in the
+//! order they were typed. None of the bundled faces has a right-to-left
+//! script, so this waits for one that does.
 //!
 //! # Emoji
 //!
@@ -40,18 +41,20 @@ pub mod atlas;
 pub mod bundled;
 pub mod emoji;
 pub mod outline;
+pub mod wrap;
 pub mod system;
 
 use std::sync::Arc;
 
 use fairlightui_core::geom::Size;
-use fairlightui_core::text::{Face, TextMeasure, TextSpec};
+use fairlightui_core::text::{Available, Face, TextMeasure, TextSpec};
 use skrifa::MetadataProvider;
 use skrifa::prelude::*;
 use skrifa::instance::Size as SkSize;
 
 pub use atlas::{Placement, TextAtlas};
 pub use outline::{GlyphOutlines, Quad};
+pub use wrap::{Line, ShapedText};
 
 /// A loaded font.
 ///
@@ -249,7 +252,11 @@ pub struct PlacedGlyph {
     /// The byte offset in the text of the first character this glyph draws.
     /// Glyphs from one character, or from several joined into one, share it.
     pub cluster: u32,
-    /// Pen position of this glyph's origin, in logical pixels, relative to the
+    /// Where the pen was before this glyph, tracking included, in logical
+    /// pixels from the run's origin. `x` is this plus the glyph's own offset;
+    /// a span of text is as wide as the pen moved across it.
+    pub pen: f32,
+    /// Where this glyph's origin is drawn, in logical pixels, relative to the
     /// run's origin. The baseline is at y = 0.
     pub x: f32,
     pub y: f32,
@@ -302,6 +309,8 @@ struct Key {
     weight: u16,
     size: u32,
     spacing: u32,
+    wrap: bool,
+    max_lines: Option<u16>,
     width: u32,
 }
 
@@ -314,7 +323,7 @@ struct Key {
 const CACHE_CAP: usize = 512;
 
 impl MeasureCache {
-    fn key(spec: &TextSpec, available_width: Option<f32>) -> (u64, Key) {
+    fn key(spec: &TextSpec, available: Available) -> (u64, Key) {
         // FNV-1a, as used for `Id`, over the text and the metrics that change
         // the answer.
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -329,27 +338,36 @@ impl MeasureCache {
             weight: spec.font.weight,
             size: spec.font.size.to_bits(),
             spacing: spec.font.letter_spacing.to_bits(),
-            // Width is part of the key so that adding wrapping later cannot
-            // silently serve a size measured against a different constraint.
-            width: available_width.map_or(u32::MAX, f32::to_bits),
+            wrap: spec.wrap,
+            max_lines: spec.max_lines,
+            // Wrapped text measures differently at every width, so the width
+            // is part of the key. The two content sizes take two values no
+            // finite width's bits can have: they are NaNs.
+            width: match available {
+                Available::Definite(w) => w.to_bits(),
+                Available::MinContent => u32::MAX,
+                Available::MaxContent => u32::MAX - 1,
+            },
         };
         eat(spec.text.as_str().as_bytes());
         eat(&[key.face as u8]);
         eat(&key.weight.to_le_bytes());
         eat(&key.size.to_le_bytes());
         eat(&key.spacing.to_le_bytes());
+        eat(&[key.wrap as u8]);
+        eat(&key.max_lines.map_or(0, |m| m as u32 + 1).to_le_bytes());
         eat(&key.width.to_le_bytes());
         (h, key)
     }
 
-    fn get(&self, spec: &TextSpec, available_width: Option<f32>) -> Option<Size> {
-        let (h, key) = Self::key(spec, available_width);
+    fn get(&self, spec: &TextSpec, available: Available) -> Option<Size> {
+        let (h, key) = Self::key(spec, available);
         let e = self.map.get(&h)?;
         (e.key == key && &*e.text == spec.text.as_str()).then_some(e.result)
     }
 
-    fn put(&mut self, spec: &TextSpec, available_width: Option<f32>, result: Size) {
-        let (h, key) = Self::key(spec, available_width);
+    fn put(&mut self, spec: &TextSpec, available: Available, result: Size) {
+        let (h, key) = Self::key(spec, available);
         if self.map.len() >= CACHE_CAP {
             self.map.clear();
         }
@@ -520,6 +538,7 @@ impl Shaper {
                     glyph: GlyphId::new(info.glyph_id),
                     face: run.face,
                     cluster,
+                    pen,
                     x: pen + pos.x_offset as f32 * k,
                     // Font y grows up, the line's y grows down.
                     y: -(pos.y_offset as f32) * k,
@@ -587,13 +606,13 @@ impl Shaper {
 }
 
 impl TextMeasure for Shaper {
-    fn measure(&mut self, spec: &TextSpec, available_width: Option<f32>) -> Size {
-        if let Some(hit) = self.cache.get(spec, available_width) {
+    fn measure(&mut self, spec: &TextSpec, available: Available) -> Size {
+        if let Some(hit) = self.cache.get(spec, available) {
             return hit;
         }
-        let run = self.shape(spec);
-        let size = Size::new(run.width, run.height);
-        self.cache.put(spec, available_width, size);
+        let laid = self.lay_out(spec, available);
+        let size = Size::new(laid.width, laid.height());
+        self.cache.put(spec, available, size);
         size
     }
 }
@@ -647,8 +666,8 @@ mod tests {
     #[test]
     fn measuring_scales_with_size() {
         let mut s = crate::bundled::shaper();
-        let a = s.measure(&TextSpec::new("HELLO", SpecFont::new(10.0)), None);
-        let b = s.measure(&TextSpec::new("HELLO", SpecFont::new(20.0)), None);
+        let a = s.measure(&TextSpec::new("HELLO", SpecFont::new(10.0)), Available::MaxContent);
+        let b = s.measure(&TextSpec::new("HELLO", SpecFont::new(20.0)), Available::MaxContent);
         assert!((b.w - a.w * 2.0).abs() < 0.01, "{} {}", a.w, b.w);
         assert!((b.h - a.h * 2.0).abs() < 0.01);
     }
@@ -670,8 +689,8 @@ mod tests {
             for size in [7.0, 9.0, 12.5] {
                 let spec = TextSpec::new(text, SpecFont::new(size));
                 let fresh = crate::bundled::shaper().shape(&spec);
-                let a = cached.measure(&spec, None);
-                let b = cached.measure(&spec, None);
+                let a = cached.measure(&spec, Available::MaxContent);
+                let b = cached.measure(&spec, Available::MaxContent);
                 assert_eq!(a, b, "{text:?} at {size} changed on the second call");
                 assert_eq!(a, Size::new(fresh.width, fresh.height), "{text:?} at {size}");
             }
@@ -681,9 +700,9 @@ mod tests {
     #[test]
     fn size_and_spacing_are_part_of_the_key() {
         let mut s = crate::bundled::shaper();
-        let a = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0)), None);
-        let b = s.measure(&TextSpec::new("ATK", SpecFont::new(20.0)), None);
-        let c = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0).tracking(4.0)), None);
+        let a = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0)), Available::MaxContent);
+        let b = s.measure(&TextSpec::new("ATK", SpecFont::new(20.0)), Available::MaxContent);
+        let c = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0).tracking(4.0)), Available::MaxContent);
         assert!(b.w > a.w * 1.9, "size did not reach the key: {a:?} {b:?}");
         assert!(c.w > a.w, "letter spacing did not reach the key: {a:?} {c:?}");
     }
@@ -692,10 +711,10 @@ mod tests {
     fn the_face_is_part_of_the_key() {
         // "ATK" measured in sans first must not answer for "ATK" in mono.
         let mut s = crate::bundled::shaper();
-        let sans = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0)), None);
-        let mono = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0).face(Face::Mono)), None);
+        let sans = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0)), Available::MaxContent);
+        let mono = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0).face(Face::Mono)), Available::MaxContent);
         let fresh = crate::bundled::shaper()
-            .measure(&TextSpec::new("ATK", SpecFont::new(10.0).face(Face::Mono)), None);
+            .measure(&TextSpec::new("ATK", SpecFont::new(10.0).face(Face::Mono)), Available::MaxContent);
         assert_ne!(sans, mono);
         assert_eq!(mono, fresh);
     }
@@ -706,13 +725,13 @@ mod tests {
         // rather than growing. Correctness must survive the clear.
         let mut s = crate::bundled::shaper();
         let spec = TextSpec::new("ATK", SpecFont::new(9.0));
-        let before = s.measure(&spec, None);
+        let before = s.measure(&spec, Available::MaxContent);
         for i in 0..(CACHE_CAP * 2) {
             let t = TextSpec::new(format!("{i}ms"), SpecFont::new(9.0));
-            s.measure(&t, None);
+            s.measure(&t, Available::MaxContent);
         }
         assert!(s.cache.map.len() <= CACHE_CAP, "cache grew to {}", s.cache.map.len());
-        assert_eq!(s.measure(&spec, None), before, "a value changed across a clear");
+        assert_eq!(s.measure(&spec, Available::MaxContent), before, "a value changed across a clear");
     }
 
     #[test]
@@ -812,8 +831,8 @@ mod tests {
     #[test]
     fn an_emoji_has_the_width_the_emoji_face_gives_it() {
         let mut s = crate::bundled::shaper();
-        let one = s.measure(&TextSpec::new("\u{1F3B5}", SpecFont::new(20.0)), None).w;
-        let two = s.measure(&TextSpec::new("\u{1F3B5}\u{1F3B5}", SpecFont::new(20.0)), None).w;
+        let one = s.measure(&TextSpec::new("\u{1F3B5}", SpecFont::new(20.0)), Available::MaxContent).w;
+        let two = s.measure(&TextSpec::new("\u{1F3B5}\u{1F3B5}", SpecFont::new(20.0)), Available::MaxContent).w;
         assert!(one > 15.0, "an emoji is about an em wide: {one}");
         assert!((two - one * 2.0).abs() < 0.01);
     }

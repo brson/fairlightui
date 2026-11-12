@@ -369,7 +369,23 @@ as digits and `©`.
 Both text faces are variable in weight, so `weight` is any number on the
 axis rather than a choice of files: 100 to 900 for `sans`, 100 to 700 for
 `mono`, and the end of the axis past either end. `weight = 550` is as good as
-`weight = 500`. Emoji have one weight and ignore it. There is no family name to give,
+`weight = 500`. Emoji have one weight and ignore it.
+
+A `text` is one line unless it says `wrap = true`, the same flag a `row` uses
+to wrap its children. Wrapped, it breaks where Unicode allows -- after spaces
+and hyphens, never at a no-break space, always at a newline -- and a word
+wider than the line breaks between letters. It takes the width its parent
+gives it and is as tall as its lines; in a row, the narrowest it will go is
+its widest word. `lines = 3` keeps at most three lines and ends the last in an
+ellipsis if anything was cut, and wraps the text without needing `wrap`.
+`align` places each line on its own, so centred text is centred line by line.
+
+```
+column { w = 220px
+  text { content = "A paragraph that wraps to the column."; wrap = true }
+  text { content = model.description; lines = 2; align = center }
+}
+``` There is no family name to give,
 because layout is computed from font metrics and a face resolved from the
 machine's installed fonts would lay out differently on every machine.
 

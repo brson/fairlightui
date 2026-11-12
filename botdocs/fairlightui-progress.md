@@ -417,10 +417,20 @@ before, interleaved: layout costs the same (the measure cache absorbs it), and
 re-shaping the compressor's 142 glyphs for drawing went from about 65 to 70 us
 a frame.
 
-What is still missing is above shaping: line breaking, and bidi reordering
-across runs. A right-to-left run on its own shapes correctly, but no bundled
-face has a right-to-left script. Parley remains the candidate for both, and
-for text input, once its font stack catches up.
+Line breaking followed, in `fairlightui-text/src/wrap.rs`: break
+opportunities from `unicode-linebreak` (UAX #14), a greedy fit over the pen
+positions of the paragraph shaped once, each chosen line shaped again on its
+own, trailing whitespace hanging, and a word wider than the line broken
+between clusters. `TextSpec::max_lines` caps it, eliding the last line kept.
+`TextMeasure::measure` takes an `Available` -- min-content, max-content or a
+width -- because taffy asks all three and the old `Option<f32>` answered the
+first two the same, so a wrapping label in a row could not report how narrow
+it would go. Text that does not wrap is always asked max-content, so its
+measure cache entries are unchanged.
+
+Still missing: bidi reordering across runs (a right-to-left run on its own
+shapes correctly, but no bundled face has a right-to-left script) and text
+input. Parley remains the candidate for both once its font stack catches up.
 
 ### Two things worth knowing
 
