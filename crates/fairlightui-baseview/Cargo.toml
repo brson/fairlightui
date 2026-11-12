@@ -13,7 +13,7 @@ fairlightui-io = { path = "../fairlightui-io" }
 png = "0.18"
 fairlightui-text = { path = "../fairlightui-text" }
 # Deliberately without the `opengl` feature: wgpu has the window.
-baseview = { git = "https://github.com/RustAudio/baseview.git", rev = "c36ca154f882353f04684973dfe683c1b3d6abb3" }
+baseview = "0.4.2"
 # baseview hands modifiers through as `keyboard_types`' own type and does not
 # re-export it, so the version has to be kept in step with baseview's.
 keyboard-types = { version = "0.8", default-features = false }

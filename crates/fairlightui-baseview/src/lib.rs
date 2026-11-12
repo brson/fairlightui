@@ -56,8 +56,8 @@ use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
 use baseview::{
-    Event as BaseviewEvent, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta,
-    Window, WindowContext, WindowHandler, WindowSettings, WindowSize,
+    DamageArea, Event as BaseviewEvent, EventStatus, HandlerError, MouseButton, MouseEvent,
+    ScrollDelta, Window, WindowContext, WindowHandler, WindowSettings, WindowSize,
 };
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
@@ -376,10 +376,12 @@ struct NestHost {
 }
 
 impl WindowHandler for NestHost {
-    fn on_frame(&self) -> Result<(), HandlerError> {
+    /// Draws nothing; it is called each frame only to notice the child closing.
+    fn draw(&self) -> Result<(), HandlerError> {
         if !self.child.as_ref().is_some_and(Window::is_open) {
             self.ctx.request_close();
         }
+        self.ctx.request_redraw();
         Ok(())
     }
 
@@ -672,7 +674,17 @@ impl<A: PluginApp> Host<A> {
 }
 
 impl<A: PluginApp> WindowHandler for Host<A> {
-    fn on_frame(&self) -> Result<(), HandlerError> {
+    /// Called once a frame, because it asks for the next frame before returning.
+    ///
+    /// baseview calls `draw` only on demand: when the window is exposed or
+    /// resized, or after `request_redraw`. Requesting a redraw from inside
+    /// `draw` schedules one for the next frame interval, which keeps the
+    /// per-frame checks below -- a size the host asked for, and
+    /// [`PluginApp::needs_redraw`] -- running the way they did when baseview
+    /// called its handlers every frame.
+    fn draw(&self) -> Result<(), HandlerError> {
+        self.ctx.request_redraw();
+
         // A size the host asked for, before anything is drawn at the old one.
         //
         // Skipped when it is the size already in force. A host confirms the
@@ -748,6 +760,13 @@ impl<A: PluginApp> WindowHandler for Host<A> {
             }
         }
         Ok(())
+    }
+
+    /// Damage from the platform, such as an obscuring window moving away.
+    ///
+    /// The next `draw` must repaint even if the app has nothing new to show.
+    fn damage(&self, _area: DamageArea) {
+        self.dirty.set(true);
     }
 
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
