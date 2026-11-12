@@ -42,7 +42,7 @@ use crate::node::{Border, Column, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
 use crate::relief::{Profile, Relief};
-use crate::text::TextSpec;
+use crate::text::{Face, TextSpec};
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
@@ -358,11 +358,15 @@ impl DisplayList {
                 Cmd::Text { rect, spec, finish, physical, id } => {
                     let _ = writeln!(
                         s,
-                        "{pad}text {} {:?} size={} w={} {}{}{}",
+                        "{pad}text {} {:?} size={} w={}{} {}{}{}",
                         rect_str(rect),
                         spec.text.as_str(),
                         f(spec.font.size),
                         spec.font.weight,
+                        match spec.font.face {
+                            Face::Sans => "",
+                            Face::Mono => " mono",
+                        },
                         finish_str(finish),
                         phys_str(physical),
                         id_str(id)

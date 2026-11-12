@@ -29,7 +29,7 @@ pub mod system;
 use std::sync::Arc;
 
 use fairlightui_core::geom::Size;
-use fairlightui_core::text::{TextMeasure, TextSpec};
+use fairlightui_core::text::{Face, TextMeasure, TextSpec};
 use skrifa::MetadataProvider;
 use skrifa::prelude::*;
 use skrifa::instance::Size as SkSize;
@@ -134,6 +134,8 @@ pub struct ShapedRun {
     pub baseline: f32,
     pub height: f32,
     pub font_size: f32,
+    /// The face the glyph ids index into; ids from different faces collide.
+    pub face: Face,
 }
 
 /// Remembers measured sizes so layout does not reshape the same string.
@@ -154,6 +156,7 @@ struct MeasureCache {
 
 struct Entry {
     text: Box<str>,
+    face: Face,
     size: u32,
     spacing: u32,
     width: u32,
@@ -169,7 +172,7 @@ struct Entry {
 const CACHE_CAP: usize = 512;
 
 impl MeasureCache {
-    fn key(spec: &TextSpec, available_width: Option<f32>) -> (u64, u32, u32, u32) {
+    fn key(spec: &TextSpec, available_width: Option<f32>) -> (u64, Face, u32, u32, u32) {
         // FNV-1a, as used for `Id`, over the text and the metrics that change
         // the answer.
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -184,27 +187,30 @@ impl MeasureCache {
         // Width is part of the key so that adding wrapping later cannot
         // silently serve a size measured against a different constraint.
         let width = available_width.map_or(u32::MAX, f32::to_bits);
+        let face = spec.font.face;
         eat(spec.text.as_str().as_bytes());
+        eat(&[face as u8]);
         eat(&size.to_le_bytes());
         eat(&spacing.to_le_bytes());
         eat(&width.to_le_bytes());
-        (h, size, spacing, width)
+        (h, face, size, spacing, width)
     }
 
     fn get(&self, spec: &TextSpec, available_width: Option<f32>) -> Option<Size> {
-        let (h, size, spacing, width) = Self::key(spec, available_width);
+        let (h, face, size, spacing, width) = Self::key(spec, available_width);
         let e = self.map.get(&h)?;
-        (e.size == size && e.spacing == spacing && e.width == width
+        (e.face == face
+            && e.size == size && e.spacing == spacing && e.width == width
             && &*e.text == spec.text.as_str())
             .then_some(e.result)
     }
 
     fn put(&mut self, spec: &TextSpec, available_width: Option<f32>, result: Size) {
-        let (h, size, spacing, width) = Self::key(spec, available_width);
+        let (h, face, size, spacing, width) = Self::key(spec, available_width);
         if self.map.len() >= CACHE_CAP {
             self.map.clear();
         }
-        self.map.insert(h, Entry { text: spec.text.as_str().into(), size, spacing, width, result });
+        self.map.insert(h, Entry { text: spec.text.as_str().into(), face, size, spacing, width, result });
     }
 }
 
@@ -213,13 +219,22 @@ impl MeasureCache {
 /// The seam parley replaces: swapping in real shaping means implementing this
 /// differently and changing nothing else.
 pub struct Shaper {
-    pub font: Font,
+    pub sans: Font,
+    pub mono: Font,
     cache: MeasureCache,
 }
 
 impl Shaper {
-    pub fn new(font: Font) -> Self {
-        Shaper { font, cache: MeasureCache::default() }
+    pub fn new(sans: Font, mono: Font) -> Self {
+        Shaper { sans, mono, cache: MeasureCache::default() }
+    }
+
+    /// The font that sets `face`.
+    pub fn font(&self, face: Face) -> &Font {
+        match face {
+            Face::Sans => &self.sans,
+            Face::Mono => &self.mono,
+        }
     }
 
     pub fn shape(&self, spec: &TextSpec) -> ShapedRun {
@@ -235,10 +250,12 @@ impl Shaper {
         // table directory twice per glyph. That was about half of layout, and
         // layout is 94% of a frame. The charmap and metrics views are cheap to
         // hold and valid for the whole run.
-        let f = self.font.font_ref();
+        let face = spec.font.face;
+        let font = self.font(face);
+        let f = font.font_ref();
         let charmap = f.charmap();
         let metrics = f.glyph_metrics(SkSize::unscaled(), LocationRef::default());
-        let upem = self.font.units_per_em();
+        let upem = font.units_per_em();
 
         for ch in spec.text.chars() {
             if !first {
@@ -252,9 +269,10 @@ impl Shaper {
         ShapedRun {
             glyphs,
             width: pen,
-            baseline: self.font.ascent_em() * size,
-            height: self.font.line_height_em() * size,
+            baseline: font.ascent_em() * size,
+            height: font.line_height_em() * size,
             font_size: size,
+            face,
         }
     }
 
@@ -348,7 +366,7 @@ mod tests {
     #[test]
     fn a_run_advances_by_the_sum_of_its_glyphs() {
         let f = font();
-        let s = Shaper::new(f.clone());
+        let s = crate::bundled::shaper();
         let run = s.shape(&TextSpec::new("MMM", SpecFont::new(100.0)));
         assert_eq!(run.glyphs.len(), 3);
         let one = f.advance_em(f.glyph_for('M').unwrap()) * 100.0;
@@ -358,8 +376,7 @@ mod tests {
 
     #[test]
     fn letter_spacing_lands_between_glyphs_only() {
-        let f = font();
-        let s = Shaper::new(f);
+        let s = crate::bundled::shaper();
         let plain = s.shape(&TextSpec::new("AB", SpecFont::new(20.0)));
         let spaced = s.shape(&TextSpec::new("AB", SpecFont::new(20.0).tracking(5.0)));
         assert!((spaced.width - plain.width - 5.0).abs() < 0.01);
@@ -367,8 +384,7 @@ mod tests {
 
     #[test]
     fn measuring_scales_with_size() {
-        let f = font();
-        let mut s = Shaper::new(f);
+        let mut s = crate::bundled::shaper();
         let a = s.measure(&TextSpec::new("HELLO", SpecFont::new(10.0)), None);
         let b = s.measure(&TextSpec::new("HELLO", SpecFont::new(20.0)), None);
         assert!((b.w - a.w * 2.0).abs() < 0.01, "{} {}", a.w, b.w);
@@ -377,8 +393,7 @@ mod tests {
 
     #[test]
     fn an_unmapped_character_is_skipped_rather_than_panicking() {
-        let f = font();
-        let s = Shaper::new(f);
+        let s = crate::bundled::shaper();
         let run = s.shape(&TextSpec::new("A\u{10FFFF}B", SpecFont::new(12.0)));
         assert!(run.glyphs.len() <= 3);
         assert!(run.width > 0.0);
@@ -388,11 +403,11 @@ mod tests {
     fn the_cache_returns_what_shaping_would_have() {
         // The cache is only safe if it is invisible. Measure everything twice
         // and check the second answer against a shaper that never caches.
-        let mut cached = Shaper::new(font());
+        let mut cached = crate::bundled::shaper();
         for text in ["ATK", "25ms", "", "RATIO", "-20", "ATK"] {
             for size in [7.0, 9.0, 12.5] {
                 let spec = TextSpec::new(text, SpecFont::new(size));
-                let fresh = Shaper::new(font()).shape(&spec);
+                let fresh = crate::bundled::shaper().shape(&spec);
                 let a = cached.measure(&spec, None);
                 let b = cached.measure(&spec, None);
                 assert_eq!(a, b, "{text:?} at {size} changed on the second call");
@@ -403,7 +418,7 @@ mod tests {
 
     #[test]
     fn size_and_spacing_are_part_of_the_key() {
-        let mut s = Shaper::new(font());
+        let mut s = crate::bundled::shaper();
         let a = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0)), None);
         let b = s.measure(&TextSpec::new("ATK", SpecFont::new(20.0)), None);
         let c = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0).tracking(4.0)), None);
@@ -412,10 +427,22 @@ mod tests {
     }
 
     #[test]
+    fn the_face_is_part_of_the_key() {
+        // "ATK" measured in sans first must not answer for "ATK" in mono.
+        let mut s = crate::bundled::shaper();
+        let sans = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0)), None);
+        let mono = s.measure(&TextSpec::new("ATK", SpecFont::new(10.0).face(Face::Mono)), None);
+        let fresh = crate::bundled::shaper()
+            .measure(&TextSpec::new("ATK", SpecFont::new(10.0).face(Face::Mono)), None);
+        assert_ne!(sans, mono);
+        assert_eq!(mono, fresh);
+    }
+
+    #[test]
     fn the_cache_stays_bounded_and_correct_past_its_cap() {
         // Animated readouts make endlessly new strings, so the cache clears
         // rather than growing. Correctness must survive the clear.
-        let mut s = Shaper::new(font());
+        let mut s = crate::bundled::shaper();
         let spec = TextSpec::new("ATK", SpecFont::new(9.0));
         let before = s.measure(&spec, None);
         for i in 0..(CACHE_CAP * 2) {
@@ -435,7 +462,7 @@ mod tests {
 
     #[test]
     fn text_that_fits_is_not_elided() {
-        let s = Shaper::new(font());
+        let s = crate::bundled::shaper();
         let spec = TextSpec::new("ATK", SpecFont::new(10.0));
         let full = s.shape(&spec);
         let elided = s.shape_elided(&spec, full.width + 1.0);
@@ -445,7 +472,7 @@ mod tests {
 
     #[test]
     fn an_elided_run_fits_the_width_it_was_given() {
-        let s = Shaper::new(font());
+        let s = crate::bundled::shaper();
         let spec = TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0));
         let full = s.shape(&spec);
         for w in [10.0, 25.0, 40.0, 60.0, full.width - 0.5] {
@@ -457,7 +484,7 @@ mod tests {
 
     #[test]
     fn an_elided_run_ends_with_the_ellipsis_and_keeps_the_head() {
-        let s = Shaper::new(font());
+        let s = crate::bundled::shaper();
         let spec = TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0));
         let full = s.shape(&spec);
         let e = s.shape_elided(&spec, 50.0);
@@ -476,7 +503,7 @@ mod tests {
 
     #[test]
     fn a_width_too_small_for_anything_still_marks_the_elision() {
-        let s = Shaper::new(font());
+        let s = crate::bundled::shaper();
         let e = s.shape_elided(&TextSpec::new("BD_808.wav", SpecFont::new(12.0)), 0.0);
         assert_eq!(e.glyphs.len(), 1);
         assert_eq!(e.glyphs[0].glyph, font().glyph_for('\u{2026}').unwrap());
@@ -486,7 +513,7 @@ mod tests {
     fn elision_accounts_for_letter_spacing() {
         // Tracked text runs out of room sooner, so a run measured without the
         // spacing would overflow the box it was fitted to.
-        let s = Shaper::new(font());
+        let s = crate::bundled::shaper();
         let plain = s.shape_elided(&TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0)), 50.0);
         let tracked = s
             .shape_elided(&TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0).tracking(3.0)), 50.0);
@@ -498,7 +525,7 @@ mod tests {
     fn eliding_leaves_the_line_metrics_alone() {
         // Only the glyphs change: a shorter run must not shift the baseline, or
         // an elided cell would sit at a different height from its neighbours.
-        let s = Shaper::new(font());
+        let s = crate::bundled::shaper();
         let spec = TextSpec::new("BD_808_Punchy.wav", SpecFont::new(12.0));
         let full = s.shape(&spec);
         let e = s.shape_elided(&spec, 40.0);
@@ -507,8 +534,7 @@ mod tests {
 
     #[test]
     fn empty_text_has_width_zero_but_a_line_height() {
-        let f = font();
-        let s = Shaper::new(f);
+        let s = crate::bundled::shaper();
         let run = s.shape(&TextSpec::new("", SpecFont::new(14.0)));
         assert_eq!(run.width, 0.0);
         assert!(run.height > 0.0);

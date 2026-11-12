@@ -871,6 +871,42 @@ fn size_on_text_is_the_type_not_the_box() {
 }
 
 #[test]
+fn text_takes_a_face_and_defaults_to_sans() {
+    use fairlightui_core::text::Face;
+    let doc = Document::parse(
+        "t.fui",
+        r#"scene { size = (400px, 100px); column {
+            text { content = "-12.0 dB"; face = mono }
+            text { content = "RATIO" }
+        } }"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+    let faces: Vec<(String, Face)> = s
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Text { spec, .. } => {
+                Some((spec.text.as_str().to_string(), spec.font.face))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        faces,
+        [("-12.0 dB".to_string(), Face::Mono), ("RATIO".to_string(), Face::Sans)]
+    );
+}
+
+#[test]
+fn a_face_outside_the_bundled_two_is_an_error() {
+    let e = error(r#"scene { size = (10px, 10px); text { content = "x"; face = inter } }"#);
+    assert!(e.contains("face"), "{e}");
+    assert!(e.contains("mono"), "the message should say what is allowed: {e}");
+}
+
+#[test]
 fn a_column_of_swatches_is_as_wide_as_its_widest_label() {
     // What the overloading broke, at the level it broke it: every label sits
     // inside its own column and none of them overlap a neighbour.

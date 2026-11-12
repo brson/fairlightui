@@ -358,6 +358,12 @@ path { d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
 columns { data = model.waveform; finish = theme.text_label }
 ```
 
+`text` is set in one of two faces that ship with the toolkit: `face = sans`
+(the default, proportional) or `face = mono` (fixed-width, for readouts and
+anything that should line up in columns). There is no family name to give,
+because layout is computed from font metrics and a face resolved from the
+machine's installed fonts would lay out differently on every machine.
+
 And the widget registry, which was the whole of `fairlightui-widgets` when it
 was written. `switch` and `stacked_slider` have arrived in Rust since and have
 no document name yet:

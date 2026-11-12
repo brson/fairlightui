@@ -21,6 +21,8 @@ use skrifa::prelude::*;
 use skrifa::instance::Size as SkSize;
 use skrifa::{GlyphId, MetadataProvider};
 
+use fairlightui_core::text::Face;
+
 use crate::Font;
 
 /// One quadratic Bézier: start, control, end, in em space.
@@ -50,7 +52,7 @@ impl GlyphRange {
 #[derive(Clone, Debug, Default)]
 pub struct GlyphOutlines {
     pub curves: Vec<Quad>,
-    ranges: Vec<(u32, GlyphRange)>,
+    ranges: Vec<((Face, u32), GlyphRange)>,
 }
 
 impl GlyphOutlines {
@@ -60,8 +62,11 @@ impl GlyphOutlines {
 
     /// Extract `glyph` if it has not been extracted already, and return where
     /// its curves are.
-    pub fn insert(&mut self, font: &Font, glyph: GlyphId) -> GlyphRange {
-        let key = glyph.to_u32();
+    ///
+    /// `font` must be the font that sets `face`. The face is the key because
+    /// glyph ids are only unique within one font.
+    pub fn insert(&mut self, font: &Font, face: Face, glyph: GlyphId) -> GlyphRange {
+        let key = (face, glyph.to_u32());
         if let Some((_, r)) = self.ranges.iter().find(|(k, _)| *k == key) {
             return *r;
         }
@@ -70,8 +75,9 @@ impl GlyphOutlines {
         range
     }
 
-    pub fn get(&self, glyph: GlyphId) -> Option<GlyphRange> {
-        self.ranges.iter().find(|(k, _)| *k == glyph.to_u32()).map(|(_, r)| *r)
+    pub fn get(&self, face: Face, glyph: GlyphId) -> Option<GlyphRange> {
+        let key = (face, glyph.to_u32());
+        self.ranges.iter().find(|(k, _)| *k == key).map(|(_, r)| *r)
     }
 
     pub fn len(&self) -> usize {
@@ -240,7 +246,7 @@ mod tests {
     fn a_glyph_yields_curves_inside_its_em_box() {
         let f = font();
         let mut o = GlyphOutlines::new();
-        let r = o.insert(&f, f.glyph_for('M').unwrap());
+        let r = o.insert(&f, Face::Sans, f.glyph_for('M').unwrap());
         assert!(r.count > 4, "M should have several curves, got {}", r.count);
         // Em space: roughly 0..1 across, baseline at 0, cap height under 1.
         assert!(r.bounds[0] > -0.2 && r.bounds[2] < 1.5, "{:?}", r.bounds);
@@ -251,9 +257,9 @@ mod tests {
     fn a_descender_goes_below_the_baseline() {
         let f = font();
         let mut o = GlyphOutlines::new();
-        let g = o.insert(&f, f.glyph_for('g').unwrap());
+        let g = o.insert(&f, Face::Sans, f.glyph_for('g').unwrap());
         assert!(g.bounds[1] < -0.01, "g should descend: {:?}", g.bounds);
-        let m = o.insert(&f, f.glyph_for('M').unwrap());
+        let m = o.insert(&f, Face::Sans, f.glyph_for('M').unwrap());
         assert!(m.bounds[1] >= -0.01, "M should sit on the baseline: {:?}", m.bounds);
     }
 
@@ -265,7 +271,7 @@ mod tests {
         let mut o = GlyphOutlines::new();
         for ch in ['A', 'O', 'g', '8', 'i', 'W'] {
             let start_len = o.curves.len();
-            let r = o.insert(&f, f.glyph_for(ch).unwrap());
+            let r = o.insert(&f, Face::Sans, f.glyph_for(ch).unwrap());
             let curves = &o.curves[start_len..start_len + r.count as usize];
             // Walk the chain: each curve's end must be the next one's start,
             // and each contour must return to where it began.
@@ -293,7 +299,7 @@ mod tests {
         let mut o = GlyphOutlines::new();
         let mut expected = 0u32;
         for ch in ['A', 'B', 'C'] {
-            let r = o.insert(&f, f.glyph_for(ch).unwrap());
+            let r = o.insert(&f, Face::Sans, f.glyph_for(ch).unwrap());
             assert_eq!(r.start, expected);
             expected += r.count;
         }
@@ -306,18 +312,33 @@ mod tests {
         let f = font();
         let mut o = GlyphOutlines::new();
         let gid = f.glyph_for('A').unwrap();
-        let a = o.insert(&f, gid);
+        let a = o.insert(&f, Face::Sans, gid);
         let n = o.curves.len();
-        let b = o.insert(&f, gid);
+        let b = o.insert(&f, Face::Sans, gid);
         assert_eq!(a, b);
         assert_eq!(o.curves.len(), n, "the glyph was extracted twice");
+    }
+
+    #[test]
+    fn the_same_glyph_id_in_two_faces_is_two_glyphs() {
+        // Glyph ids are per font. Keyed by id alone, a mono glyph would be
+        // drawn with whatever sans glyph happened to share its number.
+        let sans = font();
+        let mono = crate::bundled::mono();
+        let gid = sans.glyph_for('A').unwrap();
+        let mut o = GlyphOutlines::new();
+        let a = o.insert(&sans, Face::Sans, gid);
+        let b = o.insert(&mono, Face::Mono, gid);
+        assert_ne!(a.start, b.start, "the mono glyph reused the sans extraction");
+        assert_eq!(o.get(Face::Sans, gid), Some(a));
+        assert_eq!(o.get(Face::Mono, gid), Some(b));
     }
 
     #[test]
     fn a_blank_glyph_has_no_curves() {
         let f = font();
         let mut o = GlyphOutlines::new();
-        let r = o.insert(&f, f.glyph_for(' ').unwrap());
+        let r = o.insert(&f, Face::Sans, f.glyph_for(' ').unwrap());
         assert!(r.is_empty(), "space should have no outline");
     }
 }

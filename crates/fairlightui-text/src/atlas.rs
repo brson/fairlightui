@@ -62,7 +62,7 @@ pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
         };
 
         for g in &run.glyphs {
-            let r = outlines.insert(&shaper.font, g.glyph);
+            let r = outlines.insert(shaper.font(run.face), run.face, g.glyph);
             if r.is_empty() {
                 continue;
             }
@@ -95,13 +95,17 @@ mod tests {
     }
 
     fn list_with(text: &'static str, align: TextAlign) -> DisplayList {
+        list_in(text, align, Face::Sans)
+    }
+
+    fn list_in(text: &'static str, align: TextAlign, face: Face) -> DisplayList {
         let mut b = Builder::new();
         let tree = b.build(Node::new(Style::stack().fill()), |b| {
             b.leaf(Node::text(
                 Style::inset_fill(0.0),
                 TextSpec {
                     text: text.into(),
-                    font: fairlightui_core::text::Font::new(20.0),
+                    font: fairlightui_core::text::Font::new(20.0).face(face),
                     align,
                     ..Default::default()
                 },
@@ -141,6 +145,19 @@ mod tests {
         let x = |a: &TextAtlas| a.placements[0].origin[0];
         assert!(x(&left) < x(&centre), "{} {}", x(&left), x(&centre));
         assert!(x(&centre) < x(&right));
+    }
+
+    #[test]
+    fn mono_text_is_placed_and_drawn_in_the_mono_face() {
+        let s = shaper();
+        let x = |a: &TextAtlas| a.placements.iter().map(|p| p.origin[0]).collect::<Vec<_>>();
+        let mono = build(&list_in("iMi", TextAlign::Left, Face::Mono), &s);
+        let sans = build(&list_in("iMi", TextAlign::Left, Face::Sans), &s);
+        let (m, p) = (x(&mono), x(&sans));
+        assert!(((m[1] - m[0]) - (m[2] - m[1])).abs() < 0.01, "mono advances differ: {m:?}");
+        assert!((p[2] - p[1]) > (p[1] - p[0]) * 1.5, "sans should not be fixed-width: {p:?}");
+        // Same characters, different outlines.
+        assert_ne!(mono.curves, sans.curves);
     }
 
     #[test]

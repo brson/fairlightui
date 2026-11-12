@@ -15,7 +15,7 @@ use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
 use fairlightui_core::relief::Profile;
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
-use fairlightui_core::text::{Str, TextAlign, TextValign};
+use fairlightui_core::text::{Face, Str, TextAlign, TextValign};
 
 use crate::diag::{Diag, Span};
 use crate::schema::{Default_, Prop, PropSpec, Want};
@@ -988,6 +988,14 @@ impl Props {
             "center" => TextAlign::Center,
             "right" => TextAlign::Right,
             other => unreachable!("`{other}` passed `Want::OneOf(TEXT_ALIGNS)`"),
+        }
+    }
+
+    pub fn face(&self, name: Prop) -> Face {
+        match self.setting(name) {
+            "sans" => Face::Sans,
+            "mono" => Face::Mono,
+            other => unreachable!("`{other}` passed `Want::OneOf(FACES)`"),
         }
     }
 

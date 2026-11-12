@@ -368,7 +368,7 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
 
 fn font_of(p: &Props) -> Result<Font, Diag> {
     Ok(Font {
-        family: Str::Static("Inter"),
+        face: p.face(Prop::Face),
         size: p.length(Prop::Size),
         weight: p.ratio(Prop::Weight) as u16,
         letter_spacing: p.length(Prop::Tracking),

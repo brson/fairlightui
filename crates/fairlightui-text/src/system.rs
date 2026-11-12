@@ -42,8 +42,11 @@ pub fn find_font() -> Option<Font> {
 }
 
 /// A shaper over [`find_font`], for measuring during layout.
+///
+/// Only the proportional face is looked up; mono text still uses
+/// [`crate::bundled::mono`].
 pub fn shaper() -> Option<Shaper> {
-    find_font().map(Shaper::new)
+    find_font().map(|sans| Shaper::new(sans, crate::bundled::mono()))
 }
 
 #[cfg(test)]

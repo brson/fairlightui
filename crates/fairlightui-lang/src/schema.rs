@@ -76,6 +76,7 @@ props! {
     Elevation = "elevation",
     Emission = "emission",
     Exposure = "exposure",
+    Face = "face",
     Fill = "fill",
     Finish = "finish",
     Gap = "gap",
@@ -320,6 +321,7 @@ pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between"];
 pub const TEXT_ALIGNS: &[&str] = &["left", "center", "right"];
 pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
+pub const FACES: &[&str] = &["sans", "mono"];
 pub const CAPS: &[&str] = &["butt", "round", "square"];
 pub const ROLES: &[&str] = &[
     "none",
@@ -408,6 +410,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop(Prop::Weight, Want::Ratio, Default_::Ratio(400.0)),
             prop(Prop::Tracking, Want::Length, Default_::Length(0.0)),
             prop(Prop::Valign, Want::OneOf(VALIGNS), Default_::Name("top")),
+            prop(Prop::Face, Want::OneOf(FACES), Default_::Name("sans")),
         ],
         &[
             // The type size, not the box: a `text` that wants a box says `w`.

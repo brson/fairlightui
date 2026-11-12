@@ -199,7 +199,7 @@ pub mod elevation {
 
 /// The font every label in the compressor UI uses.
 pub fn label_font(size: f32) -> Font {
-    Font { family: Str::Static("Inter"), size, weight: 400, letter_spacing: 0.0 }
+    Font::new(size)
 }
 
 /// Paint of a given material, making no light: an ordinary surface.

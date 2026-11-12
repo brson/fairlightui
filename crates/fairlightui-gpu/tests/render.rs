@@ -889,7 +889,7 @@ const FONTS: &[&str] = &[
 /// A display list with one line of text, and the glyph atlas for it.
 fn text_scene(s: &str, size: f32) -> Option<(DisplayList, fairlightui_gpu::GlyphAtlas)> {
     let font = fairlightui_text::Font::find_any(FONTS)?;
-    let shaper = fairlightui_text::Shaper::new(font);
+    let shaper = fairlightui_text::Shaper::new(font, fairlightui_text::bundled::mono());
     let mut b = Builder::new();
     let owned = s.to_string();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {

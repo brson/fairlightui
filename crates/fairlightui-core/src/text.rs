@@ -123,10 +123,26 @@ pub enum Overflow {
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// Which of the bundled faces a run of text is set in.
+///
+/// A closed set rather than a family name, because both faces ship with the
+/// toolkit and layout depends on their metrics: a name that could resolve to
+/// whatever a machine has installed would make geometry vary per machine.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Face {
+    /// Proportional.
+    #[default]
+    Sans,
+    /// Fixed-width: every character has the same advance.
+    Mono,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// Font selection and metrics-affecting attributes.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Font {
-    pub family: Str,
+    pub face: Face,
     pub size: f32,
     /// CSS-style weight, 400 is regular and 700 is bold.
     pub weight: u16,
@@ -136,13 +152,18 @@ pub struct Font {
 
 impl Default for Font {
     fn default() -> Self {
-        Font { family: Str::Static(""), size: 12.0, weight: 400, letter_spacing: 0.0 }
+        Font { face: Face::Sans, size: 12.0, weight: 400, letter_spacing: 0.0 }
     }
 }
 
 impl Font {
     pub fn new(size: f32) -> Self {
         Font { size, ..Default::default() }
+    }
+
+    pub fn face(mut self, face: Face) -> Self {
+        self.face = face;
+        self
     }
 
     pub fn weight(mut self, weight: u16) -> Self {
