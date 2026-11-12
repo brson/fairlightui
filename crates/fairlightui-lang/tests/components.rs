@@ -241,6 +241,90 @@ fn a_slot_passed_a_value_is_refused() {
     assert!(err.contains("passed a place"), "{err}");
 }
 
+/// A 40x20 tile that says its own size and a little of its own dimming.
+const TILE: &str = r#"
+scene {
+  size = (40px, 20px)
+  stack { id = hit; size = (40px, 20px); dim = 0.5; padding = 2px; role = button; finish = theme.bg }
+}
+"#;
+
+/// Where the tile at `id` was drawn.
+fn rect_of(doc: &Document, id: &str) -> fairlightui_core::geom::Rect {
+    let list = drawn(doc);
+    list.semantics.iter().find(|e| e.id == Some(Id::new(id))).expect("the tile is drawn").rect
+}
+
+fn tiles(main: &str) -> (TempDir, Document) {
+    let (dir, path) = files(&[("main.fui", main), ("tile.fui", TILE)]);
+    let doc = open(&path);
+    (dir, doc)
+}
+
+#[test]
+fn an_instance_is_placed_by_its_caller_field_by_field() {
+    let (_dir, doc) = tiles(
+        "use \"tile.fui\" as tile\n\
+         scene { size = (200px, 100px); stack { tile { id = a }; tile { id = b; w = 100px; at = (10px, 50px) } } }\n",
+    );
+    let a = rect_of(&doc, "a/hit");
+    assert_eq!((a.w, a.h), (40.0, 20.0), "unplaced, it is the size it says");
+    let b = rect_of(&doc, "b/hit");
+    // The caller's width replaces the root's; its height is still the root's.
+    assert_eq!((b.x, b.y, b.w, b.h), (10.0, 50.0, 100.0, 20.0));
+}
+
+#[test]
+fn an_instance_may_take_the_leftover_of_a_line() {
+    let (_dir, doc) = tiles(
+        "use \"tile.fui\" as tile\n\
+         scene { size = (200px, 100px); row { w = 200px; gap = 10px; tile { id = a }; tile { id = b; grow = 1 } } }\n",
+    );
+    assert_eq!(rect_of(&doc, "a/hit").w, 40.0);
+    assert_eq!(rect_of(&doc, "b/hit").w, 200.0 - 40.0 - 10.0);
+}
+
+#[test]
+fn a_callers_dim_multiplies_the_components_own() {
+    let (_dir, doc) = tiles("use \"tile.fui\" as tile\nscene { size = (200px, 100px); tile { id = a; dim = 0.5 } }\n");
+    let list = drawn(&doc);
+    let dims: Vec<f32> = list.cmds.iter().filter_map(|c| c.physical()).map(|p| p.dim).collect();
+    assert_eq!(dims, [0.25]);
+}
+
+#[test]
+fn how_a_component_lays_out_its_own_box_is_not_the_callers() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"tile.fui\" as tile\nscene { size = (200px, 100px); tile { id = a; padding = 8px } }\n"),
+        ("tile.fui", TILE),
+    ]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("`tile` has no `padding`"), "{err}");
+    assert!(err.contains("how `tile` lays out or draws its own box"), "{err}");
+}
+
+#[test]
+fn a_component_declares_no_prop_with_a_placement_name() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"wide.fui\" as wide\nscene { size = (200px, 100px); wide { w = 50px } }\n"),
+        ("wide.fui", "props { w = 30px }\nscene { size = (30px, 30px); stack { w = w; h = 30px } }\n"),
+    ]);
+    let err = Document::open_strict(&main).err().expect("it does not load");
+    assert!(err.contains("`w` is placement, which a caller gives any instance"), "{err}");
+}
+
+#[test]
+fn a_component_with_two_boxes_at_its_top_cannot_be_placed() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"pair.fui\" as pair\nscene { size = (200px, 100px); column { pair { w = 50px } } }\n"),
+        ("pair.fui", "scene { size = (30px, 30px); stack { size = (30px, 10px) }; stack { size = (30px, 10px) } }\n"),
+    ]);
+    let err = Document::open_strict(&main)
+        .and_then(|d| d.scene(0.0, &mut FixedMetrics::default()).map(|_| ()))
+        .expect_err("strict refuses it");
+    assert!(err.contains("`pair` built 2 boxes at its top, so there is no one box to place"), "{err}");
+}
+
 #[test]
 fn a_component_mistake_is_reported_against_its_own_file() {
     let (_dir, main) = files(&[

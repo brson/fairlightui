@@ -2751,6 +2751,19 @@ index, every read and write goes through it, and controllers are told of a
 change by the element's own key, `muted[1]`, so an instance passed one element
 does not hear its neighbours change.
 
+### A caller places a component
+
+An instance takes **placement** -- `w`, `h`, `size`, the `min_*`/`max_*`
+bounds, `aspect`, `grow`, `shrink`, `margin`, `at`, `pin`, `place_*`,
+`visible` and `dim` -- and applies it to the component's root once built, field
+by field over what the root says, with `dim` multiplying. The rest of the box
+vocabulary is how the component lays out and draws itself, and an instance
+given any of it is told so. The design, and why the root rather than a
+wrapper, is in `proposal-components.md` under **Since**. `uilib/switch.fui` is
+the first component that needs it, and is held to the Rust `switch` placed
+both ways; the switch's label is painted now, as the button's is, and drew no
+differently for it.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

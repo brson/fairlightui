@@ -175,7 +175,36 @@ pub fn style_of_typeset(p: &Props, layout: Layout) -> Result<Style, Diag> {
 
 fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     let mut s = Style::new(layout);
+    placement(p, &mut s, boxy);
+    if let Some(pad) = p.opt_edges(Prop::Padding) {
+        s.padding = pad;
+    }
+    s.gap = p.length(Prop::Gap);
+    if boxy {
+        s.align = p.align(Prop::Align);
+    }
+    s.justify = p.justify(Prop::Justify);
+    s.wrap = p.flag(Prop::Wrap);
+    s.clip = p.flag(Prop::Clip);
+    Ok(s)
+}
 
+/// Place a component instance's root as its caller says: each of the
+/// [`PLACEMENT`](crate::schema::PLACEMENT) properties the caller wrote
+/// replaces what the root said for that field, and the rest stay the root's.
+/// `dim` multiplies, as it does down the tree.
+pub fn place(p: &Props, node: &mut Node) {
+    placement(p, &mut node.style, true);
+    if p.has(Prop::Dim) {
+        node.relief.dim *= p.ratio(Prop::Dim);
+    }
+}
+
+/// The placement fields of `s` that `p` writes, and only those.
+///
+/// For an element this runs over a fresh `Style`, whose defaults are the
+/// schema's, so writing nothing leaves what not writing means.
+fn placement(p: &Props, s: &mut Style, boxy: bool) {
     if boxy
         && let Some((w, h)) = p.opt_pair(Prop::Size)
     {
@@ -221,17 +250,12 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     if let Some(m) = p.opt_edges(Prop::Margin) {
         s.margin = m;
     }
-    if let Some(pad) = p.opt_edges(Prop::Padding) {
-        s.padding = pad;
+    if p.has(Prop::Grow) {
+        s.grow = p.ratio(Prop::Grow);
     }
-    s.gap = p.length(Prop::Gap);
-    if boxy {
-        s.align = p.align(Prop::Align);
+    if p.has(Prop::Shrink) {
+        s.shrink = p.ratio(Prop::Shrink);
     }
-    s.justify = p.justify(Prop::Justify);
-    s.grow = p.ratio(Prop::Grow);
-    s.shrink = p.ratio(Prop::Shrink);
-    s.wrap = p.flag(Prop::Wrap);
     if let Some(r) = p.opt_f32(Prop::Aspect) {
         s.aspect = Some(r);
     }
@@ -244,9 +268,9 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     if let Some(f) = p.opt_f32(Prop::PlaceY) {
         s.place.y = Some(Anchor::at(f).clamped());
     }
-    s.clip = p.flag(Prop::Clip);
-    s.visible = p.flag(Prop::Visible);
-    Ok(s)
+    if p.has(Prop::Visible) {
+        s.visible = p.flag(Prop::Visible);
+    }
 }
 
 /// Where the element's box sits and how it is shaped.

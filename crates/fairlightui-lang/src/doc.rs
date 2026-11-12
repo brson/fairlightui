@@ -10,7 +10,7 @@ use fairlightui_core::display;
 use fairlightui_core::geom::Size;
 use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
-use fairlightui_core::node::{Dim, Id, Layout, Node};
+use fairlightui_core::node::{Dim, Id, Layout, Node, NodeId};
 use fairlightui_core::material::{Grain, Material, MaterialTable};
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
@@ -795,6 +795,7 @@ impl Document {
         let mut segment = None;
         let mut given = Vec::new();
         let mut passed: Vec<(String, String, Option<usize>)> = Vec::new();
+        let mut placed: Vec<ast::Prop> = Vec::new();
         for p in &e.props {
             if p.name == "id" {
                 match eval(&p.value, env).and_then(|v| id_segment(&v, p.value.span)) {
@@ -814,17 +815,21 @@ impl Document {
                         "keeping it the instance's own",
                     ),
                 }
+            } else if schema::places(&p.name) {
+                placed.push(p.clone());
             } else {
-                let names = interface_names(ast);
-                self.damaged(
-                    Diag::new(p.name_span, format!("`{}` has no `{}`", e.name, p.name))
-                        .about("not a prop or a model slot")
-                        .did_you_mean(&p.name, names.iter().map(String::as_str))
-                        .note(format!("available: id {}", names.join(" "))),
-                    "ignoring it",
-                );
+                self.damaged(not_an_argument(e, ast, p), "ignoring it");
             }
         }
+        // Read in the caller's scope, as every argument is, and as a `stack`
+        // would read them, since that is the vocabulary they come from.
+        let placement = match self.props("stack", e.span, &placed, env) {
+            Ok(p) => Some(p).filter(|_| !placed.is_empty()),
+            Err(d) => {
+                self.damaged(d, "placing it where the component puts it");
+                None
+            }
+        };
 
         let own: Vec<&str> = ast
             .model
@@ -875,6 +880,7 @@ impl Document {
         });
 
         let was = self.current.replace(m);
+        let first = b.tree().len();
         match self.bind_document(&mut inner, m, &given) {
             Ok(()) => {
                 let scene = ast.scene.as_ref().expect("a component without a scene is refused at load");
@@ -886,6 +892,27 @@ impl Document {
             }
         }
         self.current.set(was);
+
+        // The first node the instance made is its root, since nothing made
+        // before it is in it; the root's siblings made since are the others
+        // at its top.
+        if let Some(placement) = placement
+            && b.tree().len() > first
+        {
+            let root = NodeId(first as u32);
+            let top = std::iter::successors(Some(root), |&n| b.tree().next_sibling(n)).count();
+            if top == 1 {
+                build::place(&placement, b.tree_mut().node_mut(root));
+            } else {
+                self.damaged(
+                    Diag::new(e.span, format!("`{}` built {top} boxes at its top, so there is no one box to place", e.name))
+                        .about("placed here")
+                        .note("a component a caller places is one element at its top, with everything else inside it"),
+                    "placing none of them",
+                );
+            }
+            self.drain(&placement);
+        }
     }
 
     /// The model slot `e` names, as the name it is known by here and the name
@@ -1148,6 +1175,27 @@ fn interface_names(ast: &ast::Document) -> Vec<String> {
     ast.props.iter().map(|(n, ..)| n).chain(ast.model.iter().map(|(n, ..)| n)).cloned().collect()
 }
 
+/// An argument `p` that the instance `e` of the component `comp` does not take.
+///
+/// A box property that is not placement is how the component lays out or
+/// draws its own root, which is the component's to say; anything else is a
+/// name nobody declared. `check.rs` says the same, so the two count as one.
+pub(crate) fn not_an_argument(e: &ast::Element, comp: &ast::Document, p: &ast::Prop) -> Diag {
+    let names = interface_names(comp);
+    let common = schema::Prop::from_name(&p.name).is_some_and(|n| schema::COMMON.iter().any(|s| s.name == n));
+    let d = Diag::new(p.name_span, format!("`{}` has no `{}`", e.name, p.name));
+    if common {
+        return d.about("the component's own").note(format!(
+            "`{}` is how `{}` lays out or draws its own box; a caller places it, with `w`, `grow`, `margin`, `at` and the like, and \
+             if callers should vary this, the component declares a prop for it",
+            p.name, e.name
+        ));
+    }
+    d.about("not a prop or a model slot")
+        .did_you_mean(&p.name, names.iter().map(String::as_str))
+        .note(format!("available: id {} and placement", names.join(" ")))
+}
+
 /// Parse `src` and every component it uses, depth first, each file once.
 ///
 /// `stack` is the chain of files being loaded, which is what a cycle is
@@ -1168,6 +1216,13 @@ fn load_module(
     stack.push(key);
 
     let fail = |d: Diag| d.render(&path, &src);
+    // A prop with a placement name would be read two ways at every instance:
+    // as the argument the component asked for, and as where its caller put
+    // it. Placement is the caller's, and needs no declaring.
+    if let Some((name, _, span)) = modules[here].ast.props.iter().find(|(n, ..)| schema::places(n)) {
+        return Err(fail(Diag::new(*span, format!("`{name}` is placement, which a caller gives any instance"))
+            .note("the component's root says its own size and the caller's replaces it; read nothing back, and declare no prop for it")));
+    }
     let dir = Path::new(&path).parent().map(Path::to_path_buf).unwrap_or_default();
     for u in uses_ast {
         if build::lookup(&u.alias).is_some() {

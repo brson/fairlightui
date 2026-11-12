@@ -258,11 +258,34 @@ options screen; it drew pixel for pixel what it drew before.
   how `button.fui` sinks while held. The host hands them over before each
   frame through `App::pointer`; they are not model state.
 
+- **Placement.** §1's rule, that an instance takes no layout properties and a
+  component wanting a size declares a prop, did not survive a second shared
+  control. A switch is a fixed 58x20 in a row of six and shares the width of
+  a sidebar three to a line; a captioned cell is 240px wide on one page and
+  takes the leftover on the next, and a prop cannot say "unset" for either.
+  The box vocabulary is split instead: **placement** -- size, `grow`,
+  `shrink`, `margin`, `at`, `pin`, `place_*`, `visible`, `dim`, `schema.rs`'s
+  `PLACEMENT` -- is how a box takes part in its parent's layout, and is the
+  caller's; the rest -- `padding`, `gap`, `align`, `justify`, `wrap`, `clip`,
+  finish and relief -- is how it lays out and draws itself, and is the
+  component's. An instance takes placement and applies it to the component's
+  root after it is built, field by field over what the root says, with `dim`
+  multiplying. That is CSS's split between a flex item and a flex container,
+  Flutter's parent data, and Compose's `modifier` on a composable's root.
+
+  Merged onto the root rather than given to a box wrapped around it, as
+  SwiftUI and Flutter wrap, because a stack takes no size from its children:
+  a wrapper would hide the component's natural size, and every instance would
+  have to give one. A component placed by its caller builds one box at its
+  top. A prop may not have a placement name, so `clue.fui`'s `w` and `h` props
+  went, and its callers did not change. `uilib/switch.fui` came with it, held
+  to the Rust `switch` both at its own size and stretched by `grow = 1`.
+
 ### Not built
 
 Everything in §7 after controllers: keys for `for`, salsa across reloads
 (`parse` still builds a fresh database per call), the library -- `uilib/`
-holds `button.fui` and `knob-30.fui`, but there is no `use "uilib:button"` and
+holds `button.fui`, `switch.fui` and `knob-30.fui`, but there is no `use "uilib:button"` and
 no Rust widget has been removed -- components local to a file, and namespaced
 materials. Nor is there a way for a
 component's control to take the instance's own id (below).

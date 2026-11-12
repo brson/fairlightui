@@ -535,7 +535,9 @@ pub fn switch(b: Build<'_>, s: Switch) -> NodeId {
                     valign: TextValign::Center,
                     ..Default::default()
                 },
-                if s.on { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL },
+                // Painted, as the theme pairs every colour, so the switch in
+                // `uilib/switch.fui` can say `theme.text_label` and draw this.
+                theme::reflective(if s.on { theme::TEXT_ON_LIT } else { theme::TEXT_LABEL }, material::PAINT),
             ));
         },
     )

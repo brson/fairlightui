@@ -384,6 +384,41 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Bind, Want::Slot, Default_::None),
 ];
 
+/// The properties that say how a box takes part in the layout around it:
+/// its size, its share of the line, the space outside it and where it is
+/// pinned, and whether it is shown and how far it is turned down.
+///
+/// A component's caller owns these, and an instance takes them and applies
+/// them to the component's root, field by field over what the root says.
+/// Everything else in `COMMON` -- how a box lays out its own children, and
+/// what it looks like -- is the component's.
+pub const PLACEMENT: &[Prop] = &[
+    Prop::W,
+    Prop::H,
+    Prop::Size,
+    Prop::MinW,
+    Prop::MinH,
+    Prop::MaxW,
+    Prop::MaxH,
+    Prop::Aspect,
+    Prop::Square,
+    Prop::Grow,
+    Prop::Shrink,
+    Prop::Margin,
+    Prop::At,
+    Prop::Pin,
+    Prop::PinX,
+    Prop::PlaceX,
+    Prop::PlaceY,
+    Prop::Visible,
+    Prop::Dim,
+];
+
+/// Whether `name` is one of the [`PLACEMENT`] properties.
+pub fn places(name: &str) -> bool {
+    Prop::from_name(name).is_some_and(|p| PLACEMENT.contains(&p))
+}
+
 // ---------------------------------------------------------------------------
 // The elements
 // ---------------------------------------------------------------------------

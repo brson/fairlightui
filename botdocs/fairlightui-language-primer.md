@@ -1035,11 +1035,34 @@ its own to index. Not passed, it is the instance's own, starting at its
 default. Passing a model slot a plain value is a mistake, said as one, and the
 slot stays the instance's own.
 
-An instance takes `id`, the props, the model slots and a body for its
-`children` (below), and nothing else: no
-`w`, no `grow`, which is the rule a widget is under. A component that wants
-sizing from outside declares it as a prop, as `nonogram/clue.fui` does with
-`w` and `h`.
+An instance takes `id`, the props, the model slots, a body for its
+`children` (below), and **placement**: how its box takes part in the layout
+around it. Placement is `w`, `h`, `size`, `min_*`, `max_*`, `aspect`,
+`square`, `grow`, `shrink`, `margin`, `at`, `pin`, `pin_x`, `place_x`,
+`place_y`, `visible` and `dim`, and the caller owns it. Each one written
+replaces what the component's root says for that field and leaves the rest:
+
+```fui
+lib_switch { id = a; slot = model.a; label = "A" }                 // 58x20, as the switch says
+lib_switch { id = b; slot = model.b; label = "B"; w = 74px }       // 74x20
+lib_switch { id = c; slot = model.c; label = "C"; grow = 1 }       // the leftover of the row
+```
+
+`dim` multiplies the root's own, as it does down the tree. What is left of the
+box vocabulary -- `padding`, `gap`, `align`, `justify`, `wrap`, `clip` -- is how
+the component lays out its own children, and its finish, relief and semantics
+are what it looks like and is; those are the component's, and an instance
+given one is told so. A component that wants callers to vary one declares a
+prop for it. A prop may not have a placement name, since every instance takes
+those anyway.
+
+So the root is where a component says its natural size: `button.fui`'s
+`size = (60px, 28px)`. That is a default, which a caller may replace, and is
+not the scene's `size`, which is only the window the file opens in on its own.
+A component placed by its caller builds one box at its top, everything else
+inside it; one that builds two is told it has no one box to place. It is the
+split CSS draws between a flex item's properties and a flex container's, and
+Compose draws with a `modifier` applied to a composable's root.
 
 **What travels.** The component's palette, materials, props and `let`s go with
 it, and nothing of the caller's reaches in except through an argument -- bar
@@ -1119,7 +1142,8 @@ and panic after 32 rounds naming the slots. See
 
 `uilib/` is where shared components live. A component there that stands in
 for a Rust widget is held to it by `crates/fairlightui-lang/tests/uilib.rs`,
-which builds both and compares what they draw.
+which builds both and compares what they draw: `button.fui` the `button`
+widget, and `switch.fui` the `switch`, including when its caller places it.
 
 ---
 
@@ -1162,8 +1186,8 @@ answer to "is this still valid syntax".
 `uilib/` holds the controls being prototyped for this project's own design
 grid. `knob-30.fui` is the fourth document the check pass is held silent
 against, so it is a worked example of a hand-assembled control as well as a
-knob. `button.fui` is a component that stands in for the `button` widget, and
-is held to it by `tests/uilib.rs`.
+knob. `button.fui` and `switch.fui` are components that stand in for the
+`button` and `switch` widgets, and are held to them by `tests/uilib.rs`.
 
 `crates/fairlightui-view/examples/nonogram/` is the worked example of
 everything since: `nonogram.fui` uses `button.fui` and the components

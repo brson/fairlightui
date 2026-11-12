@@ -757,6 +757,11 @@ impl Tree {
         &mut self.entries[id.0 as usize].node
     }
 
+    /// The node after `id` under the same parent.
+    pub fn next_sibling(&self, id: NodeId) -> Option<NodeId> {
+        self.entries[id.0 as usize].next_sibling
+    }
+
     pub fn children(&self, id: NodeId) -> ChildIter<'_> {
         ChildIter { tree: self, next: self.entries[id.0 as usize].first_child }
     }

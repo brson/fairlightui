@@ -85,3 +85,57 @@ fn the_button_used_as_a_component_is_the_widget_and_writes_the_callers_slot() {
     assert_ne!(drawn(&doc).snapshot(), up);
     assert_eq!(doc.model.get("tab").and_then(Value::as_num), Some(2.0));
 }
+
+/// What the Rust `switch` draws in a box of `style`.
+fn switch_widget(size: Size, style: Style, on: bool) -> DisplayList {
+    widget(size, |b| {
+        fairlightui_widgets::switch(
+            b,
+            fairlightui_widgets::Switch { id: Id::new("hit"), text: "ON".into(), on, style, scale: 1.0 },
+        );
+    })
+}
+
+#[test]
+fn the_switch_draws_what_the_widget_draws_on_and_off() {
+    let mut doc = open("switch.fui");
+    for on in [false, true] {
+        doc.model.set("slot", Value::Bool(on));
+        let theirs = switch_widget(Size::new(58.0, 20.0), Style::stack().size(58.0, 20.0), on);
+        assert_eq!(drawn(&doc).snapshot(), theirs.snapshot(), "on = {on}");
+    }
+}
+
+#[test]
+fn the_switch_placed_by_its_caller_is_the_widget_given_that_box() {
+    let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+    let main = dir.path().join("main.fui");
+    let switch = format!("{}/../../uilib/switch.fui", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write(
+        &main,
+        format!(
+            "use \"{switch}\" as lib_switch\n\
+             model {{ on = true }}\n\
+             scene {{ size = (100px, 20px); row {{ w = 100px; lib_switch {{ id = s; slot = model.on; label = \"ON\"; grow = 1 }} }} }}\n"
+        ),
+    )
+    .unwrap();
+    let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
+    let theirs = widget(Size::new(100.0, 20.0), |b| {
+        b.child(Node::new(Style::row().w(100.0)), |b| {
+            fairlightui_widgets::switch(
+                b,
+                fairlightui_widgets::Switch {
+                    id: Id::new("s/hit"),
+                    text: "ON".into(),
+                    on: true,
+                    style: Style::stack().size(58.0, 20.0).grow(1.0),
+                    scale: 1.0,
+                },
+            );
+        });
+    });
+    assert_eq!(drawn(&doc).snapshot(), theirs.snapshot());
+    let hit = drawn(&doc).semantics.into_iter().find(|e| e.id == Some(Id::new("s/hit"))).expect("drawn");
+    assert_eq!(hit.rect.w, 100.0, "it took the row");
+}

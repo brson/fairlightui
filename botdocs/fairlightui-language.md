@@ -846,9 +846,11 @@ default may read the model and the props above it. A model slot is a place:
 passed one, as `slot = model.fresh`, `slot = model[p.slot]` or one element of
 a list, `slot = model.muted[i]`, the instance reads and writes the caller's
 slot or that element of it; not passed one, the slot is the instance's own,
-starting at its default. A model slot is never passed a plain value. An instance takes `id`, the props
-and the model slots and nothing else, which is the rule a widget is under; a
-component that wants sizing from outside declares it as a prop.
+starting at its default. A model slot is never passed a plain value. An
+instance takes `id`, the props, the model slots and placement -- `w`, `grow`,
+`margin`, `at` and the rest of how a box sits in its parent -- which replaces
+what the component's root says field by field. How the root lays out its own
+children and what it looks like stay the component's. See the primer's §13.
 
 **Ids and state are scoped by the instance's `id`.** Inside an instance with
 `id = fresh`, a control written `id = hit` is `fresh/hit`, paths nest, and the

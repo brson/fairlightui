@@ -868,7 +868,6 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
 ///
 /// The sentences are `doc.rs`'s, so the two count as one complaint.
 fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut Vec<Diag>) {
-    let names: Vec<&str> = comp.props.iter().map(|(n, ..)| n.as_str()).chain(comp.model.iter().map(|(n, ..)| n.as_str())).collect();
     for p in &e.props {
         if p.name == "id" || comp.props.iter().any(|(n, ..)| *n == p.name) {
             synth(scope, &p.value, out);
@@ -892,13 +891,13 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
                     p.name, e.name
                 ))),
             }
+        } else if let Some(declared) = schema::Prop::from_name(&p.name)
+            .filter(|_| schema::places(&p.name))
+            .and_then(|n| schema::element_spec("stack").and_then(|s| s.prop(n)))
+        {
+            check(scope, &p.value, &declared.want, &p.name, out);
         } else {
-            out.push(
-                Diag::new(p.name_span, format!("`{}` has no `{}`", e.name, p.name))
-                    .about("not a prop or a model slot")
-                    .did_you_mean(&p.name, names.iter().copied())
-                    .note(format!("available: id {}", names.join(" "))),
-            );
+            out.push(crate::doc::not_an_argument(e, comp, p));
         }
     }
 }
