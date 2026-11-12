@@ -993,13 +993,13 @@ marks a file as one: `uilib/button.fui` opens in the viewer on its own, and is
 also what this does:
 
 ```fui
-use "../uilib/button.fui" as toolbar_button
+use "../uilib/button.fui" as lib_button
 
 model { fresh = 0 }
 
 scene {
   size = (200px, 40px)
-  row { toolbar_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" } }
+  row { lib_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" } }
 }
 ```
 

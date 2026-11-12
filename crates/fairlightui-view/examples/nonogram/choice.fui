@@ -6,7 +6,7 @@
 // A choice that is not on offer is its label, dimmed, and cannot be pressed.
 // The button is `pick`, so the one above is pressed as `level[2]/pick/hit`.
 
-use "../../../../uilib/button.fui" as toolbar_button
+use "../../../../uilib/button.fui" as lib_button
 
 props {
   label = "EASY"
@@ -25,7 +25,7 @@ scene {
   row {
     w = 64px; h = 28px; justify = center; align = center
     if offered {
-      toolbar_button { id = pick; slot = model.slot; value = value; label = label }
+      lib_button { id = pick; slot = model.slot; value = value; label = label }
     } else {
       text { content = label; size = 9px; tracking = 1px; finish = theme.text_label; dim = 0.35 }
     }

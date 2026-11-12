@@ -485,7 +485,7 @@ pub fn config_slider(b: Build<'_>, c: ConfigSlider) -> NodeId {
     })
 }
 
-/// A latching switch: quieter than a [`toolbar_button`], and the same shape.
+/// A latching switch: quieter than a [`button`], and the same shape.
 pub struct Switch {
     pub id: Id,
     pub text: Str,
@@ -640,8 +640,8 @@ pub fn stacked_slider(b: Build<'_>, s: StackedSlider) -> NodeId {
     })
 }
 
-/// A toolbar mode button.
-pub fn toolbar_button(
+/// A small labelled button, lit while `active`.
+pub fn button(
     b: Build<'_>,
     id: Id,
     text: impl Into<Str>,
@@ -867,10 +867,10 @@ mod tests {
     }
 
     #[test]
-    fn active_toolbar_button_uses_the_backlit_material() {
+    fn active_button_uses_the_backlit_material() {
         let list = flatten_of(
             |b| {
-                toolbar_button(b, Id::new("main"), "MAIN", true, false, 1.0);
+                button(b, Id::new("main"), "MAIN", true, false, 1.0);
             },
             200.0,
             100.0,
@@ -921,8 +921,8 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_is_quieter_than_a_toolbar_button() {
-        // Six of these sit in a row, and at a toolbar button's strength they
+    fn a_switch_is_quieter_than_a_button() {
+        // Six of these sit in a row, and at a button's strength they
         // wash the top of the frame and read as the subject rather than as
         // chrome. The claim is about the light, so it is asserted about the
         // light rather than about a hex literal.
@@ -951,16 +951,16 @@ mod tests {
             200.0,
             100.0,
         ));
-        let button =
+        let lit_button =
             lit(flatten_of(
                 |b| {
-                    toolbar_button(b, Id::new("m"), "MAIN", true, false, 1.0);
+                    button(b, Id::new("m"), "MAIN", true, false, 1.0);
                 },
                 200.0,
                 100.0,
             ));
         assert!(sw > 0.0, "an on switch is lit at all");
-        assert!(sw < button, "the switch is not quieter: {sw} against {button}");
+        assert!(sw < lit_button, "the switch is not quieter: {sw} against {lit_button}");
     }
 
     #[test]

@@ -24,7 +24,7 @@
 // The file is reloaded when it or any of them is saved, and the game keeps
 // its place.
 
-use "../../../../uilib/button.fui" as toolbar_button
+use "../../../../uilib/button.fui" as lib_button
 use "setting.fui" as setting
 use "choice.fui" as choice
 use "board.fui" as board
@@ -95,11 +95,11 @@ scene {
         }
       }
       if model.options {
-        toolbar_button { id = done; slot = model.options; value = false; label = "DONE" }
+        lib_button { id = done; slot = model.options; value = false; label = "DONE" }
       } else {
-        toolbar_button { id = options; slot = model.options; value = true; label = "OPTIONS" }
-        toolbar_button { id = fresh; slot = model.fresh; value = model.fresh + 1; label = "NEW" }
-        toolbar_button { id = clear; slot = model.clear; value = model.clear + 1; label = "CLEAR" }
+        lib_button { id = options; slot = model.options; value = true; label = "OPTIONS" }
+        lib_button { id = fresh; slot = model.fresh; value = model.fresh + 1; label = "NEW" }
+        lib_button { id = clear; slot = model.clear; value = model.clear + 1; label = "CLEAR" }
       }
     }
 

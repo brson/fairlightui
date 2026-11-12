@@ -115,10 +115,10 @@
           (ert-fail (format "%s:%d\n  want %S\n  got  %S" path n (car a) (car b))))))))
 
 (ert-deftest fui-a-use-names-an-element ()
-  (let ((src "use \"button.fui\" as toolbar_button\nprops { label = \"OK\" }\nscene { size = (1px, 1px); column { children } }\n"))
+  (let ((src "use \"button.fui\" as lib_button\nprops { label = \"OK\" }\nscene { size = (1px, 1px); column { children } }\n"))
     (should (eq (fui--face-of src "use") 'font-lock-keyword-face))
     (should (eq (fui--face-of src "as") 'font-lock-keyword-face))
-    (should (eq (fui--face-of src "toolbar_button") 'font-lock-function-name-face))
+    (should (eq (fui--face-of src "lib_button") 'font-lock-function-name-face))
     (should (eq (fui--face-of src "props") 'font-lock-keyword-face))
     (should (eq (fui--face-of src "children") 'font-lock-keyword-face))))
 

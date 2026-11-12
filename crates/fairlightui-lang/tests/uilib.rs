@@ -40,7 +40,7 @@ fn the_button_draws_what_the_widget_draws_lit_and_unlit_held_and_not() {
         doc.pointer(Some(hit), held.then_some(hit));
         let ours = drawn(&doc);
         let theirs = widget(size, |b| {
-            fairlightui_widgets::toolbar_button(b, hit, "OK", lit, held, 1.0);
+            fairlightui_widgets::button(b, hit, "OK", lit, held, 1.0);
         });
         // The snapshot form, which rounds: the document turns a lamp down
         // after making it and the widget before, which differs in the last bit.
@@ -60,9 +60,9 @@ fn the_button_used_as_a_component_is_the_widget_and_writes_the_callers_slot() {
     std::fs::write(
         &main,
         format!(
-            "use \"{button}\" as toolbar_button\n\
+            "use \"{button}\" as lib_button\n\
              model {{ tab = 0 }}\n\
-             scene {{ size = (60px, 28px); toolbar_button {{ id = two; slot = model.tab; value = 2; label = \"TWO\" }} }}\n"
+             scene {{ size = (60px, 28px); lib_button {{ id = two; slot = model.tab; value = 2; label = \"TWO\" }} }}\n"
         ),
     )
     .unwrap();
@@ -70,7 +70,7 @@ fn the_button_used_as_a_component_is_the_widget_and_writes_the_callers_slot() {
     for lit in [false, true] {
         let ours = drawn(&doc);
         let theirs = widget(Size::new(60.0, 28.0), |b| {
-            fairlightui_widgets::toolbar_button(b, Id::new("two/hit"), "TWO", lit, false, 1.0);
+            fairlightui_widgets::button(b, Id::new("two/hit"), "TWO", lit, false, 1.0);
         });
         assert_eq!(ours.snapshot(), theirs.snapshot(), "lit = {lit}");
         doc.apply(fairlightui_core::ui::Action::Activate { id: Id::new("two/hit") });
@@ -79,7 +79,7 @@ fn the_button_used_as_a_component_is_the_widget_and_writes_the_callers_slot() {
     let up = drawn(&doc).snapshot();
     doc.pointer(None, Some(Id::new("two/hit")));
     let theirs = widget(Size::new(60.0, 28.0), |b| {
-        fairlightui_widgets::toolbar_button(b, Id::new("two/hit"), "TWO", true, true, 1.0);
+        fairlightui_widgets::button(b, Id::new("two/hit"), "TWO", true, true, 1.0);
     });
     assert_eq!(drawn(&doc).snapshot(), theirs.snapshot());
     assert_ne!(drawn(&doc).snapshot(), up);

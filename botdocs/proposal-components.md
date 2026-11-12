@@ -28,7 +28,7 @@ model { slot = 0 }                  // places: state, the instance's own unless 
 - A **prop** is a document-scope `let` the caller may override. Inside the
   component it is a bare name, as a `let` is: `content = label`. The default
   is what the viewer shows when the file is opened on its own.
-- A **model slot** is a place. `toolbar_button { slot = model.fresh }` makes
+- A **model slot** is a place. `lib_button { slot = model.fresh }` makes
   the button's `model.slot` read and write the caller's `fresh`. A slot the
   caller does not pass is the instance's own state, initialised from its
   default.
@@ -46,7 +46,7 @@ is put in. A component that wants to be sized says so with a prop.
 ## 2. Using one
 
 ```fui
-use "../uilib/button.fui" as toolbar_button
+use "../uilib/button.fui" as lib_button
 ```
 
 Top level, with the path relative to the file that says it. The alias is the
@@ -145,7 +145,7 @@ In rough order. Only the first is built; the rest stand as written.
 
 ## 8. Order of work, and where it stands
 
-1. `uilib/button.fui`, matching `toolbar_button`, as a plain document. This
+1. `uilib/button.fui`, matching the Rust `button`, as a plain document. This
    says whether `.fui` is good enough to replace a Rust widget before any
    machinery is built.
 2. `use`, `props`, instances, scoped ids and slots, per-file diagnostics,
@@ -160,7 +160,7 @@ All five steps. Steps 1 to 4 came first; step 5, and how its controllers came
 to talk through `in`, `out` and `changed`, follow them, and what landed after
 that is under **Since**.
 
-- `uilib/button.fui` draws exactly what `toolbar_button` draws, lit and unlit,
+- `uilib/button.fui` draws exactly what the Rust `button` draws, lit and unlit,
   held and not, opened alone and used as a component, held to it by
   `crates/fairlightui-lang/tests/uilib.rs`. It needed one change on the Rust
   side: the widget painted its label with the `default` material, where the

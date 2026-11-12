@@ -294,7 +294,7 @@ gives the rim the angle you ask for and shapes the curve to suit.
 with a dome replaces six nested gradient rings that were faking the same
 shading, and unlike them it moves when the light does.
 
-A control held down sits lower, and not flush. `toolbar_button(b, id, text,
+A control held down sits lower, and not flush. `button(b, id, text,
 active, pressed, scale)` puts its face at `elevation::BUTTON_HELD`, -0.5, while
 `pressed` is true, against `elevation::BUTTON`'s 1.0: a face at no height has
 nothing for its bevel to catch and all but disappears, and a full pixel down is

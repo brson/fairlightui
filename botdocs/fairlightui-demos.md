@@ -175,7 +175,7 @@ Four rules the trait encodes:
   is over it, or the one being dragged wherever the pointer is. It takes
   `&mut self` because `scene` cannot write, so an app that wants a button to
   sink keeps `pressed` and passes `pressed == Some(id)` to
-  `toolbar_button(b, id, text, active, pressed, scale)`. The default ignores
+  `button(b, id, text, active, pressed, scale)`. The default ignores
   both, and the Rust showcase still passes `false`.
 - **A right click is an intent of its own.** A secondary press and release on
   a control that takes `Activate` is `Action::AltActivate`, and what it means

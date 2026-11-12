@@ -711,7 +711,7 @@ fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<
     };
     let id = control_id(p)?;
     let scale = p.ratio(Prop::Scale);
-    Ok(fairlightui_widgets::toolbar_button(b, id, text, active, bound.pressed, scale))
+    Ok(fairlightui_widgets::button(b, id, text, active, bound.pressed, scale))
 }
 
 fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {

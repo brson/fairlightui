@@ -172,7 +172,7 @@ value."
     (,(concat "\\_<\\(let\\)\\_>[ \t]+\\(" fairlightui--ident "\\)")
      (1 font-lock-keyword-face) (2 font-lock-variable-name-face))
 
-    ;; `use "button.fui" as toolbar_button', whose alias is an element.
+    ;; `use "button.fui" as lib_button', whose alias is an element.
     (,(concat "^\\(use\\)\\_>[ \t]+\"[^\"\n]*\"[ \t]+\\(as\\)\\_>[ \t]+\\("
               fairlightui--ident "\\)")
      (1 font-lock-keyword-face)

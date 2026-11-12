@@ -905,7 +905,7 @@ crates/
                          deferred lighting, output transforms, and offscreen
                          readback so it can be tested without a display.
   fairlightui-widgets/   theme and materials, knob, meters, sliders, panel,
-                         toolbar button, switch, heading.
+                         button, switch, heading.
   fairlightui-test/      snapshot harness, UX audit.
   fairlightui-view/      the application host: window, PNG output, scene
                          dump, document hosting and reload, the control

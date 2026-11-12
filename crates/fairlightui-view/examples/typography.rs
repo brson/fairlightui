@@ -193,7 +193,7 @@ fn tabs(b: Build<'_>, page: usize) {
     fairlightui_widgets::panel_with(b, Style::stack().h(38.0), false, |b| {
         b.child(Node::new(Style::row().pin(5.0).gap(6.0).align(Align::Center)), |b| {
             for (i, name) in PAGES.iter().enumerate() {
-                fairlightui_widgets::toolbar_button(b, page_id(i), *name, i == page, false, 1.0);
+                fairlightui_widgets::button(b, page_id(i), *name, i == page, false, 1.0);
             }
             b.leaf(Node::new(Style::stack().grow(1.0)));
             b.leaf(Node::text(

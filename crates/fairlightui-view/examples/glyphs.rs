@@ -305,7 +305,7 @@ fn top_bar(b: Build<'_>, g: &Glyphs) {
             Node::new(Style::row().pin(5.0).gap(6.0).align(Align::Center)),
             |b| {
                 for (tab, name) in [(Tab::Icons, "ICONS"), (Tab::Emoji, "EMOJI")] {
-                    fairlightui_widgets::toolbar_button(
+                    fairlightui_widgets::button(
                         b,
                         tab_id(tab),
                         name,
@@ -315,8 +315,8 @@ fn top_bar(b: Build<'_>, g: &Glyphs) {
                     );
                 }
                 b.leaf(Node::new(Style::stack().w(12.0)));
-                fairlightui_widgets::toolbar_button(b, Id::new("prev"), "PREV", false, false, 1.0);
-                fairlightui_widgets::toolbar_button(b, Id::new("next"), "NEXT", false, false, 1.0);
+                fairlightui_widgets::button(b, Id::new("prev"), "PREV", false, false, 1.0);
+                fairlightui_widgets::button(b, Id::new("next"), "NEXT", false, false, 1.0);
                 let t = g.tab as usize;
                 let pages = g.pages();
                 b.child(Node::new(Style::stack().grow(1.0)), |b| {

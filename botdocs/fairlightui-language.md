@@ -401,7 +401,7 @@ no document name yet:
 | `response_slider` | `response_slider` |
 | `meter` | `meter_bar` |
 | `stereo_meter` | `stereo_meter` |
-| `button` | `toolbar_button` |
+| `button` | `button` |
 | `heading` | `heading` |
 
 Those fourteen names are the built-in vocabulary. A document adds names of its
@@ -826,13 +826,13 @@ marks a file as one: `uilib/button.fui` opens in the viewer on its own, and is
 also what this does:
 
 ```fui
-use "../uilib/button.fui" as toolbar_button
+use "../uilib/button.fui" as lib_button
 
 model { fresh = 0 }
 
 scene {
   size = (200px, 40px)
-  row { toolbar_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" } }
+  row { lib_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" } }
 }
 ```
 
@@ -1299,7 +1299,7 @@ on the plane its path sits on.
 **Components defined inside a document.** Components arrived when the
 nonogram had the same subtree in two unrelated places, as this section said
 they would, and they arrived as files: a component is a document, used by
-another through `use "button.fui" as toolbar_button`. See the primer's §13 and
+another through `use "button.fui" as lib_button`. See the primer's §13 and
 `botdocs/proposal-components.md`. A small component local to the file that
 uses it is not in the language yet.
 

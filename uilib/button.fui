@@ -1,7 +1,7 @@
-// A toolbar button, the one the `button` element builds in Rust.
+// A button, the one the `button` element builds in Rust.
 //
-//     use "../uilib/button.fui" as toolbar_button
-//     toolbar_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" }
+//     use "../uilib/button.fui" as lib_button
+//     lib_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" }
 //
 // Pressing it writes `value` to `slot`, and it is lit while `slot` holds
 // `value`: three of these bound to one slot are a tab row. A toggle, whose

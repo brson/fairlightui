@@ -32,7 +32,7 @@
 // the board is the placeholders below: an empty grid that takes clicks and
 // strokes, with no puzzle behind it.
 
-use "../../../../uilib/button.fui" as toolbar_button
+use "../../../../uilib/button.fui" as lib_button
 use "clue.fui" as clue
 
 palette {
@@ -88,11 +88,11 @@ scene {
         // buttons, which is where what is used mid-solve belongs.
         column {
           w = clue_w; gap = 8px; justify = center; align = center
-          toolbar_button {
+          lib_button {
             id = mode; slot = model.marking; value = not model.marking; active = model.marking
             label = if model.marking { "MARK" } else { "FILL" }
           }
-          toolbar_button { id = undo; slot = model.undo; value = model.undo + 1; label = "UNDO" }
+          lib_button { id = undo; slot = model.undo; value = model.undo + 1; label = "UNDO" }
         }
         for bi in 0 .. model.n / 5 {
           row {

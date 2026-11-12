@@ -270,7 +270,7 @@ pub fn scene_with(m: &Model, t: f32, metrics: &mut dyn TextMeasure) -> fairlight
             Node::new(Style::row().at(6.0, DEVICE_H - 40.0).gap(4.0)),
             |b| {
                 for (i, name) in ["MAIN", "CONFIG", "FX"].into_iter().enumerate() {
-                    fairlightui_widgets::toolbar_button(b, ID_BTN.indexed(i), name, i == m.tab, false, 1.0);
+                    fairlightui_widgets::button(b, ID_BTN.indexed(i), name, i == m.tab, false, 1.0);
                 }
             },
         );
