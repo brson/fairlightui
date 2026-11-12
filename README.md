@@ -12,7 +12,8 @@ milled rather than drawn.
 | --- | --- |
 | `fairlightui-core` | geometry, colour, `Surface`, `Semantics`, node arena, builder, taffy layout, display list, hit-testing, interaction, lighting rig, output transforms |
 | `fairlightui-gpu` | wgpu renderer and shaders |
-| `fairlightui-text` | skrifa fonts, one-line layout, glyph outlines, the bundled face |
+| `fairlightui-text` | skrifa fonts, one-line layout, glyph outlines, the bundled faces, colour emoji |
+| `fairlightui-icons` | the Lucide icon set as stroked paths |
 | `fairlightui-widgets` | theme, materials, knob, meters, sliders, panel, button, switch |
 | `fairlightui-view` | application host, viewer binary, control sidebar, demo scene |
 | `fairlightui-lang` | the `.fui` document language |
@@ -69,6 +70,8 @@ Everything is in `botdocs/`.
   reports that led here.
 - `report-gpu-stroking.md` — the two published stroking algorithms, read
   against this pipeline.
+- `report-icons-and-emoji.md` — which icon set and emoji font are bundled,
+  and why those.
 
 ## Editing documents
 

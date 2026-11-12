@@ -65,7 +65,7 @@ core, widgets, text, gpu and io are all in scope with no new manifest. A demo
 that outgrows an example becomes its own crate depending on `fairlightui-view`,
 and nothing about it changes.
 
-Three worked examples:
+Four worked examples:
 
 - **`examples/showcase.rs`** -- every capability the toolkit has, on four tabbed
   pages: shapes, surface, layout, controls. Written to be read as much as run,
@@ -80,6 +80,15 @@ Three worked examples:
   table is. `SHOWCASE_PAGE=2` picks the starting page and
   `SHOWCASE_LAYERS=111011` the switches, so `--png` can capture any state
   without a display.
+- **`examples/glyphs.rs`** -- the two bundled glyph libraries: every Lucide
+  icon (`fairlightui-icons`) and every Twemoji emoji (the emoji face in
+  `fairlightui-text`) in a paged grid, with the selected one drawn large, at
+  12 to 48 pixels, and in four finishes -- paint, lit, gold, engraved -- plus
+  a line of running text with flags, skin tones and joined sequences in it.
+  Icons take a stroke weight in grid units or in pixels. `GLYPHS_TAB=emoji`,
+  `GLYPHS_PAGE=3`, `GLYPHS_PICK=settings` (or a code point in hex, `1f680`)
+  and `GLYPHS_FINISH=3` pick the starting state for `--png`. Why these two
+  libraries is `botdocs/report-icons-and-emoji.md`.
 - **`examples/mixer.rs`** -- four channel strips and a master bus, with the
   meters driven by the model rather than by the clock.
 - **`examples/nonogram/`** -- a 10x10 or 5x5 nonogram with a generated puzzle
