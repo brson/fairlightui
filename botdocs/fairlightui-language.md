@@ -843,10 +843,10 @@ that does it.
 **The interface is the component's `props` and `model` blocks.** A prop is a
 `let` the caller may override, a bare name inside the component, and its
 default may read the model and the props above it. A model slot is a place:
-passed one, as `slot = model.fresh` or `slot = model[p.slot]`, the instance
-reads and writes the caller's slot; not passed one, the slot is the instance's
-own, starting at its default. A model slot is passed a whole slot, never a
-plain value and never one element of a list. An instance takes `id`, the props
+passed one, as `slot = model.fresh`, `slot = model[p.slot]` or one element of
+a list, `slot = model.muted[i]`, the instance reads and writes the caller's
+slot or that element of it; not passed one, the slot is the instance's own,
+starting at its default. A model slot is never passed a plain value. An instance takes `id`, the props
 and the model slots and nothing else, which is the rule a widget is under; a
 component that wants sizing from outside declares it as a prop.
 

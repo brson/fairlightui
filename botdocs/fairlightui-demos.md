@@ -103,7 +103,8 @@ Five worked examples:
   libraries is `botdocs/report-icons-and-emoji.md`.
 - **`examples/mixer/`** -- four channel strips and a master bus, with the
   meters driven by the model rather than by the clock. `mixer.fui` is the
-  whole of the UI and owns the controls' state; `main.rs` hosts it and is the
+  whole of the UI, with `uilib/button.fui` for its buttons, and owns the
+  controls' state; `main.rs` hosts it and is the
   stand-in audio engine, reading the faders, pans and mutes from the
   document's model before each frame and writing back the channel and bus
   levels and whether the bus clips. It has no controller: a host may write a

@@ -466,6 +466,32 @@ fn echoes(main: &Path, heard: &Rc<RefCell<Vec<String>>>) -> Hosted {
     h
 }
 
+/// Two echoes, each asked one element of a list and saying into another.
+const ROW_OF_ECHOES: &str = r#"
+use "echo.fui" as echo
+model { asks = fill(0, 2); says = fill(0, 2) }
+scene {
+  size = (100px, 100px)
+  column {
+    for i in 0 .. 2 {
+      stack { id = go[i]; bind = model.asks[i]; value = model.asks[i] + 1; role = button }
+      echo { id = e[i]; ask = model.asks[i]; said = model.says[i] }
+    }
+  }
+}
+"#;
+
+#[test]
+fn a_controller_passed_an_element_hears_and_writes_that_element_alone() {
+    let (_dir, main) = files(&[("main.fui", ROW_OF_ECHOES), ("echo.fui", ECHO)]);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let mut h = echoes(&main, &heard);
+    h.apply(Action::Activate { id: Id::new("go").indexed(1) });
+    // The other echo's element did not change, so it hears nothing.
+    assert_eq!(*heard.borrow(), ["e[1] ask"]);
+    assert_eq!(frame_texts(&mut h), ["0>0", "1>10"]);
+}
+
 #[test]
 fn a_controller_hears_a_slot_it_was_passed_change_and_what_it_writes_goes_on() {
     let (_dir, main) = files(&[("main.fui", CHAIN), ("echo.fui", ECHO)]);
@@ -691,17 +717,45 @@ fn an_element_past_the_end_is_said_and_not_bound() {
 }
 
 #[test]
-fn a_components_slot_is_passed_a_whole_slot() {
+fn a_components_slot_may_be_passed_one_element_of_a_list() {
     let (_dir, main) = files(&[
         (
             "main.fui",
             "use \"counter.fui\" as counter\nmodel { xs = fill(0, 2) }\n\
-             scene { size = (100px, 100px); counter { id = a; total = model.xs[1] } }\n",
+             scene { size = (100px, 100px); column { for i in 0 .. 2 { counter { id = c[i]; count = model.xs[i] } } } }\n",
         ),
         ("counter.fui", COUNTER),
     ]);
-    let err = Document::open_strict(&main).err().expect("strict refuses it");
-    assert!(err.contains("this names one element of a model slot"), "{err}");
+    let mut doc = open(&main);
+    let xs = |doc: &Document| -> Vec<f32> {
+        let Some(Value::List(xs)) = doc.model.get("xs") else { panic!("`xs` is a list") };
+        xs.iter().map(|x| x.as_num().unwrap()).collect()
+    };
+    press(&mut doc, "c[1]/hit");
+    press(&mut doc, "c[1]/hit");
+    press(&mut doc, "c[0]/hit");
+    assert_eq!(xs(&doc), [1.0, 2.0]);
+    assert!(doc.model.get("c[1]/count").is_none(), "nothing of its own was made");
+    assert_eq!(texts(&doc), ["N1/0", "N2/0"]);
+}
+
+#[test]
+fn an_element_passed_to_a_component_has_no_elements_of_its_own() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            "use \"pick.fui\" as pick\nmodel { xs = [[0, 1], [2, 3]] }\n\
+             scene { size = (100px, 100px); pick { id = p; row = model.xs[1] } }\n",
+        ),
+        (
+            "pick.fui",
+            "model { row = [0, 0] }\nscene { size = (10px, 10px); stack { id = hit; bind = model.row[0]; value = 9; role = button } }\n",
+        ),
+    ]);
+    let err = Document::open_strict(&main)
+        .and_then(|d| d.scene(0.0, &mut FixedMetrics::default()).map(|_| ()))
+        .expect_err("strict refuses it");
+    assert!(err.contains("`row` is element 1 of `xs`, and has no elements of its own to name"), "{err}");
 }
 
 #[test]

@@ -220,16 +220,16 @@ mod tests {
         };
         assert!(level(&m) > 0.0);
 
-        click(&mut m, &mut ui, Id::new("mute").indexed(1));
+        click(&mut m, &mut ui, Id::new("mute[1]/hit"));
         assert_eq!(bools(&model(&m), "muted"), [false, true, false, false]);
         assert_eq!(level(&m), 0.0);
 
-        click(&mut m, &mut ui, Id::new("mute").indexed(1));
+        click(&mut m, &mut ui, Id::new("mute[1]/hit"));
         assert!(level(&m) > 0.0);
 
-        click(&mut m, &mut ui, Id::new("mute").indexed(0));
-        click(&mut m, &mut ui, Id::new("mute").indexed(3));
-        click(&mut m, &mut ui, Id::new("clear"));
+        click(&mut m, &mut ui, Id::new("mute[0]/hit"));
+        click(&mut m, &mut ui, Id::new("mute[3]/hit"));
+        click(&mut m, &mut ui, Id::new("clear/hit"));
         assert_eq!(bools(&model(&m), "muted"), [false; CHANNELS]);
     }
 

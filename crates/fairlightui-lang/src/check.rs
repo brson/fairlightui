@@ -873,17 +873,12 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
         if p.name == "id" || comp.props.iter().any(|(n, ..)| *n == p.name) {
             synth(scope, &p.value, out);
         } else if comp.model.iter().any(|(n, ..)| *n == p.name) {
-            if let ExprKind::Index(base, _) = &p.value.kind
-                && is_slot(base)
-            {
-                synth(scope, &p.value, out);
-                out.push(Diag::new(p.value.span, "this names one element of a model slot").note(format!(
-                    "`{}` is a model slot of `{}`, so it is passed a whole slot: `model.x`",
-                    p.name, e.name
-                )));
-                continue;
-            }
-            match is_slot(&p.value) {
+            // One element of a list is a place too: `slot = model.muted[i]`.
+            let whole = match &p.value.kind {
+                ExprKind::Index(base, _) if is_slot(base) => base,
+                _ => &p.value,
+            };
+            match is_slot(whole) {
                 true => {
                     synth(scope, &p.value, out);
                     let flow = comp.model.iter().find(|(n, ..)| *n == p.name).map(|(.., f)| *f);
@@ -893,7 +888,7 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
                     }
                 }
                 false => out.push(Diag::new(p.value.span, "this names no model slot").note(format!(
-                    "`{}` is a model slot of `{}`, so it is passed a place: `model.x`",
+                    "`{}` is a model slot of `{}`, so it is passed a place: `model.x` or `model.xs[i]`",
                     p.name, e.name
                 ))),
             }

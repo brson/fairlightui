@@ -705,7 +705,7 @@ that one.
 of the slot `cells` and writes only that element, which is how a grid is one
 slot declared with `cells = fill(0, 100)` rather than a hundred. An element
 past the end of the list is a mistake, said where it is bound. A component's
-model slot is passed a whole slot, never one element of one.
+model slot may be passed one too (§13).
 
 A model slot written by a gesture receives a normalized 0..1 number. Where a
 control shows display units, the range is the control's business:
@@ -935,9 +935,9 @@ of an operator at once. What it catches:
 - a property the element does not have, a property written twice, a required
   property that is missing, and a value of the wrong shape, wherever they are
   written;
-- an argument a component does not declare, a model slot passed a value or one
-  element of a list rather than a place, and an `in` slot that something inside
-  the component would write (§13);
+- an argument a component does not declare, a model slot passed a value
+  rather than a place, and an `in` slot that something inside the component
+  would write (§13);
 - a `stack` with something in it that a `row` or `column` leaves without a
   size (§11).
 
@@ -1028,10 +1028,12 @@ A prop is a `let` the caller may override. Inside the component it is a bare
 name, as a `let` is (`content = label`), and its default may read the model
 and the props above it. A model slot is state. Passed a place --
 `slot = model.fresh`, or `model[p.slot]` -- it reads and writes the caller's
-slot. Not passed, it is the instance's own, starting at its default. Passing a
-model slot a plain value is a mistake, said as one, and so is passing it one
-element of a list, `model.cells[i]`; either way the slot stays the instance's
-own.
+slot. Passed one element of a list, `slot = model.muted[i]`, it reads and
+writes that element alone, and a controller behind the instance hears only
+that element change; inside, the slot is the element, and has no elements of
+its own to index. Not passed, it is the instance's own, starting at its
+default. Passing a model slot a plain value is a mistake, said as one, and the
+slot stays the instance's own.
 
 An instance takes `id`, the props, the model slots and a body for its
 `children` (below), and nothing else: no

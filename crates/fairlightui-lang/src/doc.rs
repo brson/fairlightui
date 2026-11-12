@@ -794,7 +794,7 @@ impl Document {
         let ast = &comp.ast;
         let mut segment = None;
         let mut given = Vec::new();
-        let mut passed: Vec<(String, String)> = Vec::new();
+        let mut passed: Vec<(String, String, Option<usize>)> = Vec::new();
         for p in &e.props {
             if p.name == "id" {
                 match eval(&p.value, env).and_then(|v| id_segment(&v, p.value.span)) {
@@ -808,14 +808,9 @@ impl Document {
                 }
             } else if ast.model.iter().any(|(n, ..)| *n == p.name) {
                 match self.place(&p.value, env) {
-                    Ok((_, stored, None)) => passed.push((p.name.clone(), stored)),
-                    Ok((.., Some(_))) => self.damaged(
-                        Diag::new(p.value.span, "this names one element of a model slot")
-                            .note(format!("`{}` is a model slot of `{}`, so it is passed a whole slot: `model.x`", p.name, e.name)),
-                        "keeping it the instance's own",
-                    ),
+                    Ok((_, stored, index)) => passed.push((p.name.clone(), stored, index)),
                     Err(d) => self.damaged(
-                        d.note(format!("`{}` is a model slot of `{}`, so it is passed a place: `model.x`", p.name, e.name)),
+                        d.note(format!("`{}` is a model slot of `{}`, so it is passed a place: `model.x` or `model.xs[i]`", p.name, e.name)),
                         "keeping it the instance's own",
                     ),
                 }
@@ -835,7 +830,7 @@ impl Document {
             .model
             .iter()
             .map(|(n, ..)| n.as_str())
-            .filter(|n| !passed.iter().any(|(k, _)| k == n))
+            .filter(|n| !passed.iter().any(|(k, ..)| k == n))
             .collect();
         let prefix = match &segment {
             Some(s) => format!("{}{s}/", env.instance.prefix),
@@ -856,17 +851,17 @@ impl Document {
             .defaults
             .iter()
             .map(|(name, default, flow)| {
-                let stored = match passed.iter().find(|(k, _)| k == name) {
-                    Some((_, s)) => s.clone(),
+                let (stored, index) = match passed.iter().find(|(k, ..)| k == name) {
+                    Some((_, s, i)) => (s.clone(), *i),
                     None => {
                         let stored = format!("{prefix}{name}");
                         if self.model.get(&stored).is_none() {
                             self.unwritten.borrow_mut().push((stored.clone(), default.clone()));
                         }
-                        stored
+                        (stored, None)
                     }
                 };
-                Slot { name: name.clone(), stored, default: default.clone(), flow: *flow }
+                Slot { name: name.clone(), stored, index, default: default.clone(), flow: *flow }
             })
             .collect();
         if segment.is_some() {
@@ -895,7 +890,8 @@ impl Document {
 
     /// The model slot `e` names, as the name it is known by here and the name
     /// it is stored under, and the element of it if `e` names one:
-    /// `model.cells[i]` is element `i` of the slot `cells`.
+    /// `model.cells[i]` is element `i` of the slot `cells`, and so is
+    /// `model.slot` inside an instance whose `slot` was passed that.
     ///
     /// Resolved from the AST rather than the value, because what is wanted is
     /// the slot's *name* and evaluating it would give its contents.
@@ -903,7 +899,11 @@ impl Document {
         if let ast::ExprKind::Index(base, ix) = &e.kind
             && is_slot(base)
         {
-            let (name, stored, _) = self.place(base, env)?;
+            let (name, stored, already) = self.place(base, env)?;
+            if let Some(j) = already {
+                return Err(Diag::new(e.span, format!("`{name}` is element {j} of `{stored}`, and has no elements of its own to name"))
+                    .note("a slot passed one element of a list is that element; index the list where it is whole"));
+            }
             let i = eval(ix, env)?;
             let i = match i.as_num() {
                 Some(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
@@ -946,10 +946,10 @@ impl Document {
                     .note("a slot is written `model.attack` or `model[p.slot]`"));
             }
         };
-        let stored = env.stored(&name).ok_or_else(|| {
+        let (stored, index) = env.stored(&name).ok_or_else(|| {
             Diag::new(e.span, format!("no model slot named `{name}`")).did_you_mean(&name, env.slot_names())
         })?;
-        Ok((name, stored, None))
+        Ok((name, stored, index))
     }
 
     /// Move whatever the property bag repaired into the document's own list,
@@ -968,10 +968,12 @@ impl Document {
         let (name, slot, index) = self.place(&prop.value, env).map_err(|d| {
             d.note("`bind` is written `bind = model.attack`, `bind = model[p.slot]` or `bind = model.cells[i]`")
         })?;
+        // A slot that is already an element reads as that element; one named
+        // with an index here reads as the list, and is indexed.
         let held = env.slot(&name).expect("a slot `place` found");
-        let held = match index {
-            Some(i) => held.index(i).expect("an element `place` found"),
-            None => held,
+        let held = match (&prop.value.kind, index) {
+            (ast::ExprKind::Index(base, _), Some(i)) if is_slot(base) => held.index(i).expect("an element `place` found"),
+            _ => held,
         };
 
         // `value` on an activatable control is the payload an activation
@@ -1039,19 +1041,10 @@ impl Document {
     /// the list only changes length when the controller deals a new board, so
     /// an element past the end is a binding that outlived its frame.
     fn write(&mut self, b: &Binding, v: Value) {
-        let v = match b.index {
-            None => v,
-            Some(i) => {
-                let Some(Value::List(xs)) = self.model.get(&b.slot) else {
-                    panic!("`{}` is no longer a list, though a control is bound to its element {i}", b.slot);
-                };
-                assert!(i < xs.len(), "element {i} of `{}` is past its end, {}", b.slot, xs.len());
-                let mut xs = xs.to_vec();
-                xs[i] = v;
-                Value::List(xs.into())
-            }
-        };
-        self.model.set(&b.slot, v);
+        match b.index {
+            None => self.model.set(&b.slot, v),
+            Some(i) => self.model.set_element(&b.slot, i, v),
+        }
     }
 
     /// Say which control is under the pointer and which is held down, for
@@ -1267,7 +1260,7 @@ pub struct Scope<'m> {
     wrote: &'m mut Vec<String>,
 }
 
-impl Scope<'_> {
+impl<'m> Scope<'m> {
     /// The instance's path: `board`, or `row[1]/right`.
     pub fn path(&self) -> &str {
         self.prefix.trim_end_matches('/')
@@ -1277,8 +1270,7 @@ impl Scope<'_> {
     ///
     /// Panics on a name the component does not declare.
     pub fn get(&self, name: &str) -> &Value {
-        let s = self.declared(name);
-        self.model.get(&s.stored).unwrap_or(&s.default)
+        self.declared(name).read(self.model)
     }
 
     /// Write a slot.
@@ -1290,14 +1282,14 @@ impl Scope<'_> {
         if s.flow == ast::Flow::In {
             panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path());
         }
-        let stored = s.stored.clone();
-        self.model.set(&stored, v);
-        self.wrote.push(stored);
+        s.write(self.model, v);
+        self.wrote.push(s.key());
     }
 
-    fn declared(&self, name: &str) -> &Slot {
-        self.slots.iter().find(|s| s.name == name).unwrap_or_else(|| {
-            let names: Vec<&str> = self.slots.iter().map(|s| s.name.as_str()).collect();
+    fn declared(&self, name: &str) -> &'m Slot {
+        let slots: &'m [Slot] = self.slots;
+        slots.iter().find(|s| s.name == name).unwrap_or_else(|| {
+            let names: Vec<&str> = slots.iter().map(|s| s.name.as_str()).collect();
             panic!("`{}` has no model slot `{name}`; it has {}", self.path(), names.join(", "))
         })
     }
@@ -1523,8 +1515,8 @@ impl Hosted {
             for (i, c) in self.controllers.iter().enumerate() {
                 for s in &c.slots {
                     if s.flow.reads()
-                        && changed.contains(&s.stored.as_str())
-                        && !wrote.iter().rev().find(|(_, k)| *k == s.stored).is_some_and(|(j, _)| *j == i)
+                        && changed.contains(&s.key().as_str())
+                        && !wrote.iter().rev().find(|(_, k)| *k == s.key()).is_some_and(|(j, _)| *j == i)
                     {
                         heard.push((i, s.name.clone()));
                     }
@@ -1553,8 +1545,9 @@ impl Hosted {
     fn watched(&self) -> Vec<(String, Value)> {
         let mut out: Vec<(String, Value)> = Vec::new();
         for s in self.controllers.iter().flat_map(|c| &c.slots).filter(|s| s.flow.reads()) {
-            if !out.iter().any(|(k, _)| *k == s.stored) {
-                out.push((s.stored.clone(), self.doc.model.get(&s.stored).unwrap_or(&s.default).clone()));
+            let key = s.key();
+            if !out.iter().any(|(k, _)| *k == key) {
+                out.push((key, s.read(&self.doc.model).clone()));
             }
         }
         out

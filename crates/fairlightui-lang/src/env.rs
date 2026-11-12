@@ -38,6 +38,21 @@ impl Model {
         }
     }
 
+    /// Write element `i` of the list in slot `name`, leaving the rest.
+    ///
+    /// Panics if the slot is not a list or `i` is past its end: an element is
+    /// checked against the list where it is bound, so either is a binding
+    /// that outlived its frame.
+    pub fn set_element(&mut self, name: &str, i: usize, v: Value) {
+        let Some(Value::List(xs)) = self.get(name) else {
+            panic!("`{name}` is no longer a list, though something is bound to its element {i}");
+        };
+        assert!(i < xs.len(), "element {i} of `{name}` is past its end, {}", xs.len());
+        let mut xs = xs.to_vec();
+        xs[i] = v;
+        self.set(name, Value::List(xs.into()));
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.slots.iter().map(|(k, _)| k.as_str())
     }
@@ -89,9 +104,43 @@ pub struct Slot {
     pub name: String,
     /// The name in the model.
     pub stored: String,
+    /// The element of the stored list this slot is, when the caller passed
+    /// one: `slot = model.muted[i]`.
+    pub index: Option<usize>,
     /// What it reads as before anything has written it.
     pub default: Value,
     pub flow: crate::ast::Flow,
+}
+
+impl Slot {
+    /// What the slot holds in `model`.
+    pub fn read<'v>(&'v self, model: &'v Model) -> &'v Value {
+        let Some(v) = model.get(&self.stored) else { return &self.default };
+        let Some(i) = self.index else { return v };
+        match v {
+            Value::List(xs) => xs.get(i).unwrap_or_else(|| {
+                panic!("element {i} of `{}` is past its end, {}, though `{}` is bound to it", self.stored, xs.len(), self.name)
+            }),
+            other => panic!("`{}` holds {}, though `{}` is bound to its element {i}", self.stored, other.described(), self.name),
+        }
+    }
+
+    /// Write the slot in `model`: the whole stored slot, or its element.
+    pub fn write(&self, model: &mut Model, v: Value) {
+        match self.index {
+            None => model.set(&self.stored, v),
+            Some(i) => model.set_element(&self.stored, i, v),
+        }
+    }
+
+    /// Where the slot is, as one string: `muted`, or `muted[1]` for an
+    /// element, so two elements of one list are two places.
+    pub fn key(&self) -> String {
+        match self.index {
+            None => self.stored.clone(),
+            Some(i) => format!("{}[{i}]", self.stored),
+        }
+    }
 }
 
 impl<'a> Env<'a> {
@@ -133,14 +182,15 @@ impl<'a> Env<'a> {
         self.locals.iter().map(|(k, _)| k.clone()).collect()
     }
 
-    /// The name a model slot is stored under, if there is such a slot here.
+    /// The name a model slot is stored under, and the element of it the slot
+    /// is if it is one, if there is such a slot here.
     ///
     /// Inside an instance, a slot is one the component declares, wherever
     /// this instance keeps it.
-    pub fn stored(&self, name: &str) -> Option<String> {
+    pub fn stored(&self, name: &str) -> Option<(String, Option<usize>)> {
         match &self.instance.slots {
-            None => self.model.get(name).map(|_| name.to_string()),
-            Some(slots) => slots.iter().find(|s| s.name == name).map(|s| s.stored.clone()),
+            None => self.model.get(name).map(|_| (name.to_string(), None)),
+            Some(slots) => slots.iter().find(|s| s.name == name).map(|s| (s.stored.clone(), s.index)),
         }
     }
 
@@ -149,7 +199,7 @@ impl<'a> Env<'a> {
         match &self.instance.slots {
             None => self.model.get(name).cloned(),
             Some(slots) => {
-                slots.iter().find(|s| s.name == name).map(|s| self.model.get(&s.stored).unwrap_or(&s.default).clone())
+                slots.iter().find(|s| s.name == name).map(|s| s.read(self.model).clone())
             }
         }
     }

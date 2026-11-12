@@ -248,7 +248,11 @@ options screen; it drew pixel for pixel what it drew before.
   still read the built-in one.
 - **One element of a list.** `bind = model.cells[i]` reads and writes element
   `i` of `cells`, and `fill(0, 100)` declares the list, so the board's grid is
-  one slot. A component's model slot is still passed a whole slot.
+  one slot. A component's model slot may be passed one too, `slot =
+  model.muted[i]`, which is how the mixer's four MUTE buttons are
+  `uilib/button.fui` over one list: the instance reads and writes that element
+  alone, and a controller behind it hears only that element change. Inside,
+  the slot is the element and has no elements of its own to index.
 - **`pressed` and `hovered`**, true for an element with an `id` and
   everything inside it while the pointer holds it down or is over it, which is
   how `button.fui` sinks while held. The host hands them over before each

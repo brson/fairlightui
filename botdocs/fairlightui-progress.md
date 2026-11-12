@@ -2744,6 +2744,13 @@ been a hundred slots its controller named and nothing declared; with those
 gone, a controller reads and writes only slots its component declares, and
 `Scope` panics on any other name.
 
+**A component's model slot may be passed one element of a list** as well,
+`slot = model.muted[i]`, which was refused until the mixer wanted four MUTE
+buttons from `uilib/button.fui` over one `muted` list. A `Slot` carries the
+index, every read and write goes through it, and controllers are told of a
+change by the element's own key, `muted[1]`, so an instance passed one element
+does not hear its neighbours change.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung
