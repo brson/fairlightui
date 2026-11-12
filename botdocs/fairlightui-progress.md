@@ -2764,6 +2764,13 @@ the first component that needs it, and is held to the Rust `switch` placed
 both ways; the switch's label is painted now, as the button's is, and drew no
 differently for it.
 
+`uilib/cell.fui` is the second: a caption over an inset panel, the group every
+page of the showcase is made of. `showcase.fui` wrote it out 24 times, each
+the same bar its width or `grow`, which is placement, and three with a tighter
+`gap`, which is the cell's one prop; all 24 are the component now, and every
+page's display list and semantics are what they were. Two groups that lay out
+a row inside, one with wider padding, are still written out.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

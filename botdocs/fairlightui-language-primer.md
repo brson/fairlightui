@@ -1144,6 +1144,8 @@ and panic after 32 rounds naming the slots. See
 for a Rust widget is held to it by `crates/fairlightui-lang/tests/uilib.rs`,
 which builds both and compares what they draw: `button.fui` the `button`
 widget, and `switch.fui` the `switch`, including when its caller places it.
+`cell.fui`, a caption over an inset panel of whatever the caller puts in it,
+stands in for no widget, and is held to the `cell` the Rust showcase builds.
 
 ---
 
@@ -1173,8 +1175,9 @@ what else is not done yet.
 - `compressor.fui` — a whole front panel, fully interactive, no Rust.
 - `showcase.fui` — the elements, finishes, relief and the rig on five tabbed
   pages, including a RIG page that drives the twelve numeric lighting fields
-  from sliders. It is one file and predates components, `theme`, `pressed`,
-  strokes and list binding.
+  from sliders. Its groups are `uilib/cell.fui`, placed by `w` or `grow`;
+  otherwise it predates components, `theme`, `pressed`, strokes and list
+  binding.
 - `tiles.fui` — a 1920x1080 scene on a 30px tile module, positioned by
   arithmetic on `at` and `size`; `fairlightui-view/examples/tiles.rs` measures
   what it costs.

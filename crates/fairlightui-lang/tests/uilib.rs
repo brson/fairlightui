@@ -139,3 +139,51 @@ fn the_switch_placed_by_its_caller_is_the_widget_given_that_box() {
     let hit = drawn(&doc).semantics.into_iter().find(|e| e.id == Some(Id::new("s/hit"))).expect("drawn");
     assert_eq!(hit.rect.w, 100.0, "it took the row");
 }
+
+/// The captioned cell `examples/showcase.rs` builds, in a row of `w`, with a
+/// 40px square inside: fixed at `fixed` wide, or growing when that is `None`.
+fn rust_cell(w: f32, fixed: Option<f32>) -> DisplayList {
+    use fairlightui_core::text::TextSpec;
+    use fairlightui_widgets::theme;
+    widget(Size::new(w, 100.0), |b| {
+        b.child(Node::new(Style::row().w(w).h(100.0)), |b| {
+            let outer = match fixed {
+                Some(px) => Style::column().w(px).gap(6.0),
+                None => Style::column().grow(1.0).gap(6.0),
+            };
+            b.child(Node::new(outer), |b| {
+                b.leaf(Node::text(
+                    Style::stack().h(10.0),
+                    TextSpec::new("PROFILE", theme::label_font(7.0).weight(700).tracking(0.8)),
+                    theme::reflective(theme::TEXT_LABEL, theme::material::PAINT),
+                ));
+                fairlightui_widgets::panel_with(b, Style::stack().grow(1.0), true, |b| {
+                    b.child(Node::new(Style::column().pin(8.0).gap(6.0)), |b| {
+                        b.leaf(Node::fill(Style::stack().size(40.0, 40.0), theme::reflective(theme::BG_PANEL, theme::material::PLASTIC)));
+                    });
+                });
+            });
+        });
+    })
+}
+
+#[test]
+fn the_cell_is_the_showcases_at_a_width_its_caller_gives_or_a_share_of_the_line() {
+    let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+    let main = dir.path().join("main.fui");
+    let cell = format!("{}/../../uilib/cell.fui", env!("CARGO_MANIFEST_DIR"));
+    for (placement, fixed) in [("w = 120px", Some(120.0)), ("grow = 1", None)] {
+        std::fs::write(
+            &main,
+            format!(
+                "use \"{cell}\" as lib_cell\n\
+                 scene {{ size = (300px, 100px); row {{ w = 300px; h = 100px\n\
+                   lib_cell {{ caption = \"PROFILE\"; {placement}; stack {{ size = (40px, 40px); finish = theme.bg_panel }} }}\n\
+                 }} }}\n"
+            ),
+        )
+        .unwrap();
+        let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(drawn(&doc).snapshot(), rust_cell(300.0, fixed).snapshot(), "{placement}");
+    }
+}

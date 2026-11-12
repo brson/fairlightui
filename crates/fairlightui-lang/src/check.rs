@@ -1067,6 +1067,9 @@ mod tests {
     /// The bar this pass has to clear before it is worth having: the four
     /// documents in the tree draw correctly, so it must say nothing about
     /// them. A checker that cries wolf on working documents is not read.
+    ///
+    /// Loaded as a viewer loads them, so the components they use are checked
+    /// with them, and checked against.
     #[test]
     fn the_checked_in_documents_are_quiet() {
         for path in [
@@ -1076,8 +1079,8 @@ mod tests {
             "../../uilib/knob-30.fui",
         ] {
             let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
-            let src = std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}"));
-            let all = found(&src);
+            let doc = crate::Document::open(&full).unwrap_or_else(|e| panic!("{e}"));
+            let all = doc.take_warnings();
             assert!(all.is_empty(), "{path} is clean and this pass complained:\n{}", all.join("\n"));
         }
     }
