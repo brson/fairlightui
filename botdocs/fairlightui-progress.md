@@ -2814,6 +2814,18 @@ captions the document words for itself. The CONTROLS page keeps the document's
 narrower cells, because at the Rust's widths its meters ran 8px off the edge,
 which the document's size check had already caught once.
 
+The showcase's last two hand-written groups, METERS and WHAT THEY ACT ON, lay
+their contents along a row, so `uilib/cell.fui` took `across` and props for
+its inner box -- `pad`, `gap`, `align`, `justify` -- and all 27 groups are the
+one component. The tab and SHADING rows, and typography's tab row, were each a
+raised panel holding a row 5px in, which is `uilib/bar.fui` now. Every page of
+both documents draws and routes exactly as it did.
+
+Typography's own `group.fui` -- a raised panel with its caption inside, where
+the cell is an inset one with its caption above -- is gone, and its eleven
+groups are cells. That one did change the picture, on purpose: the two
+examples now look like one toolkit.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

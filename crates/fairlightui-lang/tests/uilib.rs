@@ -187,3 +187,44 @@ fn the_cell_is_the_showcases_at_a_width_its_caller_gives_or_a_share_of_the_line(
         assert_eq!(drawn(&doc).snapshot(), rust_cell(300.0, fixed).snapshot(), "{placement}");
     }
 }
+
+/// A document using the uilib component `file` as `alias`, with `body` as its
+/// scene's contents, and where each 40x20 tile in it was drawn.
+fn tiles_in(file: &str, alias: &str, body: &str) -> Vec<fairlightui_core::geom::Rect> {
+    let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+    let main = dir.path().join("main.fui");
+    let lib = format!("{}/../../uilib/{file}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write(&main, format!("use \"{lib}\" as {alias}\nscene {{ size = (300px, 120px)\n{body}\n}}\n")).unwrap();
+    let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
+    drawn(&doc)
+        .cmds
+        .iter()
+        .filter_map(|c| c.rect())
+        .filter(|r| (r.w, r.h) == (40.0, 20.0))
+        .collect()
+}
+
+const TWO_TILES: &str = "stack { size = (40px, 20px); finish = theme.bg_panel }; stack { size = (40px, 20px); finish = theme.bg_panel }";
+
+#[test]
+fn a_cell_lays_its_contents_down_or_across() {
+    let down = tiles_in("cell.fui", "lib_cell", &format!("lib_cell {{ w = 200px; h = 100px; {TWO_TILES} }}"));
+    assert_eq!(down[1].x, down[0].x);
+    assert_eq!(down[1].y, down[0].y + 20.0 + 6.0, "a column, 6px apart");
+
+    let across = tiles_in(
+        "cell.fui",
+        "lib_cell",
+        &format!("lib_cell {{ w = 200px; h = 100px; across; pad = 10px; gap = 4px; align = start; {TWO_TILES} }}"),
+    );
+    assert_eq!(across[1].y, across[0].y);
+    assert_eq!(across[1].x, across[0].x + 40.0 + 4.0, "a row, `gap` apart");
+    assert_eq!(across[0].x, 10.0, "`pad` from the panel's edge");
+}
+
+#[test]
+fn a_bar_holds_a_row_across_its_middle() {
+    let t = tiles_in("bar.fui", "lib_bar", &format!("lib_bar {{ w = 300px; h = 34px; gap = 6px; {TWO_TILES} }}"));
+    assert_eq!((t[0].x, t[0].y), (5.0, 7.0), "5px in, and centred in 34");
+    assert_eq!(t[1].x, 5.0 + 40.0 + 6.0);
+}

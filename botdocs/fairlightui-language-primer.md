@@ -14,10 +14,10 @@ document is the whole list.
 ## 1. Running one
 
 ```sh
-cargo run -p fairlightui-view -- uilib/knob-30.fui
-cargo run -p fairlightui-view -- uilib/knob-30.fui --zoom 8
-cargo run -p fairlightui-view -- uilib/knob-30.fui --png out.png   # no display
-cargo run -p fairlightui-view -- uilib/knob-30.fui --dump out.flui
+cargo run -p fairlightui-view -- uilib/button.fui
+cargo run -p fairlightui-view -- uilib/button.fui --zoom 8
+cargo run -p fairlightui-view -- uilib/button.fui --png out.png   # no display
+cargo run -p fairlightui-view -- uilib/button.fui --dump out.flui
 ```
 
 | flag | |
@@ -62,11 +62,11 @@ a second. The in-window error overlay described in
 rather than the editor having written somewhere else:
 
 ```text
-knob-30.fui: reloaded
-knob-30.fui: changed, and will not parse
+button.fui: reloaded
+button.fui: changed, and will not parse
 Error: `w = …` ends here
    …
-knob-30.fui: reloaded
+button.fui: reloaded
 ```
 
 One line per save, whatever it was — including the same complaint twice running,
@@ -1155,7 +1155,10 @@ for a Rust widget is held to it by `crates/fairlightui-lang/tests/uilib.rs`,
 which builds both and compares what they draw: `button.fui` the `button`
 widget, and `switch.fui` the `switch`, including when its caller places it.
 `cell.fui`, a caption over an inset panel of whatever the caller puts in it,
-stands in for no widget, and is held to the `cell` the Rust showcase builds.
+stands in for no widget, and is held to the `cell` the Rust showcase built; its
+contents go down a column or, `across`, along a row, with `pad`, `gap`,
+`align` and `justify` for that box. `bar.fui` is a raised panel holding a row,
+which is what a tab row and a toolbar are.
 
 ---
 
@@ -1192,11 +1195,11 @@ The first three are parsed, evaluated, laid out and driven with synthetic
 gestures by `crates/fairlightui-lang/tests/documents.rs`, so they are also the
 answer to "is this still valid syntax".
 
-`uilib/` holds the controls being prototyped for this project's own design
-grid. `knob-30.fui` is the fourth document the check pass is held silent
-against, so it is a worked example of a hand-assembled control as well as a
-knob. `button.fui` and `switch.fui` are components that stand in for the
-`button` and `switch` widgets, and are held to them by `tests/uilib.rs`.
+`uilib/` holds the shared components. `button.fui` and `switch.fui` stand in
+for the `button` and `switch` widgets, and are held to them by
+`tests/uilib.rs`; `cell.fui` and `bar.fui` are the captioned group and the
+raised row the showcase and the typography example are built from. Each opens
+in the viewer on its own.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that

@@ -103,8 +103,12 @@
                   "crates/fairlightui-view/examples/nonogram/choice.fui"
                   "crates/fairlightui-view/examples/nonogram/clue.fui"
                   "crates/fairlightui-view/examples/nonogram/board.fui"
+                  "crates/fairlightui-view/examples/mixer/mixer.fui"
+                  "crates/fairlightui-view/examples/typography/typography.fui"
                   "uilib/button.fui"
-                  "uilib/knob-30.fui"))
+                  "uilib/switch.fui"
+                  "uilib/cell.fui"
+                  "uilib/bar.fui"))
     (let* ((src (with-temp-buffer (insert-file-contents path) (buffer-string)))
            (out (fui--reindent src)))
       (unless (equal src out)

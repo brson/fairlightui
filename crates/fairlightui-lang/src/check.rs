@@ -1085,7 +1085,7 @@ mod tests {
         all.into_iter().next().expect("checked by the caller")
     }
 
-    /// The bar this pass has to clear before it is worth having: the four
+    /// The bar this pass has to clear before it is worth having: the
     /// documents in the tree draw correctly, so it must say nothing about
     /// them. A checker that cries wolf on working documents is not read.
     ///
@@ -1097,7 +1097,6 @@ mod tests {
             "examples/swatches.fui",
             "examples/compressor.fui",
             "../fairlightui-view/examples/showcase/showcase.fui",
-            "../../uilib/knob-30.fui",
         ] {
             let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
             let doc = crate::Document::open(&full).unwrap_or_else(|e| panic!("{e}"));

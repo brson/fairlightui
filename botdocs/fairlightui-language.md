@@ -9,8 +9,7 @@ in `tests/`. Both worked examples in this document are checked in at
 `crates/fairlightui-lang/examples/` — byte for byte, bar a header comment —
 and with `fairlightui-view/examples/showcase/showcase.fui` (§5.1) all three are exercised end to end by
 `tests/documents.rs`: parsed, evaluated, laid out, and driven with synthetic
-gestures. `uilib/knob-30.fui` is a fourth document the check pass is held
-silent against (§8.3). Components (§3.8) are exercised by `tests/components.rs`,
+gestures, and the check pass is held silent against them (§8.3). Components (§3.8) are exercised by `tests/components.rs`,
 `uilib/button.fui` is held to the Rust widget it stands in for by
 `tests/uilib.rs`, and the nonogram in
 `crates/fairlightui-view/examples/nonogram/` is five documents and a Rust

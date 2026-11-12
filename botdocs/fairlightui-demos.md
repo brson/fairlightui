@@ -92,8 +92,8 @@ Five worked examples:
   elided. SURFACE: text painted, lit, gold, engraved and embossed.
   `TYPO_PAGE`, `TYPO_WEIGHT`, `TYPO_WIDTH`, `TYPO_ALIGN` and `TYPO_LINES` set
   the starting state for `--png`. `typography.fui` draws all of it, with
-  `uilib/button.fui` for the tabs, `uilib/switch.fui` for the choices and a
-  `group.fui` of its own for the captioned panels; `main.rs` hosts it and,
+  `uilib/bar.fui` and `uilib/button.fui` for the tabs, `uilib/switch.fui` for
+  the choices and `uilib/cell.fui` for the captioned groups; `main.rs` hosts it and,
   after each frame, measures the paragraph the document drew -- found by its
   id, so its font, width and cap are said once -- and writes the line count
   and widths into the document's model. Its unit tests run with the suite.

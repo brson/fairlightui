@@ -100,6 +100,7 @@ palette {
 use "../../../../uilib/cell.fui" as lib_cell
 use "../../../../uilib/button.fui" as lib_button
 use "../../../../uilib/switch.fui" as lib_switch
+use "../../../../uilib/bar.fui" as lib_bar
 
 // The state the document owns. The tab row writes `page`, page four writes the
 // control values, and the SHADING row writes the six switches the rig reads.
@@ -206,49 +207,41 @@ scene {
     // The tab row. Four buttons, one slot, one index each: that is the
     // entire mechanism, and it is also what makes the current tab look
     // pressed, since a button lights when its slot already holds its value.
-    panel {
-      h = 34px
+    lib_bar {
+      h = 34px; align = stretch
 
-      row {
-        pin = 5px; gap = 5px; align = stretch
-
-        for (i, name) in pages {
-          lib_button { id = page[i]; slot = model.page; value = i; label = name }
-        }
+      for (i, name) in pages {
+        lib_button { id = page[i]; slot = model.page; value = i; label = name }
       }
     }
     // One switch per layer of the shading chain, each writing the negation
     // of the slot it reads, which is the whole of a toggle. `active` is
     // what says which way round it looks: a tab lights when its slot holds
     // its value, and a toggle whose payload is `not` its slot never does.
-    panel {
+    lib_bar {
       h = 30px
 
+      text {
+        content = "SHADING"; w = 52px; size = 7px; weight = 700
+        tracking = 0.8px; valign = center
+      }
+      // Switches rather than buttons, because six lit accents is a lot
+      // of glare from something that is chrome rather than content: with
+      // bloom on they wash the top of the frame and the eye reads them as
+      // the subject. A button lit says "this is happening"; a switch says
+      // "this is switched on", which wants far less light.
       row {
-        pin = 5px; gap = 5px; align = center
+        gap = 5px
 
-        text {
-          content = "SHADING"; w = 52px; size = 7px; weight = 700
-          tracking = 0.8px; valign = center
-        }
-        // Switches rather than buttons, because six lit accents is a lot
-        // of glare from something that is chrome rather than content: with
-        // bloom on they wash the top of the frame and the eye reads them as
-        // the subject. A button lit says "this is happening"; a switch says
-        // "this is switched on", which wants far less light.
-        row {
-          gap = 5px
-
-          for (i, l) in layers {
-            lib_switch {
-              id = layer[i]; slot = model[l.slot]; value = not model[l.slot]
-              active = model[l.slot]; label = l.name
-            }
+        for (i, l) in layers {
+          lib_switch {
+            id = layer[i]; slot = model[l.slot]; value = not model[l.slot]
+            active = model[l.slot]; label = l.name
           }
         }
-        stack { grow = 1 }
-        text { content = caption; w = 280px; size = 7px; align = right; valign = center }
       }
+      stack { grow = 1 }
+      text { content = caption; w = 280px; size = 7px; align = right; valign = center }
     }
     stack {
       grow = 1
@@ -911,26 +904,15 @@ scene {
                     size = 7px; valign = center
                   }
                 }
-                column {
-                  grow = 1; gap = 6px
+                lib_cell {
+                  caption = "METERS \u{2014} DRIVEN, NOT PAINTED"; grow = 1
+                  across; gap = 4px
 
-                  text {
-                    content = "METERS \u{2014} DRIVEN, NOT PAINTED"; h = 10px
-                    size = 7px; weight = 700; tracking = 0.8px
-                  }
-                  panel {
-                    inset; grow = 1
-
-                    row {
-                      pin = 8px; gap = 4px
-
-                      for m in meters {
-                        stereo_meter {
-                          label = m.label; accent = m.accent
-                          left = m.left; right = m.right
-                          top_down = m.down; marks = db_scale
-                        }
-                      }
+                  for m in meters {
+                    stereo_meter {
+                      label = m.label; accent = m.accent
+                      left = m.left; right = m.right
+                      top_down = m.down; marks = db_scale
                     }
                   }
                 }
@@ -1042,96 +1024,85 @@ scene {
                 // answers one of the sliders above: relief for the key and
                 // the normals, metal for the specular, emitters for the
                 // bloom, and steps for the occlusion.
-                column {
-                  grow = 1; gap = 6px
+                lib_cell {
+                  caption = "WHAT THEY ACT ON"; grow = 1
+                  across; pad = 10px; gap = 10px; align = center
+                  justify = space_between
 
-                  text {
-                    content = "WHAT THEY ACT ON"; h = 10px; size = 7px
-                    weight = 700; tracking = 0.8px
-                  }
-                  panel {
-                    inset; grow = 1
+                  column {
+                    gap = 4px; align = center
 
                     row {
-                      pin = 10px; gap = 10px; align = center
-                      justify = space_between
+                      gap = 6px
 
-                      column {
-                        gap = 4px; align = center
-
-                        row {
-                          gap = 6px
-
-                          for r in ({ p = flat, e = 3px, d = 5px }, { p = dome, e = 6px, d = 22px }, { p = bevel(4px), e = 4px, d = 5px }, { p = bevel(4px), e = -4px, d = 5px }, { p = groove(2px), e = -1px, d = 5px }) {
-                            stack {
-                              size = (44px, 44px)
-                              radius = r.d
-                              finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
-                              elevation = r.e; profile = r.p
-                            }
-                          }
-                        }
-                        text {
-                          content = "relief, and the key that shows it"
-                          size = 7px
+                      for r in ({ p = flat, e = 3px, d = 5px }, { p = dome, e = 6px, d = 22px }, { p = bevel(4px), e = 4px, d = 5px }, { p = bevel(4px), e = -4px, d = 5px }, { p = groove(2px), e = -1px, d = 5px }) {
+                        stack {
+                          size = (44px, 44px)
+                          radius = r.d
+                          finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+                          elevation = r.e; profile = r.p
                         }
                       }
-                      column {
-                        gap = 4px; align = center
+                    }
+                    text {
+                      content = "relief, and the key that shows it"
+                      size = 7px
+                    }
+                  }
+                  column {
+                    gap = 4px; align = center
 
-                        row {
-                          gap = 6px
+                    row {
+                      gap = 6px
 
-                          for m in ({ c = aluminium.albedo, mat = bare_aluminium }, { c = steel.albedo, mat = polished_metal }, { c = gold.albedo, mat = turned_metal }) {
-                            stack {
-                              size = (44px, 44px)
-                              radius = 22px
-                              finish = { albedo = m.c, material = m.mat }
-                              elevation = 4px; profile = dome
-                            }
-                          }
-                        }
-                        text { content = "specular"; size = 7px }
-                      }
-                      column {
-                        gap = 4px; align = center
-
-                        row {
-                          gap = 6px
-
-                          for d in drives {
-                            stack {
-                              size = (38px, 44px)
-                              radius = 4px
-                              finish = theme.accent_input * (d / 6)
-                            }
-                          }
-                        }
-                        text {
-                          content = "bloom, past diffuse white"
-                          size = 7px
+                      for m in ({ c = aluminium.albedo, mat = bare_aluminium }, { c = steel.albedo, mat = polished_metal }, { c = gold.albedo, mat = turned_metal }) {
+                        stack {
+                          size = (44px, 44px)
+                          radius = 22px
+                          finish = { albedo = m.c, material = m.mat }
+                          elevation = 4px; profile = dome
                         }
                       }
-                      column {
-                        gap = 4px; align = center
+                    }
+                    text { content = "specular"; size = 7px }
+                  }
+                  column {
+                    gap = 4px; align = center
 
-                        row {
-                          gap = 10px; align = center
+                    row {
+                      gap = 6px
 
-                          for e in (1px, 4px, 9px, 14px) {
-                            stack {
-                              size = (26px, 44px)
-                              radius = 3px
-                              finish = theme.bg_panel
-                              elevation = e
-                            }
-                          }
-                        }
-                        text {
-                          content = "occlusion, and what casts it"
-                          size = 7px
+                      for d in drives {
+                        stack {
+                          size = (38px, 44px)
+                          radius = 4px
+                          finish = theme.accent_input * (d / 6)
                         }
                       }
+                    }
+                    text {
+                      content = "bloom, past diffuse white"
+                      size = 7px
+                    }
+                  }
+                  column {
+                    gap = 4px; align = center
+
+                    row {
+                      gap = 10px; align = center
+
+                      for e in (1px, 4px, 9px, 14px) {
+                        stack {
+                          size = (26px, 44px)
+                          radius = 3px
+                          finish = theme.bg_panel
+                          elevation = e
+                        }
+                      }
+                    }
+                    text {
+                      content = "occlusion, and what casts it"
+                      size = 7px
                     }
                   }
                 }

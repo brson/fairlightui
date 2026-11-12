@@ -18,7 +18,8 @@
 
 use "../../../../uilib/button.fui" as lib_button
 use "../../../../uilib/switch.fui" as lib_switch
-use "group.fui" as group
+use "../../../../uilib/bar.fui" as lib_bar
+use "../../../../uilib/cell.fui" as lib_cell
 
 palette {
   // The label colour, brighter: what is being shown, against what labels it.
@@ -110,18 +111,15 @@ scene {
   column {
     pin = 12px; gap = 10px
 
-    panel {
-      h = 38px
-      row {
-        pin = 5px; gap = 6px; align = center
-        for (i, name) in pages {
-          lib_button { id = page[i]; slot = model.page; value = i; label = name }
-        }
-        stack { grow = 1 }
-        text {
-          content = "Roboto 3.016 \u{B7} Roboto Mono 3.001 \u{B7} Twemoji 14 \u{B7} shaped by HarfRust"
-          size = 8px; valign = center
-        }
+    lib_bar {
+      h = 38px; gap = 6px
+      for (i, name) in pages {
+        lib_button { id = page[i]; slot = model.page; value = i; label = name }
+      }
+      stack { grow = 1 }
+      text {
+        content = "Roboto 3.016 \u{B7} Roboto Mono 3.001 \u{B7} Twemoji 14 \u{B7} shaped by HarfRust"
+        size = 8px; valign = center
       }
     }
 
@@ -135,20 +133,20 @@ scene {
 
           row {
             gap = 10px
-            group {
+            lib_cell {
               caption = "FACES"; grow = 1; h = 150px
               text { content = "Roboto, proportional"; size = 24px; finish = ink }
               text { content = "Roboto Mono, fixed width"; size = 24px; face = mono; finish = ink }
               text { content = "Emoji \u{1F600}\u{1F680}\u{1F3B9} from Twemoji, by fallback"; size = 18px; finish = ink }
             }
-            group {
+            lib_cell {
               caption = "DIGITS HOLD STILL"; w = 330px; h = 150px
               text { content = readout; size = 28px; finish = ink }
               text { content = readout; size = 28px; face = mono; finish = ink }
             }
           }
 
-          group {
+          lib_cell {
             caption = "SIZE"; h = 96px
             row {
               gap = 18px; align = end
@@ -158,7 +156,7 @@ scene {
             }
           }
 
-          group {
+          lib_cell {
             caption = "WEIGHT, ANYWHERE ON THE AXIS"; grow = 1
             for face in [sans, mono] {
               row {
@@ -179,7 +177,7 @@ scene {
             text { content = "Hamburgefonstiv"; size = 88px; weight = specimen; finish = ink }
           }
 
-          group {
+          lib_cell {
             caption = "TRACKING"; h = 72px
             row {
               gap = 28px; align = end
@@ -199,7 +197,7 @@ scene {
           column {
             grow = 1; gap = 10px
             for c in comparisons {
-              group {
+              lib_cell {
                 caption = c.caption; grow = 1
                 row {
                   gap = 36px; align = end
@@ -222,11 +220,11 @@ scene {
 
           column {
             w = 380px; gap = 10px
-            group {
+            lib_cell {
               caption = "SCRIPTS"; grow = 1
               for s in scripts { text { content = s; size = 16px; finish = ink } }
             }
-            group {
+            lib_cell {
               caption = "EMOJI SEQUENCES"; grow = 1
               for q in sequences {
                 row {
@@ -245,7 +243,7 @@ scene {
         row {
           w = 100pct; h = 100pct; gap = 10px
 
-          group {
+          lib_cell {
             caption = "A PARAGRAPH IN A BOX"; grow = 1
             row {
               gap = 10px; align = center
@@ -293,7 +291,7 @@ scene {
             }
           }
 
-          group {
+          lib_cell {
             caption = "ONE LINE THAT DOES NOT FIT"; w = 280px
             for o in [{ what = "clipped", how = clip }, { what = "elided", how = elide }] {
               text { content = o.what; size = 8px }
@@ -319,7 +317,7 @@ scene {
         column {
           w = 100pct; h = 100pct; gap = 10px
           for f in finishes {
-            group {
+            lib_cell {
               caption = f.name; grow = 1
               row {
                 gap = 28px; align = center

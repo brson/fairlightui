@@ -3,15 +3,21 @@
 //
 //     use "../uilib/cell.fui" as lib_cell
 //     lib_cell { caption = "PROFILE"; w = 300px; row { … } }
+//     lib_cell { caption = "METERS"; grow = 1; across; gap = 4px; stereo_meter { … } }
 //
-// What is inside is a column, padded 8px from the panel and `gap` apart. The
+// What is inside is a column, padded `pad` from the panel and `gap` apart, or
+// a row when the cell is `across`; `align` and `justify` are that box's. The
 // cell has no width of its own -- it is as wide as what it holds -- so a
 // caller gives it one, `w = 300px`, or a share of the line, `grow = 1`. The
 // panel takes whatever height the caller's line leaves under the caption.
 
 props {
   caption = "CELL"
+  across = false
+  pad = 8px
   gap = 6px
+  align = stretch
+  justify = start
 }
 
 scene {
@@ -28,7 +34,11 @@ scene {
     panel {
       inset; grow = 1
 
-      column { pin = 8px; gap = gap; children }
+      if across {
+        row { pin = pad; gap = gap; align = align; justify = justify; children }
+      } else {
+        column { pin = pad; gap = gap; align = align; justify = justify; children }
+      }
     }
   }
 }
