@@ -15,7 +15,7 @@ members = [
 
 [workspace.dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.12"
+rmx.version = "0.0.13"
 rmx.features = [
   "rmx-profile-portable",
 ]
