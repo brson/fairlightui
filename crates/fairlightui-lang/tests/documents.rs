@@ -1071,7 +1071,7 @@ fn the_checked_in_documents_fit_the_size_they_declare() {
 
 /// Click a tab, which is the only way a document changes page.
 fn turn_to(doc: &mut Document, ui: &mut Ui, page: usize) {
-    let p = centre_of(doc, Id::new("page").indexed(page));
+    let p = centre_of(doc, Id::new(&format!("page[{page}]/hit")));
     gesture(doc, ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
     assert_eq!(slot(doc, "page"), page as f32, "tab {page} did not take");
 }
@@ -1188,7 +1188,7 @@ fn the_shading_row_switches_the_rig_the_showcase_declares() {
     assert!(lit.key_intensity > 1.0 && lit.ambient > 0.0 && lit.bloom_strength > 0.0);
 
     let toggle = |doc: &mut Document, ui: &mut Ui, i: usize| {
-        let p = centre_of(doc, Id::new("layer").indexed(i));
+        let p = centre_of(doc, Id::new(&format!("layer[{i}]/hit")));
         gesture(doc, ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
     };
 
@@ -1320,7 +1320,7 @@ fn a_switch_gates_the_slider_rather_than_replacing_it() {
     let lit = scene(&doc, 0.0).lighting.key_intensity;
     assert!(lit > 1.0);
 
-    let p = centre_of(&doc, Id::new("layer").indexed(0));
+    let p = centre_of(&doc, Id::new("layer[0]/hit"));
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
     assert_eq!(scene(&doc, 0.0).lighting.key_intensity, 0.0);
 
@@ -1329,20 +1329,26 @@ fn a_switch_gates_the_slider_rather_than_replacing_it() {
 }
 
 #[test]
-fn the_shading_row_is_dimmed_as_a_row() {
+fn the_shading_row_is_switches_and_quieter_than_the_tabs() {
     // Six lit accents is a lot of glare from something that is chrome rather
-    // than content, and `dim` on the row is what turns them down -- including
-    // the widgets inside it, which is what "multiplies down the tree" means.
+    // than content, so the row is switches, which glow at about a quarter of
+    // a lit button, rather than buttons turned down.
     let doc = open("showcase.fui");
     let s = scene(&doc, 0.0);
-    let dimmed = s
-        .display
-        .cmds
-        .iter()
-        .filter(|c| c.id().is_some_and(|i| (0..6).any(|k| i == Id::new("layer").indexed(k))))
-        .filter(|c| c.physical().is_some_and(|p| p.dim < 1.0))
-        .count();
-    assert_eq!(dimmed, 6, "the six toggles should inherit the row's dim");
+    let face = |id: Id| {
+        s.display.cmds.iter().find(|c| c.id() == Some(id)).expect("drawn").clone()
+    };
+    let glow = |c: &fairlightui_core::display::Cmd| match c {
+        fairlightui_core::display::Cmd::Rect { finish, .. } => finish.emission.luminance(),
+        other => panic!("a switch's face is a rect, not {other:?}"),
+    };
+    let switch = face(Id::new("layer[0]/hit"));
+    let tab = face(Id::new("page[0]/hit"));
+    let r = switch.rect().expect("a face has a box");
+    assert_eq!((r.w, r.h), (58.0, 20.0));
+    assert_eq!(switch.physical().unwrap().dim, 1.0, "nothing turns the row down");
+    assert!(glow(&switch) > 0.0, "the layer is on, and lit");
+    assert!(glow(&switch) < glow(&tab) / 3.0, "the switch is not quieter than the tab");
 }
 
 #[test]

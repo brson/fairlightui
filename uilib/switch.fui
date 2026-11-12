@@ -3,9 +3,10 @@
 //     use "../uilib/switch.fui" as lib_switch
 //     lib_switch { id = ao; slot = model.ao; value = not model.ao; active = model.ao; label = "AO" }
 //
-// The button's shape, turned down: a lit switch glows at under a tenth of a
-// lit button, because it says "this is switched on" rather than "this is
-// happening", and a row of them at a button's strength washes the frame.
+// The button's shape, turned down: a lit switch glows at about a quarter of
+// a lit button, 0.55 against 2.1, because it says "this is switched on"
+// rather than "this is happening", and a row of them at a button's strength
+// washes the frame.
 // Pressing it writes `value` to `slot`, and it is lit while `slot` holds
 // `value`; a toggle, whose `value` is `not` its slot, says `active` instead.
 // The control inside is `hit`.

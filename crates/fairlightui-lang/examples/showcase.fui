@@ -97,8 +97,11 @@ palette {
 // brighter than any paint -- `albedo:#ffc75a` is refused, which is the whole
 // point of the two-kind colour model. `theme` has no name for them yet, so
 // these are the closest legal approximations and they are deliberately dark.
-// Every group on every page is a captioned cell, the same one each time.
+// Every group on every page is a captioned cell, the same one each time, and
+// the buttons and switches are the library's too.
 use "../../../uilib/cell.fui" as lib_cell
+use "../../../uilib/button.fui" as lib_button
+use "../../../uilib/switch.fui" as lib_switch
 
 // The state the document owns. The tab row writes `page`, page four writes the
 // control values, and the SHADING row writes the six switches the rig reads.
@@ -217,12 +220,12 @@ scene {
         pin = 5px; gap = 5px; align = stretch
 
         for (i, name) in pages {
-          button { id = page[i]; bind = model.page; value = i; label = name }
+          lib_button { id = page[i]; slot = model.page; value = i; label = name }
         }
       }
     }
-    // One button per layer of the shading chain, each writing the negation
-    // of the slot it reads, which is the whole of a toggle. `active:` is
+    // One switch per layer of the shading chain, each writing the negation
+    // of the slot it reads, which is the whole of a toggle. `active` is
     // what says which way round it looks: a tab lights when its slot holds
     // its value, and a toggle whose payload is `not` its slot never does.
     panel {
@@ -235,17 +238,17 @@ scene {
           content = "SHADING"; w = 52px; size = 7px; weight = 700
           tracking = 0.8px; valign = center
         }
-        // Dimmed as a row, because six lit accents is a lot of glare
-        // from something that is chrome rather than content: with
-        // bloom on they wash the top of the frame and the eye reads
-        // them as the subject. An indicator says "this is happening";
-        // these say "this is switched on", which wants far less light.
+        // Switches rather than buttons, because six lit accents is a lot
+        // of glare from something that is chrome rather than content: with
+        // bloom on they wash the top of the frame and the eye reads them as
+        // the subject. A button lit says "this is happening"; a switch says
+        // "this is switched on", which wants far less light.
         row {
-          gap = 5px; dim = 0.55
+          gap = 5px
 
           for (i, l) in layers {
-            button {
-              id = layer[i]; bind = model[l.slot]; value = not model[l.slot]
+            lib_switch {
+              id = layer[i]; slot = model[l.slot]; value = not model[l.slot]
               active = model[l.slot]; label = l.name
             }
           }

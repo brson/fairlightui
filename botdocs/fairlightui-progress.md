@@ -2761,8 +2761,8 @@ vocabulary is how the component lays out and draws itself, and an instance
 given any of it is told so. The design, and why the root rather than a
 wrapper, is in `proposal-components.md` under **Since**. `uilib/switch.fui` is
 the first component that needs it, and is held to the Rust `switch` placed
-both ways; the switch's label is painted now, as the button's is, and drew no
-differently for it.
+both ways; the switch's label is painted now, as the button's is, which moves
+140 pixels of the typography page's switches by under 1%.
 
 `uilib/cell.fui` is the second: a caption over an inset panel, the group every
 page of the showcase is made of. `showcase.fui` wrote it out 24 times, each
