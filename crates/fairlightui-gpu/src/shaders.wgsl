@@ -497,26 +497,104 @@ fn grant_emission(strength: f32) -> f32 {
     return 1.0 + min(over, budget);
 }
 
-// The largest horizon angle found marching the elevation field in one
-// direction, as a slope: `rise / run`, both in logical pixels.
+// The elevation field averaged over a disc about `radius` target pixels
+// across, from the pyramid `deferred_fs` binds where other passes have `lit`.
 //
-// The height-map AO in the Slint pipeline this replaces worked the same way but
-// had to multiply the result by seven, because its heights were normalized and
-// the ratio meant nothing. Elevation is in pixels here and so is the step, so
-// the ratio is the tangent of the horizon angle and needs no gain: a 45-degree
-// bank occludes at 1.0 by construction.
-fn horizon(uv: vec2<f32>, h: f32, dir: vec2<f32>, steps: i32, radius: f32) -> f32 {
-    let texel = 1.0 / globals.viewport;
+// A level of the pyramid is the field halved that many times, so a texel of
+// level L averages 2^L pixels and the level for a radius is its log. Between
+// levels the sampler blends, which is what makes every radius available rather
+// than only the doublings.
+fn height_around(uv: vec2<f32>, radius: f32) -> f32 {
+    let lod = clamp(log2(max(radius, 1.0)), 0.0, globals.height_levels - 1.0);
+    return textureSampleLevel(lit_tex, tex_sampler, uv, lod).r;
+}
+
+// The elevation field as the pyramid's first level: the G-buffer's own
+// channel, copied out so it can be halved.
+@fragment
+fn height_fs(in: FsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSample(gbuffer_tex, tex_sampler, in.uv).r, 0.0, 0.0, 1.0);
+}
+
+// How much of the sky a point at height `h` sees, 0 to 1, darkened by
+// `ao_strength`.
+//
+// A point is occluded by how far it sits below the average height around it,
+// measured at five radii doubling from `ao_radius`. Each measure is that depth
+// over its radius -- the slope of the bank around it at that scale -- and the
+// steepest is taken, so a crease is dark from its closest measure and a tall
+// step still reaches out through its wider ones. A taller step therefore
+// darkens further out, and because each measure is an average rather than a
+// sample, softly: the extent and the blur both follow the height, and nothing
+// is directional, because the sky is not.
+//
+// The steepest rather than the mean: a mean of five let the four wider
+// measures, which see little of a small step, dilute the one that sees it
+// best, and the foot of a 5px step lost most of its darkening.
+fn ambient_visibility(uv: vec2<f32>, h: f32) -> f32 {
     var occ = 0.0;
-    for (var i = 1; i <= steps; i = i + 1) {
-        let d = radius * f32(i);
-        // `textureSampleLevel`, not `textureSample`: the implicit-derivative
-        // form may only be called from uniform control flow, and this is inside
-        // a loop inside a branch.
-        let s = textureSampleLevel(gbuffer_tex, tex_sampler, uv + dir * texel * d, 0.0).r;
-        occ = max(occ, (s - h) / d);
+    for (var k = 0; k < 5; k = k + 1) {
+        let r = globals.ao_radius * exp2(f32(k));
+        occ = max(occ, (height_around(uv, 2.0 * r) - h) / max(r, 1e-4));
     }
-    return occ;
+    return 1.0 - clamp(occ, 0.0, 1.0) * globals.ao_strength;
+}
+
+// How much of the key a point at height `h` sees, 0 to 1, before
+// `shadow_strength`.
+//
+// Marched toward the light, as far as a ray rising at the key's elevation can
+// still pass under the highest thing in the frame. The key is not a point: at
+// distance `d` the ray to it is a cone `d * key_softness` wide, so each step
+// asks what fraction of that cone clears the field there. Near the step that
+// casts it the cone is
+// thin and the shadow's edge is crisp; further away it is wide, so the edge
+// blurs in proportion to the distance -- and a taller step, whose shadow
+// reaches further, has a softer one.
+//
+// The steps are packed toward the start, where the edge is sharp and needs
+// them, and spread out where the cone has blurred everything anyway.
+fn key_visibility(uv: vec2<f32>, h: f32, dir: vec2<f32>, tan_elevation: f32) -> f32 {
+    // As far as the cone's *lower* edge can still pass under the highest
+    // thing in the frame: the centre of the key clears it sooner, and stopping
+    // there cut every shadow's soft tail off square. The lower edge's slope is
+    // tan(elevation - radius), and a key whose lower edge is at or below the
+    // horizon has no such distance; the march then stops where the slope
+    // left over is a sixty-fourth of the centre's.
+    let te = tan_elevation;
+    let tr = globals.key_softness;
+    let lower = max((te - tr) / (1.0 + te * tr), te / 64.0);
+    let reach = (globals.height_max - h) / max(lower, 1e-4);
+    // Nothing finer than a pixel can be resolved: a step shorter than one
+    // reads heights blended from the pixels around the point itself, and a
+    // surface a hair below a plateau then saw the plateau as a wall and put a
+    // dark ring around the top of every rounded plate.
+    if (reach <= 1.0) {
+        return 1.0;
+    }
+    let texel = 1.0 / globals.viewport;
+    let n = 24;
+    var vis = 1.0;
+    for (var i = 1; i <= n; i = i + 1) {
+        let t = f32(i) / f32(n);
+        let d = mix(1.0, reach, t * t);
+        let ray = h + d * tan_elevation;
+        // Half the cone's height at this distance, which is all of the soft
+        // edge: the key is hidden by whatever fraction of it is below `s`.
+        // Bar a twentieth of a pixel, so that a point light's edge is the
+        // field's own rather than a division by nothing.
+        let spread = d * globals.key_softness;
+        // The field is read averaged over the distance to the next step and
+        // no wider. Wide enough that a step falling between two samples is not
+        // missed, which would band the shadow; any wider and the average pulls
+        // the casting step's edge down to half its height, exactly where the
+        // shadow is decided, and a softer key cast a shorter, fainter shadow
+        // rather than a longer, softer one.
+        let gap = 2.0 * (reach - 1.0) * t / f32(n);
+        let s = height_around(uv + dir * texel * d, max(gap, 1.0));
+        vis = min(vis, clamp(0.5 + (ray - s) / max(2.0 * spread, 0.05), 0.0, 1.0));
+    }
+    return vis;
 }
 
 @fragment
@@ -572,38 +650,19 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     var key_vis = 1.0;
     var amb_vis = 1.0;
     if (globals.ao_strength > 0.0) {
-        // Four fixed screen axes at reduced reach. Deriving these from the key
-        // azimuth, as this first did, rotated the whole sample set as the light
-        // moved -- so a fixed piece of geometry changed its crease darkening
-        // when only the sun moved, which is not a thing that happens.
-        var amb = 0.0;
-        for (var d = 0; d <= 3; d = d + 1) {
-            let a = f32(d) * 1.5707963;
-            amb = max(
-                amb,
-                horizon(in.uv, g.r, vec2<f32>(cos(a), sin(a)), 2, globals.ao_radius * 0.4),
-            );
-        }
-        amb_vis = 1.0 - clamp(amb, 0.0, 1.0) * globals.ao_strength;
-
-        // A point is in shadow when the horizon rises above the light, so the
-        // horizon slope is measured against `tan(elevation)` -- not against 1,
-        // which is what this did first and which is tan(45 degrees). The key's
-        // altitude was being normalized out of the direction and never coming
-        // back, so raising the sun overhead did not shorten its shadows.
-        //
-        // A key that is exactly head-on has no direction to cast along, and
-        // normalizing its zero-length projection would be a NaN. Only the
-        // shadow is skipped: the sky is still blocked in a crease whatever the
-        // sun is doing.
-        let flat_len = length(globals.key_dir.xy);
-        if (flat_len > 1e-4) {
-            let kd = globals.key_dir.xy / flat_len;
-            let tan_elevation = globals.key_dir.z / flat_len;
-            let occ = horizon(in.uv, g.r, kd, 4, globals.ao_radius)
-                / max(tan_elevation, 1e-4);
-            key_vis = 1.0 - clamp(occ, 0.0, 1.0) * globals.ao_strength;
-        }
+        amb_vis = ambient_visibility(in.uv, g.r);
+    }
+    // A key that is exactly head-on has no direction to cast along, and
+    // normalizing its zero-length projection would be a NaN; it casts nothing.
+    let flat_len = length(globals.key_dir.xy);
+    if (globals.shadow_strength > 0.0 && flat_len > 1e-4) {
+        let vis = key_visibility(
+            in.uv,
+            g.r,
+            globals.key_dir.xy / flat_len,
+            globals.key_dir.z / flat_len,
+        );
+        key_vis = 1.0 - (1.0 - vis) * globals.shadow_strength;
     }
 
     let l = normalize(globals.key_dir);

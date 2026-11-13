@@ -2963,6 +2963,47 @@ panned away, is drawn into a canvas-sized texture instead. The renderer now keep
 sizes rather than one, since pixel mode draws the scene at its own size and
 the sidebar at the window's every frame.
 
+### Shadows as long as their step is tall, and soft by distance
+
+Occlusion was four samples of the elevation field at fixed distances of 1 to
+4 `ao_radius` toward the key, keeping the steepest. So every step's shadow was
+the same length whatever its height -- an 8px plate under a 30-degree key
+should throw 14px and threw 4 -- and was four hard copies of the step's edge
+at those distances, fading by `1/d`. The ambient half was four axes and two
+samples, under a pixel deep at the swatch's radius.
+
+Both read an elevation pyramid now: the G-buffer's elevation copied out and
+halved by bloom's own downsample, sampled between levels for any radius.
+
+- **The key's shadow** is marched toward the light, 24 steps packed toward the
+  start, as far as the lower edge of the key can still pass under the frame's
+  highest point (`height_max`, from the display list). The key has a size,
+  `key_softness`, so at distance `d` the ray is a cone `d * tan` wide, and each
+  step asks what fraction of it clears the field. The edge is crisp at the
+  foot of a step and blurs with distance, so a taller step casts a longer,
+  softer shadow. `shadow_strength` is how dark it is, and is the key's alone.
+- **The ambient term** is how far a point sits below the average height
+  around it, over the radius, at five radii doubling from `ao_radius`, the
+  steepest taken. Around a taller step it spreads further and softer, and it
+  has no directions to make crosses at corners.
+
+What went wrong on the way, each now a comment where it was fixed: a
+half-pixel floor on the cone also applied vertically and hid half the key
+from every flat floor; steps shorter than a pixel read the point's own
+neighbours and ringed every rounded plateau in shadow; stopping the march
+where the key's centre cleared the step cut the soft tail off square; and
+blurring the field by the cone's width as well counted the softness twice,
+so a softer key cast a shorter, fainter shadow. The field is read averaged
+over the step spacing only, which is what keeps it from banding.
+
+`a_shadow_is_as_long_as_its_step_is_tall`,
+`a_softer_key_widens_the_shadow_edge_and_a_taller_step_more` and
+`a_shadow_brightens_smoothly` replace `a_shadow_fades_with_distance_from_what_casts_it`,
+which held the old `1/d` fade. The tests that switched occlusion off with
+`ao_strength` switch `shadow_strength` too, and the AO layer in the sidebar
+does both. The ambient term reaching 20px from a 5px step is no longer a
+failure: such a step really hides a few percent of the sky.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

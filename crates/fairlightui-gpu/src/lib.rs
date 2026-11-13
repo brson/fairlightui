@@ -142,6 +142,16 @@ globals! {
     headroom: f32 => "f32",
     ao_strength: f32 => "f32",
     ao_radius: f32 => "f32",
+    /// Tangent of the key's angular radius: how fast a shadow's soft edge
+    /// widens with distance from what casts it.
+    key_softness: f32 => "f32",
+    shadow_strength: f32 => "f32",
+    /// The highest elevation anything in the frame reaches, in target pixels,
+    /// which bounds how far a shadow can be cast from any point below it.
+    height_max: f32 => "f32",
+    /// How many levels the elevation pyramid has, as the highest LOD to ask
+    /// for plus one.
+    height_levels: f32 => "f32",
     bloom_strength: f32 => "f32",
     bloom_threshold: f32 => "f32",
     bloom_radius: f32 => "f32",
@@ -267,6 +277,15 @@ struct Targets {
     /// pooled `aniso` holds the previous frame's grain, so skipping the pass
     /// used to mean reading it; binding this instead means not reading it.
     grain_stub: wgpu::TextureView,
+    /// The elevation field and its blurred halvings, as one mipmapped texture.
+    ///
+    /// What occlusion reads instead of the G-buffer's elevation: a blurred
+    /// level is the average height around a point at that radius, which is
+    /// what both the ambient term and a soft shadow want, and sampling between
+    /// levels gives every radius in between.
+    height: wgpu::TextureView,
+    /// The same texture one level at a time, for the passes that build it.
+    height_levels: Vec<wgpu::TextureView>,
     /// The bloom mip chain, deepest last. Allocated whether or not this frame
     /// blooms: whether it does is a property of the *rig*, which can change
     /// between frames at the same size, and a chain that came and went would
@@ -317,8 +336,31 @@ impl Targets {
             wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
         );
 
+        let levels = height_levels(width, height);
+        let pyramid = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("height"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let height_levels = (0..levels)
+            .map(|l| {
+                pyramid.create_view(&wgpu::TextureViewDescriptor {
+                    base_mip_level: l,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+
         Targets {
             size: (width, height),
+            height: pyramid.create_view(&Default::default()),
+            height_levels,
             grain_stub: stub.create_view(&Default::default()),
             albedo: make("albedo", width, height),
             gbuffer: make("gbuffer", width, height),
@@ -369,6 +411,21 @@ fn shader_source() -> String {
 ///
 /// Each level halves, and the chain stops before a level is small enough that
 /// its tent filter reads most of the frame. Six is the cap.
+/// How many levels the elevation pyramid has: down to 1x1 along the shorter
+/// side, and no further than occlusion ever reaches.
+fn height_levels(width: u32, height: u32) -> u32 {
+    (32 - width.min(height).max(1).leading_zeros()).min(9)
+}
+
+/// The highest elevation in a display list, and never below the plane, which
+/// is what an uncovered pixel stands at.
+fn height_max(list: &DisplayList) -> f32 {
+    list.cmds
+        .iter()
+        .filter_map(|c| c.physical())
+        .fold(0.0, |m, p| m.max(p.elevation).max(p.plane))
+}
+
 fn bloom_levels(width: u32, height: u32) -> u32 {
     let (mut n, mut w, mut h) = (0, width, height);
     while n < 6 && w > 8 && h > 8 {
@@ -929,6 +986,8 @@ pub struct Renderer {
     deferred_pipeline: wgpu::RenderPipeline,
     bloom_cut_pipeline: wgpu::RenderPipeline,
     bloom_down_pipeline: wgpu::RenderPipeline,
+    /// The elevation field copied out of the G-buffer, to be halved.
+    height_pipeline: wgpu::RenderPipeline,
     bloom_up_pipeline: wgpu::RenderPipeline,
     bloom_add_pipeline: wgpu::RenderPipeline,
     output_pipelines: Vec<(wgpu::TextureFormat, Compose, wgpu::RenderPipeline)>,
@@ -1165,6 +1224,9 @@ impl Renderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // Only the elevation pyramid has more than one level, and
+            // occlusion asks it for every radius between them.
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
 
@@ -1302,6 +1364,32 @@ impl Renderer {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("bloom_down_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        // The top of the elevation pyramid; bloom's halving builds the rest.
+        let height_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("height"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("height_fs"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: HDR_FORMAT,
@@ -1686,6 +1774,7 @@ impl Renderer {
             deferred_pipeline,
             bloom_cut_pipeline,
             bloom_down_pipeline,
+            height_pipeline,
             bloom_up_pipeline,
             bloom_add_pipeline,
             output_pipelines: Vec::new(),
@@ -1770,6 +1859,10 @@ impl Renderer {
             _pad1: [0.0; 3],
             ao_strength: frame.lighting.ao_strength,
             ao_radius: frame.lighting.ao_radius,
+            key_softness: (frame.lighting.key_softness_deg.to_radians() / 2.0).tan(),
+            shadow_strength: frame.lighting.shadow_strength,
+            height_max: height_max(frame.display),
+            height_levels: height_levels(width, height) as f32,
             bloom_strength: frame.lighting.bloom_strength,
             bloom_threshold: frame.lighting.bloom_threshold,
             bloom_radius: frame.lighting.bloom_radius,
@@ -2036,9 +2129,10 @@ impl Renderer {
                 ],
             })
         };
-        // The deferred pass writes `lit`, so it binds `albedo` in that slot and
-        // never samples it; the output pass reads `lit` and writes elsewhere.
-        let deferred_bind = bind("deferred", albedo, &self.device, &self.tex_layout, &self.sampler);
+        // The deferred pass writes `lit`, so it reads the elevation pyramid in
+        // that slot instead; the output pass reads `lit` and writes elsewhere.
+        let deferred_bind =
+            bind("deferred", &targets.height, &self.device, &self.tex_layout, &self.sampler);
         let output_bind = bind("output", lit, &self.device, &self.tex_layout, &self.sampler);
 
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -2189,6 +2283,39 @@ impl Renderer {
                 pass.set_bind_group(2, geometry, &[]);
                 pass.set_vertex_buffer(0, self.stroke_instances.slice(..));
                 pass.draw(0..6, fill_count..fill_count + stroke_count);
+            }
+        }
+
+        // The elevation pyramid, for occlusion. Skipped when nothing reads it:
+        // the deferred pass branches on the same two strengths.
+        let occluded = frame.lighting.ao_strength > 0.0 || frame.lighting.shadow_strength > 0.0;
+        if occluded {
+            let levels = &targets.height_levels;
+            // The first reads the G-buffer and binds `albedo` in the source
+            // slot, which it never samples.
+            let mut steps = vec![(&self.height_pipeline, albedo, &levels[0])];
+            for i in 0..levels.len() - 1 {
+                steps.push((&self.bloom_down_pipeline, &levels[i], &levels[i + 1]));
+            }
+            for (pipeline, source, target) in steps {
+                let group = bind("height", source, &self.device, &self.tex_layout, &self.sampler);
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("height"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &group, &[]);
+                pass.draw(0..3, 0..1);
             }
         }
 

@@ -154,7 +154,7 @@ pub const LAYERS: [(&str, &str); 6] = [
     ("AMB", "the fill that stops a face going black"),
     ("SPEC", "the sheen every dielectric has"),
     ("RELIEF", "normals from the elevation field"),
-    ("AO", "occlusion in the creases"),
+    ("AO", "occlusion in the creases, and the key's shadows"),
     ("BLOOM", "glow past diffuse white"),
 ];
 
@@ -181,7 +181,7 @@ pub struct Param {
 }
 
 /// Every numeric field of [`Lighting`], in the language's order.
-pub const PARAMS: [Param; 12] = [
+pub const PARAMS: [Param; 14] = [
     Param {
         name: "key_azimuth",
         label: "AZIMUTH",
@@ -216,6 +216,27 @@ pub const PARAMS: [Param; 12] = [
         max: 4.0,
         get: |l| l.key_intensity,
         set: |l, v| l.key_intensity = v,
+    },
+    Param {
+        name: "key_softness",
+        label: "SOFTNESS",
+        unit: "deg",
+        tab: Tab::Key,
+        // The sun is half a degree; a softbox close to the subject is tens.
+        min: 0.0,
+        max: 30.0,
+        get: |l| l.key_softness_deg,
+        set: |l, v| l.key_softness_deg = v,
+    },
+    Param {
+        name: "shadow_strength",
+        label: "SHADOW",
+        unit: "x",
+        tab: Tab::Key,
+        min: 0.0,
+        max: 1.0,
+        get: |l| l.shadow_strength,
+        set: |l, v| l.shadow_strength = v,
     },
     Param {
         name: "ambient",
@@ -344,6 +365,7 @@ pub fn switched(layers: &[bool; LAYERS.len()], rig: Lighting) -> Lighting {
         specular: on(2, rig.specular),
         relief: on(3, rig.relief),
         ao_strength: on(4, rig.ao_strength),
+        shadow_strength: on(4, rig.shadow_strength),
         bloom_strength: on(5, rig.bloom_strength),
         ..rig
     }

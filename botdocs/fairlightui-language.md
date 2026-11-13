@@ -567,9 +567,9 @@ lighting {
 }
 ```
 
-The full set: `key_azimuth` `key_elevation` `key_intensity` `ambient`
-`exposure` `specular` `relief` `ao_strength` `ao_radius` `bloom_strength`
-`bloom_threshold` `bloom_radius` `normalize`.
+The full set: `key_azimuth` `key_elevation` `key_intensity` `key_softness`
+`shadow_strength` `ambient` `exposure` `specular` `relief` `ao_strength`
+`ao_radius` `bloom_strength` `bloom_threshold` `bloom_radius` `normalize`.
 
 A field the rig does not have, or one whose value will not read, costs that
 field and not the frame: it is lit as though the line were not there, and the

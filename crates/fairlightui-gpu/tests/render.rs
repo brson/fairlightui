@@ -2359,10 +2359,12 @@ fn ambient_occlusion_leaves_a_flat_surface_exactly_alone() {
 
 #[test]
 fn ambient_occlusion_darkens_the_foot_of_a_step() {
+    // Under ambient light alone, which is all it darkens.
     gpu_test!(r, {
         let slab = raised_slab();
-        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..Lighting::STUDIO });
-        let on = shot_lit(&mut r, &slab, Lighting::STUDIO);
+        let rig = Lighting { key_intensity: 0.0, ..Lighting::STUDIO };
+        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..rig });
+        let on = shot_lit(&mut r, &slab, rig);
         // Just below the slab's lower edge, on the backdrop.
         let (x, y) = (32, 42);
         assert!(
@@ -2371,8 +2373,15 @@ fn ambient_occlusion_darkens_the_foot_of_a_step() {
             lum(&off, x, y),
             lum(&on, x, y)
         );
-        // Far from it, the backdrop is untouched.
-        assert_eq!(lum(&on, 32, 60), lum(&off, 32, 60), "occlusion reached too far");
+        // Far from it, the backdrop is less touched. Not untouched: 20px off,
+        // a 5px step still stands 14 degrees above the horizon and hides a few
+        // percent of the sky, and reaching further from a taller step is the
+        // point. Only half, and not the fifth that sky would give, because
+        // this frame is 64px: the widest averages run off its edge and stop
+        // falling, which in a frame of any size they would not.
+        let dark = |y: u32| 1.0 - lin_lum(&on, 32, y) / lin_lum(&off, 32, y);
+        let (near, far) = (dark(y), dark(60));
+        assert!(far * 2.0 <= near, "occlusion reached too far: {far:.3} at 20px against {near:.3} at the foot");
     });
 }
 
@@ -2400,8 +2409,8 @@ fn the_key_term_is_occluded_and_not_only_the_ambient() {
     gpu_test!(r, {
         let key_only = Lighting { ambient: 0.0, ..Lighting::STUDIO };
         let slab = raised_slab();
-        let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..key_only });
-        let on = shot_lit(&mut r, &slab, key_only);
+        let off = shot_lit(&mut r, &slab, Lighting { shadow_strength: 0.0, ..key_only });
+        let on = shot_lit(&mut r, &slab, Lighting { shadow_strength: 1.0, ..key_only });
         // A ratio, not a threshold: with the ambient killed, the key is nearly
         // all the light, so occluding it has to remove most of the pixel. A
         // margin of a few levels would also pass on the residual specular
@@ -2418,24 +2427,23 @@ fn the_key_term_is_occluded_and_not_only_the_ambient() {
 }
 
 #[test]
-fn ao_strength_scales_the_darkening() {
-    // The parameter's contract. Without this, ignoring it entirely still passes
-    // every other test here, because they all ask only whether a crease got
-    // darker.
-    // Checked under each half of the rig on its own, because with both lit the
-    // key dominates and an ambient term that ignored the parameter would hide
-    // behind it.
+fn the_two_strengths_scale_their_darkening() {
+    // The parameters' contract. Without this, ignoring either entirely still
+    // passes every other test here, because they all ask only whether a crease
+    // got darker. Each is checked under the half of the rig it darkens, with
+    // the other off, so neither can hide behind the other.
     gpu_test!(r, {
         let slab = raised_slab();
-        let rigs = [
-            ("key only", Lighting { ambient: 0.0, ..Lighting::STUDIO }),
-            ("ambient only", Lighting { key_intensity: 0.0, ..Lighting::STUDIO }),
-        ];
-        for (label, rig) in rigs {
+        let key_only = Lighting { ambient: 0.0, ao_strength: 0.0, ..Lighting::STUDIO };
+        let ambient_only = Lighting { key_intensity: 0.0, shadow_strength: 0.0, ..Lighting::STUDIO };
+        for label in ["shadow_strength", "ao_strength"] {
             let at = |k: f32, r: &mut Renderer| {
-                // One pixel off the step, which is inside the ambient marches'
-                // much shorter reach as well as the key's.
-                lum(&shot_lit(r, &slab, Lighting { ao_strength: k, ..rig }), 32, 41)
+                let rig = match label {
+                    "shadow_strength" => Lighting { shadow_strength: k, ..key_only },
+                    _ => Lighting { ao_strength: k, ..ambient_only },
+                };
+                // One pixel off the step, where both reach.
+                lum(&shot_lit(r, &slab, rig), 32, 41)
             };
             let off = at(0.0, &mut r) as f32;
             let half = off - at(0.35, &mut r) as f32;
@@ -2450,18 +2458,97 @@ fn ao_strength_scales_the_darkening() {
     });
 }
 
+/// A flat backdrop with a slab `height` pixels proud across its top half, so
+/// a key from straight above casts its shadow down the bottom half.
+fn slab_of(height: f32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::fill(Style::stack().fill(), Color::hex(0x343434)), |b| {
+        b.leaf(
+            Node::fill(Style::stack().at(0.0, 0.0).size(64.0, 16.0), Color::hex(0x343434))
+                .relief(Relief::raised(height)),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// How shadowed each pixel down the middle column below `slab_of`'s slab is,
+/// 0 to 1, under a key from straight above at `elevation` and `softness`.
+fn shadow_profile(r: &mut Renderer, height: f32, elevation: f32, softness: f32) -> Vec<f32> {
+    let rig = Lighting {
+        key_azimuth_deg: 0.0,
+        key_elevation_deg: elevation,
+        key_softness_deg: softness,
+        ambient: 0.0,
+        ao_strength: 0.0,
+        shadow_strength: 1.0,
+        bloom_strength: 0.0,
+        ..Lighting::STUDIO
+    };
+    let list = slab_of(height);
+    let on = shot_lit_as(r, &list, rig, OutputTransform::Linear);
+    let off = shot_lit_as(r, &list, Lighting { shadow_strength: 0.0, ..rig }, OutputTransform::Linear);
+    (17..H).map(|y| 1.0 - lin_lum(&on, 32, y) / lin_lum(&off, 32, y)).collect()
+}
+
+/// Where a profile from `shadow_profile` first falls below `level`, in pixels
+/// from the slab's edge.
+fn reaches(profile: &[f32], level: f32) -> f32 {
+    profile.iter().position(|v| *v < level).map_or(profile.len() as f32, |i| i as f32 + 1.0)
+}
+
 #[test]
-fn a_shadow_fades_with_distance_from_what_casts_it() {
-    // Occlusion is a slope, `rise / run`, so a step of a given height occludes
-    // less the further away the sample is. Drop the divide and the shadow
-    // becomes a hard-edged block of the marching radius instead.
+fn a_shadow_is_as_long_as_its_step_is_tall() {
+    // A step h high under a key at elevation e throws a shadow h / tan(e)
+    // long, half-shadowed at its end. The march used to stop at four fixed
+    // samples, so every step's shadow was the same length and only its
+    // darkness followed the height.
     gpu_test!(r, {
-        let on = shot_lit(&mut r, &raised_slab(), Lighting::STUDIO);
-        let near = lum(&on, 32, 42);
-        let mid = lum(&on, 32, 46);
-        let far = lum(&on, 32, 58);
-        assert!(near < mid, "no falloff between 2px and 6px: {near} then {mid}");
-        assert!(mid < far, "no falloff between 6px and out of reach: {mid} then {far}");
+        for (height, elevation) in [(4.0f32, 30.0f32), (8.0, 30.0), (8.0, 45.0)] {
+            let profile = shadow_profile(&mut r, height, elevation, 1.0);
+            let want = height / elevation.to_radians().tan();
+            let got = reaches(&profile, 0.5);
+            assert!(
+                (got - want).abs() <= 1.5,
+                "a {height}px step at {elevation} degrees: half-shadow at {got}px, wanted {want:.1}"
+            );
+            assert!(profile[0] > 0.9, "not dark at the foot: {profile:?}");
+        }
+    });
+}
+
+#[test]
+fn a_softer_key_widens_the_shadow_edge_and_a_taller_step_more() {
+    // The soft edge is the key's angular size times the distance from what
+    // casts it, so it grows with both. Measured as the run from 90% to 10%
+    // shadowed.
+    gpu_test!(r, {
+        let edge = |height: f32, softness: f32, r: &mut Renderer| {
+            let p = shadow_profile(r, height, 30.0, softness);
+            reaches(&p, 0.1) - reaches(&p, 0.9)
+        };
+        let hard = edge(8.0, 1.0, &mut r);
+        let soft = edge(8.0, 20.0, &mut r);
+        let short = edge(4.0, 20.0, &mut r);
+        assert!(hard <= 2.0, "a nearly point key gave a {hard}px edge");
+        assert!(soft > hard + 3.0, "a 20-degree key gave a {soft}px edge, a 1-degree one {hard}px");
+        assert!(soft > short * 1.5, "an 8px step's edge is {soft}px, a 4px step's {short}px");
+    });
+}
+
+#[test]
+fn a_shadow_brightens_smoothly() {
+    // No bands: down the shadow, each pixel is at least as lit as the one
+    // before. A march whose samples skip past the casting step leaves steps in
+    // this, and the old one, four fixed samples deep, was nothing but them.
+    gpu_test!(r, {
+        for softness in [1.0f32, 8.0, 20.0] {
+            let p = shadow_profile(&mut r, 8.0, 30.0, softness);
+            for w in p.windows(2) {
+                assert!(w[1] <= w[0] + 0.02, "the shadow darkened going out at {softness}: {p:?}");
+            }
+        }
     });
 }
 
@@ -2542,11 +2629,17 @@ fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
     });
 }
 
+/// The rig with both kinds of occlusion off: the ambient's and the key's
+/// shadows.
+fn unoccluded(rig: Lighting) -> Lighting {
+    Lighting { ao_strength: 0.0, shadow_strength: 0.0, ..rig }
+}
+
 /// How much occlusion darkens a probe under `rig`, isolated by rendering the
 /// same scene with it off. Changing the rig moves the absolute brightness, so
 /// only the difference is comparable between rigs.
 fn darkening(r: &mut Renderer, list: &DisplayList, rig: Lighting, x: u32, y: u32) -> i32 {
-    let off = shot_lit(r, list, Lighting { ao_strength: 0.0, ..rig });
+    let off = shot_lit(r, list, unoccluded(rig));
     let on = shot_lit(r, list, rig);
     lum(&off, x, y) - lum(&on, x, y)
 }
@@ -2655,8 +2748,10 @@ fn a_head_on_key_still_darkens_a_crease() {
     // At 90 degrees the key has no direction to cast along, so there is no
     // shadow -- but the sky is still blocked in a crease. Guarding both halves
     // on the same condition turned ambient occlusion off entirely.
+    // The key is turned off and left pointing head-on, since it is its
+    // direction that the guard reads, and lit it swamps the ambient.
     gpu_test!(r, {
-        let rig = Lighting { key_elevation_deg: 90.0, ..Lighting::STUDIO };
+        let rig = Lighting { key_elevation_deg: 90.0, key_intensity: 0.0, ..Lighting::STUDIO };
         let d = darkening(&mut r, &raised_slab(), rig, 32, 41);
         assert!(d > 4, "a head-on key left the crease undarkened: {d}");
     });

@@ -319,10 +319,11 @@ Lighting {
 }
 ```
 
-The five fields shown are the ones a palette depends on. The other seven --
-`specular` and `relief` multipliers, `ao_strength` and `ao_radius`,
-`bloom_strength`, `bloom_threshold` and `bloom_radius` -- shape the shading
-around it, and are what the viewer's sidebar puts on sliders.
+The five fields shown are the ones a palette depends on. The other nine --
+`key_softness` and `shadow_strength`, the `specular` and `relief`
+multipliers, `ao_strength` and `ao_radius`, `bloom_strength`,
+`bloom_threshold` and `bloom_radius` -- shape the shading around it, and are
+what the viewer's sidebar puts on sliders.
 
 `Lighting::STUDIO` is normalized so flat irradiance is 1.0 (1.001, as the
 swatch sheet's header prints it), which is

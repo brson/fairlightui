@@ -640,12 +640,14 @@ line were not there.
 | `key_azimuth` | `-25deg` | clockwise from the top; 0 lights from above, 90 from the right |
 | `key_elevation` | `55deg` | 90 is head-on and flattens every bevel; low angles rake |
 | `key_intensity` | `1.0509038` | irradiance from the key at a surface facing it squarely |
+| `key_softness` | `4deg` | how large the key looks; a shadow's edge blurs by this much per pixel of distance from what casts it, 0 is a point light |
+| `shadow_strength` | `0.7` | how dark the key's shadows are, 0 to 1; 1 leaves a shadow only the ambient |
 | `ambient` | `0.14` | uniform from every direction, so a surface facing away is not black |
 | `exposure` | `1.0` | overall gain after shading, the equivalent of a camera stop |
 | `specular` | `1.0` | multiplier on the material's own sheen; 0 leaves only diffuse |
 | `relief` | `1.0` | multiplier on the elevation field; 0 makes every normal face front |
-| `ao_strength` | `0.7` | how hard creases darken their surroundings; 0 turns AO off |
-| `ao_radius` | `2.3px` | how far a crease reaches |
+| `ao_strength` | `0.7` | how hard the relief darkens the ambient light around it; 0 turns AO off |
+| `ao_radius` | `2.3px` | the smallest radius AO measures at; it also measures at four doublings of it |
 | `bloom_strength` | `0.11` | how much light above the threshold spreads; 0 turns bloom off |
 | `bloom_threshold` | `1.0` | multiples of diffuse white above which a surface glows |
 | `bloom_radius` | `16px` | how far a glow spreads |
@@ -656,11 +658,19 @@ document that omits `lighting` entirely gets the studio rig. `normalize` is the
 exception: it is an instruction rather than a value, and it happens only if you
 write it.
 
-**`ao_strength` is on by default and is the field most likely to surprise you.**
-0.7 is a lot, and it darkens both faces of a bevel — including the one turned
-toward the key, which is the one you were expecting to get lighter. If relief
-looks flat, set it to 0 before suspecting the key: it separates "the light is
-wrong" from "the occlusion is eating it", and those have different fixes.
+**A step casts a shadow as long as it is tall**: `h / tan(key_elevation)`, so
+an 8px plate under a 30-degree key throws one about 14px long. Its edge is
+crisp where the step meets the floor and blurs with distance from it, by
+`key_softness`, so a taller step's shadow is both longer and softer. The
+shadow darkens the key and nothing else, by `shadow_strength`.
+
+**Ambient occlusion darkens the ambient light and nothing else**, by how far a
+point sits below the average height around it, measured from `ao_radius` out
+to sixteen times that. Around a taller step it spreads further and softer.
+Under a rig whose ambient is small, as the studio's is, it is subtle by
+nature; if relief looks flat, set `shadow_strength` and `ao_strength` to 0
+before suspecting the key, since that separates "the light is wrong" from "the
+occlusion is eating it", and those have different fixes.
 
 **A rig field may read the model**, and it is evaluated per frame, so switching
 a shading layer off is zeroing a magnitude the rig already had:
@@ -1226,7 +1236,8 @@ opens in the viewer on its own.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that
-drives the twelve numeric lighting fields from sliders. Its groups are
+drives twelve of the fourteen numeric lighting fields from sliders, all but
+`key_softness` and `shadow_strength`. Its groups are
 `uilib/cell.fui`, placed by `w` or `grow`, and its waveform is written into the
 model by the Rust beside it, which is all of the example that is Rust.
 

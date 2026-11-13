@@ -484,6 +484,8 @@ impl Document {
                 Prop::KeyAzimuth => rig.key_azimuth_deg = x,
                 Prop::KeyElevation => rig.key_elevation_deg = x,
                 Prop::KeyIntensity => rig.key_intensity = x,
+                Prop::KeySoftness => rig.key_softness_deg = x,
+                Prop::ShadowStrength => rig.shadow_strength = x,
                 Prop::Ambient => rig.ambient = x,
                 Prop::Exposure => rig.exposure = x,
                 Prop::Specular => rig.specular = x,

@@ -117,11 +117,26 @@ pub struct Lighting {
     /// flattens every bevel; low angles rake across them and are what makes
     /// relief read.
     ///
-    /// Also sets how far a step throws its shadow, since a point is occluded
-    /// when the horizon rises above the light: see [`Lighting::ao_strength`].
+    /// Also sets how far a step throws its shadow: a step `h` high casts one
+    /// `h / tan(elevation)` long. See [`Lighting::shadow_strength`].
     pub key_elevation_deg: f32,
     /// Irradiance from the key at a surface facing it squarely.
     pub key_intensity: f32,
+    /// How large the key is, as the angle it subtends seen from the scene, in
+    /// degrees.
+    ///
+    /// What makes a shadow soft. A light of any size is partly hidden over a
+    /// band whose width grows with the distance to whatever hides it, so a
+    /// shadow is crisp where a step meets the floor and blurs as it reaches
+    /// away -- and a tall step, whose shadow reaches further, casts a softer
+    /// one. 0 is a point light and a hard edge everywhere.
+    pub key_softness_deg: f32,
+    /// How dark the key's shadows are, 0 to 1. 0 turns them off.
+    ///
+    /// 1 is physical: a shadowed point gets the ambient and nothing of the
+    /// key. The studio rig stays short of it, because its ambient is low
+    /// enough that a full shadow is nearly black.
+    pub shadow_strength: f32,
     /// Uniform irradiance from every direction, which is what keeps a surface
     /// facing away from the key from going black.
     pub ambient: f32,
@@ -140,26 +155,22 @@ pub struct Lighting {
     /// flat. That is the toolkit's central claim made switchable: what is left
     /// is what a painted UI would have had.
     ///
-    /// Independent of [`Lighting::ao_strength`], which reads the elevation field
-    /// directly rather than through a normal, so occlusion survives this.
+    /// Independent of [`Lighting::ao_strength`] and the shadows, which read the
+    /// elevation field directly rather than through a normal, so occlusion
+    /// survives this.
     pub relief: f32,
-    /// How hard creases are darkened by the relief around them. 0 turns
+    /// How hard the relief darkens the ambient light around it. 0 turns
     /// ambient occlusion off.
     ///
-    /// Occlusion is estimated from the elevation field, which the deferred pass
-    /// already samples for its normals, so it costs marching rather than a
-    /// second geometry pass. It attenuates *light arriving*, not the surface:
-    /// the key is shadowed along its own direction and the ambient term is
-    /// darkened omnidirectionally, and emission is left alone, because a lamp
+    /// Estimated from the elevation field: a point is darkened by how far it
+    /// sits below the average height around it, measured at several radii
+    /// from [`Lighting::ao_radius`] up. So the darkening spreads further and
+    /// softer around a taller step, and ignores the key entirely, because
+    /// ambient light is the sky rather than the sun. It attenuates *light
+    /// arriving*, not the surface, and emission is left alone, because a lamp
     /// in a crease is still a lamp.
     ///
-    /// The two halves depend on the rig differently, which is the whole reason
-    /// they are separate. **Azimuth points the shadow, elevation sets how far
-    /// it reaches** — a point is occluded when the horizon rises above the
-    /// light, so a key overhead casts almost nothing and a raking one throws
-    /// long shadows. **The crease darkening ignores both**, because ambient
-    /// light is the sky rather than the sun, and it keeps working with the key
-    /// exactly head-on.
+    /// The key's own shadows are separate, and are [`Lighting::shadow_strength`].
     pub ao_strength: f32,
     /// How much of the light above [`Lighting::bloom_threshold`] spreads into
     /// its surroundings. 0 turns bloom off.
@@ -181,11 +192,11 @@ pub struct Lighting {
     pub bloom_threshold: f32,
     /// How far, in logical pixels, a glow spreads from what emits it.
     pub bloom_radius: f32,
-    /// How far, in logical pixels, a crease reaches to darken its surroundings.
+    /// The smallest radius, in logical pixels, at which ambient occlusion
+    /// compares a point with its surroundings.
     ///
-    /// The cast shadow marches this far; the omnidirectional half marches 0.4
-    /// of it, because a crease darkens its immediate surroundings and a shadow
-    /// reaches.
+    /// It also measures at four doublings of this, so it reaches sixteen
+    /// times as far for a step tall enough to matter there.
     pub ao_radius: f32,
 }
 
@@ -212,6 +223,8 @@ impl Lighting {
         key_azimuth_deg: -25.0,
         key_elevation_deg: 55.0,
         key_intensity: 1.0509038,
+        key_softness_deg: 4.0,
+        shadow_strength: 0.7,
         ambient: 0.14,
         exposure: 1.0,
         specular: 1.0,

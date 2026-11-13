@@ -89,6 +89,7 @@ props! {
     KeyAzimuth = "key_azimuth",
     KeyElevation = "key_elevation",
     KeyIntensity = "key_intensity",
+    KeySoftness = "key_softness",
     Label = "label",
     Left = "left",
     Level = "level",
@@ -119,6 +120,7 @@ props! {
     Role = "role",
     Roughness = "roughness",
     Scale = "scale",
+    ShadowStrength = "shadow_strength",
     Shrink = "shrink",
     Size = "size",
     Specular = "specular",
@@ -596,6 +598,8 @@ pub const LIGHTING: &[PropSpec] = &[
     prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-25.0, Unit::Deg)),
     prop(Prop::KeyElevation, Want::Angle, Default_::Angle(55.0, Unit::Deg)),
     prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0509038)),
+    prop(Prop::KeySoftness, Want::Angle, Default_::Angle(4.0, Unit::Deg)),
+    prop(Prop::ShadowStrength, Want::Ratio, Default_::Ratio(0.7)),
     prop(Prop::Ambient, Want::Ratio, Default_::Ratio(0.14)),
     prop(Prop::Exposure, Want::Ratio, Default_::Ratio(1.0)),
     prop(Prop::Specular, Want::Ratio, Default_::Ratio(1.0)),
@@ -981,7 +985,7 @@ mod tests {
     #[test]
     fn the_rig_and_a_material_declare_their_fields() {
         let rig: Vec<&str> = LIGHTING.iter().map(|p| p.name.name()).collect();
-        assert_eq!(rig.len(), 13);
+        assert_eq!(rig.len(), 15);
         assert_eq!(rig[0], "key_azimuth");
         assert_eq!(rig[rig.len() - 1], "normalize");
 
@@ -1146,6 +1150,8 @@ mod tests {
         assert_eq!(of("key_azimuth"), studio.key_azimuth_deg);
         assert_eq!(of("key_elevation"), studio.key_elevation_deg);
         assert_eq!(of("key_intensity"), studio.key_intensity);
+        assert_eq!(of("key_softness"), studio.key_softness_deg);
+        assert_eq!(of("shadow_strength"), studio.shadow_strength);
         assert_eq!(of("ambient"), studio.ambient);
         assert_eq!(of("exposure"), studio.exposure);
         assert_eq!(of("specular"), studio.specular);
