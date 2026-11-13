@@ -12,10 +12,10 @@ use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 use fairlightui_text::bundled;
 
-use fairlightui_view::demo;
+use fairlightui_view::compressor;
 
 fn natural() -> Size {
-    Size::new(demo::WIDTH, demo::HEIGHT)
+    Size::new(compressor::WIDTH, compressor::HEIGHT)
 }
 
 /// The suite's one renderer, locked for the calling test.
@@ -41,9 +41,9 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
     Some(shared.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Render the demo fitted into `w` by `h`, as the viewer does.
+/// Render the compressor fitted into `w` by `h`, as the viewer does.
 fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
-    let scene = demo::scene(&demo::Model::default(), 0.0);
+    let scene = compressor::scene(0.0);
     let fit = Fit::contain(natural(), Size::new(w as f32, h as f32));
     let display = scene.display.fitted(fit);
     let built = fairlightui_text::atlas::build(&display, &bundled::shaper());
@@ -95,17 +95,17 @@ fn a_proportional_window_has_no_border() {
         return;
     };
     // Exactly 2x, so the scene fills the target and every pixel is covered.
-    let px = shoot(&mut r, demo::WIDTH as u32 * 2, demo::HEIGHT as u32 * 2);
+    let px = shoot(&mut r, compressor::WIDTH as u32 * 2, compressor::HEIGHT as u32 * 2);
     assert!(covered(&px) > 0.99, "a proportional window should have no border");
 }
 
 #[test]
 fn a_taller_window_letterboxes_rather_than_stretching() {
     let Some(mut r) = renderer() else { return };
-    // Derived from the demo rather than hardcoded: the scene's own width and
+    // Derived from the compressor rather than hardcoded: the scene's own width and
     // twice its height, so "exactly half covered" holds by construction
-    // whatever the demo grows into.
-    let (w, h) = (demo::WIDTH as u32, demo::HEIGHT as u32 * 2);
+    // whatever the compressor grows into.
+    let (w, h) = (compressor::WIDTH as u32, compressor::HEIGHT as u32 * 2);
     let px = shoot(&mut r, w, h);
 
     // Scale 1, centred, so exactly half the height is content.
@@ -126,7 +126,7 @@ fn a_taller_window_letterboxes_rather_than_stretching() {
 #[test]
 fn a_wider_window_pillarboxes() {
     let Some(mut r) = renderer() else { return };
-    let (w, h) = (demo::WIDTH as u32 * 2, demo::HEIGHT as u32);
+    let (w, h) = (compressor::WIDTH as u32 * 2, compressor::HEIGHT as u32);
     let px = shoot(&mut r, w, h);
     let col_covered = |x: u32| {
         (0..h).filter(|y| px[((y * w + x) * 4 + 3) as usize] > 0).count() as f32 / h as f32
@@ -147,7 +147,7 @@ fn a_zoomed_render_is_the_same_picture_at_higher_resolution() {
         eprintln!("no graphics adapter; skipping");
         return;
     };
-    let (w, h) = (demo::WIDTH as u32, demo::HEIGHT as u32);
+    let (w, h) = (compressor::WIDTH as u32, compressor::HEIGHT as u32);
     let one = shoot(&mut r, w, h);
     let two = shoot(&mut r, w * 2, h * 2);
 

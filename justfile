@@ -30,11 +30,11 @@ test-plugin-window:
 meter *args:
     cargo run -p fairlightui-baseview --example meter -- {{args}}
 
-# The demo scene, in a window, with the rig controls beside it.
+# A scene or document, in a window, with the rig controls beside it.
 view *args:
     cargo run -p fairlightui-view -- {{args}}
 
-# The demo scene alone, with no sidebar and scaled to the window.
+# A scene or document alone, with no sidebar and scaled to the window.
 view-bare *args:
     cargo run -p fairlightui-view -- --no-inspector {{args}}
 

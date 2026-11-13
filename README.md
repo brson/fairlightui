@@ -15,7 +15,7 @@ milled rather than drawn.
 | `fairlightui-text` | skrifa fonts, one-line layout, glyph outlines, the bundled faces, colour emoji |
 | `fairlightui-icons` | the Lucide icon set as stroked paths |
 | `fairlightui-widgets` | theme, materials, knob, meters, sliders, panel, button, switch |
-| `fairlightui-view` | application host, viewer binary, control sidebar, demo scene |
+| `fairlightui-view` | application host, viewer binary, control sidebar |
 | `fairlightui-lang` | the `.fui` document language |
 | `fairlightui-io` | the `.flui` scene file format |
 | `fairlightui-test` | snapshot and UX-audit harnesses |
@@ -25,7 +25,6 @@ milled rather than drawn.
 ## Looking at something
 
 ```sh
-cargo run -p fairlightui-view                             # the demo scene
 cargo run -p fairlightui-view -- panel.fui                # a document
 cargo run -p fairlightui-view -- panel.fui --png out.png  # no display needed
 cargo run -p fairlightui-view -- panel.fui --zoom 3

@@ -1,19 +1,19 @@
 //! Look at a fairlightui scene.
 //!
 //! ```text
-//! fairlightui-view                        open a window on the demo scene
 //! fairlightui-view panel.fui              open a window on a document
 //! fairlightui-view scene.flui             open a window on a scene file
 //! fairlightui-view --zoom 3               open it at three times its size
 //! fairlightui-view --png out.png          render once, write a PNG, exit
 //! ```
 //!
-//! Everything here except the choice between the demo and a file lives in the
-//! library, so a demo app of your own is the same program with a different
-//! [`App`](fairlightui_view::App). See `botdocs/fairlightui-demos.md`.
+//! There is no default scene: the viewer looks at a file. Everything here but
+//! the choice of what to open with it lives in the library, so a demo app of
+//! your own is the same program with a different [`App`](fairlightui_view::App).
+//! See `botdocs/fairlightui-demos.md`.
 
 use fairlightui_view::document::DocumentApp;
-use fairlightui_view::{Args, SceneFile, demo};
+use fairlightui_view::{Args, FLAGS, SceneFile};
 
 fn main() {
     let mut args = Args::parse(include_str!("usage.txt"));
@@ -28,6 +28,9 @@ fn main() {
             fairlightui_view::run_with(args, DocumentApp::open(&path))
         }
         Some(path) => fairlightui_view::run_with(args, SceneFile::open(&path)),
-        None => fairlightui_view::run_with(args, demo::Model::default()),
+        None => {
+            eprintln!("fairlightui-view: no file to look at\n\n{}\n{FLAGS}", include_str!("usage.txt"));
+            std::process::exit(2);
+        }
     }
 }

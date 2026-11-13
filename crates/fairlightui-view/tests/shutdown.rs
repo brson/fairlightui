@@ -115,6 +115,9 @@ fn viewer(args: &[&str], windowed: bool) -> Option<std::process::Output> {
     Some(cmd.output().expect("spawn the viewer"))
 }
 
+/// A document to open, since the viewer has no scene of its own.
+const COMPRESSOR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fairlightui-lang/examples/compressor.fui");
+
 fn assert_clean(out: &std::process::Output, what: &str) {
     assert!(
         out.status.success(),
@@ -126,7 +129,7 @@ fn assert_clean(out: &std::process::Output, what: &str) {
 
 #[test]
 fn the_viewer_exits_without_a_segfault() {
-    for args in [vec!["--frames", "10"], vec!["--frames", "10", "--size", "320x200"]] {
+    for args in [vec![COMPRESSOR, "--frames", "10"], vec![COMPRESSOR, "--frames", "10", "--size", "320x200"]] {
         let Some(out) = viewer(&args, true) else { return };
         assert_clean(&out, &format!("{args:?}"));
     }
@@ -139,9 +142,17 @@ fn the_viewer_exits_cleanly_after_loading_a_scene_file() {
     let path = scene.to_str().expect("a utf-8 path");
 
     // The dump opens no window, so it needs no display.
-    let dumped = viewer(&["--dump", path], false).expect("the dump needs no display");
+    let dumped = viewer(&[COMPRESSOR, "--dump", path], false).expect("the dump needs no display");
     assert_clean(&dumped, "--dump");
 
     let Some(out) = viewer(&[path, "--frames", "10"], true) else { return };
     assert_clean(&out, "loading a dumped scene");
+}
+
+#[test]
+fn the_viewer_given_nothing_to_look_at_says_how_to_use_it() {
+    let out = viewer(&[], false).expect("this opens no window");
+    assert_eq!(out.status.code(), Some(2), "no file is a usage error");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("no file to look at") && said.contains("--png"), "{said}");
 }

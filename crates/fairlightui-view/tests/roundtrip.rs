@@ -8,12 +8,12 @@
 use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 
-use fairlightui_view::demo;
+use fairlightui_view::compressor;
 
 // The demo's own size: smaller and the device is centred off-screen and
 // culled, which is correct behaviour and makes a poor test subject.
-const W: u32 = demo::WIDTH as u32;
-const H: u32 = demo::HEIGHT as u32;
+const W: u32 = compressor::WIDTH as u32;
+const H: u32 = compressor::HEIGHT as u32;
 
 fn renderer() -> Option<Renderer> {
     pollster::block_on(async {
@@ -25,7 +25,7 @@ fn renderer() -> Option<Renderer> {
 
 #[test]
 fn a_dumped_scene_renders_identically_to_the_original() {
-    let original = demo::scene(&demo::Model::default(), 0.0);
+    let original = compressor::scene(0.0);
     let bytes = fairlightui_io::to_bytes(&original).expect("encode");
     let decoded = fairlightui_io::from_bytes(&bytes).expect("decode");
 
@@ -66,7 +66,7 @@ fn a_dumped_scene_renders_identically_to_the_original() {
 fn the_demo_is_not_a_near_empty_scene() {
     // The failure that prompted this file looked like a working renderer with
     // an almost blank picture, so assert the scene has substance.
-    let s = demo::scene(&demo::Model::default(), 0.0);
+    let s = compressor::scene(0.0);
     assert!(
         s.display.len() > 40,
         "the demo has only {} commands; the placeholder that caused the bug had seven",

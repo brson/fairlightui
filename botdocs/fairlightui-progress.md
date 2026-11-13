@@ -2860,6 +2860,36 @@ toolbar sets; and a knob's `size`, which is `diameter`, since `size` is any
 instance's caller's. The detent dots stay unclickable: the thumb's travel box
 lies over them, as the widget's does.
 
+## The compressor is a document, and the viewer opens it
+
+`compressor.fui` uses the library's controls now, drawing and announcing what
+the elements did; it took the reference-swatch band `demo.rs` drew below the
+device, so it is everything the Rust compressor was. `demo.rs` is what is left
+of that: where the document is, its size, and `app()`, `document()` and
+`scene(t)` for the viewer, the bench and the tests. The input-routing tests
+drive the document through the real router as they drove the Rust model.
+
+What changed on the way: the device's backdrop, body and meter recess are the
+theme's plastic, where the Rust painted them in the default material, and the
+headings are painted; the bare-aluminium swatch is held at the paint ceiling,
+`#f3f3f3` for `#f5f6f6`. And a button assembled from a box no longer announces
+a value -- it said `0`, where a `button` widget says nothing -- unless the
+document gives it a `readout`.
+
+A frame costs more: the bench measured 132us on the Rust compressor and about
+300us on the document, which is evaluating it every frame. That is under 2% of
+a 60Hz frame, and it is the first number to watch if documents get bigger.
+
+### The viewer has no default scene
+
+`fairlightui-view` looks at the file it is given, and with none prints its
+usage and exits 2; the showcase stays an example. `demo` is
+`fairlightui_view::compressor` now, since nothing opens it by default: the
+bench and the input, fit, inspector and round-trip tests drive the compressor,
+which is the smaller and steadier scene to assert against. The compressor lost
+the swatch band it took from `demo.rs`, and is the device alone again, 840 by
+340; the bench measures it at about 250us a frame.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

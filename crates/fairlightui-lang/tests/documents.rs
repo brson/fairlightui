@@ -94,14 +94,14 @@ fn a_for_loop_builds_the_four_config_sliders_and_three_tabs() {
     let doc = open("compressor.fui");
     let s = scene(&doc, 0.0);
     for i in 0..4 {
-        let id = Id::new("cfg").indexed(i);
+        let id = Id::new(&format!("cfg[{}]/hit", i));
         assert!(
             s.display.semantics.iter().any(|e| e.id == Some(id)),
             "config slider {i} is missing"
         );
     }
     for i in 0..3 {
-        let id = Id::new("btn").indexed(i);
+        let id = Id::new(&format!("btn[{}]/hit", i));
         assert!(s.display.semantics.iter().any(|e| e.id == Some(id)), "tab {i} is missing");
     }
 }
@@ -119,7 +119,7 @@ fn the_meters_animate_while_the_controls_hold_still() {
         s.display
             .semantics
             .iter()
-            .find(|e| e.id == Some(Id::new("input")))
+            .find(|e| e.id == Some(Id::new("input/hit")))
             .and_then(|e| e.semantics.value.as_ref().map(|v| v.normalized))
     };
     assert_eq!(knob_of(&a), knob_of(&b), "the knob moved without being touched");
@@ -133,7 +133,7 @@ fn a_bound_control_declares_its_value_and_a_role() {
         .display
         .semantics
         .iter()
-        .find(|e| e.id == Some(Id::new("input")))
+        .find(|e| e.id == Some(Id::new("input/hit")))
         .expect("the input knob");
     assert_eq!(e.semantics.role, Role::Knob);
     assert!(e.semantics.actions.contains(Actions::SET_VALUE));
@@ -176,7 +176,7 @@ fn slot(doc: &Document, name: &str) -> f32 {
 fn dragging_the_knob_writes_the_model_and_the_next_frame_follows() {
     let mut doc = open("compressor.fui");
     let mut ui = Ui::new();
-    let p = centre_of(&doc, Id::new("input"));
+    let p = centre_of(&doc, Id::new("input/hit"));
     assert_eq!(slot(&doc, "input"), 0.5);
 
     // 20px up against the knob's 200px travel is a tenth of the range.
@@ -185,7 +185,7 @@ fn dragging_the_knob_writes_the_model_and_the_next_frame_follows() {
     assert!((slot(&doc, "input") - 0.6).abs() < 1e-5, "{}", slot(&doc, "input"));
 
     let after = scene(&doc, 0.0);
-    let e = after.display.semantics.iter().find(|e| e.id == Some(Id::new("input"))).unwrap();
+    let e = after.display.semantics.iter().find(|e| e.id == Some(Id::new("input/hit"))).unwrap();
     assert!((e.semantics.value.as_ref().unwrap().normalized - 0.6).abs() < 1e-5);
 }
 
@@ -195,7 +195,7 @@ fn a_computed_slot_name_routes_the_write() {
     // `ratio` and nothing else.
     let mut doc = open("compressor.fui");
     let mut ui = Ui::new();
-    let id = Id::new("cfg").indexed(3);
+    let id = Id::new(&format!("cfg[{}]/hit", 3));
     let before: Vec<f32> =
         ["attack", "release", "knee"].iter().map(|s| slot(&doc, s)).collect();
 
@@ -216,7 +216,7 @@ fn a_tab_row_is_three_buttons_one_slot_and_an_index_each() {
     let mut ui = Ui::new();
     assert_eq!(slot(&doc, "tab"), 0.0);
 
-    let p = centre_of(&doc, Id::new("btn").indexed(1));
+    let p = centre_of(&doc, Id::new(&format!("btn[{}]/hit", 1)));
     let out = gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
     assert!(matches!(out.last(), Some(Action::Activate { .. })), "{out:?}");
     assert_eq!(slot(&doc, "tab"), 1.0, "CONFIG did not become the selected tab");
@@ -230,7 +230,7 @@ fn the_selected_tab_is_the_lit_one() {
         s.display
             .cmds
             .iter()
-            .filter(|c| c.id().is_some_and(|i| (0..3).any(|k| i == Id::new("btn").indexed(k))))
+            .filter(|c| c.id().is_some_and(|i| (0..3).any(|k| i == Id::new(&format!("btn[{}]/hit", k)))))
             .filter(|c| c.finishes().any(|f| f.emits()))
             .count()
     };
@@ -238,7 +238,7 @@ fn the_selected_tab_is_the_lit_one() {
     assert_eq!(lit_count(&doc), 1);
 
     let mut ui = Ui::new();
-    let p = centre_of(&doc, Id::new("btn").indexed(2));
+    let p = centre_of(&doc, Id::new(&format!("btn[{}]/hit", 2)));
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
     assert_eq!(slot(&doc, "tab"), 2.0);
     assert_eq!(lit_count(&doc), 1, "exactly one tab is lit at a time");
@@ -248,7 +248,7 @@ fn the_selected_tab_is_the_lit_one() {
 fn cancelling_restores_the_value_the_gesture_started_from() {
     let mut doc = open("compressor.fui");
     let mut ui = Ui::new();
-    let p = centre_of(&doc, Id::new("input"));
+    let p = centre_of(&doc, Id::new("input/hit"));
     let before = slot(&doc, "input");
 
     let up = Point::new(p.x, p.y - 50.0);

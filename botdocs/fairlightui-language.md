@@ -886,11 +886,18 @@ design and what is left of it.
 
 ## 4. A complete document: the compressor
 
-This is `crates/fairlightui-view/src/demo.rs` — 350 lines of Rust — as a
-document. It is the whole front panel, and everything in it is live.
+This was `crates/fairlightui-view/src/demo.rs`, 350 lines of Rust. It is the
+whole front panel, and everything in it is live; its controls are the
+library's, from `uilib/`.
 
 ```fui
 // compressor.fui
+
+use "../../../uilib/button.fui" as lib_button
+use "../../../uilib/knob.fui" as lib_knob
+use "../../../uilib/slider.fui" as lib_slider
+use "../../../uilib/response_slider.fui" as lib_response_slider
+use "../../../uilib/stereo_meter.fui" as lib_stereo_meter
 
 lighting {
   key_azimuth = -25deg
@@ -955,12 +962,12 @@ scene {
         pin = 0px; justify = center
         row {
           justify = center
-          knob {
+          lib_knob {
             id = input
-            bind = model.input
+            slot = model.input
             label = "INPUT"
             accent = theme.accent_input
-            size = 100px
+            diameter = 100px
             range = -36db .. 36db
           }
         }
@@ -977,7 +984,7 @@ scene {
       row {
         pin = 0px; gap = 8px; padding = 6px; justify = center
         for m in meters {
-          stereo_meter {
+          lib_stereo_meter {
             label = m.label; accent = m.accent
             left = m.level; right = m.level * 0.92
             top_down = m.down; marks = db_scale
@@ -995,13 +1002,13 @@ scene {
         heading { content = "RESPONSE"; size = 9px; tracking = 1px }
 
         for (i, p) in params {
-          slider {
-            id = cfg[i]; bind = model[p.slot]
+          lib_slider {
+            id = cfg[i]; slot = model[p.slot]
             label = p.label; unit = p.unit; range = p.range
           }
         }
 
-        response_slider { id = resp; bind = model.response }
+        lib_response_slider { id = resp; slot = model.response }
       }
     }
   }
@@ -1010,14 +1017,14 @@ scene {
   row {
     at = (6px, 300px); gap = 4px
     for (i, name) in ["MAIN", "CONFIG", "FX"] {
-      button { id = btn[i]; bind = model.tab; value = i; label = name }
+      lib_button { id = btn[i]; slot = model.tab; value = i; label = name }
     }
   }
 }
 ```
 
 Note what is absent: no `callback`, no `<=>`, no property declarations, no
-component signature, and no `apply` anywhere. `bind = model.tab` with
+component signature, and no `apply` anywhere. `slot = model.tab` with
 `value = i` is the
 entire mechanism by which a tab row switches tabs and looks pressed.
 

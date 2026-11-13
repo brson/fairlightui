@@ -300,9 +300,15 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
         let activated = b.payload.is_some() || b.alt_payload.is_some();
         sem.actions = if activated { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
         // What is announced is the value as the control shows it, where the
-        // document says; otherwise the bare position, which is all it knows.
-        let text = p.opt_str(Prop::Readout).map(|s| s.to_string()).unwrap_or_else(|| crate::value::format_num(b.value));
-        sem = sem.value(b.value, text);
+        // document says; otherwise, for a control that is adjusted, the bare
+        // position, which is all it knows. A button has no position: what it
+        // holds is the payload it writes, so it says a value only if told to,
+        // as the widget says none.
+        match p.opt_str(Prop::Readout) {
+            Some(text) => sem = sem.value(b.value, text.to_string()),
+            None if !activated => sem = sem.value(b.value, crate::value::format_num(b.value)),
+            None => {}
+        }
     }
     Ok(sem)
 }

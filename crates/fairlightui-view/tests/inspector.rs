@@ -15,7 +15,7 @@ use fairlightui_core::prelude::*;
 use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
 use fairlightui_text::bundled;
 
-use fairlightui_view::demo;
+use fairlightui_view::compressor;
 use fairlightui_view::inspector::{Inspector, Source, Tab};
 
 /// The suite's one renderer, locked for the calling test.
@@ -61,15 +61,15 @@ fn atlas_for(list: &DisplayList) -> GlyphAtlas {
     }
 }
 
-/// The window as the host draws it: the demo scene, then the sidebar over it.
+/// The window as the host draws it: the compressor, then the sidebar over it.
 ///
 /// One logical pixel per physical one, which is what makes a pixel assertion
 /// here mean what it says.
 fn window(insp: &Inspector, w: u32, h: u32) -> Option<Image> {
     let mut r = renderer()?;
     let size = Size::new(w as f32, h as f32);
-    let natural = Size::new(demo::WIDTH, demo::HEIGHT);
-    let scene = demo::scene(&demo::Model::default(), 0.0);
+    let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
+    let scene = compressor::scene(0.0);
 
     let fit = insp.fit(natural, insp.canvas(size), 1.0);
     let scene_list = scene.display.fitted(fit);
@@ -124,10 +124,10 @@ macro_rules! shot {
     };
 }
 
-/// A window big enough for the demo beside the sidebar, at the size the
+/// A window big enough for the compressor beside the sidebar, at the size the
 /// viewer would actually open.
 fn window_size() -> (u32, u32) {
-    Inspector::default().window((demo::WIDTH as u32, demo::HEIGHT as u32))
+    Inspector::default().window((compressor::WIDTH as u32, compressor::HEIGHT as u32))
 }
 
 fn sidebar_w() -> f32 {
@@ -209,12 +209,12 @@ fn hiding_the_sidebar_gives_the_whole_window_to_the_scene() {
     shot!(img, hidden, W, H, {
         // Nothing is drawn over the canvas, so the far right is whatever the
         // scene put there -- which at this width is the letterbox, since the
-        // demo is 840 wide and centred.
+        // the compressor is 840 wide and centred.
         let insp = Inspector { shown: false, ..Inspector::default() };
         let canvas = insp.canvas(Size::new(W as f32, H as f32));
         assert_eq!(canvas.w, W as f32);
-        let content = insp.fit(Size::new(demo::WIDTH, demo::HEIGHT), canvas, 1.0);
-        let c = content.content(Size::new(demo::WIDTH, demo::HEIGHT));
+        let content = insp.fit(Size::new(compressor::WIDTH, compressor::HEIGHT), canvas, 1.0);
+        let c = content.content(Size::new(compressor::WIDTH, compressor::HEIGHT));
         assert!(c.x > 100.0, "the scene should be centred in the whole window");
         assert_eq!(img.pixel(2, H / 2)[3], 0, "the letterbox is uncovered");
     });
@@ -226,7 +226,7 @@ fn hiding_the_sidebar_gives_the_whole_window_to_the_scene() {
 // The unit tests prove the model and `route` proves the routing. What is left
 // is that the ids the sidebar *builds* are the ids it *applies* -- the link
 // that is a separate file from either half and that nothing in a unit test
-// crosses. `tests/input.rs` makes the same argument about the demo.
+// crosses. `tests/input.rs` makes the same argument about the compressor.
 // ---------------------------------------------------------------------------
 
 use fairlightui_core::interact::Event;
@@ -257,7 +257,7 @@ fn click(insp: &mut Inspector, label: &str, size: Size) -> Vec<String> {
         let chrome = insp.chrome(size, &mut bundled::shaper());
         out.extend(ui.event(ev, &chrome.display));
         for action in out.drain(..) {
-            if let Some(line) = insp.apply(action, Size::new(demo::WIDTH, demo::HEIGHT), canvas) {
+            if let Some(line) = insp.apply(action, Size::new(compressor::WIDTH, compressor::HEIGHT), canvas) {
                 said.push(line);
             }
         }
@@ -310,7 +310,7 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
     let at = centre_of(&insp, "ELEVATION", size);
     let mut ui = Ui::new();
     let canvas = insp.canvas(size);
-    let natural = Size::new(demo::WIDTH, demo::HEIGHT);
+    let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
     let mut begun = false;
     for ev in [
         Event::down(at, 0.0),

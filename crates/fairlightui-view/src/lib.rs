@@ -34,7 +34,7 @@
 //! when it is got wrong (see [`window::State`]), and a copy is a copy of that
 //! too.
 
-pub mod demo;
+pub mod compressor;
 pub mod document;
 pub mod inspector;
 mod text;

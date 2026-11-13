@@ -1,6 +1,6 @@
 fairlightui-view -- look at a fairlightui scene
 
-  fairlightui-view                     open a window on the demo scene
+  fairlightui-view panel.fui           open a window on a document
   fairlightui-view scene.flui          open a window on a scene file
 
 A scene declares the size it was designed for and the window opens at

@@ -299,7 +299,8 @@ that is not a Rust binary, or to inspect a dump. `cargo run -p fairlightui-io
 - `fairlightui_view::Args` -- the parsed flags; `FLAGS` is the help text.
 - `fairlightui_view::document::DocumentApp::open(path)` -- an `App` that is a
   `.fui`, reloaded when it or a component it uses is saved.
-- `fairlightui_view::demo` -- the compressor demo, hosted by the bare viewer.
+- `fairlightui_view::compressor` -- where the compressor document is, for the
+  bench and the tests: `app()`, `document()`, `scene(t)` and its size.
 - `fairlightui_lang::{Hosted, Controller, Scope}` -- a document with Rust
   behind its components (§4).
 - `fairlightui_baseview::PluginApp` and `fairlightui_baseview::open` -- the
