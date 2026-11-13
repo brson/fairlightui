@@ -1,0 +1,85 @@
+// Elevation, raised and sunk: one plate at +2 +4 +6 +8 and -2 -4 -6 -8.
+//
+// Nothing here reads the theme. Every surface is from the palette below, and
+// every field of the rig is written out at the studio value, so the picture
+// moves only when this file does.
+
+lighting {
+  key_azimuth = -25deg
+  key_elevation = 55deg
+  key_intensity = 1.0509038
+  ambient = 0.14
+  exposure = 1.0
+  specular = 1.0
+  relief = 1.0
+  ao_strength = 0.7
+  ao_radius = 2.3px
+  bloom_strength = 0.11
+  bloom_threshold = 1.0
+  bloom_radius = 16px
+  // The studio rig is not normalized, and neither is this one.
+}
+
+// One material per surface, so each can be changed alone. They start as
+// copies of the standard matte_plastic and satin_paint.
+materials {
+  backdrop_material = { roughness = 0.75, metallic = 0, specular = 0.5 }
+  plate_material = { roughness = 0.55, metallic = 0, specular = 0.5 }
+  ink_material = { roughness = 0.55, metallic = 0, specular = 0.5 }
+}
+
+palette {
+  backdrop = { albedo = #2a2c33, material = backdrop_material }
+  plate = { albedo = #4a4f5a, material = plate_material }
+  ink = { albedo = #9ea3b0, material = ink_material }
+}
+
+let depths = [1, 2, 4, 8]
+// Change these to restyle every plate.
+let plate_radius = 1px
+let plate_profile = bevel(1px)
+
+scene {
+  size = (320px, 220px)
+  finish = backdrop
+
+  column {
+    pin = 20px; gap = 14px
+
+    text { content = "RAISED"; size = 7px; weight = 700; tracking = 1px
+           finish = ink }
+    row {
+      gap = 16px
+      for d in depths {
+        column {
+          gap = 6px; align = center
+
+          stack {
+            size = (56px, 56px); radius = plate_radius
+            finish = plate
+            elevation = d * 1px; profile = plate_profile
+          }
+          text { content = format("+", d, "px"); size = 6px; finish = ink }
+        }
+      }
+    }
+
+    text { content = "SUNK"; size = 7px; weight = 700; tracking = 1px
+           finish = ink }
+    row {
+      gap = 16px
+      for d in depths {
+        column {
+          gap = 6px; align = center
+
+          stack {
+            size = (56px, 56px); radius = plate_radius
+            finish = plate
+            elevation = d * -1px; profile = plate_profile
+          }
+          text { content = format("-", d, "px"); size = 6px; finish = ink }
+        }
+      }
+    }
+  }
+}
