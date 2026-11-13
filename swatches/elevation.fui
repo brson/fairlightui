@@ -37,8 +37,10 @@ palette {
 
 let depths = [1, 2, 4, 8]
 // Change these to restyle every plate.
-let plate_radius = 10px
-let plate_profile = bevel(1px)
+let plate_radius = 2px
+//let plate_profile = bevel(2px)
+let plate_profile = dome(87deg)
+//let plate_profile = flat
 
 scene {
   size = (320px, 220px)
