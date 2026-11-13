@@ -1346,7 +1346,9 @@ mod window {
                     // and drawn at the display's scale, which is the whole of
                     // what a fit is -- so a 248-pixel sidebar is 248 logical
                     // pixels on any display rather than half that on a 2x one.
-                    if let Some(insp) = self.inspector.as_ref() {
+                    let held = self.chrome_ui.pressed();
+                    if let Some(insp) = self.inspector.as_mut() {
+                        insp.pressed = held;
                         let logical = Size::new(target.w / unit, target.h / unit);
                         let chrome = insp.chrome(logical, &mut self.metrics);
                         let chrome_fit = Fit { scale: unit, dx: 0.0, dy: 0.0 };

@@ -2913,6 +2913,15 @@ That slider was also broken in the Rust example before any of this: it sat in
 a stack, which stretches nothing, so its track was 0px wide. A column fixed it
 there, and the document has a column too.
 
+### A held switch sinks
+
+A button sat just below the panel while held and a switch did not, because
+the Rust `Switch` had no `pressed` to draw it with and `switch.fui`, held to
+it, copied the gap. `Switch` takes `pressed` now, and `switch.fui` says
+`if pressed` as `button.fui` does, held to the widget both ways. The
+inspector's sidebar switches sink too: the host hands the sidebar the control
+its router has held, as it hands an app the one the scene's router has.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

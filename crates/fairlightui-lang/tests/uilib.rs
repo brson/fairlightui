@@ -87,23 +87,30 @@ fn the_button_used_as_a_component_is_the_widget_and_writes_the_callers_slot() {
 }
 
 /// What the Rust `switch` draws in a box of `style`.
-fn switch_widget(size: Size, style: Style, on: bool) -> DisplayList {
+fn switch_widget(size: Size, style: Style, on: bool, pressed: bool) -> DisplayList {
     widget(size, |b| {
         fairlightui_widgets::switch(
             b,
-            fairlightui_widgets::Switch { id: Id::new("hit"), text: "ON".into(), on, style, scale: 1.0 },
+            fairlightui_widgets::Switch { id: Id::new("hit"), text: "ON".into(), on, pressed, style, scale: 1.0 },
         );
     })
 }
 
 #[test]
-fn the_switch_draws_what_the_widget_draws_on_and_off() {
+fn the_switch_draws_what_the_widget_draws_on_and_off_held_and_not() {
     let mut doc = open("switch.fui");
-    for on in [false, true] {
+    let hit = Id::new("hit");
+    for (on, held) in [(false, false), (true, false), (false, true), (true, true)] {
         doc.model.set("slot", Value::Bool(on));
-        let theirs = switch_widget(Size::new(58.0, 20.0), Style::stack().size(58.0, 20.0), on);
-        assert_eq!(drawn(&doc).snapshot(), theirs.snapshot(), "on = {on}");
+        doc.pointer(Some(hit), held.then_some(hit));
+        let theirs = switch_widget(Size::new(58.0, 20.0), Style::stack().size(58.0, 20.0), on, held);
+        assert_eq!(drawn(&doc).snapshot(), theirs.snapshot(), "on = {on}, held = {held}");
     }
+    // And held is drawn differently from not, which is the point.
+    doc.pointer(Some(hit), None);
+    let up = drawn(&doc).snapshot();
+    doc.pointer(Some(hit), Some(hit));
+    assert_ne!(drawn(&doc).snapshot(), up, "a held switch should sink");
 }
 
 #[test]
@@ -129,6 +136,7 @@ fn the_switch_placed_by_its_caller_is_the_widget_given_that_box() {
                     id: Id::new("s/hit"),
                     text: "ON".into(),
                     on: true,
+                    pressed: false,
                     style: Style::stack().size(58.0, 20.0).grow(1.0),
                     scale: 1.0,
                 },

@@ -493,6 +493,9 @@ pub struct Switch {
     pub id: Id,
     pub text: Str,
     pub on: bool,
+    /// Whether the pointer is holding it down, so it sits just below the
+    /// panel as a held [`button`] does.
+    pub pressed: bool,
     /// The box it fills. The caller gives the whole [`Style`] rather than a
     /// size, because a row of six wants a fixed one and a sidebar wants three
     /// of them sharing the width they are given.
@@ -517,7 +520,8 @@ pub fn switch(b: Build<'_>, s: Switch) -> NodeId {
     // for the same reason -- so a button drawn twice the size with the same
     // one-pixel bevel is a button that got flatter.
     let relief = Relief {
-        elevation: elevation::BUTTON * k,
+        // Held down, it sits just below the panel, as a button does.
+        elevation: if s.pressed { elevation::BUTTON_HELD } else { elevation::BUTTON } * k,
         profile: Profile::Bevel(1.5 * k),
         ..Relief::FLAT
     };
@@ -904,6 +908,7 @@ mod tests {
                             id: Id::new("k"),
                             text: "KEY".into(),
                             on,
+                            pressed: false,
                             style: Style::stack().size(58.0, 20.0),
                             scale: 1.0,
                         },
@@ -948,6 +953,7 @@ mod tests {
                         id: Id::new("k"),
                         text: "KEY".into(),
                         on: true,
+                        pressed: false,
                         style: Style::stack().size(58.0, 20.0),
                         scale: 1.0,
                     },

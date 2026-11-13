@@ -9,7 +9,8 @@
 // washes the frame.
 // Pressing it writes `value` to `slot`, and it is lit while `slot` holds
 // `value`; a toggle, whose `value` is `not` its slot, says `active` instead.
-// The control inside is `hit`.
+// The control inside is `hit`. While the pointer holds it down it sits just
+// below the panel, as a button does, and springs back when let go.
 //
 // Its box is 58x20 unless the caller places it otherwise: `w = 74px`, or
 // `grow = 1` to share a row with others.
@@ -29,7 +30,9 @@ scene {
 
   stack {
     id = hit; bind = model.slot; value = value; role = button; label = label
-    size = (58px, 20px); radius = 3px; elevation = 1px; profile = bevel(1.5px)
+    size = (58px, 20px); radius = 3px; profile = bevel(1.5px)
+    // Held down, it sits just below the panel, as a button does.
+    elevation = if pressed { -0.5px } else { 1px }
     // `accent_input` is lit at six times diffuse white, and a switch at 0.55.
     finish = if active { theme.accent_input * (0.55 / 6) } else { theme.bg_inset }
 

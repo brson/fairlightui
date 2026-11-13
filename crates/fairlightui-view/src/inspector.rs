@@ -507,6 +507,9 @@ pub struct Inspector {
     /// How much bigger than its designed size the sidebar is drawn. See
     /// [`DEFAULT_UI_SCALE`].
     pub ui: f32,
+    /// The sidebar control the pointer is holding down, which the host sets
+    /// from the sidebar's router before drawing it, so a held switch sinks.
+    pub pressed: Option<Id>,
 }
 
 impl Default for Inspector {
@@ -520,6 +523,7 @@ impl Default for Inspector {
             pan: Point::new(0.0, 0.0),
             shown: true,
             ui: DEFAULT_UI_SCALE,
+            pressed: None,
         }
     }
 }
@@ -786,8 +790,8 @@ impl Inspector {
             label(b, "RIG", m.label, true);
             b.leaf(Node::new(Style::stack().grow(1.0)));
             let pair = Style::stack().w(m.w * 0.25);
-            switch(b, SOURCE_SCENE, "SCENE", self.source == Source::Scene, pair.clone(), m.scale);
-            switch(b, SOURCE_VIEWER, "VIEWER", self.source == Source::Viewer, pair, m.scale);
+            switch(b, self.pressed, SOURCE_SCENE, "SCENE", self.source == Source::Scene, pair.clone(), m.scale);
+            switch(b, self.pressed, SOURCE_VIEWER, "VIEWER", self.source == Source::Viewer, pair, m.scale);
         });
     }
 
@@ -806,6 +810,7 @@ impl Inspector {
                                     Tab::ALL.iter().position(|t| t == tab).expect("a tab");
                                 switch(
                                     b,
+                                    self.pressed,
                                     tab_id(i),
                                     tab.name(),
                                     *tab == self.tab,
@@ -826,13 +831,13 @@ impl Inspector {
             b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
                 for col in 0..3 {
                     let i = row * 3 + col;
-                    switch(b, layer_id(i), LAYERS[i].0, self.layers[i], Style::stack().grow(1.0), m.scale);
+                    switch(b, self.pressed, layer_id(i), LAYERS[i].0, self.layers[i], Style::stack().grow(1.0), m.scale);
                 }
             });
         }
         b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
-            switch(b, ALL_ON, "ALL", false, Style::stack().grow(1.0), m.scale);
-            switch(b, ALL_OFF, "NONE", false, Style::stack().grow(1.0), m.scale);
+            switch(b, self.pressed, ALL_ON, "ALL", false, Style::stack().grow(1.0), m.scale);
+            switch(b, self.pressed, ALL_OFF, "NONE", false, Style::stack().grow(1.0), m.scale);
         });
         // Says what is missing, from the descriptions the table already
         // carries. All off is not flat paint: with no key and no ambient there
@@ -876,7 +881,7 @@ impl Inspector {
         }
         if self.tab == Tab::FillTone {
             b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
-                switch(b, NORMALIZE, "NORMALIZE", false, Style::stack().grow(1.0), m.scale);
+                switch(b, self.pressed, NORMALIZE, "NORMALIZE", false, Style::stack().grow(1.0), m.scale);
             });
         }
         b.leaf(Node::new(Style::stack().grow(1.0)));
@@ -887,7 +892,7 @@ impl Inspector {
             b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
                 label(b, "ZOOM", m.label, true);
                 b.leaf(Node::new(Style::stack().grow(1.0)));
-                switch(b, ZOOM_OUT, "-", false, Style::stack().w(m.row), m.scale);
+                switch(b, self.pressed, ZOOM_OUT, "-", false, Style::stack().w(m.row), m.scale);
                 b.leaf(Node::text(
                     Style::stack().w(m.w * 0.22),
                     TextSpec {
@@ -899,15 +904,15 @@ impl Inspector {
                     },
                     theme::TEXT_LABEL,
                 ));
-                switch(b, ZOOM_IN, "+", false, Style::stack().w(m.row), m.scale);
+                switch(b, self.pressed, ZOOM_IN, "+", false, Style::stack().w(m.row), m.scale);
             });
             b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
-                switch(b, ZOOM_FIT, "FIT", false, Style::stack().grow(1.0), m.scale);
-                switch(b, ZOOM_ONE, "1:1", false, Style::stack().grow(1.0), m.scale);
+                switch(b, self.pressed, ZOOM_FIT, "FIT", false, Style::stack().grow(1.0), m.scale);
+                switch(b, self.pressed, ZOOM_ONE, "1:1", false, Style::stack().grow(1.0), m.scale);
             });
             b.child(Node::new(Style::row().h(m.row).gap(m.tight).align(Align::Stretch)), |b| {
-                switch(b, RESET_RIG, "RESET RIG", false, Style::stack().grow(1.0), m.scale);
-                switch(b, PRINT_RIG, "PRINT RIG", false, Style::stack().grow(1.0), m.scale);
+                switch(b, self.pressed, RESET_RIG, "RESET RIG", false, Style::stack().grow(1.0), m.scale);
+                switch(b, self.pressed, PRINT_RIG, "PRINT RIG", false, Style::stack().grow(1.0), m.scale);
             });
         });
     }
@@ -918,10 +923,12 @@ impl Inspector {
 /// the control looks like or says about itself.
 ///
 /// [`switch`]: fairlightui_widgets::switch
-fn switch(b: Build<'_>, id: Id, text: &'static str, on: bool, style: Style, scale: f32) {
+///
+/// `pressed` is the sidebar control being held, if any.
+fn switch(b: Build<'_>, pressed: Option<Id>, id: Id, text: &'static str, on: bool, style: Style, scale: f32) {
     fairlightui_widgets::switch(
         b,
-        fairlightui_widgets::Switch { id, text: text.into(), on, style, scale },
+        fairlightui_widgets::Switch { id, text: text.into(), on, pressed: pressed == Some(id), style, scale },
     );
 }
 

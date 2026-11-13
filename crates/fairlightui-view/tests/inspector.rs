@@ -369,3 +369,23 @@ fn every_tab_draws_and_lays_out_inside_the_sidebar() {
         }
     }
 }
+
+#[test]
+fn a_held_sidebar_switch_sinks() {
+    // The host hands the sidebar the control its router has held down before
+    // drawing it; a switch held sits below the panel, as a button does.
+    let size = Size::new(1200.0, 700.0);
+    let mut insp = Inspector::default();
+    let up = insp.chrome(size, &mut bundled::shaper()).display.snapshot();
+    insp.pressed = Some(fairlightui_view::inspector::layer_id(0));
+    let held = insp.chrome(size, &mut bundled::shaper()).display.snapshot();
+    let changed: Vec<(&str, &str)> = up.lines().zip(held.lines()).filter(|(a, b)| a != b).collect();
+    assert_eq!(changed.len(), 2, "the switch and its label move, and nothing else: {changed:?}");
+    // The sidebar's lengths are scaled, so the depth is not -0.5 as written;
+    // what matters is that it is KEY that moved, and down.
+    assert!(changed[1].1.contains("\"KEY\""), "{changed:?}");
+    let elev = |line: &str| -> f32 {
+        line.split_whitespace().find_map(|w| w.strip_prefix("elev=")).and_then(|v| v.parse().ok()).expect("an elevation")
+    };
+    assert!(elev(changed[0].1) < elev(changed[0].0), "{changed:?}");
+}
