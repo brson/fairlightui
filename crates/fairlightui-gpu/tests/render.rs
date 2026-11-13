@@ -3176,10 +3176,11 @@ fn an_overlay_edge_is_not_attenuated_twice() {
 }
 
 #[test]
-fn pixel_mode_is_the_one_to_one_frame_in_whole_pixel_blocks() {
-    // Every target pixel is exactly the frame pixel above it, and the ones the
-    // enlarged frame does not reach are uncovered. A dome, so neighbouring
-    // pixels differ and a block that sampled the wrong texel would show.
+fn pixel_mode_gives_each_pixel_the_one_to_one_texel_under_its_centre() {
+    // Every target pixel is the frame pixel its centre falls in, and the ones
+    // the enlarged frame does not reach are uncovered. A dome, so neighbouring
+    // pixels differ and a pixel given the wrong texel would show. A whole
+    // scale and a fractional one, which is what a 1.5x display makes of 1:1.
     gpu_test!(r, {
         let list = one_rect(Color::hex(0x8a8f9a), Relief::dome(6.0));
         let mats = materials();
@@ -3194,19 +3195,28 @@ fn pixel_mode_is_the_one_to_one_frame_in_whole_pixel_blocks() {
             glyphs: &empty,
         };
         let one = r.render_to_image(&frame, W, H);
-        let magnify = fairlightui_gpu::Magnify { scale: 3, origin: (5, -7) };
         let (tw, th) = (200, 200);
-        let big = r.render_magnified_to_image(&frame, (W, H), magnify, tw, th);
-        for y in 0..th {
-            for x in 0..tw {
-                let sx = (x as i32 - 5).div_euclid(3);
-                let sy = (y as i32 + 7).div_euclid(3);
-                let want = if (0..W as i32).contains(&sx) && (0..H as i32).contains(&sy) {
-                    one.pixel(sx as u32, sy as u32)
-                } else {
-                    [0, 0, 0, 0]
-                };
-                assert_eq!(big.pixel(x, y), want, "at ({x}, {y})");
+        for scale in [3.0f32, 1.5] {
+            let magnify = fairlightui_gpu::Magnify { scale, origin: (5, -7) };
+            let big = r.render_magnified_to_image(&frame, (W, H), magnify, tw, th);
+            for y in 0..th {
+                for x in 0..tw {
+                    let fx = (x as f32 + 0.5 - 5.0) / scale;
+                    let fy = (y as f32 + 0.5 + 7.0) / scale;
+                    // A centre exactly on a block boundary is nearest to two
+                    // texels, and either is right.
+                    let tie = |v: f32| (v - v.round()).abs() < 1e-3;
+                    if tie(fx) || tie(fy) {
+                        continue;
+                    }
+                    let (sx, sy) = (fx.floor() as i32, fy.floor() as i32);
+                    let want = if (0..W as i32).contains(&sx) && (0..H as i32).contains(&sy) {
+                        one.pixel(sx as u32, sy as u32)
+                    } else {
+                        [0, 0, 0, 0]
+                    };
+                    assert_eq!(big.pixel(x, y), want, "at ({x}, {y}), scale {scale}");
+                }
             }
         }
     });

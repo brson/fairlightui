@@ -1,10 +1,11 @@
-//! Pixel mode: render a frame at 1:1, then enlarge it by whole pixels.
+//! Pixel mode: render a frame at 1:1, then enlarge it, nearest-neighbour.
 //!
 //! Every other zoom re-rasterizes, so a bevel's ramp and a glyph's edge gain
 //! detail as they grow and never show what one pixel at the authored size
 //! actually holds. This draws the frame once at its own size into a texture
-//! and copies each texel to a `scale` by `scale` block of the target, which is
-//! nearest-neighbour by construction: a texel is loaded, never sampled.
+//! and gives each target pixel the texel its centre falls in, which is
+//! nearest-neighbour by construction: a texel is loaded, never sampled. A
+//! whole `scale` makes square blocks; any other makes blocks of two widths.
 //!
 //! At a scale of 1 it is a placement rather than an enlargement, and the
 //! viewer draws every scene that way: into a texture of the scene's own
@@ -18,10 +19,10 @@
 use crate::{Compose, Frame, Image, READBACK_FORMAT, Renderer};
 
 /// Where and how large a magnified frame lands in its target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Magnify {
-    /// Target pixels per frame pixel. At least 1.
-    pub scale: u32,
+    /// Target pixels per frame pixel.
+    pub scale: f32,
     /// The target pixel the frame's top left texel lands on. May be negative,
     /// or past the far edge, when the frame is panned partly out of view.
     pub origin: (i32, i32),
@@ -29,9 +30,9 @@ pub struct Magnify {
 
 const SHADER: &str = r#"
 struct Params {
-    origin: vec2<i32>,
-    scale: i32,
-    _pad: i32,
+    origin: vec2<f32>,
+    scale: f32,
+    _pad: f32,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -45,27 +46,25 @@ fn magnify_vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
 
 @fragment
 fn magnify_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    // Integers throughout. A float quotient is not correctly rounded on a
-    // GPU, and 3.0 / 3.0 landing just under one starts a block a pixel late.
-    let p = vec2<i32>(floor(pos.xy)) - params.origin;
-    let size = vec2<i32>(textureDimensions(src));
-    if p.x < 0 || p.y < 0 {
+    // The pixel's centre, which `pos` already is. A float quotient is not
+    // correctly rounded on a GPU, and dividing the pixel's corner instead put
+    // 3.0 / 3.0 just under one and started a block a pixel late; a centre is
+    // half a pixel from any boundary a whole scale can make.
+    let at = floor((pos.xy - params.origin) / params.scale);
+    let size = vec2<f32>(textureDimensions(src));
+    if at.x < 0.0 || at.y < 0.0 || at.x >= size.x || at.y >= size.y {
         return vec4<f32>(0.0);
     }
-    let at = p / params.scale;
-    if at.x >= size.x || at.y >= size.y {
-        return vec4<f32>(0.0);
-    }
-    return textureLoad(src, at, 0);
+    return textureLoad(src, vec2<i32>(at), 0);
 }
 "#;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
-    origin: [i32; 2],
-    scale: i32,
-    _pad: i32,
+    origin: [f32; 2],
+    scale: f32,
+    _pad: f32,
 }
 
 /// What pixel mode keeps between frames.
@@ -123,9 +122,9 @@ impl Renderer {
 
         let pipeline = self.magnify_pipeline(format).clone();
         let params = Params {
-            origin: [magnify.origin.0, magnify.origin.1],
-            scale: magnify.scale.max(1) as i32,
-            _pad: 0,
+            origin: [magnify.origin.0 as f32, magnify.origin.1 as f32],
+            scale: magnify.scale,
+            _pad: 0.0,
         };
         let buffer = wgpu::util::DeviceExt::create_buffer_init(
             &self.device,

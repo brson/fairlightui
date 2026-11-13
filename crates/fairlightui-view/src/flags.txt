@@ -3,8 +3,8 @@
   --png FILE        render one frame, write a PNG, exit
   --dump FILE       write the scene as a .flui file, exit
   --caps            report the graphics adapters, exit
-  --pixels          draw the scene at 1:1 and enlarge it by whole pixels,
-                    nearest-neighbour, rather than drawing it again at the zoom
+  --pixels          draw the scene at 1:1 and enlarge it, nearest-neighbour,
+                    rather than drawing it again at the zoom
   --inspector       open with the control sidebar: the rig, the shading and
                     the zoom (the default for fairlightui-view)
   --no-inspector    open without it, and rescale the scene to the window

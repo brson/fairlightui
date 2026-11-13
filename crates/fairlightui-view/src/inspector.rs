@@ -455,16 +455,6 @@ impl RigFlags {
     }
 }
 
-/// The nearest whole number to `x`, at least 1, a half going down.
-///
-/// Down because a tie is a choice between two sizes neither of which was
-/// asked for, and the smaller keeps more of the scene in the canvas. Every
-/// pixel-mode rounding goes through here, so it is made once: two roundings in
-/// a row both going up is how 250% became 333% on a 1.5x display.
-fn whole(x: f32) -> u32 {
-    (x - 0.5).ceil().max(1.0) as u32
-}
-
 /// The zooms the `-` and `+` buttons step between.
 ///
 /// A ladder rather than a slider, because the zooms that matter are exact: 1:1
@@ -513,17 +503,13 @@ pub struct Inspector {
     pub zoom: f32,
     /// How far the canvas has been dragged from centred, in logical pixels.
     pub pan: Point,
-    /// Pixel mode: the scene is drawn at 1:1 and enlarged by whole pixels,
-    /// nearest-neighbour, rather than drawn again at the zoom.
+    /// Pixel mode: the scene is drawn at 1:1 and enlarged, nearest-neighbour,
+    /// rather than drawn again at the zoom.
     ///
-    /// For counting what one pixel at the authored size holds. While it is
-    /// on, the zoom times [`Inspector::unit`] is a whole number of at least 1:
-    /// whole *physical* pixels, which on a 1.5x display is a zoom of 66.7%,
-    /// 133%, 200% and so on.
+    /// For counting what one pixel at the authored size holds. Only how the
+    /// scene is drawn changes: the zoom, and so the size and the place it is
+    /// shown at, are the same either way, display scaling included.
     pub pixels: bool,
-    /// Physical pixels per logical one, which the host sets every frame
-    /// through [`Inspector::set_unit`]. Pixel mode's zooms are whole in it.
-    pub unit: f32,
     /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
     pub shown: bool,
     /// How much bigger than its designed size the sidebar is drawn. See
@@ -544,7 +530,6 @@ impl Default for Inspector {
             zoom: 1.0,
             pan: Point::new(0.0, 0.0),
             pixels: false,
-            unit: 1.0,
             shown: true,
             ui: DEFAULT_UI_SCALE,
             pressed: None,
@@ -608,12 +593,8 @@ impl Inspector {
             canvas.w * unit,
             canvas.h * unit,
         );
-        let pan = Point::new(self.pan.x * unit, self.pan.y * unit);
-        if self.pixels {
-            return crate::pixel_fit(natural, area, whole(self.zoom * unit), pan);
-        }
         let f = Fit::within(natural, area, self.zoom * unit);
-        Fit { dx: f.dx + pan.x, dy: f.dy + pan.y, ..f }
+        Fit { dx: f.dx + self.pan.x * unit, dy: f.dy + self.pan.y * unit, ..f }
     }
 
     /// The window that holds a scene of this size and the controls beside it.
@@ -680,22 +661,14 @@ impl Inspector {
             ZOOM_OUT => self.zoom_step(false),
             ZOOM_IN => self.zoom_step(true),
             ZOOM_FIT => {
-                let scale = Fit::contain(natural, Size::new(canvas.w, canvas.h)).scale;
-                self.zoom = if self.pixels {
-                    (scale * self.unit).floor().max(1.0) / self.unit
-                } else {
-                    scale
-                };
+                self.zoom = Fit::contain(natural, Size::new(canvas.w, canvas.h)).scale;
                 self.pan = Point::new(0.0, 0.0);
             }
             ZOOM_ONE => {
                 self.zoom = 1.0;
                 self.pan = Point::new(0.0, 0.0);
             }
-            PIXELS => {
-                self.pixels = !self.pixels;
-                self.snap();
-            }
+            PIXELS => self.pixels = !self.pixels,
             RESET_RIG => self.source = Source::Scene,
             PRINT_RIG => return Some(self.print()),
             _ => {}
@@ -703,34 +676,12 @@ impl Inspector {
         None
     }
 
-    /// Adopt the display's scale, which moves when the window does.
-    pub fn set_unit(&mut self, unit: f32) {
-        self.unit = unit;
-        self.snap();
-    }
-
-    /// In pixel mode, move the zoom to the nearest whole number of physical
-    /// pixels. Idempotent, and a no-op otherwise.
-    fn snap(&mut self) {
-        if self.pixels {
-            self.zoom = whole(self.zoom * self.unit) as f32 / self.unit;
-        }
-    }
-
     /// One rung up or down [`ZOOMS`].
     ///
     /// A zoom that is not on the ladder -- which is what FIT leaves -- steps
     /// to the next rung past it rather than to the nearest, so a press always
-    /// moves in the direction it was pressed. In pixel mode the ladder is
-    /// one physical pixel a rung instead, up to as far as [`ZOOMS`] goes.
+    /// moves in the direction it was pressed.
     pub fn zoom_step(&mut self, up: bool) {
-        if self.pixels {
-            let top = whole(ZOOMS[ZOOMS.len() - 1] * self.unit);
-            let k = whole(self.zoom * self.unit);
-            let k = if up { (k + 1).min(top) } else { k.saturating_sub(1).max(1) };
-            self.zoom = k as f32 / self.unit;
-            return;
-        }
         let next = if up {
             ZOOMS.iter().copied().find(|z| *z > self.zoom * 1.001)
         } else {
@@ -1287,44 +1238,18 @@ mod tests {
     }
 
     #[test]
-    fn pixel_mode_zooms_by_whole_physical_pixels() {
-        // On a 1.5x display. Turning it on moves to the nearest whole number
-        // of physical pixels, rounded once: 250% is 3.75, so 4, and not 2.5
-        // rounded to 3 and then 4.5 to 5.
-        let mut i = Inspector { zoom: 2.5, ..Inspector::default() };
-        i.set_unit(1.5);
-        assert_eq!(i.zoom, 2.5);
-        press(&mut i, PIXELS);
-        assert_eq!(i.zoom * 1.5, 4.0);
-        // Where it already is whole, it stays.
-        press(&mut i, PIXELS);
-        i.zoom = 2.0;
-        press(&mut i, PIXELS);
-        assert_eq!(i.zoom, 2.0);
-        // A half goes down rather than up.
-        i.zoom = 1.0;
-        i.set_unit(1.5);
-        assert_eq!(i.zoom * 1.5, 1.0);
-        // One physical pixel a rung, and nothing below one.
-        press(&mut i, ZOOM_IN);
-        assert_eq!(i.zoom * 1.5, 2.0);
-        press(&mut i, ZOOM_OUT);
-        press(&mut i, ZOOM_OUT);
-        assert_eq!(i.zoom * 1.5, 1.0);
-        press(&mut i, ZOOM_FIT);
-        assert_eq!(i.zoom * 1.5, (canvas().w / natural().w * 1.5).floor().max(1.0));
-        // And the fit draws what the zoom says.
-        let fit = i.fit(natural(), canvas(), 1.5);
-        assert_eq!(fit.scale, i.zoom * 1.5);
-    }
-
-    #[test]
-    fn a_pixel_fit_lands_whole_pixels_on_whole_pixels() {
-        let i = Inspector { pixels: true, pan: Point::new(0.3, 0.0), ..Inspector::default() };
+    fn pixel_mode_changes_how_the_scene_is_drawn_and_not_where() {
+        // On a 1.5x display, at zooms that are and are not whole pixels.
         let natural = Size::new(401.0, 200.0);
-        let fit = i.fit(natural, i.canvas(Size::new(900.0, 421.0)), 1.5);
-        assert_eq!(fit.scale, 1.0);
-        assert_eq!((fit.dx.fract(), fit.dy.fract()), (0.0, 0.0), "{fit:?}");
+        let canvas = Rect::new(0.0, 0.0, 900.0, 421.0);
+        for zoom in [0.5, 1.0, 1.5, 2.0, 2.5, 3.0] {
+            let mut i = Inspector { zoom, pan: Point::new(0.3, -7.0), ..Inspector::default() };
+            let before = i.fit(natural, canvas, 1.5);
+            press(&mut i, PIXELS);
+            assert!(i.pixels);
+            assert_eq!(i.zoom, zoom);
+            assert_eq!(i.fit(natural, canvas, 1.5), before, "at {zoom}");
+        }
     }
 
     #[test]

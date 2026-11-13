@@ -2927,19 +2927,23 @@ its router has held, as it hands an app the one the scene's router has.
 Every zoom re-rasterizes, which is right for reading a design and wrong for
 asking what one pixel at the authored size holds. PIXELS in the sidebar, `N`
 from the keyboard and `--pixels` on the command line draw the scene once at
-1:1 and enlarge it by whole pixels: `Renderer::render_magnified` renders into
-a texture in the target's own format, then a blit `textureLoad`s one texel per
-block, so the copy is of finished display values and is exact.
-`pixel_mode_is_the_one_to_one_frame_in_whole_pixel_blocks` holds it to the
-1:1 frame pixel for pixel. The block arithmetic is integer: a float quotient
-on the GPU is not correctly rounded, and the first version started a block
-a pixel late wherever `3.0 / 3.0` came out under one.
+1:1 and enlarge it, nearest-neighbour: `Renderer::render_magnified` renders
+into a texture in the target's own format, then a blit gives each target
+pixel the texel its centre falls in, so the copy is of finished display values
+and is exact. `pixel_mode_gives_each_pixel_the_one_to_one_texel_under_its_centre`
+holds it to the 1:1 frame pixel for pixel. It divides the pixel's centre and
+not its corner: a float quotient on the GPU is not correctly rounded, and the
+first version started a block a pixel late wherever `3.0 / 3.0` came out
+under one.
 
-Its zooms are whole numbers of *physical* pixels, at least 1, so on a 1.5x
-display they are 66.7%, 133%, 200% and so on, and the readout says which.
-Turning it on moves to the nearest, a half going down, and rounds once: the
-first version rounded the logical zoom and then the physical one, both up, and
-250% became 333%.
+**Only how the scene is drawn changes, never its size or place.** The zoom and
+the display's scaling both apply to the enlargement, so on a 1.5x display a
+zoom of 1 enlarges by 1.5 and the blocks alternate one and two pixels wide.
+Two earlier versions snapped the zoom to whole physical pixels instead, and
+toggling PIXELS then visibly resized the scene everywhere the zoom times the
+display's scale was not already whole. The renderer keeps attachments for two
+sizes rather than one, since the scene and the sidebar are drawn at different
+sizes every frame.
 
 **And the scene is never drawn into the window directly any more.** Even at
 1:1 with no display scaling, turning PIXELS on visibly changed the picture,

@@ -169,9 +169,8 @@ pub struct Args {
     /// `FAIRLIGHTUI_UI_SCALE`, which is where a machine-specific answer
     /// belongs, the way `FAIRLIGHTUI_DISPLAY` is.
     pub ui_scale: f32,
-    /// `--pixels`: draw the scene at 1:1 and enlarge it by whole pixels,
-    /// nearest-neighbour, rather than drawing it again at the zoom. See
-    /// [`pixel_fit`].
+    /// `--pixels`: draw the scene at 1:1 and enlarge it, nearest-neighbour,
+    /// rather than drawing it again at the zoom. See [`Placement`].
     pub pixels: bool,
     /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
     ///
@@ -300,17 +299,6 @@ impl Args {
     }
 }
 
-/// Where a scene lands in pixel mode: `scale` target pixels to each of its
-/// own, centred in `area`, moved by `pan`, on a whole pixel.
-///
-/// Pixel mode draws the scene at 1:1 and enlarges it, so its placement is a
-/// [`Magnify`] and not a fit -- but the router still needs a fit to hit-test
-/// with, and this is the one the enlarged picture actually obeys.
-pub fn pixel_fit(natural: Size, area: Rect, scale: u32, pan: Point) -> Fit {
-    let f = Fit::within(natural, area, scale.max(1) as f32);
-    Fit { dx: (f.dx + pan.x).round(), dy: (f.dy + pan.y).round(), ..f }
-}
-
 /// How a scene is drawn and where the result lands.
 ///
 /// **The scene is never drawn into the window directly.** What the renderer
@@ -340,13 +328,18 @@ pub struct Placement {
 
 impl Placement {
     /// Place a scene of size `natural` at `fit` in a canvas `area`, all in
-    /// target pixels. In pixel mode `fit` is a [`pixel_fit`].
+    /// target pixels.
+    ///
+    /// Pixel mode takes the same `fit` and lands in the same place: the scene
+    /// is drawn at one of its pixels to one texel, and the copy does all of
+    /// the scaling, the zoom and the display's together. A scale that is not
+    /// whole gives blocks of uneven width, which is what nearest-neighbour at
+    /// that scale is.
     pub fn new(natural: Size, fit: Fit, area: Rect, pixels: bool) -> Placement {
         let fit = Fit { dx: fit.dx.round(), dy: fit.dy.round(), ..fit };
         if pixels {
             let size = (natural.w.ceil().max(1.0) as u32, natural.h.ceil().max(1.0) as u32);
-            let magnify =
-                Magnify { scale: fit.scale as u32, origin: (fit.dx as i32, fit.dy as i32) };
+            let magnify = Magnify { scale: fit.scale, origin: (fit.dx as i32, fit.dy as i32) };
             return Placement { fit, drawn: Fit::IDENTITY, size, magnify };
         }
         let extent = Rect::new(
@@ -365,7 +358,7 @@ impl Placement {
             fit,
             drawn: Fit { scale: fit.scale, dx: fit.dx - region.x, dy: fit.dy - region.y },
             size: (region.w.max(1.0) as u32, region.h.max(1.0) as u32),
-            magnify: Magnify { scale: 1, origin: (region.x as i32, region.y as i32) },
+            magnify: Magnify { scale: 1.0, origin: (region.x as i32, region.y as i32) },
         }
     }
 }
@@ -429,11 +422,6 @@ pub fn run_with(args: Args, app: impl App + 'static) {
         // pixel mode they are drawn at 1:1, and the enlarging comes after.
         let area = Rect::new(0.0, 0.0, w as f32, h as f32);
         let fit = Fit::contain(natural, Size::new(w as f32, h as f32));
-        let fit = if args.pixels {
-            pixel_fit(natural, area, fit.scale.floor() as u32, Point::new(0.0, 0.0))
-        } else {
-            fit
-        };
         let place = Placement::new(natural, fit, area, args.pixels);
         let display = scene.display.fitted(place.drawn);
         let atlas = text::atlas_for(&display);
@@ -1370,7 +1358,6 @@ mod window {
                     self.app.pointer(self.ui.hover(), self.ui.pressed());
                     let scene = self.app.scene(t, &mut self.metrics);
                     if let Some(insp) = self.inspector.as_mut() {
-                        insp.set_unit(state.window.scale_factor() as f32);
                         insp.observe(scene.lighting);
                         let (logical, _) = logical(state);
                         let canvas = insp.canvas(logical);
@@ -1419,12 +1406,6 @@ mod window {
                         None => {
                             let area = Rect::new(0.0, 0.0, target.w, target.h);
                             let fit = Fit::contain(self.natural, target);
-                            let fit = if self.args.pixels {
-                                let scale = fit.scale.floor() as u32;
-                                pixel_fit(self.natural, area, scale, Point::new(0.0, 0.0))
-                            } else {
-                                fit
-                            };
                             (fit, area, self.rig_flags.applied(scene.lighting), self.args.pixels)
                         }
                     };
