@@ -105,6 +105,8 @@
                   "crates/fairlightui-view/examples/nonogram/board.fui"
                   "crates/fairlightui-view/examples/mixer/mixer.fui"
                   "crates/fairlightui-view/examples/typography/typography.fui"
+                  "crates/fairlightui-view/examples/glyphs/glyphs.fui"
+                  "crates/fairlightui-view/examples/glyphs/glyph.fui"
                   "uilib/button.fui"
                   "uilib/switch.fui"
                   "uilib/cell.fui"

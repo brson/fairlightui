@@ -41,6 +41,8 @@ pub struct Binding {
     /// The element of the slot's list the control is bound to, for
     /// `bind = model.cells[i]`.
     pub index: Option<usize>,
+    /// How many positions a gesture may leave it at, for `steps`.
+    pub steps: Option<u32>,
 }
 
 /// An instance a frame drew, as its controller needs to know it.
@@ -766,6 +768,9 @@ impl Document {
                             alt_payload: bound.alt_payload.clone(),
                             instance,
                             index: bound.index,
+                            // A widget declares no `steps`; its own build
+                            // reads the rest of what it has.
+                            steps: if props.declares(Prop::Steps) { build::steps_of(&props).ok().flatten() } else { None },
                         },
                     ));
                 }
@@ -1101,7 +1106,16 @@ impl Document {
             }
             Action::SetValue { id, normalized } => {
                 if let Some(b) = binding(id) {
-                    self.write(&b, Value::Num(normalized, Unit::None));
+                    // A stepped control stops on its steps, so what a drag
+                    // writes is the nearest of them and the thumb snaps.
+                    let v = match b.steps {
+                        Some(n) => {
+                            let last = (n - 1) as f32;
+                            (normalized.clamp(0.0, 1.0) * last).round() / last
+                        }
+                        None => normalized,
+                    };
+                    self.write(&b, Value::Num(v, Unit::None));
                 }
             }
             Action::End { id } => {

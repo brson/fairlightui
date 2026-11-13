@@ -2890,6 +2890,29 @@ which is the smaller and steadier scene to assert against. The compressor lost
 the swatch band it took from `demo.rs`, and is the device alone again, 840 by
 340; the bench measures it at about 250us a frame.
 
+## The glyphs example is a document
+
+`examples/glyphs/` is `glyphs.fui`, a `glyph.fui` that draws an icon or an
+emoji, and a host that lists the two libraries -- the page on show, the
+counts, and the picked glyph and what it is made of -- into the model each
+frame. Every state rendered against the Rust version is within 2% per pixel
+everywhere; what moved inside that is the theme's materials, as in the other
+conversions.
+
+The language took two things. **`icon`** draws one of the Lucide icons by
+name, held by a test to `Icon::draw` command for command, geometry included;
+its `weight` is grid units as a bare number and pixels as a length, and an
+unknown name suggests the nearest. **`steps`** makes a control stop on that
+many positions: a gesture writes only the steps, and a notch of the wheel is
+one. The page slider needed it -- without it the slot holds wherever the drag
+let go, the thumb rests between pages and the readout says `17.3` -- and the
+Rust version had it by rounding in `apply`, which a document has nowhere to
+do.
+
+That slider was also broken in the Rust example before any of this: it sat in
+a stack, which stretches nothing, so its track was 0px wide. A column fixed it
+there, and the document has a column too.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

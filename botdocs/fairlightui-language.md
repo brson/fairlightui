@@ -406,8 +406,9 @@ no document name yet:
 | `stereo_meter` | `stereo_meter` |
 | `button` | `button` |
 | `heading` | `heading` |
+| `icon` | `fairlightui_icons::Icon::draw` |
 
-Those fourteen names are the built-in vocabulary. A document adds names of its
+Those fifteen names are the built-in vocabulary. A document adds names of its
 own with `use`, each one a component in another file (§3.8), and a `use` may
 not take a name a built-in already has.
 
@@ -425,10 +426,11 @@ and `dim` describe the box and land on the node's `Relief`. See §3.4.
 
 **Relief** — `elevation` `profile` `dim`
 
-**Semantics** — `role` `label` `readout` `travel` `wheel` `strokable`, for a
-control assembled by hand rather than taken from the registry, plus `id` and
-`bind`, which are §3.6's. `readout` is what the control announces as its
-value, where the bare position would say too little. A `row`, `column` or `stack` also takes `value` and
+**Semantics** — `role` `label` `readout` `steps` `travel` `wheel` `strokable`,
+for a control assembled by hand rather than taken from the registry, plus `id`
+and `bind`, which are §3.6's. `readout` is what the control announces as its
+value, where the bare position would say too little; `steps` is how many
+positions it stops at, which is what a gesture may write. A `row`, `column` or `stack` also takes `value` and
 `alt_value`, which make it a button assembled by hand (§3.6).
 
 Not every element reads all of it, and which it reads is declared rather than

@@ -9,11 +9,15 @@
 // control inside is `hit`: the track the thumb travels, which is grabbed
 // anywhere along it and moves as far as the pointer does. It fills the width
 // its caller gives it, and is 18px tall.
+//
+// `steps` makes it stop on that many positions and nowhere between, as a page
+// slider stops on pages; 0, the default, is continuous.
 
 props {
   label = "ATK"
   unit = ""
   range = 0 .. 1
+  steps = 0
 }
 
 model {
@@ -50,7 +54,7 @@ scene {
       // thumb move together, and it can be grabbed anywhere along the track.
       stack {
         id = hit; bind = model.slot; role = slider; label = label; readout = shown
-        travel = horizontal(own); wheel = 0.01
+        travel = horizontal(own); wheel = 0.01; steps = steps
         pin_x = (5px, 5px); h = 18px
 
         // Centred on the value, by a negative margin of half itself.

@@ -1,0 +1,222 @@
+// The two bundled glyph libraries: Lucide's icons and Twemoji's emoji.
+//
+//     cargo run --release -p fairlightui-view --example glyphs
+//
+// A grid of every icon or every emoji, a page at a time, and beside it the
+// one picked: large, at the small sizes a UI actually uses, and in each of
+// four finishes, because both libraries draw through the same lit pipeline as
+// everything else and a gold or engraved icon is just a finish.
+//
+// Icons are stroked paths, so their line weight is a parameter: in grid units
+// it grows with the icon, in pixels it holds still. Emoji are text: any label
+// falls back to the emoji face for a character its own face lacks, which the
+// lines at the bottom show with flags, skin tones and joined sequences mixed
+// into running text.
+//
+// What a document cannot do is list the libraries. `main.rs` writes the page
+// on show into `items`, and how many there are and which page this is into
+// the slots after it, before each frame; everything else is here.
+
+use "../../../../uilib/bar.fui" as lib_bar
+use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/slider.fui" as lib_slider
+use "../../../../uilib/switch.fui" as lib_switch
+use "glyph.fui" as glyph
+
+palette {
+  // The label colour, brighter: what is being shown, against what labels it.
+  ink = { albedo = #ddddf3, material = satin_paint }
+  // A metal's colour is its reflectance, and gold's red is brighter than the
+  // 0.9 a document allows, so this is gold with its red at that ceiling.
+  gold = { albedo = #f3e39d, material = polished_metal }
+  // Engraved is the panel's own paint, cut into it.
+  cut_paint = { albedo = theme.bg_inset.albedo, material = satin_paint }
+  picked = { albedo = #5e5e5e, material = matte_plastic }
+}
+
+model {
+  // 0 is the icons, 1 the emoji. Each keeps its own page and pick, so
+  // switching back finds the page that was left.
+  tab = 0
+  // Where the page slider is, per tab: 0 to 1, stopping on the pages.
+  at = [0, 0]
+  // Per tab, an index into that tab's list.
+  pick = [0, 0]
+  // Icon size within its cell, 0 to 1 over 16 to 48 pixels.
+  size = 0.4
+  // Stroke weight, 0 to 1 over 0.5 to 3 grid units or pixels.
+  weight = 0.6
+  pixels = false
+  finish = 0
+
+  // Written by `main.rs` before each frame; these are only what is shown
+  // before it has run.
+  count = 0
+  pages = 1
+  page = 0
+  first = 0
+  on_page = 0
+  items = []
+  picked_name = "audio-waveform"
+  picked_char = ""
+  picked_label = "audio-waveform"
+  detail = ""
+}
+
+let is_emoji = model.tab == 1
+let finishes = ["PAINT", "LIT", "GOLD", "ENGRAVED"]
+let tones = [ink, theme.accent_input, gold, cut_paint]
+let tone = tones[model.finish]
+// Engraving is relief, not paint: the glyph is cut into the panel and the
+// light finds the walls.
+let cut = if model.finish == 3 { -1.5px } else { 0px }
+let icon_px = 16px + model.size * 32px
+let line = 0.5 + model.weight * 2.5
+let stroke_w = if model.pixels { line * 1px } else { line }
+let last_page = max(model.pages - 1, 1)
+let what = if is_emoji { "emoji, Twemoji 14, CC-BY 4.0" } else { "icons, Lucide 1.72, ISC" }
+
+// Running text with emoji in it: a plain one, one chosen by U+FE0F, a skin
+// tone, a flag, a keycap and a joined sequence.
+let mixed = "PLAY \u{25B6}\u{FE0F} REC \u{1F534} level \u{1F44D}\u{1F3FD} \u{1F1EF}\u{1F1F5} take 1\u{FE0F}\u{20E3} \u{1F469}\u{200D}\u{1F4BB} ok"
+
+scene {
+  size = (980px, 716px)
+  finish = theme.bg_backdrop
+
+  column {
+    pin = 12px; gap = 10px
+
+    lib_bar {
+      gap = 6px
+      for (i, name) in ["ICONS", "EMOJI"] {
+        lib_button { id = tab[i]; slot = model.tab; value = i; label = name }
+      }
+      stack { w = 12px }
+      lib_button {
+        id = prev; slot = model.at[model.tab]; value = max(model.page - 1, 0) / last_page
+        active = false; label = "PREV"
+      }
+      lib_button {
+        id = next; slot = model.at[model.tab]; value = min(model.page + 1, model.pages - 1) / last_page
+        active = false; label = "NEXT"
+      }
+      // Stepped, so it stops on the pages and its readout is one.
+      column {
+        grow = 1
+        lib_slider {
+          id = page; slot = model.at[model.tab]; label = "PAGE"
+          range = 1 .. model.pages; steps = max(model.pages, 2)
+        }
+      }
+      text {
+        content = "{model.first + 1}-{model.first + model.on_page} of {model.count} {what}"
+        w = 250px; size = 8px; align = right; valign = center; overflow = elide
+      }
+    }
+
+    row {
+      grow = 1; gap = 10px
+
+      // The grid: ten by seven, each cell a button that picks its glyph.
+      panel {
+        inset; grow = 1
+        column {
+          pin = 8px; gap = 2px
+          for r in 0 .. 7 {
+            row {
+              gap = 2px
+              for c in 0 .. 10 {
+                let k = r * 10 + c
+                if k .< model.on_page {
+                  let it = model.items[k]
+                  column {
+                    id = cell[k]; bind = model.pick[model.tab]; value = model.first + k
+                    role = button; label = it.label
+                    size = (66px, 68px); align = center; justify = center; gap = 3px; radius = 4px
+                    finish = if model.pick[model.tab] == model.first + k { picked } else { if hovered { theme.bg_panel } else { theme.bg_inset } }
+
+                    stack {
+                      size = (48px, 48px)
+                      glyph { is_emoji = is_emoji; name = it.name; char = it.char; px = icon_px; tone = tone; cut = cut; weight = stroke_w }
+                    }
+                    text { content = it.label; w = 62px; h = 10px; size = 6px; align = center; valign = center; overflow = elide }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // The one picked: large, at the sizes a UI uses, and how it is drawn.
+      panel {
+        w = 250px
+        column {
+          pin = 12px; gap = 10px; align = stretch
+
+          text { content = model.picked_label; h = 14px; size = 10px; align = center; valign = center; overflow = elide }
+          row {
+            h = 150px; justify = center; align = center
+            glyph { is_emoji = is_emoji; name = model.picked_name; char = model.picked_char; px = 140px; tone = tone; cut = cut; weight = stroke_w }
+          }
+          // The sizes a UI uses, where a line weight that suits 140 pixels
+          // is too thin or too heavy.
+          row {
+            h = 52px; gap = 10px; justify = center; align = end
+            for px in [12, 16, 24, 32, 48] {
+              glyph { is_emoji = is_emoji; name = model.picked_name; char = model.picked_char; px = px * 1px; tone = tone; cut = cut; weight = stroke_w }
+            }
+          }
+          row {
+            gap = 4px
+            for (i, f) in finishes {
+              lib_switch { id = finish[i]; slot = model.finish; value = i; label = f; w = 0px; grow = 1; h = 20px }
+            }
+          }
+          lib_slider { id = size; slot = model.size; label = "SIZE"; unit = "px"; range = 16 .. 48 }
+          if not is_emoji {
+            lib_slider {
+              id = weight; slot = model.weight; label = "WEIGHT"
+              unit = if model.pixels { "px" } else { "/24" }; range = 0.5 .. 3
+            }
+            lib_switch {
+              id = pixels; slot = model.pixels; value = not model.pixels; active = model.pixels
+              label = "WEIGHT IN PIXELS"; w = 100pct; h = 20px
+            }
+          }
+          text { content = model.detail; h = 12px; size = 7px; align = center; valign = center; overflow = elide }
+        }
+      }
+    }
+
+    // Emoji in running text, in both text faces: no markup, only fallback.
+    panel {
+      h = 56px
+      column {
+        pin = 6px; gap = 4px; justify = center
+        for face in [sans, mono] {
+          text { content = mixed; h = 20px; size = 14px; face = face; valign = center; finish = ink }
+        }
+      }
+    }
+
+    // Every hundred of the weight axis, in both text faces. Both are variable
+    // fonts, so a weight is a point on an axis rather than a file; Roboto
+    // Mono's axis stops at 700, so its last two are drawn at 700.
+    panel {
+      h = 46px
+      column {
+        pin = 6px; gap = 2px; justify = center
+        for face in [sans, mono] {
+          row {
+            h = 16px; gap = 14px; align = center
+            for w in [100, 200, 300, 400, 500, 600, 700, 800, 900] {
+              text { content = "Weight {w}"; size = 12px; face = face; weight = w; valign = center; finish = ink }
+            }
+          }
+        }
+      }
+    }
+  }
+}

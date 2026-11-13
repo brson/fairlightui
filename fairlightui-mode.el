@@ -57,7 +57,7 @@
 (defconst fairlightui-elements
   '("row" "column" "stack" "text" "path" "columns"
     "panel" "knob" "slider" "response_slider" "meter" "stereo_meter"
-    "button" "heading")
+    "button" "heading" "icon")
   "Structural elements, drawing leaves and the widget registry.
 
 `build.rs' ELEMENTS, in the same order.  `scene' is a block rather than an

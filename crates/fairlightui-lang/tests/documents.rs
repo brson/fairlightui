@@ -2012,3 +2012,49 @@ scene {
     gesture(&mut doc, &mut ui, &alt_stroke);
     assert_eq!(cells(&doc), vec![2.0, 2.0, 2.0, 2.0]);
 }
+
+#[test]
+fn an_icon_draws_what_the_icon_library_draws() {
+    use fairlightui_core::build::Builder;
+    use fairlightui_core::node::{Node, Style};
+    use fairlightui_core::relief::Relief;
+    use fairlightui_widgets::theme;
+    // One stroked only and one with filled dots, in grid units and in pixels.
+    let filled = fairlightui_icons::all().iter().find(|i| i.fill.is_some()).expect("some icon fills").name;
+    for (name, weight, px, engraved) in [("rocket", "1.5", None, false), (filled, "1.25px", Some(1.25), true)] {
+        let elevation = if engraved { "; elevation = -1.5px" } else { "" };
+        let doc = Document::parse(
+            "t.fui",
+            &format!("scene {{ size = (100px, 100px); icon {{ name = \"{name}\"; size = 48px; weight = {weight}; finish = theme.accent_input{elevation} }} }}"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let ours = scene(&doc, 0.0).display;
+
+        let mut b = Builder::new();
+        b.build(Node::new(Style::stack().fill()), |b| {
+            let mut look = fairlightui_icons::Look::new(theme::indicator(theme::ACCENT_INPUT));
+            look = match px {
+                Some(p) => look.pixels(p),
+                None => look.weight(1.5),
+            };
+            if engraved {
+                look = look.relief(Relief { elevation: -1.5, ..Relief::FLAT });
+            }
+            fairlightui_icons::icon(name).draw(b, 48.0, &look);
+        });
+        let tree = b.tree();
+        let solved = fairlightui_core::layout::solve(tree, fairlightui_core::geom::Size::new(100.0, 100.0), &mut FixedMetrics::default());
+        let theirs = fairlightui_core::display::flatten(tree, &solved);
+        assert_eq!(ours.snapshot(), theirs.snapshot(), "{name}");
+        assert_eq!(format!("{:?}", ours.cmds), format!("{:?}", theirs.cmds), "{name}: the geometry differs");
+    }
+}
+
+#[test]
+fn an_icon_that_is_not_there_says_what_might_be_meant() {
+    let e = error(r#"scene { size = (10px, 10px); icon { name = "rokcet" } }"#);
+    assert!(e.contains("there is no icon called `rokcet`"), "{e}");
+    assert!(e.contains("rocket"), "it should suggest the near one: {e}");
+    let e = error(r#"scene { size = (10px, 10px); icon { name = "rocket"; weight = 2deg } }"#);
+    assert!(e.contains("grid units"), "{e}");
+}

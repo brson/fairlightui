@@ -424,3 +424,39 @@ fn points(d: &DisplayList) -> Vec<f32> {
         })
         .collect()
 }
+
+#[test]
+fn a_stepped_slider_stops_on_its_steps_under_a_drag_and_the_wheel() {
+    use fairlightui_core::interact::Event;
+    use fairlightui_core::ui::Ui;
+    let (_dir, mut doc) = using(
+        "slider.fui",
+        "lib_slider",
+        "model { x = 0 }",
+        (240.0, 18.0),
+        "column { w = 240px; lib_slider { id = s; slot = model.x; label = \"PAGE\"; range = 1 .. 5; steps = 5 } }",
+    );
+    let x = |doc: &Document| doc.model.get("x").and_then(Value::as_num).unwrap();
+    let track = drawn(&doc).semantics.iter().find(|e| e.id == Some(Id::new("s/hit"))).expect("drawn").rect;
+    let y = track.y + track.h / 2.0;
+    let mut ui = Ui::new();
+    let mut run = |doc: &mut Document, ev: Event| {
+        let d = drawn(doc);
+        for a in ui.event(ev, &d) {
+            doc.apply(a);
+        }
+    };
+
+    // A third of the way is nearest the second of five stops, a quarter.
+    let start = fairlightui_core::geom::Point::new(track.x, y);
+    let third = fairlightui_core::geom::Point::new(track.x + track.w / 3.0, y);
+    for ev in [Event::down(start, 0.0), Event::moved(third, 0.1), Event::up(third, 0.2)] {
+        run(&mut doc, ev);
+    }
+    assert_eq!(x(&doc), 0.25);
+    assert!(drawn(&doc).snapshot().contains("\"2\""), "the readout says the step, not a fraction of it");
+
+    // One notch of the wheel is one step, not a hundredth rounded back.
+    run(&mut doc, Event::scroll(third, 0.0, 1.0, 0.3));
+    assert!(x(&doc) == 0.5 || x(&doc) == 0.0, "a notch moved it to {}", x(&doc));
+}

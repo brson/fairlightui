@@ -1,0 +1,34 @@
+// One glyph, `px` square: a Lucide icon by `name`, or, when `is_emoji`, the
+// emoji `char` drawn by the emoji face to fill the same box.
+//
+//     glyph { name = "rocket"; px = 48px; tone = ink; weight = 2 }
+//     glyph { is_emoji; char = "\u{1F680}"; px = 48px; tone = ink }
+//
+// `tone` is its finish and `cut` its elevation, so a negative one engraves it
+// into whatever it sits on. `weight` is the icon's line: grid units, or a
+// length for pixels; an emoji has no line.
+
+props {
+  is_emoji = false
+  name = "rocket"
+  char = "\u{1F680}"
+  px = 48px
+  tone = theme.text_label
+  cut = 0px
+  weight = 2
+}
+
+scene {
+  size = (48px, 48px)
+
+  if is_emoji {
+    // Twemoji draws a little under an em, so the type size is the box's to
+    // fill it.
+    text {
+      content = char; w = px; h = px; size = px; face = emoji
+      align = center; valign = center; finish = tone; elevation = cut
+    }
+  } else {
+    icon { name = name; size = px; weight = weight; finish = tone; elevation = cut }
+  }
+}

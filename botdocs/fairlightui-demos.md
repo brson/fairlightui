@@ -97,7 +97,7 @@ Five worked examples:
   after each frame, measures the paragraph the document drew -- found by its
   id, so its font, width and cap are said once -- and writes the line count
   and widths into the document's model. Its unit tests run with the suite.
-- **`examples/glyphs.rs`** -- the two bundled glyph libraries: every Lucide
+- **`examples/glyphs/`** -- the two bundled glyph libraries: every Lucide
   icon (`fairlightui-icons`) and every Twemoji emoji (the emoji face in
   `fairlightui-text`) in a paged grid, with the selected one drawn large, at
   12 to 48 pixels, and in four finishes -- paint, lit, gold, engraved -- plus
@@ -106,7 +106,11 @@ Five worked examples:
   Icons take a stroke weight in grid units or in pixels. `GLYPHS_TAB=emoji`,
   `GLYPHS_PAGE=3`, `GLYPHS_PICK=settings` (or a code point in hex, `1f680`)
   and `GLYPHS_FINISH=3` pick the starting state for `--png`. Why these two
-  libraries is `botdocs/report-icons-and-emoji.md`.
+  libraries is `botdocs/report-icons-and-emoji.md`. `glyphs.fui` draws it,
+  with the `icon` element for the icons and a `glyph.fui` of its own that is
+  an icon or an emoji; `main.rs` lists the libraries, writing the page on show
+  and the picked glyph into the model before each frame. Its page slider has
+  `steps`, so it stops on pages. Its unit tests run with the suite.
 - **`examples/mixer/`** -- four channel strips and a master bus, with the
   meters driven by the model rather than by the clock. `mixer.fui` is the
   whole of the UI, with `uilib/button.fui` for its buttons, and owns the

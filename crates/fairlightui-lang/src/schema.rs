@@ -94,6 +94,7 @@ props! {
     Level = "level",
     Lines = "lines",
     Margin = "margin",
+    Name = "name",
     Overflow = "overflow",
     Marks = "marks",
     Material = "material",
@@ -112,6 +113,7 @@ props! {
     Radius = "radius",
     Range = "range",
     Readout = "readout",
+    Steps = "steps",
     Relief = "relief",
     Right = "right",
     Role = "role",
@@ -386,6 +388,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
     prop(Prop::Label, Want::Str, Default_::None),
     prop(Prop::Readout, Want::Str, Default_::None),
+    prop(Prop::Steps, Want::Ratio, Default_::None),
     prop(Prop::Travel, Want::Travel, Default_::None),
     prop(Prop::Wheel, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::Strokable, Want::Bool, Default_::Bool(false)),
@@ -567,6 +570,17 @@ pub const ELEMENTS: &[ElementSpec] = &[
         ],
         &[prop(Prop::Size, Want::Length, Default_::Length(9.0))],
     ),
+    element(
+        "icon",
+        Reads::Only(&[Prop::Size, Prop::Finish, Prop::Elevation, Prop::Profile, Prop::Dim]),
+        &[
+            prop(Prop::Name, Want::Str, Default_::Required { say: "needs a `name`", because: "the name is which of the Lucide icons it draws" }),
+            // A bare number is grid units, of the icon's 24; a length is
+            // pixels whatever size it is drawn. The element tells them apart.
+            prop(Prop::Weight, Want::Payload, Default_::None),
+        ],
+        &[prop(Prop::Size, Want::Length, Default_::Length(24.0))],
+    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -738,7 +752,8 @@ mod tests {
     fn literal(p: &PropSpec) -> &'static str {
         match p.name {
             Prop::D => "\"M 0,0 L 1,1\"",
-            Prop::Lines => "2",
+            Prop::Lines | Prop::Steps => "2",
+            Prop::Name => "\"rocket\"",
             _ => sample(p.want),
         }
     }
@@ -936,7 +951,9 @@ mod tests {
                     continue;
                 }
                 assert!(
-                    matches!(p.name, Prop::Id | Prop::Content | Prop::D | Prop::Data),
+                    // An icon's name is which icon it is; there is no icon to
+                    // draw by default.
+                    matches!(p.name, Prop::Id | Prop::Content | Prop::D | Prop::Data | Prop::Name),
                     "`{}`.`{}` is required; is there really no default?",
                     spec.name,
                     p.name

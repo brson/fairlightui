@@ -71,6 +71,7 @@ pub fn lookup(name: &str) -> Option<Ctor> {
         "stereo_meter" => stereo_meter,
         "button" => button,
         "heading" => heading,
+        "icon" => icon,
         _ => return None,
     })
 }
@@ -90,6 +91,7 @@ pub const ELEMENTS: &[&str] = &[
     "stereo_meter",
     "button",
     "heading",
+    "icon",
 ];
 
 // ---------------------------------------------------------------------------
@@ -292,7 +294,13 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     if let Some(l) = p.opt_str(Prop::Label) {
         sem.label = Some(l);
     }
-    let control = p.control()?;
+    let mut control = p.control()?;
+    // A stepped control's wheel moves it a step: a notch smaller than half a
+    // step would be rounded back to where it was, and the wheel would do
+    // nothing at all.
+    if let Some(n) = steps_of(p)? {
+        control.wheel = 1.0 / (n - 1) as f32;
+    }
     sem.control = control;
     // Interactivity follows from bindability: a control with no `bind`
     // declares no SET_VALUE, so the router will not grab it.
@@ -311,6 +319,24 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
         }
     }
     Ok(sem)
+}
+
+/// How many positions a control stops at, from `steps`: `None` for a
+/// continuous one, which `steps = 0` also says.
+///
+/// Two or more, whole: a gesture on the control writes only `k / (steps - 1)`,
+/// so a slider over 34 pages stops on each page and nowhere between.
+pub fn steps_of(p: &Props) -> Result<Option<u32>, Diag> {
+    match p.opt_f32(Prop::Steps) {
+        None => Ok(None),
+        Some(n) if n == 0.0 => Ok(None),
+        Some(n) if n >= 2.0 && n.fract() == 0.0 && n <= u32::MAX as f32 => Ok(Some(n as u32)),
+        Some(n) => Err(Diag::new(
+            p.span_of(Prop::Steps).unwrap_or(p.span),
+            format!("`steps` is how many positions a control stops at, and {n} is not one"),
+        )
+        .note("a whole number, 2 or more; 0 for a control that does not step")),
+    }
 }
 
 fn corners(p: &Props) -> Result<Corners, Diag> {
@@ -757,6 +783,38 @@ fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Resul
     let tracking = p.length(Prop::Tracking);
     fairlightui_widgets::heading(b, text, size, finish, tracking);
     Ok(NodeId(0))
+}
+
+/// One of the Lucide icons, `size` square.
+///
+/// `weight` is the line: a bare number is units of the icon's 24-unit grid,
+/// so the line grows with the icon, and a length is pixels whatever its size.
+/// Lucide's own is 2. The relief is the element's, so an icon engraves into a
+/// panel as text does.
+fn icon(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
+    let name = p.opt_str(Prop::Name).ok_or_else(|| Diag::new(p.span, "`icon` needs a `name`"))?;
+    let span = p.span_of(Prop::Name).unwrap_or(p.span);
+    let icon = fairlightui_icons::get(name.as_str()).ok_or_else(|| {
+        Diag::new(span, format!("there is no icon called `{name}`"))
+            .about("not a Lucide icon")
+            .did_you_mean(name.as_str(), fairlightui_icons::all().iter().map(|i| i.name))
+    })?;
+    let finish = p
+        .opt_finish(Prop::Finish)
+        .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
+    let mut look = fairlightui_icons::Look::new(finish).relief(relief_of(p)?);
+    match p.raw(Prop::Weight) {
+        None => {}
+        Some(Value::Num(w, Unit::None)) => look = look.weight(*w),
+        Some(Value::Num(w, Unit::Px)) => look = look.pixels(*w),
+        Some(_) => {
+            return Err(Diag::new(
+                p.span_of(Prop::Weight).unwrap_or(p.span),
+                "an icon's `weight` is grid units, `2`, or pixels, `1.5px`",
+            ));
+        }
+    }
+    Ok(icon.draw(b, p.length(Prop::Size), &look))
 }
 
 #[cfg(test)]

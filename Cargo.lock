@@ -1371,6 +1371,7 @@ version = "0.1.0"
 dependencies = [
  "bcts",
  "fairlightui-core",
+ "fairlightui-icons",
  "fairlightui-io",
  "fairlightui-test",
  "fairlightui-widgets",

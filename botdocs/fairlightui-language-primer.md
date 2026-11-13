@@ -214,13 +214,15 @@ inherited between them: two surfaces, two finishes, each saying what it is. A
 `elevation`, `profile` and `dim` belong to the box rather than to any one
 surface of it, and work on a path as they do anywhere else.
 
-And eight widgets from `fairlightui-widgets`:
+And eight widgets from `fairlightui-widgets`, and the Lucide icons from
+`fairlightui-icons`:
 
 ```text
 panel   knob   slider   response_slider   meter   stereo_meter   button   heading
+icon
 ```
 
-Those fourteen names are the whole built-in vocabulary; a document adds to it
+Those fifteen names are the whole built-in vocabulary; a document adds to it
 only by `use`, which names a component (§13). Anything else is
 `` `foo` is not an element ``.
 
@@ -234,11 +236,16 @@ only by `use`, which names a component (§13). Anything else is
 
 **Relief** — `elevation` `profile` `dim`
 
-**Semantics** — `role` `label` `readout` `travel` `wheel` `strokable` `id` `bind`
+**Semantics** — `role` `label` `readout` `steps` `travel` `wheel` `strokable` `id` `bind`
 
 `readout` is what a bound control announces as its value: `"30ms"` where it
 would otherwise say the bare position, `0.3`. A widget says its own; a control
 assembled by hand says it here.
+
+`steps` is how many positions a control stops at: a gesture writes only
+`k / (steps - 1)`, so a page slider over 34 pages stops on each and its thumb
+snaps, and one notch of the wheel is one step. Two or more, whole; 0, the
+default, is continuous. `uilib/slider.fui` passes it through.
 
 Understood by *structural elements and drawing leaves*, less two: `text`, `path`
 and `columns` are not rounded rectangles, so `radius` and `border` are not
@@ -283,6 +290,7 @@ error naming the property, and a unit in a bare-number position — `grow = 1px`
 | `stereo_meter` | `label`, `accent`, `left`, `right`, `top_down`, `marks`, `scale` |
 | `button` | `label`; `id` (required), `value`, `alt_value`, `active`, `scale` |
 | `heading` | `content`; `size` (9px), `tracking` (1px), `finish` |
+| `icon` | `name` (required: one of the Lucide icons, `"rocket"`; a name it does not know is an error that suggests the nearest), `size` (24px, the square it fills), `weight` (the line: a bare number is units of the icon's 24-unit grid, Lucide's own is `2`, and a length is pixels whatever the size, `1.5px`), `finish`, `elevation`, `profile`, `dim` |
 
 `text` and `heading` take their string as `content`, and `button` takes its as
 `label`, the same name every other control uses for one.
