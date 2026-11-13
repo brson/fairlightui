@@ -5,14 +5,14 @@
 // moves only when this file does.
 
 lighting {
-  key_azimuth = -25deg
-  key_elevation = 55deg
+  key_azimuth = -45deg
+  key_elevation = 30deg
   key_intensity = 1.0509038
   ambient = 0.14
   exposure = 1.0
   specular = 1.0
   relief = 1.0
-  ao_strength = 0.7
+  ao_strength = 0.0
   ao_radius = 2.3px
   bloom_strength = 0.11
   bloom_threshold = 1.0
@@ -29,9 +29,9 @@ materials {
 }
 
 palette {
-  backdrop = { albedo = #2a2c33, material = backdrop_material }
-  plate = { albedo = #4a4f5a, material = plate_material }
-  ink = { albedo = #9ea3b0, material = ink_material }
+  backdrop = { albedo = #cccccc, material = backdrop_material }
+  plate = { albedo = #dddddd, material = plate_material }
+  ink = { albedo = #666666, material = ink_material }
 }
 
 let depths = [1, 2, 4, 8]
