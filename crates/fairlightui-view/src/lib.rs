@@ -1358,6 +1358,7 @@ mod window {
                     self.app.pointer(self.ui.hover(), self.ui.pressed());
                     let scene = self.app.scene(t, &mut self.metrics);
                     if let Some(insp) = self.inspector.as_mut() {
+                        insp.unit = state.window.scale_factor() as f32;
                         insp.observe(scene.lighting);
                         let (logical, _) = logical(state);
                         let canvas = insp.canvas(logical);

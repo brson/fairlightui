@@ -2936,12 +2936,15 @@ not its corner: a float quotient on the GPU is not correctly rounded, and the
 first version started a block a pixel late wherever `3.0 / 3.0` came out
 under one.
 
-**Only how the scene is drawn changes, never its size or place.** The zoom and
-the display's scaling both apply to the enlargement, so on a 1.5x display a
-zoom of 1 enlarges by 1.5 and the blocks alternate one and two pixels wide.
-Two earlier versions snapped the zoom to whole physical pixels instead, and
-toggling PIXELS then visibly resized the scene everywhere the zoom times the
-display's scale was not already whole. The renderer keeps attachments for two
+**Pixel mode's zoom is physical pixels.** The display's scaling is left out,
+so at 100% one scene pixel is one pixel of the screen and whole zooms give
+square blocks, and on a desktop scaled past 100% the scene is smaller in
+pixel mode than out of it. FIT and the pan limits still work in the canvas's
+logical pixels, so the inspector is told the display's scale every frame.
+Three versions came before this one: two snapped the zoom to whole physical
+pixels, which resized the scene unpredictably on toggling, and one enlarged
+by the zoom times the display's scale, which kept the size but gave blocks
+of uneven width at 1.5x. The renderer keeps attachments for two
 sizes rather than one, since the scene and the sidebar are drawn at different
 sizes every frame.
 

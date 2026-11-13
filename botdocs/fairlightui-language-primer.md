@@ -33,7 +33,7 @@ cargo run -p fairlightui-view -- uilib/button.fui --dump out.flui
 | `--frames N` | exit cleanly after N frames |
 | `--inspector` | open with the control sidebar: the rig, the shading and the zoom (the default) |
 | `--no-inspector` | open without it, and rescale the scene to the window |
-| `--pixels` | draw at 1:1 and enlarge, nearest-neighbour, for counting what a pixel holds; same size as without; `N` in the window |
+| `--pixels` | draw at 1:1 and enlarge, nearest-neighbour, for counting what a pixel holds; the zoom is physical pixels, ignoring display scaling; `N` in the window |
 | `--ui-scale N` | how much room the sidebar's controls take, on top of the display's own scaling |
 | `--layers MASK` | the six shading switches, one character each, 0 for off |
 | `--rig K=V,...` | rig fields by their `lighting` names, e.g. `key_elevation=12deg` |

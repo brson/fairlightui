@@ -20,9 +20,9 @@ when you want it. Glyphs come from outlines rather than an atlas, so a
 zoom adds detail instead of magnifying pixels. PIXELS is the other
 answer: the scene drawn once at 1:1 and each pixel enlarged to a block,
 for counting what an edge or a ramp actually holds at the authored size.
-The zoom and the display's scaling both apply to the enlargement, so the
-scene is the same size either way; where the two multiply to a fraction
-the blocks are of uneven width.
+Its zoom counts physical pixels and leaves the display's scaling out, so
+at 100% one scene pixel is one screen pixel, and on a desktop scaled past
+100% the scene is smaller than it is without.
 
   -/=   zoom out/in one step     0   fit      1   one to one
   Tab   next tab                 S   hide the sidebar

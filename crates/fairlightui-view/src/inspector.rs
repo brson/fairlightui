@@ -506,10 +506,17 @@ pub struct Inspector {
     /// Pixel mode: the scene is drawn at 1:1 and enlarged, nearest-neighbour,
     /// rather than drawn again at the zoom.
     ///
-    /// For counting what one pixel at the authored size holds. Only how the
-    /// scene is drawn changes: the zoom, and so the size and the place it is
-    /// shown at, are the same either way, display scaling included.
+    /// For counting what one pixel at the authored size holds, so the zoom
+    /// counts physical pixels and the display's scaling is left out: at 100%
+    /// one scene pixel is one pixel of the screen, and on a desktop scaled
+    /// past 100% the scene is smaller than it is without.
     pub pixels: bool,
+    /// Physical pixels per logical one, which the host sets every frame.
+    ///
+    /// Only pixel mode needs it outside [`Inspector::fit`], which is handed
+    /// it: there the zoom is in physical pixels, and FIT and the pan limits
+    /// work in logical ones.
+    pub unit: f32,
     /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
     pub shown: bool,
     /// How much bigger than its designed size the sidebar is drawn. See
@@ -530,6 +537,7 @@ impl Default for Inspector {
             zoom: 1.0,
             pan: Point::new(0.0, 0.0),
             pixels: false,
+            unit: 1.0,
             shown: true,
             ui: DEFAULT_UI_SCALE,
             pressed: None,
@@ -585,7 +593,9 @@ impl Inspector {
     ///
     /// `unit` is physical pixels per logical one, so a fit at zoom 1 puts one
     /// scene pixel on one *logical* pixel and the scene is the same size on
-    /// any display. Inspecting physical pixels is what a zoom of 4 is for.
+    /// any display. Inspecting physical pixels is what a zoom of 4 is for --
+    /// or pixel mode, where the zoom is physical pixels and `unit` only
+    /// places the canvas.
     pub fn fit(&self, natural: Size, canvas: Rect, unit: f32) -> Fit {
         let area = Rect::new(
             canvas.x * unit,
@@ -593,8 +603,13 @@ impl Inspector {
             canvas.w * unit,
             canvas.h * unit,
         );
-        let f = Fit::within(natural, area, self.zoom * unit);
+        let f = Fit::within(natural, area, self.scale(unit));
         Fit { dx: f.dx + self.pan.x * unit, dy: f.dy + self.pan.y * unit, ..f }
+    }
+
+    /// Physical pixels per scene pixel.
+    fn scale(&self, unit: f32) -> f32 {
+        if self.pixels { self.zoom } else { self.zoom * unit }
     }
 
     /// The window that holds a scene of this size and the controls beside it.
@@ -661,7 +676,8 @@ impl Inspector {
             ZOOM_OUT => self.zoom_step(false),
             ZOOM_IN => self.zoom_step(true),
             ZOOM_FIT => {
-                self.zoom = Fit::contain(natural, Size::new(canvas.w, canvas.h)).scale;
+                let fit = Fit::contain(natural, Size::new(canvas.w, canvas.h)).scale;
+                self.zoom = if self.pixels { fit * self.unit } else { fit };
                 self.pan = Point::new(0.0, 0.0);
             }
             ZOOM_ONE => {
@@ -711,8 +727,10 @@ impl Inspector {
             let keep = 0.25 * content.min(extent);
             ((content + extent) / 2.0 - keep).max(0.0)
         };
-        let lx = limit(natural.w * self.zoom, canvas.w);
-        let ly = limit(natural.h * self.zoom, canvas.h);
+        // The scene's size on screen, in the canvas's logical pixels.
+        let shown = self.scale(self.unit) / self.unit;
+        let lx = limit(natural.w * shown, canvas.w);
+        let ly = limit(natural.h * shown, canvas.h);
         self.pan = Point::new(self.pan.x.clamp(-lx, lx), self.pan.y.clamp(-ly, ly));
     }
 
@@ -1238,18 +1256,18 @@ mod tests {
     }
 
     #[test]
-    fn pixel_mode_changes_how_the_scene_is_drawn_and_not_where() {
-        // On a 1.5x display, at zooms that are and are not whole pixels.
-        let natural = Size::new(401.0, 200.0);
-        let canvas = Rect::new(0.0, 0.0, 900.0, 421.0);
-        for zoom in [0.5, 1.0, 1.5, 2.0, 2.5, 3.0] {
-            let mut i = Inspector { zoom, pan: Point::new(0.3, -7.0), ..Inspector::default() };
-            let before = i.fit(natural, canvas, 1.5);
-            press(&mut i, PIXELS);
-            assert!(i.pixels);
-            assert_eq!(i.zoom, zoom);
-            assert_eq!(i.fit(natural, canvas, 1.5), before, "at {zoom}");
-        }
+    fn pixel_mode_zooms_in_physical_pixels() {
+        // On a 1.5x display. Without pixel mode a zoom of 1 is a logical
+        // pixel, which is one and a half physical ones; with it, one.
+        let mut i = Inspector { zoom: 2.0, unit: 1.5, ..Inspector::default() };
+        assert_eq!(i.fit(natural(), canvas(), 1.5).scale, 3.0);
+        press(&mut i, PIXELS);
+        assert_eq!(i.zoom, 2.0);
+        assert_eq!(i.fit(natural(), canvas(), 1.5).scale, 2.0);
+        // FIT still fills the canvas, which is in logical pixels.
+        press(&mut i, ZOOM_FIT);
+        let want = Fit::contain(natural(), Size::new(canvas().w, canvas().h)).scale * 1.5;
+        assert_eq!(i.zoom, want);
     }
 
     #[test]
