@@ -319,7 +319,12 @@ fn top_bar(b: Build<'_>, g: &Glyphs) {
                 fairlightui_widgets::button(b, Id::new("next"), "NEXT", false, false, 1.0);
                 let t = g.tab as usize;
                 let pages = g.pages();
-                b.child(Node::new(Style::stack().grow(1.0)), |b| {
+                // A column, not a stack: a stack places what is in it by its
+                // own insets and stretches nothing, so the slider's row was
+                // only as wide as its label and readout, and its track and
+                // the travel the pointer grabs were 0px wide -- a thumb with
+                // nothing to drag.
+                b.child(Node::new(Style::column().grow(1.0)), |b| {
                     fairlightui_widgets::config_slider(
                         b,
                         ConfigSlider {
@@ -601,4 +606,42 @@ fn weights(b: Build<'_>) {
 
 fn main() {
     fairlightui_view::run(Glyphs::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::geom::Point;
+    use fairlightui_core::interact::Event;
+    use fairlightui_core::ui::Ui;
+    use fairlightui_view::App as _;
+
+    fn frame(g: &Glyphs) -> Scene {
+        g.scene(0.0, &mut fairlightui_text::bundled::shaper())
+    }
+
+    /// Run events through the real router, drawing a frame before each.
+    fn gesture(g: &mut Glyphs, ui: &mut Ui, events: &[Event]) {
+        for ev in events {
+            let s = frame(g);
+            for a in ui.event(*ev, &s.display) {
+                g.apply(a);
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_slider_has_a_track_to_drag() {
+        let mut g = Glyphs::default();
+        let s = frame(&g);
+        let e = s.display.semantics.iter().find(|e| e.id == Some(Id::new("page"))).expect("the slider is drawn");
+        assert!(e.rect.w > 100.0, "the page slider's travel is {}px wide", e.rect.w);
+
+        // From the left end to the right end is the first page to the last.
+        let y = e.rect.y + e.rect.h / 2.0;
+        let (from, to) = (Point::new(e.rect.x, y), Point::new(e.rect.x + e.rect.w, y));
+        let mut ui = Ui::new();
+        gesture(&mut g, &mut ui, &[Event::down(from, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
+        assert_eq!(g.page[g.tab as usize], g.pages() - 1);
+    }
 }

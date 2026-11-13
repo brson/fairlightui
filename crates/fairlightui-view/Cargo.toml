@@ -41,3 +41,7 @@ test = true
 [[example]]
 name = "showcase"
 test = true
+
+[[example]]
+name = "glyphs"
+test = true
