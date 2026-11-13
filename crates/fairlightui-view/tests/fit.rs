@@ -259,3 +259,68 @@ fn a_heavier_weight_puts_more_ink_on_the_screen() {
     // ink than regular at this size.
     assert!(black > regular * 1.2, "{regular} {black}");
 }
+
+/// The compressor drawn as the viewer draws it, into a `w` by `h` window
+/// whose whole area is canvas.
+fn placed(r: &mut Renderer, fit: Fit, w: u32, h: u32, pixels: bool) -> fairlightui_gpu::Image {
+    let scene = compressor::scene(0.0);
+    let area = fairlightui_core::geom::Rect::new(0.0, 0.0, w as f32, h as f32);
+    let place = fairlightui_view::Placement::new(natural(), fit, area, pixels);
+    let display = scene.display.fitted(place.drawn);
+    let built = fairlightui_text::atlas::build(&display, &bundled::shaper());
+    let atlas = fairlightui_gpu::GlyphAtlas {
+        curves: built.curves,
+        placements: built
+            .placements
+            .iter()
+            .map(|p| fairlightui_gpu::GlyphPlacement {
+                cmd: p.cmd,
+                origin: p.origin,
+                font_size: p.font_size,
+                bounds: p.bounds,
+                first_curve: p.first_curve,
+                curve_count: p.curve_count,
+                color: p.color,
+            })
+            .collect(),
+    };
+    let frame = Frame {
+        display: &display,
+        materials: &scene.materials,
+        lighting: scene.lighting.scaled(place.drawn.scale),
+        transform: OutputTransform::Sdr,
+        white_scale: 1.0,
+        gamma: 1.0,
+        glyphs: &atlas,
+    };
+    r.render_magnified_to_image(&frame, place.size, place.magnify, w, h)
+}
+
+#[test]
+fn one_to_one_is_the_same_picture_in_any_window_and_in_pixel_mode() {
+    // Bloom is on in the compressor, and bloom is what made the window
+    // matter: its mip chain is built from whatever the scene is drawn into.
+    // Odd margins, so centring lands on a half pixel and has to be rounded.
+    let Some(mut r) = renderer() else {
+        eprintln!("no graphics adapter; skipping");
+        return;
+    };
+    let (nw, nh) = (compressor::WIDTH as u32, compressor::HEIGHT as u32);
+    let alone = placed(&mut r, Fit::IDENTITY, nw, nh, false);
+    for (w, h) in [(nw + 101, nh + 61), (nw + 340, nh + 7)] {
+        let fit = Fit::centred(natural(), Size::new(w as f32, h as f32), 1.0);
+        for pixels in [false, true] {
+            let img = placed(&mut r, fit, w, h, pixels);
+            let (ox, oy) = (fit.dx.round() as u32, fit.dy.round() as u32);
+            for y in 0..nh {
+                for x in 0..nw {
+                    assert_eq!(
+                        img.pixel(x + ox, y + oy),
+                        alone.pixel(x, y),
+                        "at ({x}, {y}) in a {w}x{h} window, pixels {pixels}"
+                    );
+                }
+            }
+        }
+    }
+}

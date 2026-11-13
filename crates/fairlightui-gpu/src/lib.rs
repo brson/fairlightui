@@ -29,6 +29,12 @@ use fairlightui_core::relief::{Profile};
 /// transform.
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// What an [`Image`] is read back from.
+const READBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+mod pixels;
+pub use pixels::Magnify;
+
 /// Glyph outlines the renderer can draw, uploaded once and indexed per glyph.
 ///
 /// Produced by `fairlightui-text`. Kept as a plain slice of quadratics so this
@@ -234,9 +240,12 @@ struct Instance {
 ///
 /// Keyed by size and nothing else, because size is the only thing that decides
 /// their shape: the formats are fixed and the bloom chain's depth is a function
-/// of the dimensions. A resize drops the lot and builds again, which is right —
-/// it happens once per drag frame at worst, and the alternative is a pool that
-/// has to decide when to evict.
+/// of the dimensions. Two sizes are kept, the most recent first, because a host
+/// in pixel mode draws two every frame -- the scene at its natural size and the
+/// sidebar at the window's -- and one slot would rebuild both each time. A
+/// resize still drops the older and builds again, once per drag frame at worst.
+const TARGET_SIZES: usize = 2;
+
 struct Targets {
     size: (u32, u32),
     albedo: wgpu::TextureView,
@@ -892,8 +901,9 @@ pub struct Renderer {
     tex_layout: wgpu::BindGroupLayout,
     globals_bind: wgpu::BindGroup,
     sampler: wgpu::Sampler,
-    /// Last frame's attachments, kept if this frame is the same size.
-    targets: Option<Targets>,
+    /// Recent frames' attachments, most recent first, kept for reuse at the
+    /// same size. At most [`TARGET_SIZES`].
+    targets: Vec<Targets>,
     rect_pipeline: wgpu::RenderPipeline,
     /// The grain pass: the same instances, the same coverage, one attachment.
     ///
@@ -923,6 +933,8 @@ pub struct Renderer {
     bloom_add_pipeline: wgpu::RenderPipeline,
     output_pipelines: Vec<(wgpu::TextureFormat, Compose, wgpu::RenderPipeline)>,
     shader: wgpu::ShaderModule,
+    /// Pixel mode's pipeline and its 1:1 frame. See [`Renderer::render_magnified`].
+    magnify: pixels::Cache,
 }
 
 /// Whether a render replaces what is in the target or composites over it.
@@ -1647,7 +1659,7 @@ impl Renderer {
             std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout);
 
         Renderer {
-            targets: None,
+            targets: Vec::new(),
             device,
             queue,
             globals,
@@ -1678,6 +1690,7 @@ impl Renderer {
             bloom_add_pipeline,
             output_pipelines: Vec::new(),
             shader,
+            magnify: pixels::Cache::default(),
         }
     }
 
@@ -1946,10 +1959,17 @@ impl Renderer {
 
         // Reuse last frame's attachments unless the size moved. See `Targets`
         // for what this is worth, which is most of the frame.
-        if self.targets.as_ref().map(|t| t.size) != Some((width, height)) {
-            self.targets = Some(Targets::build(&self.device, &self.queue, width, height));
+        match self.targets.iter().position(|t| t.size == (width, height)) {
+            Some(i) => {
+                let t = self.targets.remove(i);
+                self.targets.insert(0, t);
+            }
+            None => {
+                self.targets.insert(0, Targets::build(&self.device, &self.queue, width, height));
+                self.targets.truncate(TARGET_SIZES);
+            }
         }
-        let targets = self.targets.as_ref().expect("just built");
+        let targets = &self.targets[0];
         // Whether anything in this frame is brushed decides two things at once:
         // whether the grain pass runs, and whether the deferred pass reads its
         // full-resolution output or a single zero texel. Both are the same
@@ -2286,23 +2306,32 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Image {
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let (texture, view) = self.readback_target(width, height);
+        for (i, frame) in frames.iter().enumerate() {
+            let compose = if i == 0 { Compose::Replace } else { Compose::Over };
+            self.render_composed(frame, &view, READBACK_FORMAT, width, height, compose);
+        }
+        self.read_back(&texture, width, height)
+    }
+
+    /// A texture to render into and then read back.
+    fn readback_target(&self, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("readback"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format,
+            format: READBACK_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        for (i, frame) in frames.iter().enumerate() {
-            let compose = if i == 0 { Compose::Replace } else { Compose::Over };
-            self.render_composed(frame, &view, format, width, height, compose);
-        }
+        (texture, view)
+    }
 
+    /// Copy a [`READBACK_FORMAT`] texture into memory.
+    fn read_back(&self, texture: &wgpu::Texture, width: u32, height: u32) -> Image {
         // Copy rows must be 256-byte aligned.
         let unpadded = width * 4;
         let padded = unpadded.div_ceil(256) * 256;
@@ -2315,7 +2344,7 @@ impl Renderer {
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &texture,
+                texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,

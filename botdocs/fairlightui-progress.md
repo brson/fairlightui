@@ -2922,6 +2922,40 @@ it, copied the gap. `Switch` takes `pressed` now, and `switch.fui` says
 inspector's sidebar switches sink too: the host hands the sidebar the control
 its router has held, as it hands an app the one the scene's router has.
 
+### The viewer has a pixel mode
+
+Every zoom re-rasterizes, which is right for reading a design and wrong for
+asking what one pixel at the authored size holds. PIXELS in the sidebar, `N`
+from the keyboard and `--pixels` on the command line draw the scene once at
+1:1 and enlarge it by whole pixels: `Renderer::render_magnified` renders into
+a texture in the target's own format, then a blit `textureLoad`s one texel per
+block, so the copy is of finished display values and is exact.
+`pixel_mode_is_the_one_to_one_frame_in_whole_pixel_blocks` holds it to the
+1:1 frame pixel for pixel. The block arithmetic is integer: a float quotient
+on the GPU is not correctly rounded, and the first version started a block
+a pixel late wherever `3.0 / 3.0` came out under one.
+
+Its zooms are whole numbers of *physical* pixels, at least 1, so on a 1.5x
+display they are 66.7%, 133%, 200% and so on, and the readout says which.
+Turning it on moves to the nearest, a half going down, and rounds once: the
+first version rounded the logical zoom and then the physical one, both up, and
+250% became 333%.
+
+**And the scene is never drawn into the window directly any more.** Even at
+1:1 with no display scaling, turning PIXELS on visibly changed the picture,
+because the renderer's output depends on its target: bloom builds its mip
+chain from the target's size, so a glow came out differently in a window than
+in a texture of the scene's size -- nearly every pixel of the compressor, by
+up to 39 levels -- and centring in a canvas of odd width put the scene on a
+half pixel, which moved it by up to 205. The viewer now draws the scene into a
+texture of its own extent at a whole-pixel offset and copies it into place
+(`Placement`), so the picture is a property of the scene and the zoom rather
+than the window. `one_to_one_is_the_same_picture_in_any_window_and_in_pixel_mode`
+holds it bit for bit. Only a scene that runs past the canvas, zoomed in or
+panned away, is drawn into a canvas-sized texture instead. The renderer now keeps attachments for two
+sizes rather than one, since pixel mode draws the scene at its own size and
+the sidebar at the window's every frame.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

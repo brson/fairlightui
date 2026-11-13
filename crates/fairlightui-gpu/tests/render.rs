@@ -3174,3 +3174,40 @@ fn an_overlay_edge_is_not_attenuated_twice() {
         assert!(edges > 32, "only {edges} partly covered pixels to check");
     });
 }
+
+#[test]
+fn pixel_mode_is_the_one_to_one_frame_in_whole_pixel_blocks() {
+    // Every target pixel is exactly the frame pixel above it, and the ones the
+    // enlarged frame does not reach are uncovered. A dome, so neighbouring
+    // pixels differ and a block that sampled the wrong texel would show.
+    gpu_test!(r, {
+        let list = one_rect(Color::hex(0x8a8f9a), Relief::dome(6.0));
+        let mats = materials();
+        let empty = Default::default();
+        let frame = Frame {
+            display: &list,
+            materials: &mats,
+            lighting: Lighting::STUDIO,
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: OOTF_UNITY,
+            glyphs: &empty,
+        };
+        let one = r.render_to_image(&frame, W, H);
+        let magnify = fairlightui_gpu::Magnify { scale: 3, origin: (5, -7) };
+        let (tw, th) = (200, 200);
+        let big = r.render_magnified_to_image(&frame, (W, H), magnify, tw, th);
+        for y in 0..th {
+            for x in 0..tw {
+                let sx = (x as i32 - 5).div_euclid(3);
+                let sy = (y as i32 + 7).div_euclid(3);
+                let want = if (0..W as i32).contains(&sx) && (0..H as i32).contains(&sy) {
+                    one.pixel(sx as u32, sy as u32)
+                } else {
+                    [0, 0, 0, 0]
+                };
+                assert_eq!(big.pixel(x, y), want, "at ({x}, {y})");
+            }
+        }
+    });
+}

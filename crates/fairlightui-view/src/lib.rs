@@ -47,7 +47,8 @@ use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_gpu::{best_adapter, surface_choice, Frame, Renderer};
+use fairlightui_core::geom::{Point, Rect};
+use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer};
 
 pub use fairlightui_io::Scene;
 
@@ -168,6 +169,10 @@ pub struct Args {
     /// `FAIRLIGHTUI_UI_SCALE`, which is where a machine-specific answer
     /// belongs, the way `FAIRLIGHTUI_DISPLAY` is.
     pub ui_scale: f32,
+    /// `--pixels`: draw the scene at 1:1 and enlarge it by whole pixels,
+    /// nearest-neighbour, rather than drawing it again at the zoom. See
+    /// [`pixel_fit`].
+    pub pixels: bool,
     /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
     ///
     /// With `--layers`, the reason a look dialled in by hand is reproducible:
@@ -200,6 +205,7 @@ impl Default for Args {
             inspector: None,
             layers: None,
             rig: None,
+            pixels: false,
             ui_scale: inspector::DEFAULT_UI_SCALE,
         }
     }
@@ -233,6 +239,7 @@ impl Args {
                 "--dump" => a.dump = it.next(),
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,
+                "--pixels" => a.pixels = true,
                 "--inspector" => a.inspector = Some(true),
                 "--no-inspector" => a.inspector = Some(false),
                 "--ui-scale" => {
@@ -293,6 +300,76 @@ impl Args {
     }
 }
 
+/// Where a scene lands in pixel mode: `scale` target pixels to each of its
+/// own, centred in `area`, moved by `pan`, on a whole pixel.
+///
+/// Pixel mode draws the scene at 1:1 and enlarges it, so its placement is a
+/// [`Magnify`] and not a fit -- but the router still needs a fit to hit-test
+/// with, and this is the one the enlarged picture actually obeys.
+pub fn pixel_fit(natural: Size, area: Rect, scale: u32, pan: Point) -> Fit {
+    let f = Fit::within(natural, area, scale.max(1) as f32);
+    Fit { dx: (f.dx + pan.x).round(), dy: (f.dy + pan.y).round(), ..f }
+}
+
+/// How a scene is drawn and where the result lands.
+///
+/// **The scene is never drawn into the window directly.** What the renderer
+/// makes of a frame depends on the target it is drawn into and where in it:
+/// bloom halves the target into a mip chain, so its size and the frame's
+/// offset in it change every glow, and the occlusion and relief filters see
+/// the target's edge. Drawn into the window, the same scene came out
+/// differently at every window size and every pan, and pixel mode -- which
+/// draws into a texture of the scene's own size -- disagreed with 1:1.
+///
+/// So the scene is drawn into a texture of its own extent, at a whole-pixel
+/// offset, and copied into place: what it looks like is a property of the
+/// scene and the zoom, not of the window. Only when the scene runs past the
+/// canvas -- zoomed in, or panned partly away -- is the texture the canvas
+/// instead, since the scene's whole extent can then be many times the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    /// Where the picture lands in the target, which is what the router
+    /// hit-tests against. Its offset is whole pixels.
+    pub fit: Fit,
+    /// The fit the display list is drawn at, into a texture of `size`.
+    pub drawn: Fit,
+    pub size: (u32, u32),
+    /// How that texture is copied into the target.
+    pub magnify: Magnify,
+}
+
+impl Placement {
+    /// Place a scene of size `natural` at `fit` in a canvas `area`, all in
+    /// target pixels. In pixel mode `fit` is a [`pixel_fit`].
+    pub fn new(natural: Size, fit: Fit, area: Rect, pixels: bool) -> Placement {
+        let fit = Fit { dx: fit.dx.round(), dy: fit.dy.round(), ..fit };
+        if pixels {
+            let size = (natural.w.ceil().max(1.0) as u32, natural.h.ceil().max(1.0) as u32);
+            let magnify =
+                Magnify { scale: fit.scale as u32, origin: (fit.dx as i32, fit.dy as i32) };
+            return Placement { fit, drawn: Fit::IDENTITY, size, magnify };
+        }
+        let extent = Rect::new(
+            fit.dx,
+            fit.dy,
+            (natural.w * fit.scale).ceil().max(1.0),
+            (natural.h * fit.scale).ceil().max(1.0),
+        );
+        let area = Rect::new(area.x.round(), area.y.round(), area.w.floor(), area.h.floor());
+        let inside = extent.x >= area.x
+            && extent.y >= area.y
+            && extent.max_x() <= area.max_x()
+            && extent.max_y() <= area.max_y();
+        let region = if inside { extent } else { area };
+        Placement {
+            fit,
+            drawn: Fit { scale: fit.scale, dx: fit.dx - region.x, dy: fit.dy - region.y },
+            size: (region.w.max(1.0) as u32, region.h.max(1.0) as u32),
+            magnify: Magnify { scale: 1, origin: (region.x as i32, region.y as i32) },
+        }
+    }
+}
+
 /// Host `app`, parsing this process's arguments.
 ///
 /// The whole of a demo app's `main`.
@@ -348,9 +425,17 @@ pub fn run_with(args: Args, app: impl App + 'static) {
         let natural = scene.display.viewport;
         let (w, h) = args.target(natural);
         // Fit before building the atlas: glyph outlines are placed at the size
-        // they will be drawn, which is what keeps text sharp under zoom.
+        // they will be drawn, which is what keeps text sharp under zoom. In
+        // pixel mode they are drawn at 1:1, and the enlarging comes after.
+        let area = Rect::new(0.0, 0.0, w as f32, h as f32);
         let fit = Fit::contain(natural, Size::new(w as f32, h as f32));
-        let display = scene.display.fitted(fit);
+        let fit = if args.pixels {
+            pixel_fit(natural, area, fit.scale.floor() as u32, Point::new(0.0, 0.0))
+        } else {
+            fit
+        };
+        let place = Placement::new(natural, fit, area, args.pixels);
+        let display = scene.display.fitted(place.drawn);
         let atlas = text::atlas_for(&display);
         let mut r = pollster::block_on(Renderer::new()).expect("no graphics adapter");
         let frame = Frame {
@@ -360,7 +445,7 @@ pub fn run_with(args: Args, app: impl App + 'static) {
             // of a panel, so a PNG is the scene alone -- at the rig the flags
             // describe, which is what makes a look reproducible without a
             // display to dial it in on.
-            lighting: rig_flags.applied(scene.lighting).scaled(fit.scale),
+            lighting: rig_flags.applied(scene.lighting).scaled(place.drawn.scale),
             // A file is not a display, so there is no headroom to spend and
             // nothing to anchor to.
             transform: OutputTransform::Sdr,
@@ -368,7 +453,7 @@ pub fn run_with(args: Args, app: impl App + 'static) {
             gamma: args.gamma,
             glyphs: &atlas,
         };
-        let img = r.render_to_image(&frame, w, h);
+        let img = r.render_magnified_to_image(&frame, place.size, place.magnify, w, h);
         write_png(path, &img).expect("write png");
         println!("wrote {path} ({w}x{h}) from a {}x{} scene", natural.w, natural.h);
         return;
@@ -381,8 +466,12 @@ pub fn run_with(args: Args, app: impl App + 'static) {
     // is a control for it, and it is both: the window opens big enough to show
     // the scene at the zoom that was asked for.
     let inspector = args.inspector.unwrap_or(false).then(|| {
-        let mut insp =
-            Inspector { zoom: args.zoom, ui: args.ui_scale, ..Inspector::default() };
+        let mut insp = Inspector {
+            zoom: args.zoom,
+            pixels: args.pixels,
+            ui: args.ui_scale,
+            ..Inspector::default()
+        };
         rig_flags.seed(&mut insp);
         insp
     });
@@ -563,7 +652,6 @@ mod composite_tests {
 mod window {
     use super::*;
     use std::sync::Arc;
-    use fairlightui_core::geom::{Point, Rect};
     use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
     use fairlightui_core::ui::Ui;
     use fairlightui_text::Shaper;
@@ -1011,6 +1099,7 @@ mod window {
                 "=" | "+" => insp.zoom_step(true),
                 "0" => act(insp, inspector::ZOOM_FIT),
                 "1" => act(insp, inspector::ZOOM_ONE),
+                "n" | "N" => act(insp, inspector::PIXELS),
                 "p" | "P" => act(insp, inspector::PRINT_RIG),
                 // Hiding the sidebar gives the whole window to the scene,
                 // which is what a screenshot of the design wants.
@@ -1281,6 +1370,7 @@ mod window {
                     self.app.pointer(self.ui.hover(), self.ui.pressed());
                     let scene = self.app.scene(t, &mut self.metrics);
                     if let Some(insp) = self.inspector.as_mut() {
+                        insp.set_unit(state.window.scale_factor() as f32);
                         insp.observe(scene.lighting);
                         let (logical, _) = logical(state);
                         let canvas = insp.canvas(logical);
@@ -1309,38 +1399,55 @@ mod window {
                     // how much of the window is canvas. Without one this is
                     // the fit the viewer always had, window-sized and centred.
                     let unit = state.window.scale_factor() as f32;
-                    let (fit, lighting) = match self.inspector.as_ref() {
+                    let (fit, area, lighting, pixels) = match self.inspector.as_ref() {
                         Some(insp) => {
                             let logical = Size::new(target.w / unit, target.h / unit);
+                            let canvas = insp.canvas(logical);
+                            let area = Rect::new(
+                                canvas.x * unit,
+                                canvas.y * unit,
+                                canvas.w * unit,
+                                canvas.h * unit,
+                            );
                             (
-                                insp.fit(self.natural, insp.canvas(logical), unit),
+                                insp.fit(self.natural, canvas, unit),
+                                area,
                                 insp.lighting(),
+                                insp.pixels,
                             )
                         }
-                        None => (
-                            Fit::contain(self.natural, target),
-                            self.rig_flags.applied(scene.lighting),
-                        ),
+                        None => {
+                            let area = Rect::new(0.0, 0.0, target.w, target.h);
+                            let fit = Fit::contain(self.natural, target);
+                            let fit = if self.args.pixels {
+                                let scale = fit.scale.floor() as u32;
+                                pixel_fit(self.natural, area, scale, Point::new(0.0, 0.0))
+                            } else {
+                                fit
+                            };
+                            (fit, area, self.rig_flags.applied(scene.lighting), self.args.pixels)
+                        }
                     };
-                    self.ui.set_fit(fit);
+                    let place = Placement::new(self.natural, fit, area, pixels);
+                    self.ui.set_fit(place.fit);
                     state.last = Some(scene.display.clone());
-                    let display = scene.display.fitted(fit);
+                    let display = scene.display.fitted(place.drawn);
                     let atlas = text::atlas_for(&display);
                     let frame = Frame {
                         display: &display,
                         materials: &scene.materials,
-                        lighting: lighting.scaled(fit.scale),
+                        lighting: lighting.scaled(place.drawn.scale),
                         transform: state.present.transform,
                         white_scale: state.present.white_scale,
                         gamma: self.args.gamma,
                         glyphs: &atlas,
                     };
-                    state.renderer.render(
+                    state.renderer.render_magnified(
                         &frame,
+                        place.size,
+                        place.magnify,
                         &view,
                         state.config.format,
-                        state.config.width,
-                        state.config.height,
                     );
                     // The sidebar, over the top. Laid out in logical pixels
                     // and drawn at the display's scale, which is the whole of
