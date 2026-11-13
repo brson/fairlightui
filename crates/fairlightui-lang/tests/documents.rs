@@ -1264,6 +1264,7 @@ fn the_shading_row_switches_the_rig_the_showcase_declares() {
     toggle(&mut doc, &mut ui, 5);
     let s = scene(&doc, 0.0);
     assert_eq!(s.lighting.ao_strength, 0.0);
+    assert_eq!(s.lighting.shadow_strength, 0.0, "the AO switch left the shadows on");
     assert_eq!(s.lighting.bloom_strength, 0.0);
     assert!(said(&s, "2 layers off"), "the caption should count them");
 
@@ -1332,7 +1333,7 @@ type RigField = (&'static str, fn(&fairlightui_core::lighting::Lighting) -> f32)
 
 #[test]
 fn every_field_of_the_rig_is_on_a_slider() {
-    // The RIG page is twelve `slider`s bound to twelve slots the `lighting`
+    // The RIG page is fourteen `slider`s bound to fourteen slots the `lighting`
     // block reads. Nothing on it is a rig control in the sense of a widget that
     // knows about light, which is the claim worth pinning: drag each one and
     // the field it names moves, and nothing else does.
@@ -1340,10 +1341,19 @@ fn every_field_of_the_rig_is_on_a_slider() {
     let mut ui = Ui::new();
     turn_to(&mut doc, &mut ui, 4);
 
+    // The two added with the soft shadows open at the studio rig's values, as
+    // every other slot does; the model holds them as fractions of their range.
+    let opened = scene(&doc, 0.0).lighting;
+    let studio = fairlightui_core::lighting::Lighting::STUDIO;
+    assert!((opened.key_softness_deg - studio.key_softness_deg).abs() < 0.01, "{}", opened.key_softness_deg);
+    assert_eq!(opened.shadow_strength, studio.shadow_strength);
+
     // Every slider, and the field it should move. `az` and `elev` have their
-    // own test; these are the ten magnitudes.
-    let fields: [RigField; 10] = [
+    // own test; these are the twelve magnitudes.
+    let fields: [RigField; 12] = [
         ("key_i", |l| l.key_intensity),
+        ("soft_i", |l| l.key_softness_deg),
+        ("shadow_i", |l| l.shadow_strength),
         ("amb_i", |l| l.ambient),
         ("exposure", |l| l.exposure),
         ("spec_i", |l| l.specular),

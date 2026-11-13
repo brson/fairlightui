@@ -1236,8 +1236,7 @@ opens in the viewer on its own.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that
-drives twelve of the fourteen numeric lighting fields from sliders, all but
-`key_softness` and `shadow_strength`. Its groups are
+drives the fourteen numeric lighting fields from sliders. Its groups are
 `uilib/cell.fui`, placed by `w` or `grow`, and its waveform is written into the
 model by the Rust beside it, which is all of the example that is Rust.
 

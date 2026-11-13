@@ -61,10 +61,15 @@
 lighting {
   key_azimuth = lerp(-180deg, 180deg, model.az); key_elevation = lerp(10deg, 90deg, model.elev)
   key_intensity = if model.key { lerp(0, 2, model.key_i) } else { 0 }
+  key_softness = lerp(0deg, 30deg, model.soft_i)
   ambient = if model.amb { lerp(0, 0.5, model.amb_i) } else { 0 }
   specular = if model.spec { lerp(0, 2, model.spec_i) } else { 0 }
   relief = if model.relief { lerp(0, 2, model.relief_i) } else { 0 }
   ao_strength = if model.ao { lerp(0, 1.5, model.ao_i) } else { 0 }
+  // The AO switch takes the key's shadows out with the ambient's darkening,
+  // as the viewer's sidebar does: both are occlusion, and with only one gone
+  // the switch would answer half the question it asks.
+  shadow_strength = if model.ao { model.shadow_i } else { 0 }
   bloom_strength = if model.bloom { lerp(0, 0.5, model.bloom_i) } else { 0 }
   ao_radius = lerp(0px, 8px, model.ao_r); bloom_threshold = lerp(0, 2, model.bloom_t)
   bloom_radius = lerp(0px, 48px, model.bloom_r); exposure = lerp(0, 2, model.exposure)
@@ -119,6 +124,8 @@ model {
   az = 0.4306
   elev = 0.5625
   key_i = 0.5255
+  soft_i = 0.1333
+  shadow_i = 0.7
   amb_i = 0.28
   exposure = 0.5
   spec_i = 0.5
@@ -148,6 +155,8 @@ model {
 // -25 degrees, of -180 .. 180
 //  55 degrees, of  10 .. 90
 //  1.05x, of 0 .. 2
+//   4 degrees, of 0 .. 30
+//  0.7x,  of 0 .. 1
 //  14%,   of 0 .. 50
 //  1.0x,  of 0 .. 2
 //  1.0x,  of 0 .. 2
@@ -161,7 +170,7 @@ let pages = ("SHAPES", "SURFACE", "LAYOUT", "CONTROLS", "RIG")
 
 // One switch per layer of the shading chain, with what it does, so the row can
 // say what is missing rather than only which button is up.
-let layers = ({ slot = "key", name = "KEY", does = "the directional light" }, { slot = "amb", name = "AMB", does = "the fill that stops a face going black" }, { slot = "spec", name = "SPEC", does = "the sheen every dielectric has" }, { slot = "relief", name = "RELIEF", does = "normals from the elevation field" }, { slot = "ao", name = "AO", does = "occlusion in the creases" }, { slot = "bloom", name = "BLOOM", does = "glow past diffuse white" })
+let layers = ({ slot = "key", name = "KEY", does = "the directional light" }, { slot = "amb", name = "AMB", does = "the fill that stops a face going black" }, { slot = "spec", name = "SPEC", does = "the sheen every dielectric has" }, { slot = "relief", name = "RELIEF", does = "normals from the elevation field" }, { slot = "ao", name = "AO", does = "occlusion in the creases, and the key's shadows" }, { slot = "bloom", name = "BLOOM", does = "glow past diffuse white" })
 
 // How many are off, which a document counts the only way it can: there is no
 // fold, so the six are added up as written.
@@ -949,6 +958,16 @@ scene {
                       id = key_i; slot = model.key_i
                       label = "LEVEL"; unit = "x"
                       range = 0 .. 2
+                    }
+                    lib_slider {
+                      id = soft_i; slot = model.soft_i
+                      label = "SOFT"; unit = "deg"
+                      range = 0 .. 30
+                    }
+                    lib_slider {
+                      id = shadow_i; slot = model.shadow_i
+                      label = "SHADOW"; unit = "x"
+                      range = 0 .. 1
                     }
                     stack { grow = 1 }
                     // Raking is what makes relief read, and the
