@@ -51,7 +51,7 @@ theme {
   knob_surface = { albedo = #424648, material = my_anodised_aluminium }
   text_label = { albedo = #9898a8, material = my_satin_paint }
   text_on_lit = { albedo = #343434, material = my_satin_paint }
-  accent_input = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 1.4, material = my_lens }
+  accent_input = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = my_lens }
   accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = my_lens }
   accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = my_lens }
 }
