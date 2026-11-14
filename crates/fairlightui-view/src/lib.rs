@@ -104,6 +104,9 @@ pub struct Args {
     pub scene: Option<String>,
     pub png: Option<String>,
     pub dump: Option<String>,
+    /// `--check`: load the scene, build one frame, say what is wrong with it
+    /// and exit, non-zero if anything was. No window and no GPU.
+    pub check: bool,
     pub caps: bool,
     /// Multiple of the scene's natural size. Ignored when `size` is given.
     pub zoom: f32,
@@ -195,6 +198,7 @@ impl Default for Args {
             scene: None,
             png: None,
             dump: None,
+            check: false,
             caps: false,
             zoom: DEFAULT_ZOOM,
             size: None,
@@ -213,9 +217,13 @@ impl Default for Args {
 
 impl Args {
     /// Parse this process's arguments, printing `prelude` then [`FLAGS`] and
-    /// exiting on `--help`.
+    /// exiting on `--help`, and exiting with what was wrong on a flag that
+    /// cannot be read.
     pub fn parse(prelude: &str) -> Args {
-        let mut a = Args::parse_from(std::env::args().skip(1), prelude);
+        let mut a = Args::parse_from(std::env::args().skip(1), prelude).unwrap_or_else(|e| {
+            eprintln!("{e}\n\n{FLAGS}");
+            std::process::exit(2);
+        });
         // The flag wins; the variable is the standing preference behind it.
         if a.display.is_none() {
             a.display = std::env::var("FAIRLIGHTUI_DISPLAY").ok().filter(|s| !s.is_empty());
@@ -230,50 +238,64 @@ impl Args {
         a
     }
 
-    pub fn parse_from(args: impl IntoIterator<Item = String>, prelude: &str) -> Args {
+    /// Parse `args`, refusing a flag whose value is missing or unreadable.
+    ///
+    /// Refused rather than skipped, because a skipped flag does something
+    /// else instead: `--dump` given last, with no file, used to leave the
+    /// dump unasked for, and the viewer opened a window. A value that reads
+    /// but is out of range -- a zoom of 0 -- is still ignored, since that is a
+    /// window that would collapse rather than an instruction lost.
+    pub fn parse_from(args: impl IntoIterator<Item = String>, prelude: &str) -> Result<Args, String> {
         let mut a = Args::default();
         let mut it = args.into_iter();
+        // The next argument as `flag`'s value. One that is itself a flag is
+        // the value having been left out, not a file named `--caps`.
+        fn value(flag: &str, it: &mut impl Iterator<Item = String>) -> Result<String, String> {
+            match it.next() {
+                Some(v) if !v.starts_with("--") => Ok(v),
+                _ => Err(format!("`{flag}` needs a value")),
+            }
+        }
+        fn number<T: std::str::FromStr>(flag: &str, it: &mut impl Iterator<Item = String>) -> Result<T, String> {
+            let v = value(flag, it)?;
+            v.parse().map_err(|_| format!("`{flag}` takes a number, and `{v}` is not one"))
+        }
         while let Some(arg) = it.next() {
             match arg.as_str() {
-                "--png" => a.png = it.next(),
-                "--dump" => a.dump = it.next(),
+                "--png" => a.png = Some(value(&arg, &mut it)?),
+                "--dump" => a.dump = Some(value(&arg, &mut it)?),
+                "--check" => a.check = true,
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,
                 "--pixels" => a.pixels = true,
                 "--inspector" => a.inspector = Some(true),
                 "--no-inspector" => a.inspector = Some(false),
                 "--ui-scale" => {
-                    if let Some(v) = it.next().and_then(|v| v.parse::<f32>().ok())
-                        && v > 0.0
-                    {
+                    let v: f32 = number(&arg, &mut it)?;
+                    if v > 0.0 {
                         a.ui_scale = v;
                     }
                 }
-                "--layers" => a.layers = it.next(),
-                "--rig" => a.rig = it.next(),
+                "--layers" => a.layers = Some(value(&arg, &mut it)?),
+                "--rig" => a.rig = Some(value(&arg, &mut it)?),
                 "--gamma" => {
-                    if let Some(g) = it.next().and_then(|v| v.parse::<f32>().ok())
-                        && g > 0.0
-                    {
+                    let g: f32 = number(&arg, &mut it)?;
+                    if g > 0.0 {
                         a.gamma = g;
                     }
                 }
-                "--display" => a.display = it.next(),
-                "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
+                "--display" => a.display = Some(value(&arg, &mut it)?),
+                "--frames" => a.frames = Some(number(&arg, &mut it)?),
                 "--zoom" => {
-                    if let Some(z) = it.next().and_then(|v| v.parse::<f32>().ok())
-                        && z > 0.0
-                    {
+                    let z: f32 = number(&arg, &mut it)?;
+                    if z > 0.0 {
                         a.zoom = z;
                     }
                 }
                 "--size" => {
-                    if let Some(s) = it.next()
-                        && let Some((w, h)) = s.split_once('x')
-                        && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
-                    {
-                        a.size = Some((w, h));
-                    }
+                    let s = value(&arg, &mut it)?;
+                    let wh = s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                    a.size = Some(wh.ok_or_else(|| format!("`--size` takes WIDTHxHEIGHT, and `{s}` is not that"))?);
                 }
                 "-h" | "--help" => {
                     if !prelude.is_empty() {
@@ -282,10 +304,11 @@ impl Args {
                     println!("{FLAGS}");
                     std::process::exit(0);
                 }
+                other if other.starts_with("--") => return Err(format!("no flag `{other}`")),
                 other => a.scene = Some(other.to_string()),
             }
         }
-        a
+        Ok(a)
     }
 
     /// The target size for a scene of natural size `natural`.
@@ -401,6 +424,13 @@ pub fn run_with(args: Args, app: impl App + 'static) {
         RigFlags::parse(args.layers.as_deref(), args.rig.as_deref());
     for line in complaints {
         eprintln!("{line}");
+    }
+
+    // A host's own scene has nothing to load, so checking it is building one
+    // frame: whatever is wrong with it, the app says as it does every frame.
+    if args.check {
+        app.scene(0.0, &mut metrics);
+        return;
     }
 
     if let Some(path) = &args.dump {

@@ -11,7 +11,60 @@ use fairlightui_view::{App, Args};
 use rmx::tempfile;
 
 fn args(list: &[&str]) -> Args {
+    try_args(list).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn try_args(list: &[&str]) -> Result<Args, String> {
     Args::parse_from(list.iter().map(|s| s.to_string()), "")
+}
+
+#[test]
+fn a_flag_without_its_value_is_refused_rather_than_skipped() {
+    // `--dump` last, with no file, used to leave the dump unasked for, and the
+    // viewer opened a window instead of writing one.
+    for flag in ["--png", "--dump", "--layers", "--rig", "--display", "--zoom", "--size", "--frames", "--gamma", "--ui-scale"] {
+        let e = try_args(&["panel.fui", flag]).err().unwrap_or_else(|| panic!("`{flag}` with nothing after it"));
+        assert!(e.contains(flag) && e.contains("needs a value"), "{e}");
+        // And another flag where its value should be is the same mistake.
+        let e = try_args(&[flag, "--caps"]).err().unwrap_or_else(|| panic!("`{flag} --caps`"));
+        assert!(e.contains("needs a value"), "{e}");
+    }
+}
+
+#[test]
+fn a_value_that_does_not_read_is_refused_and_one_out_of_range_ignored() {
+    let e = try_args(&["--zoom", "big"]).err().expect("a zoom that is not a number");
+    assert!(e.contains("`big` is not one"), "{e}");
+    let e = try_args(&["--size", "100by50"]).err().expect("a size that is not WxH");
+    assert!(e.contains("WIDTHxHEIGHT"), "{e}");
+    // A negative number is a value, not a flag.
+    assert_eq!(args(&["--zoom", "-2"]).zoom, args(&[]).zoom);
+}
+
+#[test]
+fn an_unknown_flag_is_refused_rather_than_opened_as_a_file() {
+    let e = try_args(&["--chek", "panel.fui"]).err().expect("a misspelt flag");
+    assert!(e.contains("no flag `--chek`"), "{e}");
+    assert!(args(&["--check", "panel.fui"]).check);
+}
+
+#[test]
+fn check_says_what_is_wrong_with_a_document_and_nothing_about_a_good_one() {
+    use fairlightui_view::document::check;
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let good = dir.path().join("good.fui");
+    std::fs::write(&good, "scene { size = (10px, 10px); finish = theme.bg_panel }").unwrap();
+    assert_eq!(check(&good), Vec::<String>::new());
+    // Found loading it.
+    let broken = dir.path().join("broken.fui");
+    std::fs::write(&broken, "scene { size = (10px, 10px)").unwrap();
+    assert_eq!(check(&broken).len(), 1);
+    // Found only by building a frame, which is why `--check` builds one.
+    let wrong = dir.path().join("wrong.fui");
+    std::fs::write(&wrong, "palette { p = { albedo = #202020 } }\nscene { size = (10px, 10px); stack { size = 4px; finish = p * \"x\" } }").unwrap();
+    let said = check(&wrong);
+    assert!(!said.is_empty(), "a frame that cannot be built passed");
+    assert!(!check(&dir.path().join("missing.fui")).is_empty());
 }
 
 #[test]

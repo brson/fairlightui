@@ -166,6 +166,26 @@ impl DocumentApp {
     }
 }
 
+/// Everything wrong with the document at `path`, for `--check`: whatever
+/// stops it loading, or else every warning loading it and building its first
+/// frame raised, and that frame's error if it had one. Empty when it is fine.
+///
+/// The first frame and not only the load, because most of what a document
+/// can get wrong -- a finish of the wrong kind, a component given a prop it
+/// cannot use -- is found evaluating it.
+pub fn check(path: &std::path::Path) -> Vec<String> {
+    let doc = match Document::open(path) {
+        Ok(doc) => doc,
+        Err(e) => return vec![e],
+    };
+    let mut said = doc.take_warnings();
+    let mut hosted = Hosted::new(doc);
+    hosted.frame(0.0, &mut fairlightui_text::bundled::shaper());
+    said.extend(hosted.doc.take_warnings());
+    said.extend(hosted.error());
+    said
+}
+
 impl App for DocumentApp {
     fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
         self.reload_if_changed();

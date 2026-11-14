@@ -42,5 +42,6 @@ A scene file is re-read every frame, so rewriting it while the viewer is
 open is a working hot reload. It is a picture and not a program: nothing
 in it responds to a click, because there is no model behind it.
 
-The PNG path needs no display server, so it works over ssh and in CI.
+The PNG path needs no display server, so it works over ssh and in CI,
+and neither does --check, which only says whether a file is fine.
 Escape or closing the window exits.

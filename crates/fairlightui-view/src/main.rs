@@ -15,11 +15,35 @@
 use fairlightui_view::document::DocumentApp;
 use fairlightui_view::{Args, FLAGS, SceneFile};
 
+/// `--check` on a file: say what is wrong with it, or that nothing is, and
+/// return the exit status. Neither kind of file needs a window or a GPU.
+fn check(path: &str) -> i32 {
+    let said = if path.ends_with(".fui") {
+        fairlightui_view::document::check(std::path::Path::new(path))
+    } else {
+        fairlightui_io::read(path).err().map(|e| format!("{path}: {e}\n")).into_iter().collect()
+    };
+    for s in &said {
+        eprint!("{s}");
+    }
+    if said.is_empty() {
+        println!("{path}: fine");
+        0
+    } else {
+        1
+    }
+}
+
 fn main() {
     let mut args = Args::parse(include_str!("usage.txt"));
     // The viewer is the host the sidebar was built for, so it is on unless
     // asked otherwise. Every other host built on `run_with` leaves it off.
     args.inspector.get_or_insert(true);
+    if args.check
+        && let Some(path) = &args.scene
+    {
+        std::process::exit(check(path));
+    }
     match args.scene.take() {
         // `.fui` is what you write, `.flui` is what the renderer eats. One is
         // a document that is evaluated every frame; the other is an already

@@ -2,6 +2,8 @@
   --size WxH        open at exactly this size, overriding --zoom
   --png FILE        render one frame, write a PNG, exit
   --dump FILE       write the scene as a .flui file, exit
+  --check           load the scene and build one frame, say what is wrong with
+                    it and exit, non-zero if anything was; no window, no GPU
   --caps            report the graphics adapters, exit
   --pixels          draw the scene at 1:1 and enlarge it, nearest-neighbour,
                     rather than drawing it again at the zoom; the zoom is in
