@@ -1,0 +1,221 @@
+// Everything the library gives a document: every component in `uilib/`, and
+// every material, theme role and palette entry in the prelude.
+//
+// Nothing here is the file's own. It has no `lighting`, `materials`, `theme`
+// or `palette` block, so what it shows is the prelude as it stands, and an
+// edit to `uilib/prelude.fui` or to a component shows up here on save.
+
+use "../uilib/bar.fui" as lib_bar
+use "../uilib/button.fui" as lib_button
+use "../uilib/cell.fui" as lib_cell
+use "../uilib/heading.fui" as lib_heading
+use "../uilib/knob.fui" as lib_knob
+use "../uilib/meter.fui" as lib_meter
+use "../uilib/panel.fui" as lib_panel
+use "../uilib/response_slider.fui" as lib_response_slider
+use "../uilib/slider.fui" as lib_slider
+use "../uilib/stacked_slider.fui" as lib_stacked_slider
+use "../uilib/stereo_meter.fui" as lib_stereo_meter
+use "../uilib/switch.fui" as lib_switch
+
+model {
+  tab = 0
+  go = 0
+  a = true
+  b = false
+  gain = 0.7
+  drive = 0.35
+  atk = 0.3
+  steps = 0.5
+  level = 0.6
+  response = 0.5
+}
+
+let tabs = ["ONE", "TWO", "THREE"]
+
+// The prelude's table in its own order. A metal's colour is its specular
+// reflectance, so the metals are shown in a light one and the dielectrics in
+// a mid grey, which leaves room for their highlight to read.
+let materials = [
+  { name = "default", albedo = #808080 }
+  { name = "rubber", albedo = #808080 }
+  { name = "matte_plastic", albedo = #808080 }
+  { name = "satin_paint", albedo = #808080 }
+  { name = "anodised_aluminium", albedo = #808080 }
+  { name = "lens", albedo = #808080 }
+  { name = "gloss_lacquer", albedo = #808080 }
+  { name = "glass", albedo = #808080 }
+  { name = "cast_metal", albedo = #c8c8c8 }
+  { name = "bare_aluminium", albedo = #c8c8c8 }
+  { name = "polished_metal", albedo = #c8c8c8 }
+  { name = "brushed_metal", albedo = #c8c8c8 }
+  { name = "turned_metal", albedo = #c8c8c8 }
+]
+
+let roles = [
+  { name = "bg_backdrop", f = theme.bg_backdrop }
+  { name = "bg_inset", f = theme.bg_inset }
+  { name = "bg", f = theme.bg }
+  { name = "bg_panel", f = theme.bg_panel }
+  { name = "knob_surface", f = theme.knob_surface }
+  { name = "text_label", f = theme.text_label }
+  { name = "text_on_lit", f = theme.text_on_lit }
+  { name = "accent_input", f = theme.accent_input }
+  { name = "accent_gr", f = theme.accent_gr }
+  { name = "accent_output", f = theme.accent_output }
+]
+
+let palette = [
+  { name = "steel", f = steel }
+  { name = "aluminium", f = aluminium }
+  { name = "gold", f = gold }
+  { name = "copper", f = copper }
+]
+
+let db_scale = [
+  { text = "0", at = 0 }, { text = "-12", at = 0.25 }, { text = "-24", at = 0.5 }
+  { text = "-48", at = 0.75 }, { text = "-60", at = 1 }
+]
+
+// A row of specimens wears a 6px name beneath each, this wide.
+let chip = 52px
+
+scene {
+  size = (840px, 520px)
+  finish = theme.bg_backdrop
+
+  column {
+    pin = 16px; gap = 12px
+
+    // The controls.
+    row {
+      gap = 10px; h = 170px
+
+      lib_cell {
+        caption = "BUTTON / SWITCH"; w = 220px; gap = 8px
+
+        // Three on one slot are a tab row; the fourth is momentary.
+        lib_bar {
+          for (i, name) in tabs {
+            lib_button { id = tab[i]; slot = model.tab; value = i; label = name }
+          }
+        }
+        lib_button { id = go; slot = model.go; value = model.go + 1; active = false; label = "GO" }
+        row {
+          gap = 6px
+
+          lib_switch { id = a; slot = model.a; value = not model.a; active = model.a; label = "ON" }
+          lib_switch { id = b; slot = model.b; value = not model.b; active = model.b; label = "OFF" }
+        }
+      }
+      lib_cell {
+        caption = "KNOB"; w = 170px; across; gap = 8px; align = center
+
+        lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 56px; range = -60 .. 12 }
+        lib_knob {
+          id = drive; slot = model.drive; label = "DRIVE"; diameter = 56px; range = 0 .. 24
+          accent = theme.accent_gr
+        }
+      }
+      lib_cell {
+        caption = "SLIDERS"; grow = 1; gap = 8px
+
+        lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = 0 .. 100 }
+        lib_slider { id = steps; slot = model.steps; label = "STEP"; range = 0 .. 4; steps = 5 }
+        lib_stacked_slider { id = level; slot = model.level; label = "STACKED SLIDER"; unit = "x"; range = 0 .. 4 }
+        lib_response_slider { id = resp; slot = model.response }
+      }
+      lib_cell {
+        caption = "METERS"; w = 176px; across; gap = 6px
+
+        lib_meter { level = 0.7 }
+        lib_meter { level = 0.35; accent = theme.accent_gr; top_down = true }
+        lib_stereo_meter {
+          grow = 1; label = "OUT"; left = 0.8; right = 0.65
+          accent = theme.accent_output; marks = db_scale
+        }
+      }
+    }
+
+    // What the controls are put in.
+    row {
+      gap = 10px; h = 96px
+
+      lib_cell {
+        caption = "PANEL"; w = 180px; across; gap = 10px
+
+        lib_panel { grow = 1 }
+        lib_panel { inset; grow = 1 }
+      }
+      lib_cell {
+        caption = "BAR"; w = 220px; justify = center
+
+        lib_bar {
+          lib_switch { id = x; slot = model.a; value = not model.a; active = model.a; label = "X" }
+          lib_switch { id = y; slot = model.b; value = not model.b; active = model.b; label = "Y" }
+        }
+      }
+      lib_cell {
+        caption = "HEADING / CELL"; grow = 1; justify = center; align = center
+
+        lib_heading { content = "A HEADING" }
+        lib_heading { content = "LARGER, TRACKED WIDER"; type_size = 12px; tracking = 2px }
+        text { content = "every box on this sheet with a caption is a cell"; size = 7px }
+      }
+    }
+
+    // The prelude's materials, each a dome so it has a highlight to show.
+    lib_cell {
+      caption = "MATERIALS"; h = 86px; across; gap = 3px; justify = center
+
+      for m in materials {
+        column {
+          w = chip; gap = 4px; align = center
+
+          stack {
+            size = (40px, 40px); radius = 20px
+            finish = { albedo = m.albedo, material = m.name }
+            elevation = 4px; profile = dome
+          }
+          text { content = m.name; size = 6px; w = chip; align = center; overflow = elide; shrink = 1 }
+        }
+      }
+    }
+
+    row {
+      gap = 10px; h = 86px
+
+      // The roles, as the components wear them: a raised plate each.
+      lib_cell {
+        caption = "THEME"; grow = 1; across; gap = 3px; justify = center
+
+        for r in roles {
+          column {
+            w = chip; gap = 4px; align = center
+
+            stack {
+              size = (40px, 40px); radius = 4px; finish = r.f
+              elevation = 2px; profile = bevel(2px)
+            }
+            text { content = r.name; size = 6px; w = chip; align = center; overflow = elide; shrink = 1 }
+          }
+        }
+      }
+      lib_cell {
+        caption = "PALETTE"; w = 240px; across; gap = 3px; justify = center
+
+        for p in palette {
+          column {
+            w = chip; gap = 4px; align = center
+
+            stack {
+              size = (40px, 40px); radius = 20px; finish = p.f
+              elevation = 4px; profile = dome
+            }
+            text { content = p.name; size = 6px; w = chip; align = center }
+          }
+        }
+      }
+    }
+  }
+}
