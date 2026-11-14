@@ -158,6 +158,13 @@ impl MaterialTable {
         MaterialId((self.entries.len() - 1) as u8)
     }
 
+    /// Replace the entry at `id`, keeping its id, which is how a later
+    /// definition of a name supersedes an earlier one without moving every
+    /// finish that already refers to it.
+    pub fn set(&mut self, id: MaterialId, m: Material) {
+        self.entries[id.0 as usize] = m;
+    }
+
     pub fn get(&self, id: MaterialId) -> &Material {
         self.entries.get(id.0 as usize).unwrap_or(&self.entries[0])
     }

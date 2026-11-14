@@ -3004,6 +3004,32 @@ which held the old `1/d` fade. The tests that switched occlusion off with
 does both. The ambient term reaching 20px from a 5px step is no longer a
 failure: such a step really hides a few percent of the sky.
 
+### The prelude
+
+What every document starts from is a file now, `uilib/prelude.fui`, rather
+than Rust: the material table, the theme's ten roles, a shared palette of four
+metals, and the rig. It is step 1 of `botdocs/proposal-everything-in-fui.md`.
+It is a module of every document, so it is watched for edits and its mistakes
+name its file, and it is read from disk -- `FAIRLIGHTUI_PRELUDE`, or the
+source tree -- since nothing is embedded yet.
+
+- **A material of an existing name replaces it in place.** It used to be
+  accepted and never used, because lookup took the first entry of a name.
+- **The theme's roles are the prelude's.** `THEME_NAMES` and the Rust mapping
+  are gone; a document's block replaces and may not add, as before.
+- **Elements given no finish follow the theme in force**, so a `theme` block's
+  `text_label` reaches every unstyled `text`, which it did not.
+- **The rig is the prelude's**, and it must give every field, so no value
+  comes from Rust.
+- **`indicator()` is gone**, along with the lens and two numbers it hid. Its
+  uses are written out.
+- **An albedo is held to its ceiling in floats.** It was rounded to a byte to
+  reuse the hex check, so a computed albedo like `#4fc3f7 * 0.15` drifted by a
+  level, which writing indicators out made visible.
+
+`the_prelude_is_the_rust_theme_and_materials_exactly` holds the prelude to the
+Rust values with equality, so this moved no pixel, and goes with the Rust side.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

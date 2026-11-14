@@ -17,7 +17,6 @@ use fairlightui_core::semantics::{Actions, Semantics};
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::relief::{Profile, Relief};
 use fairlightui_core::text::{Font, Overflow, Str, TextSpec};
-use fairlightui_widgets::theme;
 use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
 
 use crate::diag::{Diag, Span};
@@ -438,7 +437,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
 
     let finish = p
         .opt_finish(Prop::Finish)
-        .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
+        .map_or_else(|| p.theme_finish("text_label"), Ok)?;
 
     // `lines` is a cap on wrapped lines, and a cap is only worth having if the
     // reader can tell something was cut: it always ends in an ellipsis.
@@ -628,7 +627,7 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
 
     let finish = p
         .opt_finish(Prop::Finish)
-        .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
+        .map_or_else(|| p.theme_finish("text_label"), Ok)?;
     let mut node = Node::columns(style_of(p, Layout::Stack)?, values, finish);
     node.relief = relief_of(p)?;
     node.semantics = semantics_of(p, bound)?;
@@ -667,7 +666,7 @@ fn control_id(p: &Props) -> Result<fairlightui_core::node::Id, Diag> {
 
 fn knob(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
     let (min_db, max_db) = p.opt_range(Prop::Range).unwrap_or((0.0, 1.0));
-    let accent = p.opt_finish(Prop::Accent).unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
+    let accent = p.opt_finish(Prop::Accent).map_or_else(|| p.theme_finish("accent_input"), Ok)?;
     let value = p.opt_f32(Prop::Value).unwrap_or(bound.value);
     let spec = Knob {
         id: control_id(p)?,
@@ -710,7 +709,7 @@ fn response_slider(
 }
 
 fn meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let accent = p.opt_finish(Prop::Accent).unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT));
+    let accent = p.opt_finish(Prop::Accent).map_or_else(|| p.theme_finish("accent_input"), Ok)?;
     let level = p.ratio(Prop::Level);
     let top_down = p.flag(Prop::TopDown);
     let width = p.length(Prop::Width);
@@ -740,7 +739,7 @@ fn stereo_meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> 
         label: p.text(Prop::Label),
         accent: p
             .opt_finish(Prop::Accent)
-            .unwrap_or_else(|| theme::indicator(theme::ACCENT_INPUT)),
+            .map_or_else(|| p.theme_finish("accent_input"), Ok)?,
         left: p.ratio(Prop::Left),
         right: p.ratio(Prop::Right),
         top_down: p.flag(Prop::TopDown),
@@ -778,7 +777,7 @@ fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Resul
         .ok_or_else(|| Diag::new(p.span, "`heading` needs something to say"))?;
     let finish = p
         .opt_finish(Prop::Finish)
-        .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
+        .map_or_else(|| p.theme_finish("text_label"), Ok)?;
     let size = p.length(Prop::Size);
     let tracking = p.length(Prop::Tracking);
     fairlightui_widgets::heading(b, text, size, finish, tracking);
@@ -801,7 +800,7 @@ fn icon(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<N
     })?;
     let finish = p
         .opt_finish(Prop::Finish)
-        .unwrap_or_else(|| theme::reflective(theme::TEXT_LABEL, theme::material::PAINT));
+        .map_or_else(|| p.theme_finish("text_label"), Ok)?;
     let mut look = fairlightui_icons::Look::new(finish).relief(relief_of(p)?);
     match p.raw(Prop::Weight) {
         None => {}

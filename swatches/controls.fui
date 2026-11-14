@@ -28,9 +28,8 @@ lighting {
 }
 
 // The materials the theme is made of, copied from the standard table under
-// names of this file's own. A standard name cannot be redefined here: the
-// table looks a name up by its first entry, which is the standard one, so a
-// `matte_plastic` written below would be accepted and never used.
+// names of this file's own. A standard name may be redefined too, and then
+// replaces the prelude's for everything that names it.
 materials {
   my_matte_plastic = { roughness = 0.75, metallic = 0, specular = 0.5 }
   my_satin_paint = { roughness = 0.55, metallic = 0, specular = 0.5 }
@@ -42,8 +41,8 @@ materials {
 
 // The theme is what the components read, so this is what restyles them.
 //
-// The three accents are `indicator(colour)` written out, which is a dark
-// window of the hue, a lens, and a lamp behind it at six times diffuse white.
+// The three accents are indicators: a dark window of the hue, a lens, and a
+// lamp behind it, at six times diffuse white in the prelude.
 theme {
   bg_backdrop = { albedo = #27272d, material = my_matte_plastic }
   bg_inset = { albedo = #2b2b31 * 3, material = my_anodised_aluminium }

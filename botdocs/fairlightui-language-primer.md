@@ -117,6 +117,11 @@ let name = expr         // a document-level binding, any number of them
 scene { size = (W, H); … }
 ```
 
+Every document is written over the **prelude**, `uilib/prelude.fui`: its
+materials, its theme, its palette and its rig are what a document starts from
+(§5, §6, §8). It is a file like this one, found at `FAIRLIGHTUI_PRELUDE` or in
+the source tree, and editing it reloads whatever is open.
+
 A second `scene` is an error. A repeated `lighting`, `materials`, `palette`,
 `theme`, `model` or `props` block **merges** into the first, and a name written
 twice takes the last — so a document may set a few rig fields near what they
@@ -352,15 +357,15 @@ brace matcher and would swallow the rest of the file, so the dot is the escape;
 `if c { a } else { b }` is also an expression, and both arms are required.
 
 **The functions, and this list is closed:** `lerp` `clamp` `min` `max` `abs`
-`floor` `round` `sin` `cos` `sqrt` `format` `fixed` `signed` `indicator`
-`fill`. All are arity-checked. `fill(0, 100)` is a list of a hundred zeros,
+`floor` `round` `sin` `cos` `sqrt` `format` `fixed` `signed` `fill`. All are
+arity-checked. `fill(0, 100)` is a list of a hundred zeros,
 which is how a grid's worth of state is declared; the count is a whole number.
 `format` is variadic and concatenates its arguments' display forms, which are
 as short as they can be: `12.0` is `12`. `fixed(v, places)` writes a number
 with that many places whatever it is, so a readout that changes every frame
 keeps its width, and `signed` always writes the sign; a third argument pads
 the whole, sign included, with leading zeros, so `signed(12.34, 1, 6)` is
-`+012.3`. `indicator` takes one colour and gives back a whole finish — §5.
+`+012.3`.
 
 Three names are bound everywhere without being declared. `t` is the time in
 seconds since the host started, and `pressed` and `hovered` are booleans about
@@ -385,7 +390,8 @@ whole.
 { albedo = #3f3f3f }                          paint, and nothing else
 { albedo = #c8c8c8, material = polished_metal }  a colour and what it is made of
 { albedo = #0a0a0a, emission = #4fc3f7 * 6 }  a dark window, a lamp behind it
-indicator(#4fc3f7)                            the window, the lens and the lamp
+{ albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
+                                              an indicator: window, lens and lamp
 { albedo = linear(90deg, #9898a8, #2b2b31) }  paint running from one colour to another
 ```
 
@@ -420,18 +426,20 @@ one differ in exactly one term.
 ```fui
 finish = theme.accent_input            // the accent, lit
 finish = theme.accent_input * 0.35     // the same lamp, turned down
-finish = indicator(#4fc3f7)            // a lamp of your own, at the same drive
-finish = { emission = #4fc3f7 * 6 }    // written out: six times diffuse white
+finish = { emission = #4fc3f7 * 6 }    // six times diffuse white
 ```
 
 The reference drives are 0.5 for a dim or idle indicator, 6 for a lit one, 12
-for an alarm; `indicator()` uses 6 and gives the lens as well, which is what
-makes an idle indicator a dark tinted window rather than a flat colour.
+for an alarm. The prelude's accents are lit at 6 behind a window of 0.15 of
+the hue in `lens`, which is what makes an idle indicator a dark tinted window
+rather than a flat colour; there is no shorthand, so one of your own is that
+record written out.
 
-### The theme namespace, in full
+### The theme namespace, as the prelude declares it
 
 Every entry is a finish, because a theme is a table of surfaces: the panel
-colour and the plastic it is made of are one decision.
+colour and the plastic it is made of are one decision. The prelude's `theme`
+block is what says which roles exist and what they look like.
 
 | name | what it is |
 | --- | --- |
@@ -446,23 +454,34 @@ colour and the plastic it is made of are one decision.
 | `theme.accent_gr` | a `#ff8a65` indicator |
 | `theme.accent_output` | a `#aed581` indicator |
 
-Ten names, and nothing else resolves. An entry's terms are readable —
+Those ten, and nothing else resolves. An entry's terms are readable —
 `theme.knob_surface.albedo` is the colour without the anodising — which is how
-one colour is worn by several materials. Note that the Rust theme's metal
-colours (`BARE_METAL`, `GOLD_METAL`, `COPPER_METAL`, `STEEL_METAL`) are **not**
-in this namespace, and the 0.9 ceiling constrains what a document can write in
-their place. See §6's warning about metals.
+one colour is worn by several materials.
 
 `palette` names your own finishes:
 
 ```fui
 palette {
   chassis = { albedo = #343434, material = matte_plastic }
-  warning = indicator(#ff8a65)
+  warning = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
 }
 ```
 
 Palette entries are evaluated per frame and may read the model.
+
+**The prelude's palette is in every file's scope**, beneath the file's own:
+
+| name | what it is |
+| --- | --- |
+| `steel` | `#c8c8c8`, polished metal |
+| `aluminium` | `#c2c2c2`, bare aluminium |
+| `gold` | `#d8b45a`, polished metal |
+| `copper` | `#c07850`, polished metal |
+
+These are metals, which are not roles and so not in the theme. The measured
+reflectances are brighter than any paint, so these are the closest that pass
+the 0.9 ceiling; see §6's warning about metals. A file's own `steel` shadows
+the prelude's.
 
 **A `theme` block replaces entries of the theme**, for the document and for
 every component it uses:
@@ -470,13 +489,13 @@ every component it uses:
 ```fui
 theme {
   bg_inset = { albedo = #303a48, material = matte_plastic }
-  accent_input = indicator(#ffb74d)
+  accent_input = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
 }
 ```
 
-It replaces and does not add: a name that is not one of the ten is a mistake,
+It replaces and does not add: a name the prelude does not declare is a mistake,
 since a component that asked for `theme.danger` would depend on whoever used it
-having said what that is. An entry not replaced is the built-in one. The block
+having said what that is. An entry not replaced is the prelude's. The block
 binds before the palette, so `chassis = theme.bg_inset` follows it, and an
 entry may read one above it.
 
@@ -485,18 +504,19 @@ outside the file sees it; the theme is shared down the tree, so a component
 asks for `theme.bg_inset` as a *role* and the document it is used in says what
 that role looks like. A component's own `theme` block is for opening it alone
 and is ignored when it is used, as its `lighting` is: one picture has one
-theme. The Rust widgets -- `heading`, `knob`, `button` and the rest built in
-Rust -- read the built-in theme whatever a document says, and so do the
-defaults of the properties that fall back to it: a `text` or `columns` with no
-`finish` is the built-in `text_label`, and a `knob` or `meter` with no `accent`
-the built-in `accent_input`. Name the entry, `finish = theme.text_label`, to
-follow the block.
+theme. An element given nothing to draw in follows the block too: a `text`,
+`columns`, `heading` or `icon` with no `finish` is the theme's `text_label`,
+and a `knob` or `meter` with no `accent` its `accent_input`. The surfaces the
+Rust widgets draw for themselves -- a `knob`'s body, a `panel`'s face -- still
+read the Rust theme until they are components.
 
 ---
 
 ## 6. Materials
 
-A finish's `material` takes a bare name from the table. **The standard table, in full:**
+A finish's `material` takes a bare name from the table, which is the
+prelude's `materials` block and then any of your own. **The prelude's, in
+full:**
 
 | name | roughness | metallic | specular | |
 | --- | --- | --- | --- | --- |
@@ -535,6 +555,12 @@ materials {
 
 An entry is a record, written the way a palette entry is, because that is what
 it is: a named value in a table.
+
+**A name already in the table is replaced where it stands**, so
+`matte_plastic = { … }` restyles every surface made of matte plastic, the
+theme's included. Two files of one document both defining a name is refused,
+since one table serves the whole scene; the prelude is the exception, being
+the thing replaced.
 
 The fields are `roughness`, `metallic`, `specular`, `anisotropy` and `grain`,
 and nothing else. Defaults for an entry you declare are roughness 0.5, metallic
@@ -653,8 +679,9 @@ line were not there.
 | `bloom_radius` | `16px` | how far a glow spreads |
 | `normalize` | *off* | see below |
 
-The block starts from `Lighting::STUDIO` and overrides what it names, so a
-document that omits `lighting` entirely gets the studio rig. `normalize` is the
+The block starts from the prelude's, which gives every field, and overrides
+what it names, so a document that omits `lighting` entirely gets the studio
+rig the prelude spells out. `normalize` is the
 exception: it is an instruction rather than a value, and it happens only if you
 write it.
 

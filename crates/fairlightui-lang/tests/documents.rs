@@ -499,7 +499,7 @@ fn an_emission_hue_on_a_path_is_the_colour_it_glows() {
 fn lit_outline(shape: &str) -> Vec<fairlightui_core::display::Cmd> {
     let src = format!(
         "palette {{\n\
-         \x20   em_ring = indicator(#4fc3f7)\n\
+         \x20   em_ring = {{ albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }}\n\
          }}\n\
          scene {{ size = (40px, 40px)\n{shape}\n}}"
     );
@@ -818,7 +818,7 @@ fn a_palette_names_surfaces_rather_than_colours() {
         r#"
 palette {
     chassis = { albedo = #343434, material = matte_plastic }
-    warning = indicator(#ff8a65)
+    warning = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
 }
 scene {
     size = (100px, 100px)

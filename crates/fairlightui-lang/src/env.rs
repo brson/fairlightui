@@ -4,9 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fairlightui_core::color::Color;
-use fairlightui_core::paint_kind::{Albedo, Emission};
 use fairlightui_core::text::Str;
-use fairlightui_widgets::theme;
 
 use crate::ast::{Expr, ExprKind};
 use crate::diag::{Diag, Span};
@@ -72,10 +70,13 @@ pub struct Env<'a> {
     locals: Vec<(String, Value)>,
     /// Which component instance this is evaluating, if any.
     pub instance: Rc<Instance<'a>>,
-    /// The theme entries the document replaced, which every instance in it
-    /// sees: a component asks for `theme.bg_inset` as a role, and the
-    /// document it is used in says what that role looks like.
+    /// The theme in force: the prelude's entries with the document's
+    /// replacements, which every instance in it sees. A component asks for
+    /// `theme.bg_inset` as a role, and the document it is used in says what
+    /// that role looks like.
     pub theme: Rc<Vec<(String, Value)>>,
+    /// The prelude's palette, in every module's scope beneath its own names.
+    pub shared: Rc<Vec<(String, Value)>>,
 }
 
 /// Where a component instance keeps its state and its ids.
@@ -145,11 +146,19 @@ impl Slot {
 
 impl<'a> Env<'a> {
     pub fn new(model: &'a Model, t: f32) -> Self {
-        Env { model, t, locals: Vec::new(), instance: Rc::new(Instance::default()), theme: Rc::default() }
+        Env {
+            model,
+            t,
+            locals: Vec::new(),
+            instance: Rc::new(Instance::default()),
+            theme: Rc::default(),
+            shared: Rc::default(),
+        }
     }
 
     /// A fresh scope for a component instance: nothing of the caller's is in
-    /// it, bar the model it is all stored in, the clock and the theme.
+    /// it, bar the model it is all stored in, the clock, the theme and the
+    /// prelude's palette.
     pub fn instance(&self, instance: Instance<'a>) -> Self {
         Env {
             model: self.model,
@@ -157,6 +166,7 @@ impl<'a> Env<'a> {
             locals: Vec::new(),
             instance: Rc::new(instance),
             theme: self.theme.clone(),
+            shared: self.shared.clone(),
         }
     }
 
@@ -174,8 +184,14 @@ impl<'a> Env<'a> {
     }
 
     fn lookup(&self, name: &str) -> Option<Value> {
-        // Innermost first, so a `for` binding shadows a document `let`.
-        self.locals.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+        // Innermost first, so a `for` binding shadows a document `let`, and
+        // anything a file binds shadows the prelude's palette.
+        self.locals
+            .iter()
+            .rev()
+            .chain(self.shared.iter().rev())
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
     }
 
     pub fn local_names(&self) -> Vec<String> {
@@ -213,48 +229,10 @@ impl<'a> Env<'a> {
     }
 }
 
-/// Resolve `theme.<name>` against the widget palette.
-///
-/// Every entry is a finish, because a theme is a table of *surfaces*: the
-/// panel colour and the plastic it is made of are one decision, and an accent
-/// is a dark window with a lamp behind it rather than a bright hue. The
-/// pairings are the ones `fairlightui-widgets` already asserts in
-/// `every_theme_colour_has_a_material`.
-fn theme_entry(name: &str) -> Option<Value> {
-    let paint = |a: Albedo, m| Some(Value::Finish(theme::reflective(a, m)));
-    let lamp = |e: Emission| Some(Value::Finish(theme::indicator(e)));
-    match name {
-        "bg_backdrop" => paint(theme::BG_BACKDROP, theme::material::PLASTIC),
-        "bg_inset" => paint(theme::BG_INSET, theme::material::PLASTIC),
-        "bg" => paint(theme::BG, theme::material::PLASTIC),
-        "bg_panel" => paint(theme::BG_PANEL, theme::material::PLASTIC),
-        "knob_surface" => paint(theme::KNOB_SURFACE, theme::material::ANODISED),
-        "text_label" => paint(theme::TEXT_LABEL, theme::material::PAINT),
-        "text_on_lit" => paint(theme::TEXT_ON_LIT, theme::material::PAINT),
-        "accent_input" => lamp(theme::ACCENT_INPUT),
-        "accent_gr" => lamp(theme::ACCENT_GR),
-        "accent_output" => lamp(theme::ACCENT_OUTPUT),
-        _ => None,
-    }
-}
-
-pub const THEME_NAMES: &[&str] = &[
-    "bg_backdrop",
-    "bg_inset",
-    "bg",
-    "bg_panel",
-    "knob_surface",
-    "text_label",
-    "text_on_lit",
-    "accent_input",
-    "accent_gr",
-    "accent_output",
-];
-
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "format",
-    "indicator", "fill", "fixed", "signed",
+    "fill", "fixed", "signed",
 ];
 
 pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
@@ -299,10 +277,8 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                     if let Some((_, v)) = env.theme.iter().find(|(k, _)| k == name) {
                         return Ok(v.clone());
                     }
-                    return theme_entry(name).ok_or_else(|| {
-                        Diag::new(e.span, format!("the theme has no `{name}`"))
-                            .did_you_mean(name, THEME_NAMES.iter().copied())
-                    });
+                    return Err(Diag::new(e.span, format!("the theme has no `{name}`"))
+                        .did_you_mean(name, env.theme.iter().map(|(k, _)| k.as_str())));
                 }
                 if root == "model" && env.lookup("model").is_none() {
                     return env.slot(name).ok_or_else(|| {
@@ -575,22 +551,6 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
         })));
     }
 
-    // An indicator is one decision, so it is one call here as it is in Rust:
-    // the dark tinted window, the lens it is made of, and the light behind it.
-    // Written out it is `{albedo:c * 0.15 material:lens emission:c * 6}`, which
-    // is three numbers to get wrong.
-    if name == "indicator" {
-        let [arg] = args else {
-            return Err(Diag::new(span, "`indicator` takes one colour").note(
-                "`indicator(#4fc3f7)` is a lit window of that hue; scale it to drive it",
-            ));
-        };
-        let Value::Colour(c) = eval(arg, env)? else {
-            return Err(Diag::new(span, "`indicator` takes a colour"));
-        };
-        return Ok(Value::Finish(theme::indicator(Emission { chroma: c, strength: Emission::INDICATOR })));
-    }
-
     // One value, `count` times: how a grid's worth of state is declared
     // without writing out a hundred zeros.
     if name == "fill" {
@@ -734,43 +694,6 @@ mod tests {
     }
 
     #[test]
-    fn every_theme_entry_is_a_whole_surface() {
-        // A theme is a table of surfaces rather than of colours: the panel
-        // colour and the plastic it is made of are one decision, and an accent
-        // is a dark window with a lamp behind it rather than a bright hue.
-        let Value::Finish(panel) = ev("theme.bg_panel") else { panic!("not a finish") };
-        assert_eq!(panel.material, theme::material::PLASTIC);
-        assert!(!panel.emits(), "a panel is not a lamp");
-
-        let Value::Finish(accent) = ev("theme.accent_input") else { panic!("not a finish") };
-        assert_eq!(accent.material, theme::material::LENS);
-        assert!(accent.emits(), "an accent is a lamp");
-        assert!(
-            accent.solid().b < theme::ACCENT_INPUT.chroma.b,
-            "the window should be a tint of the lamp, not the lamp"
-        );
-    }
-
-    #[test]
-    fn scaling_a_finish_turns_its_lamp_down_and_leaves_its_window() {
-        let Value::Finish(full) = ev("theme.accent_input") else { panic!() };
-        let Value::Finish(dim) = ev("theme.accent_input * 0.35") else { panic!() };
-        assert!((dim.emission.b - full.emission.b * 0.35).abs() < 1e-5);
-        assert_eq!(dim.solid(), full.solid(), "the window moved with the lamp");
-        assert_eq!(dim.material, full.material);
-    }
-
-    #[test]
-    fn indicator_is_a_window_and_a_light_from_one_colour() {
-        let Value::Finish(f) = ev("indicator(#4fc3f7)") else { panic!("not a finish") };
-        assert_eq!(f.material, theme::material::LENS);
-        assert!(f.emission.b > 1.0, "not driven: {:?}", f.emission);
-        assert!(f.solid().b < f.emission.b, "the window is not darker than the lamp");
-        // And a colour on its own is not a finish, which is the whole point.
-        assert!(matches!(ev("#4fc3f7"), Value::Colour(_)));
-    }
-
-    #[test]
     fn a_bare_name_survives_for_the_property_to_interpret() {
         assert!(matches!(ev("dome"), Value::Name(n) if &*n == "dome"));
         assert!(matches!(ev("bevel(2px)"), Value::Call(n, _) if &*n == "bevel"));
@@ -780,12 +703,6 @@ mod tests {
     fn interpolation_reads_as_a_legend_would() {
         let Value::Str(s) = ev(r#""{5.0} ms and {0.5}""#) else { panic!() };
         assert_eq!(s.as_str(), "5 ms and 0.5");
-    }
-
-    #[test]
-    fn an_unknown_theme_name_suggests_a_real_one() {
-        let d = err("theme.bg_pannel");
-        assert!(d.helps.iter().any(|h| h.contains("bg_panel")), "{:?}", d.helps);
     }
 
     #[test]

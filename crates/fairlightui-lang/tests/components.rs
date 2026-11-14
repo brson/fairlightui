@@ -147,7 +147,7 @@ scene { size = (80px, 20px); row { counter { id = left }; counter { id = right }
         ("counter.fui", COUNTER),
     ]);
     let mut doc = open(&main);
-    assert_eq!(doc.files().count(), 3, "the counter is loaded once");
+    assert_eq!(doc.files().filter(|f| f.ends_with("counter.fui")).count(), 1, "the counter is loaded once");
     press(&mut doc, "row[1]/right/hit");
     assert_eq!(num(&doc, "row[1]/right/count"), Some(1.0));
     assert_eq!(texts(&doc), ["N0/0", "N0/0", "N0/0", "N1/0"]);

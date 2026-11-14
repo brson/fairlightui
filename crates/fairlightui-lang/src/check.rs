@@ -37,7 +37,7 @@
 
 use crate::ast::{self, Expr, ExprKind, Item};
 use crate::diag::{Diag, Span};
-use crate::env::{FUNCTIONS, THEME_NAMES};
+use crate::env::FUNCTIONS;
 use crate::schema::{self, PropSpec, Want};
 use crate::unit::Unit;
 
@@ -112,6 +112,15 @@ pub struct Scope<'a> {
     /// The document's model slots marked `in`, which nothing inside it may
     /// write.
     inputs: &'a [&'a str],
+    /// The theme's entries, which the prelude declares.
+    theme: &'a [String],
+}
+
+/// What every file can name without declaring it: the prelude's theme
+/// entries and its palette.
+pub struct Shared<'a> {
+    pub theme: &'a [String],
+    pub palette: &'a [String],
 }
 
 impl<'a> Scope<'a> {
@@ -177,13 +186,13 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 && scope.get(root).is_none()
             {
                 if root == "theme" {
-                    return match THEME_NAMES.contains(&name.as_str()) {
+                    return match scope.theme.contains(name) {
                         true => Ty::Finish,
                         false => {
                             out.push(
                                 Diag::new(e.span, format!("the theme has no `{name}`"))
                                     .about("not a theme entry")
-                                    .did_you_mean(name, THEME_NAMES.iter().copied()),
+                                    .did_you_mean(name, scope.theme.iter().map(String::as_str)),
                             );
                             Ty::Unknown
                         }
@@ -299,7 +308,7 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
         }
     };
     match name {
-        "format" | "indicator" => {}
+        "format" => {}
         "fixed" | "signed" => {
             if !(2..=3).contains(&tys.len()) {
                 out.push(
@@ -315,7 +324,6 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
 
     match name {
         "format" | "fixed" | "signed" => Ty::Str,
-        "indicator" => Ty::Finish,
         "fill" => match tys.first() {
             Some(t) => Ty::List(Box::new(t.clone())),
             None => Ty::Unknown,
@@ -752,7 +760,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
 ///
 /// Reporting only: nothing here refuses a frame or drops a property. See §5 of
 /// `botdocs/proposal-static-check.md` for what recovery will do with these.
-pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)]) -> Vec<Diag> {
+pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)], shared: &Shared<'_>) -> Vec<Diag> {
     let mut out = Vec::new();
 
     // The model's slots are typed by the literals they are declared with,
@@ -760,19 +768,23 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)]) -> Vec<Dia
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, ..) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[] };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme };
         let t = synth(&scope, init, &mut out);
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
         ast.model.iter().filter(|(.., f)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme };
+    // The prelude's palette is beneath every file's own names.
+    for name in shared.palette {
+        scope.push(name, Ty::Finish);
+    }
 
     for p in &ast.theme {
-        match THEME_NAMES.contains(&p.name.as_str()) {
+        match shared.theme.contains(&p.name) {
             true => check(&scope, &p.value, &Want::Finish, &p.name, &mut out),
-            false => out.push(crate::doc::unknown_theme_entry(p)),
+            false => out.push(crate::doc::unknown_theme_entry(p, shared.theme)),
         }
     }
     for (name, e) in &ast.palette {
@@ -1077,7 +1089,13 @@ mod tests {
     /// Everything this pass has to say about a document.
     fn found(src: &str) -> Vec<String> {
         let ast = crate::parse::parse(src).unwrap_or_else(|d| panic!("{}", d.render("t.fui", src)));
-        document(&ast, &[]).iter().map(|d| d.render("t.fui", src)).collect()
+        let path = crate::doc::prelude_path();
+        let text = std::fs::read_to_string(&path).expect("the prelude");
+        let pre = crate::parse::parse(&text).expect("the prelude parses");
+        let theme: Vec<String> = pre.theme.iter().map(|p| p.name.clone()).collect();
+        let palette: Vec<String> = pre.palette.iter().map(|(n, _)| n.clone()).collect();
+        let shared = Shared { theme: &theme, palette: &palette };
+        document(&ast, &[], &shared).iter().map(|d| d.render("t.fui", src)).collect()
     }
 
     fn one(src: &str) -> String {

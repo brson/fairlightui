@@ -14,12 +14,11 @@ use fairlightui_core::node::{Dim, Id, Layout, Node, NodeId};
 use fairlightui_core::material::{Grain, Material, MaterialTable};
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
-use fairlightui_widgets::theme;
 
 use crate::ast;
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
-use crate::env::{Env, Instance, Model, Slot, THEME_NAMES, eval};
+use crate::env::{Env, Instance, Model, Slot, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props};
@@ -69,10 +68,35 @@ struct Module {
     defaults: Vec<(String, Value, ast::Flow)>,
 }
 
+/// Where the prelude is read from: `FAIRLIGHTUI_PRELUDE`, or
+/// `uilib/prelude.fui` in the source tree this crate was built from.
+///
+/// The prelude is every document's starting point -- its materials, theme,
+/// palette and rig -- and is a file like any other, read from disk when a
+/// document is opened. Nothing embeds it yet, so a host runs from a checkout
+/// or says where it is.
+pub fn prelude_path() -> PathBuf {
+    match std::env::var_os("FAIRLIGHTUI_PRELUDE") {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../uilib/prelude.fui")),
+    }
+}
+
 /// A parsed document, ready to evaluate.
 pub struct Document {
-    /// The document first, then every component it uses, each once.
+    /// The document first, then every component it uses, each once, then the
+    /// prelude.
     modules: Vec<Module>,
+    /// Which of `modules` is the prelude.
+    prelude: usize,
+    /// The prelude's theme: every role there is, as the prelude says it looks.
+    /// Evaluated once, at load, since the prelude reads neither the model nor
+    /// the clock.
+    prelude_theme: Rc<Vec<(String, Value)>>,
+    /// The prelude's palette, beneath every module's own names.
+    prelude_palette: Rc<Vec<(String, Value)>>,
+    /// The prelude's rig, which the document's `lighting` block overrides.
+    prelude_rig: Lighting,
     /// The module whose code is running, which is the one a warning is in.
     current: Cell<usize>,
     /// Instance slots that were read at their default and not yet stored,
@@ -83,7 +107,7 @@ pub struct Document {
     /// The control under the pointer and the one held down, as the host's
     /// router last said, for `hovered` and `pressed`.
     pointer: Cell<(Option<Id>, Option<Id>)>,
-    /// The standard table plus the document's own. Static, unlike the rig:
+    /// The prelude's table plus the document's own. Static, unlike the rig:
     /// a material id is baked into the display list, so the table is identity
     /// rather than value and there is nothing sensible for a frame to vary.
     materials: MaterialTable,
@@ -144,6 +168,7 @@ impl Document {
         let src = src.into();
         let mut modules = Vec::new();
         load_module(&mut modules, &mut Vec::new(), path, src)?;
+        let prelude = load_prelude(&mut modules)?;
 
         let mut doc = Document {
             modules,
@@ -151,8 +176,14 @@ impl Document {
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
             pointer: Cell::new((None, None)),
-            materials: theme::standard_materials(),
-            lighting: Lighting::STUDIO,
+            prelude,
+            prelude_theme: Rc::default(),
+            prelude_palette: Rc::default(),
+            // Both rigs are set by `prepare` before anything reads them, from
+            // a prelude that must give every field.
+            prelude_rig: Lighting::default(),
+            lighting: Lighting::default(),
+            materials: MaterialTable::new(),
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
             pending: None,
@@ -252,19 +283,23 @@ impl Document {
         let empty = Model::new();
         let env = Env::new(&empty, 0.0);
 
-        // One table for the scene, so every module's materials go in it. A
-        // name two files both define is one of them misnamed.
+        // One table for the scene, so every module's materials go in it, the
+        // prelude's first. A name already in the table is replaced where it
+        // stands, keeping its id: the prelude's `default` replaces the table's
+        // own entry 0, and a document's `matte_plastic` the prelude's. A name
+        // two files other than the prelude both define is one of them
+        // misnamed.
+        let prelude = self.prelude;
         let mut defined: Vec<(String, usize)> = Vec::new();
-        let all: Vec<_> = self
-            .modules
-            .iter()
-            .enumerate()
-            .flat_map(|(mi, m)| m.ast.materials.iter().map(move |x| (mi, x.clone())))
+        let order = std::iter::once(prelude).chain((0..self.modules.len()).filter(|m| *m != prelude));
+        let all: Vec<_> = order
+            .flat_map(|mi| self.modules[mi].ast.materials.iter().map(move |x| (mi, x.clone())))
             .collect();
         for (mi, (name, props, span)) in &all {
             let mi = *mi;
             self.current.set(mi);
-            if let Some((_, other)) = defined.iter().find(|(n, m)| n == name && *m != mi) {
+            let clash = defined.iter().find(|(n, m)| n == name && *m != mi && *m != prelude);
+            if let Some((_, other)) = clash {
                 let d = Diag::new(*span, format!("`{name}` is a material of `{}` as well", self.modules[*other].path))
                     .note("one table serves the whole scene, so two files cannot share a material name");
                 self.damaged(d, "using the one defined first");
@@ -317,8 +352,14 @@ impl Document {
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
-            self.materials.push(m);
+            match self.materials.find(name) {
+                Some(id) => self.materials.set(id, m),
+                None => {
+                    self.materials.push(m);
+                }
+            }
         }
+        self.prelude_values()?;
 
         // Every module's slots have their initial values, which for the
         // document is its state and for a component is what an instance's own
@@ -335,6 +376,11 @@ impl Document {
             self.model.set(&name, v);
         }
 
+        let pre = &self.modules[prelude].ast;
+        let theme_names: Vec<String> = pre.theme.iter().map(|p| p.name.clone()).collect();
+        let palette_names: Vec<String> = pre.palette.iter().map(|(n, _)| n.clone()).collect();
+        let shared = crate::check::Shared { theme: &theme_names, palette: &palette_names };
+
         // What can be decided without running the document, decided once.
         // Reporting only: these are warnings whatever they are about, because
         // nothing recovers from them yet and a document that loaded yesterday
@@ -344,7 +390,7 @@ impl Document {
             let m = &self.modules[mi];
             let uses: Vec<(&str, &ast::Document)> =
                 m.uses.iter().map(|(alias, j)| (alias.as_str(), &self.modules[*j].ast)).collect();
-            for d in crate::check::document(&m.ast, &uses) {
+            for d in crate::check::document(&m.ast, &uses, &shared) {
                 self.warn(d.lowered());
             }
         }
@@ -371,18 +417,24 @@ impl Document {
         // build on it, and in order so an entry may build on one above it.
         // A component's is for opening it alone: one picture has one theme,
         // and it is the document's, as its rig is.
+        //
+        // It starts from the prelude's, and replaces entries without adding
+        // any. The prelude's palette is bound here too, beneath every name a
+        // file binds, and reaches instances with the theme.
         if module == 0 {
-            let mut theme = Vec::new();
+            env.theme = self.prelude_theme.clone();
+            env.shared = self.prelude_palette.clone();
+            let mut theme = (*self.prelude_theme).clone();
             for p in &ast.theme {
-                if !THEME_NAMES.contains(&p.name.as_str()) {
-                    self.damaged(unknown_theme_entry(p), "leaving the theme as it was");
+                let Some(at) = theme.iter().position(|(k, _)| *k == p.name) else {
+                    self.damaged(unknown_theme_entry(p, &self.theme_names()), "leaving the theme as it was");
                     continue;
-                }
+                };
                 let v = eval(&p.value, env)?;
                 let props = self.props("theme", p.value.span, &[], env)?;
                 let f = props.finish_value(&v, p.value.span, &p.name)?;
                 self.drain(&props);
-                theme.push((p.name.clone(), Value::Finish(f)));
+                theme[at].1 = Value::Finish(f);
                 env.theme = Rc::new(theme.clone());
             }
         }
@@ -445,9 +497,23 @@ impl Document {
     /// words and are counted as one complaint when the check pass has already
     /// said it.
     fn rig(&self, env: &Env<'_>) -> Lighting {
-        let mut rig = Lighting::STUDIO;
+        let mut rig = self.prelude_rig;
+        let (fields, normalize) = self.rig_fields(0, env);
+        for (prop, x) in fields {
+            set_rig_field(&mut rig, prop, x);
+        }
+        match normalize {
+            true => rig.normalized(),
+            false => rig,
+        }
+    }
+
+    /// The fields module `module`'s `lighting` block sets, and whether it
+    /// asks to normalize.
+    fn rig_fields(&self, module: usize, env: &Env<'_>) -> (Vec<(Prop, f32)>, bool) {
+        let mut fields = Vec::new();
         let mut normalize = false;
-        for p in &self.modules[0].ast.lighting {
+        for p in &self.modules[module].ast.lighting {
             let field = Prop::from_name(&p.name);
             let Some(spec) = field.and_then(|f| schema::LIGHTING.iter().find(|s| s.name == f))
             else {
@@ -464,7 +530,7 @@ impl Document {
             if spec.name == Prop::Normalize {
                 // Rebalance the key and the ambient so a flat surface returns
                 // its albedo unchanged, which is what lets a palette be picked
-                // by eye. `Lighting::STUDIO` already is, so on a rig written in
+                // by eye. The prelude's rig already is, so on a rig written in
                 // absolute numbers this only confirms it -- but a rig that
                 // reads the model is not fixed, and then it is the difference
                 // between switching the key off and going dark, and switching
@@ -473,35 +539,83 @@ impl Document {
                 normalize = v.as_bool().unwrap_or(true);
                 continue;
             }
-            let x = match rig_number(spec.want, &v, spec.name, p.value.span) {
-                Ok(x) => x,
-                Err(d) => {
-                    self.damaged(d, "leaving this field at its default");
-                    continue;
-                }
-            };
-            match spec.name {
-                Prop::KeyAzimuth => rig.key_azimuth_deg = x,
-                Prop::KeyElevation => rig.key_elevation_deg = x,
-                Prop::KeyIntensity => rig.key_intensity = x,
-                Prop::KeySoftness => rig.key_softness_deg = x,
-                Prop::ShadowStrength => rig.shadow_strength = x,
-                Prop::Ambient => rig.ambient = x,
-                Prop::Exposure => rig.exposure = x,
-                Prop::Specular => rig.specular = x,
-                Prop::Relief => rig.relief = x,
-                Prop::AoStrength => rig.ao_strength = x,
-                Prop::AoRadius => rig.ao_radius = x,
-                Prop::BloomStrength => rig.bloom_strength = x,
-                Prop::BloomThreshold => rig.bloom_threshold = x,
-                Prop::BloomRadius => rig.bloom_radius = x,
-                other => unreachable!("`{other}` is in `schema::LIGHTING` and read nowhere"),
+            match rig_number(spec.want, &v, spec.name, p.value.span) {
+                Ok(x) => fields.push((spec.name, x)),
+                Err(d) => self.damaged(d, "leaving this field at its default"),
             }
         }
-        match normalize {
-            true => rig.normalized(),
-            false => rig,
+        (fields, normalize)
+    }
+
+    /// The prelude's theme, palette and rig, evaluated once.
+    ///
+    /// Against an empty model at `t = 0`, since the prelude is every
+    /// document's and can read none of their state. A mistake in it is
+    /// rendered against the prelude's own file.
+    fn prelude_values(&mut self) -> Result<(), String> {
+        let pm = self.prelude;
+        self.current.set(pm);
+        let empty = Model::new();
+        let mut env = Env::new(&empty, 0.0);
+        let ast = &self.modules[pm].ast;
+
+        let mut theme = Vec::new();
+        for p in &ast.theme {
+            let f = (|| {
+                let v = eval(&p.value, &env)?;
+                let props = self.props("theme", p.value.span, &[], &env)?;
+                let f = props.finish_value(&v, p.value.span, &p.name)?;
+                self.drain(&props);
+                Ok(f)
+            })()
+            .map_err(|d: Diag| self.render(pm, &d))?;
+            theme.push((p.name.clone(), Value::Finish(f)));
+            env.theme = Rc::new(theme.clone());
         }
+
+        let mut palette = Vec::new();
+        for (name, e) in &ast.palette {
+            let f = (|| {
+                let v = eval(e, &env)?;
+                let props = self.props("palette", e.span, &[], &env)?;
+                let f = props.finish_value(&v, e.span, name)?;
+                self.drain(&props);
+                Ok(f)
+            })()
+            .map_err(|d: Diag| self.render(pm, &d))?;
+            palette.push((name.clone(), Value::Finish(f)));
+            env.push(name, Value::Finish(f));
+        }
+
+        // Every field, so that no rig value comes from anywhere but a file.
+        let (fields, normalize) = self.rig_fields(pm, &env);
+        let missing: Vec<&str> = schema::LIGHTING
+            .iter()
+            .filter(|s| s.name != Prop::Normalize && !fields.iter().any(|(p, _)| *p == s.name))
+            .map(|s| s.name.name())
+            .collect();
+        if !missing.is_empty() {
+            let m = &self.modules[pm];
+            return Err(format!(
+                "{}: the prelude's `lighting` block must give every field of the rig, and is missing {}",
+                m.path,
+                missing.join(" ")
+            ));
+        }
+        let mut rig = Lighting::default();
+        for (prop, x) in fields {
+            set_rig_field(&mut rig, prop, x);
+        }
+        self.prelude_rig = if normalize { rig.normalized() } else { rig };
+        self.prelude_theme = Rc::new(theme);
+        self.prelude_palette = Rc::new(palette);
+        self.current.set(0);
+        Ok(())
+    }
+
+    /// Every role the theme has, as the prelude declares them.
+    fn theme_names(&self) -> Vec<String> {
+        self.modules[self.prelude].ast.theme.iter().map(|p| p.name.clone()).collect()
     }
 
     /// Build one frame.
@@ -1053,7 +1167,9 @@ impl Document {
                 span: p.value.span,
             });
         }
-        let out = Props::new(element, span, entries, self.materials.clone()).scoped(&env.instance.prefix);
+        let out = Props::new(element, span, entries, self.materials.clone())
+            .scoped(&env.instance.prefix)
+            .themed(env.theme.clone());
         // `bind` is the document's business rather than the element's, so it
         // is marked read before the element ever sees the bag.
         out.claim(Prop::Bind);
@@ -1160,11 +1276,69 @@ impl Document {
 /// A `theme` block entry for a name the theme does not have.
 ///
 /// `check.rs` says the same sentence, so the two count as one complaint.
-pub(crate) fn unknown_theme_entry(p: &ast::Prop) -> Diag {
+pub(crate) fn unknown_theme_entry(p: &ast::Prop, names: &[String]) -> Diag {
     Diag::new(p.name_span, format!("the theme has no `{}`", p.name))
         .about("not a theme entry")
-        .did_you_mean(&p.name, THEME_NAMES.iter().copied())
-        .note(format!("a theme block replaces entries; available: {}", THEME_NAMES.join(" ")))
+        .did_you_mean(&p.name, names.iter().map(String::as_str))
+        .note(format!("a theme block replaces the prelude's entries; available: {}", names.join(" ")))
+}
+
+/// Write one field of the rig, by the name a `lighting` block gives it.
+fn set_rig_field(rig: &mut Lighting, prop: Prop, x: f32) {
+    match prop {
+        Prop::KeyAzimuth => rig.key_azimuth_deg = x,
+        Prop::KeyElevation => rig.key_elevation_deg = x,
+        Prop::KeyIntensity => rig.key_intensity = x,
+        Prop::KeySoftness => rig.key_softness_deg = x,
+        Prop::ShadowStrength => rig.shadow_strength = x,
+        Prop::Ambient => rig.ambient = x,
+        Prop::Exposure => rig.exposure = x,
+        Prop::Specular => rig.specular = x,
+        Prop::Relief => rig.relief = x,
+        Prop::AoStrength => rig.ao_strength = x,
+        Prop::AoRadius => rig.ao_radius = x,
+        Prop::BloomStrength => rig.bloom_strength = x,
+        Prop::BloomThreshold => rig.bloom_threshold = x,
+        Prop::BloomRadius => rig.bloom_radius = x,
+        other => unreachable!("`{other}` is in `schema::LIGHTING` and read nowhere"),
+    }
+}
+
+/// Read the prelude and add it to `modules`, returning its index.
+///
+/// It may hold the four blocks that are values every document starts from,
+/// and nothing that is a document of its own.
+fn load_prelude(modules: &mut Vec<Module>) -> Result<usize, String> {
+    let path = prelude_path();
+    let src = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: cannot read the prelude: {e}", path.display()))?;
+    let at = load_module(modules, &mut Vec::new(), path.display().to_string(), src)?;
+    let m = &modules[at];
+    let ast = &m.ast;
+    let mut extra = Vec::new();
+    if !ast.uses.is_empty() {
+        extra.push("`use`");
+    }
+    if !ast.model.is_empty() {
+        extra.push("`model`");
+    }
+    if !ast.props.is_empty() {
+        extra.push("`props`");
+    }
+    if !ast.lets.is_empty() {
+        extra.push("`let`");
+    }
+    if ast.scene.is_some() {
+        extra.push("`scene`");
+    }
+    if !extra.is_empty() {
+        return Err(format!(
+            "{}: the prelude holds `materials`, `theme`, `palette` and `lighting` and nothing else, and this one has {}",
+            m.path,
+            extra.join(", ")
+        ));
+    }
+    Ok(at)
 }
 
 /// Whether `e` is written as a whole model slot: `model.x` or `model[name]`.
@@ -1759,7 +1933,7 @@ mod tests {
         doc("model { c = 0.1 }\npalette { p = { emission = #4fc3f7 * model.c } }\n\
              scene { size = (10px,10px) }");
         // A `let` reads the palette, because the palette binds before the lets.
-        doc("palette { p = indicator(#4fc3f7) }\nlet q = p * 0.5\n\
+        doc("palette { p = { emission = #4fc3f7 * 6 } }\nlet q = p * 0.5\n\
              scene { size = (10px,10px) }");
         // And an earlier `let`, because they bind in the order written.
         let d = doc("let a = 12px\nlet b = a\nscene { size = (b, 10px) }");

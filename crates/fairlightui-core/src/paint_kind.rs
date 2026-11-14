@@ -97,7 +97,15 @@ impl Albedo {
     /// The [`OutOfRange`] says what would have been accepted, which is the
     /// number the author actually needs.
     pub fn coerced_hex(v: u32) -> (Albedo, Option<OutOfRange>) {
-        let c = Color::hex(v);
+        Albedo::coerced(Color::hex(v))
+    }
+
+    /// [`Albedo::coerced_hex`] for a colour that need not be a literal.
+    ///
+    /// A colour computed by arithmetic, `#4fc3f7 * 0.15`, is checked as it is
+    /// rather than through the nearest hex, which would move it by up to a
+    /// level of sRGB before it was ever drawn.
+    pub fn coerced(c: Color) -> (Albedo, Option<OutOfRange>) {
         let asked = max3(c.r, c.g, c.b);
         if asked <= ALBEDO_CEILING {
             return (Albedo(c), None);

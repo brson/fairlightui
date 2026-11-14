@@ -1,0 +1,89 @@
+// The prelude: what every document starts from.
+//
+// Every document is evaluated as though written over this file. Its materials
+// are the table a document's own join, its theme is the set of roles a
+// document's `theme` block may restyle, its palette is in every file's scope
+// beneath that file's own, and its rig is what a document's `lighting` block
+// overrides. Nothing of these lives in Rust.
+//
+// It may hold `materials`, `theme`, `palette` and `lighting`, and nothing
+// else. It is evaluated once, when a document is opened, so nothing here may
+// read the model or the clock.
+//
+// A document finds it at `FAIRLIGHTUI_PRELUDE`, or failing that here, in the
+// source tree the language was built from.
+
+// The standard table. `default` is what a finish that names no material
+// gets. The order is the one the Rust widgets were written against, which
+// matters only while they exist.
+materials {
+  default = { roughness = 0.6, metallic = 0, specular = 0.5 }
+  rubber = { roughness = 0.92, metallic = 0, specular = 0.35 }
+  matte_plastic = { roughness = 0.75, metallic = 0, specular = 0.5 }
+  satin_paint = { roughness = 0.55, metallic = 0, specular = 0.5 }
+  // A dielectric on purpose: the oxide is what you see, not the metal under it.
+  anodised_aluminium = { roughness = 0.4, metallic = 0, specular = 0.5 }
+  // An indicator's window.
+  lens = { roughness = 0.15, metallic = 0, specular = 0.6 }
+  gloss_lacquer = { roughness = 0.08, metallic = 0, specular = 0.85 }
+  glass = { roughness = 0.04, metallic = 0, specular = 1.0 }
+  // A metal's colour is its specular reflectance, so it wants a light one.
+  cast_metal = { roughness = 0.62, metallic = 1, specular = 0.5 }
+  bare_aluminium = { roughness = 0.25, metallic = 1, specular = 0.5 }
+  polished_metal = { roughness = 0.06, metallic = 1, specular = 0.5 }
+  brushed_metal = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = linear(0deg) }
+  // What a lathe leaves on a knob cap.
+  turned_metal = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = radial }
+}
+
+// The roles a component asks for. A document's `theme` block replaces any of
+// these and may add none, since a component asking for a role nobody declared
+// would depend on its caller to say what it is.
+//
+// An accent is an indicator: a dark window of its hue, the lens, and a lamp
+// behind it at six times diffuse white. Scaling one, `theme.accent_input *
+// 0.35`, turns the lamp down and leaves the window.
+theme {
+  bg_backdrop = { albedo = #27272d, material = matte_plastic }
+  bg_inset = { albedo = #2b2b31, material = matte_plastic }
+  bg = { albedo = #343434, material = matte_plastic }
+  bg_panel = { albedo = #3f3f3f, material = matte_plastic }
+  knob_surface = { albedo = #424648, material = anodised_aluminium }
+  text_label = { albedo = #9898a8, material = satin_paint }
+  text_on_lit = { albedo = #343434, material = satin_paint }
+  accent_input = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
+  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }
+}
+
+// Named surfaces every file may use by name, beneath its own palette. Metals,
+// which are not roles and so are not in the theme. The measured reflectances
+// are brighter than any paint, and these are the closest that pass the
+// ceiling on albedo.
+palette {
+  steel = { albedo = #c8c8c8, material = polished_metal }
+  aluminium = { albedo = #c2c2c2, material = bare_aluminium }
+  gold = { albedo = #d8b45a, material = polished_metal }
+  copper = { albedo = #c07850, material = polished_metal }
+}
+
+// The studio rig, which a document's `lighting` block starts from. Every
+// field is given; one missing is a load error. It is normalized as written --
+// a flat surface facing the viewer returns its albedo -- so `normalize` is
+// left out.
+lighting {
+  key_azimuth = -25deg
+  key_elevation = 55deg
+  key_intensity = 1.0509038
+  key_softness = 4deg
+  shadow_strength = 0.7
+  ambient = 0.14
+  exposure = 1.0
+  specular = 1.0
+  relief = 1.0
+  ao_strength = 0.7
+  ao_radius = 2.3px
+  bloom_strength = 0.11
+  bloom_threshold = 1.0
+  bloom_radius = 16px
+}

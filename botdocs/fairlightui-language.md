@@ -275,7 +275,8 @@ What draws takes a **finish** — a surface, whole:
 { albedo = #3f3f3f }                          paint, and nothing else
 { albedo = #0a0a0a, emission = #4fc3f7 * 6 }  a dark window, a lamp behind it
 { albedo = #c8c8c8, material = polished_metal }  a colour and what it is made of
-indicator(#4fc3f7)                            the window, the lens and the lamp
+{ albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
+                                              an indicator: the window, the lens and the lamp
 ```
 
 Each field names one term of the surface, and that is what decides how a colour
@@ -515,13 +516,12 @@ is whatever sits behind it:
 ```fui
 finish = theme.accent_input            // the accent, lit
 finish = theme.accent_input * 0.35     // the same lamp, turned down
-finish = indicator(#4fc3f7)            // a lamp of your own, at the same drive
-finish = { emission = #4fc3f7 * 6 }    // written out: six times diffuse white
+finish = { emission = #4fc3f7 * 6 }    // six times diffuse white
 ```
 
-`indicator(c)` is the one shorthand, and it earns its place: an indicator is a
-dark tinted window, a lens, and a light behind it, and writing the three out
-means getting three numbers right. Everything else is the record.
+There is no shorthand for an indicator. It was `indicator(c)`, which hid the
+lens material and two numbers in Rust; the prelude's accents are written out
+instead, and a document wanting one of its own writes the record.
 
 `dim` turns a whole subtree down — diffuse, specular and emission together — so
 that a muted channel's indicator goes out with it. It multiplies down the tree.
@@ -630,14 +630,15 @@ Three things follow from the rig moving per frame:
   the key off under a normalized rig and the ambient is scaled up to take over
   the exposure, so the frame holds its brightness and the demonstration says
   nothing. A document that wants to *show* what a layer contributes leaves it
-  out. `Lighting::STUDIO`'s numbers are normalized as written.
+  out. The prelude's rig is normalized as written.
 - **A bad value can arrive late.** A misspelled *field* is caught at load,
   because the block is evaluated once there against the model's initial values
   -- but `key_intensity = model.x * -1` is fine until a slider crosses zero.
   Either way it costs the field and not the frame: the rig is lit as though the
   line were not there, and the complaint says which line that was. The rig is
-  the one block where every field has a default worth falling back to, which is
-  what makes this the right answer rather than a merciful one.
+  the one block where every field has a default worth falling back to -- the
+  prelude's, which must give every one -- and that is what makes this the
+  right answer rather than a merciful one.
 - **`Document::lighting()` is the seed, not the answer.** It is the rig at
   `t = 0` with the initial model, which is what the document opens on and what
   a scene that never evaluated is lit by. The rig a frame was drawn with is on
@@ -646,8 +647,10 @@ Three things follow from the rig moving per frame:
 `t` is in scope here as everywhere, so a moving key light is expressible. That
 is not an invitation; §7's line about animation applies to the rig too.
 
-**`materials`** adds to the standard table. Names from `theme` are already in
-scope; these are extra.
+**`materials`** adds to the prelude's table. A name already in it is replaced
+where it stands, keeping its id, so a document's `matte_plastic` is what every
+finish naming `matte_plastic` gets -- the theme's included. Two files of one
+document both defining a name is refused, the prelude excepted.
 
 Unlike the rig, the table is resolved once and cannot read the model. A
 material id is baked into the display list, so the table is identity rather
@@ -672,7 +675,7 @@ and an indicator is a window and a lamp:
 palette {
   chassis = { albedo = #343434, material = matte_plastic }
   recess = { albedo = #2b2b31 }
-  warning = indicator(#ff8a65)
+  warning = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
 }
 ```
 
@@ -687,7 +690,11 @@ plastic, which is how one colour is worn by several materials. There is no
 other way to take a colour out of a finish, and that is deliberate — a colour
 on its own cannot paint.
 
-**`theme`** replaces entries of the built-in theme, and is what a palette is
+The prelude's palette is beneath every file's: `steel`, `aluminium`, `gold` and
+`copper` are names any file may use, and a file's own entry of the same name
+shadows one.
+
+**`theme`** replaces entries of the prelude's theme, and is what a palette is
 not: shared. A palette is its own file's, and nothing outside the file sees it;
 a document's `theme` block reaches every component the document uses, so a
 component asks for `theme.bg_inset` as a role and the document it is used in
@@ -696,17 +703,27 @@ says what that role looks like.
 ```fui
 theme {
   bg_inset = { albedo = #303a48, material = matte_plastic }
-  accent_input = indicator(#ffb74d)
+  accent_input = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
 }
 ```
 
-It replaces and does not add: a name that is not one of the ten built-in ones
-is refused, because a component that asked for `theme.danger` would depend on
+It replaces and does not add: a name the prelude's theme does not declare is
+refused, because a component that asked for `theme.danger` would depend on
 whoever used it having said what that is. It binds before the palette, so a
 palette entry reading `theme.bg_inset` sees the replacement. A component's own
 `theme` block is for opening it alone and is ignored when it is used, as its
-`lighting` is, and the Rust widgets read the built-in theme whatever a document
-says. Primer §5.
+`lighting` is. An element given no finish of its own is drawn in the theme in
+force, `text_label` or `accent_input`; the Rust widgets' own surfaces still
+read the Rust theme until they are components. Primer §5.
+
+**The prelude**, `uilib/prelude.fui`, is what every document is written over:
+its `materials` are the table, its `theme` declares the roles, its `palette` is
+in every file's scope, and its `lighting` is the rig a document's block
+overrides, which must give every field. It holds those four blocks and nothing
+else, is evaluated once when a document is opened, and is a file of the
+document like any other, so editing it reloads what is open. It is found at
+`FAIRLIGHTUI_PRELUDE`, or in the source tree the language was built from.
+See `botdocs/proposal-everything-in-fui.md`.
 
 **`props`** declares what a caller may pass a document used as a component,
 and is §3.8's.

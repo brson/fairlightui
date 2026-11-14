@@ -6,6 +6,7 @@
 //! document author makes most often.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::finish::Finish;
@@ -131,6 +132,9 @@ pub struct Props {
     pub span: Span,
     used: RefCell<Vec<bool>>,
     materials: MaterialTable,
+    /// The theme in force, which is what an element with no finish of its
+    /// own is drawn in.
+    theme: Rc<Vec<(String, Value)>>,
     /// Prepended to every id, inside a component instance.
     prefix: String,
     /// Complaints the getters repaired instead of raising. The document drains
@@ -145,6 +149,29 @@ impl Props {
     pub fn scoped(mut self, prefix: &str) -> Self {
         self.prefix = prefix.to_string();
         self
+    }
+
+    /// Give the bag the theme in force, for [`Props::theme_finish`].
+    pub fn themed(mut self, theme: Rc<Vec<(String, Value)>>) -> Self {
+        self.theme = theme;
+        self
+    }
+
+    /// The theme's entry `name`, which is what an element draws in when it
+    /// was given no finish of its own.
+    ///
+    /// The theme is the document's, so a `text` with no `finish` follows a
+    /// `theme` block's `text_label` rather than the prelude's. A theme without
+    /// the entry is a prelude that has lost a role the elements rely on.
+    pub fn theme_finish(&self, name: &str) -> Result<Finish, Diag> {
+        match self.theme.iter().find(|(k, _)| k == name) {
+            Some((_, Value::Finish(f))) => Ok(*f),
+            _ => Err(Diag::new(
+                self.span,
+                format!("the theme has no `{name}`, which a `{}` with none given is drawn in", self.element),
+            )
+            .note("the prelude's `theme` block declares the roles; this one is missing from it")),
+        }
     }
 
     pub fn new(
@@ -163,6 +190,7 @@ impl Props {
             span,
             used,
             materials,
+            theme: Rc::default(),
             prefix: String::new(),
             warnings: RefCell::new(Vec::new()),
         }
@@ -827,10 +855,11 @@ impl Props {
     /// which keeps the model honest and the window live at the same time.
     fn albedo_value(&self, v: &Value, span: Span) -> Result<Color, Diag> {
         let c = self.colour_value(v, span, "albedo")?;
-        let [r, g, b, _] = c.to_srgb8();
-        let hex = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
-        let (a, bad) = Albedo::coerced_hex(hex);
+        let (a, bad) = Albedo::coerced(c);
         if let Some(bad) = bad {
+            // The hex is only how the complaint names the colour.
+            let [r, g, b, _] = c.to_srgb8();
+            let hex = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
             self.warn(out_of_range(span, hex, bad).note(
                 "`albedo` is reflectance; a light this bright goes in `emission`, \
                  where there is no ceiling",
