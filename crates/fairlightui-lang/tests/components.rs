@@ -350,7 +350,7 @@ fn the_files_a_document_uses_must_be_there_and_must_not_loop() {
     assert!(err.contains("cannot use itself"), "{err}");
 
     let (_dir, main) = files(&[
-        ("main.fui", "use \"x.fui\" as button\nscene { size = (1px, 1px) }\n"),
+        ("main.fui", "use \"x.fui\" as text\nscene { size = (1px, 1px) }\n"),
         ("x.fui", "scene { size = (1px, 1px) }\n"),
     ]);
     let err = Document::open(&main).err().expect("a built-in's name");

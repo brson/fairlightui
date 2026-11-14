@@ -16,8 +16,7 @@ use fairlightui_core::node::{
 use fairlightui_core::semantics::{Actions, Semantics};
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::relief::{Profile, Relief};
-use fairlightui_core::text::{Font, Overflow, Str, TextSpec};
-use fairlightui_widgets::{ConfigSlider, Knob, ResponseSlider, StereoMeter};
+use fairlightui_core::text::{Font, Overflow, TextSpec};
 
 use crate::diag::{Diag, Span};
 use crate::props::Props;
@@ -62,14 +61,6 @@ pub fn lookup(name: &str) -> Option<Ctor> {
         "text" => text,
         "path" => path,
         "columns" => columns,
-        "panel" => panel,
-        "knob" => knob,
-        "slider" => slider,
-        "response_slider" => response_slider,
-        "meter" => meter,
-        "stereo_meter" => stereo_meter,
-        "button" => button,
-        "heading" => heading,
         "icon" => icon,
         _ => return None,
     })
@@ -82,14 +73,6 @@ pub const ELEMENTS: &[&str] = &[
     "text",
     "path",
     "columns",
-    "panel",
-    "knob",
-    "slider",
-    "response_slider",
-    "meter",
-    "stereo_meter",
-    "button",
-    "heading",
     "icon",
 ];
 
@@ -302,7 +285,12 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     }
     sem.control = control;
     // Interactivity follows from bindability: a control with no `bind`
-    // declares no SET_VALUE, so the router will not grab it.
+    // declares no SET_VALUE, so the router will not grab it. One with a
+    // `bind` and no `id` would declare it and could still not be held.
+    if b.slot.is_some() && !p.has(Prop::Id) {
+        return Err(Diag::new(p.span, format!("`{}` is bound, and needs an `id`", p.element))
+            .note("the id is what a gesture holds onto while the display list is rebuilt"));
+    }
     if b.slot.is_some() {
         let activated = b.payload.is_some() || b.alt_payload.is_some();
         sem.actions = if activated { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
@@ -638,151 +626,8 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
 }
 
 // ---------------------------------------------------------------------------
-// The widget registry
+// Icons
 // ---------------------------------------------------------------------------
-
-fn panel(b: &mut Builder, p: &Props, _bound: &Bound, kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let style = style_of(p, Layout::Stack)?;
-    let inset = p.flag(Prop::Inset);
-    let mut err = None;
-    let id = fairlightui_widgets::panel_with(b, style, inset, |b| {
-        if let Err(e) = kids(b) {
-            err = Some(e);
-        }
-    });
-    match err {
-        Some(e) => Err(e),
-        None => Ok(id),
-    }
-}
-
-/// Every control needs an id, because a gesture holds onto one across frames.
-fn control_id(p: &Props) -> Result<fairlightui_core::node::Id, Diag> {
-    p.opt_id(Prop::Id).ok_or_else(|| {
-        Diag::new(p.span, format!("`{}` needs an `id`", p.element))
-            .note("the id is what a gesture holds onto while the display list is rebuilt")
-    })
-}
-
-fn knob(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let (min_db, max_db) = p.opt_range(Prop::Range).unwrap_or((0.0, 1.0));
-    let accent = p.opt_finish(Prop::Accent).map_or_else(|| p.theme_finish("accent_input"), Ok)?;
-    let value = p.opt_f32(Prop::Value).unwrap_or(bound.value);
-    let spec = Knob {
-        id: control_id(p)?,
-        label: p.text(Prop::Label),
-        accent,
-        value,
-        size: p.length(Prop::Size),
-        min_db,
-        max_db,
-    };
-    Ok(fairlightui_widgets::knob(b, spec))
-}
-
-fn slider(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let (min, max) = p.opt_range(Prop::Range).unwrap_or((0.0, 1.0));
-    let spec = ConfigSlider {
-        id: control_id(p)?,
-        label: p.text(Prop::Label),
-        unit: p.text(Prop::Unit),
-        value: p.opt_f32(Prop::Value).unwrap_or(bound.value),
-        min,
-        max,
-        scale: p.ratio(Prop::Scale),
-    };
-    Ok(fairlightui_widgets::config_slider(b, spec))
-}
-
-fn response_slider(
-    b: &mut Builder,
-    p: &Props,
-    bound: &Bound,
-    _kids: Kids<'_>,
-) -> Result<NodeId, Diag> {
-    let spec = ResponseSlider {
-        id: control_id(p)?,
-        value: p.opt_f32(Prop::Value).unwrap_or(bound.value),
-        scale: p.ratio(Prop::Scale),
-    };
-    Ok(fairlightui_widgets::response_slider(b, spec))
-}
-
-fn meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let accent = p.opt_finish(Prop::Accent).map_or_else(|| p.theme_finish("accent_input"), Ok)?;
-    let level = p.ratio(Prop::Level);
-    let top_down = p.flag(Prop::TopDown);
-    let width = p.length(Prop::Width);
-    Ok(fairlightui_widgets::meter_bar(b, accent, level, top_down, width))
-}
-
-fn stereo_meter(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let span = p.span_of(Prop::Marks).unwrap_or(p.span);
-    let marks = match p.opt_list(Prop::Marks) {
-        None => Vec::new(),
-        Some(xs) => {
-            let mut out = Vec::with_capacity(xs.len());
-            for x in &xs {
-                let text = x.field("text").ok_or_else(|| {
-                    Diag::new(span, "a mark is `{ text = \"..\", at = 0.5 }`")
-                })?;
-                let at = x
-                    .field("at")
-                    .and_then(|v| v.as_num())
-                    .ok_or_else(|| Diag::new(span, "a mark is `{ text = \"..\", at = 0.5 }`"))?;
-                out.push((Str::from(text.display()), at));
-            }
-            out
-        }
-    };
-    let spec = StereoMeter {
-        label: p.text(Prop::Label),
-        accent: p
-            .opt_finish(Prop::Accent)
-            .map_or_else(|| p.theme_finish("accent_input"), Ok)?,
-        left: p.ratio(Prop::Left),
-        right: p.ratio(Prop::Right),
-        top_down: p.flag(Prop::TopDown),
-        marks,
-        scale: p.ratio(Prop::Scale),
-    };
-    Ok(fairlightui_widgets::stereo_meter(b, spec))
-}
-
-fn button(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    // `value` here is what an activation *writes*, not what the control shows:
-    // "activate" carries no value of its own. That is what makes a tab row
-    // three buttons bound to one slot, each writing its own index.
-    // `label`, as on every other control. It was `text` here and `label` on
-    // the knob and the sliders, which is two names for a label.
-    // The payload was resolved from the AST by the document, since what it
-    // writes is a slot's business rather than the widget's. Claiming it keeps
-    // it from reading as a property the button does not have.
-    p.claim(Prop::Value);
-    p.claim(Prop::AltValue);
-    let text = p.opt_str(Prop::Label).unwrap_or_default();
-    let active = match p.raw(Prop::Active) {
-        Some(Value::Bool(v)) => *v,
-        Some(_) => return Err(Diag::new(p.span_of(Prop::Active).unwrap_or(p.span), "`active` is true or false")),
-        None => bound.active,
-    };
-    let id = control_id(p)?;
-    let scale = p.ratio(Prop::Scale);
-    Ok(fairlightui_widgets::button(b, id, text, active, bound.pressed, scale))
-}
-
-fn heading(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let text = p
-        .opt_str(Prop::Content)
-        .ok_or_else(|| Diag::new(p.span, "`heading` needs something to say"))?;
-    let finish = p
-        .opt_finish(Prop::Finish)
-        .map_or_else(|| p.theme_finish("text_label"), Ok)?;
-    let size = p.length(Prop::Size);
-    let tracking = p.length(Prop::Tracking);
-    fairlightui_widgets::heading(b, text, size, finish, tracking);
-    Ok(NodeId(0))
-}
 
 /// One of the Lucide icons, `size` square.
 ///

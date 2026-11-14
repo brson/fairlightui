@@ -468,3 +468,56 @@ fn a_stepped_slider_stops_on_its_steps_under_a_drag_and_the_wheel() {
     run(&mut doc, Event::scroll(third, 0.0, 1.0, 0.3));
     assert!(x(&doc) == 0.5 || x(&doc) == 0.0, "a notch moved it to {}", x(&doc));
 }
+
+#[test]
+fn the_panel_draws_what_the_widget_draws_raised_and_inset() {
+    use fairlightui_widgets::theme;
+    for inset in [false, true] {
+        let flag = if inset { "inset; " } else { "" };
+        let (_dir, doc) = using(
+            "panel.fui",
+            "lib_panel",
+            "",
+            (200.0, 100.0),
+            &format!(
+                "row {{ w = 200px; h = 100px\n\
+                   lib_panel {{ {flag}w = 120px; stack {{ pin = 8px; finish = theme.bg_inset }} }}\n\
+                 }}"
+            ),
+        );
+        let theirs = widget(Size::new(200.0, 100.0), |b| {
+            b.child(Node::new(Style::row().w(200.0).h(100.0)), |b| {
+                fairlightui_widgets::panel_with(b, Style::stack().w(120.0), inset, |b| {
+                    b.leaf(Node::fill(
+                        Style::stack().pin(8.0),
+                        theme::reflective(theme::BG_INSET, theme::material::PLASTIC),
+                    ));
+                });
+            });
+        });
+        assert_eq!(drawn(&doc).snapshot(), theirs.snapshot(), "inset = {inset}");
+    }
+}
+
+#[test]
+fn the_heading_draws_what_the_widget_draws_at_its_defaults_and_given_a_size() {
+    use fairlightui_widgets::theme;
+    let (_dir, doc) = using(
+        "heading.fui",
+        "lib_heading",
+        "",
+        (200.0, 60.0),
+        "column { w = 200px\n\
+           lib_heading { content = \"RESPONSE\" }\n\
+           lib_heading { content = \"NONOGRAM\"; type_size = 14px; tracking = 3px }\n\
+         }",
+    );
+    let label = theme::reflective(theme::TEXT_LABEL, theme::material::PAINT);
+    let theirs = widget(Size::new(200.0, 60.0), |b| {
+        b.child(Node::new(Style::column().w(200.0)), |b| {
+            fairlightui_widgets::heading(b, "RESPONSE", 9.0, label, 1.0);
+            fairlightui_widgets::heading(b, "NONOGRAM", 14.0, label, 3.0);
+        });
+    });
+    assert_eq!(drawn(&doc).snapshot(), theirs.snapshot());
+}

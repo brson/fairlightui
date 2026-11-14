@@ -3030,6 +3030,20 @@ source tree -- since nothing is embedded yet.
 `the_prelude_is_the_rust_theme_and_materials_exactly` holds the prelude to the
 Rust values with equality, so this moved no pixel, and goes with the Rust side.
 
+### No built-in controls
+
+`panel` and `heading` are `uilib/panel.fui` and `uilib/heading.fui`, held to
+the widgets like the other seven, and the eight widget elements are gone from
+the language: its vocabulary is `row` `column` `stack` `text` `path` `columns`
+`icon`, and every control is a component. The documents that used `panel` and
+`heading` render pixel for pixel as they did. A heading's type size is
+`type_size`, since `size` is placement. Twelve property names only the widgets
+read went with them, and the schema's record and range kinds.
+
+One diagnostic had to move rather than go: the widget elements required an
+`id`, which is what caught a control nobody could drag. Any element with
+`bind` and no `id` is that error now.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

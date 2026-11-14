@@ -1,0 +1,28 @@
+// A section panel: a raised plate in `theme.bg_panel`, or a recess when
+// `inset`, holding whatever its caller puts in it.
+//
+//     use "../uilib/panel.fui" as lib_panel
+//     lib_panel { w = 200px; column { pin = 0px; padding = 8px; … } }
+//     lib_panel { inset; grow = 1; row { … } }
+//
+// It lays out nothing of its own: its body is stacked over its face, each
+// child where its own `pin` or `at` puts it, so the usual body is one column
+// or row pinned to its edges. It has no size of its own either, so a caller
+// gives it one, `w = 200px`, or a share of the line, `grow = 1`.
+
+props {
+  inset = false
+}
+
+scene {
+  size = (120px, 80px)
+  finish = theme.bg_backdrop
+
+  stack {
+    finish = theme.bg_panel
+    elevation = if inset { -1px } else { 1px }
+    profile = bevel(2px)
+
+    children
+  }
+}

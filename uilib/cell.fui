@@ -11,6 +11,8 @@
 // caller gives it one, `w = 300px`, or a share of the line, `grow = 1`. The
 // panel takes whatever height the caller's line leaves under the caption.
 
+use "panel.fui" as lib_panel
+
 props {
   caption = "CELL"
   across = false
@@ -31,7 +33,7 @@ scene {
       content = caption; h = 10px; size = 7px; weight = 700
       tracking = 0.8px
     }
-    panel {
+    lib_panel {
       inset; grow = 1
 
       if across {

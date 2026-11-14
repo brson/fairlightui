@@ -95,7 +95,9 @@ What is left is a tree, some expressions, and a table of widgets.
 This is a whole program. There is no Rust.
 
 ```
-// mine.fui
+// mine.fui, beside uilib/
+
+use "uilib/knob.fui" as lib_knob
 
 model { gain = 0.5 }
 
@@ -106,9 +108,9 @@ scene {
   column {
     pin = 0px; justify = center; align = center
 
-    knob {
-      id = gain; bind = model.gain; label = "GAIN"
-      accent = theme.accent_input; size = 100px; range = -36db .. 36db
+    lib_knob {
+      id = gain; slot = model.gain; label = "GAIN"
+      accent = theme.accent_input; diameter = 100px; range = -36db .. 36db
     }
   }
 }
@@ -393,25 +395,16 @@ column { w = 220px
 because layout is computed from font metrics and a face resolved from the
 machine's installed fonts would lay out differently on every machine.
 
-And the widget registry, which was the whole of `fairlightui-widgets` when it
-was written. `switch` and `stacked_slider` have arrived in Rust since and have
-no document name yet:
+And `icon`, which draws one of the Lucide outlines through
+`fairlightui_icons::Icon::draw`.
 
-| in a document | in Rust |
-| --- | --- |
-| `panel` | `panel_with` |
-| `knob` | `knob` |
-| `slider` | `config_slider` |
-| `response_slider` | `response_slider` |
-| `meter` | `meter_bar` |
-| `stereo_meter` | `stereo_meter` |
-| `button` | `button` |
-| `heading` | `heading` |
-| `icon` | `fairlightui_icons::Icon::draw` |
-
-Those fifteen names are the built-in vocabulary. A document adds names of its
-own with `use`, each one a component in another file (§3.8), and a `use` may
-not take a name a built-in already has.
+Those seven names are the built-in vocabulary, and there are no controls among
+them. There were eight more -- `panel`, `knob`, `slider`, `response_slider`,
+`meter`, `stereo_meter`, `button` and `heading`, each calling the Rust widget
+of its name -- and each is a component in `uilib/` now, held to the widget it
+replaced. A document adds names of its own with `use`, each one a component in
+another file (§3.8), and a `use` may not take a name a built-in already has.
+See `botdocs/proposal-everything-in-fui.md`.
 
 The property vocabulary maps one-to-one onto `Style`, `Paint` and `Relief`,
 which is what keeps the language from inventing a second model of anything. A
@@ -428,22 +421,21 @@ and `dim` describe the box and land on the node's `Relief`. See §3.4.
 **Relief** — `elevation` `profile` `dim`
 
 **Semantics** — `role` `label` `readout` `steps` `travel` `wheel` `strokable`,
-for a control assembled by hand rather than taken from the registry, plus `id`
-and `bind`, which are §3.6's. `readout` is what the control announces as its
+for a control assembled by hand, which is every control, plus `id` and `bind`,
+which are §3.6's. `readout` is what the control announces as its
 value, where the bare position would say too little; `steps` is how many
 positions it stops at, which is what a gesture may write. A `row`, `column` or `stack` also takes `value` and
 `alt_value`, which make it a button assembled by hand (§3.6).
 
 Not every element reads all of it, and which it reads is declared rather than
 discovered: `text`, `path` and `columns` are not rounded rectangles, so `radius`
-and `border` are not theirs; a widget reads its own properties and none of the
-box; and `panel` is the exception in both directions, reading the whole layout
-vocabulary and no paint at all. The element says what it has, so the complaint
+and `border` are not theirs, and `icon` reads a short list of its own. The
+element says what it has, so the complaint
 about a name it does not have can list the names it does without contradicting
 itself.
 
-A property with no value is `true`, so `clip`, `square`, `wrap` and `top_down`
-read as flags. Edge quantities take one, two or four lengths:
+A property with no value is `true`, so `clip`, `square` and `wrap` read as
+flags. Edge quantities take one, two or four lengths:
 `padding = 6px`, `padding = (8px, 4px)`, `pin = (6px, 6px, 6px, 0px)`.
 
 Members are separated by a newline, a `;` or a `,` — the same three at every
@@ -603,8 +595,8 @@ lighting {
   key_elevation = lerp(10deg, 90deg, model.elev)
 }
 
-slider { id = az;   bind = model.az;   label = "AZ"; unit = "deg"; range = -180 .. 180 }
-slider { id = elev; bind = model.elev; label = "EL"; unit = "deg"; range = 10 .. 90 }
+lib_slider { id = az; slot = model.az;   label = "AZ"; unit = "deg"; range = -180 .. 180 }
+lib_slider { id = elev; slot = model.elev; label = "EL"; unit = "deg"; range = 10 .. 90 }
 ```
 
 The rig's angles are angles, so the ends of the sweep are written `-180deg`
@@ -713,8 +705,7 @@ whoever used it having said what that is. It binds before the palette, so a
 palette entry reading `theme.bg_inset` sees the replacement. A component's own
 `theme` block is for opening it alone and is ignored when it is used, as its
 `lighting` is. An element given no finish of its own is drawn in the theme in
-force, `text_label` or `accent_input`; the Rust widgets' own surfaces still
-read the Rust theme until they are components. Primer §5.
+force, `text_label`. Primer §5.
 
 **The prelude**, `uilib/prelude.fui`, is what every document is written over:
 its `materials` are the table, its `theme` declares the roles, its `palette` is
@@ -757,14 +748,17 @@ caller may pass a place for, and a slot may be marked `in fresh = 0` or
 That is the whole data model. Three consequences worth stating:
 
 ```fui
-knob   { id = input;  bind = model.input }      // reads and writes model.input
-slider { id = cfg[i]; bind = model[p.slot] }    // the slot can be computed
-button { id = btn[i]; bind = model.tab; value = i }   // activation writes `i`
-button { id = byp; bind = model.bypass; value = not model.bypass }   // a toggle
-stack  { id = c[i]; bind = model.cells[i]; value = 1; role = button } // one element
-meter  { level = model.meters.in }              // no bind, so read-only
-knob   { id = ratio; value = model.a * model.b }   // displays; not dragged
+stack { id = input; bind = model.input; role = knob; travel = vertical(200px) }  // reads and writes model.input
+stack { id = cfg[i]; bind = model[p.slot]; role = slider; travel = horizontal(own) }  // the slot can be computed
+stack { id = btn[i]; bind = model.tab; value = i; role = button }   // activation writes `i`
+stack { id = byp; bind = model.bypass; value = not model.bypass; role = button }   // a toggle
+stack { id = c[i]; bind = model.cells[i]; value = 1; role = button } // one element
 ```
+
+Every control is a box like these, the uilib components included, which a
+caller binds by passing a place to its `slot`: `lib_slider { id = cfg[i]; slot
+= model[p.slot] }`. A box with a `bind` must have an `id`, which is what a
+gesture holds onto.
 
 **A button needs `value` as well**, because "activate" does not carry one. This
 is what makes a tab row work: three buttons bound to the same slot, each writing
@@ -975,7 +969,7 @@ scene {
     finish = theme.bg
 
     // Left: a knob on a panel.
-    panel {
+    lib_panel {
       w = 200px
       column {
         pin = 0px; justify = center
@@ -1013,12 +1007,12 @@ scene {
     }
 
     // Right: a panel of response controls.
-    panel {
+    lib_panel {
       w = 200px
       column {
         pin = 0px; padding = 8px; gap = 4px; justify = center
 
-        heading { content = "RESPONSE"; size = 9px; tracking = 1px }
+        lib_heading { content = "RESPONSE"; type_size = 9px; tracking = 1px }
 
         for (i, p) in params {
           lib_slider {
@@ -1453,6 +1447,11 @@ about the document, and nothing in a document writes anything but a `bind`.
 Which slots a controller may write is what `in` and `out` say (§3.8).
 
 ### 8.2 The widget registry
+
+> **Superseded.** The registry held eight widget elements, and they are
+> components in `uilib/` now; what is left of it is the seven built-in names
+> in `build.rs::lookup`. A document extends the vocabulary with `use`, not by
+> registering a constructor. What follows is the design as it was.
 
 Names resolve through a registry, and it is extensible from the start:
 

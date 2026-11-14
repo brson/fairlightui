@@ -115,7 +115,10 @@
                   "uilib/response_slider.fui"
                   "uilib/knob.fui"
                   "uilib/meter.fui"
-                  "uilib/stereo_meter.fui"))
+                  "uilib/stereo_meter.fui"
+                  "uilib/panel.fui"
+                  "uilib/heading.fui"
+                  "uilib/prelude.fui"))
     (let* ((src (with-temp-buffer (insert-file-contents path) (buffer-string)))
            (out (fui--reindent src)))
       (unless (equal src out)

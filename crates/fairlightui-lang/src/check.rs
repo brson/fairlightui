@@ -519,38 +519,6 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             }
         }
 
-        // A list in a position that says what its elements are.
-        (ExprKind::List(xs), Want::Records(fields)) => {
-            for x in xs {
-                match &x.kind {
-                    ExprKind::Record(fs) => {
-                        for declared in fields.iter() {
-                            if matches!(declared.default, schema::Default_::Required { .. })
-                                && !fs.iter().any(|(k, _)| k == declared.name.name())
-                            {
-                                out.push(
-                                    Diag::new(x.span, format!("`{name}` needs `{}`", declared.name))
-                                        .about(format!("`{}` is not written here", declared.name)),
-                                );
-                            }
-                        }
-                        for (field, value) in fs {
-                            match fields.iter().find(|p| p.name.name() == field) {
-                                Some(p) => check(scope, value, &p.want, field, out),
-                                None => out.push(
-                                    Diag::new(value.span, format!("`{name}` has no `{field}`"))
-                                        .about("not a field of one of these")
-                                        .did_you_mean(field, fields.iter().map(|p| p.name.name())),
-                                ),
-                            }
-                        }
-                    }
-                    _ => {
-                        synth(scope, x, out);
-                    }
-                }
-            }
-        }
         // A gradient is the one form `albedo` takes besides a colour.
         (ExprKind::Call(tag, args), Want::Colour) if name == "albedo" && tag == "linear" => {
             if let [angle, from, to] = &args[..] {
@@ -702,11 +670,6 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
             )),
             _ => no("a finish"),
         },
-        Want::Range => match ty {
-            Ty::Range => Ok(()),
-            // `props::bounds`'s words, so the two count as one complaint.
-            _ => no("a range like `0 .. 1`"),
-        },
         // A square written as one number is still a length, so the unit is
         // held to the same rule it is inside a list.
         Want::Edges | Want::Pair | Want::Corners => match ty {
@@ -716,7 +679,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
             Ty::Num(_) => no("a length"),
             _ => no("one or more lengths"),
         },
-        Want::List | Want::Records(_) => match ty {
+        Want::List => match ty {
             Ty::List(_) => Ok(()),
             _ => no("a list"),
         },

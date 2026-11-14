@@ -51,8 +51,6 @@ macro_rules! props {
 }
 
 props! {
-    Accent = "accent",
-    Active = "active",
     Albedo = "albedo",
     Align = "align",
     AltValue = "alt_value",
@@ -84,20 +82,16 @@ props! {
     Grow = "grow",
     H = "h",
     Id = "id",
-    Inset = "inset",
     Justify = "justify",
     KeyAzimuth = "key_azimuth",
     KeyElevation = "key_elevation",
     KeyIntensity = "key_intensity",
     KeySoftness = "key_softness",
     Label = "label",
-    Left = "left",
-    Level = "level",
     Lines = "lines",
     Margin = "margin",
     Name = "name",
     Overflow = "overflow",
-    Marks = "marks",
     Material = "material",
     MaxH = "max_h",
     MaxW = "max_w",
@@ -112,14 +106,11 @@ props! {
     PlaceY = "place_y",
     Profile = "profile",
     Radius = "radius",
-    Range = "range",
     Readout = "readout",
     Steps = "steps",
     Relief = "relief",
-    Right = "right",
     Role = "role",
     Roughness = "roughness",
-    Scale = "scale",
     ShadowStrength = "shadow_strength",
     Shrink = "shrink",
     Size = "size",
@@ -127,18 +118,14 @@ props! {
     Square = "square",
     Stroke = "stroke",
     Strokable = "strokable",
-    Text = "text",
-    TopDown = "top_down",
     Tracking = "tracking",
     Travel = "travel",
-    Unit = "unit",
     Valign = "valign",
     Value = "value",
     Visible = "visible",
     W = "w",
     Weight = "weight",
     Wheel = "wheel",
-    Width = "width",
     Wrap = "wrap",
 }
 
@@ -181,8 +168,6 @@ pub enum Want {
     Material,
     /// `radial` or `linear(angle)`.
     Grain,
-    /// A range, as `0.01 .. 200` or `-36db .. 36db`.
-    Range,
     /// One drawn surface. A bare colour is not one; see `props::opt_finish`.
     Finish,
     /// A width and a finish, which is how a border and a stroke are written.
@@ -197,8 +182,6 @@ pub enum Want {
     Travel,
     /// A list of anything; what of is the element's business.
     List,
-    /// A list of records of a declared shape, as a meter's scale marks are.
-    Records(&'static [PropSpec]),
     /// The slot a control reads and writes. Resolved from the AST rather than
     /// from the value, since what is wanted is the slot's name.
     Slot,
@@ -248,15 +231,10 @@ pub enum Default_ {
     Angle(f32, Unit),
     Bool(bool),
     Str(&'static str),
-    Range(f32, f32),
     /// A name from the property's own set.
     Name(&'static str),
     /// The layout decides, which is what an unwritten `w` means.
     Layout,
-    /// The value the control's `bind` resolved to.
-    Binding,
-    /// The theme's, which is what an unwritten `accent` or `finish` takes.
-    Theme,
 }
 
 /// One property.
@@ -320,12 +298,6 @@ const fn element(
 // ---------------------------------------------------------------------------
 // The closed sets a name may come from
 // ---------------------------------------------------------------------------
-
-/// One entry on a meter's scale.
-pub const MARK: &[PropSpec] = &[
-    prop(Prop::Text, Want::Str, Default_::Required { say: "needs a `text`", because: "" }),
-    prop(Prop::At, Want::Ratio, Default_::Required { say: "needs an `at`", because: "" }),
-];
 
 pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between"];
@@ -487,91 +459,6 @@ pub const ELEMENTS: &[ElementSpec] = &[
         )],
     ),
     element("columns", Reads::Without(&[Prop::Radius, Prop::Border]), &[prop(Prop::Data, Want::List, Default_::Required { say: "needs `data`", because: "" })], &[]),
-    element("panel", Reads::Without(&[Prop::Finish, Prop::Radius, Prop::Border, Prop::Elevation, Prop::Profile, Prop::Dim, Prop::Role, Prop::Label, Prop::Travel, Prop::Wheel, Prop::Id]), &[prop(Prop::Inset, Want::Bool, Default_::Bool(false))], &[]),
-    element(
-        "knob",
-        Reads::Only(&[Prop::Size, Prop::Label, Prop::Id, Prop::Bind]),
-        &[
-            prop(Prop::Accent, Want::Finish, Default_::Theme),
-            prop(Prop::Value, Want::Ratio, Default_::Binding),
-            prop(Prop::Range, Want::Range, Default_::Range(0.0, 1.0)),
-        ],
-        &[
-            prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
-            prop(Prop::Label, Want::Str, Default_::Str("")),
-            prop(Prop::Size, Want::Length, Default_::Length(100.0)),
-        ],
-    ),
-    element(
-        "slider",
-        Reads::Only(&[Prop::Label, Prop::Id, Prop::Bind]),
-        &[
-            prop(Prop::Unit, Want::Str, Default_::Str("")),
-            prop(Prop::Value, Want::Ratio, Default_::Binding),
-            prop(Prop::Range, Want::Range, Default_::Range(0.0, 1.0)),
-            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
-        ],
-        &[
-            prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
-            prop(Prop::Label, Want::Str, Default_::Str("")),
-        ],
-    ),
-    element(
-        "response_slider",
-        Reads::Only(&[Prop::Id, Prop::Bind]),
-        &[
-            prop(Prop::Value, Want::Ratio, Default_::Binding),
-            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
-        ],
-        &[prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" })],
-    ),
-    element(
-        "meter",
-        Reads::Only(&[Prop::Bind]),
-        &[
-            prop(Prop::Accent, Want::Finish, Default_::Theme),
-            prop(Prop::Level, Want::Ratio, Default_::Ratio(0.0)),
-            prop(Prop::TopDown, Want::Bool, Default_::Bool(false)),
-            prop(Prop::Width, Want::Length, Default_::Length(24.0)),
-        ],
-        &[],
-    ),
-    element(
-        "stereo_meter",
-        Reads::Only(&[Prop::Label, Prop::Bind]),
-        &[
-            prop(Prop::Accent, Want::Finish, Default_::Theme),
-            prop(Prop::Left, Want::Ratio, Default_::Ratio(0.0)),
-            prop(Prop::Right, Want::Ratio, Default_::Ratio(0.0)),
-            prop(Prop::TopDown, Want::Bool, Default_::Bool(false)),
-            prop(Prop::Marks, Want::Records(MARK), Default_::None),
-            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
-        ],
-        &[prop(Prop::Label, Want::Str, Default_::Str(""))],
-    ),
-    element(
-        "button",
-        Reads::Only(&[Prop::Label, Prop::Id, Prop::Bind]),
-        &[
-            prop(Prop::Value, Want::Payload, Default_::None),
-            prop(Prop::AltValue, Want::Payload, Default_::None),
-            prop(Prop::Active, Want::Bool, Default_::None),
-            prop(Prop::Scale, Want::Ratio, Default_::Ratio(1.0)),
-        ],
-        &[
-            prop(Prop::Id, Want::Ident, Default_::Required { say: "needs an `id`", because: "the id is what a gesture holds onto while the display list is rebuilt" }),
-            prop(Prop::Label, Want::Str, Default_::Str("")),
-        ],
-    ),
-    element(
-        "heading",
-        Reads::Only(&[Prop::Size, Prop::Finish, Prop::Bind]),
-        &[
-            prop(Prop::Content, Want::Str, Default_::Required { say: "needs something to say", because: "" }),
-            prop(Prop::Tracking, Want::Length, Default_::Length(1.0)),
-        ],
-        &[prop(Prop::Size, Want::Length, Default_::Length(9.0))],
-    ),
     element(
         "icon",
         Reads::Only(&[Prop::Size, Prop::Finish, Prop::Elevation, Prop::Profile, Prop::Dim]),
@@ -740,7 +627,6 @@ mod tests {
             Want::Colour => "#3f3f3f",
             Want::Material => "matte_plastic",
             Want::Grain => "radial",
-            Want::Range => "0 .. 1",
             Want::Finish => "theme.bg_panel",
             Want::Outline => "(1px, theme.bg_panel)",
             Want::Ident => "thing",
@@ -748,7 +634,6 @@ mod tests {
             Want::Profile => "dome",
             Want::Travel => "vertical(20px)",
             Want::List => "[0.5]",
-            Want::Records(_) => "[{ text = \"0\", at = 0.5 }]",
             Want::Slot | Want::Refused(_) => "model.x",
         }
     }
@@ -784,7 +669,7 @@ mod tests {
         // draw the same whatever they are set to, and a test comparing two
         // pictures would be comparing two blank ones.
         let kids = match spec.name {
-            "row" | "column" | "stack" | "panel" => {
+            "row" | "column" | "stack" => {
                 "\n    stack { w = 10px; h = 10px; finish = theme.bg_panel }\n    \
                  stack { w = 10px; h = 10px; finish = theme.bg_panel }\n  "
             }
@@ -873,7 +758,6 @@ mod tests {
             .chain(LIGHTING)
             .chain(MATERIAL)
             .chain(FINISH)
-            .chain(MARK)
             .chain(SCENE.own.iter().chain(SCENE.overrides))
             .chain(ELEMENTS.iter().flat_map(|e| e.own.iter().chain(e.overrides)))
             .map(|p| p.name)
@@ -931,19 +815,20 @@ mod tests {
         assert_eq!(element_spec("row").unwrap().prop(Prop::Align).unwrap().want, Want::OneOf(ALIGNS));
     }
 
-    /// A control's `id` is required and nothing else's is.
+    /// No element requires an `id`.
     ///
-    /// `build.rs` says this by calling `control_id` in four constructors and
-    /// `opt_id` in the rest, which is a fact about four call sites rather
-    /// than something a reader can look up.
+    /// The four that did were the Rust controls, which are components now:
+    /// a box made a control by `bind` takes an id or not, and a component
+    /// with state of its own is what must have one, which is `doc.rs`'s rule
+    /// rather than this table's.
     #[test]
-    fn the_four_controls_require_an_id() {
+    fn no_element_requires_an_id() {
         let required: Vec<&str> = ELEMENTS
             .iter()
             .filter(|e| matches!(e.prop(Prop::Id).map(|p| p.default), Some(Default_::Required { .. })))
             .map(|e| e.name)
             .collect();
-        assert_eq!(required, ["knob", "slider", "response_slider", "button"]);
+        assert!(required.is_empty(), "{required:?}");
     }
 
     /// Only a property with nowhere to fall back to is required.
@@ -1055,11 +940,6 @@ mod tests {
                     Default_::Bool(v) => v.to_string(),
                     Default_::Str(v) => format!("\"{v}\""),
                     Default_::Name(v) => v.to_string(),
-                    Default_::Range(a, b) => format!(
-                        "{} .. {}",
-                        crate::value::format_num(a),
-                        crate::value::format_num(b)
-                    ),
                     // Not a constant, or absent means absent.
                     _ => continue,
                 };
@@ -1093,11 +973,12 @@ mod tests {
             }
         }
         // Pinned, so the blind spots cannot grow without someone saying so.
-        // Seven of them are `strokable`, which like `wheel` changes how a
-        // control is driven and nothing about how it is drawn.
+        // Six of them are `strokable`, which like `wheel` changes how a
+        // control is driven and nothing about how it is drawn. Twelve more
+        // went with the widget elements, which are components now.
         assert_eq!(
             blind.len(),
-            79,
+            67,
             "the harness's blind spots moved:\n{blind:#?}"
         );
         assert!(checked >= 20, "only {checked} defaults were really exercised");
@@ -1111,11 +992,6 @@ mod tests {
             Default_::Length(v) => format!("{}px", crate::value::format_num(v + 7.0)),
             Default_::Bool(v) => (!v).to_string(),
             Default_::Str(_) => "\"zz\"".to_string(),
-            Default_::Range(a, b) => format!(
-                "{} .. {}",
-                crate::value::format_num(a - 1.0),
-                crate::value::format_num(b + 1.0)
-            ),
             Default_::Name(v) => match p.want {
                 Want::OneOf(names) => (*names.iter().find(|n| **n != v)?).to_string(),
                 Want::Profile => "groove(3px)".to_string(),

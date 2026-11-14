@@ -1130,7 +1130,7 @@ impl Document {
         // the same for a right click.
         let payload_of = |name: &str| -> Result<Option<Value>, Diag> {
             match e.props.iter().find(|p| p.name == name) {
-                Some(p) if matches!(e.name.as_str(), "button" | "row" | "column" | "stack") => {
+                Some(p) if matches!(e.name.as_str(), "row" | "column" | "stack") => {
                     Ok(Some(eval(&p.value, env)?))
                 }
                 _ => Ok(None),
@@ -1974,7 +1974,7 @@ mod tests {
     #[test]
     fn a_binding_names_the_slot_a_control_writes() {
         let d = doc("model { gain = 0.5 }\nscene { size = (100px,100px)\n  \
-                     knob { id = g; bind = model.gain } }");
+                     stack { id = g; bind = model.gain; role = knob; travel = vertical(100px) } }");
         drawn(&d);
         let b = d.binding_of(Id::new("g")).expect("the knob's binding");
         assert_eq!(b.slot, "gain");
@@ -1982,7 +1982,7 @@ mod tests {
 
         // A button carries what activating it writes.
         let d = doc("model { tab = 0 }\nscene { size = (100px,100px)\n  \
-                     button { id = tab; bind = model.tab; value = 2; label = \"X\" } }");
+                     stack { id = tab; bind = model.tab; value = 2; role = button } }");
         drawn(&d);
         let b = d.binding_of(Id::new("tab")).expect("the button's binding");
         assert_eq!(b.payload.and_then(|v| v.as_num()), Some(2.0));
@@ -1998,7 +1998,7 @@ mod tests {
     #[test]
     fn the_clock_is_not_available_as_an_id() {
         let d = doc("model { x = 0.5 }\nscene { size = (100px,100px)\n  \
-                     knob { id = t; bind = model.x } }");
+                     stack { id = t; bind = model.x; role = knob } }");
         drawn(&d);
         let ws = d.take_warnings().concat();
         assert!(ws.contains("`id` is a name, and this is a bare number"), "{ws}");

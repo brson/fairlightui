@@ -67,7 +67,6 @@ pub enum Read {
     Corners(Corners),
     Str(Str),
     Bool(bool),
-    Range(f32, f32),
     Finish(Finish),
     Profile(Profile),
     Ident(Id),
@@ -96,7 +95,6 @@ impl Read {
             Read::Corners(_) => "corners",
             Read::Str(_) => "a string",
             Read::Bool(_) => "a flag",
-            Read::Range(..) => "a range",
             Read::Finish(_) => "a finish",
             Read::Profile(_) => "a profile",
             Read::Ident(_) => "an identifier",
@@ -295,13 +293,6 @@ impl Props {
         })
     }
 
-    pub fn opt_range(&self, name: Prop) -> Option<(f32, f32)> {
-        self.expect(name, |r| match r {
-            Read::Range(a, b) => Some((a, b)),
-            _ => None,
-        })
-    }
-
     pub fn opt_finish(&self, name: Prop) -> Option<Finish> {
         self.expect(name, |r| match r {
             Read::Finish(v) => Some(v),
@@ -430,10 +421,6 @@ impl Props {
                 ),
                 None => return Ok(None),
             },
-            Want::Range => match self.bounds(name)? {
-                Some((a, b)) => Read::Range(a, b),
-                None => return Ok(None),
-            },
             Want::Finish => match self.finish_of(name)? {
                 Some(f) => Read::Finish(f),
                 None => return Ok(None),
@@ -450,7 +437,7 @@ impl Props {
                 Some(v) => Read::Setting(v),
                 None => return Ok(None),
             },
-            Want::List | Want::Records(_) => match self.values(name)? {
+            Want::List => match self.values(name)? {
                 Some(v) => Read::List(v),
                 None => return Ok(None),
             },
@@ -758,16 +745,6 @@ impl Props {
                 None => Err(self.wrong_unit(name, e.span, *v, *u)),
             },
             _ => Err(self.wrong(e, "two lengths")),
-        }
-    }
-
-    fn bounds(&self, name: Prop) -> Result<Option<(f32, f32)>, Diag> {
-        match self.find(name) {
-            None => Ok(None),
-            Some(e) => match &e.value {
-                Value::Range(a, b) => Ok(Some((*a, *b))),
-                _ => Err(self.wrong(e, "a range like `0 .. 1`")),
-            },
         }
     }
 

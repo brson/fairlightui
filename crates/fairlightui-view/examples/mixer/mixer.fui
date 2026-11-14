@@ -14,6 +14,8 @@
 // were.
 
 use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/heading.fui" as lib_heading
+use "../../../../uilib/panel.fui" as lib_panel
 use "../../../../uilib/knob.fui" as lib_knob
 use "../../../../uilib/slider.fui" as lib_slider
 use "../../../../uilib/meter.fui" as lib_meter
@@ -58,12 +60,12 @@ scene {
     finish = theme.bg
 
     for (i, s) in strips {
-      panel {
+      lib_panel {
         w = 150px
         column {
           pin = 0px; padding = 8px; gap = 6px; justify = center
 
-          heading { content = s.name; size = 8px }
+          lib_heading { content = s.name; type_size = 8px }
 
           row {
             justify = center
@@ -95,12 +97,12 @@ scene {
       }
     }
 
-    panel {
+    lib_panel {
       w = 170px
       column {
         pin = 0px; padding = 8px; gap = 6px; justify = center
 
-        heading { content = "MASTER"; size = 8px }
+        lib_heading { content = "MASTER"; type_size = 8px }
 
         row {
           h = 180px

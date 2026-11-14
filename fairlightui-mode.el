@@ -55,10 +55,8 @@
   "Top-level blocks, each a name followed by a brace.")
 
 (defconst fairlightui-elements
-  '("row" "column" "stack" "text" "path" "columns"
-    "panel" "knob" "slider" "response_slider" "meter" "stereo_meter"
-    "button" "heading" "icon")
-  "Structural elements, drawing leaves and the widget registry.
+  '("row" "column" "stack" "text" "path" "columns" "icon")
+  "Structural elements and drawing leaves.
 
 `build.rs' ELEMENTS, in the same order.  `scene' is a block rather than an
 element, so it is in `fairlightui-block-keywords'.")

@@ -140,6 +140,8 @@ Comments are `//` to end of line and `/* */`.
 The smallest whole program:
 
 ```fui
+use "uilib/knob.fui" as lib_knob
+
 model { gain = 0.5 }
 
 scene {
@@ -149,13 +151,16 @@ scene {
   column {
     pin = 0px; justify = center; align = center
 
-    knob {
-      id = gain; bind = model.gain; label = "GAIN"
-      accent = theme.accent_input; size = 100px; range = -36db .. 36db
+    lib_knob {
+      id = gain; slot = model.gain; label = "GAIN"
+      accent = theme.accent_input; diameter = 100px; range = -36db .. 36db
     }
   }
 }
 ```
+
+The controls are components from `uilib/` (§13), so even the smallest program
+uses one; the path is relative to the file that says it.
 
 Everything inside a brace is a **member**, and a member starts with a name.
 What follows the name says which of six kinds it is:
@@ -220,17 +225,16 @@ inherited between them: two surfaces, two finishes, each saying what it is. A
 `elevation`, `profile` and `dim` belong to the box rather than to any one
 surface of it, and work on a path as they do anywhere else.
 
-And eight widgets from `fairlightui-widgets`, and the Lucide icons from
-`fairlightui-icons`:
+And the Lucide icons from `fairlightui-icons`:
 
 ```text
-panel   knob   slider   response_slider   meter   stereo_meter   button   heading
 icon
 ```
 
-Those fifteen names are the whole built-in vocabulary; a document adds to it
-only by `use`, which names a component (§13). Anything else is
-`` `foo` is not an element ``.
+Those seven names are the whole built-in vocabulary. There are no built-in
+controls: a knob, a slider, a meter, a button, a panel and a heading are
+components in `uilib/`, and a document adds to the vocabulary only by `use`,
+which names a component (§13). Anything else is `` `foo` is not an element ``.
 
 ### Properties every element understands
 
@@ -245,19 +249,17 @@ only by `use`, which names a component (§13). Anything else is
 **Semantics** — `role` `label` `readout` `steps` `travel` `wheel` `strokable` `id` `bind`
 
 `readout` is what a bound control announces as its value: `"30ms"` where it
-would otherwise say the bare position, `0.3`. A widget says its own; a control
-assembled by hand says it here.
+would otherwise say the bare position, `0.3`. A control says it here, which is
+how the uilib controls say theirs.
 
 `steps` is how many positions a control stops at: a gesture writes only
 `k / (steps - 1)`, so a page slider over 34 pages stops on each and its thumb
 snaps, and one notch of the wheel is one step. Two or more, whole; 0, the
 default, is continuous. `uilib/slider.fui` passes it through.
 
-Understood by *structural elements and drawing leaves*, less two: `text`, `path`
-and `columns` are not rounded rectangles, so `radius` and `border` are not
-theirs. A widget builds its own subtree and reads only its own properties — with
-`panel` the exception, which reads the layout vocabulary and nothing else, so a
-panel is laid out like a box and painted like a widget. See §11.
+Understood by every element, less two: `text`, `path` and `columns` are not
+rounded rectangles, so `radius` and `border` are not theirs, and `icon` reads
+its own short list.
 
 | property | takes | notes |
 | --- | --- | --- |
@@ -288,18 +290,7 @@ error naming the property, and a unit in a bare-number position — `grow = 1px`
 | `text` | `content`; `size` (type, default 12px), `weight` (400; anywhere from 100 to 900, mono stopping at 700), `tracking` (0px), `align` (`left` `center` `right`, default `left`), `valign` (`top` `center` `bottom`, default `top`), `face` (`sans` `mono` `emoji`, default `sans`; emoji fall back from either text face on their own), `wrap` (flag, default off: one line), `lines` (a whole number; caps wrapped lines, ends the last in an ellipsis, and wraps on its own), `overflow` (`clip` or `elide`: what is cut where the text does not fit; unsaid, a text capped by `lines` elides and any other clips) |
 | `path` | `d`, `fill`, `stroke = (width, finish)`, `cap` (`butt` `round` `square`, default `butt`). Needs a fill, a stroke, or both |
 | `columns` | `data` |
-| `panel` | `inset` (flag) |
-| `knob` | `id` (required), `label`, `accent`, `value`, `size` (100px), `range` |
-| `slider` | `id` (required), `label`, `unit`, `value`, `range`, `scale` |
-| `response_slider` | `id` (required), `value`, `scale` |
-| `meter` | `accent`, `level`, `top_down`, `width` (24px) |
-| `stereo_meter` | `label`, `accent`, `left`, `right`, `top_down`, `marks`, `scale` |
-| `button` | `label`; `id` (required), `value`, `alt_value`, `active`, `scale` |
-| `heading` | `content`; `size` (9px), `tracking` (1px), `finish` |
 | `icon` | `name` (required: one of the Lucide icons, `"rocket"`; a name it does not know is an error that suggests the nearest), `size` (24px, the square it fills), `weight` (the line: a bare number is units of the icon's 24-unit grid, Lucide's own is `2`, and a length is pixels whatever the size, `1.5px`), `finish`, `elevation`, `profile`, `dim` |
-
-`text` and `heading` take their string as `content`, and `button` takes its as
-`label`, the same name every other control uses for one.
 
 `path`'s `d` is an SVG-ish string in a normalized 0-to-1 viewbox mapped onto the
 node's resolved rect. Supported commands are `M`, `L`, `Q`, `C` and `Z`, and
@@ -311,9 +302,6 @@ records for an envelope. The engine picks the column count from the width it
 ends up with, so cost is flat in sample count. **A waveform is a column series,
 not a path**: the same data stroked is linear in points and a 4096-sample frame
 costs most of a 60 Hz budget.
-
-`stereo_meter`'s `marks` is a list of `{ text = "0", at = 0.25 }`, where `at`
-is a fraction of the scale and carries no unit.
 
 ---
 
@@ -505,10 +493,7 @@ asks for `theme.bg_inset` as a *role* and the document it is used in says what
 that role looks like. A component's own `theme` block is for opening it alone
 and is ignored when it is used, as its `lighting` is: one picture has one
 theme. An element given nothing to draw in follows the block too: a `text`,
-`columns`, `heading` or `icon` with no `finish` is the theme's `text_label`,
-and a `knob` or `meter` with no `accent` its `accent_input`. The surfaces the
-Rust widgets draw for themselves -- a `knob`'s body, a `panel`'s face -- still
-read the Rust theme until they are components.
+`columns` or `icon` with no `finish` is the theme's `text_label`.
 
 ---
 
@@ -734,26 +719,26 @@ model {
 That is the whole data model.
 
 ```fui
-knob   { id = input;  bind = model.input }      // reads and writes model.input
-slider { id = cfg[i]; bind = model[p.slot] }    // the slot can be computed
-button { id = btn[i]; bind = model.tab; value = i }   // activation writes `i`
-button { id = byp; bind = model.bypass; value = not model.bypass }   // a toggle
-stack  { id = c[i]; bind = model.cells[i]; value = 1; role = button } // one element of a list
-meter  { level = model.meters_in }              // no bind, so read-only
-knob   { id = ratio; value = model.a * model.b }   // displays; not dragged
+stack { id = input; bind = model.input; role = knob; travel = vertical(200px) }  // reads and writes model.input
+stack { id = cfg[i]; bind = model[p.slot]; role = slider; travel = horizontal(own) }  // the slot can be computed
+stack { id = btn[i]; bind = model.tab; value = i; role = button }   // activation writes `i`
+stack { id = byp; bind = model.bypass; value = not model.bypass; role = button }   // a toggle
+stack { id = c[i]; bind = model.cells[i]; value = 1; role = button } // one element of a list
 ```
+
+Those are controls assembled by hand, which is all a control is; the uilib
+components are boxes like these, and are bound by passing a place to their
+`slot` (§13): `lib_slider { id = cfg[i]; slot = model[p.slot] }`.
 
 `id` is identity — what a gesture holds onto across frames — and `bind` is
 storage. They are separate on purpose. `cfg[i]` is an indexed id, which is how a
-`for` over a table of parameters addresses each control it builds. `knob`,
-`slider`, `response_slider` and `button` each require one — an id is what a
-gesture holds onto while the display list is rebuilt — while `panel`, `meter`,
-`stereo_meter` and `heading` take none, having nothing to route. On a box an
-`id` is optional.
+`for` over a table of parameters addresses each control it builds. An element
+with a `bind` must have an `id`, since an id is what a gesture holds onto while
+the display list is rebuilt; anywhere else an `id` is optional.
 
 **Interactivity follows from bindability.** A control with no `bind` declares
 no adjustable action, so the router will not grab it; a read-only knob is not a
-special widget, it is a knob that was not bound.
+special component, it is a knob that was not bound.
 
 A **button needs `value`** as well, because "activate" carries no value of its
 own. Three buttons bound to one slot, each writing its own index, is a tab row,
@@ -894,8 +879,8 @@ let params = [
 ]
 
 for (i, p) in params {
-  slider {
-    id = cfg[i]; bind = model[p.slot]
+  lib_slider {
+    id = cfg[i]; slot = model[p.slot]
     label = p.label; unit = p.unit; range = p.range
   }
 }
@@ -909,18 +894,13 @@ separator.
 
 ## 11. Things that bite
 
-**A widget takes none of the layout properties.** `knob { w = 40px }` is
-reported and the `w` dropped, and so is `heading { content = "X"; w = 80px }`.
-A widget builds its own subtree and reads only its own properties; put it in a
-`row`, `column` or `stack` and lay that out instead. The complaint lists what
-the widget does have, which for a `knob` is
-`accent bind id label range size value`.
-
-`panel` is the one that goes the other way: it reads the whole layout
-vocabulary — `panel { w = 200px }` is how the compressor's two side panels are
-sized — and none of the paint, relief or semantics, so `finish` on a panel is
-reported and dropped. What a panel is made of is the panel's business, and
-`inset` is the only choice it offers.
+**A component takes placement and its props, and no other properties.**
+`lib_panel { w = 200px }` places it, which is how the compressor's two side
+panels are sized; `lib_panel { finish = … }` is reported, since what a panel is
+made of is the panel's business and `inset` is the only choice it offers.
+`padding`, `gap`, `align` and `justify` are how a component lays out its own
+children, and are not a caller's either: a `lib_panel`'s body is one `column`
+pinned to its edges, padded and spaced as it likes.
 
 **A `stack` is not sized by what is in it.** It lays its children over its own
 box, each where its own `pin` or `at` puts it, filling the box if it says
@@ -1202,16 +1182,17 @@ until nothing changes. Controllers that keep answering each other are a bug,
 and panic after 32 rounds naming the slots. See
 `botdocs/proposal-components.md` for the details.
 
-`uilib/` is where shared components live. A component there that stands in
-for a Rust widget is held to it by `crates/fairlightui-lang/tests/uilib.rs`,
-which builds both and compares what they draw and what they announce:
-`button.fui` the `button` widget, `switch.fui` the `switch`, including when its
-caller places it, and `slider.fui`, `response_slider.fui`, `knob.fui`,
-`meter.fui` and `stereo_meter.fui` the elements of those names. Each takes the
-element's properties bar three: the bound slot is `slot` rather than `bind`, as
-any component's is; a knob's `size` is `diameter`, since `size` is its
-caller's; and none takes `scale`. The control inside each is `hit`, so a
-slider placed as `atk` is pressed as `atk/hit`.
+`uilib/` is where shared components live, and it is where the controls are:
+there are none built in. Each that stands in for one of the Rust widgets is
+held to it by `crates/fairlightui-lang/tests/uilib.rs`, which builds both and
+compares what they draw and what they announce: `button.fui`, `switch.fui`,
+`slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui`,
+`stereo_meter.fui`, `panel.fui` and `heading.fui`. The bound slot is `slot`,
+as any component's is; a knob's size is `diameter` and a heading's type size
+`type_size`, since `size` is the caller's; and none takes `scale`. The control
+inside each is `hit`, so a slider placed as `atk` is pressed as `atk/hit`.
+`panel.fui` is a raised plate, or a recess when `inset`, holding its caller's
+body; `heading.fui` a bold centred line, `content`.
 `cell.fui`, a caption over an inset panel of whatever the caller puts in it,
 stands in for no widget, and is held to the `cell` the Rust showcase built; its
 contents go down a column or, `across`, along a row, with `pad`, `gap`,
@@ -1254,12 +1235,12 @@ The first three are parsed, evaluated, laid out and driven with synthetic
 gestures by `crates/fairlightui-lang/tests/documents.rs`, so they are also the
 answer to "is this still valid syntax".
 
-`uilib/` holds the shared components. `button.fui`, `switch.fui`,
-`slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui` and
-`stereo_meter.fui` stand in for the widgets of those names, and are held to
-them by `tests/uilib.rs`; `cell.fui` and `bar.fui` are the captioned group and
-the raised row the showcase and the typography example are built from. Each
-opens in the viewer on its own.
+`uilib/` holds the prelude and the shared components. `button.fui`,
+`switch.fui`, `slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui`,
+`stereo_meter.fui`, `panel.fui` and `heading.fui` are the controls, held to the
+Rust widgets they replaced by `tests/uilib.rs`; `cell.fui` and `bar.fui` are
+the captioned group and the raised row the showcase and the typography example
+are built from. Each opens in the viewer on its own.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that

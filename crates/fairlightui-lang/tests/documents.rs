@@ -280,7 +280,7 @@ scene {
     size = (200px, 200px)
     column {
         pin = 0px
-        knob { id = shown; value = model.a * 2; label = "SHOWN" }
+        stack { id = shown; size = 40px; role = knob; travel = vertical(100px); label = "SHOWN" }
     }
 }
 "#,
@@ -718,19 +718,19 @@ fn a_misspelled_material_shades_as_though_none_were_asked_for() {
 
 #[test]
 fn an_unknown_property_names_the_element_and_lists_the_real_ones() {
-    let e = error(r#"scene { size = (100px, 100px); knob { id = k; bind = model.x; unit = "ms" } }"#);
+    let e = error(r#"scene { size = (100px, 100px); stack { id = k; bind = model.x; unit = "ms" } }"#);
     assert!(e.contains("no model slot named `x`") || e.contains("has no property"), "{e}");
     let e = error(
-        "model { x = 0.5 }\nscene { size = (100px, 100px); knob { id = k; bind = model.x; nope = 1 } }",
+        "model { x = 0.5 }\nscene { size = (100px, 100px); stack { id = k; bind = model.x; nope = 1 } }",
     );
-    assert!(e.contains("`knob` has no property `nope`"), "{e}");
+    assert!(e.contains("`stack` has no property `nope`"), "{e}");
     assert!(e.contains("available:"), "{e}");
 }
 
 #[test]
 fn a_misspelled_slot_suggests_the_real_one() {
     let e = error(
-        "model { attack = 0.1 }\nscene { size = (100px, 100px); slider { id = s; bind = model.attak } }",
+        "model { attack = 0.1 }\nscene { size = (100px, 100px); stack { id = s; bind = model.attak } }",
     );
     assert!(e.contains("no model slot named `attak`"), "{e}");
     assert!(e.contains("did you mean `attack`?"), "{e}");
@@ -745,8 +745,8 @@ fn a_misspelled_element_suggests_the_real_one() {
 
 #[test]
 fn a_control_without_an_id_says_why_it_needs_one() {
-    let e = error("model { x = 0.5 }\nscene { size = (100px, 100px); knob { bind = model.x } }");
-    assert!(e.contains("`knob` needs an `id`"), "{e}");
+    let e = error("model { x = 0.5 }\nscene { size = (100px, 100px); stack { bind = model.x; role = knob } }");
+    assert!(e.contains("`stack` is bound, and needs an `id`"), "{e}");
     assert!(e.contains("holds onto"), "{e}");
 }
 
@@ -1194,7 +1194,7 @@ lighting { key_intensity = if model.key { 1.05 } else { 0 } }
 scene {
     size = (100px, 40px)
     finish = theme.bg
-    button { id = sw; bind = model.key; value = not model.key; label = "KEY" }
+    stack { id = sw; size = (60px, 20px); bind = model.key; value = not model.key; role = button }
 }
 "#;
     let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
@@ -1895,11 +1895,6 @@ fn the_pass_counts_arguments_and_required_fields() {
             "scene { size = (10px,10px); stack { profile = bevel(2px, 3px) } }",
             "`bevel` takes one argument",
         ),
-        // A record in a list must carry the fields it has to have.
-        (
-            r#"scene { size = (10px,10px); stereo_meter { marks = [{ text = "a" }] } }"#,
-            "`marks` needs `at`",
-        ),
         // A square is a length, so an angle is not one -- this used to reach a
         // panic, then a frame-time warning, and is decidable at load.
         ("scene { size = (10px,10px); stack { size = 40deg } }", "`size` is a length"),
@@ -1942,9 +1937,8 @@ scene {
 
 #[test]
 fn a_right_click_writes_alt_value() {
-    // Left toggles a fill and right toggles a mark, on a hand-built box and
-    // on the `button` widget alike; and a button with no `alt_value` ignores
-    // the right click rather than writing anything.
+    // Left toggles a fill and right toggles a mark; and a button with no
+    // `alt_value` ignores the right click rather than writing anything.
     let src = r#"
 model { s = 0; t = 0; u = 0 }
 scene {
@@ -1957,8 +1951,8 @@ scene {
       value = if model.s == 1 { 0 } else { 1 }
       alt_value = if model.s == 2 { 0 } else { 2 }
     }
-    button { id = b; bind = model.t; value = 1; alt_value = 7; label = "B" }
-    button { id = plain; bind = model.u; value = 1; label = "P" }
+    stack { size = (40px, 40px); id = b; bind = model.t; value = 1; alt_value = 7; role = button }
+    stack { size = (40px, 40px); id = plain; bind = model.u; value = 1; role = button }
   }
 }
 "#;

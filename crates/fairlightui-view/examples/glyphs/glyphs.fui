@@ -19,6 +19,7 @@
 
 use "../../../../uilib/bar.fui" as lib_bar
 use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/panel.fui" as lib_panel
 use "../../../../uilib/slider.fui" as lib_slider
 use "../../../../uilib/switch.fui" as lib_switch
 use "glyph.fui" as glyph
@@ -119,7 +120,7 @@ scene {
       grow = 1; gap = 10px
 
       // The grid: ten by seven, each cell a button that picks its glyph.
-      panel {
+      lib_panel {
         inset; grow = 1
         column {
           pin = 8px; gap = 2px
@@ -150,7 +151,7 @@ scene {
       }
 
       // The one picked: large, at the sizes a UI uses, and how it is drawn.
-      panel {
+      lib_panel {
         w = 250px
         column {
           pin = 12px; gap = 10px; align = stretch
@@ -191,7 +192,7 @@ scene {
     }
 
     // Emoji in running text, in both text faces: no markup, only fallback.
-    panel {
+    lib_panel {
       h = 56px
       column {
         pin = 6px; gap = 4px; justify = center
@@ -204,7 +205,7 @@ scene {
     // Every hundred of the weight axis, in both text faces. Both are variable
     // fonts, so a weight is a point on an axis rather than a file; Roboto
     // Mono's axis stops at 700, so its last two are drawn at 700.
-    panel {
+    lib_panel {
       h = 46px
       column {
         pin = 6px; gap = 2px; justify = center

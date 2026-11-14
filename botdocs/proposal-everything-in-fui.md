@@ -136,4 +136,12 @@ viewed scene's theme or rig can never reach it.
   entry omits one (roughness 0.5, metallic 0, specular 0.5, in `doc.rs`), and
   `schema::LIGHTING`'s defaults, which a test still holds to
   `Lighting::STUDIO` rather than to the prelude.
-- Steps 2 to 5: not started.
+- **Step 2: done.** `uilib/panel.fui` and `uilib/heading.fui`, held to the
+  widgets by `tests/uilib.rs`; every document uses them, pixel-identical. The
+  eight widget elements are gone from `build.rs`, the schema and the emacs
+  mode, and with them the property names only they read (`accent`, `inset`,
+  `level`, `range`, `scale`, `marks` and six more) and the schema's records
+  and ranges. A box with `bind` and no `id` is now an error, since it was the
+  removed controls that said a control needs one. A heading's type size is
+  `type_size`, `size` being placement.
+- Step 3: deferred. Steps 4 and 5: not started.

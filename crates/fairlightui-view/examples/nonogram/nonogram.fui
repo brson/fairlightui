@@ -25,6 +25,7 @@
 // its place.
 
 use "../../../../uilib/button.fui" as lib_button
+use "../../../../uilib/heading.fui" as lib_heading
 use "setting.fui" as setting
 use "choice.fui" as choice
 use "board.fui" as board
@@ -91,9 +92,9 @@ scene {
       // and would centre nothing: the title would hang from the middle.
       row {
         grow = 1
-        heading {
+        lib_heading {
           content = if model.options { "OPTIONS" } else { if model.solved { "SOLVED" } else { "NONOGRAM" } }
-          size = 14px; tracking = 3px
+          type_size = 14px; tracking = 3px
         }
       }
       if model.options {

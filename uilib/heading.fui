@@ -1,0 +1,26 @@
+// A section heading: bold, centred across whatever width it is given.
+//
+//     use "../uilib/heading.fui" as lib_heading
+//     lib_heading { content = "RESPONSE" }
+//     lib_heading { content = "NONOGRAM"; type_size = 14px; tracking = 3px }
+//
+// `type_size` is the type's size, since `size` is its caller's to place it
+// with, as a knob's is `diameter`. `finish` is the theme's `text_label` unless
+// it is given.
+
+props {
+  content = "HEADING"
+  type_size = 9px
+  tracking = 1px
+  finish = theme.text_label
+}
+
+scene {
+  size = (120px, 20px)
+  finish = theme.bg_backdrop
+
+  text {
+    content = content; size = type_size; weight = 700; tracking = tracking
+    align = center; finish = finish
+  }
+}
