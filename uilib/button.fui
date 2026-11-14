@@ -25,18 +25,11 @@ scene {
   size = (60px, 28px)
 
   stack {
-    id = hit
-    bind = model.slot
-    value = value
-    role = button
-    label = label
-    size = (60px, 28px)
-    radius = 4px
-    profile = if pressed { dome(60deg) } else { dome(80deg) }
-
+    id = hit; bind = model.slot; value = value; role = button; label = label
+    size = (60px, 28px); radius = 4px; profile = bevel(1.5px)
     // Held down, it sits just below the panel.
-    elevation = if pressed { 0.5px } else { 2px }
-    finish = if active { theme.accent_input } else { theme.bg_inset }
+    elevation = if pressed { -0.5px } else { 1px }
+    finish = if active { theme.accent_input * 0.35 } else { theme.bg_inset }
 
     text {
       pin = 0px; align = center; valign = center
