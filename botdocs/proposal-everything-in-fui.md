@@ -144,4 +144,19 @@ viewed scene's theme or rig can never reach it.
   and ranges. A box with `bind` and no `id` is now an error, since it was the
   removed controls that said a control needs one. A heading's type size is
   `type_size`, `size` being placement.
-- Step 3: deferred. Steps 4 and 5: not started.
+- Step 3: deferred.
+- **Step 4: done.** `crates/fairlightui-view/src/inspector.fui` draws the
+  sidebar from `panel.fui`, `switch.fui` and a new `stacked_slider.fui`, held
+  to its widget. `sidebar.rs` opens it, writes `Inspector`'s state into its
+  model every frame, gives it the router's pointer so a held switch sinks,
+  reloads it when it is saved, and turns a click into the `Action`
+  `Inspector::apply` answers by reading which slot and payload the control was
+  bound to. `Inspector` keeps no drawing code; its width and minimum height
+  are the document's declared size. The document is written at seven tenths
+  of its size on screen, since the controls' labels are seven pixels and the
+  sidebar's ten, and fitted up by `sidebar::SCALE` times `--ui-scale`.
+  Compared with the Rust sidebar at a UI scale of 0.7, where the two are the
+  same size, it drew the same display list on every page in both sources.
+  One thing differs at other scales: the panels' 1px relief now scales with
+  the rest, where the Rust sidebar left it at 1px.
+- Step 5: not started.

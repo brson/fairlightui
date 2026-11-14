@@ -1,0 +1,197 @@
+// The viewer's sidebar: the rig, the shading switches and the zoom.
+//
+// A view and nothing else. The viewer owns the state -- `Inspector` in
+// `inspector.rs` -- and writes it into this model before every frame; a click
+// here is read back as which control it was and handed to `Inspector::apply`,
+// and what this model would have stored is overwritten on the next frame. So
+// nothing in this file decides anything: what a switch does is Rust, and what
+// it looks like is here.
+//
+// It is drawn at ten sevenths of its size, times `--ui-scale`: the uilib
+// controls are written against a seven-pixel label and the sidebar's labels
+// are ten. Every length below is in those units.
+//
+// Lit by the prelude's rig and in the prelude's theme, never the viewed
+// scene's, so it stays legible whatever is done to the scene's light.
+
+use "../../../uilib/panel.fui" as lib_panel
+use "../../../uilib/switch.fui" as lib_switch
+use "../../../uilib/stacked_slider.fui" as lib_stacked_slider
+
+// All written by the host. What is here is only what it is before the first
+// frame, which is also what opening this file on its own shows.
+model {
+  // The window's height, in this file's units. The sidebar is never shorter
+  // than its contents, so a short window clips the page instead.
+  h = 0
+  // Which page: 0 shading, 1 key, 2 fill and tone, 3 occlusion and bloom.
+  tab = 0
+  // 0 while the rig follows the scene's, 1 once the sliders have adopted it.
+  source = 0
+  layers = [true, true, true, true, true, true]
+  // Every rig field: its slider, by index into `params`, at 0 to 1.
+  params = [{ label = "AZIMUTH", unit = "deg", lo = -180, hi = 180, tab = 1 }]
+  vals = [0.5]
+  // What the shading page says is missing.
+  caption = "switch a layer off to see what it was doing"
+  zoom = "100%"
+  pixels = false
+  // Where a momentary switch writes its name. The host reads which switch
+  // was pressed from its binding, and the slot itself is never read.
+  act = ""
+}
+
+let pad = 8.4px
+let inner = 7px
+let gap = 7px
+let tight = 3.5px
+let row = 18.2px
+let label = 7px
+let tabs_h = 2 * row + 3 * tight
+let slider_h = 23px
+let tabs = ["SHADING", "KEY", "FILL & TONE", "OCCLUSION & BLOOM"]
+let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
+
+// The shortest the contents fit in: the occlusion page is the tallest, at
+// five sliders.
+let page_h = 5 * slider_h + 4 * gap + 2 * inner
+let footer_h = 3 * row + 2 * tight
+let min_h = 2 * pad + row + tabs_h + footer_h + page_h + 3 * gap
+
+scene {
+  size = (224px, max(model.h * 1px, min_h))
+
+  stack {
+    pin = 0px; finish = theme.bg_backdrop
+
+    column {
+      pin = pad; gap = gap
+
+      // Whose rig the sliders show.
+      row {
+        h = row; gap = tight; align = stretch
+
+        text {
+          content = "RIG"; size = label; weight = 700; tracking = 0.8px; valign = center
+          finish = { albedo = theme.text_label.albedo }
+        }
+        stack { grow = 1 }
+        lib_switch { id = follow; w = 56px; h = row; slot = model.source; value = 0; label = "SCENE" }
+        lib_switch { id = viewer; w = 56px; h = row; slot = model.source; value = 1; label = "VIEWER" }
+      }
+
+      // The pages, two to a row.
+      lib_panel {
+        h = tabs_h
+
+        column {
+          pin = tight; gap = tight
+
+          for r in [0, 2] {
+            row {
+              h = row; gap = tight; align = stretch
+
+              for c in [0, 1] {
+                lib_switch {
+                  id = tab[r + c]; grow = 1; h = row
+                  slot = model.tab; value = r + c; label = tabs[r + c]
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // The page, clipped so a short window truncates it rather than
+      // spilling sliders over the canvas.
+      lib_panel {
+        inset; clip; grow = 1
+
+        column {
+          pin = inner; gap = gap
+
+          if model.tab == 0 {
+            for r in [0, 3] {
+              row {
+                h = row; gap = tight; align = stretch
+
+                for c in [0, 1, 2] {
+                  lib_switch {
+                    id = layer[r + c]; grow = 1; h = row
+                    slot = model.layers[r + c]; value = not model.layers[r + c]
+                    active = model.layers[r + c]; label = layer_names[r + c]
+                  }
+                }
+              }
+            }
+            row {
+              h = row; gap = tight; align = stretch
+
+              lib_switch { id = all; grow = 1; h = row; slot = model.act; value = "all"; active = false; label = "ALL" }
+              lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
+            }
+            text {
+              content = model.caption; grow = 1; size = label * 0.9
+              finish = { albedo = theme.text_label.albedo }
+            }
+          } else {
+            for (i, p) in model.params {
+              if p.tab == model.tab {
+                lib_stacked_slider {
+                  id = param[i]; slot = model.vals[i]
+                  label = p.label; unit = p.unit; range = p.lo .. p.hi
+                }
+              }
+            }
+            if model.tab == 2 {
+              row {
+                h = row; gap = tight; align = stretch
+
+                lib_switch { id = normalize; grow = 1; h = row; slot = model.act; value = "normalize"; active = false; label = "NORMALIZE" }
+              }
+            }
+            stack { grow = 1 }
+          }
+        }
+      }
+
+      // The zoom, and what to do with the rig.
+      column {
+        gap = tight
+
+        row {
+          h = row; gap = tight; align = stretch
+
+          text {
+            content = "ZOOM"; size = label; weight = 700; tracking = 0.8px; valign = center
+            finish = { albedo = theme.text_label.albedo }
+          }
+          stack { grow = 1 }
+          lib_switch { id = zoom_out; w = row; h = row; slot = model.act; value = "zoom_out"; active = false; label = "-" }
+          text {
+            content = model.zoom; w = 224px * 0.22; size = label * 1.1; weight = 700
+            align = center; valign = center
+            finish = { albedo = theme.text_label.albedo }
+          }
+          lib_switch { id = zoom_in; w = row; h = row; slot = model.act; value = "zoom_in"; active = false; label = "+" }
+        }
+        row {
+          h = row; gap = tight; align = stretch
+
+          lib_switch { id = fit; grow = 1; h = row; slot = model.act; value = "fit"; active = false; label = "FIT" }
+          lib_switch { id = one; grow = 1; h = row; slot = model.act; value = "one"; active = false; label = "1:1" }
+          lib_switch {
+            id = pixels; grow = 1; h = row; slot = model.pixels; value = not model.pixels
+            active = model.pixels; label = "PIXELS"
+          }
+        }
+        row {
+          h = row; gap = tight; align = stretch
+
+          lib_switch { id = reset; grow = 1; h = row; slot = model.act; value = "reset"; active = false; label = "RESET RIG" }
+          lib_switch { id = print; grow = 1; h = row; slot = model.act; value = "print"; active = false; label = "PRINT RIG" }
+        }
+      }
+    }
+  }
+}

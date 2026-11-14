@@ -37,6 +37,7 @@
 pub mod compressor;
 pub mod document;
 pub mod inspector;
+pub mod sidebar;
 mod text;
 
 use crate::inspector::{Inspector, RigFlags};
@@ -666,6 +667,9 @@ mod window {
         /// Its absence is the viewer as it was: the whole window is the scene
         /// and resizing rescales it.
         inspector: Option<Inspector>,
+        /// The document that draws the sidebar, whenever there is an
+        /// inspector for it to show.
+        sidebar: Option<crate::sidebar::Sidebar>,
         /// The router for the sidebar's own scene.
         ///
         /// A second `Ui` rather than a second display list through the first,
@@ -1039,9 +1043,15 @@ mod window {
                 Target::Chrome => {
                     let Some(list) = state.last_chrome.as_ref() else { return };
                     let actions = self.chrome_ui.event(ev, list);
-                    let Some(insp) = self.inspector.as_mut() else { return };
+                    let (Some(insp), Some(sidebar)) = (self.inspector.as_mut(), self.sidebar.as_ref())
+                    else {
+                        return;
+                    };
                     let canvas = insp.canvas(logical);
-                    for action in actions {
+                    // The sidebar is a document, and a gesture on it is read
+                    // back as which control it was; the inspector decides
+                    // what that does.
+                    for action in actions.into_iter().filter_map(|a| sidebar.intent(a)) {
                         if let Some(line) = insp.apply(action, self.natural, canvas) {
                             print!("{line}");
                         }
@@ -1435,12 +1445,21 @@ mod window {
                     // and drawn at the display's scale, which is the whole of
                     // what a fit is -- so a 248-pixel sidebar is 248 logical
                     // pixels on any display rather than half that on a 2x one.
-                    let held = self.chrome_ui.pressed();
-                    if let Some(insp) = self.inspector.as_mut() {
-                        insp.pressed = held;
+                    if let (Some(insp), Some(sidebar)) = (self.inspector.as_ref(), self.sidebar.as_mut()) {
+                        if let Some(line) = sidebar.refresh() {
+                            eprint!("{line}");
+                        }
+                        // So a held switch sinks.
+                        sidebar.pointer(self.chrome_ui.hover(), self.chrome_ui.pressed());
                         let logical = Size::new(target.w / unit, target.h / unit);
-                        let chrome = insp.chrome(logical, &mut self.metrics);
-                        let chrome_fit = Fit { scale: unit, dx: 0.0, dy: 0.0 };
+                        let (chrome, place) = sidebar.scene(insp, logical, &mut self.metrics);
+                        // Where the sidebar sits in the window's logical
+                        // pixels, then those drawn at the display's scale.
+                        let chrome_fit = Fit {
+                            scale: place.scale * unit,
+                            dx: place.dx * unit,
+                            dy: place.dy * unit,
+                        };
                         self.chrome_ui.set_fit(chrome_fit);
                         state.last_chrome = Some(chrome.display.clone());
                         let display = chrome.display.fitted(chrome_fit);
@@ -1496,6 +1515,12 @@ mod window {
             start: std::time::Instant::now(),
             state: None,
             drawn: 0,
+            sidebar: inspector.as_ref().map(|_| {
+                crate::sidebar::Sidebar::open().unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                })
+            }),
             inspector,
             chrome_ui: Ui::new(),
             over: Target::default(),

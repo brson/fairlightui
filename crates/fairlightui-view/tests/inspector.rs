@@ -16,6 +16,7 @@ use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
 use fairlightui_text::bundled;
 
 use fairlightui_view::compressor;
+use fairlightui_view::sidebar::Sidebar;
 use fairlightui_view::inspector::{Inspector, Source, Tab};
 
 /// The suite's one renderer, locked for the calling test.
@@ -61,6 +62,18 @@ fn atlas_for(list: &DisplayList) -> GlyphAtlas {
     }
 }
 
+/// The sidebar as the host draws it over a window of `size`, in the window's
+/// pixels, lit for its size.
+fn chrome(insp: &Inspector, size: Size) -> fairlightui_io::Scene {
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    drawn(sidebar.scene(insp, size, &mut bundled::shaper()))
+}
+
+/// A sidebar scene and its placement, as they are drawn.
+fn drawn((s, fit): (fairlightui_io::Scene, fairlightui_core::fit::Fit)) -> fairlightui_io::Scene {
+    fairlightui_io::Scene::new(s.display.fitted(fit), s.materials, s.lighting.scaled(fit.scale))
+}
+
 /// The window as the host draws it: the compressor, then the sidebar over it.
 ///
 /// One logical pixel per physical one, which is what makes a pixel assertion
@@ -75,7 +88,7 @@ fn window(insp: &Inspector, w: u32, h: u32) -> Option<Image> {
     let scene_list = scene.display.fitted(fit);
     let scene_atlas = atlas_for(&scene_list);
 
-    let chrome = insp.chrome(size, &mut bundled::shaper());
+    let chrome = chrome(insp, size);
     let chrome_atlas = atlas_for(&chrome.display);
 
     fn frame<'a>(
@@ -234,29 +247,41 @@ use fairlightui_core::ui::{Action, Ui};
 
 /// Where a control sits in the sidebar, found rather than hardcoded so this
 /// does not quietly stop testing the control when the layout moves.
+///
+/// In the window's pixels: found in the document's own and placed through the
+/// fit the host gives the router, so a control the router would look for in
+/// the wrong place is clicked where it is drawn and missed. Fitting a list
+/// moves what is drawn and not the controls' regions, and a sidebar that
+/// fitted its own list once drew in one place and answered in another.
 fn centre_of(insp: &Inspector, label: &str, size: Size) -> Point {
-    let chrome = insp.chrome(size, &mut bundled::shaper());
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    let (chrome, fit) = sidebar.scene(insp, size, &mut bundled::shaper());
     let e = chrome
         .display
         .semantics
         .iter()
         .find(|e| e.semantics.label.as_deref() == Some(label))
         .unwrap_or_else(|| panic!("no control labelled {label} in the sidebar"));
-    Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+    let (x, y) = fit.point(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+    assert!(x >= size.w - insp.sidebar_w(), "{label} is at {x}, left of the sidebar");
+    Point::new(x, y)
 }
 
 /// Click a control by its label, rebuilding the scene each event as the host
 /// does, and return what the sidebar asked to be printed.
+///
+/// One sidebar across the click, as the host has: what a gesture meant is read
+/// from the bindings of the frame it landed on.
 fn click(insp: &mut Inspector, label: &str, size: Size) -> Vec<String> {
     let at = centre_of(insp, label, size);
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let mut ui = Ui::new();
-    let mut out = Vec::new();
     let mut said = Vec::new();
     let canvas = insp.canvas(size);
     for ev in [Event::down(at, 0.0), Event::up(at, 0.1)] {
-        let chrome = insp.chrome(size, &mut bundled::shaper());
-        out.extend(ui.event(ev, &chrome.display));
-        for action in out.drain(..) {
+        let (chrome, fit) = sidebar.scene(insp, size, &mut bundled::shaper());
+        ui.set_fit(fit);
+        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)) {
             if let Some(line) = insp.apply(action, Size::new(compressor::WIDTH, compressor::HEIGHT), canvas) {
                 said.push(line);
             }
@@ -286,7 +311,7 @@ fn clicking_a_tab_in_the_sidebar_turns_the_page() {
     assert_eq!(insp.tab, Tab::Occlusion);
     // And the page really is the one asked for: a control from it is now
     // findable, and one from the page before is not.
-    let chrome = insp.chrome(size, &mut bundled::shaper());
+    let chrome = chrome(&insp, size);
     let labelled = |name: &str| {
         chrome
             .display
@@ -312,15 +337,19 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
     let canvas = insp.canvas(size);
     let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
     let mut begun = false;
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     for ev in [
         Event::down(at, 0.0),
         Event::moved(Point::new(at.x - 60.0, at.y), 0.1),
         Event::up(Point::new(at.x - 60.0, at.y), 0.2),
     ] {
-        let chrome = insp.chrome(size, &mut bundled::shaper());
+        let (chrome, fit) = sidebar.scene(&insp, size, &mut bundled::shaper());
+        ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
             begun |= matches!(action, Action::Begin { .. });
-            assert!(insp.apply(action, natural, canvas).is_none());
+            if let Some(action) = sidebar.intent(action) {
+                assert!(insp.apply(action, natural, canvas).is_none());
+            }
         }
     }
     assert!(begun, "the press never reached a control");
@@ -351,11 +380,12 @@ fn every_tab_draws_and_lays_out_inside_the_sidebar() {
     // page fits, so the clip is a guard rather than the thing holding the
     // layout together.
     let mut metrics = bundled::shaper();
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let size = Size::new(W as f32, H as f32);
     for tab in Tab::ALL {
         for source in [Source::Scene, Source::Viewer] {
             let insp = Inspector { tab, source, ..Inspector::default() };
-            let chrome = insp.chrome(size, &mut metrics);
+            let chrome = drawn(sidebar.scene(&insp, size, &mut metrics));
             let left = W as f32 - sidebar_w();
             assert!(!chrome.display.cmds.is_empty(), "{} drew nothing", tab.name());
             for c in &chrome.display.cmds {
@@ -375,17 +405,20 @@ fn a_held_sidebar_switch_sinks() {
     // The host hands the sidebar the control its router has held down before
     // drawing it; a switch held sits below the panel, as a button does.
     let size = Size::new(1200.0, 700.0);
-    let mut insp = Inspector::default();
-    let up = insp.chrome(size, &mut bundled::shaper()).display.snapshot();
-    insp.pressed = Some(fairlightui_view::inspector::layer_id(0));
-    let held = insp.chrome(size, &mut bundled::shaper()).display.snapshot();
+    let insp = Inspector::default();
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    let up = drawn(sidebar.scene(&insp, size, &mut bundled::shaper())).display.snapshot();
+    sidebar.pointer(None, Some(fairlightui_core::node::Id::new("layer[0]/hit")));
+    let held = drawn(sidebar.scene(&insp, size, &mut bundled::shaper())).display.snapshot();
     let changed: Vec<(&str, &str)> = up.lines().zip(held.lines()).filter(|(a, b)| a != b).collect();
     assert_eq!(changed.len(), 2, "the switch and its label move, and nothing else: {changed:?}");
     // The sidebar's lengths are scaled, so the depth is not -0.5 as written;
     // what matters is that it is KEY that moved, and down.
     assert!(changed[1].1.contains("\"KEY\""), "{changed:?}");
     let elev = |line: &str| -> f32 {
-        line.split_whitespace().find_map(|w| w.strip_prefix("elev=")).and_then(|v| v.parse().ok()).expect("an elevation")
+        // A snapshot leaves out an elevation of zero, which is where a switch
+        // standing 1px proud of a 1px recess is.
+        line.split_whitespace().find_map(|w| w.strip_prefix("elev=")).map_or(0.0, |v| v.parse().expect("an elevation"))
     };
     assert!(elev(changed[0].1) < elev(changed[0].0), "{changed:?}");
 }

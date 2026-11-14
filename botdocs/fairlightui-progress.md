@@ -3044,6 +3044,36 @@ One diagnostic had to move rather than go: the widget elements required an
 `id`, which is what caught a control nobody could drag. Any element with
 `bind` and no `id` is that error now.
 
+### The sidebar is a document
+
+`crates/fairlightui-view/src/inspector.fui` draws the viewer's sidebar from
+the uilib controls, a new `stacked_slider.fui` among them, and saving it
+redraws the sidebar of a running viewer. It is a view and nothing else:
+`sidebar.rs` writes `Inspector`'s state into its model before every frame, and
+a click on it is read back from the control's binding -- the slot and the
+payload or element -- and handed to `Inspector::apply` as the `Action` it
+always answered, so the inspector is still the one place anything is
+decided, and its unit tests did not change. The rig table stays in Rust, since
+`--rig` and PRINT RIG read it, and is written into the document as a list of
+records it loops over.
+
+The document is written at seven tenths of its size on screen, because the
+controls' labels are seven pixels and the sidebar's were ten, and is fitted
+up by `sidebar::SCALE` times `--ui-scale`. At a UI scale of 0.7 it is drawn at
+its own size, and there it drew the same display list as the Rust sidebar on
+every page in both sources before the Rust was deleted. At other scales one
+thing moved: the panels' relief scales with everything else now, where the
+Rust sidebar scaled its switches' and left the panels' at 1px.
+
+**Its first version answered no clicks.** `Sidebar::scene` fitted the
+document's list into the window itself, and `DisplayList::fitted` moves what
+is drawn but not the controls' regions, so the router looked for every
+control at the document's own coordinates, off at the window's left edge. It
+returns the unfitted scene and its placement now, which the host gives the
+router as it does the viewed scene's. The tests had found each control's
+centre in the same unmoved regions and clicked there, so they agreed with the
+bug; they place it through the fit now, and fail on the old version.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

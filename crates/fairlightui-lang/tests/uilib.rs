@@ -521,3 +521,33 @@ fn the_heading_draws_what_the_widget_draws_at_its_defaults_and_given_a_size() {
     });
     assert_eq!(drawn(&doc).snapshot(), theirs.snapshot());
 }
+
+#[test]
+fn the_stacked_slider_draws_what_the_widget_draws_and_says_what_it_says() {
+    for (v, range, unit, min, max) in [(0.0, "0 .. 1", "", 0.0, 1.0), (0.35, "-180 .. 180", "deg", -180.0, 180.0), (1.0, "0 .. 64", "px", 0.0, 64.0)] {
+        let (_dir, doc) = using(
+            "stacked_slider.fui",
+            "lib_stacked_slider",
+            &format!("model {{ v = {v} }}"),
+            (200.0, 40.0),
+            &format!("column {{ w = 200px\n lib_stacked_slider {{ id = s; slot = model.v; label = \"BLOOM THRESHOLD\"; unit = \"{unit}\"; range = {range} }} }}"),
+        );
+        let theirs = in_column(200.0, 40.0, |b| {
+            fairlightui_widgets::stacked_slider(
+                b,
+                fairlightui_widgets::StackedSlider {
+                    id: Id::new("s/hit"),
+                    label: "BLOOM THRESHOLD".into(),
+                    unit: unit.into(),
+                    value: v,
+                    min,
+                    max,
+                    scale: 1.0,
+                },
+            );
+        });
+        let ours = drawn(&doc);
+        assert_eq!(ours.snapshot(), theirs.snapshot(), "at {v} of {range}");
+        assert_eq!(said(&ours), said(&theirs), "at {v} of {range}");
+    }
+}

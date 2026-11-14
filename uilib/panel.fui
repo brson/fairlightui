@@ -8,10 +8,13 @@
 // It lays out nothing of its own: its body is stacked over its face, each
 // child where its own `pin` or `at` puts it, so the usual body is one column
 // or row pinned to its edges. It has no size of its own either, so a caller
-// gives it one, `w = 200px`, or a share of the line, `grow = 1`.
+// gives it one, `w = 200px`, or a share of the line, `grow = 1`. `clip` cuts
+// what is in it off at its edge, for a body that may be taller than the room
+// it is given.
 
 props {
   inset = false
+  clip = false
 }
 
 scene {
@@ -22,6 +25,7 @@ scene {
     finish = theme.bg_panel
     elevation = if inset { -1px } else { 1px }
     profile = bevel(2px)
+    clip = clip
 
     children
   }

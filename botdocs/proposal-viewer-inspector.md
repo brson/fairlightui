@@ -1,3 +1,11 @@
+> **The sidebar is a document now.** `crates/fairlightui-view/src/inspector.fui`
+> draws it, built from the uilib controls, and `sidebar.rs` writes `Inspector`'s
+> state into its model and turns a click back into the `Action` that
+> `Inspector::apply` already answered. `Metrics` is gone: the sidebar's width
+> and shortest height are what the document declares. Step 4 of
+> `botdocs/proposal-everything-in-fui.md`. What follows is the design as it was
+> built in Rust.
+
 > **Built**, in the five stages §12 stages, and what it turned out to be is in
 > `fairlightui-progress.md` under "The viewer has a control surface". Four
 > things this document got wrong or left out, recorded here rather than edited

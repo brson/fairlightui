@@ -118,7 +118,9 @@
                   "uilib/stereo_meter.fui"
                   "uilib/panel.fui"
                   "uilib/heading.fui"
-                  "uilib/prelude.fui"))
+                  "uilib/prelude.fui"
+                  "uilib/stacked_slider.fui"
+                  "crates/fairlightui-view/src/inspector.fui"))
     (let* ((src (with-temp-buffer (insert-file-contents path) (buffer-string)))
            (out (fui--reindent src)))
       (unless (equal src out)

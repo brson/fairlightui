@@ -1,0 +1,77 @@
+// A slider with its name and readout on a line of their own above the track,
+// the one the Rust `stacked_slider` widget builds.
+//
+//     use "../uilib/stacked_slider.fui" as lib_stacked_slider
+//     lib_stacked_slider { id = bloom; slot = model.bloom; label = "BLOOM THRESHOLD"; range = 0 .. 4; unit = "x" }
+//
+// For a column too narrow to give a name thirty pixels beside its track: the
+// name takes the whole width, cut short with an ellipsis if it must be, and
+// the track takes the whole width below it. The slot holds 0 to 1 and `range`
+// only labels it, as `slider.fui`'s does. The control inside is `hit`, the
+// track the thumb travels, grabbed anywhere along it. It fills the width its
+// caller gives it, and is 23px tall.
+
+props {
+  label = "LEVEL"
+  unit = ""
+  range = 0 .. 1
+}
+
+model {
+  slot = 0.3
+}
+
+let shown = format(round((range.lo + model.slot * (range.hi - range.lo)) * 10) / 10, unit)
+
+scene {
+  size = (200px, 23px)
+
+  column {
+    gap = 2px
+
+    row {
+      h = 9px; gap = 4px; align = center
+
+      // The default material, as the widget's labels are.
+      text {
+        content = label; grow = 1; shrink = 1; size = 7px; weight = 700
+        tracking = 0.4px; valign = center; overflow = elide
+        finish = { albedo = theme.text_label.albedo }
+      }
+      // A point larger than the name: it is what is read while the thumb
+      // moves, and a minus sign at seven points is a hairline.
+      text {
+        content = shown; w = 48px; size = 8px; align = right; valign = center
+        finish = { albedo = theme.text_label.albedo }
+      }
+    }
+
+    stack {
+      h = 12px
+
+      // The groove spans the thumb's travel, half a thumb in from each end.
+      stack {
+        pin_x = (4.5px, 4.5px); h = 12px
+        stack {
+          at = (0px, 4.5px); w = 100pct; h = 3px; radius = 1.5px
+          finish = { albedo = theme.bg_inset.albedo }
+          elevation = -0.5px; profile = groove(1px)
+        }
+      }
+
+      // The travel box is the control, so the pointer and the thumb move
+      // together and the track can be grabbed anywhere.
+      stack {
+        id = hit; bind = model.slot; role = slider; label = label; readout = shown
+        travel = horizontal(own); wheel = 0.01
+        pin_x = (4.5px, 4.5px); h = 12px
+
+        stack {
+          at = (model.slot * 100pct, 1.5px); size = (9px, 9px); margin = (-4.5px, 0px, 0px, 0px)
+          radius = 4.5px; finish = theme.accent_input * 0.4
+          elevation = 1px; profile = dome
+        }
+      }
+    }
+  }
+}
