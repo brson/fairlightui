@@ -89,7 +89,7 @@ fn scene_of(width: f32) -> fairlightui_io::Scene {
     let layout = layout::solve(tree, Size::new(100.0, 100.0), &mut FixedMetrics::default());
     fairlightui_io::Scene::new(
         display::flatten(tree, &layout),
-        fairlightui_widgets::theme::standard_materials(),
+        fairlightui_core::material::MaterialTable::new(),
         Lighting::STUDIO,
     )
 }

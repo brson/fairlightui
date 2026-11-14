@@ -1,3 +1,13 @@
+> **The Rust theme is gone.** This guide was written against
+> `fairlightui-widgets`' `theme` module -- `theme::reflective`,
+> `theme::indicator`, `theme::material::*` -- which went with the crate. The
+> model it explains holds unchanged: a finish of albedo, material and emission,
+> and relief and dim on the box. Where the values live is
+> `uilib/prelude.fui`, and the reference for writing them is
+> `botdocs/fairlightui-language-primer.md` §5 to §8. The Rust below is the
+> shape of the core API with the theme's constants in it, and those constants
+> are the prelude's names now.
+
 # fairlightui — Authoring Guide
 
 How to specify colour, material and relief when building a UI on fairlightui.
@@ -338,8 +348,8 @@ Those are now different operations, which is the point of authoring albedo.
 ## 6. Seeing what you get
 
 ```sh
-cargo test -p fairlightui-widgets --test swatches
-cat crates/fairlightui-widgets/tests/snapshots/swatches.txt
+cargo test -p fairlightui-lang --test swatches
+cat crates/fairlightui-lang/tests/snapshots/swatches.txt
 ```
 
 Every authored value beside what an SDR display and a 4× HDR display actually
@@ -369,8 +379,8 @@ that flattered the renderer would be worse than none.
 For layout rather than colour, the display-list snapshots do the same job:
 
 ```sh
-cargo test -p fairlightui-widgets --test compressor
-cat crates/fairlightui-widgets/tests/snapshots/compressor_main.txt
+cargo test -p fairlightui-lang --test uilib
+ls crates/fairlightui-lang/tests/snapshots/uilib_*.txt
 ```
 
 ---

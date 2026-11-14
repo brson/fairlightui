@@ -22,6 +22,6 @@ raw-window-handle = "0.6"
 wgpu = "30"
 
 [dev-dependencies]
-fairlightui-widgets = { path = "../fairlightui-widgets" }
+fairlightui-lang = { path = "../fairlightui-lang" }
 fairlightui-io = { path = "../fairlightui-io" }
 png = "0.18"

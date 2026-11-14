@@ -11,21 +11,38 @@
 //! why parallelising them would buy nothing.
 
 use fairlightui_core::prelude::*;
-use fairlightui_widgets::{theme, ConfigSlider};
+
+/// The shape of `uilib/slider.fui`, in plain nodes: a label, a track with a
+/// thumb on it, and a readout. This times the stages of a frame, which a
+/// document does not expose one by one, so it builds the tree directly; it
+/// measured the Rust `config_slider` until the widgets were deleted.
+fn slider(b: &mut Builder, i: usize) {
+    let text = |t: String, w: f32| {
+        Node::text(Style::stack().w(w), TextSpec::new(t, Font::new(7.0)), Albedo::hex(0x9898a8))
+    };
+    b.child(Node::new(Style::row().w(240.0).h(18.0).gap(4.0).align(Align::Center)), |b| {
+        b.leaf(text("ATK".into(), 30.0));
+        b.child(Node::new(Style::stack().grow(1.0).h(18.0)), |b| {
+            b.leaf(Node::rounded(Style::stack().pin_x(5.0, 5.0).at_y(7.5).h(3.0), Albedo::hex(0x2b2b31), 1.5));
+            b.child(Node::new(Style::stack().pin_x(5.0, 5.0).h(18.0)).id(Id::new("s").indexed(i)), |b| {
+                b.leaf(Node::rounded(Style::stack().at(0.0, 4.0).size(10.0, 10.0), Albedo::hex(0x1c5168), 5.0));
+            });
+        });
+        b.leaf(text(format!("{}ms", i % 100), 40.0));
+    });
+}
 
 fn build(n: usize) -> Builder {
     let cols = 8;
     let mut b = Builder::new();
-    b.build(Node::fill(Style::stack().fill(), theme::BG), |b| {
+    b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x343434)), |b| {
         b.child(Node::new(Style::column().pin(0.0).gap(2.0)), |b| {
             for r in 0..n.div_ceil(cols) {
                 b.child(Node::new(Style::row().gap(2.0)), |b| {
                     for c in 0..cols {
                         let i = r * cols + c;
                         if i >= n { break }
-                        fairlightui_widgets::config_slider(b, ConfigSlider {
-                            id: Id::new("s").indexed(i), label: "ATK".into(), unit: "ms".into(),
-                            value: (i % 100) as f32, min: 0.0, max: 100.0, scale: 1.0 });
+                        slider(b, i);
                     }
                 });
             }

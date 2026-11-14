@@ -834,7 +834,8 @@ scene {
     // And the chassis carries its material, which is the half of a palette
     // entry that had nowhere to live before.
     let mats: Vec<_> = s.display.cmds.iter().flat_map(|c| c.finishes()).map(|f| f.material).collect();
-    assert!(mats.contains(&fairlightui_widgets::theme::material::PLASTIC), "{mats:?}");
+    let plastic = doc.materials().find("matte_plastic").expect("the prelude's");
+    assert!(mats.contains(&plastic), "{mats:?}");
 }
 
 #[test]
@@ -1688,7 +1689,8 @@ fn a_placeholder_is_marked_and_is_not_a_control() {
         })
         .collect();
     let (mark, rect) = painted.last().expect("a placeholder");
-    assert_ne!(*mark, fairlightui_widgets::theme::BG.color(), "it is not the backdrop");
+    // The prelude's `bg`.
+    assert_ne!(*mark, fairlightui_core::color::Color::hex(0x343434), "it is not the backdrop");
     assert!(rect.w >= 8.0 && rect.h >= 8.0, "it should be findable: {rect:?}");
 
     // And a gesture cannot land on it: a hole is not a control.
@@ -2021,8 +2023,9 @@ scene {
 fn an_icon_draws_what_the_icon_library_draws() {
     use fairlightui_core::build::Builder;
     use fairlightui_core::node::{Node, Style};
+    use fairlightui_core::color::Color;
+    use fairlightui_core::finish::Finish;
     use fairlightui_core::relief::Relief;
-    use fairlightui_widgets::theme;
     // One stroked only and one with filled dots, in grid units and in pixels.
     let filled = fairlightui_icons::all().iter().find(|i| i.fill.is_some()).expect("some icon fills").name;
     for (name, weight, px, engraved) in [("rocket", "1.5", None, false), (filled, "1.25px", Some(1.25), true)] {
@@ -2036,7 +2039,12 @@ fn an_icon_draws_what_the_icon_library_draws() {
 
         let mut b = Builder::new();
         b.build(Node::new(Style::stack().fill()), |b| {
-            let mut look = fairlightui_icons::Look::new(theme::indicator(theme::ACCENT_INPUT));
+            // `theme.accent_input`, as the prelude writes it.
+            let lens = doc.materials().find("lens").expect("the prelude's");
+            let accent = Finish::new(Color::hex(0x4fc3f7).scale(0.15))
+                .with_material(lens)
+                .with_emission(Color::hex(0x4fc3f7).scale(6.0));
+            let mut look = fairlightui_icons::Look::new(accent);
             look = match px {
                 Some(p) => look.pixels(p),
                 None => look.weight(1.5),

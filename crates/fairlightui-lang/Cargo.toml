@@ -22,7 +22,6 @@ bcts = "0.7.1"
 salsa = "0.28.5"
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-icons = { path = "../fairlightui-icons" }
-fairlightui-widgets = { path = "../fairlightui-widgets" }
 fairlightui-io = { path = "../fairlightui-io" }
 
 [dev-dependencies]

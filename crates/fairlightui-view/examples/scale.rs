@@ -9,43 +9,34 @@
 //! we do in under 2.1ms at 2301 nodes is beating an incremental browser from a
 //! cold start.
 
-use fairlightui_core::prelude::*;
-use fairlightui_widgets::{theme, ConfigSlider};
+use fairlightui_lang::Document;
 
-/// A grid of `n` sliders: the cheapest way to get a node count without
-/// inventing a new widget, and representative of a dense control surface.
-fn scene(n: usize, metrics: &mut dyn fairlightui_core::text::TextMeasure) -> DisplayList {
-    let cols = 8;
-    let rows = n.div_ceil(cols);
-    let mut b = Builder::new();
-    let tree = b.build(Node::fill(Style::stack().fill(), theme::BG), |b| {
-        b.child(Node::new(Style::column().pin(0.0).gap(2.0)), |b| {
-            for r in 0..rows {
-                b.child(Node::new(Style::row().gap(2.0)), |b| {
-                    for c in 0..cols {
-                        let i = r * cols + c;
-                        if i >= n {
-                            break;
-                        }
-                        fairlightui_widgets::config_slider(
-                            b,
-                            ConfigSlider {
-                                id: Id::new("s").indexed(i),
-                                label: "ATK".into(),
-                                unit: "ms".into(),
-                                value: (i % 100) as f32,
-                                min: 0.0,
-                                max: 100.0,
-                                scale: 1.0,
-                            },
-                        );
-                    }
-                });
-            }
-        });
-    });
-    let layout = layout::solve(tree, Size::new(2400.0, 1600.0), metrics);
-    display::flatten(tree, &layout)
+/// A grid of `n` sliders, eight to a row: the uilib slider, as a document
+/// would use it, so what is measured is a frame of an authored control surface
+/// -- evaluating the document as well as building, laying out and flattening
+/// what it says.
+///
+/// It measured the Rust `config_slider` until the widgets were deleted, and
+/// the numbers are higher for it: the document's own evaluation is in them
+/// now, as it is in every frame of a `.fui`.
+fn document(n: usize) -> Document {
+    let slider = concat!(env!("CARGO_MANIFEST_DIR"), "/../../uilib/slider.fui");
+    let src = format!(
+        "use \"{slider}\" as lib_slider\n\
+         model {{ x = fill(0.5, {n}) }}\n\
+         scene {{ size = (2400px, 1600px); finish = theme.bg\n\
+           column {{ pin = 0px; gap = 2px\n\
+             for r in 0 .. {rows} {{ row {{ gap = 2px\n\
+               for c in 0 .. 8 {{ if r * 8 + c .< {n} {{\n\
+                 lib_slider {{ id = s[r * 8 + c]; slot = model.x[r * 8 + c]; label = \"ATK\"; unit = \"ms\"; range = 0 .. 100; w = 240px }}\n\
+               }} }} }} }} }} }}\n",
+        rows = n.div_ceil(8),
+    );
+    Document::parse("scale.fui", src).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn scene(doc: &Document, metrics: &mut dyn fairlightui_core::text::TextMeasure) -> fairlightui_core::display::DisplayList {
+    doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}")).display
 }
 
 fn main() {
@@ -56,15 +47,16 @@ fn main() {
     // pays for every node, which is why us/cmd climbs there -- read those rows
     // as an upper bound on cost per *visible* command, not as a regression.
     for n in [8usize, 32, 128, 512, 1024, 2048] {
+        let doc = document(n);
         // Warm up so allocator growth is not in the measurement.
         for _ in 0..5 {
-            std::hint::black_box(scene(n, &mut m));
+            std::hint::black_box(scene(&doc, &mut m));
         }
         let reps = if n > 512 { 40 } else { 200 };
         let t0 = std::time::Instant::now();
         let mut cmds = 0;
         for _ in 0..reps {
-            let d = scene(n, &mut m);
+            let d = scene(&doc, &mut m);
             cmds = d.len();
             std::hint::black_box(&d);
         }

@@ -207,8 +207,15 @@ impl Default for Lighting {
 }
 
 impl Lighting {
-    /// The default rig, normalized so a flat front-facing surface returns its
+    /// The studio rig, normalized so a flat front-facing surface returns its
     /// albedo unchanged.
+    ///
+    /// **Not the default a document gets.** That is the `lighting` block of
+    /// `uilib/prelude.fui`, which is where the rig is decided; this is the
+    /// same numbers written out for code with no document to read them from --
+    /// the renderer's tests, and a host's state before the first frame tells it
+    /// otherwise. `fairlightui-lang`'s `tests/prelude.rs` holds the two equal,
+    /// so changing one without the other fails there.
     ///
     /// That normalization is what makes a palette readable: a swatch of 0.35
     /// renders at 0.35, so albedo can be picked by eye in the usual way, and

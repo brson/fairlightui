@@ -1,0 +1,4 @@
+viewport 200.00x60.00
+text (0.00, 0.00) 200.00x10.80 "RESPONSE" size=9.00 w=700 #9898a8 mat=3
+text (0.00, 10.80) 200.00x16.80 "NONOGRAM" size=14.00 w=700 #9898a8 mat=3
+

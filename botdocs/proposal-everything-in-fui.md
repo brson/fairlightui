@@ -159,4 +159,10 @@ viewed scene's theme or rig can never reach it.
   same size, it drew the same display list on every page in both sources.
   One thing differs at other scales: the panels' 1px relief now scales with
   the rest, where the Rust sidebar left it at 1px.
-- Step 5: not started.
+- **Step 5: done.** `fairlightui-widgets` is deleted. The uilib tests hold the
+  components to snapshots recorded while they still matched the widgets; the
+  swatch sheet reads the prelude; baseview's meter is a document; `scale` is a
+  document of uilib sliders and `stages` a tree of plain nodes. One departure:
+  `Lighting::STUDIO` stays in core, as the prelude's rig written out for code
+  with no document, held equal to the prelude by `tests/prelude.rs`, rather
+  than copied into four test crates.

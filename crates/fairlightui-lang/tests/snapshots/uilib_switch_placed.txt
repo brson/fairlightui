@@ -1,0 +1,4 @@
+viewport 100.00x20.00
+rect (0.00, 0.00) 100.00x20.00 #1c5168 mat=5 emit=(0.04 0.30 0.51) r=3.00 elev=1.00 bevel=1.50 #id
+text (0.00, 0.00) 100.00x20.00 "ON" size=7.00 w=700 #343434 mat=3 elev=1.00 from=1.00
+Rect { x: 0.0, y: 0.0, w: 100.0, h: 20.0 } Some(Id(7489271011259460872)) Button Some("ON") None Actions(1) Control { travel: None, wheel: 0.0, stroke: false }

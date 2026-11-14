@@ -236,7 +236,7 @@ fn ink(r: &mut Renderer, weight: u16) -> f32 {
     let img = r.render_to_image(
         &Frame {
             display: &display,
-            materials: &fairlightui_widgets::theme::standard_materials(),
+            materials: &fairlightui_core::material::MaterialTable::new(),
             lighting: Lighting::STUDIO,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,

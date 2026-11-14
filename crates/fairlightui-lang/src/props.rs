@@ -1144,7 +1144,14 @@ pub fn scoped_id(v: &Value, prefix: &str) -> Option<Id> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fairlightui_widgets::theme::standard_materials;
+
+    /// The prelude's table, which is what a document's properties read.
+    fn standard_materials() -> MaterialTable {
+        crate::Document::parse("t.fui", "scene { size = (1px, 1px) }")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .materials()
+            .clone()
+    }
 
     fn props(entries: Vec<(&str, Value)>) -> Props {
         let entries = entries

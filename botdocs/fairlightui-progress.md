@@ -15,7 +15,6 @@ because it is the cheapest answer to "how big is this thing".
 | `fairlightui-lang` | 9050 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, components and their controllers, diagnostics |
 | `fairlightui-gpu` | 3980 | wgpu renderer and shaders |
 | `fairlightui-view` | 3670 | application host, document host, viewer binary, control sidebar, demo scene (plus examples, among them a mixer and a nonogram, and benchmarks) |
-| `fairlightui-widgets` | 1550 | theme, materials, knob, meters, sliders, panel, button, switch |
 | `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
 | `fairlightui-baseview` | 850 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-test` | 390 | snapshot harness, UX audit |
@@ -29,8 +28,11 @@ binary.
 **774 tests, none ignored, clippy clean.** `fairlightui-core`'s
 entire default dependency tree is two crates: taffy, and taffy's slotmap.
 
-The compressor port is a *test*, `fairlightui-widgets/tests/compressor.rs`, not
-a shipping UI. Nothing that ships runs on fairlightui yet; see
+The compressor port was a *test*, `fairlightui-widgets/tests/compressor.rs`,
+until the widgets were deleted; it is `crates/fairlightui-lang/examples/compressor.fui`
+now, and still not a shipping UI. The controls, theme, materials and rig are
+`.fui` files in `uilib/`, and there is no widget crate (see "No widget crate"
+below). Nothing that ships runs on fairlightui yet; see
 "What stands between this and a plugin" at the end.
 
 ### Exit criterion
@@ -3073,6 +3075,33 @@ returns the unfitted scene and its placement now, which the host gives the
 router as it does the viewed scene's. The tests had found each control's
 centre in the same unmoved regions and clicked there, so they agreed with the
 bug; they place it through the fit now, and fail on the old version.
+
+### No widget crate
+
+`fairlightui-widgets` is deleted, which is step 5 of
+`botdocs/proposal-everything-in-fui.md` and the end of it: no control, theme,
+material or default rig is Rust any more.
+
+- **The uilib components keep what the widgets drew** as snapshots,
+  `fairlightui-lang/tests/snapshots/uilib_*.txt`, recorded while every one of
+  them still matched its widget command for command. A snapshot that moves is
+  a control that looks or announces differently.
+- **The swatch sheet reads the prelude**, `fairlightui-lang/tests/swatches.rs`.
+  Its reflective rows are what they were to the digit; its emissive rows show
+  the lens window each accent is drawn with, where they showed the accent's
+  hue painted, which is not what the theme draws.
+- **The plugin-window meter is a document**, `fairlightui-baseview/examples/meter.fui`,
+  and baseview's tests depend on the language rather than the widgets.
+- **The Rust compressor port is gone**; `compressor.fui` replaced it long ago.
+- **`scale` measures a document of uilib sliders**, so its numbers now include
+  evaluation: 512 sliders were about 15.7ms a frame, against about 3ms to lay
+  out and flatten the same shape built in Rust, which `stages` still measures
+  with plain nodes. Around 25us a component instance is evaluation, which a
+  dense control surface written as a document will feel.
+- **`Lighting::STUDIO` stays in core**, as the prelude's rig written out for
+  code with no document -- mostly the renderer's tests -- and `tests/prelude.rs`
+  holds the two equal. The plan had it leave; four copies in four test crates
+  would have been worse than one held to the prelude.
 
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,

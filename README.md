@@ -14,11 +14,14 @@ milled rather than drawn.
 | `fairlightui-gpu` | wgpu renderer and shaders |
 | `fairlightui-text` | skrifa fonts, one-line layout, glyph outlines, the bundled faces, colour emoji |
 | `fairlightui-icons` | the Lucide icon set as stroked paths |
-| `fairlightui-widgets` | theme, materials, knob, meters, sliders, panel, button, switch |
 | `fairlightui-view` | application host, viewer binary, control sidebar |
 | `fairlightui-lang` | the `.fui` document language |
 | `fairlightui-io` | the `.flui` scene file format |
 | `fairlightui-test` | snapshot and UX-audit harnesses |
+
+The controls, the theme, the materials and the default rig are not Rust: they
+are `.fui` files in `uilib/`, with `uilib/prelude.fui` the defaults every
+document starts from.
 
 `fairlightui-core`'s default dependency tree is one crate: taffy.
 

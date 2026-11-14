@@ -13,7 +13,10 @@
 //! that matters for anything authored in `.fui` rather than in Rust.
 
 use fairlightui_core::prelude::*;
-use fairlightui_widgets::theme;
+
+/// The prelude's `bg_panel` and `bg`: a tile and the floor it sits on.
+const TILE_PAINT: Albedo = Albedo::hex(0x3f3f3f);
+const FLOOR: Albedo = Albedo::hex(0x343434);
 
 const COLS: usize = 64;
 const ROWS: usize = 36;
@@ -25,7 +28,7 @@ fn nested(b: &mut Builder) {
         for _ in 0..ROWS {
             b.child(Node::new(Style::row()), |b| {
                 for _ in 0..COLS {
-                    b.leaf(Node::fill(Style::stack().size(TILE, TILE), theme::BG_PANEL));
+                    b.leaf(Node::fill(Style::stack().size(TILE, TILE), TILE_PAINT));
                 }
             });
         }
@@ -36,7 +39,7 @@ fn nested(b: &mut Builder) {
 fn wrapped(b: &mut Builder) {
     b.child(Node::new(Style::row().wrap().pin(0.0)), |b| {
         for _ in 0..ROWS * COLS {
-            b.leaf(Node::fill(Style::stack().size(TILE, TILE), theme::BG_PANEL));
+            b.leaf(Node::fill(Style::stack().size(TILE, TILE), TILE_PAINT));
         }
     });
 }
@@ -49,7 +52,7 @@ fn absolute(b: &mut Builder) {
             for c in 0..COLS {
                 b.leaf(Node::fill(
                     Style::stack().at(c as f32 * TILE, r as f32 * TILE).size(TILE, TILE),
-                    theme::BG_PANEL,
+                    TILE_PAINT,
                 ));
             }
         }
@@ -58,7 +61,7 @@ fn absolute(b: &mut Builder) {
 
 fn frame(body: fn(&mut Builder), metrics: &mut dyn TextMeasure) -> DisplayList {
     let mut b = Builder::new();
-    let tree = b.build(Node::fill(Style::stack().fill(), theme::BG), body);
+    let tree = b.build(Node::fill(Style::stack().fill(), FLOOR), body);
     let layout = layout::solve(tree, Size::new(1920.0, 1080.0), metrics);
     display::flatten(tree, &layout)
 }

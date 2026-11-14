@@ -1313,8 +1313,8 @@ dependencies = [
  "fairlightui-core",
  "fairlightui-gpu",
  "fairlightui-io",
+ "fairlightui-lang",
  "fairlightui-text",
- "fairlightui-widgets",
  "keyboard-types",
  "png",
  "pollster",
@@ -1374,7 +1374,6 @@ dependencies = [
  "fairlightui-icons",
  "fairlightui-io",
  "fairlightui-test",
- "fairlightui-widgets",
  "rustmax 0.0.13",
  "salsa",
 ]
@@ -1406,21 +1405,11 @@ dependencies = [
  "fairlightui-io",
  "fairlightui-lang",
  "fairlightui-text",
- "fairlightui-widgets",
  "png",
  "pollster",
  "rustmax 0.0.13",
  "wgpu",
  "winit",
-]
-
-[[package]]
-name = "fairlightui-widgets"
-version = "0.1.0"
-dependencies = [
- "fairlightui-core",
- "fairlightui-io",
- "fairlightui-test",
 ]
 
 [[package]]

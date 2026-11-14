@@ -15,11 +15,16 @@ event routing, teardown -- comes from `run`. Pointer state for drawing a
 control hovered or held arrives through a fourth method, `pointer`, whose
 default ignores it (§2).
 
+There are no controls in Rust: a knob, a slider or a button is a component in
+`uilib/`, and a UI with them in it is a document, which the viewer hosts as it
+is (`fairlightui-view mine.fui`) and a program of your own hosts with
+`DocumentApp`. An `App` that builds its scene in Rust builds it from core's
+nodes, and a control is a node with an id and semantics:
+
 ```rust
 // crates/fairlightui-view/examples/mine.rs
 use fairlightui_core::prelude::*;
 use fairlightui_core::text::TextMeasure;
-use fairlightui_widgets::{theme, Knob};
 
 #[derive(Default)]
 struct Mine { gain: f32 }
@@ -28,19 +33,23 @@ impl fairlightui_view::App for Mine {
     fn scene(&self, _t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         let size = Size::new(200.0, 200.0);
         let mut b = Builder::new();
-        let tree = b.build(Node::fill(Style::stack().fill(), theme::BG), |b| {
-            fairlightui_widgets::knob(b, Knob {
-                id: Id::new("gain"), label: "GAIN".into(),
-                accent: theme::indicator(theme::ACCENT_INPUT),
-                value: self.gain, size: 100.0, min_db: -36.0, max_db: 36.0,
-            });
+        let tree = b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x343434)), |b| {
+            // A knob: a dome that rises as the pointer drags up it.
+            b.leaf(
+                Node::rounded(Style::stack().at(50.0, 50.0).size(100.0, 100.0), Albedo::hex(0x424648), 50.0)
+                    .id(Id::new("gain"))
+                    .relief(Relief::dome(4.0))
+                    .semantics(
+                        Semantics::new(Role::Knob)
+                            .label("GAIN")
+                            .value(self.gain, format!("{:.2}", self.gain))
+                            .actions(Actions::ADJUSTABLE)
+                            .control(Control::KNOB),
+                    ),
+            );
         });
         let layout = layout::solve(tree, size, metrics);
-        fairlightui_io::Scene::new(
-            display::flatten(tree, &layout),
-            theme::standard_materials(),
-            Lighting::STUDIO,
-        )
+        fairlightui_io::Scene::new(display::flatten(tree, &layout), MaterialTable::new(), Lighting::STUDIO)
     }
 
     fn apply(&mut self, action: Action) {
@@ -196,8 +205,8 @@ microseconds. The templates already in the tree:
 
 | what | where |
 | --- | --- |
-| Layout, in checkable numbers | `fairlightui-widgets/tests/compressor.rs` |
-| Colour, material, emission through the pipeline | `fairlightui-widgets/tests/swatches.rs` |
+| What a control draws and announces | `fairlightui-lang/tests/uilib.rs` |
+| Colour, material, emission through the pipeline | `fairlightui-lang/tests/swatches.rs` |
 | Gestures against the real widgets | `fairlightui-view/tests/input.rs` |
 | The host's own plumbing | `fairlightui-view/tests/host.rs` |
 | Touch targets and legend sizes | `fairlightui_test::Audit` |

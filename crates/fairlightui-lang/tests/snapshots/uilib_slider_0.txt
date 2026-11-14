@@ -1,0 +1,6 @@
+viewport 240.00x18.00
+text (0.00, 4.80) 30.00x8.40 "ATK" size=7.00 w=400 #9898a8 mat=3
+rect (39.00, 7.50) 152.00x3.00 #2b2b31 r=1.50 elev=-0.50 groove=1.00
+rect (34.00, 4.00) 10.00x10.00 #1c5168 mat=5 emit=(0.19 1.31 2.23) r=5.00 elev=1.00 dome
+text (200.00, 4.80) 40.00x8.40 "0" size=7.00 w=400 #9898a8 mat=3
+Rect { x: 39.0, y: 0.0, w: 152.0, h: 18.0 } Some(Id(7489271011259460872)) Slider Some("ATK") Some((0.0, "0")) Actions(46) Control { travel: Horizontal(Own), wheel: 0.01, stroke: false }

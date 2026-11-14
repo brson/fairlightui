@@ -1,0 +1,32 @@
+// A stereo loudness meter in an inset panel: the scene synth4's loudness
+// plugin wants, and what the plugin-window example and tests draw.
+//
+// `level` is the bars' fill, 0 to 1, which the host writes every frame; in the
+// plugin it comes from `MeterState`.
+
+use "../../../uilib/panel.fui" as lib_panel
+use "../../../uilib/stereo_meter.fui" as lib_stereo_meter
+
+model {
+  level = 0.6
+}
+
+let marks = [{ text = "0", at = 0 }, { text = "-6", at = 0.25 }, { text = "-18", at = 0.5 }, { text = "-36", at = 0.75 }]
+
+scene {
+  size = (240px, 320px)
+  finish = theme.bg_backdrop
+
+  lib_panel {
+    inset; pin = 0px
+
+    row {
+      pin = 0px; padding = 8px; gap = 8px; justify = center
+
+      lib_stereo_meter {
+        label = "LUFS"; accent = theme.accent_input; marks = marks
+        left = model.level; right = clamp(model.level * 0.92, 0, 1)
+      }
+    }
+  }
+}

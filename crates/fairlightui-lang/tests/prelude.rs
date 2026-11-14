@@ -9,7 +9,6 @@ use fairlightui_core::finish::Finish;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::Document;
-use fairlightui_widgets::theme;
 use rmx::tempfile::tempdir;
 
 fn doc(src: &str) -> Document {
@@ -30,52 +29,11 @@ fn faces(d: &Document) -> Vec<Finish> {
         .collect()
 }
 
-/// The roles and what the Rust theme says each is.
-fn rust_theme() -> Vec<(&'static str, Finish)> {
-    use theme::material::{ANODISED, PAINT, PLASTIC};
-    vec![
-        ("bg_backdrop", theme::reflective(theme::BG_BACKDROP, PLASTIC)),
-        ("bg_inset", theme::reflective(theme::BG_INSET, PLASTIC)),
-        ("bg", theme::reflective(theme::BG, PLASTIC)),
-        ("bg_panel", theme::reflective(theme::BG_PANEL, PLASTIC)),
-        ("knob_surface", theme::reflective(theme::KNOB_SURFACE, ANODISED)),
-        ("text_label", theme::reflective(theme::TEXT_LABEL, PAINT)),
-        ("text_on_lit", theme::reflective(theme::TEXT_ON_LIT, PAINT)),
-        ("accent_input", theme::indicator(theme::ACCENT_INPUT)),
-        ("accent_gr", theme::indicator(theme::ACCENT_GR)),
-        ("accent_output", theme::indicator(theme::ACCENT_OUTPUT)),
-    ]
-}
-
-#[test]
-fn the_prelude_is_the_rust_theme_and_materials_exactly() {
-    // While the Rust widgets exist they are drawn with these, and a document
-    // beside them must look the same. Equality rather than closeness: the
-    // accents are written out as `c * 0.15` and `c * 6`, which is the
-    // arithmetic `theme::indicator` does, and an albedo is no longer rounded
-    // to a byte on the way in.
-    let d = doc("scene { size = (10px, 10px) }");
-    let rust = theme::standard_materials();
-    let ours = d.materials();
-    assert_eq!(ours.len(), rust.len(), "the prelude's table is not the standard one's size");
-    for (a, b) in ours.iter().zip(rust.iter()) {
-        assert_eq!(a, b, "the tables disagree, and ids follow the order");
-    }
-
-    let roles = rust_theme();
-    let body: String = roles.iter().map(|(n, _)| format!("stack {{ size = 1px; finish = theme.{n} }}\n")).collect();
-    let d = doc(&format!("scene {{ size = (10px, 10px)\n column {{\n{body} }} }}"));
-    let drawn = faces(&d);
-    assert_eq!(drawn.len(), roles.len());
-    for ((name, want), got) in roles.iter().zip(drawn) {
-        assert_eq!(got, *want, "theme.{name}");
-    }
-}
-
 #[test]
 fn the_prelude_rig_is_what_a_document_with_none_is_lit_by() {
-    // Against the studio rig, which it was copied from and which the Rust
-    // hosts still use until they are documents.
+    // And held to `Lighting::STUDIO`, which is the same rig written out for
+    // code with no document to read it from: the renderer's tests, mostly.
+    // Change one and this says to change the other.
     let d = doc("scene { size = (10px, 10px) }");
     assert_eq!(*d.lighting(), Lighting::STUDIO);
     // And a document's block overrides it field by field.
@@ -92,11 +50,18 @@ fn a_document_material_of_a_standard_name_replaces_it() {
         "materials { matte_plastic = { roughness = 0.2, specular = 0.9 } }\n\
          scene { size = (10px, 10px); finish = theme.bg_panel }",
     );
+    let standard = doc("scene { size = (10px, 10px) }");
     let id = d.materials().find("matte_plastic").expect("still named");
-    assert_eq!(id, theme::material::PLASTIC, "it moved, and the theme's finishes with it would point elsewhere");
+    assert_eq!(
+        Some(id),
+        standard.materials().find("matte_plastic"),
+        "it moved, and the theme's finishes with it would point elsewhere"
+    );
     let m = d.materials().get(id);
     assert_eq!((m.roughness, m.specular), (0.2, 0.9));
-    assert_eq!(d.materials().len(), theme::standard_materials().len(), "it was added rather than replaced");
+    assert_eq!(d.materials().len(), standard.materials().len(), "it was added rather than replaced");
+    // And the theme's surface made of it is the replacement.
+    assert_eq!(faces(&d)[0].material, id);
 }
 
 #[test]

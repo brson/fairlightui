@@ -1,0 +1,7 @@
+viewport 200.00x200.00
+text (13.95, 0.00) 10.50x5.04 "+0 dB" size=4.20 w=500 #475933 mat=5 emit=(1.27 2.00 0.66)
+rect (4.20, 6.84) 30.00x30.00 #424648 mat=4 r=15.00 elev=4.00 dome #id
+path (4.20, 6.84) 30.00x30.00 segs=2 stroke=0.60/#f3f3f3 elev=4.00 from=4.00
+text (14.70, 38.64) 9.00x4.32 "GAIN" size=3.60 w=700 #9898a8 mat=3
+Rect { x: 4.199999, y: 6.84, w: 30.0, h: 30.0 } Some(Id(73549113929405344)) Knob Some("GAIN") Some((0.49, "-0.0 dB")) Actions(46) Control { travel: Vertical(Px(200.0)), wheel: 0.01, stroke: false }
+pointer 0.4890 0.2903 0.4780 0.0806
