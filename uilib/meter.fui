@@ -1,16 +1,18 @@
 // One channel of a level meter, the one the `meter` element builds in Rust.
 //
 //     use "../uilib/meter.fui" as lib_meter
-//     lib_meter { level = model.left; accent = theme.accent_output }
+//     lib_meter { level = model.left; accent = warning }
 //
 // A sunk track and a lit fill `level` of the way up it, or down it if
 // `top_down`, as a gain-reduction meter grows. The fill is backlit and driven
 // by the signal: near the top it emits several times diffuse white, which is
-// what makes it read as a lit bar rather than a coloured rectangle. It is
-// `width` wide and as tall as its caller makes it.
+// what makes it read as a lit bar rather than a coloured rectangle, in the
+// theme's accent unless the caller hands it another, as `warning` is one of
+// the caller's own palette above. It is `width` wide and as tall as its
+// caller makes it.
 
 props {
-  accent = theme.accent_input
+  accent = theme.accent
   level = 0.6
   top_down = false
   width = 24px

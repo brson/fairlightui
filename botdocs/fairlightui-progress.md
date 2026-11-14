@@ -3103,6 +3103,34 @@ material or default rig is Rust any more.
   holds the two equal. The plan had it leave; four copies in four test crates
   would have been worse than one held to the prelude.
 
+### The prelude holds what the controls use, and nothing else
+
+The prelude's table and theme were carried over from the Rust theme module and
+had grown past anything a control asked for. Now they are exactly what
+`uilib/` reads:
+
+- **Four materials:** `default`, `matte_plastic`, `anodised_aluminium` and
+  `lens`. The eight others -- rubber, lacquer, glass and five metals -- moved
+  into the showcase's `materials` block, which is the one place that
+  demonstrated them; `glyphs` and `typography` declare the `polished_metal`
+  their gold is made of. `satin_paint` is gone too: it differed from `default`
+  by 0.05 of roughness, and the text roles drawn in `default` instead come out
+  identical to the 8-bit level on both displays.
+- **Seven roles.** `bg`, `accent_gr` and `accent_output` were used by no
+  control, only passed by the compressor, mixer and showcase, which now
+  declare them in their own palettes. `accent_input` is `accent`, the one
+  indicator a control lights in unless handed another.
+- **No palette.** Nothing used the prelude's four metals; the showcase
+  declared its own of the same names. Sharing a prelude's palette still works,
+  and `tests/prelude_override.rs` covers it with a prelude given by
+  `FAIRLIGHTUI_PRELUDE`.
+- **The knob wears `theme.knob_surface` whole**, where it took the role's
+  albedo and named `anodised_aluminium` itself, so restyling the role's
+  material did nothing to it.
+
+The uilib snapshots moved only in material ids, checked line by line: the
+table is shorter, and text is now id 0.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

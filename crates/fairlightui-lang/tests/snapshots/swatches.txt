@@ -5,18 +5,15 @@ name             authored  sdr       hdr(4x)   drive       material
 reflective
   bg_backdrop      #27272d   #2d2d32   #2d2d32   -           matte_plastic
   bg_inset         #2b2b31   #303036   #303036   -           matte_plastic
-  bg               #343434   #383838   #383838   -           matte_plastic
   bg_panel         #3f3f3f   #424242   #424242   -           matte_plastic
   knob_surface     #424648   #44484a   #44484a   -           anodised_aluminium
-  text_label       #9898a8   #9797a7   #9797a7   -           satin_paint
-  text_on_lit      #343434   #3a3a3a   #3a3a3a   -           satin_paint
+  text_label       #9898a8   #9797a7   #9797a7   -           default
+  text_on_lit      #343434   #3a3a3a   #3a3a3a   -           default
 
 emissive, at their default drive
-  accent_input     #1c5168   #68c8f8   #a4ffff   5.6 -> 4.3  lens
-  accent_gr        #6c3726   #f89276   #ffffc8   6.0 -> 4.3  lens
-  accent_output    #475933   #cef79f   #ffffff   4.0 -> 4.0  lens
+  accent           #1c5168   #68c8f8   #a4ffff   5.6 -> 4.3  lens
 
-the input accent across its drive range
+the accent across its drive range
   dim              #1c5168   #40a0cb   #40a0cb   -           lens
   quarter          #1c5168   #68c8f8   #64f3ff   1.4 -> 1.4  lens
   half             #1c5168   #68c8f8   #88ffff   2.8 -> 2.8  lens

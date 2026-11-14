@@ -103,14 +103,14 @@ model { gain = 0.5 }
 
 scene {
   size = (200px, 200px)
-  finish = theme.bg
+  finish = theme.bg_panel
 
   column {
     pin = 0px; justify = center; align = center
 
     lib_knob {
       id = gain; slot = model.gain; label = "GAIN"
-      accent = theme.accent_input; diameter = 100px; range = -36db .. 36db
+      accent = theme.accent; diameter = 100px; range = -36db .. 36db
     }
   }
 }
@@ -276,7 +276,7 @@ What draws takes a **finish** — a surface, whole:
 ```text
 { albedo = #3f3f3f }                          paint, and nothing else
 { albedo = #0a0a0a, emission = #4fc3f7 * 6 }  a dark window, a lamp behind it
-{ albedo = #c8c8c8, material = polished_metal }  a colour and what it is made of
+{ albedo = #424648, material = anodised_aluminium }  a colour and what it is made of
 { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
                                               an indicator: the window, the lens and the lamp
 ```
@@ -506,8 +506,8 @@ that is what driving an indicator from a signal does — a lens is as dark as it
 is whatever sits behind it:
 
 ```fui
-finish = theme.accent_input            // the accent, lit
-finish = theme.accent_input * 0.35     // the same lamp, turned down
+finish = theme.accent            // the accent, lit
+finish = theme.accent * 0.35     // the same lamp, turned down
 finish = { emission = #4fc3f7 * 6 }    // six times diffuse white
 ```
 
@@ -527,12 +527,12 @@ line. Every one of those slots takes a finish, so a second surface is described
 exactly as the first is:
 
 ```fui
-stack { finish = { albedo = #202020 }; border = (1px, theme.accent_input) }
+stack { finish = { albedo = #202020 }; border = (1px, theme.accent) }
 path {
   d = "M 0,0.5 L 1,0.5"
   fill = { albedo = #202020 }
   stroke = (6px, { albedo = #aaaaaa, emission = #4fc3f7 * 6,
-                   material = brushed_metal })
+                   material = anodised_aluminium })
 }
 ```
 
@@ -682,9 +682,9 @@ plastic, which is how one colour is worn by several materials. There is no
 other way to take a colour out of a finish, and that is deliberate — a colour
 on its own cannot paint.
 
-The prelude's palette is beneath every file's: `steel`, `aluminium`, `gold` and
-`copper` are names any file may use, and a file's own entry of the same name
-shadows one.
+A prelude's palette is beneath every file's, and a file's own entry of the
+same name shadows one. The standard prelude declares none, since no component
+uses one; a prelude given by `FAIRLIGHTUI_PRELUDE` may.
 
 **`theme`** replaces entries of the prelude's theme, and is what a palette is
 not: shared. A palette is its own file's, and nothing outside the file sees it;
@@ -695,7 +695,7 @@ says what that role looks like.
 ```fui
 theme {
   bg_inset = { albedo = #303a48, material = matte_plastic }
-  accent_input = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
+  accent = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
 }
 ```
 
@@ -921,6 +921,14 @@ lighting {
   normalize
 }
 
+// What this document draws in that no control asks for by role: a mid
+// background, and the meters' two other hues.
+palette {
+  bg = { albedo = #343434, material = matte_plastic }
+  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }
+}
+
 model {
   input = 0.5
   attack = 0.12
@@ -954,9 +962,9 @@ let params = [
 let level = sin(t * 0.6rad) * 0.5 + 0.5
 
 let meters = [
-  { label = "IN",  accent = theme.accent_input,  level = level,              down = false }
-  { label = "GR",  accent = theme.accent_gr,     level = 1 - level * 0.6,    down = true  }
-  { label = "OUT", accent = theme.accent_output, level = level * 0.85 + 0.1, down = false }
+  { label = "IN",  accent = theme.accent,  level = level,              down = false }
+  { label = "GR",  accent = accent_gr,           level = 1 - level * 0.6,    down = true  }
+  { label = "OUT", accent = accent_output,       level = level * 0.85 + 0.1, down = false }
 ]
 
 scene {
@@ -966,7 +974,7 @@ scene {
   row {
     w = 840px; h = 340px; gap = 1px
     clip
-    finish = theme.bg
+    finish = bg
 
     // Left: a knob on a panel.
     lib_panel {
@@ -979,7 +987,7 @@ scene {
             id = input
             slot = model.input
             label = "INPUT"
-            accent = theme.accent_input
+            accent = theme.accent
             diameter = 100px
             range = -36db .. 36db
           }
@@ -1068,10 +1076,11 @@ lighting {
 materials {
   machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
   rubbery = { roughness = 0.92, specular = 0.35 }
+  gloss_lacquer = { roughness = 0.08, specular = 0.85 }
 }
 
 let materials = [
-  "matte_plastic", "satin_paint", "anodised_aluminium"
+  "default", "matte_plastic", "anodised_aluminium"
   "gloss_lacquer", "machined", "rubbery"
 ]
 
@@ -1140,7 +1149,7 @@ scene {
         // alone, which is what driving an indicator from a signal is.
         stack {
           size = (22px, 22px); radius = 4px
-          finish = theme.accent_input * ((i + 1) / 4)
+          finish = theme.accent * ((i + 1) / 4)
           elevation = 1px; profile = bevel(2px)
         }
       }
@@ -1152,7 +1161,7 @@ scene {
       for i in 0 .. 8 {
         stack {
           size = (22px, 22px); radius = 4px
-          finish = theme.accent_input * ((i + 1) / 4)
+          finish = theme.accent * ((i + 1) / 4)
           elevation = 1px; profile = bevel(2px)
         }
       }
@@ -1280,7 +1289,7 @@ rect. Fill and stroke are independent, as in SVG:
 ```fui
 path {
   d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
-  stroke = (1.5px, theme.accent_output); cap = round
+  stroke = (1.5px, theme.accent); cap = round
   h = 80px
 }
 
@@ -1507,7 +1516,7 @@ four of this language's constructs have no type until a property receives them
 *at* the arm:
 
 ```text
-finish = if model.on { theme.accent_input } else { #202020 }
+finish = if model.on { theme.accent } else { #202020 }
 ```
 
 is one diagnostic on `#202020` at load, rather than one on the whole

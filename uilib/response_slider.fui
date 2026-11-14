@@ -56,7 +56,7 @@ scene {
 
         stack {
           at = (model.slot * 100pct, 0px); size = (16px, 16px); margin = (-8px, 0px, 0px, 0px)
-          radius = 8px; finish = theme.accent_input * 0.4
+          radius = 8px; finish = theme.accent * 0.4
           elevation = 1px; profile = dome
         }
       }

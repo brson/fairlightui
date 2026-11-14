@@ -60,7 +60,7 @@ scene {
         // Centred on the value, by a negative margin of half itself.
         stack {
           at = (model.slot * 100pct, 4px); size = (10px, 10px); margin = (-5px, 0px, 0px, 0px)
-          radius = 5px; finish = theme.accent_input * 0.4
+          radius = 5px; finish = theme.accent * 0.4
           elevation = 1px; profile = dome
         }
       }

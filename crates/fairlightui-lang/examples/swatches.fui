@@ -15,10 +15,11 @@ lighting {
 materials {
   machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
   rubbery = { roughness = 0.92, specular = 0.35 }
+  gloss_lacquer = { roughness = 0.08, specular = 0.85 }
 }
 
 let materials = [
-  "matte_plastic", "satin_paint", "anodised_aluminium"
+  "default", "matte_plastic", "anodised_aluminium"
   "gloss_lacquer", "machined", "rubbery"
 ]
 
@@ -87,7 +88,7 @@ scene {
         // alone, which is what driving an indicator from a signal is.
         stack {
           size = (22px, 22px); radius = 4px
-          finish = theme.accent_input * ((i + 1) / 4)
+          finish = theme.accent * ((i + 1) / 4)
           elevation = 1px; profile = bevel(2px)
         }
       }
@@ -99,7 +100,7 @@ scene {
       for i in 0 .. 8 {
         stack {
           size = (22px, 22px); radius = 4px
-          finish = theme.accent_input * ((i + 1) / 4)
+          finish = theme.accent * ((i + 1) / 4)
           elevation = 1px; profile = bevel(2px)
         }
       }

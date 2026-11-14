@@ -23,7 +23,7 @@ lighting {
 }
 
 // One material per surface, so each can be changed alone. They start as
-// copies of the standard matte_plastic and satin_paint.
+// copies of the standard matte_plastic and default.
 materials {
   backdrop_material = { roughness = 0.75, metallic = 0, specular = 0.5 }
   plate_material = { roughness = 0.5, metallic = 0, specular = 0.5 }

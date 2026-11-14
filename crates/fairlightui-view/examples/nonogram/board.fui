@@ -37,13 +37,13 @@ use "clue.fui" as clue
 
 palette {
   board = theme.bg_inset
-  hole = { albedo = #3a3a40, material = satin_paint }
+  hole = { albedo = #3a3a40, material = default }
   ink = if model.solved {
     { albedo = #1a2a1a, emission = #aed581 * 4, material = lens }
   } else {
     { albedo = #c8c8cc, material = anodised_aluminium }
   }
-  mark = { albedo = #8a8a98, material = satin_paint }
+  mark = { albedo = #8a8a98, material = default }
 }
 
 model {

@@ -1160,12 +1160,12 @@ mod tests {
         let out = one(
             "model { on = true }\n\
              scene { size = (10px, 10px)\n\
-             \x20 stack { finish = if model.on { theme.accent_input } else { #202020 } } }\n",
+             \x20 stack { finish = if model.on { theme.accent } else { #202020 } } }\n",
         );
         assert!(out.contains("bare colour"), "{out}");
         // At the literal, not at the whole conditional: the column is where
-        // `#202020` starts, which is 62 on that line.
-        assert!(out.contains("t.fui:3:62"), "{out}");
+        // `#202020` starts, which is 56 on that line.
+        assert!(out.contains("t.fui:3:56"), "{out}");
     }
 
     /// A bare name is a word only where the position says which words exist.

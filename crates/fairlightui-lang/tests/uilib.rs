@@ -23,6 +23,13 @@ fn drawn(doc: &Document) -> DisplayList {
     doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}")).display
 }
 
+/// The two indicator hues the meters and the knob are lit in, which the
+/// theme no longer declares, since no control asks for them by role.
+const HUES: &str = "palette {\n\
+    green = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }\n\
+    amber = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }\n\
+    }\n";
+
 /// Hold `d` to the snapshot `name`: what it draws, and what it announces.
 fn held_to(name: &str, d: &DisplayList) {
     assert_snapshot!(name, &format!("{}{}\n", d.snapshot(), said(d).join("\n")));
@@ -223,9 +230,9 @@ fn the_meter_draws_what_the_widget_drew_up_and_down() {
         let (_dir, doc) = using(
             "meter.fui",
             "lib_meter",
-            "",
+            HUES,
             (40.0, 120.0),
-            &format!("row {{ h = 120px; lib_meter {{ level = {level}; top_down = {down}; accent = theme.accent_output; width = 16px }} }}"),
+            &format!("row {{ h = 120px; lib_meter {{ level = {level}; top_down = {down}; accent = green; width = 16px }} }}"),
         );
         held_to(&format!("uilib_meter_{i}"), &drawn(&doc));
     }
@@ -237,10 +244,10 @@ fn the_stereo_meter_draws_what_the_widget_drew() {
         let (_dir, doc) = using(
             "stereo_meter.fui",
             "lib_stereo_meter",
-            "",
+            HUES,
             (120.0, 200.0),
             &format!(
-                "row {{ h = 200px; lib_stereo_meter {{ label = \"GR\"; accent = theme.accent_gr; left = 0.7; right = 0.4; top_down = {down}
+                "row {{ h = 200px; lib_stereo_meter {{ label = \"GR\"; accent = amber; left = 0.7; right = 0.4; top_down = {down}
                    marks = [{{ text = \"+20\", at = 0 }}, {{ text = \"-20\", at = 0.5 }}, {{ text = \"-60\", at = 1 }}] }} }}"
             ),
         );
@@ -268,9 +275,9 @@ fn the_knob_draws_what_the_widget_drew_and_says_what_it_says() {
         let (_dir, doc) = using(
             "knob.fui",
             "lib_knob",
-            &format!("model {{ x = {v} }}"),
+            &format!("{HUES}model {{ x = {v} }}"),
             (200.0, 200.0),
-            &format!("lib_knob {{ id = k; slot = model.x; label = \"GAIN\"; accent = theme.accent_output; diameter = {size}px; range = {lo}db .. {hi}db }}"),
+            &format!("lib_knob {{ id = k; slot = model.x; label = \"GAIN\"; accent = green; diameter = {size}px; range = {lo}db .. {hi}db }}"),
         );
         let ours = drawn(&doc);
         // The snapshot counts a path's segments and not where they go, so the

@@ -24,7 +24,7 @@ scene {
       pin = 0px; padding = 8px; gap = 8px; justify = center
 
       lib_stereo_meter {
-        label = "LUFS"; accent = theme.accent_input; marks = marks
+        label = "LUFS"; accent = theme.accent; marks = marks
         left = model.level; right = clamp(model.level * 0.92, 0, 1)
       }
     }

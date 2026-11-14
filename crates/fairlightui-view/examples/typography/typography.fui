@@ -22,13 +22,17 @@ use "../../../../uilib/switch.fui" as lib_switch
 use "../../../../uilib/bar.fui" as lib_bar
 use "../../../../uilib/cell.fui" as lib_cell
 
+materials {
+  polished_metal = { roughness = 0.06, metallic = 1, specular = 0.5 }
+}
+
 palette {
   // The label colour, brighter: what is being shown, against what labels it.
-  ink = { albedo = #ddddf3, material = satin_paint }
+  ink = { albedo = #ddddf3, material = default }
   // A metal's colour is its reflectance, and gold's red is brighter than the
   // 0.9 a document allows, so this is gold with its red at that ceiling.
   gold = { albedo = #f3e39d, material = polished_metal }
-  plate = { albedo = theme.bg_panel.albedo, material = satin_paint }
+  plate = { albedo = theme.bg_panel.albedo, material = default }
 }
 
 model {
@@ -99,7 +103,7 @@ let sequences = [
 // embossing are an elevation on the text like on anything else.
 let finishes = [
   { name = "PAINTED", finish = ink, e = 0px }
-  { name = "LIT", finish = theme.accent_input, e = 0px }
+  { name = "LIT", finish = theme.accent, e = 0px }
   { name = "GOLD", finish = gold, e = 0px }
   { name = "ENGRAVED", finish = plate, e = -1.5px }
   { name = "EMBOSSED", finish = plate, e = 1.5px }

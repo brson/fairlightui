@@ -1,7 +1,7 @@
 // Buttons and switches, from uilib, under a rig and a theme written out in
 // full.
 //
-// Every field of the rig is here at the studio value, every one of the ten
+// Every field of the rig is here at the studio value, every one of the seven
 // theme entries at the built-in one, and every material they use at the
 // standard table's, so the picture moves only when this file does and each
 // line is a place to start changing it.
@@ -41,19 +41,16 @@ materials {
 
 // The theme is what the components read, so this is what restyles them.
 //
-// The three accents are indicators: a dark window of the hue, a lens, and a
-// lamp behind it, at six times diffuse white in the prelude.
+// The accent is an indicator: a dark window of the hue, a lens, and a lamp
+// behind it, at six times diffuse white in the prelude.
 theme {
   bg_backdrop = { albedo = #27272d, material = my_matte_plastic }
   bg_inset = { albedo = #2b2b31 * 3, material = my_anodised_aluminium }
-  bg = { albedo = #343434, material = my_matte_plastic }
   bg_panel = { albedo = #3f3f3f, material = my_matte_plastic }
   knob_surface = { albedo = #424648, material = my_anodised_aluminium }
   text_label = { albedo = #9898a8, material = my_satin_paint }
   text_on_lit = { albedo = #343434, material = my_satin_paint }
-  accent_input = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = my_lens }
-  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = my_lens }
-  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = my_lens }
+  accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = my_lens }
 }
 
 model {

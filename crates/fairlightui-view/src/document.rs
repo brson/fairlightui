@@ -215,7 +215,7 @@ mod tests {
             .expect("stamp");
     }
 
-    const GOOD: &str = "scene { size = (20px, 20px); finish = theme.bg }";
+    const GOOD: &str = "scene { size = (20px, 20px); finish = theme.bg_panel }";
 
     fn open_at(dir: &Path, src: &str) -> (PathBuf, DocumentApp) {
         let path = dir.join("doc.fui");

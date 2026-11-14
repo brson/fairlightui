@@ -876,8 +876,8 @@ impl Props {
         // A name that matches nothing describes the wrong surface, not a wrong
         // document: the element still has a shape, a colour and a place to be.
         // Reporting it as absent rather than substituting an id here is what
-        // keeps the fallback in one place -- an emitter still gets its lens,
-        // which is the material it would have had had nobody typed anything.
+        // keeps the fallback in one place: the finish gets the material it
+        // would have had had nobody typed anything.
         self.warn(
             Diag::warning(span, format!("no material named `{text}`"))
                 .did_you_mean(&text, self.materials.iter().map(|m| m.name.as_str()))

@@ -4,10 +4,27 @@
 //! the tests of one file run on threads of one process. One test, so the
 //! cases run in order.
 
+use fairlightui_core::color::Color;
+use fairlightui_core::display::Cmd;
+use fairlightui_core::finish::Finish;
+use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::Document;
 use rmx::tempfile::tempdir;
 
 const SCENE: &str = "scene { size = (10px, 10px) }";
+
+/// The finish of every box a frame draws, in order.
+fn faces(d: &Document) -> Vec<Finish> {
+    let s = d.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+    s.display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { finish, .. } => Some(*finish),
+            _ => None,
+        })
+        .collect()
+}
 
 #[test]
 fn the_prelude_is_found_where_it_is_said_to_be_and_must_be_whole() {
@@ -34,6 +51,30 @@ fn the_prelude_is_found_where_it_is_said_to_be_and_must_be_whole() {
     // The four blocks and nothing else.
     let e = with(&format!("{standard}\nmodel {{ x = 1 }}")).err().expect("a prelude with a model");
     assert!(e.contains("and this one has `model`"), "{e}");
+
+    // A palette in it is in every file's scope, beneath that file's own:
+    // shadowed in the document that declares the name, and seen in a
+    // component that does not.
+    let palette = "palette {\n  steel = { albedo = #c8c8c8, material = anodised_aluminium }\n  \
+                   gold = { albedo = #d8b45a }\n}\n";
+    std::fs::write(&path, format!("{standard}\n{palette}")).unwrap();
+    std::fs::write(dir.path().join("plate.fui"), "scene { size = (10px, 10px); stack { size = 10px; finish = steel } }")
+        .unwrap();
+    let main = dir.path().join("main.fui");
+    std::fs::write(
+        &main,
+        "use \"plate.fui\" as plate\n\
+         palette { gold = { albedo = #102030 } }\n\
+         scene { size = (30px, 10px)\n row {\n\
+           stack { size = 10px; finish = gold }\n\
+           plate { }\n } }",
+    )
+    .unwrap();
+    let d = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
+    let drawn = faces(&d);
+    assert_eq!(drawn[0].solid(), Color::hex(0x102030), "the document's own `gold` does not shadow the prelude's");
+    assert_eq!(drawn[1].solid(), Color::hex(0xc8c8c8), "the prelude's `steel` is not seen in a component");
+    assert_eq!(Some(drawn[1].material), d.materials().find("anodised_aluminium"));
 
     // A mistake in it is said against its own file.
     let e = with(&standard.replace("albedo = #27272d", "albedo = 12px")).err().expect("a bad theme entry");

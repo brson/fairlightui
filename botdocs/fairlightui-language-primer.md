@@ -146,14 +146,14 @@ model { gain = 0.5 }
 
 scene {
   size = (200px, 200px)
-  finish = theme.bg
+  finish = theme.bg_panel
 
   column {
     pin = 0px; justify = center; align = center
 
     lib_knob {
       id = gain; slot = model.gain; label = "GAIN"
-      accent = theme.accent_input; diameter = 100px; range = -36db .. 36db
+      accent = theme.accent; diameter = 100px; range = -36db .. 36db
     }
   }
 }
@@ -214,11 +214,11 @@ path {
   d = "M 0,0.5 L 1,0.5"
   fill = { albedo = #202020 }
   stroke = (2px, { albedo = #808080, emission = #4fc3f7 * 6,
-                   material = brushed_metal })
+                   material = anodised_aluminium })
 }
 ```
 
-That is a brushed line that glows over an interior that does not. Nothing is
+That is an anodised line that glows over an interior that does not. Nothing is
 inherited between them: two surfaces, two finishes, each saying what it is. A
 `border` on a `stack` is the same pairing — the face and the band.
 
@@ -376,7 +376,7 @@ whole.
 
 ```text
 { albedo = #3f3f3f }                          paint, and nothing else
-{ albedo = #c8c8c8, material = polished_metal }  a colour and what it is made of
+{ albedo = #424648, material = anodised_aluminium }  a colour and what it is made of
 { albedo = #0a0a0a, emission = #4fc3f7 * 6 }  a dark window, a lamp behind it
 { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
                                               an indicator: window, lens and lamp
@@ -412,13 +412,13 @@ is as dark as it is whatever sits behind it, so a driven indicator and an idle
 one differ in exactly one term.
 
 ```fui
-finish = theme.accent_input            // the accent, lit
-finish = theme.accent_input * 0.35     // the same lamp, turned down
+finish = theme.accent            // the accent, lit
+finish = theme.accent * 0.35     // the same lamp, turned down
 finish = { emission = #4fc3f7 * 6 }    // six times diffuse white
 ```
 
 The reference drives are 0.5 for a dim or idle indicator, 6 for a lit one, 12
-for an alarm. The prelude's accents are lit at 6 behind a window of 0.15 of
+for an alarm. The prelude's accent is lit at 6 behind a window of 0.15 of
 the hue in `lens`, which is what makes an idle indicator a dark tinted window
 rather than a flat colour; there is no shorthand, so one of your own is that
 record written out.
@@ -433,16 +433,16 @@ block is what says which roles exist and what they look like.
 | --- | --- |
 | `theme.bg_backdrop` | `#27272d`, matte plastic |
 | `theme.bg_inset` | `#2b2b31`, matte plastic |
-| `theme.bg` | `#343434`, matte plastic |
 | `theme.bg_panel` | `#3f3f3f`, matte plastic |
 | `theme.knob_surface` | `#424648`, anodised aluminium |
-| `theme.text_label` | `#9898a8`, satin paint |
-| `theme.text_on_lit` | `#343434`, satin paint |
-| `theme.accent_input` | a `#4fc3f7` indicator: window, lens and lamp |
-| `theme.accent_gr` | a `#ff8a65` indicator |
-| `theme.accent_output` | a `#aed581` indicator |
+| `theme.text_label` | `#9898a8`, the default material |
+| `theme.text_on_lit` | `#343434`, the default material |
+| `theme.accent` | a `#4fc3f7` indicator: window, lens and lamp |
 
-Those ten, and nothing else resolves. An entry's terms are readable —
+Those seven, and nothing else resolves. They are exactly the roles the
+components in `uilib/` ask for: a colour only a document uses, a second
+indicator hue or a metal, belongs in that document's `palette`, and a control
+lit in something other than the accent is handed it, `accent = warning`. An entry's terms are readable —
 `theme.knob_surface.albedo` is the colour without the anodising — which is how
 one colour is worn by several materials.
 
@@ -457,19 +457,9 @@ palette {
 
 Palette entries are evaluated per frame and may read the model.
 
-**The prelude's palette is in every file's scope**, beneath the file's own:
-
-| name | what it is |
-| --- | --- |
-| `steel` | `#c8c8c8`, polished metal |
-| `aluminium` | `#c2c2c2`, bare aluminium |
-| `gold` | `#d8b45a`, polished metal |
-| `copper` | `#c07850`, polished metal |
-
-These are metals, which are not roles and so not in the theme. The measured
-reflectances are brighter than any paint, so these are the closest that pass
-the 0.9 ceiling; see §6's warning about metals. A file's own `steel` shadows
-the prelude's.
+**A prelude's palette is in every file's scope**, beneath the file's own. The
+standard prelude has none, since no component uses one, but a prelude given by
+`FAIRLIGHTUI_PRELUDE` may.
 
 **A `theme` block replaces entries of the theme**, for the document and for
 every component it uses:
@@ -477,7 +467,7 @@ every component it uses:
 ```fui
 theme {
   bg_inset = { albedo = #303a48, material = matte_plastic }
-  accent_input = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
+  accent = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
 }
 ```
 
@@ -505,25 +495,20 @@ full:**
 
 | name | roughness | metallic | specular | |
 | --- | --- | --- | --- | --- |
-| `default` | 0.60 | 0 | 0.50 | what a finish that names none gets |
-| `rubber` | 0.92 | 0 | 0.35 | |
-| `matte_plastic` | 0.75 | 0 | 0.50 | |
-| `satin_paint` | 0.55 | 0 | 0.50 | |
-| `anodised_aluminium` | 0.40 | 0 | 0.50 | a dielectric on purpose: the oxide is what you see, not the metal under it |
-| `lens` | 0.15 | 0 | 0.60 | an indicator's window; the default for an emitter |
-| `gloss_lacquer` | 0.08 | 0 | 0.85 | |
-| `glass` | 0.04 | 0 | 1.00 | |
-| `cast_metal` | 0.62 | 1 | 0.50 | |
-| `bare_aluminium` | 0.25 | 1 | 0.50 | |
-| `polished_metal` | 0.06 | 1 | 0.50 | |
-| `brushed_metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `linear(0deg)` |
-| `turned_metal` | 0.30 | 1 | 0.50 | anisotropy 0.85, grain `radial` — what a lathe leaves on a knob cap |
+| `default` | 0.60 | 0 | 0.50 | what a finish that names none gets, emitters and text included |
+| `matte_plastic` | 0.75 | 0 | 0.50 | the backgrounds and panels |
+| `anodised_aluminium` | 0.40 | 0 | 0.50 | the knob; a dielectric on purpose: the oxide is what you see, not the metal under it |
+| `lens` | 0.15 | 0 | 0.60 | an indicator's window |
 
-Thirteen names. A misspelling is a diagnostic that lists all of them.
+Four names: what the theme is made of, and nothing more. Any other substance
+is a document's own, declared below. A misspelling is a diagnostic that lists
+every name the table has.
 
-**A metal has no diffuse term.** For the five `metallic = 1` entries the node's
-colour *is* its specular reflectance, so a dark albedo on a metal comes out near
-black. Metals want a light colour, near the 0.9 ceiling.
+**A metal has no diffuse term.** For a `metallic = 1` material the node's
+colour *is* its specular reflectance, so a dark albedo on a metal comes out
+near black. Metals want a light colour, near the 0.9 ceiling. The showcase's
+`materials` block has a set of them -- cast, bare, polished, brushed and
+turned -- to copy from.
 
 `anisotropy` spends the highlight's width along the grain rather than adding to
 it, which is the difference between a bead-blasted panel and a brushed one.
@@ -767,7 +752,7 @@ announce; `travel` is how a gesture reaches the value.
 stack {
   size = (40px, 40px); radius = 20px
   elevation = 4px; profile = dome
-  finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+  finish = theme.knob_surface
   id = cutoff; bind = model.cutoff
   role = knob; travel = vertical(120px); wheel = 0.02
 }

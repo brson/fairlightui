@@ -21,6 +21,13 @@ lighting {
   normalize
 }
 
+palette {
+  bg = { albedo = #343434, material = matte_plastic }
+  // The meters' other two hues, which no control asks for by role.
+  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }
+}
+
 model {
   input = 0.5
   attack = 0.12
@@ -54,9 +61,9 @@ let params = [
 let level = sin(t * 0.6rad) * 0.5 + 0.5
 
 let meters = [
-  { label = "IN",  accent = theme.accent_input,  level = level,              down = false }
-  { label = "GR",  accent = theme.accent_gr,     level = 1 - level * 0.6,    down = true  }
-  { label = "OUT", accent = theme.accent_output, level = level * 0.85 + 0.1, down = false }
+  { label = "IN",  accent = theme.accent,  level = level,              down = false }
+  { label = "GR",  accent = accent_gr,     level = 1 - level * 0.6,    down = true  }
+  { label = "OUT", accent = accent_output, level = level * 0.85 + 0.1, down = false }
 ]
 
 scene {
@@ -66,7 +73,7 @@ scene {
   row {
     w = 840px; h = 340px; gap = 1px
     clip
-    finish = theme.bg
+    finish = bg
 
     // Left: a knob on a panel.
     lib_panel {
@@ -79,7 +86,7 @@ scene {
             id = input
             slot = model.input
             label = "INPUT"
-            accent = theme.accent_input
+            accent = theme.accent
             diameter = 100px
             range = -36db .. 36db
           }

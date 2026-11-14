@@ -29,7 +29,7 @@ scene {
     size = (60px, 28px); radius = 4px; profile = bevel(1.5px)
     // Held down, it sits just below the panel.
     elevation = if pressed { -0.5px } else { 1px }
-    finish = if active { theme.accent_input * 0.35 } else { theme.bg_inset }
+    finish = if active { theme.accent * 0.35 } else { theme.bg_inset }
 
     text {
       pin = 0px; align = center; valign = center

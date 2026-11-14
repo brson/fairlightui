@@ -34,19 +34,16 @@ use "board.fui" as board
 // surface the game shares with its components is here to change. It reaches
 // into `board.fui`, `choice.fui` and the rest, which ask for these by role,
 // and into every element given no finish of its own, which is drawn in
-// `text_label`. An accent is a dark window of its hue, the lens, and a lamp
+// `text_label`. The accent is a dark window of its hue, the lens, and a lamp
 // behind it at six times diffuse white.
 theme {
   bg_backdrop = { albedo = #27272d, material = matte_plastic }
   bg_inset = { albedo = #2b2b31, material = matte_plastic }
-  bg = { albedo = #343434, material = matte_plastic }
   bg_panel = { albedo = #3f3f3f, material = matte_plastic }
   knob_surface = { albedo = #424648, material = anodised_aluminium }
-  text_label = { albedo = #9898a8, material = satin_paint }
-  text_on_lit = { albedo = #343434, material = satin_paint }
-  accent_input = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
-  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
-  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }
+  text_label = { albedo = #9898a8, material = default }
+  text_on_lit = { albedo = #343434, material = default }
+  accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
 }
 
 lighting {

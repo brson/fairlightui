@@ -24,14 +24,18 @@ use "../../../../uilib/slider.fui" as lib_slider
 use "../../../../uilib/switch.fui" as lib_switch
 use "glyph.fui" as glyph
 
+materials {
+  polished_metal = { roughness = 0.06, metallic = 1, specular = 0.5 }
+}
+
 palette {
   // The label colour, brighter: what is being shown, against what labels it.
-  ink = { albedo = #ddddf3, material = satin_paint }
+  ink = { albedo = #ddddf3, material = default }
   // A metal's colour is its reflectance, and gold's red is brighter than the
   // 0.9 a document allows, so this is gold with its red at that ceiling.
   gold = { albedo = #f3e39d, material = polished_metal }
   // Engraved is the panel's own paint, cut into it.
-  cut_paint = { albedo = theme.bg_inset.albedo, material = satin_paint }
+  cut_paint = { albedo = theme.bg_inset.albedo, material = default }
   picked = { albedo = #5e5e5e, material = matte_plastic }
 }
 
@@ -66,7 +70,7 @@ model {
 
 let is_emoji = model.tab == 1
 let finishes = ["PAINT", "LIT", "GOLD", "ENGRAVED"]
-let tones = [ink, theme.accent_input, gold, cut_paint]
+let tones = [ink, theme.accent, gold, cut_paint]
 let tone = tones[model.finish]
 // Engraving is relief, not paint: the glyph is cut into the panel and the
 // light finds the walls.

@@ -1,4 +1,4 @@
 viewport 58.00x20.00
-rect (0.00, 0.00) 58.00x20.00 #2b2b31 mat=2 r=3.00 elev=1.00 bevel=1.50 #id
-text (0.00, 0.00) 58.00x20.00 "ON" size=7.00 w=700 #9898a8 mat=3 elev=1.00 from=1.00
+rect (0.00, 0.00) 58.00x20.00 #2b2b31 mat=1 r=3.00 elev=1.00 bevel=1.50 #id
+text (0.00, 0.00) 58.00x20.00 "ON" size=7.00 w=700 #9898a8 elev=1.00 from=1.00
 Rect { x: 0.0, y: 0.0, w: 58.0, h: 20.0 } Some(Id(16022429894294536362)) Button Some("ON") None Actions(1) Control { travel: None, wheel: 0.0, stroke: false }

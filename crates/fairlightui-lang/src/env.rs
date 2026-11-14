@@ -415,7 +415,7 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
     }
 
     // Scaling a finish scales its *light* and leaves its paint alone:
-    // `theme.accent_input * 0.35` is the same lamp turned down, and a lens is
+    // `theme.accent * 0.35` is the same lamp turned down, and a lens is
     // as dark as it is whatever sits behind it. Every other term of a surface
     // is a property of the surface rather than a level.
     if op == "*"

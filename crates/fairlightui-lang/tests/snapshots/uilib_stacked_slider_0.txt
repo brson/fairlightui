@@ -2,5 +2,5 @@ viewport 200.00x40.00
 text (0.00, 0.30) 148.00x8.40 "BLOOM THRESHOLD" size=7.00 w=700 #9898a8
 text (152.00, -0.30) 48.00x9.60 "0" size=8.00 w=400 #9898a8
 rect (4.50, 15.50) 191.00x3.00 #2b2b31 r=1.50 elev=-0.50 groove=1.00
-rect (0.00, 12.50) 9.00x9.00 #1c5168 mat=5 emit=(0.19 1.31 2.23) r=4.50 elev=1.00 dome
+rect (0.00, 12.50) 9.00x9.00 #1c5168 mat=3 emit=(0.19 1.31 2.23) r=4.50 elev=1.00 dome
 Rect { x: 4.5, y: 11.0, w: 191.0, h: 12.0 } Some(Id(7489271011259460872)) Slider Some("BLOOM THRESHOLD") Some((0.0, "0")) Actions(46) Control { travel: Horizontal(Own), wheel: 0.01, stroke: false }

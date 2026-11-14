@@ -18,9 +18,9 @@ use fairlightui_lang::Document;
 use fairlightui_test::assert_snapshot;
 
 /// The roles, in the order the prelude declares the reflective ones and then
-/// the accents.
-const SURFACES: [&str; 7] = ["bg_backdrop", "bg_inset", "bg", "bg_panel", "knob_surface", "text_label", "text_on_lit"];
-const ACCENTS: [&str; 3] = ["accent_input", "accent_gr", "accent_output"];
+/// the accent.
+const SURFACES: [&str; 6] = ["bg_backdrop", "bg_inset", "bg_panel", "knob_surface", "text_label", "text_on_lit"];
+const ACCENTS: [&str; 1] = ["accent"];
 
 /// How hard the prelude drives its accents: six times diffuse white, the
 /// reference drive for a lit indicator.
@@ -106,8 +106,8 @@ fn sheet() -> String {
         let _ = writeln!(s, "  {}", row(name, f, t, rig));
     }
 
-    let _ = writeln!(s, "\nthe input accent across its drive range");
-    let input = roles(&["accent_input"])[0];
+    let _ = writeln!(s, "\nthe accent across its drive range");
+    let input = roles(&["accent"])[0];
     for (label, drive) in [("dim", 0.5), ("quarter", 1.5), ("half", 3.0), ("indicator", 6.0), ("alarm", 12.0)] {
         let _ = writeln!(s, "  {}", row(label, input.dimmed(drive / DRIVE), t, rig));
     }
@@ -159,7 +159,7 @@ fn every_emitter_reads_as_lit_against_the_panel() {
     // And on a display with headroom, the brightest of them genuinely exceeds
     // diffuse white rather than merely approaching it.
     let hdr = OutputTransform::Hdr { headroom: 4.0 };
-    assert!(lit(roles(&["accent_input"])[0], t, rig, hdr).is_over_white());
+    assert!(lit(roles(&["accent"])[0], t, rig, hdr).is_over_white());
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn an_sdr_indicator_keeps_most_of_its_colour() {
     // only pay in saturation, and the accent arrives as a pale wash.
     let doc = prelude();
     let (t, rig) = (doc.materials(), doc.lighting());
-    let f = roles(&["accent_input"])[0];
+    let f = roles(&["accent"])[0];
     let sat = |c: Color| {
         let [r, g, b, _] = c.to_srgb8();
         let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
@@ -186,7 +186,7 @@ fn a_dimmed_emitter_stays_below_white() {
     // An idle indicator should be tinted, not glowing, or nothing else can
     // stand out against it.
     let doc = prelude();
-    let idle = roles(&["accent_input"])[0].dimmed(0.5 / DRIVE);
+    let idle = roles(&["accent"])[0].dimmed(0.5 / DRIVE);
     for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
         let l = lit(idle, doc.materials(), doc.lighting(), out);
         assert!(!l.is_over_white(), "{l:?} on {out:?}");

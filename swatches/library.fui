@@ -1,9 +1,11 @@
 // Everything the library gives a document: every component in `uilib/`, and
-// every material, theme role and palette entry in the prelude.
+// every material and theme role in the prelude.
 //
-// Nothing here is the file's own. It has no `lighting`, `materials`, `theme`
-// or `palette` block, so what it shows is the prelude as it stands, and an
-// edit to `uilib/prelude.fui` or to a component shows up here on save.
+// Almost nothing here is the file's own. It has no `lighting`, `materials` or
+// `theme` block, so what it shows is the prelude as it stands, and an edit to
+// `uilib/prelude.fui` or to a component shows up here on save. Its palette is
+// two more indicator hues, to show a control lit in something other than the
+// theme's accent, which is what a caller's `accent = …` is for.
 
 use "../uilib/bar.fui" as lib_bar
 use "../uilib/button.fui" as lib_button
@@ -33,43 +35,22 @@ model {
 
 let tabs = ["ONE", "TWO", "THREE"]
 
-// The prelude's table in its own order. A metal's colour is its specular
-// reflectance, so the metals are shown in a light one and the dielectrics in
-// a mid grey, which leaves room for their highlight to read.
-let materials = [
-  { name = "default", albedo = #808080 }
-  { name = "rubber", albedo = #808080 }
-  { name = "matte_plastic", albedo = #808080 }
-  { name = "satin_paint", albedo = #808080 }
-  { name = "anodised_aluminium", albedo = #808080 }
-  { name = "lens", albedo = #808080 }
-  { name = "gloss_lacquer", albedo = #808080 }
-  { name = "glass", albedo = #808080 }
-  { name = "cast_metal", albedo = #c8c8c8 }
-  { name = "bare_aluminium", albedo = #c8c8c8 }
-  { name = "polished_metal", albedo = #c8c8c8 }
-  { name = "brushed_metal", albedo = #c8c8c8 }
-  { name = "turned_metal", albedo = #c8c8c8 }
-]
+palette {
+  amber = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+  green = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }
+}
+
+// The prelude's table, in its own order.
+let materials = ["default", "matte_plastic", "anodised_aluminium", "lens"]
 
 let roles = [
   { name = "bg_backdrop", f = theme.bg_backdrop }
   { name = "bg_inset", f = theme.bg_inset }
-  { name = "bg", f = theme.bg }
   { name = "bg_panel", f = theme.bg_panel }
   { name = "knob_surface", f = theme.knob_surface }
   { name = "text_label", f = theme.text_label }
   { name = "text_on_lit", f = theme.text_on_lit }
-  { name = "accent_input", f = theme.accent_input }
-  { name = "accent_gr", f = theme.accent_gr }
-  { name = "accent_output", f = theme.accent_output }
-]
-
-let palette = [
-  { name = "steel", f = steel }
-  { name = "aluminium", f = aluminium }
-  { name = "gold", f = gold }
-  { name = "copper", f = copper }
+  { name = "accent", f = theme.accent }
 ]
 
 let db_scale = [
@@ -81,7 +62,7 @@ let db_scale = [
 let chip = 52px
 
 scene {
-  size = (840px, 520px)
+  size = (840px, 422px)
   finish = theme.bg_backdrop
 
   column {
@@ -114,7 +95,7 @@ scene {
         lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 56px; range = -60 .. 12 }
         lib_knob {
           id = drive; slot = model.drive; label = "DRIVE"; diameter = 56px; range = 0 .. 24
-          accent = theme.accent_gr
+          accent = amber
         }
       }
       lib_cell {
@@ -129,10 +110,10 @@ scene {
         caption = "METERS"; w = 176px; across; gap = 6px
 
         lib_meter { level = 0.7 }
-        lib_meter { level = 0.35; accent = theme.accent_gr; top_down = true }
+        lib_meter { level = 0.35; accent = amber; top_down = true }
         lib_stereo_meter {
           grow = 1; label = "OUT"; left = 0.8; right = 0.65
-          accent = theme.accent_output; marks = db_scale
+          accent = green; marks = db_scale
         }
       }
     }
@@ -164,26 +145,27 @@ scene {
       }
     }
 
-    // The prelude's materials, each a dome so it has a highlight to show.
-    lib_cell {
-      caption = "MATERIALS"; h = 86px; across; gap = 3px; justify = center
-
-      for m in materials {
-        column {
-          w = chip; gap = 4px; align = center
-
-          stack {
-            size = (40px, 40px); radius = 20px
-            finish = { albedo = m.albedo, material = m.name }
-            elevation = 4px; profile = dome
-          }
-          text { content = m.name; size = 6px; w = chip; align = center; overflow = elide; shrink = 1 }
-        }
-      }
-    }
-
     row {
       gap = 10px; h = 86px
+
+      // The prelude's materials, each a dome in one mid grey so only the
+      // substance differs.
+      lib_cell {
+        caption = "MATERIALS"; w = 240px; across; gap = 3px; justify = center
+
+        for m in materials {
+          column {
+            w = chip; gap = 4px; align = center
+
+            stack {
+              size = (40px, 40px); radius = 20px
+              finish = { albedo = #808080, material = m }
+              elevation = 4px; profile = dome
+            }
+            text { content = m; size = 6px; w = chip; align = center; overflow = elide; shrink = 1 }
+          }
+        }
+      }
 
       // The roles, as the components wear them: a raised plate each.
       lib_cell {
@@ -198,21 +180,6 @@ scene {
               elevation = 2px; profile = bevel(2px)
             }
             text { content = r.name; size = 6px; w = chip; align = center; overflow = elide; shrink = 1 }
-          }
-        }
-      }
-      lib_cell {
-        caption = "PALETTE"; w = 240px; across; gap = 3px; justify = center
-
-        for p in palette {
-          column {
-            w = chip; gap = 4px; align = center
-
-            stack {
-              size = (40px, 40px); radius = 20px; finish = p.f
-              elevation = 4px; profile = dome
-            }
-            text { content = p.name; size = 6px; w = chip; align = center }
           }
         }
       }

@@ -1,16 +1,16 @@
 viewport 200.00x40.00
 rect (28.00, 12.00) 144.00x4.00 #2b2b31 r=2.00 elev=-0.50 groove=1.00
-rect (22.00, 8.00) 12.00x12.00 #3f3f3f mat=2 r=6.00 elev=1.00 dome #id
+rect (22.00, 8.00) 12.00x12.00 #3f3f3f mat=1 r=6.00 elev=1.00 dome #id
 rect (25.00, 11.00) 6.00x6.00 #878795 r=3.00 elev=1.00 from=1.00
-rect (58.00, 8.00) 12.00x12.00 #3f3f3f mat=2 r=6.00 elev=1.00 dome #id
+rect (58.00, 8.00) 12.00x12.00 #3f3f3f mat=1 r=6.00 elev=1.00 dome #id
 rect (61.00, 11.00) 6.00x6.00 #878795 r=3.00 elev=1.00 from=1.00
-rect (94.00, 8.00) 12.00x12.00 #3f3f3f mat=2 r=6.00 elev=1.00 dome #id
+rect (94.00, 8.00) 12.00x12.00 #3f3f3f mat=1 r=6.00 elev=1.00 dome #id
 rect (97.00, 11.00) 6.00x6.00 #878795 r=3.00 elev=1.00 from=1.00
-rect (130.00, 8.00) 12.00x12.00 #3f3f3f mat=2 r=6.00 elev=1.00 dome #id
+rect (130.00, 8.00) 12.00x12.00 #3f3f3f mat=1 r=6.00 elev=1.00 dome #id
 rect (133.00, 11.00) 6.00x6.00 #878795 r=3.00 elev=1.00 from=1.00
-rect (166.00, 8.00) 12.00x12.00 #3f3f3f mat=2 r=6.00 elev=1.00 dome #id
+rect (166.00, 8.00) 12.00x12.00 #3f3f3f mat=1 r=6.00 elev=1.00 dome #id
 rect (169.00, 11.00) 6.00x6.00 #878795 r=3.00 elev=1.00 from=1.00
-rect (164.00, 6.00) 16.00x16.00 #1c5168 mat=5 emit=(0.19 1.31 2.23) r=8.00 elev=1.00 dome
-text (20.00, 24.00) 12.00x7.20 "FAST" size=6.00 w=700 #9898a8 mat=3
-text (168.00, 24.00) 12.00x7.20 "SLOW" size=6.00 w=700 #9898a8 mat=3
+rect (164.00, 6.00) 16.00x16.00 #1c5168 mat=3 emit=(0.19 1.31 2.23) r=8.00 elev=1.00 dome
+text (20.00, 24.00) 12.00x7.20 "FAST" size=6.00 w=700 #9898a8
+text (168.00, 24.00) 12.00x7.20 "SLOW" size=6.00 w=700 #9898a8
 Rect { x: 28.0, y: 6.0, w: 144.0, h: 16.0 } Some(Id(5278320301965514703)) Slider Some("RESPONSE") Some((1.0, "1.00")) Actions(46) Control { travel: Horizontal(Own), wheel: 0.01, stroke: false }

@@ -245,7 +245,7 @@ fn a_slot_passed_a_value_is_refused() {
 const TILE: &str = r#"
 scene {
   size = (40px, 20px)
-  stack { id = hit; size = (40px, 20px); dim = 0.5; padding = 2px; role = button; finish = theme.bg }
+  stack { id = hit; size = (40px, 20px); dim = 0.5; padding = 2px; role = button; finish = theme.bg_panel }
 }
 "#;
 
@@ -720,13 +720,13 @@ fn pressed_and_hovered_are_a_controls_own_and_false_elsewhere() {
 
 /// A label in the theme's colour, with a theme of its own for opening alone.
 const LABEL: &str = r#"
-theme { text_label = { albedo = #30a030, material = satin_paint } }
+theme { text_label = { albedo = #30a030, material = default } }
 scene { size = (40px, 20px); text { content = "x"; finish = theme.text_label } }
 "#;
 
 #[test]
 fn a_documents_theme_reaches_every_component_in_it() {
-    let red = "{ albedo = #a03030, material = satin_paint }";
+    let red = "{ albedo = #a03030, material = default }";
     let (_dir, main) = files(&[
         (
             "main.fui",
@@ -753,7 +753,7 @@ fn a_documents_theme_reaches_every_component_in_it() {
 #[test]
 fn a_theme_block_replaces_entries_and_adds_none() {
     let (_dir, main) =
-        files(&[("main.fui", "theme { bg_insett = { albedo = #ff0000, material = satin_paint } }\nscene { size = (1px, 1px) }\n")]);
+        files(&[("main.fui", "theme { bg_insett = { albedo = #ff0000, material = default } }\nscene { size = (1px, 1px) }\n")]);
     let err = Document::open_strict(&main).err().expect("strict refuses it");
     assert!(err.contains("the theme has no `bg_insett`"), "{err}");
     assert!(err.contains("did you mean `bg_inset`"), "{err}");

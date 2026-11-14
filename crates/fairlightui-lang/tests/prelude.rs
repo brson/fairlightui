@@ -2,14 +2,11 @@
 //!
 //! See `botdocs/proposal-everything-in-fui.md`.
 
-use std::path::PathBuf;
-
 use fairlightui_core::display::Cmd;
 use fairlightui_core::finish::Finish;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::Document;
-use rmx::tempfile::tempdir;
 
 fn doc(src: &str) -> Document {
     Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}"))
@@ -65,45 +62,12 @@ fn a_document_material_of_a_standard_name_replaces_it() {
 }
 
 #[test]
-fn the_prelude_palette_is_in_every_files_scope_beneath_its_own() {
-    let dir = tempdir().expect("a temporary directory");
-    std::fs::write(
-        dir.path().join("plate.fui"),
-        "scene { size = (10px, 10px); stack { size = 10px; finish = steel } }",
-    )
-    .unwrap();
-    let main: PathBuf = dir.path().join("main.fui");
-    std::fs::write(
-        &main,
-        "use \"plate.fui\" as plate\n\
-         palette { gold = { albedo = #102030 } }\n\
-         scene { size = (30px, 10px)\n row {\n\
-           stack { size = 10px; finish = gold }\n\
-           stack { size = 10px; finish = copper }\n\
-           plate { }\n } }",
-    )
-    .unwrap();
-    let d = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
-    let drawn = faces(&d);
-    let prelude = doc(
-        "scene { size = (20px, 10px); row { stack { size = 10px; finish = copper }\n\
-         stack { size = 10px; finish = steel } } }",
-    );
-    let want = faces(&prelude);
-    // The document's own `gold` shadows the prelude's.
-    assert_eq!(drawn[0].solid(), fairlightui_core::color::Color::hex(0x102030));
-    // The prelude's `copper` in the document, and its `steel` in a component.
-    assert_eq!(drawn[1], want[0]);
-    assert_eq!(drawn[2], want[1]);
-}
-
-#[test]
 fn an_element_with_no_finish_follows_the_documents_theme() {
     // A `text` with no finish is drawn in `theme.text_label`, and that is the
     // theme in force rather than the prelude's: a `theme` block restyles the
     // defaults as well as the components.
     let d = doc(
-        "theme { text_label = { albedo = #304050, material = satin_paint } }\n\
+        "theme { text_label = { albedo = #304050, material = default } }\n\
          scene { size = (40px, 10px); text { content = \"A\" } }",
     );
     let mut m = FixedMetrics::default();
@@ -129,5 +93,5 @@ fn a_theme_block_restyles_roles_and_adds_none() {
     .err()
     .expect("a role the prelude does not declare");
     assert!(e.contains("the theme has no `bg_danger`"), "{e}");
-    assert!(e.contains("accent_input"), "the roles that exist are not listed: {e}");
+    assert!(e.contains("knob_surface"), "the roles that exist are not listed: {e}");
 }

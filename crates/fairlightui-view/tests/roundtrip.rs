@@ -72,5 +72,8 @@ fn the_demo_is_not_a_near_empty_scene() {
         "the demo has only {} commands; the placeholder that caused the bug had seven",
         s.display.len()
     );
-    assert!(s.materials.len() >= 5);
+    // And the table its knobs and lit meters are made of, not an empty one.
+    for name in ["anodised_aluminium", "lens"] {
+        assert!(s.materials.find(name).is_some(), "the scene has no `{name}`");
+    }
 }

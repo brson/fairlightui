@@ -88,10 +88,8 @@ has none must not, so a suffix is worth seeing.")
     "left" "right" "top" "bottom"
     ;; line cap
     "butt" "round" "square"
-    ;; the standard material table
-    "default" "rubber" "matte_plastic" "satin_paint" "anodised_aluminium"
-    "lens" "gloss_lacquer" "glass" "cast_metal" "bare_aluminium"
-    "polished_metal" "brushed_metal" "turned_metal")
+    ;; the prelude's material table
+    "default" "matte_plastic" "anodised_aluminium" "lens")
   "Enumerated settings, recognised only in a value position.")
 
 (defconst fairlightui--ident "[A-Za-z_][A-Za-z0-9_]*"

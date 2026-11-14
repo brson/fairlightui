@@ -14,7 +14,7 @@
 
 props {
   label = "GAIN"
-  accent = theme.accent_input
+  accent = theme.accent
   diameter = 100px
   range = 0 .. 1
 }
@@ -48,7 +48,7 @@ scene {
         id = hit; bind = model.slot; role = knob; label = label; readout = format(fixed(db, 1), " dB")
         travel = vertical(200px); wheel = 0.01
         size = (diameter, diameter); radius = diameter / 2
-        finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+        finish = theme.knob_surface
         elevation = 4px; profile = dome
 
         path { pin = 0px; d = pointer; stroke = (diameter * 0.02, { albedo = #f3f3f3 }); cap = round }

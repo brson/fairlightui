@@ -669,7 +669,7 @@ impl Document {
             root = Node::fill(build::style_of(&root_props, Layout::Stack)?.fill(), f);
         }
         root.relief = build::relief_of(&root_props)?;
-        // A scene's bag was never checked, so `albeedo = theme.bg` loaded
+        // A scene's bag was never checked, so `albeedo = theme.bg_panel` loaded
         // clean and the backdrop was quietly not what was asked for.
         self.drain(&root_props);
 

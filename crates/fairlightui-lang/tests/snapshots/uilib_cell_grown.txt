@@ -1,5 +1,5 @@
 viewport 300.00x100.00
-text (0.00, 0.00) 300.00x10.00 "PROFILE" size=7.00 w=700 #9898a8 mat=3
-rect (0.00, 16.00) 300.00x84.00 #3f3f3f mat=2 elev=-1.00 bevel=2.00
-rect (8.00, 24.00) 40.00x40.00 #3f3f3f mat=2 elev=-1.00 from=-1.00
+text (0.00, 0.00) 300.00x10.00 "PROFILE" size=7.00 w=700 #9898a8
+rect (0.00, 16.00) 300.00x84.00 #3f3f3f mat=1 elev=-1.00 bevel=2.00
+rect (8.00, 24.00) 40.00x40.00 #3f3f3f mat=1 elev=-1.00 from=-1.00
 

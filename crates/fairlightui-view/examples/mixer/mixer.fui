@@ -21,6 +21,13 @@ use "../../../../uilib/slider.fui" as lib_slider
 use "../../../../uilib/meter.fui" as lib_meter
 use "../../../../uilib/stereo_meter.fui" as lib_stereo_meter
 
+palette {
+  bg = { albedo = #343434, material = matte_plastic }
+  // The meters' other two hues, which no control asks for by role.
+  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }
+}
+
 model {
   gain = [0.8, 0.65, 0.5, 0.72]
   pan = [0.5, 0.5, 0.3, 0.7]
@@ -37,10 +44,10 @@ model {
 }
 
 let strips = [
-  { name = "DRUMS", accent = theme.accent_input  }
-  { name = "BASS",  accent = theme.accent_output }
-  { name = "KEYS",  accent = theme.accent_input  }
-  { name = "VOX",   accent = theme.accent_output }
+  { name = "DRUMS", accent = theme.accent  }
+  { name = "BASS",  accent = accent_output }
+  { name = "KEYS",  accent = theme.accent  }
+  { name = "VOX",   accent = accent_output }
 ]
 
 let bus_scale = [
@@ -57,7 +64,7 @@ scene {
   row {
     w = 774px; h = 400px; gap = 1px
     clip
-    finish = theme.bg
+    finish = bg
 
     for (i, s) in strips {
       lib_panel {
@@ -107,7 +114,7 @@ scene {
         row {
           h = 180px
           lib_stereo_meter {
-            label = "BUS"; accent = theme.accent_output
+            label = "BUS"; accent = accent_output
             left = model.bus_left; right = model.bus_right
             marks = bus_scale
           }
@@ -120,7 +127,7 @@ scene {
           justify = center
           stack {
             size = (46px, 12px); radius = 3px
-            finish = theme.accent_gr * (if model.clipping { 2 } else { 1 / 12 })
+            finish = accent_gr * (if model.clipping { 2 } else { 1 / 12 })
             elevation = 1px; profile = bevel(1px)
           }
         }
@@ -129,7 +136,7 @@ scene {
           justify = center
           lib_knob {
             id = master; slot = model.master
-            label = "OUT"; accent = theme.accent_output
+            label = "OUT"; accent = accent_output
             diameter = 64px; range = -60db .. 6db
           }
         }

@@ -85,11 +85,25 @@ lighting {
 // lengthens something the eye has nothing to compare against; one at right
 // angles pulls it down the face instead.
 materials {
+  // The substances the FINISH cell shows, which no control is made of.
+  rubber = { roughness = 0.92, metallic = 0, specular = 0.35 }
+  gloss_lacquer = { roughness = 0.08, metallic = 0, specular = 0.85 }
+  glass = { roughness = 0.04, metallic = 0, specular = 1.0 }
+  cast_metal = { roughness = 0.62, metallic = 1, specular = 0.5 }
+  bare_aluminium = { roughness = 0.25, metallic = 1, specular = 0.5 }
+  polished_metal = { roughness = 0.06, metallic = 1, specular = 0.5 }
+  brushed_metal = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = linear(0deg) }
+  // What a lathe leaves on a knob cap.
+  turned_metal = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = radial }
   grain_weak = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.45, grain = linear(90deg) }
   grain_strong = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = linear(90deg) }
 }
 
 palette {
+  bg = { albedo = #343434, material = matte_plastic }
+  // The meters' other two hues, which no control asks for by role.
+  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = lens }
   steel = { albedo = #c8c8c8 }
   aluminium = { albedo = #c2c2c2 }
   gold = { albedo = #d8b45a }
@@ -186,7 +200,7 @@ let missing = if not model.key { layers[0].does } else { if not model.amb { laye
 // is left is only the things that make their own.
 let caption = if off == 0 { "switch a layer off to see what it was doing" } else { if off == 6 { "no light at all; only what makes its own" } else { if off == 1 { "without " + missing } else { format(off, " layers off") } } }
 
-// `theme.accent_input` is an indicator, which is six times diffuse white, so a
+// `theme.accent` is an indicator, which is six times diffuse white, so a
 // named strength is written as a fraction of it: `* (0.5 / 6)` is Emission::DIM
 // and `* (12 / 6)` is Emission::ALARM. The row is here rather than in the page
 // because a `let` at document scope is in scope everywhere.
@@ -206,7 +220,7 @@ let params = ({ slot = "atk", label = "ATK", unit = "ms", max = 100 }, { slot = 
 
 // Meters are outputs, not controls, so they run off the clock. A plugin
 // replaces these with a read from its own model.
-let meters = ({ label = "IN", accent = theme.accent_input, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4rad), 0, 1) }, { label = "GR", accent = theme.accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5rad), 0, 1) }, { label = "OUT", accent = theme.accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6rad), 0, 1) })
+let meters = ({ label = "IN", accent = theme.accent, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4rad), 0, 1) }, { label = "GR", accent = accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5rad), 0, 1) }, { label = "OUT", accent = accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6rad), 0, 1) })
 
 let db_scale = ({ text = "+20", at = 0 }, { text = "-20", at = 0.5 }, { text = "-60", at = 1 })
 
@@ -300,7 +314,7 @@ scene {
               // inside them.
               stack {
                 w = 88px; h = 26px; radius = (12px, 2px, 12px, 2px)
-                finish = theme.bg; border = (1px, theme.text_label)
+                finish = bg; border = (1px, theme.text_label)
               }
               text {
                 content = "per-corner radii, border"; size = 7px
@@ -380,12 +394,12 @@ scene {
                   size = (50px, 50px)
                   d = "M 0.5,0.05 L 0.95,0.9 L 0.05,0.9 Z"
                   fill = theme.knob_surface
-                  stroke = (1.5px, { albedo = theme.accent_output.albedo })
+                  stroke = (1.5px, { albedo = accent_output.albedo })
                 }
                 path {
                   size = (80px, 50px)
                   d = "M 0.02,0.85 C 0.35,0.85 0.3,0.1 0.6,0.15 C 0.85,0.2 0.8,0.8 0.98,0.6"
-                  stroke = (2px, { albedo = theme.accent_input.albedo })
+                  stroke = (2px, { albedo = theme.accent.albedo })
                   cap = round
                 }
               }
@@ -408,7 +422,7 @@ scene {
               // blooms exactly as a rect does.
               columns {
                 data = model.series; grow = 1
-                finish = theme.accent_input * (1.8 / 6)
+                finish = theme.accent * (1.8 / 6)
               }
               text {
                 content = "the engine picks the count from the width it is given"
@@ -427,7 +441,7 @@ scene {
               // broad levels. Same size, different shape.
               path {
                 d = model.wave; grow = 1
-                stroke = (1.5px, theme.accent_output * (2.5 / 6))
+                stroke = (1.5px, accent_output * (2.5 / 6))
               }
               text {
                 content = "right for a curve, wrong for a waveform"
@@ -560,7 +574,7 @@ scene {
                     // indicator.
                     stack {
                       size = (38px, 30px); radius = 4px
-                      finish = { albedo = input_face, emission = theme.accent_input.emission * (d / 6), material = lens }
+                      finish = { albedo = input_face, emission = theme.accent.emission * (d / 6), material = lens }
                     }
                   }
                 }
@@ -570,7 +584,7 @@ scene {
                 }
                 stack {
                   h = 14px; radius = 3px
-                  finish = { albedo = output_face, emission = theme.accent_output.emission * ((0.3 + (0.5 + 0.5 * sin(t * 1.6rad)) * 8) / 6), material = lens }
+                  finish = { albedo = output_face, emission = accent_output.emission * ((0.3 + (0.5 + 0.5 * sin(t * 1.6rad)) * 8) / 6), material = lens }
                 }
                 text {
                   content = "driven from the clock; the halo carries the top half"
@@ -588,7 +602,7 @@ scene {
                 // parent, so the innermost sits at the sum.
                 // Occlusion is what makes that legible.
                 stack {
-                  grow = 1; radius = 4px; finish = theme.bg
+                  grow = 1; radius = 4px; finish = bg
                   elevation = 2px; profile = bevel(3px)
 
                   stack {
@@ -631,7 +645,7 @@ scene {
                       }
                       stack {
                         size = (40px, 10px); radius = 2px
-                        finish = { albedo = input_face, emission = theme.accent_input.emission, material = lens }
+                        finish = { albedo = input_face, emission = theme.accent.emission, material = lens }
                       }
                       text {
                         content = r.label; size = 8px
@@ -688,7 +702,7 @@ scene {
 
                     stack {
                       w = 30px; radius = 2px
-                      finish = theme.bg; elevation = 2.5px
+                      finish = bg; elevation = 2.5px
                       profile = bevel(2px)
                     }
                     stack {
@@ -723,7 +737,7 @@ scene {
                     }
                     stack {
                       w = 70px; radius = 2px
-                      finish = theme.bg; elevation = 2.5px
+                      finish = bg; elevation = 2.5px
                       profile = bevel(2px)
                     }
                   }
@@ -840,7 +854,7 @@ scene {
                     stack {
                       at = (30px, 12px); size = (300px, 40px)
                       radius = 6px
-                      finish = { albedo = output_face, emission = theme.accent_output.emission * (1.5 / 6), material = lens }
+                      finish = { albedo = output_face, emission = accent_output.emission * (1.5 / 6), material = lens }
                     }
                   }
                   text {
@@ -867,7 +881,7 @@ scene {
                     lib_knob {
                       id = gain; slot = model.gain
                       label = "INPUT"
-                      accent = theme.accent_input; diameter = 96px
+                      accent = theme.accent; diameter = 96px
                       range = -36db .. 36db
                     }
                   }
@@ -1095,7 +1109,7 @@ scene {
                         stack {
                           size = (38px, 44px)
                           radius = 4px
-                          finish = theme.accent_input * (d / 6)
+                          finish = theme.accent * (d / 6)
                         }
                       }
                     }

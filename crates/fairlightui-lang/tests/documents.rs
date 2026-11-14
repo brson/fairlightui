@@ -641,7 +641,7 @@ fn a_finish_names_the_three_things_a_surface_is() {
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
         "stack { pin = 0px; finish = { albedo = #202020, material = matte_plastic }
-                 border = (2px, { albedo = #4a4a4a, material = brushed_metal,
+                 border = (2px, { albedo = #4a4a4a, material = anodised_aluminium,
                                   emission = em_ring.emission }) }",
     );
     let (face, border) = cmds
@@ -662,8 +662,8 @@ fn a_finish_takes_what_it_does_not_name_from_its_element() {
     // still made of whatever the element is made of.
     use fairlightui_core::display::Cmd;
     let cmds = lit_outline(
-        "stack { pin = 0px; finish = { albedo = #202020, material = brushed_metal }
-                 border = (2px, { albedo = #4a4a4a, material = brushed_metal,
+        "stack { pin = 0px; finish = { albedo = #202020, material = anodised_aluminium }
+                 border = (2px, { albedo = #4a4a4a, material = anodised_aluminium,
                                   emission = em_ring.emission }) }",
     );
     let (face, border) = cmds
@@ -1006,11 +1006,11 @@ fn the_rect(src: &str) -> (fairlightui_core::geom::Corners, fairlightui_core::fi
 #[test]
 fn a_radius_is_one_for_every_corner_or_four_round_from_the_top_left() {
     use fairlightui_core::geom::Corners;
-    let (one, _) = the_rect("scene { size = (100px, 50px); stack { size = (88px, 26px); finish = theme.bg; radius = 6px } }");
+    let (one, _) = the_rect("scene { size = (100px, 50px); stack { size = (88px, 26px); finish = theme.bg_panel; radius = 6px } }");
     assert_eq!(one, Corners::uniform(6.0));
-    let (four, _) = the_rect("scene { size = (100px, 50px); stack { size = (88px, 26px); finish = theme.bg; radius = (12px, 2px, 12px, 2px) } }");
+    let (four, _) = the_rect("scene { size = (100px, 50px); stack { size = (88px, 26px); finish = theme.bg_panel; radius = (12px, 2px, 12px, 2px) } }");
     assert_eq!(four, Corners { tl: 12.0, tr: 2.0, br: 12.0, bl: 2.0 });
-    let e = error("scene { size = (10px, 10px); stack { finish = theme.bg; radius = (1px, 2px, 3px) } }");
+    let e = error("scene { size = (10px, 10px); stack { finish = theme.bg_panel; radius = (1px, 2px, 3px) } }");
     assert!(e.contains("one length or four, given 3"), "{e}");
 }
 
@@ -1194,7 +1194,7 @@ model { key = true }
 lighting { key_intensity = if model.key { 1.05 } else { 0 } }
 scene {
     size = (100px, 40px)
-    finish = theme.bg
+    finish = theme.bg_panel
     stack { id = sw; size = (60px, 20px); bind = model.key; value = not model.key; role = button }
 }
 "#;
@@ -1434,7 +1434,7 @@ fn a_baseline_series_straddles_its_baseline() {
     // sample draws above it and a negative below. Written the other way round
     // every positive column asked for a negative height and collapsed to
     // `MIN_COLUMN_SPAN`, which made half of a waveform a hairline.
-    let src = "scene { size = (100px, 100px); finish = theme.bg
+    let src = "scene { size = (100px, 100px); finish = theme.bg_panel
                  columns { data = [0.8, -0.8]; w = 80px; h = 80px; finish = theme.text_label } }";
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let mut m = FixedMetrics::default();
@@ -1462,7 +1462,7 @@ fn align_on_a_text_is_where_the_glyphs_sit() {
     // it can only mean the text. Read as a layout property, `align:right` was
     // an error offering `stretch start center end` on an element that cannot
     // have children.
-    let src = r#"scene { size = (100px, 40px); finish = theme.bg
+    let src = r#"scene { size = (100px, 40px); finish = theme.bg_panel
                  text { content = "156K"; w = 34px; align = right } }"#;
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let mut m = FixedMetrics::default();
@@ -1489,7 +1489,7 @@ fn a_dome_may_be_given_the_angle_its_rim_meets_the_plane_at() {
     use fairlightui_core::relief::Profile;
     let profile = |written: &str| {
         let src = format!(
-            "scene {{ size = (60px, 60px); finish = theme.bg
+            "scene {{ size = (60px, 60px); finish = theme.bg_panel
                stack {{ size = (40px, 40px); radius = 20px; finish = theme.bg_panel
                         elevation = 4px; profile = {written} }} }}"
         );
@@ -1549,11 +1549,11 @@ fn a_dome_may_be_given_the_angle_its_rim_meets_the_plane_at() {
 fn a_property_that_will_not_read_costs_the_property_and_not_the_frame() {
     let src = "scene {
         size = (120px, 60px)
-        finish = theme.bg
+        finish = theme.bg_panel
         row {
             pin = 8px; gap = 6px
             stack { w = 40px; h = 40px; radius = 4; finish = theme.bg_panel }
-            stack { w = 40px; h = 40px; nonesuch = 1; finish = theme.accent_input }
+            stack { w = 40px; h = 40px; nonesuch = 1; finish = theme.accent }
             stack { w = 40px; h = 40px; finish = theme.bg_panel; profile = chamfer(2px) }
         }
     }";
@@ -1639,7 +1639,7 @@ fn strict_says_nothing_about_the_checked_in_documents() {
 fn a_placeholder_stands_where_an_element_could_not_be_built() {
     let row = |middle: &str| {
         format!(
-            "scene {{ size = (100px, 40px); finish = theme.bg
+            "scene {{ size = (100px, 40px); finish = theme.bg_panel
                row {{
                  pin = 4px; gap = 4px
                  stack {{ w = 24px; h = 24px; finish = theme.bg_panel }}
@@ -1672,7 +1672,7 @@ fn a_placeholder_stands_where_an_element_could_not_be_built() {
 fn a_placeholder_is_marked_and_is_not_a_control() {
     use fairlightui_core::display::Cmd;
     let src = "model { x = 0.5 }
-        scene { size = (60px, 40px); finish = theme.bg
+        scene { size = (60px, 40px); finish = theme.bg_panel
           knob { bind = model.x } }";
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
@@ -2032,14 +2032,14 @@ fn an_icon_draws_what_the_icon_library_draws() {
         let elevation = if engraved { "; elevation = -1.5px" } else { "" };
         let doc = Document::parse(
             "t.fui",
-            &format!("scene {{ size = (100px, 100px); icon {{ name = \"{name}\"; size = 48px; weight = {weight}; finish = theme.accent_input{elevation} }} }}"),
+            &format!("scene {{ size = (100px, 100px); icon {{ name = \"{name}\"; size = 48px; weight = {weight}; finish = theme.accent{elevation} }} }}"),
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let ours = scene(&doc, 0.0).display;
 
         let mut b = Builder::new();
         b.build(Node::new(Style::stack().fill()), |b| {
-            // `theme.accent_input`, as the prelude writes it.
+            // `theme.accent`, as the prelude writes it.
             let lens = doc.materials().find("lens").expect("the prelude's");
             let accent = Finish::new(Color::hex(0x4fc3f7).scale(0.15))
                 .with_material(lens)
