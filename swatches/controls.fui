@@ -1,0 +1,100 @@
+// Buttons and switches, from uilib, under a rig and a theme written out in
+// full.
+//
+// Every field of the rig is here at the studio value, every one of the ten
+// theme entries at the built-in one, and every material they use at the
+// standard table's, so the picture moves only when this file does and each
+// line is a place to start changing it.
+
+use "../uilib/button.fui" as lib_button
+use "../uilib/switch.fui" as lib_switch
+
+lighting {
+  key_azimuth = -30deg
+  key_elevation = 30deg
+  key_intensity = 0.8
+  key_softness = 30deg
+  shadow_strength = 0.4
+  ambient = 0.3
+  exposure = 1.0
+  specular = 1.0
+  relief = 1.0
+  ao_strength = 1.4
+  ao_radius = 5.0px
+  bloom_strength = 0.05
+  bloom_threshold = 0.8
+  bloom_radius = 4px
+  // The studio rig is not normalized, and neither is this one.
+}
+
+// The materials the theme is made of, copied from the standard table under
+// names of this file's own. A standard name cannot be redefined here: the
+// table looks a name up by its first entry, which is the standard one, so a
+// `matte_plastic` written below would be accepted and never used.
+materials {
+  my_matte_plastic = { roughness = 0.75, metallic = 0, specular = 0.5 }
+  my_satin_paint = { roughness = 0.55, metallic = 0, specular = 0.5 }
+  my_anodised_aluminium = { roughness = 0.4, metallic = 0, specular = 0.5 }
+  // An indicator's window.
+  my_lens = { roughness = 0.15, metallic = 0, specular = 1.0 }
+}
+
+// The theme is what the components read, so this is what restyles them.
+//
+// The three accents are `indicator(colour)` written out, which is a dark
+// window of the hue, a lens, and a lamp behind it at six times diffuse white.
+theme {
+  bg_backdrop = { albedo = #27272d, material = my_matte_plastic }
+  bg_inset = { albedo = #2b2b31, material = my_matte_plastic }
+  bg = { albedo = #343434, material = my_matte_plastic }
+  bg_panel = { albedo = #3f3f3f, material = my_matte_plastic }
+  knob_surface = { albedo = #424648, material = my_anodised_aluminium }
+  text_label = { albedo = #9898a8, material = my_satin_paint }
+  text_on_lit = { albedo = #343434, material = my_satin_paint }
+  accent_input = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 1.4, material = my_lens }
+  accent_gr = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = my_lens }
+  accent_output = { albedo = #aed581 * 0.15, emission = #aed581 * 6, material = my_lens }
+}
+
+model {
+  tab = 0
+  go = 0
+  a = true
+  b = false
+  c = false
+}
+
+let tabs = ["ONE", "TWO", "THREE"]
+
+scene {
+  size = (300px, 160px)
+  finish = theme.bg_backdrop
+
+  column {
+    pin = 20px; gap = 14px
+
+    text { content = "BUTTONS"; size = 7px; weight = 700; tracking = 1px
+           finish = theme.text_label }
+    row {
+      gap = 8px
+
+      // Three on one slot are a tab row: each lights while the slot holds
+      // its own value.
+      for (i, name) in tabs {
+        lib_button { id = tab[i]; slot = model.tab; value = i; label = name }
+      }
+      // A momentary one, counting its presses, so it never stays lit.
+      lib_button { id = go; slot = model.go; value = model.go + 1; active = false; label = "GO" }
+    }
+
+    text { content = "SWITCHES"; size = 7px; weight = 700; tracking = 1px
+           finish = theme.text_label }
+    row {
+      gap = 8px
+
+      lib_switch { id = a; slot = model.a; value = not model.a; active = model.a; label = "A" }
+      lib_switch { id = b; slot = model.b; value = not model.b; active = model.b; label = "B" }
+      lib_switch { id = c; slot = model.c; value = not model.c; active = model.c; label = "C" }
+    }
+  }
+}
