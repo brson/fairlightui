@@ -408,8 +408,9 @@ it means anything.
 
 A colour is a quantity of light. `#3f3f3f` does not say whether it is paint or
 a lamp, and the difference is the one the whole toolkit is built on, so nothing
-that draws will take a bare colour. What draws takes a **finish**: one surface,
-whole.
+that draws will take a bare colour. What draws takes a **finish**: the paint,
+material and light of one surface. Its shape -- `elevation` and `profile`,
+§7 -- is the element's, not the finish's.
 
 ```text
 { albedo = #3f3f3f }                          paint, and nothing else
@@ -462,8 +463,9 @@ record written out.
 
 ### The theme namespace, as the prelude declares it
 
-Every entry is a finish, because a theme is a table of surfaces: the panel
-colour and the plastic it is made of are one decision. The prelude's `theme`
+Every entry is a finish, because a role says what a surface is made of as
+well as its colour: the panel colour and the plastic it is made of are one
+decision. The prelude's `theme`
 block is what says which roles exist and what they look like.
 
 | name | what it is |

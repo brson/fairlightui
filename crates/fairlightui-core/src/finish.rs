@@ -1,12 +1,12 @@
-//! What one drawn surface is: its paint, what that paint is made of, and the
-//! light it makes.
+//! The paint, material and light of one drawn surface. Its shape is its
+//! [`Relief`](crate::relief::Relief).
 //!
 //! # Why these three and not others
 //!
-//! [`Surface`](crate::relief::Surface) used to carry `material` and
-//! `emission` as well, and the split was not a judgement about physics — it
-//! was where the fields happened to be put while emission was still a scalar
-//! multiplying a node's one colour. What separates them is how
+//! [`Relief`](crate::relief::Relief), the shape of a surface, used to carry
+//! `material` and `emission` as well, under the name `Surface`, and the split
+//! was not a judgement about physics — it was where the fields happened to be
+//! put while emission was still a scalar multiplying a node's one colour. What separates them is how
 //! [`flatten`](crate::display::flatten) treats them:
 //!
 //! - `elevation` accumulates down the tree and `dim` multiplies down it. They

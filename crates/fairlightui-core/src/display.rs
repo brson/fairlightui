@@ -54,7 +54,7 @@ use crate::text::{Face, TextSpec};
 /// that composes down the tree.
 ///
 /// `elevation` is absolute here, accumulated from every ancestor, whereas the
-/// [`Surface`] on a node holds a delta.
+/// [`Relief`] on a node holds a delta.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Physical {
     pub elevation: f32,
@@ -74,7 +74,7 @@ pub struct Physical {
     pub plane: f32,
     pub profile: Profile,
     /// Accumulated radiance multiplier, 1.0 for full brightness. See
-    /// [`Surface::dim`].
+    /// [`Relief::dim`].
     ///
     /// Absolute here, like `elevation`, but composed by *multiplying* rather
     /// than adding: two nested dims of 0.5 give 0.25, and a renderer that

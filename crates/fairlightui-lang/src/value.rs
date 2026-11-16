@@ -25,8 +25,9 @@ pub enum Value {
     /// colour typing: one kind of colour, and fields that say what a colour is
     /// being used for.
     Colour(Color),
-    /// One drawn surface: what it reflects, what it is made of, and the light
-    /// it makes. The unit of painting -- every slot that paints takes one.
+    /// The paint, material and light of one drawn surface: what it reflects,
+    /// what it is made of, and the light it makes. The unit of painting --
+    /// every slot that paints takes one.
     Finish(Finish),
     Range(f32, f32),
     List(Arc<[Value]>),

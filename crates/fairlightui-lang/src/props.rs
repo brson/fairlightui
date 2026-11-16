@@ -781,8 +781,8 @@ impl Props {
 
     /// `{albedo:.. emission:.. material:..}`, any subset.
     ///
-    /// Each field names one term of the surface, which is what decides how a
-    /// colour written in it is read: `albedo` is reflectance and is held to the
+    /// Each field names one term of the light the surface returns, which is
+    /// what decides how a colour written in it is read: `albedo` is reflectance and is held to the
     /// physical range, `emission` is the light itself and has no ceiling.
     fn finish_record(&self, fields: &[(String, Value)], span: Span) -> Result<Finish, Diag> {
         let mut f = Finish::NONE;

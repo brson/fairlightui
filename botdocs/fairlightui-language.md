@@ -297,7 +297,8 @@ and a value `if` evaluates only the arm it takes.
 
 **A colour cannot paint.** `#3f3f3f` says nothing about what it is for, and a
 hex is as good a lamp as it is a paint, so nothing that draws will take one.
-What draws takes a **finish** — a surface, whole:
+What draws takes a **finish**: the paint, material and light of one surface.
+Its shape -- `elevation`, `profile` -- is the element's, not the finish's.
 
 ```text
 { albedo = #3f3f3f }                          paint, and nothing else
@@ -307,8 +308,9 @@ What draws takes a **finish** — a surface, whole:
                                               an indicator: the window, the lens and the lamp
 ```
 
-Each field names one term of the surface, and that is what decides how a colour
-written in it is read. `albedo` is reflectance and is held to the physical
+Each field names one term of the light the surface returns, `albedo *
+irradiance + emission`, and that is what decides how a colour written in it is
+read. `albedo` is reflectance and is held to the physical
 bound; `emission` is the light itself and has none. Both, either or neither: a
 dark window with a bright lamp behind it is one surface and not two. A finish
 that names no `material` is in `default`, and one that names a material the
