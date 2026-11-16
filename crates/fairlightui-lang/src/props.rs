@@ -817,7 +817,7 @@ impl Props {
             return Err(Diag::new(span, format!("`albedo` is a colour or `linear(angle, from, to)`, found `{tag}(…)`")));
         }
         let angle_deg = match angle {
-            Value::Num(a, u) if u.is_angle() => u.to_radians(*a).to_degrees(),
+            Value::Num(a, u) if u.is_angle() => u.to_degrees(*a),
             other => return Err(Diag::new(span, format!("a gradient's angle is an angle, `180deg`, found {}", other.described()))),
         };
         Ok(Brush::Linear { angle_deg, from: self.albedo_value(from, span)?, to: self.albedo_value(to, span)? })

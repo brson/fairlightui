@@ -886,8 +886,8 @@ mod tests {
             assert!(text.contains(&format!("    {} = ", p.name)), "{} missing:\n{text}", p.name);
         }
         // The units are the ones the language writes, or none at all.
-        assert!(text.contains("key_azimuth = -25deg"), "{text}");
-        assert!(text.contains("bloom_radius = 16px"), "{text}");
+        assert!(text.contains("key_azimuth = -15deg"), "{text}");
+        assert!(text.contains("bloom_radius = 4px"), "{text}");
         assert!(text.contains("exposure = 1\n"), "{text}");
     }
 

@@ -482,20 +482,20 @@ pub const ELEMENTS: &[ElementSpec] = &[
 /// document that omits `lighting` gets the studio rig, so a default here that
 /// disagreed would describe a rig nobody has. `key_intensity` did.
 pub const LIGHTING: &[PropSpec] = &[
-    prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-25.0, Unit::Deg)),
+    prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-15.0, Unit::Deg)),
     prop(Prop::KeyElevation, Want::Angle, Default_::Angle(55.0, Unit::Deg)),
     prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0509038)),
-    prop(Prop::KeySoftness, Want::Angle, Default_::Angle(4.0, Unit::Deg)),
-    prop(Prop::ShadowStrength, Want::Ratio, Default_::Ratio(0.7)),
+    prop(Prop::KeySoftness, Want::Angle, Default_::Angle(30.0, Unit::Deg)),
+    prop(Prop::ShadowStrength, Want::Ratio, Default_::Ratio(0.4)),
     prop(Prop::Ambient, Want::Ratio, Default_::Ratio(0.14)),
     prop(Prop::Exposure, Want::Ratio, Default_::Ratio(1.0)),
     prop(Prop::Specular, Want::Ratio, Default_::Ratio(1.0)),
     prop(Prop::Relief, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::AoStrength, Want::Ratio, Default_::Ratio(0.7)),
-    prop(Prop::AoRadius, Want::Length, Default_::Length(2.3)),
-    prop(Prop::BloomStrength, Want::Ratio, Default_::Ratio(0.11)),
+    prop(Prop::AoStrength, Want::Ratio, Default_::Ratio(1.4)),
+    prop(Prop::AoRadius, Want::Length, Default_::Length(5.0)),
+    prop(Prop::BloomStrength, Want::Ratio, Default_::Ratio(0.05)),
     prop(Prop::BloomThreshold, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::BloomRadius, Want::Length, Default_::Length(16.0)),
+    prop(Prop::BloomRadius, Want::Length, Default_::Length(4.0)),
     prop(Prop::Normalize, Want::Bool, Default_::Bool(false)),
 ];
 

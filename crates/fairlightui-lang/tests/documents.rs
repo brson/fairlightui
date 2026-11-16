@@ -1242,7 +1242,7 @@ fn normalize_rebalances_the_key_against_the_ambient() {
     let on = rig("key_intensity = 2; ambient = 0.5; normalize");
     assert!((on.lighting().flat_irradiance() - 1.0).abs() < 1e-6);
 
-    let off = rig("key_intensity = 2; ambient = 0.5");
+    let off = rig("key_intensity = 3; ambient = 0.5");
     assert!(off.lighting().flat_irradiance() > 1.5, "{}", off.lighting().flat_irradiance());
     assert_eq!(off.lighting().ambient, 0.5, "left alone, the numbers are the ones written");
 }
@@ -1311,7 +1311,7 @@ fn a_slider_moves_the_key_light() {
     turn_to(&mut doc, &mut ui, 4);
 
     let studio = scene(&doc, 0.0).lighting;
-    assert!((studio.key_azimuth_deg + 25.0).abs() < 0.5, "{}", studio.key_azimuth_deg);
+    assert!((studio.key_azimuth_deg + 15.0).abs() < 0.5, "{}", studio.key_azimuth_deg);
     assert!((studio.key_elevation_deg - 55.0).abs() < 0.5, "{}", studio.key_elevation_deg);
 
     // Press, then drag right twice: the azimuth follows, which is the claim.

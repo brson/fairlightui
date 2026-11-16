@@ -67,6 +67,17 @@ impl Unit {
             _ => v,
         }
     }
+
+    /// The angle in degrees, which is what the rig and a gradient hold.
+    ///
+    /// Not `to_radians(v).to_degrees()`: that round trip moves `30deg` to
+    /// 30.000002, and a rig written in degrees should hold what was written.
+    pub fn to_degrees(self, v: f32) -> f32 {
+        match self {
+            Unit::Rad => v.to_degrees(),
+            _ => v,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -84,5 +95,12 @@ mod tests {
         let quarter = std::f32::consts::FRAC_PI_2;
         assert!((Unit::Deg.to_radians(90.0) - quarter).abs() < 1e-6);
         assert!((Unit::Rad.to_radians(quarter) - quarter).abs() < 1e-6);
+        assert!((Unit::Rad.to_degrees(quarter) - 90.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn an_angle_in_degrees_stays_the_number_written() {
+        assert_eq!(Unit::Deg.to_degrees(30.0), 30.0);
+        assert_eq!(Unit::Deg.to_degrees(-15.0), -15.0);
     }
 }

@@ -1,10 +1,10 @@
 // Buttons and switches, from uilib, under a rig and a theme written out in
 // full.
 //
-// Every field of the rig is here at the studio value, every one of the seven
-// theme entries at the built-in one, and every material they use at the
-// standard table's, so the picture moves only when this file does and each
-// line is a place to start changing it.
+// Every field of the rig is here, close to the studio rig but unnormalized,
+// every one of the seven theme entries at the built-in one, and every
+// material they use at the standard table's, so the picture moves only when
+// this file does and each line is a place to start changing it.
 
 use "../uilib/button.fui" as lib_button
 use "../uilib/switch.fui" as lib_switch
@@ -24,7 +24,9 @@ lighting {
   bloom_strength = 0.05
   bloom_threshold = 0.8
   bloom_radius = 4px
-  // The studio rig is not normalized, and neither is this one.
+  // Not normalized: a flat surface returns 0.7 of its albedo. The studio rig
+  // is this one with the key at 55 degrees, an ambient of 0.14, and the key's
+  // intensity whatever brings a flat surface to 1.
 }
 
 // The materials the theme is made of, copied from the standard table under

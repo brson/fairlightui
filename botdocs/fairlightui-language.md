@@ -550,10 +550,10 @@ one thing about a band that is not a property of its surface.
 
 ```fui
 lighting {
-  key_azimuth = -25deg     // 0 lights from above, 90 from the right
-  key_elevation = 55deg    // 90 is head-on and flattens every bevel
-  key_intensity = 1.05
-  ambient = 0.14
+  key_azimuth = -15deg     // 0 lights from above, 90 from the right
+  key_elevation = 30deg    // 90 is head-on and flattens every bevel
+  key_intensity = 0.8
+  ambient = 0.3
   exposure = 1.0
   normalize                // keep flat irradiance at exactly 1.0
 }
@@ -611,8 +611,8 @@ taken out and put back without losing where its slider was.
 
 Note what moving the elevation does to the exposure: a flat surface receives the
 key by the sine of its elevation, so unless the rig is normalized the frame gets
-brighter as the key rises. That is the physics, and it is the argument for the
-studio angle sitting at 55.
+brighter as the key rises. That is the physics, and why the studio rig is
+normalized at the elevation it is written at, 55 degrees.
 
 Three things follow from the rig moving per frame:
 

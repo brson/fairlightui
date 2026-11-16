@@ -1828,7 +1828,7 @@ fn rig_number(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<f
         (schema::Want::Ratio, Value::Num(x, Unit::None)) => Ok(*x),
         (schema::Want::Ratio, _) => no("a number with no unit"),
         (schema::Want::Angle, Value::Num(x, u)) if u.is_angle() => {
-            Ok(u.to_radians(*x).to_degrees())
+            Ok(u.to_degrees(*x))
         }
         (schema::Want::Angle, _) => no("an angle"),
         (schema::Want::Length, Value::Num(x, Unit::Px)) => Ok(*x),

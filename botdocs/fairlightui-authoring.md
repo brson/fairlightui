@@ -320,9 +320,9 @@ Set once, globally.
 
 ```rust
 Lighting {
-    key_azimuth_deg: -25.0,   // 0 lights from above, 90 from the right
+    key_azimuth_deg: -15.0,   // 0 lights from above, 90 from the right
     key_elevation_deg: 55.0,  // 90 is head-on and flattens every bevel
-    key_intensity: 1.05,
+    key_intensity: 1.051,
     ambient: 0.14,            // keeps surfaces facing away from the key off black
     exposure: 1.0,
     ..Lighting::STUDIO        // specular, relief, occlusion and bloom

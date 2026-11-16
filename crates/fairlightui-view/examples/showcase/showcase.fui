@@ -61,7 +61,7 @@
 lighting {
   key_azimuth = lerp(-180deg, 180deg, model.az); key_elevation = lerp(10deg, 90deg, model.elev)
   key_intensity = if model.key { lerp(0, 2, model.key_i) } else { 0 }
-  key_softness = lerp(0deg, 30deg, model.soft_i)
+  key_softness = lerp(0deg, 60deg, model.soft_i)
   ambient = if model.amb { lerp(0, 0.5, model.amb_i) } else { 0 }
   specular = if model.spec { lerp(0, 2, model.spec_i) } else { 0 }
   relief = if model.relief { lerp(0, 2, model.relief_i) } else { 0 }
@@ -135,20 +135,20 @@ model {
   knee = 0.7
   ratio = 0.45
   detent = 0.5
-  az = 0.4306
+  az = 0.4583
   elev = 0.5625
-  key_i = 0.5255
-  soft_i = 0.1333
-  shadow_i = 0.7
+  key_i = 0.5254519
+  soft_i = 0.5
+  shadow_i = 0.4
   amb_i = 0.28
   exposure = 0.5
   spec_i = 0.5
   relief_i = 0.5
-  ao_i = 0.4667
-  ao_r = 0.2875
-  bloom_i = 0.22
+  ao_i = 0.9333
+  ao_r = 0.625
+  bloom_i = 0.1
   bloom_t = 0.5
-  bloom_r = 0.3333
+  bloom_r = 0.0833
   key = true
   amb = true
   spec = true
@@ -976,7 +976,7 @@ scene {
                     lib_slider {
                       id = soft_i; slot = model.soft_i
                       label = "SOFT"; unit = "deg"
-                      range = 0 .. 30
+                      range = 0 .. 60
                     }
                     lib_slider {
                       id = shadow_i; slot = model.shadow_i

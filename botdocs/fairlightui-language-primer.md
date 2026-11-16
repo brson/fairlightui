@@ -618,10 +618,10 @@ engraved and a waveform can sit proud of its inset.
 
 ```fui
 lighting {
-  key_azimuth = -25deg     // 0 lights from above, 90 from the right
-  key_elevation = 55deg    // 90 is head-on and flattens every bevel
-  key_intensity = 1.05
-  ambient = 0.14
+  key_azimuth = -15deg     // 0 lights from above, 90 from the right
+  key_elevation = 30deg    // 90 is head-on and flattens every bevel
+  key_intensity = 0.8
+  ambient = 0.3
   exposure = 1.0
   normalize
 }
@@ -633,20 +633,20 @@ line were not there.
 
 | field | default | |
 | --- | --- | --- |
-| `key_azimuth` | `-25deg` | clockwise from the top; 0 lights from above, 90 from the right |
+| `key_azimuth` | `-15deg` | clockwise from the top; 0 lights from above, 90 from the right |
 | `key_elevation` | `55deg` | 90 is head-on and flattens every bevel; low angles rake |
 | `key_intensity` | `1.0509038` | irradiance from the key at a surface facing it squarely |
-| `key_softness` | `4deg` | how large the key looks; a shadow's edge blurs by this much per pixel of distance from what casts it, 0 is a point light |
-| `shadow_strength` | `0.7` | how dark the key's shadows are, 0 to 1; 1 leaves a shadow only the ambient |
+| `key_softness` | `30deg` | how large the key looks; a shadow's edge blurs by this much per pixel of distance from what casts it, 0 is a point light |
+| `shadow_strength` | `0.4` | how dark the key's shadows are, 0 to 1; 1 leaves a shadow only the ambient |
 | `ambient` | `0.14` | uniform from every direction, so a surface facing away is not black |
 | `exposure` | `1.0` | overall gain after shading, the equivalent of a camera stop |
 | `specular` | `1.0` | multiplier on the material's own sheen; 0 leaves only diffuse |
 | `relief` | `1.0` | multiplier on the elevation field; 0 makes every normal face front |
-| `ao_strength` | `0.7` | how hard the relief darkens the ambient light around it; 0 turns AO off |
-| `ao_radius` | `2.3px` | the smallest radius AO measures at; it also measures at four doublings of it |
-| `bloom_strength` | `0.11` | how much light above the threshold spreads; 0 turns bloom off |
+| `ao_strength` | `1.4` | how hard the relief darkens the ambient light around it; 0 turns AO off |
+| `ao_radius` | `5px` | the smallest radius AO measures at; it also measures at four doublings of it |
+| `bloom_strength` | `0.05` | how much light above the threshold spreads; 0 turns bloom off |
 | `bloom_threshold` | `1.0` | multiples of diffuse white above which a surface glows |
-| `bloom_radius` | `16px` | how far a glow spreads |
+| `bloom_radius` | `4px` | how far a glow spreads |
 | `normalize` | *off* | see below |
 
 The block starts from the prelude's, which gives every field, and overrides

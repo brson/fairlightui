@@ -12,6 +12,30 @@ use fairlightui_gpu::{Frame, Image, Renderer};
 const W: u32 = 64;
 const H: u32 = 64;
 
+/// The rig these tests were measured under, written out.
+///
+/// Not `Lighting::STUDIO`, which is the house look and is retuned when that
+/// changes. These tests measure the renderer, and several lean on this rig's
+/// particulars: a key high enough that the grain's direction shows on a flat
+/// surface, one hard enough that a shadow from the side is gone, and a bloom
+/// wide and strong enough to measure a halo eight pixels out.
+const RIG: Lighting = Lighting {
+    key_azimuth_deg: -25.0,
+    key_elevation_deg: 55.0,
+    key_intensity: 1.0509038,
+    key_softness_deg: 4.0,
+    shadow_strength: 0.7,
+    ambient: 0.14,
+    exposure: 1.0,
+    specular: 1.0,
+    relief: 1.0,
+    ao_strength: 0.7,
+    ao_radius: 2.3,
+    bloom_strength: 0.11,
+    bloom_threshold: 1.0,
+    bloom_radius: 16.0,
+};
+
 fn renderer() -> Option<Renderer> {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();
@@ -104,7 +128,7 @@ fn shot_with_gamma(
     let frame = Frame {
         display: list,
         materials: &mats,
-        lighting: Lighting::STUDIO,
+        lighting: RIG,
         transform,
         white_scale: 1.0,
         gamma,
@@ -142,7 +166,7 @@ fn f16_to_f32(bits: u16) -> f32 {
 /// `Rgba16Float` target, where nothing does — which is what makes it a check on
 /// what the output pass actually emits.
 fn centre_linear(r: &mut Renderer, list: &DisplayList, white_scale: f32) -> [f32; 4] {
-    centre_linear_as(r, list, white_scale, Lighting::STUDIO, OutputTransform::Sdr)
+    centre_linear_as(r, list, white_scale, RIG, OutputTransform::Sdr)
 }
 
 /// The same, reading the float target so a value above diffuse white survives.
@@ -288,7 +312,7 @@ fn the_cpu_preview_predicts_the_gpu() {
         for hex in [0x27272du32, 0x343434, 0x3f3f3f, 0x424648, 0x9898a8, 0xc0c0c0] {
             let a = Color::hex(hex);
             let cpu = OutputTransform::Sdr
-                .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), Color::BLACK, &Lighting::STUDIO))
+                .apply(shade_flat(a, mats.get(MaterialId::DEFAULT), Color::BLACK, &RIG))
                 .to_srgb8();
             let img = shot(&mut r, &one_rect(a, Relief::FLAT), OutputTransform::Sdr);
             let gpu = img.pixel(W / 2, H / 2);
@@ -361,7 +385,7 @@ fn the_two_hdr_rolloffs_agree() {
     // and the headroom shoulder in neither.
     gpu_test!(r, {
         let mats = materials();
-        let rig = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        let rig = Lighting { bloom_strength: 0.0, ..RIG };
         for headroom in [1.0f32, 2.0, 4.0] {
             let t = OutputTransform::Hdr { headroom };
             // Below white, at white, and well past it: the rolloff is the
@@ -402,7 +426,7 @@ fn the_two_ootfs_agree() {
         for gamma in [0.8f32, 1.2, 1.5] {
             for hex in [0x1a1a1au32, 0x343434, 0x9898a8] {
                 let a = Color::hex(hex);
-                let lit = shade_flat(a, mats.get(MaterialId::DEFAULT), Color::BLACK, &Lighting::STUDIO);
+                let lit = shade_flat(a, mats.get(MaterialId::DEFAULT), Color::BLACK, &RIG);
                 let scened = ootf([lit.r, lit.g, lit.b], gamma);
                 let cpu = OutputTransform::Sdr
                     .apply(Color::linear(scened[0], scened[1], scened[2], lit.a))
@@ -468,7 +492,7 @@ fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
         for id in BRUSHED {
             let m = mats.get(id);
             let cpu =
-                OutputTransform::Sdr.apply(shade_flat(colour, m, Color::BLACK, &Lighting::STUDIO)).to_srgb8();
+                OutputTransform::Sdr.apply(shade_flat(colour, m, Color::BLACK, &RIG)).to_srgb8();
             let img = shot(
                 &mut r,
                 &one_rect(Finish::new(colour).with_material(id), Relief::FLAT),
@@ -936,7 +960,7 @@ fn shoot_text(r: &mut Renderer, s: &str, size: f32) -> Option<Image> {
     let frame = Frame {
         display: &list,
         materials: &mats,
-        lighting: Lighting::STUDIO,
+        lighting: RIG,
         transform: OutputTransform::Sdr,
         white_scale: 1.0,
         gamma: 1.0,
@@ -1034,7 +1058,7 @@ fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
         let frame = Frame {
             display: &list,
             materials: &mats,
-            lighting: Lighting::STUDIO,
+            lighting: RIG,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
             gamma: 1.0,
@@ -1261,7 +1285,7 @@ fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
             &Frame {
                 display: &list,
                 materials: &mats,
-                lighting: Lighting::STUDIO,
+                lighting: RIG,
                 transform: OutputTransform::Sdr,
                 white_scale: 1.0,
                 gamma: 1.0,
@@ -1347,7 +1371,7 @@ fn shoot_glyph_in(
         &Frame {
             display: &list,
             materials: &mats,
-            lighting: Lighting::STUDIO,
+            lighting: RIG,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
             gamma: 1.0,
@@ -1486,8 +1510,8 @@ fn a_column_series_emits_and_blooms_like_a_rect() {
             let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
             display::flatten(tree, &l)
         };
-        let plain = shot_lit(&mut r, &lamp(0.0), Lighting::STUDIO);
-        let lit = shot_lit(&mut r, &lamp(8.0), Lighting::STUDIO);
+        let plain = shot_lit(&mut r, &lamp(0.0), RIG);
+        let lit = shot_lit(&mut r, &lamp(8.0), RIG);
         // On the columns themselves.
         assert!(
             lum(&lit, W / 2, 56) > lum(&plain, W / 2, 56) + 30,
@@ -1501,7 +1525,7 @@ fn a_column_series_emits_and_blooms_like_a_rect() {
         // rather than a solid block, so it carries less light into the broad
         // mip levels than a filled lamp of the same extent would.
         let dark =
-            shot_lit(&mut r, &lamp(8.0), Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
+            shot_lit(&mut r, &lamp(8.0), Lighting { bloom_strength: 0.0, ..RIG });
         let top = H / 2 + H / 4;
         assert!(
             lum(&lit, W / 2, top - 8) > lum(&dark, W / 2, top - 8) + 8,
@@ -1595,7 +1619,7 @@ fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
             &Frame {
                 display: &big,
                 materials: &mats,
-                lighting: Lighting::STUDIO,
+                lighting: RIG,
                 transform: OutputTransform::Sdr,
                 white_scale: 1.0,
                 gamma: 1.0,
@@ -2088,7 +2112,7 @@ fn ringed_panel(interior: Color, ring: Option<Color>) -> DisplayList {
 /// Bloom off, so a glow measured at one point is that point's own light and
 /// not its neighbour's spread over it.
 fn unspread() -> Lighting {
-    Lighting { bloom_strength: 0.0, ..Lighting::STUDIO }
+    Lighting { bloom_strength: 0.0, ..RIG }
 }
 
 #[test]
@@ -2344,9 +2368,9 @@ fn ambient_occlusion_leaves_a_flat_surface_exactly_alone() {
     // a constant would shift every colour in the theme.
     gpu_test!(r, {
         let flat = one_rect(Color::hex(0x9898a8), Relief::raised(3.0));
-        let off = shot_lit(&mut r, &flat, Lighting { ao_strength: 0.0, ..Lighting::STUDIO });
-        let on = shot_lit(&mut r, &flat, Lighting::STUDIO);
-        const { assert!(Lighting::STUDIO.ao_strength > 0.0, "the rig has AO off, so this proves nothing") };
+        let off = shot_lit(&mut r, &flat, Lighting { ao_strength: 0.0, ..RIG });
+        let on = shot_lit(&mut r, &flat, RIG);
+        const { assert!(RIG.ao_strength > 0.0, "the rig has AO off, so this proves nothing") };
         for (x, y) in [(8u32, 8u32), (32, 32), (56, 56)] {
             assert_eq!(
                 pixel(&off, x, y),
@@ -2362,7 +2386,7 @@ fn ambient_occlusion_darkens_the_foot_of_a_step() {
     // Under ambient light alone, which is all it darkens.
     gpu_test!(r, {
         let slab = raised_slab();
-        let rig = Lighting { key_intensity: 0.0, ..Lighting::STUDIO };
+        let rig = Lighting { key_intensity: 0.0, ..RIG };
         let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..rig });
         let on = shot_lit(&mut r, &slab, rig);
         // Just below the slab's lower edge, on the backdrop.
@@ -2391,7 +2415,7 @@ fn the_shadow_falls_on_the_side_away_from_the_key() {
     // is the one the slab stands between and the key. The rig lights from just
     // off the top, so that is the underside.
     gpu_test!(r, {
-        let on = shot_lit(&mut r, &raised_slab(), Lighting::STUDIO);
+        let on = shot_lit(&mut r, &raised_slab(), RIG);
         let above = lum(&on, 32, 21);
         let below = lum(&on, 32, 42);
         assert!(
@@ -2407,7 +2431,7 @@ fn the_key_term_is_occluded_and_not_only_the_ambient() {
     // Without both, half the shading could stop being occluded and the
     // remaining half would still darken the crease enough to look right.
     gpu_test!(r, {
-        let key_only = Lighting { ambient: 0.0, ..Lighting::STUDIO };
+        let key_only = Lighting { ambient: 0.0, ..RIG };
         let slab = raised_slab();
         let off = shot_lit(&mut r, &slab, Lighting { shadow_strength: 0.0, ..key_only });
         let on = shot_lit(&mut r, &slab, Lighting { shadow_strength: 1.0, ..key_only });
@@ -2434,8 +2458,8 @@ fn the_two_strengths_scale_their_darkening() {
     // the other off, so neither can hide behind the other.
     gpu_test!(r, {
         let slab = raised_slab();
-        let key_only = Lighting { ambient: 0.0, ao_strength: 0.0, ..Lighting::STUDIO };
-        let ambient_only = Lighting { key_intensity: 0.0, shadow_strength: 0.0, ..Lighting::STUDIO };
+        let key_only = Lighting { ambient: 0.0, ao_strength: 0.0, ..RIG };
+        let ambient_only = Lighting { key_intensity: 0.0, shadow_strength: 0.0, ..RIG };
         for label in ["shadow_strength", "ao_strength"] {
             let at = |k: f32, r: &mut Renderer| {
                 let rig = match label {
@@ -2484,7 +2508,7 @@ fn shadow_profile(r: &mut Renderer, height: f32, elevation: f32, softness: f32) 
         ao_strength: 0.0,
         shadow_strength: 1.0,
         bloom_strength: 0.0,
-        ..Lighting::STUDIO
+        ..RIG
     };
     let list = slab_of(height);
     let on = shot_lit_as(r, &list, rig, OutputTransform::Linear);
@@ -2559,7 +2583,7 @@ fn the_ambient_term_is_occluded_and_not_only_the_key() {
     // where marching toward the key finds nothing and only the perpendicular
     // marches reach it.
     gpu_test!(r, {
-        let ambient_only = Lighting { key_intensity: 0.0, ..Lighting::STUDIO };
+        let ambient_only = Lighting { key_intensity: 0.0, ..RIG };
         let slab = raised_slab();
         let off = shot_lit(&mut r, &slab, Lighting { ao_strength: 0.0, ..ambient_only });
         let on = shot_lit(&mut r, &slab, ambient_only);
@@ -2610,7 +2634,7 @@ fn occlusion_does_not_put_out_an_emitter_in_a_recess() {
         };
         let gain = |y: f32, py: u32, r: &mut Renderer| {
             let at = |s: f32, r: &mut Renderer| {
-                let img = shot_lit_as(r, &scene(s, y), Lighting::STUDIO, OutputTransform::Linear);
+                let img = shot_lit_as(r, &scene(s, y), RIG, OutputTransform::Linear);
                 lin_lum(&img, 32, py)
             };
             // 0.01 rather than 0: both readings are then lenses, and the
@@ -2653,7 +2677,7 @@ fn a_higher_key_casts_a_shorter_shadow() {
     gpu_test!(r, {
         let slab = raised_slab();
         let at = |el: f32, r: &mut Renderer| {
-            let rig = Lighting { key_elevation_deg: el, ..Lighting::STUDIO };
+            let rig = Lighting { key_elevation_deg: el, ..RIG };
             darkening(r, &slab, rig, 32, 45)
         };
         let low = at(20.0, &mut r);
@@ -2705,7 +2729,7 @@ fn the_crease_darkening_does_not_move_with_the_key() {
             key_intensity: 0.0,
             key_azimuth_deg: az,
             ao_radius: 4.0,
-            ..Lighting::STUDIO
+            ..RIG
         };
         let first = shot_lit(&mut r, &step, ambient_only(7.0));
         for az in [22.0f32, 37.0, 52.0] {
@@ -2730,7 +2754,7 @@ fn a_shadow_needs_the_key_to_point_along_it() {
     gpu_test!(r, {
         let slab = raised_slab();
         let from = |az: f32, r: &mut Renderer| {
-            let rig = Lighting { key_azimuth_deg: az, ..Lighting::STUDIO };
+            let rig = Lighting { key_azimuth_deg: az, ..RIG };
             darkening(r, &slab, rig, 32, 42)
         };
         let above = from(0.0, &mut r);
@@ -2751,7 +2775,7 @@ fn a_head_on_key_still_darkens_a_crease() {
     // The key is turned off and left pointing head-on, since it is its
     // direction that the guard reads, and lit it swamps the ambient.
     gpu_test!(r, {
-        let rig = Lighting { key_elevation_deg: 90.0, key_intensity: 0.0, ..Lighting::STUDIO };
+        let rig = Lighting { key_elevation_deg: 90.0, key_intensity: 0.0, ..RIG };
         let d = darkening(&mut r, &raised_slab(), rig, 32, 41);
         assert!(d > 4, "a head-on key left the crease undarkened: {d}");
     });
@@ -2787,7 +2811,7 @@ fn the_cpu_preview_predicts_the_gpu_for_emitters_too() {
                 // emitter it lifts the interior as well as haloing the edge,
                 // which is the whole mechanism by which it distinguishes a 6x
                 // indicator from a 12x one on a panel that flattens both.
-                let rig = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+                let rig = Lighting { bloom_strength: 0.0, ..RIG };
                 let cpu =
                     t.apply(shade_flat(a, mats.get(MaterialId::DEFAULT), granted, &rig)).to_srgb8();
                 let img = shot_lit_as(
@@ -2829,9 +2853,9 @@ fn bloom_spreads_an_emitter_onto_what_is_around_it() {
     // The thing the earlier measurement found missing: an emitter used to
     // change the pixel beside it by exactly zero, however hard it was driven.
     gpu_test!(r, {
-        let dark = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        let dark = Lighting { bloom_strength: 0.0, ..RIG };
         let off = shot_lit(&mut r, &lamp(8.0), dark);
-        let on = shot_lit(&mut r, &lamp(8.0), Lighting::STUDIO);
+        let on = shot_lit(&mut r, &lamp(8.0), RIG);
         // Eight pixels clear of the lamp, on the backdrop.
         let (x, y) = (32u32, 46u32);
         assert!(
@@ -2857,8 +2881,8 @@ fn a_stroked_path_blooms_like_any_other_emitter() {
     // so row 58 is clear of it and of its antialiasing.
     gpu_test!(r, {
         let list = emissive_shape(1.0, Finish::NONE.with_emission(Color::WHITE.scale(8.0)), true);
-        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
-        let on = shot_lit(&mut r, &list, Lighting::STUDIO);
+        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..RIG });
+        let on = shot_lit(&mut r, &list, RIG);
         let (x, y) = (W / 2, 58);
         assert!(
             lum(&on, x, y) > lum(&off, x, y) + 8,
@@ -2886,8 +2910,8 @@ fn only_what_is_brighter_than_diffuse_white_blooms() {
         let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
         let list = display::flatten(tree, &l);
 
-        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..Lighting::STUDIO });
-        let on = shot_lit(&mut r, &list, Lighting::STUDIO);
+        let off = shot_lit(&mut r, &list, Lighting { bloom_strength: 0.0, ..RIG });
+        let on = shot_lit(&mut r, &list, RIG);
         assert_eq!(
             lum(&on, 32, 46),
             lum(&off, 32, 46),
@@ -2906,9 +2930,9 @@ fn bloom_separates_two_emitters_an_sdr_panel_cannot() {
         let centre = |s: f32, rig: Lighting, r: &mut Renderer| {
             lum(&shot_lit(r, &lamp(s), rig), 32, 32)
         };
-        let dark = Lighting { bloom_strength: 0.0, ..Lighting::STUDIO };
+        let dark = Lighting { bloom_strength: 0.0, ..RIG };
         let flat = centre(12.0, dark, &mut r) - centre(6.0, dark, &mut r);
-        let bloomed = centre(12.0, Lighting::STUDIO, &mut r) - centre(6.0, Lighting::STUDIO, &mut r);
+        let bloomed = centre(12.0, RIG, &mut r) - centre(6.0, RIG, &mut r);
         assert!(flat <= 2, "the premise is wrong: SDR already separates them by {flat}");
         assert!(bloomed > flat + 4, "bloom did not separate them: {flat} then {bloomed}");
     });
@@ -2948,7 +2972,7 @@ fn a_glow_falls_off_smoothly_and_has_no_edge() {
             &Frame {
                 display: &list,
                 materials: &mats,
-                lighting: Lighting { bloom_strength: 2.0, ..Lighting::STUDIO },
+                lighting: Lighting { bloom_strength: 2.0, ..RIG },
                 transform: OutputTransform::Sdr,
                 white_scale: 1.0,
                 gamma: 1.0,
@@ -3040,7 +3064,7 @@ fn thin_features_do_not_alias_into_the_glow() {
     // footprint.
     gpu_test!(r, {
         const S: u32 = 256;
-        let rig = Lighting { bloom_strength: 2.0, ..Lighting::STUDIO };
+        let rig = Lighting { bloom_strength: 2.0, ..RIG };
         let a = total_light(&shot_at(&mut r, &comb(S, 0.0), S, rig));
         let b = total_light(&shot_at(&mut r, &comb(S, 2.0), S, rig));
         let spread = (a - b).abs() as f64 / a.max(b) as f64;
@@ -3066,7 +3090,7 @@ fn a_larger_window_does_not_glow_harder() {
     // there was nothing to normalise and the division was over-correcting. The
     // test stayed; the division did not.
     gpu_test!(r, {
-        let rig = Lighting { bloom_strength: 2.0, ..Lighting::STUDIO };
+        let rig = Lighting { bloom_strength: 2.0, ..RIG };
         // The same scene at two sizes: an emitter a quarter of the way in,
         // an eighth of the frame across.
         let scene = |s: u32| {
@@ -3127,7 +3151,7 @@ fn a_wider_radius_spreads_the_glow_further() {
         let list = display::flatten(tree, &l);
 
         let far = |radius: f32, r: &mut Renderer| {
-            let rig = Lighting { bloom_strength: 2.0, bloom_radius: radius, ..Lighting::STUDIO };
+            let rig = Lighting { bloom_strength: 2.0, bloom_radius: radius, ..RIG };
             let img = shot_at(r, &list, S, rig);
             lum(&img, 210, 128) - lum(&img, 4, 4)
         };
@@ -3155,7 +3179,7 @@ fn shot_layers(r: &mut Renderer, lists: &[&DisplayList]) -> Image {
         .map(|list| Frame {
             display: list,
             materials: &mats,
-            lighting: Lighting::STUDIO,
+            lighting: RIG,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
             gamma: OOTF_UNITY,
@@ -3283,7 +3307,7 @@ fn pixel_mode_gives_each_pixel_the_one_to_one_texel_under_its_centre() {
         let frame = Frame {
             display: &list,
             materials: &mats,
-            lighting: Lighting::STUDIO,
+            lighting: RIG,
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
             gamma: OOTF_UNITY,

@@ -3131,6 +3131,32 @@ had grown past anything a control asked for. Now they are exactly what
 The uilib snapshots moved only in material ids, checked line by line: the
 table is shorter, and text is now id 0.
 
+### The studio rig takes the controls swatch's shading, at the old key
+
+The prelude's rig, `Lighting::STUDIO` and the schema's defaults now take
+`swatches/controls.fui`'s azimuth (-15 degrees), softness (30 degrees),
+shadow strength (0.4), AO (1.4 at 5px) and bloom (0.05 at 4px). The bloom threshold stays at 1.0.
+The key stays at 55 degrees and the ambient at 0.14, so the normalized key
+intensity is the old 1.0509038 and flat surfaces render exactly as before.
+
+The controls swatch's own key, 30 degrees up under an ambient of 0.3, was
+tried first and reverted: the low key moves the highlight away from the view
+direction, and on a metal the ambient adds a specular floor the same at
+every grain angle, so together they all but hid the grain. A grain's
+directional sheen dropped from more than double to about a sixth.
+
+- **A rig written in degrees holds what was written.** An angle went
+  degrees -> radians -> degrees on its way to the rig, which keeps -25 and 55
+  but turns 30 into 30.000002. `Unit::to_degrees` converts directly.
+- **The GPU render tests have a rig of their own**, `RIG` in
+  `tests/render.rs`: the previous studio values. Several leaned on its
+  particulars -- a halo eight pixels out, a hard key from the side casting
+  nothing -- and they measure the renderer, not the house look.
+- **The bloom threshold stays at 1.0**, where the controls swatch had 0.8,
+  so only emitters and glints bloom; at 0.8, paint paler than that glowed.
+- **The showcase's RIG page opens at the new values**, and its softness slider
+  reaches 60 degrees, since 30 is now where it starts.
+
 **A stack directly in a row or column with no size is a warning.** A stack takes
 no size from its children, so in a row it has no width unless it says or grows,
 and no height when the row centres it. The nonogram's title was in one and hung

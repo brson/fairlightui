@@ -39,13 +39,17 @@ fn the_prelude_is_found_where_it_is_said_to_be_and_must_be_whole() {
         Document::parse("t.fui", SCENE)
     };
 
-    // Found there, and used: the rig is this one's.
-    let d = with(&standard.replace("ambient = 0.14", "ambient = 0.33")).unwrap_or_else(|e| panic!("{e}"));
+    // Found there, and used: the rig is this one's. The lines edited are
+    // checked to be there, so a change to the prelude cannot make an edit
+    // silently do nothing.
+    let (ambient, ao_radius) = ("  ambient = 0.14\n", "  ao_radius = 5.0px\n");
+    assert!(standard.contains(ambient) && standard.contains(ao_radius), "the prelude's rig changed");
+    let d = with(&standard.replace(ambient, "  ambient = 0.33\n")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(d.lighting().ambient, 0.33);
     assert!(d.files().any(|f| f.ends_with("prelude.fui")), "the prelude is not watched for edits");
 
     // Every field of the rig, or no document opens.
-    let e = with(&standard.replace("  ao_radius = 2.3px\n", "")).err().expect("a missing rig field");
+    let e = with(&standard.replace(ao_radius, "")).err().expect("a missing rig field");
     assert!(e.contains("must give every field of the rig") && e.contains("ao_radius"), "{e}");
 
     // The four blocks and nothing else.

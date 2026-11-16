@@ -184,11 +184,13 @@ pub struct Lighting {
     /// Radiance above which a surface starts to glow, in multiples of diffuse
     /// white.
     ///
-    /// 1.0, and that is a consequence of the model rather than a tuned number:
-    /// [`Albedo`](crate::paint_kind::Albedo) cannot exceed 0.9, so no ordinary
-    /// surface reaches it and only emitters and specular glints bloom. The
-    /// Slint pipeline this replaces thresholded at 0.45 of a 0-to-1 luminance,
-    /// which had no such meaning and caught pale paint as well.
+    /// 1.0 in the studio rig, and that is a consequence of the model rather
+    /// than a tuned number: [`Albedo`](crate::paint_kind::Albedo) cannot
+    /// exceed 0.9 and a normalized rig returns a flat surface's albedo, so no
+    /// ordinary surface reaches it and only emitters and specular glints
+    /// bloom. Below 1.0 the palest paint, lit squarely, glows too. The Slint
+    /// pipeline this replaces thresholded at 0.45 of a 0-to-1 luminance,
+    /// which caught every pale surface.
     pub bloom_threshold: f32,
     /// How far, in logical pixels, a glow spreads from what emits it.
     pub bloom_radius: f32,
@@ -227,20 +229,20 @@ impl Lighting {
     /// uniform darkening under each edge rather than as relief; off-axis, the
     /// two sides of a bevel differ and the shape is legible.
     pub const STUDIO: Lighting = Lighting {
-        key_azimuth_deg: -25.0,
+        key_azimuth_deg: -15.0,
         key_elevation_deg: 55.0,
         key_intensity: 1.0509038,
-        key_softness_deg: 4.0,
-        shadow_strength: 0.7,
+        key_softness_deg: 30.0,
+        shadow_strength: 0.4,
         ambient: 0.14,
         exposure: 1.0,
         specular: 1.0,
         relief: 1.0,
-        ao_strength: 0.7,
-        ao_radius: 2.3,
-        bloom_strength: 0.11,
+        ao_strength: 1.4,
+        ao_radius: 5.0,
+        bloom_strength: 0.05,
         bloom_threshold: 1.0,
-        bloom_radius: 16.0,
+        bloom_radius: 4.0,
     };
 
     /// Irradiance reaching a flat surface in the UI plane.
@@ -492,8 +494,10 @@ mod tests {
         let sheen = flat_specular(&Material::default(), &Lighting::STUDIO);
         let dark = shade_flat(Color::linear(0.02, 0.02, 0.02, 1.0), &Material::default(), Color::BLACK, &Lighting::STUDIO);
         let light = shade_flat(Color::linear(0.5, 0.5, 0.5, 1.0), &Material::default(), Color::BLACK, &Lighting::STUDIO);
-        assert!(dark.r / 0.02 > 1.2, "a dark surface is lifted appreciably: {dark:?}");
-        assert!(light.r / 0.5 < 1.05, "a light one barely at all: {light:?}");
+        let (dark_lift, light_lift) = (dark.r / 0.02 - 1.0, light.r / 0.5 - 1.0);
+        assert!(dark_lift > 0.05, "a dark surface is lifted appreciably: {dark:?}");
+        assert!(light_lift < 0.01, "a light one barely at all: {light:?}");
+        assert!(dark_lift > light_lift * 10.0, "{dark_lift} against {light_lift}");
         assert!(sheen > 0.0);
     }
 

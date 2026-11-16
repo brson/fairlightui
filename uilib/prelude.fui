@@ -49,20 +49,21 @@ theme {
 // The studio rig, which a document's `lighting` block starts from. Every
 // field is given; one missing is a load error. It is normalized as written --
 // a flat surface facing the viewer returns its albedo -- so `normalize` is
-// left out.
+// left out: the key is whatever brings a flat surface to 1 under the
+// ambient, (1 - 0.14) / sin(55deg).
 lighting {
-  key_azimuth = -25deg
+  key_azimuth = -15deg
   key_elevation = 55deg
   key_intensity = 1.0509038
-  key_softness = 4deg
-  shadow_strength = 0.7
+  key_softness = 30deg
+  shadow_strength = 0.4
   ambient = 0.14
   exposure = 1.0
   specular = 1.0
   relief = 1.0
-  ao_strength = 0.7
-  ao_radius = 2.3px
-  bloom_strength = 0.11
+  ao_strength = 1.4
+  ao_radius = 5.0px
+  bloom_strength = 0.05
   bloom_threshold = 1.0
-  bloom_radius = 16px
+  bloom_radius = 4px
 }
