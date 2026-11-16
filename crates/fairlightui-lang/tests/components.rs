@@ -1,7 +1,7 @@
 //! Components: one `.fui` file used as an element by another.
 //!
-//! See `botdocs/proposal-components.md`. Each test writes its files to a
-//! directory of its own, since a `use` is a path on disk.
+//! Each test writes its files to a directory of its own, since a `use` is a
+//! path on disk.
 
 use std::path::{Path, PathBuf};
 

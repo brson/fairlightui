@@ -2,6 +2,13 @@
 
 Status against the milestones in `botdocs/fairlightui-design.md`.
 
+Most of this file is a log: each section describes the tree as it was when
+that work landed, and a later section supersedes an earlier one where they
+disagree. The crate table just below, "Open questions", and the last two
+sections -- "What stands between this and a plugin" and "Post-MVP" -- are kept
+current. For the language as it is, read `fairlightui-language-primer.md`; for
+the toolkit as it is, `fairlightui-design.md`.
+
 ## M0 — core, layout, display list, harnesses
 
 **Done.** No GPU, no window, no font, no synth4 dependency.
@@ -11,21 +18,23 @@ because it is the cheapest answer to "how big is this thing".
 
 | Crate | Lines | Contents |
 | --- | --- | --- |
-| `fairlightui-core` | 9150 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs and the pointer router, lighting rig, output transforms |
-| `fairlightui-lang` | 9050 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, components and their controllers, diagnostics |
-| `fairlightui-gpu` | 3980 | wgpu renderer and shaders |
-| `fairlightui-view` | 3670 | application host, document host, viewer binary, control sidebar, demo scene (plus examples, among them a mixer and a nonogram, and benchmarks) |
-| `fairlightui-text` | 1210 | skrifa fonts, one-line layout, glyph outlines, the bundled face |
-| `fairlightui-baseview` | 850 | the plugin window: a wgpu surface on a baseview window the host owns |
-| `fairlightui-test` | 390 | snapshot harness, UX audit |
+| `fairlightui-lang` | 9360 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, components and their controllers, the prelude's loading, diagnostics |
+| `fairlightui-core` | 9310 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs and the pointer router, lighting rig, output transforms |
+| `fairlightui-gpu` | 4460 | wgpu renderer and shaders |
+| `fairlightui-view` | 3770 | application host, document host, viewer binary, the sidebar (`inspector.rs` and the document `inspector.fui`), the compressor as a fixture (plus examples, among them the showcase, a mixer and a nonogram, and benchmarks) |
+| `fairlightui-text` | 2700 | skrifa fonts, HarfRust shaping, line breaking, glyph outlines, the bundled faces and emoji fallback |
+| `fairlightui-baseview` | 910 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-io` | 400 | the scene file format |
+| `fairlightui-test` | 390 | snapshot harness, UX audit |
+| `fairlightui-icons` | 320 | the Lucide icons as stroked paths (the table itself is data, not source) |
 
 Lines are everything under each crate's `src`, shaders included, and not its
 tests or examples. `fairlightui` and `fairlightui-cli` are left out: they are
 the workspace template's placeholders, an empty facade and a hello-world
 binary.
 
-**774 tests, none ignored, clippy clean.** `fairlightui-core`'s
+**866 tests, none ignored.** Clippy 1.97 reports 13 small lints, among them
+`clone` on `Finish` and `Stroke`, which are `Copy`. `fairlightui-core`'s
 entire default dependency tree is two crates: taffy, and taffy's slotmap.
 
 The compressor port was a *test*, `fairlightui-widgets/tests/compressor.rs`,
@@ -311,7 +320,16 @@ state change or while an animation is in flight, and `ControlFlow::Wait`
 otherwise. Display-list diffing would also give damage tracking, which the
 design calls for and nothing implements yet.
 
+> The plugin's half is fixed: the baseview editor draws only when the app's
+> `next_frame` asks (see "baseview from crates.io, and the editor draws only
+> when it has to"). The winit viewer still polls, which suits a tool. Damage
+> tracking is still not built.
+
 ### Running it
+
+> Superseded: `demo.rs` and the default scene are gone. The viewer opens the
+> file it is given and with none prints its usage (see "The viewer has no
+> default scene"); `botdocs/running-the-viewer.md` has the commands.
 
 ```sh
 cargo run -p fairlightui-view                      # window on the demo scene
@@ -440,7 +458,7 @@ input. Parley remains the candidate for both once its font stack catches up.
   albedo/G-buffer targets that group 1 would otherwise bind, and wgpu requires
   contiguous layouts. It is a real hole, not a placeholder for something
   missing.
-- **Layout and rendering must share a font.** `demo::scene_with` takes the
+- **Layout and rendering must share a font.** `App::scene` takes the
   metrics so measuring and drawing agree; measuring with one set of advances
   and drawing with another puts text outside the box reserved for it.
 
@@ -751,6 +769,8 @@ the glyph drew before asserting the stroke did not move. Second time this
 session that a test needed mutation to prove it was testing anything.
 
 ### Still outstanding in M3
+
+> All three still are; they are carried in the lists at the end of this file.
 
 - **The CLAP adapter.** `Begin`/`End` map to `begin_gesture`/`end_gesture` but
   nothing consumes them yet.
@@ -2140,9 +2160,9 @@ What it buys, beyond four hundred lines of lexer deleted:
 
 - **Braces are matched once**, by a matcher that recovers. An unclosed `{` still
   yields its subtree and a stray `}` is dropped, both with a span. Nothing above
-  reads that partial tree yet -- displaying a half-typed document is the part
-  of §6 of `botdocs/proposal-datalove-syntax.md` that is still not built --
-  but the tree a half-typed document produces is there.
+  reads that partial tree yet -- drawing a half-typed document, which the
+  syntax proposal called the reason to move to bcts at all, is still not
+  built -- but the tree a half-typed document produces is there.
 - **Adjacency is read off spans.** `#3f3f3f` is a `#` glued to a word and
   `bevel(2px)` is a name glued to a parenthesis, so whitespace never has to
   reach the parser to say that two tokens touch.
@@ -2285,18 +2305,19 @@ A property that will not read is dropped to the schema's default and reported;
 the element draws. A damaged row of three elements is pixel-identical to the
 same row with the three mistakes deleted, which is what "at the default" has to
 mean to be worth anything. Only a file that will not parse, or an element that
-cannot be built at all, still costs the frame -- that last row of §5's table is
-not built, because keeping an element's siblings needs the builder to unwind a
-node it has already pushed.
+cannot be built at all, still costs the frame -- that last row of the plan's
+recovery table is not built, because keeping an element's siblings needs the
+builder to unwind a node it has already pushed.
 
 > Since built, and without unwinding anything: every item recovers on its own,
 > so a container cannot fail after attaching its node, and an element that
 > cannot be built is drawn as a placeholder in its own box
-> (`build::placeholder`). Only a file that will not parse costs the frame now.
-> See landing four in §8 of `proposal-static-check.md`.
+> (`build::placeholder`), a dark red recess. Only a file that will not parse
+> costs the frame now.
 
 `--strict` -- `Document::parse_strict` and `open_strict`, which the tests call
-and the viewer does not -- is what keeps the suite's teeth: it refuses
+and the viewer does not (its `--check`, since, reports every warning and exits
+non-zero on any, which is the same verdict) -- is what keeps the suite's teeth: it refuses
 everything the above repairs and reports all of it rather than the first, since
 a pass that runs before anything is drawn has no reason to stop early.
 
@@ -2446,8 +2467,9 @@ the readers carrying argument spans, and both are bigger than this change.
 ## The viewer has a control surface, and the rig is a thing you can turn
 
 M1d's rig controls, which the post-MVP list below has been asking for since the
-milestone was written. Designed in `botdocs/proposal-viewer-inspector.md` and
-built in the five stages it staged.
+milestone was written. Designed in a proposal, built in the five stages it
+staged, and the proposal deleted once the sidebar became a document (see "The
+sidebar is a document").
 
 The argument for doing it was already in the tree. `examples/showcase.rs`'s
 SHADING row is six buttons that zero six fields of the rig, and its own doc
@@ -2709,9 +2731,31 @@ indent by two, because a nonogram cell sits fourteen levels down.
 caller's or the instance's own under its id's path, `children` puts the caller's
 body inside, and a host reloads when any file in the graph is saved.
 `uilib/button.fui` draws what the Rust `toolbar_button` draws, and the nonogram
-is built from it and three components of its own. The design and what the
-implementation decided that it did not are in `proposal-components.md`; how to
-write one is §13 of `fairlightui-language-primer.md`.
+is built from it and three components of its own. What the implementation
+decided that the design did not is below; how to write one is §13 of
+`fairlightui-language-primer.md`.
+
+### What the implementation decided that the design did not
+
+- **An instance's own slot is stored lazily.** It reads as its default until
+  written. The default is stored before the next intent is applied, so a
+  gesture's `Begin` finds something to restore on `Cancel`. A host that reads
+  `doc.model` before any intent sees nothing at that path yet.
+- **A material two files both define is a warning, not a load error.** The
+  first definition wins, which is the repair; `--strict` refuses it. (The
+  prelude is the exception, later: a document's material of a prelude name
+  replaces it in place.)
+- **A prop's default may read the model and earlier props**, which is how the
+  button's `active` defaults to `model.slot == value`.
+- **The press target of a component is a path, `fresh/hit`.** There is no way
+  for a component's control to take the instance's own id.
+- **A controller lives as long as the document is hosted**, not as long as its
+  instance is drawn: an instance behind an `if` that goes and comes back finds
+  the controller it had, and `Hosted::reload` keeps controllers and runs each
+  `start` again into the fresh model.
+- **`Scope` reads and writes only the slots the component declares**, and
+  panics on any other name, so the file says everything its controller touches
+  and draws without it.
 
 ### Controllers hear the slots they read change
 
@@ -2725,7 +2769,7 @@ controller of `board.fui`, hearing NEW, CLEAR and the options through the slots
 
 ## The language reads more of the host, and says more about stacks
 
-Four smaller things, each from the nonogram and each in the primer.
+Five smaller things, each from the nonogram and each in the primer.
 
 **A button sinks while it is held.** The router says which control the pointer
 holds, `Ui::pressed`, and `App::pointer` hands that and the hover to the app
@@ -2753,6 +2797,12 @@ index, every read and write goes through it, and controllers are told of a
 change by the element's own key, `muted[1]`, so an instance passed one element
 does not hear its neighbours change.
 
+**A stack directly in a row or column with no size is a warning.** A stack takes
+no size from its children, so in a row it has no width unless it says or grows,
+and no height when the row centres it. The nonogram's title was in one and hung
+from the middle of the header. The check pass says so where the source makes it
+certain.
+
 ### A caller places a component
 
 An instance takes **placement** -- `w`, `h`, `size`, the `min_*`/`max_*`
@@ -2760,8 +2810,10 @@ bounds, `aspect`, `grow`, `shrink`, `margin`, `at`, `pin`, `place_*`,
 `visible` and `dim` -- and applies it to the component's root once built, field
 by field over what the root says, with `dim` multiplying. The rest of the box
 vocabulary is how the component lays out and draws itself, and an instance
-given any of it is told so. The design, and why the root rather than a
-wrapper, is in `proposal-components.md` under **Since**. `uilib/switch.fui` is
+given any of it is told so. It is merged onto the root rather than given to a
+box wrapped around it, as SwiftUI and Flutter wrap, because a stack takes no
+size from its children: a wrapper would hide the component's natural size, and
+every instance would have to give one. A prop may not have a placement name. `uilib/switch.fui` is
 the first component that needs it, and is held to the Rust `switch` placed
 both ways; the switch's label is painted now, as the button's is, which moves
 140 pixels of the typography page's switches by under 1%.
@@ -3010,7 +3062,8 @@ failure: such a step really hides a few percent of the sky.
 
 What every document starts from is a file now, `uilib/prelude.fui`, rather
 than Rust: the material table, the theme's ten roles, a shared palette of four
-metals, and the rig. It is step 1 of `botdocs/proposal-everything-in-fui.md`.
+metals, and the rig. It is the first of the steps that moved every default
+and control out of Rust.
 It is a module of every document, so it is watched for edits and its mistakes
 name its file, and it is read from disk -- `FAIRLIGHTUI_PRELUDE`, or the
 source tree -- since nothing is embedded yet.
@@ -3078,9 +3131,8 @@ bug; they place it through the fit now, and fail on the old version.
 
 ### No widget crate
 
-`fairlightui-widgets` is deleted, which is step 5 of
-`botdocs/proposal-everything-in-fui.md` and the end of it: no control, theme,
-material or default rig is Rust any more.
+`fairlightui-widgets` is deleted, which is the last of those steps: no
+control, theme, material or default rig is Rust any more.
 
 - **The uilib components keep what the widgets drew** as snapshots,
   `fairlightui-lang/tests/snapshots/uilib_*.txt`, recorded while every one of
@@ -3157,12 +3209,6 @@ directional sheen dropped from more than double to about a sixth.
 - **The showcase's RIG page opens at the new values**, and its softness slider
   reaches 60 degrees, since 30 is now where it starts.
 
-**A stack directly in a row or column with no size is a warning.** A stack takes
-no size from its children, so in a row it has no width unless it says or grows,
-and no height when the row centres it. The nonogram's title was in one and hung
-from the middle of the header. The check pass says so where the source makes it
-certain.
-
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from
@@ -3201,51 +3247,75 @@ handle has to be stored. That is how the nested test's host stand-in first hung.
 
 ## What stands between this and a plugin
 
-The toolkit's capability is now ahead of its deployment. `synth4-effects` still
-depends on Slint; nothing in the repo runs on fairlightui, and the compressor
-"port" is a test fixture plus a demo scene. That inverts the priority — the
-risk of adding more capability is finding out late that something structural
-does not work inside a host.
+The toolkit's capability is ahead of its deployment. `synth4-effects` still
+depends on Slint, as far as this repo knows; nothing that ships runs on
+fairlightui, and the compressor is a document the viewer opens and the tests
+drive, not a plugin's editor. That inverts the priority -- the risk of adding
+more capability is finding out late that something structural does not work
+inside a host.
 
-Two things, and only the first was an unknown. Ambient occlusion used to be a
-third and is now ported; see below.
+The window is no longer an unknown. raw-window-handle was spiked and was not a
+problem; `fairlightui-baseview` opens on baseview 0.4.2 from crates.io, draws
+only when asked, and survived a real host (see "The editor opens in a window
+the plugin does not own" and "baseview from crates.io"). What is left:
 
-**1. The window.** `synth4-clap/src/gui.rs` already parents a baseview window to
-the DAW and hands it to Slint. Swapping in a fairlightui `Renderer` means
-creating a wgpu surface from baseview's handle, and the versions do not line up:
+**1. synth4's side of the window.** `gui.rs` calling `fairlightui-baseview`
+instead of Slint, and moving to crates.io baseview with it, since a git
+baseview and a crates.io one are different crates to Cargo.
 
-```
-raw-window-handle v0.5.2   <- baseview, pinned at rev 237d323c
-raw-window-handle v0.6.2   <- wgpu 24 -> fairlightui-gpu
-```
+**2. The prelude and `uilib/` are read from the source tree.** The prelude is
+found at `FAIRLIGHTUI_PRELUDE` or in the checkout the crate was built from, and
+a `use` names a file on disk, so every host -- a plugin included -- runs from a
+checkout. Embedding them, or resolving something like `use "lib:button.fui"`
+against sources shipped beside the binary, is not designed. The same goes for
+a plugin's own documents.
 
-Both are in `Cargo.lock` today, and the traits are incompatible, so baseview's
-handle cannot be handed to wgpu as it stands. This is exactly the deferred
-baseview upgrade §3A.3 records, left over from dropping OpenGL for wgpu. Either
-bump baseview to a rev on 0.6, or translate the handle by hand — small, but
-unsafe, and worth knowing which is needed. **Spike this before anything else:
-it is the one remaining thing that could change the plan.**
+**3. The CLAP adapter**, carried over from M3. `Begin`/`End` map to
+`begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot
+record automation from the UI. Fully specified, small.
 
-> **Spiked, and it was neither.** synth4 had already moved baseview to a rev
-> on raw-window-handle 0.6, and baseview's handle goes to wgpu as it is. See
-> "The editor opens in a window the plugin does not own" above. What is left
-> of this item is synth4's side: `gui.rs` calling `fairlightui-baseview`
-> instead of Slint.
-
-**2. The CLAP adapter**, carried over from M3. `Begin`/`End` map to
-`begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot record
-automation from the UI. Fully specified, small.
-
-The compressor's config and FX views are also unported. They are further grids
-of `config_slider`, covered by its own snapshot, and mechanical.
+The compressor's CONFIG and FX tabs are buttons with nothing behind them: those
+views are unported. They are further grids of sliders, and mechanical.
 
 ## Post-MVP, in rough order of what unblocks most
 
 Scroll and virtualization (one feature, §2.2) unblocks `synth4-wt-app` and the
-browser. Then an image primitive if columns has not retired the need, animation,
-and text input. Subtree dimming was on this list and is built: `Relief::dim`
-multiplies down the tree and `dim_turns_a_whole_subtree_down` covers it. M1d —
-the viewer as a tool — is now half built: hot reload and the rig controls are
-done (see the control surface section above), and what is left of it is a
-G-buffer inspector, which would show the albedo, elevation, material and
-emission planes rather than the lit result.
+browser. Then an image primitive if columns has not retired the need,
+animation, and text input with keyboard focus. Subtree dimming was on this list
+and is built: `Relief::dim` multiplies down the tree. M1d -- the viewer as a
+tool -- has hot reload and the rig sidebar; what is left of it is a G-buffer
+channel inspector, which would show the albedo, elevation, material and
+emission planes rather than the lit result, and the sidebar's own leftovers:
+hover feedback on the canvas, material editing, a PNG with the chrome in it.
+
+Still outstanding from M3, and unchanged: keyboard focus and arrow-key
+increment (`Actions::FOCUS`/`INCREMENT` are declared and unused),
+double-click-to-default (`ClickData::count` is there), and `LineCap` other than
+round, which the stroke shader does not honour.
+
+The language, once something asks:
+
+- **Drawing a document that will not parse.** The check pass recovers
+  property by property and an element that cannot be built is a placeholder,
+  but an unclosed brace or a member that will not read still refuses the whole
+  file and the viewer keeps the last good frame. bcts's bracer and
+  `split_lines` already recover; `parse.rs` reads neither.
+- **Keys for `for`.** Index paths move an instance's state to its neighbour
+  when a list reorders; `for c in cells key c.id` before that bites.
+- **One salsa database across reloads**, so editing a component's body does not
+  re-check its users unless its interface changed. `parse` builds a fresh
+  database per call; parsing the nonogram costs 0.6ms in release against a
+  1.5ms frame, so this is about scale.
+- **Components local to a file**, for the small ones, on the same machinery.
+- **Namespaced materials**, so two libraries can both say `plastic`.
+- **A component's control taking the instance's own id**, so a one-control
+  component's press target is `fresh` rather than `fresh/hit`.
+- **Defaults still in Rust:** a `materials` entry that omits a field gets
+  roughness 0.5, metallic 0 and specular 0.5 from `doc.rs`, and the check
+  pass's rig defaults (`schema::LIGHTING`) are a second copy of the prelude's
+  rig, held to it through `Lighting::STUDIO` by test.
+- **Small questions the check pass left open:** whether `theme.X.material`
+  should read, as `albedo` and `emission` do (an asymmetry `schema::FINISH`
+  records); whether a bare `0` may take the unit of its position (leaning no:
+  every unit is written); and how much to say about a table whose rows have
+  different fields (leaning toward a note only when a use fails).

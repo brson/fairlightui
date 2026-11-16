@@ -1,5 +1,4 @@
-// A stereo pair of meters with a scale between them and a label below, the
-// one the `stereo_meter` element builds in Rust.
+// A stereo pair of meters with a scale between them and a label below.
 //
 //     use "../uilib/stereo_meter.fui" as lib_stereo_meter
 //     lib_stereo_meter { label = "IN"; left = model.l; right = model.r; marks = db_scale }

@@ -1,4 +1,4 @@
-// A button, the one the `button` element builds in Rust.
+// A button: a click writes `value` to `slot`, and it is lit while `active`.
 //
 //     use "../uilib/button.fui" as lib_button
 //     lib_button { id = fresh; slot = model.fresh; value = 1; label = "NEW" }

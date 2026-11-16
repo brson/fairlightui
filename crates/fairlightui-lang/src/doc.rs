@@ -142,7 +142,7 @@ impl Document {
     ///
     /// What a viewer wants: a property that will not read is dropped to its
     /// default and reported, and only a file that will not parse or has no
-    /// `scene` costs the picture. See `botdocs/proposal-static-check.md` §5.
+    /// `scene` costs the picture.
     pub fn parse(path: impl Into<String>, src: impl Into<String>) -> Result<Document, String> {
         Self::load(path, src, false)
     }
@@ -382,9 +382,9 @@ impl Document {
         let shared = crate::check::Shared { theme: &theme_names, palette: &palette_names };
 
         // What can be decided without running the document, decided once.
-        // Reporting only: these are warnings whatever they are about, because
-        // nothing recovers from them yet and a document that loaded yesterday
-        // has to load today. See `botdocs/proposal-static-check.md` §5.
+        // Reporting only: these are warnings whatever they are about, so a
+        // document that loaded yesterday loads today. Recovery is the
+        // readers' business: a property that will not read is dropped there.
         for mi in 0..self.modules.len() {
             self.current.set(mi);
             let m = &self.modules[mi];

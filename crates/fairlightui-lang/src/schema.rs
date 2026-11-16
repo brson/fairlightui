@@ -11,7 +11,6 @@
 //! The readers are on it now: `props.rs` asks this table what a property is
 //! before it reads one, and [`Prop`] is the name it asks with, so a reader and
 //! the schema can no longer disagree about a name without failing to compile.
-//! See `botdocs/proposal-static-check.md`.
 
 use crate::unit::Unit;
 

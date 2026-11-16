@@ -151,10 +151,9 @@ shows all four.
 
 ## 4. What is not done
 
-- **No `icon` element in `.fui`.** Emoji reach documents already, through
-  text. An `icon { name = "play"; weight = 2 }` element is the obvious next
-  step; it wants `fairlightui-lang` to depend on `fairlightui-icons`, and the
-  per-element test generator in `fairlightui-lang/src/schema.rs` to learn it.
+- ~~**No `icon` element in `.fui`.**~~ Built since: `icon { name = "play";
+  weight = 2 }` is an element of the language, and the glyphs demo is a
+  document drawn with it. Emoji reach documents through text.
 - **No names for emoji.** The demo labels them by code point. Names need
   Unicode's `emoji-test.txt` or CLDR annotations bundled alongside.
 - **No search.** There is no text input yet, so the demo pages and does not
@@ -167,4 +166,5 @@ shows all four.
   face would need a feature flag, which `bundled.rs` makes straightforward.
 - **Attribution.** CC-BY wants Twemoji credited where a user can see it, and
   ISC wants Lucide's notice shipped. `fairlightui_icons::LICENSE` holds the
-  text; nothing yet shows either.
+  text. The glyphs demo names both licences on its page; nothing in the
+  toolkit makes a shipping UI show them.

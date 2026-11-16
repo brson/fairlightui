@@ -378,9 +378,9 @@ impl Props {
     /// `Want::Length` beside a call to `opt_dim` would be two answers to one
     /// question. Here the `Want` picks the reader, so there is one.
     ///
-    /// The check pass in `botdocs/proposal-static-check.md` is the other half
-    /// of the same idea, keyed by the same enum: this decides whether a
-    /// *value* satisfies a want, and that will decide whether a *type* does.
+    /// The check pass in `check.rs` is the other half of the same idea, keyed
+    /// by the same enum: this decides whether a *value* satisfies a want, and
+    /// that decides whether a *type* does.
     fn read(&self, want: Want, name: Prop) -> Result<Option<Read>, Diag> {
         Ok(Some(match want {
             Want::Ratio => match self.bare_number(name)? {

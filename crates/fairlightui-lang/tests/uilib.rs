@@ -5,8 +5,7 @@
 //! gone, so what each one drew is a snapshot now, recorded from the components
 //! while they still matched it: `tests/snapshots/uilib_*.txt`. A snapshot that
 //! moves is a control that looks or announces differently, which may be the
-//! point of the change and is never an accident. See
-//! `botdocs/proposal-everything-in-fui.md`, step 5.
+//! point of the change and is never an accident.
 
 use fairlightui_core::display::DisplayList;
 use fairlightui_core::node::Id;

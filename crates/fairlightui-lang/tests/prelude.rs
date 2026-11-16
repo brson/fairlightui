@@ -1,6 +1,4 @@
 //! The prelude: what every document starts from, read from `uilib/prelude.fui`.
-//!
-//! See `botdocs/proposal-everything-in-fui.md`.
 
 use fairlightui_core::display::Cmd;
 use fairlightui_core::finish::Finish;

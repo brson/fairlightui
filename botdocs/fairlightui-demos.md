@@ -70,7 +70,7 @@ cargo run -p fairlightui-view --example mine -- --frames 30           # exits on
 ```
 
 Put it in `crates/fairlightui-view/examples/`: that is the one place where
-core, widgets, text, gpu and io are all in scope with no new manifest. A demo
+core, lang, text, gpu and io are all in scope with no new manifest. A demo
 that outgrows an example becomes its own crate depending on `fairlightui-view`,
 and nothing about it changes.
 
@@ -159,17 +159,49 @@ Five worked examples:
   starting size, level and picture. Its unit tests run with the suite
   (`test = true` in the manifest), and play a game through the real router.
 
+Documents with no Rust behind them open in the viewer as they are, and are
+the quickest way to see a control or a look:
+
+```sh
+just view crates/fairlightui-lang/examples/compressor.fui   # the compressor front panel
+just view crates/fairlightui-lang/examples/swatches.fui     # the materials and lighting sheet
+just view swatches/library.fui                              # every uilib component, and the prelude
+just view uilib/knob.fui                                    # any one component, alone
+```
+
+`swatches/controls.fui` (buttons and switches under a rig written out in
+full) and `swatches/elevation.fui` (plates raised and sunk) are two more
+sheets, and
+`crates/fairlightui-lang/examples/tiles.fui` is the tile grid that
+`examples/tiles.rs` times.
+
+The rest of `crates/fairlightui-view/examples/` is measurement rather than
+demonstration, each with its numbers and reasoning in its header, and each
+meant for `--release`: `bench` (a frame of the compressor document on the
+CPU), `scale` (a growing grid of `uilib/slider.fui`), `stages` (which stage of
+a frame the time goes to) and `tiles` (a 1920x1080 tile grid, as nodes and as
+a document). `fairlightui-gpu` has three more on the GPU side, `target_cost`,
+`stage_cost` and `stroke_cost`.
+
+The plugin window has its own: `just meter` opens
+`crates/fairlightui-baseview/examples/meter.fui` in a baseview window, and
+`just meter --parented` nests it in another window, as a DAW does;
+`cargo run -p fairlightui-baseview --example png -- meter.png` renders the
+same scene with no display.
+
 
 ## 2. What the host gives you, and what it does not
 
-**Gives you:** the flags above plus `--size WxH`, `--dump FILE` and `--caps`,
-and the rest of `FLAGS` -- `--sdr`, `--gamma`, `--display`, and the viewer's
-sidebar flags `--inspector`, `--ui-scale`, `--layers` and `--rig` (the sidebar
-is on for the `fairlightui-view` binary and off for every other host unless
-`--inspector` asks for it); a window opened at the scene's natural size;
-uniform scaling and letterboxing on resize; hit-testing that undoes the fit
-before routing; glyph outlines placed at the size they are drawn; Escape to
-exit; and a teardown order that does not segfault on Wayland.
+**Gives you:** the flags above plus `--size WxH`, `--dump FILE`, `--check` and
+`--caps`, and the rest of `FLAGS` (`crates/fairlightui-view/src/flags.txt`) --
+`--sdr`, `--gamma`, `--display`, `--pixels`, and the viewer's sidebar flags
+`--inspector`, `--ui-scale`, `--layers` and `--rig` (the sidebar is on for the
+`fairlightui-view` binary and off for every other host unless `--inspector`
+asks for it); a window opened at the scene's natural size; without the
+sidebar, uniform scaling and letterboxing on resize, and with it, a zoom that
+is a control rather than a consequence of the window; hit-testing that undoes
+the fit before routing; glyph outlines placed at the size they are drawn;
+Escape to exit; and a teardown order that does not segfault on Wayland.
 
 **Does not:** interpret intents, hold your parameters, animate anything, or
 decide what a control means. Those are the application's, which is the point.
@@ -183,9 +215,11 @@ Four rules the trait encodes:
   the host calls `pointer(hover, pressed)` with what the router knows --
   `Ui::hover()` and `Ui::pressed()`, the control held down while the pointer
   is over it, or the one being dragged wherever the pointer is. It takes
-  `&mut self` because `scene` cannot write, so an app that wants a button to
-  sink keeps `pressed` and passes `pressed == Some(id)` to
-  `button(b, id, text, active, pressed, scale)`. The default ignores
+  `&mut self` because `scene` cannot write, so an app that wants a control
+  to sink keeps `pressed` and lowers that node's elevation while
+  `pressed == Some(id)`. A document host passes both to
+  `Document::pointer`, which is what a document's `pressed` and `hovered`
+  read: `uilib/button.fui` sits at -0.5px while held. The default ignores
   both.
 - **A right click is an intent of its own.** A secondary press and release on
   a control that takes `Activate` is `Action::AltActivate`, and what it means
@@ -207,7 +241,7 @@ microseconds. The templates already in the tree:
 | --- | --- |
 | What a control draws and announces | `fairlightui-lang/tests/uilib.rs` |
 | Colour, material, emission through the pipeline | `fairlightui-lang/tests/swatches.rs` |
-| Gestures against the real widgets | `fairlightui-view/tests/input.rs` |
+| Gestures against the real controls, in the compressor document | `fairlightui-view/tests/input.rs` |
 | The host's own plumbing | `fairlightui-view/tests/host.rs` |
 | Touch targets and legend sizes | `fairlightui_test::Audit` |
 | A document and the controllers behind it | `fairlightui-lang/tests/components.rs`, and the nonogram's own tests |
@@ -323,5 +357,5 @@ that is not a Rust binary, or to inspect a dump. `cargo run -p fairlightui-io
   editor next needs drawing.
 
 What to draw *inside* the scene, and which primitive to reach for, is
-`botdocs/fairlightui-authoring.md` §7. The one non-obvious rule: a waveform is
+`botdocs/fairlightui-authoring.md` §9. The one non-obvious rule: a waveform is
 a `Node::columns` series, not a path.

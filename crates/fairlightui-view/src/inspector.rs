@@ -8,9 +8,6 @@
 //! Two rigs is the point rather than an implementation detail. Switch every
 //! layer of the scene's shading off and the sidebar is still lit well enough
 //! to switch them back on, because it was never lit by the rig being edited.
-//!
-//! See `botdocs/proposal-viewer-inspector.md` for the design and what was
-//! rejected on the way.
 
 use fairlightui_core::prelude::*;
 

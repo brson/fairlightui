@@ -1,5 +1,4 @@
-// A rotary control with a dB readout, the one the `knob` element builds in
-// Rust.
+// A rotary control with a dB readout.
 //
 //     use "../uilib/knob.fui" as lib_knob
 //     lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = -60db .. 12db }

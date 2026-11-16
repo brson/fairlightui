@@ -461,8 +461,10 @@ through.
 
 ### Still open
 
-Nothing has been seen on an HDR display. The numbers, the branch and the
-multiply are all under test; whether the result *looks* right — whether
+The HDR path has been seen on a Windows HDR display -- by dragging the window
+onto it, which is what `--display` was added to avoid -- but not judged. The
+numbers, the branch and the multiply are all under test; whether the result
+*looks* right — whether
 `MIN_USEFUL_HEADROOM` is set sensibly, whether the rolloff shoulder suits a
 control surface, whether emitters read as emitting rather than merely bright —
 is not something a test can answer.

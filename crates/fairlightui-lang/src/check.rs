@@ -721,8 +721,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
 
 /// Check a whole document, and hand back everything it found.
 ///
-/// Reporting only: nothing here refuses a frame or drops a property. See §5 of
-/// `botdocs/proposal-static-check.md` for what recovery will do with these.
+/// Reporting only: nothing here refuses a frame or drops a property.
 pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)], shared: &Shared<'_>) -> Vec<Diag> {
     let mut out = Vec::new();
 

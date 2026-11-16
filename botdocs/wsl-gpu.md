@@ -58,10 +58,26 @@ the `llvmpipe`/`softpipe`/`swiftshader` renderer strings to it. When the pick
 is `Cpu` it says so on stderr, which is the part that was missing -- software
 rendering used to be silent.
 
-`Other` ranks second, above `IntegratedGpu`. That is wgpu's own high-
-performance order, and it matters here: the D3D12 adapter arrives through the
-GL backend, where wgpu infers a device type from a renderer string reading
-`D3D12 (NVIDIA ...)` with vendor `Microsoft Corporation`, and lands on `Other`.
+The ranking has three keys, in order: software last, then the API (Vulkan,
+Metal and DX12 ahead of GL), then the device class, where `Other` ranks second,
+above `IntegratedGpu`. That class order is wgpu's own high-performance order,
+and it matters here: the D3D12 adapter arrives through the GL backend, where
+wgpu infers a device type from a renderer string reading `D3D12 (NVIDIA ...)`
+with vendor `Microsoft Corporation`, and lands on `Other`. On WSL it is the only
+hardware adapter there is, so it wins whatever the API key says.
+
+The API key came later, and the class cannot be the first key: on a native
+Linux desktop Mesa offers one Radeon through RADV, which reports
+`IntegratedGpu`, and through radeonsi's GL, which reports `Other`, so ranking
+by class alone sent the toolkit down the GL path there -- the compatibility
+backend, and on that machine the unstable one. `adapter_rank` in
+`fairlightui-gpu` has the whole of it.
+
+Only `fairlightui-view` sets the variable. The plugin window,
+`fairlightui-baseview`, uses `best_adapter` but not `prefer_hardware_driver`,
+and setting it there would not be sound anyway: a plugin shares its process
+with a host that already has threads. A plugin on WSL renders in software
+unless the host was started with `GALLIUM_DRIVER=d3d12`.
 
 With both in place `WGPU_BACKEND=gl` is no longer needed. It was only ever a
 way to stop wgpu preferring Vulkan-on-lavapipe when no hardware Vulkan existed.

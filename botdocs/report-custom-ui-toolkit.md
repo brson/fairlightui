@@ -6,6 +6,20 @@ isolation, buys layout and text off the shelf under permissive licenses, and
 makes physical-surface metadata (elevation, material) a first-class property
 of every drawing primitive.
 
+> **Status: the case was taken; much of the recipe was not.** This is the
+> report that argued for fairlightui, and §1, §2, §3's display-list boundary
+> and §9 still stand. What was built instead of what it recommends: wgpu with an
+> instanced rect pipeline and a deferred G-buffer from the start, not femtovg
+> then glow (§4, §8); glyphs drawn from their outlines by a Slug shader, with
+> no raster atlas and no swash; shaping by HarfRust and line breaking by
+> `unicode-linebreak`, not parley, whose font stack would have duplicated ours;
+> paths flattened in `fairlightui-core` and stroked by distance, never lyon
+> (`report-gpu-stroking.md`); and the view written as `.fui` documents
+> evaluated every frame, with hot reload by re-reading the file rather than a
+> dylib. Text input, focus, scroll and images (§8's phase 2) are not built.
+> `fairlightui-design.md` is the design as it is; the code references below
+> are to the synth4 tree this was written in.
+
 Supersedes the earlier plugin-only scoping of this document. The companion
 `botdocs/report-slint-material-metadata.md` covers the alternative — extending
 Slint in place — which remains the cheaper path if the goal were only to

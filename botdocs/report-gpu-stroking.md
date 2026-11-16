@@ -523,9 +523,12 @@ strokes stay distance-based and get banded, we never need that conversion.
   into the draw, so every fragment in a quad loops the same list. It would
   return for a Slug-style fill, which selects its band per fragment.
 - **`BAND_TARGET`** is 32 on weak evidence; see above.
-- **Whether columns antialias acceptably at sub-pixel column widths**, which is
-  what 4096 columns in an 800 px viewport means. The measurement says it is
-  fast; nobody has looked at it.
+- ~~**Whether columns antialias acceptably at sub-pixel column widths.**~~
+  Looked at, and they did not: each column antialiased its own edges, so two
+  half-covered seams composited to three quarters and a solid series was full
+  of holes. Shared boundaries snap to whole pixels now (`b8df578`); see
+  "The column series was antialiased, and that was the problem" in
+  `fairlightui-progress.md`.
 - **Banding a fill**, which needs a 2D tile grid rather than the stroke's
   one-dimensional slabs, for the reason above.
 

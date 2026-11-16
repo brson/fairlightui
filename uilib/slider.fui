@@ -1,5 +1,4 @@
-// A labelled horizontal slider with a readout, the one the `slider` element
-// builds in Rust.
+// A labelled horizontal slider with a readout.
 //
 //     use "../uilib/slider.fui" as lib_slider
 //     lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = 0 .. 100 }

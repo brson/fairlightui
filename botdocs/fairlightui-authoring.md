@@ -1,61 +1,108 @@
-> **The Rust theme is gone.** This guide was written against
-> `fairlightui-widgets`' `theme` module -- `theme::reflective`,
-> `theme::indicator`, `theme::material::*` -- which went with the crate. The
-> model it explains holds unchanged: a finish of albedo, material and emission,
-> and relief and dim on the box. Where the values live is
-> `uilib/prelude.fui`, and the reference for writing them is
-> `botdocs/fairlightui-language-primer.md` §5 to §8. The Rust below is the
-> shape of the core API with the theme's constants in it, and those constants
-> are the prelude's names now.
-
 # fairlightui — Authoring Guide
 
-How to specify colour, material and relief when building a UI on fairlightui.
-The audience is someone writing a plugin front end, not someone working on the
-toolkit; for why it is built this way see `botdocs/fairlightui-design.md`.
+How to build a UI on fairlightui, and how to specify colour, material and
+relief while doing it. The audience is someone writing a plugin front end, not
+someone working on the toolkit; for why it is built this way see
+`botdocs/fairlightui-design.md`.
+
+A UI is a `.fui` document. Its controls are components from `uilib/`, pulled in
+with `use`, and its defaults -- the materials, the theme and the lighting rig
+-- are a file too, `uilib/prelude.fui`, which every document is evaluated over.
+There are no controls and no theme in Rust. The syntax is
+`botdocs/fairlightui-language-primer.md`; this guide is the model behind the
+values you write, and the workflow around them. Putting Rust behind a document
+is `botdocs/fairlightui-demos.md` §4.
 
 ---
 
 ## 1. The short version
 
+```fui
+use "../uilib/panel.fui" as lib_panel
+use "../uilib/knob.fui" as lib_knob
+use "../uilib/button.fui" as lib_button
+use "../uilib/meter.fui" as lib_meter
+
+model {
+  gain = 0.5
+  bypass = false
+}
+
+scene {
+  size = (220px, 220px)
+
+  stack {
+    pin = 0px; finish = theme.bg_backdrop
+    lib_panel {
+      pin = 10px
+      row {
+        pin = 0px; padding = 10px; gap = 10px; align = center
+        column {
+          gap = 8px; align = center
+          lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = -60db .. 12db }
+          lib_button { id = bypass; slot = model.bypass; value = not model.bypass; active = model.bypass; label = "BYPASS" }
+        }
+        lib_meter { h = 160px; level = model.gain }
+      }
+    }
+  }
+}
+```
+
+```sh
+just view mine.fui                                                  # a window, reloaded on save
+just view mine.fui --check                                          # what is wrong with it, no window
+just view mine.fui --png /tmp/mine.png                              # a picture, no display needed
+```
+
+A `use` path is relative to the file that says it. Everything in the document
+is live: turning the knob writes `model.gain`, and the meter reads it on the
+next frame. There are no callbacks to write, because a control's `slot` is the
+binding.
+
 Three things per element:
 
 | | what it is | example |
 | --- | --- | --- |
-| **finish** | one surface: what it returns, is made of, and makes | `theme::reflective(KNOB_SURFACE, material::ANODISED)` |
-| **relief** | how proud it sits, and the shape of that | `Relief::dome(elevation::KNOB)` |
-| **dim** | how far it and everything under it is turned down | `Relief::dimmed(0.4)`, default 1.0 |
+| **finish** | one surface: what it returns, is made of, and makes | `finish = theme.knob_surface` |
+| **relief** | how proud it sits, and the shape of that | `elevation = 4px; profile = dome` |
+| **dim** | how far it and everything under it is turned down | `dim = 0.4`, default 1 |
 
-```rust
-Node::rounded(style, theme::reflective(theme::KNOB_SURFACE, material::ANODISED), size / 2.0)
-    .relief(Relief::dome(elevation::KNOB))
+```fui
+stack {
+  size = (64px, 64px); radius = 32px
+  finish = { albedo = #424648, material = anodised_aluminium }
+  elevation = 4px; profile = dome
+}
 ```
 
-Colour, material and light travel together in a `Finish`, because they describe
-one *surface*; relief and dim go on the node's `Relief`, because they describe
-its box and compose down the tree. A node with a border or a stroke draws two
-surfaces and carries two finishes -- see §2.
+Colour, material and light travel together in a finish, because they describe
+one *surface*; relief and dim are the element's, because they describe its box
+and compose down the tree. An element with a border or a stroke draws two
+surfaces and carries two finishes -- see §4.
 
-Twice globally, once each: the lighting rig and the material table.
+Twice globally, once each: the lighting rig and the material table. Both start
+from the prelude (§3).
 
 **Almost no scaling to reason about.** The rig is normalized so a flat,
 front-facing, non-emissive surface's *diffuse* response is its albedo, and the
 SDR tone curve is the exact identity below its knee. On top of that a
 dielectric reflects a few percent of the key specularly whatever it is made
-of, so a swatch arrives slightly lighter than authored:
+of, so a swatch arrives slightly lighter than authored. The prelude's theme,
+from the swatch sheet:
 
 | authored | rendered |
 | --- | --- |
-| `#c0c0c0` | `#bebebe` |
 | `#9898a8` | `#9797a7` |
+| `#424648` | `#44484a` |
 | `#3f3f3f` | `#424242` |
-| `#343434` | `#383838` |
+| `#343434` | `#3a3a3a` |
 | `#27272d` | `#2d2d32` |
 
-The lift is **additive**, so its share is larger the darker the colour: a
-level or two at the top, six at the bottom. That is correct — a black plastic
-panel really does have a sheen — but it means you should pick colours by eye
-and then **check the swatch sheet** (§6) rather than assume a round trip.
+The lift is **additive**, so its share is larger the darker the colour: within
+a level at the top, six levels at the bottom. That is correct — a black plastic panel
+really does have a sheen — but it means you should pick colours by eye and
+then **check the swatch sheet** (§8) rather than assume a round trip.
 
 What else departs from the authored value is what should: relief catching the
 key light, occlusion in a crease, specular on metal, and emission. All of those
@@ -64,42 +111,133 @@ exactly zero on one and the swatch above holds.
 
 ---
 
-## 2. Colour, and the surface it belongs to
+## 2. The controls
 
-Three numbers describe a surface, and they travel together in a `Finish`: what
-it returns, what it is made of, and what light it makes. This section is the
-first and third; §3 is the second.
+Every control is a component in `uilib/`, written in the same language as the
+document that uses it, and each file's header comment says how to use it. Open
+any of them on its own -- `just view uilib/knob.fui` -- to see it with its
+defaults, or `swatches/library.fui` to see all of them at once.
 
-```rust
-Finish { albedo: Brush, material: MaterialId, emission: Color }
+| file | what it is | the props that matter |
+| --- | --- | --- |
+| `button.fui` | a button, lit while `slot` holds `value`; three on one slot are a tab row | `slot`, `value`, `label`, `active` |
+| `switch.fui` | a latching switch: a button's shape, lit about a quarter as bright | `slot`, `value`, `label`, `active` |
+| `knob.fui` | a domed rotary control with a dB readout | `slot`, `label`, `diameter`, `range`, `accent` |
+| `slider.fui` | a labelled horizontal slider with a readout | `slot`, `label`, `unit`, `range`, `steps` |
+| `stacked_slider.fui` | a slider with its name and readout on a line above the track | `slot`, `label`, `unit`, `range` |
+| `response_slider.fui` | a short detented FAST-to-SLOW slider | `slot` |
+| `meter.fui` | one channel of a level meter, a lit fill in a sunk track | `level`, `accent`, `top_down`, `width` |
+| `stereo_meter.fui` | two meters with a scale between them and a label below | `left`, `right`, `label`, `marks`, `accent` |
+| `panel.fui` | a raised plate, or a recess when `inset`, holding what its caller puts in it | `inset`, `clip` |
+| `cell.fui` | a captioned inset panel, holding a column or, `across`, a row | `caption`, `across`, `pad`, `gap` |
+| `bar.fui` | a raised row: a tab row, a row of switches, a toolbar | `gap`, `align` |
+| `heading.fui` | a bold centred section heading | `content`, `type_size`, `tracking` |
+
+A few things hold for all of them:
+
+- **A slot holds 0 to 1**, as every control's does. `range` and `unit` only
+  label the readout; what the value *means* is the application's.
+- **The control inside is `hit`.** An instance `id = gain` is pressed as
+  `gain/hit`, which is the id a host or a test finds it by.
+- **`size` is the caller's.** An instance's box is placed by whoever uses it,
+  which is why a knob's own size is `diameter` and a heading's type size is
+  `type_size`. A panel or cell has no size of its own: give it `w = 200px`, or
+  a share of the line, `grow = 1`.
+- **A control lights in the theme's accent unless handed another**,
+  `accent = warning`, where `warning` is a finish from your own palette.
+
+A component of your own is a `.fui` file like these, with `props` for what its
+caller passes and `model` for the slots it binds; the primer's §13 is the
+reference. `uilib/` is the place to copy from.
+
+---
+
+## 3. The prelude, and changing it
+
+`uilib/prelude.fui` is what every document starts from. It holds four blocks
+and nothing else:
+
+- **`materials`** — the standard table: `default`, `matte_plastic`,
+  `anodised_aluminium` and `lens`.
+- **`theme`** — the seven roles a component asks for: `bg_backdrop`,
+  `bg_inset`, `bg_panel`, `knob_surface`, `text_label`, `text_on_lit` and
+  `accent`. Each is a whole finish, colour and material together.
+- **`palette`** — finishes in every file's scope. The standard prelude has
+  none, since no component uses one.
+- **`lighting`** — the studio rig, every field given.
+
+A document changes any of them with a block of the same name:
+
+```fui
+theme {
+  accent = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
+}
+
+palette {
+  chassis = { albedo = #343434, material = matte_plastic }
+  warning = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+}
+
+materials {
+  soft_touch = { roughness = 0.88, specular = 0.4 }
+}
+
+lighting {
+  key_azimuth = -25deg
+  normalize
+}
 ```
 
-Most of the time you do not write one out. `theme::reflective(albedo, mat)`
-pairs a colour with a substance, `theme::indicator(e)` returns the whole of a
-lit indicator, and a bare `Color` converts to plain paint in the default
-material.
+- **`theme` replaces and does not add.** A role the prelude does not declare
+  is a mistake, since a component asking for it would depend on its caller
+  to say what it is. The replacement reaches every component the document
+  uses: that is what makes it a theme.
+- **`palette` is the file's own.** A colour only your document uses, a
+  second indicator hue or a metal, belongs here rather than in the theme.
+- **`materials` joins the table**, and a name already in it is replaced where
+  it stands, so `matte_plastic = { … }` restyles every surface made of it.
+- **`lighting` overrides what it names** and keeps the prelude's value for
+  everything else.
+
+To change the defaults for *every* document rather than one, point
+`FAIRLIGHTUI_PRELUDE` at a prelude of your own; without it a document reads
+the prelude from the source tree the language was built from. Either way it is
+read from disk, so a host currently runs from a checkout.
+
+---
+
+## 4. Colour, and the surface it belongs to
+
+Three values describe a surface, and they travel together in a finish: what it
+returns, what it is made of, and what light it makes. This section is the
+first and third; §5 is the second.
+
+```fui
+{ albedo = #424648, material = anodised_aluminium, emission = #000000 }
+```
+
+Any subset, in any order. A finish that names no material gets `default`, and
+one with no emission makes none.
 
 ### Albedo — the colour of a surface
 
 Albedo is the fraction of incident light a surface returns. It is a ratio, not
-a brightness: it does not change when you dim the lights.
-
-```rust
-pub const BG_PANEL: Albedo = Albedo::hex(0x3f3f3f);
-```
-
-It is an ordinary sRGB literal. The type only records what the number *means*,
-and refuses to compile if it is not a possible surface:
+a brightness: it does not change when you dim the lights. It is written as an
+ordinary sRGB literal, and the language records what the number *means* by
+holding it to what a surface can be:
 
 ```
-error[E0080]: evaluation panicked: albedo is brighter than any real material
-(above 0.9 linear, about fresh snow); this element wants Emission, not paint
+Warning: #ffffff returns 1.0000 of the light that hits it, which is more than
+fell on it: no surface reflects above 0.9, about fresh snow
+  Note: the lightest hex that passes at this hue is #f3f3f3; write that or darker
+drawing it as #f3f3f3 so the rest of the scene still shows
+`albedo` is reflectance; a light this bright goes in `emission`, where there is no ceiling
 ```
 
 **The bound is one-sided.** Nothing returns more light than fell on it, so 0.9
-is a real limit. Nothing stops a surface returning very little, so there is no
-floor: `Albedo::hex(0x000000)` compiles, and is piano black. For reference, in
-sRGB:
+linear is a real limit, and an albedo above it is drawn at the ceiling and
+reported -- the picture still shows, and `--check` fails. Nothing stops a surface returning very little, so there is no floor:
+`{ albedo = #000000 }` is piano black. For reference, in sRGB:
 
 ```
 coal            0.04   #383838        desert sand     0.36   #a2a2a2
@@ -116,9 +254,9 @@ displayed pixel, and a claim about materials had quietly become a rule about
 the darkest pixel a UI may contain. Nothing chose that rule, and it put the
 most common finish in audio hardware out of reach.
 
-If `Albedo::hex` rejects your value, the element almost certainly wants to be
-emissive. That is not a workaround: a saturated cyan indicator genuinely is
-not paint.
+If the albedo you want is over the ceiling, the element almost certainly wants
+to be emissive. That is not a workaround: a saturated cyan indicator genuinely
+is not paint.
 
 **Very dark surfaces read entirely in specular, and that is correct.** Diffuse
 shading, relief and ambient occlusion all scale with albedo, so they fade out
@@ -132,76 +270,80 @@ colour.
 
 ### Emission — the colour of something that glows
 
-```rust
-pub const ACCENT_INPUT: Emission = Emission::hex(0x4fc3f7);
+```fui
+emission = #4fc3f7 * 6
 ```
 
-A hue plus a strength in multiples of diffuse white. `Emission::hex` uses
-`INDICATOR` (6.0); the named levels are:
+A hue times a strength in multiples of diffuse white. The reference drives:
 
 | | value | reads as |
 | --- | --- | --- |
-| `DIM` | 0.5 | tinted, idle. **This is an indicator's "off"**, not zero |
-| `INDICATOR` | 6.0 | lit |
-| `ALARM` | 12.0 | hard driven: clipping, peak hold |
+| dim | 0.5 | tinted, idle. **This is an indicator's "off"**, not zero |
+| indicator | 6 | lit |
+| alarm | 12 | hard driven: clipping, peak hold |
 
-Drive it from a signal with `.scaled(k)` or set it outright with `.at(n)`. Once
-it is part of a surface, driving it is `Finish::dimmed(k)`, which scales the
-light and leaves the window: a lens is as dark as it is whatever sits behind
-it, so a driven indicator and an idle one differ in exactly one term.
+**Scaling a finish scales its light** and leaves its paint where it is:
+`theme.accent * 0.35` is the same lamp turned down. A lens is as dark as it is
+whatever sits behind it, so a driven indicator and an idle one differ in
+exactly one term, and driving one from a signal is a multiplication.
 
 Two things worth knowing:
 
 - **Emission is added to reflectance, not chosen instead of it.** A surface has
   both: `radiance = albedo * irradiance + emission`. So an indicator is a dark
-  window *and* a lamp —
-  `Finish::new(Color::hex(0x0a0a0a)).with_emission(ACCENT_INPUT.radiance())` —
-  and turning the lamp off leaves the window exactly as it was. That is what
-  `theme::indicator` returns, and why it returns one value.
+  window *and* a lamp, and turning the lamp off leaves the window exactly as
+  it was. The prelude's accent is that record written out — a window of 0.15
+  of the hue, in `lens`, with the lamp at 6 behind it:
 
-  This used to be one colour and a strength, and the renderer applied a 15%
-  `LENS_REFLECTANCE` to every emitter to synthesise a plausible dark albedo,
-  because there was none to read. That is gone. `theme::lens(e)` is the same
-  0.15 kept as an *authoring* convenience, so a theme can still say "the window
-  is a fifteenth of the lit hue" without the renderer believing it.
+  ```fui
+  accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
+  ```
+
+  There is no shorthand for it; an indicator of your own is the same three
+  fields in another hue.
+
+  The renderer does not synthesise the dark albedo; the 0.15 is the
+  author's to write.
 - **Strength is intent, not a promise.** An SDR display cannot show 6× white,
-  and forcing it through the tone curve costs saturation — `#4fc3f7` at 6×
-  arrives as a pale `#b3e0fe`. So the display grants what it can pay: about
-  1.3× on SDR (arriving as `#62c6f7`, keeping its colour; `#81d0fb` as a whole
-  indicator, window and sheen included, which is the row the swatch sheet
-  shows) and up to the
-  authored value where there is headroom. You write what the thing *is*; the
-  pipeline decides what that becomes.
+  and forcing it through the tone curve costs saturation, washing the hue out
+  towards white. So the display grants what it can pay: about 1.3× on SDR,
+  which keeps the colour — the whole accent indicator, window and sheen
+  included, arrives as `#68c8f8` — and up to the authored value where there is
+  headroom. You write what the thing *is*; the pipeline decides what that
+  becomes.
 
 ### An element that draws two surfaces
 
-A rect with a border draws a face and a band; a path with a fill and a stroke
-draws an interior and an outline. Each is a surface, so each carries its own
-`Finish` -- a lit ring around an unlit panel, a matte pointer over a dial that
-glows, a brushed rim on a plastic face:
+A `stack` with a border draws a face and a band; a `path` with a fill and a
+stroke draws an interior and an outline. Each is a surface, so each carries its
+own finish -- a lit ring around an unlit panel, a matte pointer over a dial
+that glows, a brushed rim on a plastic face:
 
-```rust
-Node::fill(style, theme::BG_PANEL)
-    .bordered(Border::new(1.0, theme::indicator(theme::ACCENT_INPUT)))
+```fui
+stack { finish = theme.bg_panel; border = (1px, theme.accent) }
 
-Node::filled_path(style, cmds, theme::BG_PANEL)
-    .stroked(Stroke::new(theme::indicator(theme::ACCENT_OUTPUT), 1.5))
+path {
+  d = "M 0,0.5 L 1,0.5"
+  fill = theme.bg_panel
+  stroke = (1.5px, accent_output)
+}
 ```
 
-`Node::emission(c)` and `Node::material(m)` write *every* surface the node
-draws, which is what a lamp lit all over wants and what the node's single
-emission used to mean. Give an outline a light of its own after them, since
-they write over what it holds.
+A border and a stroke are a width and a finish, because the width is the one
+thing about a band that is not a property of its surface. Nothing is inherited
+between the two: a lamp lit all over says so twice, or names the same finish
+twice.
 
 ---
 
-## 3. Material
+## 5. Material
 
-Three numbers do the work, and a fourth for surfaces with a grain.
+Three numbers do the work, and a fourth and fifth for surfaces with a grain.
 
-```rust
-Material { name: Str::Static("anodised_aluminium"), roughness: 0.4, metallic: 0.0, specular: 0.5,
-           ..Default::default() }
+```fui
+materials {
+  anodised_aluminium = { roughness = 0.4, metallic = 0, specular = 0.5 }
+}
 ```
 
 - **`roughness`** — 0 is a mirror, 1 is fully diffuse. This is the dial that
@@ -214,9 +356,13 @@ Material { name: Str::Static("anodised_aluminium"), roughness: 0.4, metallic: 0.
 - **`anisotropy` and `grain`** — brushed and turned metal. See below.
 
 Emission is *not* here. A material describes how a surface responds to light
-that arrives; emission is light it makes. The two sit side by side in a
-`Finish` rather than one inside the other, which is what lets one lens serve
-every brightness.
+that arrives; emission is light it makes. The two sit side by side in a finish
+rather than one inside the other, which is what lets one lens serve every
+brightness.
+
+Unlike the rig, the table is resolved once, at load, and cannot read the
+model: a material is baked into the display list as identity rather than
+value.
 
 ### Brushed and turned: the grain
 
@@ -225,20 +371,22 @@ size is spent *along* the grain instead of across it. It moves light without
 adding any, so a brushed surface has a streak where a bead-blasted one has a
 blob, and neither is brighter than the other.
 
-```rust
-Material { name: Str::Static("brushed_metal"), roughness: 0.3, metallic: 1.0, specular: 0.5,
-           anisotropy: 0.85, grain: Grain::Linear(0.0) }
+```fui
+brushed_metal = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = linear(0deg) }
+turned_metal = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = radial }
 ```
 
 - **`anisotropy`** — 0 to 1. 0.85 reads as strongly brushed and is the practical
   ceiling; the last of the range thins the streak to a line and the surface
   stops reading as metal. A machined faceplate is nearer 0.6.
-- **`grain`** — `Linear(radians)` for a brush that went one way, `Radial` for
+- **`grain`** — `linear(angle)` for a brush that went one way, `radial` for
   something turned on a lathe. Radial is resolved per fragment about the
   primitive's centre, so the streak closes into the ring a knob cap has.
 
-`theme::material::BRUSHED_METAL` and `TURNED_METAL` are both there. Two things
-worth knowing before reaching for it:
+Neither is in the prelude, which carries only what the theme is made of; the
+showcase's `materials` block (`crates/fairlightui-view/examples/showcase/
+showcase.fui`) has both, and a set of other metals, to copy from. Two things
+worth knowing before reaching for them:
 
 - **It is only visible where the normal sweeps.** On a flat plate every
   fragment shares one normal, so a grain changes the whole surface's brightness
@@ -263,69 +411,73 @@ the base colour is the *specular* reflectance instead.
 
 So metal base colours are bright. Aluminium is 0.913/0.922/0.925, silver
 0.972/0.960/0.915, gold 1.0 in red falling to 0.336 in blue. Reference values
-live in `lighting::metal_f0`.
+live in `fairlightui_core::lighting::metal_f0`.
 
 **A dark metal is not a material.** If you want a dark surface that reads as
 metal, it is anodised, painted or powder-coated — all dielectric coatings over
 the metal — so model it as a dielectric with a dark albedo. That is what the
-knob is. `is_plausible_pairing` checks a colour against its material and is
-asserted over the theme, so getting this wrong is a test failure rather than a
-slightly odd highlight.
+knob is, and why the prelude's `anodised_aluminium` has `metallic = 0`. Nothing
+checks a document for this: a dark albedo on a `metallic = 1` material renders
+near black, and the swatch sheet is where you will see it.
 
 ---
 
-## 4. Relief
+## 6. Relief
 
-```rust
-Node::rounded(style, theme::reflective(theme::KNOB_SURFACE, material::ANODISED), r)
-    .relief(Relief::dome(elevation::KNOB))
+```fui
+stack {
+  size = (64px, 64px); radius = 32px; finish = theme.knob_surface
+  elevation = 4px; profile = dome
+}
 
-Node::fill(style, theme::indicator(theme::ACCENT_INPUT))
-    .relief(Relief { elevation: elevation::TRACK, profile: Profile::Groove(1.0),
-                     ..Relief::FLAT })
+stack {
+  grow = 1; finish = theme.bg_inset
+  elevation = -1px; profile = groove(2px)
+}
 ```
 
 - **`elevation`** — logical pixels above the parent's plane. It *accumulates*
   down the tree, so a panel raises its whole group and a knob inside it raises
   further. Negative recesses.
-- **`profile`** — how elevation varies across the shape: `Flat`, `Dome(None)`,
-  `Dome(Some(radians))`, `Bevel(w)`, `Groove(w)`. A profile ramps between two
+- **`profile`** — how elevation varies across the shape: `flat`, `dome`,
+  `dome(angle)`, `bevel(width)`, `groove(width)`. A profile ramps between two
   heights — the plane the shape is sitting on and its own elevation above that —
   so `elevation` means the same thing whether or not a profile is set, and
-  whatever the parent is doing. A dome with `elevation: -6.0` dishes six pixels
+  whatever the parent is doing. A dome at `elevation = -6px` dishes six pixels
   into whatever it is on.
 
-`Dome(None)` is a half-ellipsoid, whose rim is vertical whatever its height:
+The house elevations, which the components use: 1px for a panel, bar or
+button, 4px for a knob, -1px for a meter's inset, -0.5px for a track.
+
+Plain `dome` is a half-ellipsoid, whose rim is vertical whatever its height:
 free edge definition on a shallow dome, and a hard dark band on a tall one that
-no elevation will soften. `Dome(Some(a))` — `Relief::capped(elevation, a)` —
-gives the rim the angle you ask for and shapes the curve to suit.
+no elevation will soften. `dome(angle)` gives the rim the angle you ask for and
+shapes the curve to suit; the primer's §7 has the table.
 
-`Profile::Dome` is what collapses a knob from eight nodes to three: one circle
-with a dome replaces six nested gradient rings that were faking the same
-shading, and unlike them it moves when the light does.
+A dome is what collapses a knob from eight nodes to three: one circle with a
+dome replaces six nested gradient rings that were faking the same shading, and
+unlike them it moves when the light does.
 
-A control held down sits lower, and not flush. `button(b, id, text,
-active, pressed, scale)` puts its face at `elevation::BUTTON_HELD`, -0.5, while
-`pressed` is true, against `elevation::BUTTON`'s 1.0: a face at no height has
+A control held down sits lower, and not flush. `uilib/button.fui` puts its face
+at -0.5px while `pressed` is true, against 1px at rest: a face at no height has
 nothing for its bevel to catch and all but disappears, and a full pixel down is
-as deep as a well is sunk. Which control is held is the router's knowledge,
-`Ui::pressed()`, and an application hears it through `App::pointer` -- see
-`botdocs/fairlightui-demos.md` §2.
+as deep as a well is sunk. `pressed` and `hovered` are what the router knows
+about the element they are read on; a Rust host hands them over through
+`App::pointer` -- see `botdocs/fairlightui-demos.md` §2.
 
 ---
 
-## 5. The lighting rig
+## 7. The lighting rig
 
-Set once, globally.
+Set once, globally, in a `lighting` block over the prelude's:
 
-```rust
-Lighting {
-    key_azimuth_deg: -15.0,   // 0 lights from above, 90 from the right
-    key_elevation_deg: 55.0,  // 90 is head-on and flattens every bevel
-    key_intensity: 1.051,
-    ambient: 0.14,            // keeps surfaces facing away from the key off black
-    exposure: 1.0,
-    ..Lighting::STUDIO        // specular, relief, occlusion and bloom
+```fui
+lighting {
+  key_azimuth = -15deg     // 0 lights from above, 90 from the right
+  key_elevation = 55deg    // 90 is head-on and flattens every bevel
+  key_intensity = 1.0509038
+  ambient = 0.14           // keeps surfaces facing away from the key off black
+  exposure = 1.0
 }
 ```
 
@@ -333,50 +485,70 @@ The five fields shown are the ones a palette depends on. The other nine --
 `key_softness` and `shadow_strength`, the `specular` and `relief`
 multipliers, `ao_strength` and `ao_radius`, `bloom_strength`,
 `bloom_threshold` and `bloom_radius` -- shape the shading around it, and are
-what the viewer's sidebar puts on sliders.
+what the viewer's sidebar puts on sliders. Its PRINT RIG writes what you
+dialled in as a `lighting` block, ready to paste.
 
-`Lighting::STUDIO` is normalized so flat irradiance is 1.0 (1.001, as the
-swatch sheet's header prints it), which is
-what makes the palette pickable by eye. If you change the rig, call
-`.normalized()` to keep that property, or accept that every palette shifts.
+The prelude's rig is normalized so flat irradiance is 1.0 (1.001, as the
+swatch sheet's header prints it), which is what makes the palette pickable by
+eye. If you change the key or the ambient, write `normalize` in the block to
+keep that property, or accept that every palette shifts. A rig field may read
+the model and is evaluated every frame; a rig that switches a layer off for a
+demonstration leaves `normalize` out, or the ambient rises to cover for the
+missing key and the demonstration says nothing.
 
 To make the whole UI darker, **dim the rig rather than darkening the paint**.
-Those are now different operations, which is the point of authoring albedo.
+Those are different operations, which is the point of authoring albedo.
+
+`Lighting::STUDIO` in `fairlightui-core` is the same rig written out in Rust,
+for code with no document to read; `crates/fairlightui-lang/tests/prelude.rs`
+holds the two equal.
 
 ---
 
-## 6. Seeing what you get
+## 8. Seeing what you get
+
+The viewer is the first tool: `just view mine.fui` opens the document beside
+the rig sidebar and reloads it whenever it or a component it uses is saved. A
+file that will not parse leaves the last good frame up and says why on
+stderr. `--check` asks whether a document is fine with no window at all, and
+`--png` renders it with no display; from an agent session, read
+`botdocs/running-the-viewer.md` first.
+
+For colour, the swatch sheet:
 
 ```sh
 cargo test -p fairlightui-lang --test swatches
 cat crates/fairlightui-lang/tests/snapshots/swatches.txt
 ```
 
-Every authored value beside what an SDR display and a 4× HDR display actually
-receive, generated with no GPU and no font. Regenerate after a palette or rig
-change with `UPDATE_SNAPSHOTS=1`.
+Every theme role beside what an SDR display and a 4× HDR display actually
+receive, generated with no GPU and no font, from the prelude itself. Regenerate
+after a palette or rig change with `UPDATE_SNAPSHOTS=1`.
 
 ```
 name             authored  sdr       hdr(4x)   drive       material
 ------------------------------------------------------------------------
 reflective
-  bg-panel         #3f3f3f   #424242   #424242   -           matte_plastic
-  knob-surface     #424648   #44484a   #44484a   -           anodised_aluminium
+  bg_panel         #3f3f3f   #424242   #424242   -           matte_plastic
+  knob_surface     #424648   #44484a   #44484a   -           anodised_aluminium
 
 emissive, at their default drive
-  accent-input     #4fc3f7   #81d0fb   #b0ffff   5.6 -> 4.3  lens
+  accent           #1c5168   #68c8f8   #a4ffff   5.6 -> 4.3  lens
 ```
 
+`authored` is the albedo, so for the accent it is the window, `#4fc3f7 * 0.15`.
 `drive` is the emission's brightest channel, asked for and granted on a 4×
-display: `ACCENT_INPUT` is 6.0 times a hue whose blue is 0.93 linear, so it
-asks for 5.6.
+display: the accent is 6 times a hue whose blue is 0.93 linear, so it asks for
+5.6.
 
 The `sdr` column is what a display actually receives, sheen included, and it
 is generated by the same code the renderer runs — `the_cpu_preview_predicts_-`
-`the_gpu` asserts the two agree to within one level on a real GPU. A preview
-that flattered the renderer would be worse than none.
+`the_gpu`, in `fairlightui-gpu/tests/render.rs`, asserts the two agree to
+within one level on a real GPU. A preview that flattered the renderer would be
+worse than none.
 
-For layout rather than colour, the display-list snapshots do the same job:
+For layout rather than colour, the display-list snapshots of the components do
+the same job:
 
 ```sh
 cargo test -p fairlightui-lang --test uilib
@@ -385,22 +557,22 @@ ls crates/fairlightui-lang/tests/snapshots/uilib_*.txt
 
 ---
 
-## 7. What you can draw
+## 9. What you can draw
 
 Colour is most of this guide because it is where the toolkit is unusual. The
-shape vocabulary is small and worth listing, mostly so the last row is not
+element vocabulary is small and worth listing, mostly so the last row is not
 rediscovered the hard way.
 
-| | for | note |
+| element | for | note |
 | --- | --- | --- |
-| `Node::fill` / `Node::rounded` | panels, tracks, meter fills, knobs | a radius of half the size is a circle |
-| `Node::text` | every label | `Overflow::Elide` truncates with an ellipsis; pair it with `.shrink(1.0)` |
-| `Node::path` | a knob pointer, an EQ curve, an envelope | normalized 0-to-1 viewbox mapped onto the node's rect |
-| `Node::filled_path` | a shaded region, a thumbnail | `.stroked(..)` adds an outline to the same path |
-| `Node::columns` | **waveforms, scopes, spectra** | see below |
+| `row`, `column`, `stack` | layout, panels, tracks, meter fills, knobs | a `stack` with a `finish` draws; a `radius` of half the size is a circle |
+| `text` | every label | `overflow = elide` truncates with an ellipsis; `lines` caps a wrapped paragraph |
+| `icon` | a Lucide icon by `name` | stroked, so `weight` is a parameter |
+| `path` | a knob pointer, an EQ curve, an envelope | `d` in a normalized 0-to-1 viewbox mapped onto the element's box; `fill` and `stroke` |
+| `columns` | **waveforms, scopes, spectra** | see below |
 
 **Do not draw a waveform as a path.** It is the one place the obvious choice is
-the expensive one. A `Node::columns` series takes min/max pairs and the engine
+the expensive one. A `columns` series takes min/max pairs and the engine
 decides how many columns to draw from the width it ends up with, so the cost is
 flat in sample count and a longer buffer is free. The same data as a stroked
 polyline is linear in points and a 4096-sample frame costs most of a 60 Hz
@@ -409,27 +581,29 @@ budget. Numbers in `botdocs/report-gpu-stroking.md`.
 Paths are for curves that are genuinely curves — an EQ response, an ADSR
 envelope, an indicator line. Those are tens to hundreds of segments and cheap.
 
-**Relief applies to all of them.** A path and a column series carry a `Relief`
-like anything else, so a filled shape can be engraved or a waveform can sit
-proud of its inset. That is the point of the toolkit and it is easy to forget
-for anything that is not a rectangle. Relief is the node's; paint, material and
-light are each surface's, so a path's outline can glow over an interior that
-does not.
+**Relief applies to all of them.** Text, a path and a column series take
+`elevation` and `profile` like anything else, so a filled shape can be
+engraved or a waveform can sit proud of its inset. That is the point of the
+toolkit and it is easy to forget for anything that is not a rectangle. Relief
+is the element's; paint, material and light are each surface's, so a path's
+outline can glow over an interior that does not.
 
 ---
 
-## 8. Rules of thumb
+## 10. Rules of thumb
 
+- Build from `uilib/`, and restyle with a `theme` block rather than by editing
+  a component.
 - Author albedo by eye. There is no scaling to compensate for.
-- If `Albedo::hex` will not compile, the thing glows. Use `Emission`.
-- An indicator's off state is `DIM`, not zero.
+- If an albedo is over the ceiling, the thing glows. Use `emission`.
+- An indicator's off state is a dim drive, not zero.
 - Leave `specular` at 0.5.
 - `metallic` is 0 unless the surface is bare metal, which in an audio UI it
   almost never is.
 - Darken the room, not the paint.
 - Check the swatch sheet before arguing with a colour.
-- To grey something out, dim the subtree; do not fade the paint.
-  `Relief::dimmed(d)` multiplies the light a surface returns, so diffuse, specular and emission go
+- To grey something out, dim the subtree; do not fade the paint. `dim`
+  multiplies the light a surface returns, so diffuse, specular and emission go
   down together and relief survives. Scaling the colour instead leaves the
   specular sheen at full strength, which on the dark end of this palette is a
   49% error and reads as barely dimmed.

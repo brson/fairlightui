@@ -6,8 +6,6 @@
 //! inspector already answers, so [`Inspector::apply`] is the controller and
 //! the document decides nothing. What the document would have stored is
 //! overwritten on the next frame.
-//!
-//! See `botdocs/proposal-everything-in-fui.md`, step 4.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};

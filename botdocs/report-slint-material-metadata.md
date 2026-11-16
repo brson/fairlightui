@@ -9,6 +9,12 @@ All source references are against the vendored crates in
 `~/.cargo/registry/src/*/`, version **1.17.1**, which is what this
 workspace resolves to.
 
+> **Status: the alternative not taken.** Written in the synth4 tree before
+> fairlightui existed; "now" and "today" below are synth4's Slint pipeline at
+> the time. Its key finding -- that text could not take part in a material
+> pass through Slint -- is half of why `report-custom-ui-toolkit.md` argued for
+> owning the stack, and `fairlightui-design.md` cites it for that.
+
 ## 1. Where we are now
 
 `synth4-gui/src/heightmap.rs` rasterizes a grayscale elevation buffer

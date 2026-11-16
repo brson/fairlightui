@@ -14,18 +14,22 @@ So, from an agent session:
 
   ```sh
   for f in $(fd -e fui . swatches crates uilib -E prelude.fui); do
-    env -u WAYLAND_DISPLAY target/debug/fairlightui-view "$f" --check >/dev/null || echo "== $f"
+    env -u WAYLAND_DISPLAY -u DISPLAY target/debug/fairlightui-view "$f" --check >/dev/null || echo "== $f"
   done
   ```
 
 - **To look at one, use `--png FILE`.** It renders off-screen and exits before
-  any window is made.
+  any window is made, and holds the scene alone, with no sidebar. `--zoom N`
+  draws it again at N times the size; `--pixels --zoom N` enlarges the 1:1
+  render instead, for counting what an edge actually holds.
 
 - **Run every viewer command, and anything else that might open a window,
-  under `env -u WAYLAND_DISPLAY`.** `DISPLAY` is already empty in the sandbox,
-  so with Wayland unset a window that should not have opened fails at once
-  instead of appearing on the desktop. The test suite is run this way for the
-  same reason: `env -u WAYLAND_DISPLAY cargo test --all`.
+  under `env -u WAYLAND_DISPLAY -u DISPLAY`.** With both unset a window that
+  should not have opened fails at once instead of appearing on the desktop.
+  `DISPLAY` is usually empty in the sandbox already, but a session launched
+  differently may forward X11 too, and unsetting it costs nothing. The test
+  suite is run this way for the same reason:
+  `env -u WAYLAND_DISPLAY -u DISPLAY cargo test --all`.
 
 - **When a real window is the point** -- a screenshot of the sidebar, a
   shutdown test -- run it under a virtual X server, `xvfb-run -a …`, never on

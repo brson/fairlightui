@@ -1,4 +1,4 @@
-// A latching switch, the one the Rust `switch` widget builds.
+// A latching switch: a button's shape, lit more faintly, for "this is on".
 //
 //     use "../uilib/switch.fui" as lib_switch
 //     lib_switch { id = ao; slot = model.ao; value = not model.ao; active = model.ao; label = "AO" }

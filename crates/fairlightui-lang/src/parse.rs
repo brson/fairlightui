@@ -25,8 +25,8 @@
 //! is unchanged from the hand-written parser it replaces.
 //!
 //! The brace matching recovers: an unclosed `{` still yields its subtree, a
-//! stray `}` is dropped, and both are reported. Nothing above uses that yet —
-//! see §6 of `botdocs/proposal-datalove-syntax.md` — but the tree it hands
+//! stray `}` is dropped, and both are reported. Nothing above uses that yet:
+//! a document that does not parse is refused whole. But the tree it hands
 //! over is the one a half-typed document has.
 
 use bcts as bct;

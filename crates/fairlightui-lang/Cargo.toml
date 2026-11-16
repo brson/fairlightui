@@ -10,8 +10,7 @@ description = "The .fui document language for fairlightui"
 # it matches braces with recovery, and it splits a brace's contents into lines.
 # It has no opinion above that, so the expressions -- which are the core of this
 # language, and which every general-purpose format makes second-class strings
-# with offsets to map back -- stay ours. See
-# `botdocs/proposal-datalove-syntax.md`.
+# with offsets to map back -- stay ours.
 #
 # Nothing older than 0.6.1: an error token used to open its span one byte back from
 # a character it had consumed by width, so any multibyte character outside a

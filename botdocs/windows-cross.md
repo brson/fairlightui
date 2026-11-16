@@ -14,8 +14,15 @@ else, and we reach the GPU through Mesa's d3d12 driver on the GL path; WSLg
 composites through Weston and RDP and implements none of the protocol. Either
 fact alone rules it out, so the Windows plan is unchanged.
 
-Read the last section before investing in any of this: as of wgpu 24 the
-binary you get is still SDR.
+The short version, from the WSL host's shell:
+
+```
+just cross                        # the whole workspace, for Windows
+just view-win doc.fui             # build the viewer and run it, with any of its flags
+```
+
+The binary asks for HDR where the display has headroom; see "The binary asks
+for HDR now" below for what that means and how far it has been checked.
 
 ## On the WSL host
 
@@ -29,8 +36,9 @@ cargo build -p fairlightui-view --target x86_64-pc-windows-gnu
 ```
 
 rustc finds `x86_64-w64-mingw32-gcc` by itself. The C compiler is not
-incidental: `blake3` builds C and is reached by the Windows build, so a target
-without one fails partway through.
+incidental: `blake3` builds C and is reached by the Windows build (through
+rustmax, which the document language's parser depends on), so a target without
+one fails partway through.
 
 Install the `mingw-w64` metapackage rather than picking gcc out of it. The
 binutils half matters as much as the compiler:
@@ -47,7 +55,8 @@ from `binutils-mingw-w64-x86-64`, which the metapackage pulls in and a bare
 
 Nothing in the dependency graph argues for the MSVC ABI. DX12 through
 windows-rs works on gnu, and everything else is pure Rust. `--workspace`
-crosses as well, giving `fairlightui.exe` alongside the viewer.
+crosses as well (`just cross`), giving `fairlightui.exe`, the placeholder
+command-line binary, alongside the viewer.
 
 Two things about the artifact. It is a console subsystem binary, so Windows
 opens a console alongside the window -- which is what you want while the host
@@ -61,6 +70,26 @@ Windows, and `target/` is a path Windows can reach:
 ```
 ./target/x86_64-pc-windows-gnu/debug/fairlightui-view.exe
 ```
+
+`just view-win` is those two steps in one, and passes its arguments through.
+
+**The prelude is a caution here, untested.** Every document is evaluated over
+`uilib/prelude.fui`, which is read from disk: from `FAIRLIGHTUI_PRELUDE` if it
+is set, otherwise from the source tree the language crate was built from, a
+path compiled in with `env!("CARGO_MANIFEST_DIR")`. Cross-built in WSL, that is
+a Linux path (`/home/…/uilib/prelude.fui`), which a Windows process cannot
+open. If a document will not load on Windows, point the variable at the
+prelude with a path Windows can read, and forward it across the interop
+boundary, which passes only the variables `WSLENV` names:
+
+```
+WSLENV=FAIRLIGHTUI_PRELUDE FAIRLIGHTUI_PRELUDE=uilib/prelude.fui just view-win doc.fui
+```
+
+The relative path resolves against the working directory, which interop maps
+to the checkout's `\\wsl.localhost\…` share. The same forwarding applies to
+`FAIRLIGHTUI_DISPLAY` below when it is set in the WSL shell rather than on the
+Windows side.
 
 ## In the sandbox container
 
@@ -137,10 +166,11 @@ name anyway and then reads `link` as an input file.
 
 As of 2026-09-05 the viewer queries the display, picks an extended-linear
 surface where there is headroom worth the bandwidth, drives the transform from
-what it finds, and lifts diffuse white to the user's setting. What has *not*
-happened is anyone looking at it on an HDR panel. `botdocs/hdr-primer.md` §8 has
-the shape of what was built and what is still open; the rest of this section is
-the wgpu-30 background it was built on.
+what it finds, and lifts diffuse white to the user's setting. It has been on
+an HDR panel -- dragging the window onto one is how the HDR path was first
+seen -- but nobody has yet judged whether the result *looks* right.
+`botdocs/hdr-primer.md` §8 has the shape of what was built and what is still
+open; the rest of this section is the wgpu-30 background it was built on.
 
 `--sdr` forces the old path, which is the first thing to reach for if something
 looks wrong: it says whether the fault is the colour or the surface.
@@ -268,5 +298,7 @@ metapackage note above is for; the package set has not been confirmed good on
 that side since. The `lld` and `llvm` package names in the MSVC layer remain
 unchecked, since nothing has needed them.
 
-Nothing here has been run on Windows. The binary is built and well-formed; that
-it starts, opens a window and finds a D3D12 adapter is still untested.
+The viewer has since been run on Windows, far enough to be dragged onto an HDR
+display and show the HDR path (that is the history behind `--display`). No
+test covers it, and nothing has been checked on Windows since the document
+language took over the controls.

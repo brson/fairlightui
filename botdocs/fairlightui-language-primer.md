@@ -18,6 +18,7 @@ cargo run -p fairlightui-view -- uilib/button.fui
 cargo run -p fairlightui-view -- uilib/button.fui --zoom 8
 cargo run -p fairlightui-view -- uilib/button.fui --png out.png   # no display
 cargo run -p fairlightui-view -- uilib/button.fui --dump out.flui
+cargo run -p fairlightui-view -- uilib/button.fui --check     # no window
 ```
 
 | flag | |
@@ -26,10 +27,11 @@ cargo run -p fairlightui-view -- uilib/button.fui --dump out.flui
 | `--size WxH` | open at exactly this size, overriding `--zoom` |
 | `--png FILE` | render one frame, write a PNG, exit |
 | `--dump FILE` | write the scene as a `.flui`, exit |
+| `--check` | load the file and build one frame, print every complaint, and exit non-zero if there was one; no window and no GPU |
 | `--caps` | report the graphics adapters, exit |
 | `--sdr` | present in SDR even where the display offers headroom |
 | `--display SPEC` | open on this monitor: an index, or part of its name |
-| `--display list` | list the displays and exit |
+| `--display list` | list the displays and exit; `--display ?` does the same |
 | `--frames N` | exit cleanly after N frames |
 | `--inspector` | open with the control sidebar: the rig, the shading and the zoom (the default) |
 | `--no-inspector` | open without it, and rescale the scene to the window |
@@ -41,7 +43,12 @@ cargo run -p fairlightui-view -- uilib/button.fui --dump out.flui
 | `-h`, `--help` | the full usage |
 
 `FAIRLIGHTUI_DISPLAY` is the standing preference behind `--display`, and
-`FAIRLIGHTUI_UI_SCALE` behind `--ui-scale`.
+`FAIRLIGHTUI_UI_SCALE` behind `--ui-scale`. A flag the viewer does not know,
+or one missing its value, is an error rather than something skipped.
+
+`--check` is the quick answer to "is this file fine": it prints `FILE: fine`
+and exits 0, or prints each warning and error and exits 1. A warning counts,
+so a file that `--check` passes is one the viewer draws exactly as written.
 
 The window reloads when the mtime of the file, or of any file it uses, moves —
 polled, not watched — so the loop is: save, look. A mistake mid-edit is a
@@ -120,12 +127,17 @@ scene { size = (W, H); … }
 Every document is written over the **prelude**, `uilib/prelude.fui`: its
 materials, its theme, its palette and its rig are what a document starts from
 (§5, §6, §8). It is a file like this one, found at `FAIRLIGHTUI_PRELUDE` or in
-the source tree, and editing it reloads whatever is open.
+the source tree, and editing it reloads whatever is open. A prelude holds
+`materials`, `theme`, `palette` and `lighting` and nothing else, its
+`lighting` gives every field of the rig, and it is evaluated once at load, so
+nothing in it may read the model or the clock.
 
-A second `scene` is an error. A repeated `lighting`, `materials`, `palette`,
-`theme`, `model` or `props` block **merges** into the first, and a name written
-twice takes the last — so a document may set a few rig fields near what they
-affect and the rest at the top, and the two are one rig.
+A second `scene` is an error, and so is anything else at the top level: a
+`for`, an `if` or a bare property goes inside the scene. A repeated `lighting`,
+`materials`, `palette`, `theme`, `model` or `props` block **merges** into the
+first, and a name written twice takes the last — so a document may set a few
+rig fields near what they affect and the rest at the top, and the two are one
+rig.
 
 Order does not matter to the parser, but the evaluator has one: `materials`
 resolves once at load, then `model`'s initial values, then `theme`, then
@@ -184,12 +196,16 @@ level, inside every kind of brace. Nothing is separated by adjacency, so
 
 ## 3. Elements
 
-Four structural elements, which are the layout modes. Any of them can paint, so
-a panel and a layout box are the same thing:
+Three structural elements, which are the layout modes. Any of them can paint,
+so a panel and a layout box are the same thing:
 
 ```text
-row     column     stack     scene
+row     column     stack
 ```
+
+`scene` is laid out as a `stack` and paints like one, but it is the root
+block rather than an element: there is one, at the top level, and it cannot
+be nested.
 
 Three drawing leaves:
 
@@ -263,17 +279,29 @@ its own short list.
 
 | property | takes | notes |
 | --- | --- | --- |
+| `w`, `h` | a length | unsaid, the layout decides |
 | `size` | one or two lengths | `size = 40px` is a square; on a `text` it is the type size, never the box |
+| `min_w` `min_h` `max_w` `max_h` | a length | bounds on what the layout decides |
 | `at` | `(x, y)` | absolute, from the parent's top left |
 | `pin` | 1, 2 or 4 lengths | absolute on all four edges: `pin = 0px` fills the parent |
 | `pin_x` | `(left, right)` | absolute horizontally only |
-| `padding`, `margin` | 1, 2 or 4 lengths | `(8px, 4px)` is x then y |
-| `align` | `stretch` `start` `center` `end` | across the axis; on a `text` it is `left` `center` `right` for the glyphs |
-| `justify` | `start` `center` `end` `space_between` | along the axis |
+| `padding`, `margin` | 1, 2 or 4 lengths | `(8px, 4px)` is x then y; four are left, top, right, bottom |
+| `gap` | a length | between children along the axis, default 0px |
+| `align` | `stretch` `start` `center` `end` | across the axis, default `stretch`; on a `text` it is `left` `center` `right` for the glyphs |
+| `justify` | `start` `center` `end` `space_between` | along the axis, default `start` |
+| `grow`, `shrink` | a bare number | a share of the line's leftover space, and of its overflow given back; both default to 0, so nothing shrinks unless it says so |
+| `wrap` | flag | a `row` or `column` whose children do not fit starts a new line; on a `text`, see below |
+| `aspect` | a bare number | width over height, fixed |
+| `square` | flag | `aspect = 1` |
+| `place_x`, `place_y` | a bare number | where the box's centre goes along that axis, as a fraction of the parent, kept inside it: `place_x = 1` puts the right edge flush |
+| `clip` | flag | cuts what is inside off at this box's edge |
+| `visible` | bool | default `true` |
+| `finish` | a finish | what the box is painted with (§5); unsaid, a box paints nothing |
 | `radius` | a length, or four | one for every corner, or four going round from the top left: `(12px, 2px, 12px, 2px)` |
 | `border` | `(width, finish)` | |
+| `elevation`, `profile` | a length; a profile | relief (§7) |
 | `dim` | 0..1 | turns a whole subtree down, diffuse and specular and emission together, and multiplies down the tree. Greying out is `dim = 0.4`, never a paler colour |
-| `visible` | bool | |
+| `role` `label` `id` `bind` `travel` `wheel` `strokable` | | what a control is and how it is driven (§9) |
 
 **A length writes its unit.** `w = 200px`, never `w = 200`; `pct` is a fraction
 of the parent's inner box, and only `w`, `h`, a box's `size`, the four `min_`
@@ -287,9 +315,9 @@ error naming the property, and a unit in a bare-number position — `grow = 1px`
 | element | its own properties |
 | --- | --- |
 | `row`, `column`, `stack` | `value`, `alt_value`: a click's payloads, which make a box a button (§9) |
-| `text` | `content`; `size` (type, default 12px), `weight` (400; anywhere from 100 to 900, mono stopping at 700), `tracking` (0px), `align` (`left` `center` `right`, default `left`), `valign` (`top` `center` `bottom`, default `top`), `face` (`sans` `mono` `emoji`, default `sans`; emoji fall back from either text face on their own), `wrap` (flag, default off: one line), `lines` (a whole number; caps wrapped lines, ends the last in an ellipsis, and wraps on its own), `overflow` (`clip` or `elide`: what is cut where the text does not fit; unsaid, a text capped by `lines` elides and any other clips) |
-| `path` | `d`, `fill`, `stroke = (width, finish)`, `cap` (`butt` `round` `square`, default `butt`). Needs a fill, a stroke, or both |
-| `columns` | `data` |
+| `text` | `content` (required; a string, though a bare name or a number reads as its own text); `size` (type, default 12px), `weight` (400; anywhere from 100 to 900, mono stopping at 700), `tracking` (0px), `align` (`left` `center` `right`, default `left`), `valign` (`top` `center` `bottom`, default `top`), `face` (`sans` `mono` `emoji`, default `sans`; emoji fall back from either text face on their own), `wrap` (flag, default off: one line), `lines` (a whole number, 1 or more; caps wrapped lines, ends the last in an ellipsis, and wraps on its own), `overflow` (`clip` or `elide`: what is cut where the text does not fit; unsaid, a text capped by `lines` elides and any other clips) |
+| `path` | `d` (required), `fill`, `stroke = (width, finish)`, `cap` (`butt` `round` `square`, default `butt`). Needs a fill, a stroke, or both |
+| `columns` | `data` (required) |
 | `icon` | `name` (required: one of the Lucide icons, `"rocket"`; a name it does not know is an error that suggests the nearest), `size` (24px, the square it fills), `weight` (the line: a bare number is units of the icon's 24-unit grid, Lucide's own is `2`, and a length is pixels whatever the size, `1.5px`), `finish`, `elevation`, `profile`, `dim` |
 
 `path`'s `d` is an SVG-ish string in a normalized 0-to-1 viewbox mapped onto the
@@ -313,11 +341,11 @@ costs most of a 60 Hz budget.
 | length | `200px`, `50pct` |
 | decibels | `-36db` |
 | angle | `55deg`, `1.5rad` |
-| string | `"ATK"`, `"{model.gain} dB"` — `{}` interpolates an expression; `\n`, `\t`, and `\u{301}` for a character by its code point, which is how a combining mark, a joiner or a variation selector is written so it can be read |
+| string | `"ATK"`, `"{model.gain} dB"` — `{}` interpolates an expression; `\n`, `\t`, and `\u{301}` for a character by its code point, which is how a combining mark, a joiner or a variation selector is written so it can be read; a backslash before anything else writes that character, so `\"`, `\\` and `\{` |
 | bool | `true`, `false` |
 | colour | `#3f3f3f` |
 | range | `0.01 .. 200`, `-36db .. 36db` |
-| list | `[1, 2, 3]`, `(40px, 40px)` |
+| list | `[1, 2, 3]`, `(40px, 40px)`; a parenthesis holding one value is only grouping |
 | record | `{ label = "ATK", unit = "ms" }` |
 | name | `dome`, `own`, `center`, `matte_plastic`, `input` |
 
@@ -334,9 +362,12 @@ measurement over a bare number keeps its unit, so `(i + 1) / 4` stays bare and
 measurement is an inverse of it, and `20px / 4deg` is nothing at all.
 
 Operators, loosest first: `..`, then `or`, then `and`, then `==` `!=` `.<` `<=`
-`.>` `>=`, then `+` `-`, then `*` `/`, then unary `-` and `not`. `+` on two
-strings concatenates; `*` between an emitter and a number scales the emitter's
-drive.
+`.>` `>=`, then `+` `-`, then `*` `/`, then unary `-` and `not`, then `.field`
+and `[index]`. `and` and `or` take booleans and short-circuit; `==` and `!=`
+compare values of any kind. `+` on two strings concatenates. `*` between a
+colour and a number scales the colour, which is how a light is written from a
+hue, `#4fc3f7 * 6`; between a finish and a number it scales the finish's
+emission and nothing else (§5).
 
 `.<` and `.>` are the two that look odd. A bare `<` opens a bracket to the
 brace matcher and would swallow the rest of the file, so the dot is the escape;
@@ -346,7 +377,11 @@ brace matcher and would swallow the rest of the file, so the dot is the escape;
 
 **The functions, and this list is closed:** `lerp` `clamp` `min` `max` `abs`
 `floor` `round` `sin` `cos` `sqrt` `format` `fixed` `signed` `fill`. All are
-arity-checked. `fill(0, 100)` is a list of a hundred zeros,
+arity-checked. `lerp(a, b, f)` is `a + (b - a) * f`, `clamp(v, lo, hi)`,
+`min(a, b)` and `max(a, b)` take numbers, and `abs`, `floor`, `round` and
+`sqrt` take one; each but `sqrt` gives back the unit its arguments were in, so
+`lerp(-180deg, 180deg, model.az)` is an angle, and `sin`, `cos` and `sqrt`
+give a bare number. `fill(0, 100)` is a list of a hundred zeros,
 which is how a grid's worth of state is declared; the count is a whole number.
 `format` is variadic and concatenates its arguments' display forms, which are
 as short as they can be: `12.0` is `12`. `fixed(v, places)` writes a number
@@ -442,9 +477,10 @@ block is what says which roles exist and what they look like.
 Those seven, and nothing else resolves. They are exactly the roles the
 components in `uilib/` ask for: a colour only a document uses, a second
 indicator hue or a metal, belongs in that document's `palette`, and a control
-lit in something other than the accent is handed it, `accent = warning`. An entry's terms are readable —
-`theme.knob_surface.albedo` is the colour without the anodising — which is how
-one colour is worn by several materials.
+lit in something other than the accent is handed it, `accent = warning`. An
+entry's colours are readable — `theme.knob_surface.albedo` is the colour
+without the anodising, and `.emission` is the lamp — which is how one colour is
+worn by several materials. Its `material` is not readable back.
 
 `palette` names your own finishes:
 
@@ -528,9 +564,10 @@ it is: a named value in a table.
 
 **A name already in the table is replaced where it stands**, so
 `matte_plastic = { … }` restyles every surface made of matte plastic, the
-theme's included. Two files of one document both defining a name is refused,
-since one table serves the whole scene; the prelude is the exception, being
-the thing replaced.
+theme's included. Two files of one document both defining a name is
+reported, and the one loaded first, the document before its components, is
+used, since one table serves the whole scene; the prelude is the exception,
+being the thing replaced.
 
 The fields are `roughness`, `metallic`, `specular`, `anisotropy` and `grain`,
 and nothing else. Defaults for an entry you declare are roughness 0.5, metallic
@@ -551,10 +588,10 @@ elevation = 4px; profile = dome
 ```
 
 `profile` is `flat`, `dome`, `dome(angle)`, `bevel(width)` or `groove(width)`,
-and that is the whole list. **Sign lives on `elevation`, not on the profile**: a
-bevel with a negative elevation is a recess. The house elevations are 1px for a
-panel, toolbar or button, 4px for a knob, -1px for a meter inset, -0.5px for a
-track.
+and that is the whole list. **Sign lives on `elevation`, not on the profile**:
+a bevel with a negative elevation is a recess. The house elevations, as
+`uilib/` uses them, are 1px for a panel, bar or button, 4px for a knob, -1px
+for an inset panel, and -0.5px for a meter or a slider's track.
 
 ### A dome's rim
 
@@ -591,7 +628,7 @@ middle.
 an edge.** A dome and a bevel beside each other are two slopes, `dome`'s rim and
 `elevation/width`, and if one of them is past the terminator and the other is
 not you get a dark ring against a light one. Matching them is arithmetic, and
-`dome(angle)` is the half of it that was not expressible before.
+`dome(angle)` is the half of it that plain `dome` cannot say.
 
 **`elevation` is always relative to the parent, profile or no profile.** It
 accumulates down the tree, and a profile ramps between the parent's plane and
@@ -636,8 +673,8 @@ line were not there.
 | `key_azimuth` | `-15deg` | clockwise from the top; 0 lights from above, 90 from the right |
 | `key_elevation` | `55deg` | 90 is head-on and flattens every bevel; low angles rake |
 | `key_intensity` | `1.0509038` | irradiance from the key at a surface facing it squarely |
-| `key_softness` | `30deg` | how large the key looks; a shadow's edge blurs by this much per pixel of distance from what casts it, 0 is a point light |
-| `shadow_strength` | `0.4` | how dark the key's shadows are, 0 to 1; 1 leaves a shadow only the ambient |
+| `key_softness` | `30deg` | the angle the key subtends; a shadow's edge blurs in proportion to its distance from what casts it, and 0 is a point light with a hard edge everywhere |
+| `shadow_strength` | `0.4` | how dark the key's shadows are, 0 to 1; 0 turns them off and 1 leaves a shadow only the ambient |
 | `ambient` | `0.14` | uniform from every direction, so a surface facing away is not black |
 | `exposure` | `1.0` | overall gain after shading, the equivalent of a camera stop |
 | `specular` | `1.0` | multiplier on the material's own sheen; 0 leaves only diffuse |
@@ -650,16 +687,18 @@ line were not there.
 | `normalize` | *off* | see below |
 
 The block starts from the prelude's, which gives every field, and overrides
-what it names, so a document that omits `lighting` entirely gets the studio
-rig the prelude spells out. `normalize` is the
-exception: it is an instruction rather than a value, and it happens only if you
-write it.
+what it names, so a document that omits `lighting` entirely gets the studio rig
+the prelude spells out. That rig is normalized as written, so it leaves
+`normalize` out: under it a flat surface facing the viewer returns its albedo,
+`key_intensity * sin(key_elevation) + ambient` being 1 to within a tenth of a
+percent. `normalize` is the exception to the defaults: it is an instruction
+rather than a value, and it happens only if you write it.
 
-**A step casts a shadow as long as it is tall**: `h / tan(key_elevation)`, so
-an 8px plate under a 30-degree key throws one about 14px long. Its edge is
-crisp where the step meets the floor and blurs with distance from it, by
-`key_softness`, so a taller step's shadow is both longer and softer. The
-shadow darkens the key and nothing else, by `shadow_strength`.
+**A step casts a shadow `h / tan(key_elevation)` long**, so an 8px plate under
+the studio's 55-degree key throws one about 6px long, and under a 30-degree key
+about 14px. Its edge is crisp where the step meets the floor and blurs with
+distance from it, by `key_softness`, so a taller step's shadow is both longer
+and softer. The shadow darkens the key and nothing else, by `shadow_strength`.
 
 **Ambient occlusion darkens the ambient light and nothing else**, by how far a
 point sits below the average height around it, measured from `ao_radius` out
@@ -679,12 +718,12 @@ lighting {
 }
 ```
 
-`normalize` rebalances the key against the ambient so a flat surface returns its
-albedo whatever the two are. That is what a fixed rig wants and exactly what a
-switchable one must not do — switch the key off under a normalized rig and the
-ambient scales up to take over the exposure, so the frame holds its brightness
-and the demonstration says nothing. A document that wants to *show* what a layer
-contributes leaves `normalize` out.
+`normalize` scales the key and the ambient together, keeping their ratio, so a
+flat surface returns its albedo whatever the two are. That is what a fixed rig
+wants and exactly what a switchable one must not do — switch the key off under
+a normalized rig and the ambient scales up to take over the exposure, so the
+frame holds its brightness and the demonstration says nothing. A document that
+wants to *show* what a layer contributes leaves `normalize` out.
 
 ---
 
@@ -769,7 +808,7 @@ readable, still settable by a host, still announced, but the pointer will not
 drag it. That is what a numeric readout is.
 
 A box that writes `value` instead is a button assembled by hand, and `value`
-is its payload exactly as it is a `button`'s: a click writes it to the bound
+is its payload exactly as it is `button.fui`'s: a click writes it to the bound
 slot. Since the payload is an expression, it may read the slot it writes,
 which is how one click steps a cell around three states:
 
@@ -785,8 +824,10 @@ stack {
 because a box draws whatever its own `finish` says and can read the slot
 for that itself.
 
-`alt_value` is the payload a right click writes, on a box or a `button`, and a
-control without one ignores the right click. A nonogram cell is both: the left
+`alt_value` is the payload a right click writes, and a control without one
+ignores the right click. Only a `row`, `column` or `stack` takes either; no
+component in `uilib/` passes `alt_value` through, so a right-clickable control
+is assembled by hand. A nonogram cell is both: the left
 button toggles a fill and the right a mark, and either replaces the other.
 
 ```fui
@@ -825,8 +866,9 @@ by a host that does not is never pressed. Inside a component the ids are the
 instance's, as everywhere else: `button.fui`'s `hit` asks about `fresh/hit`.
 
 **The roles, in full:** `none` `group` `label` `button` `knob` `slider` `meter`
-`checkbox` `text_field` `scroll_area` `list` `list_item`. The last five are
-accessibility vocabulary that no widget builds yet.
+`checkbox` `text_field` `scroll_area` `list` `list_item`, and `none` is the
+default. The last five are accessibility vocabulary that no component in
+`uilib/` uses yet.
 
 ---
 
@@ -882,10 +924,11 @@ separator.
 **A component takes placement and its props, and no other properties.**
 `lib_panel { w = 200px }` places it, which is how the compressor's two side
 panels are sized; `lib_panel { finish = … }` is reported, since what a panel is
-made of is the panel's business and `inset` is the only choice it offers.
-`padding`, `gap`, `align` and `justify` are how a component lays out its own
-children, and are not a caller's either: a `lib_panel`'s body is one `column`
-pinned to its edges, padded and spaced as it likes.
+made of is the panel's business and `inset` and `clip` are the choices it
+offers. `padding`, `gap`, `align` and `justify` are how a component lays out
+its own children, and are not a caller's either unless the component declares
+them as props, as `cell.fui` and `bar.fui` do: a `lib_panel`'s body is
+usually one `column` pinned to its edges, padded and spaced as it likes.
 
 **A `stack` is not sized by what is in it.** It lays its children over its own
 box, each where its own `pin` or `at` puts it, filling the box if it says
@@ -903,13 +946,12 @@ it, at `align = center`, does not stretch it".
 **A property written twice is read once**, and the first is the one that counts.
 Both are underlined, one as the one that is read and one as the one that is
 discarded. This is the mistake an edit made by copying a line down the page
-produces, and nothing said so until it was pointed at.
+produces.
 
 **An `else` goes on the same line as the `}` it follows.** A newline before it
-ends the `if`, and `else` on its own line is not a member of anything — it is
-its own diagnostic now, "an `else` continues the `if` above it", rather than an
-element by that name whose body was dropped. It is a parse error, so the window
-keeps the last good picture until it is moved.
+ends the `if`, and `else` on its own line is not a member of anything: it is
+reported as "an `else` continues the `if` above it". It is a parse error, so
+the window keeps the last good picture until it is moved.
 
 **Content past the declared viewport is lost.** A scene's `size` is what the
 host opens at; a row hanging twelve pixels off the bottom is gone, not scrolled
@@ -940,9 +982,9 @@ reach the property that interprets them. A misspelled `let` name therefore
 surfaces as "no material named `anodissed`" or as a wrong-kind error at the
 property, not as "no such variable".
 
-The asymmetry that used to leave is gone: a name that reaches `material` and a
-name that reaches a length are both reported and both drawn past. If a surface
-looks wrong and nothing stopped, read the warnings — there will be one.
+A name that reaches `material` and a name that reaches a length are both
+reported and both drawn past. If a surface looks wrong and nothing stopped,
+read the warnings — there will be one.
 
 ---
 
@@ -988,9 +1030,9 @@ almost nothing reaches the frame:
 | a colour out of range, a material that is not in the table | the repaired value; the element is whole |
 | a property that will not read, a name the element does not have | the element without it, at its default |
 | a rig field or a material field that will not read | the frame lit as though the line were not there |
-| a `text` with no `content`, a `path` with no `d`, an element nobody knows, a property whose *expression* will not evaluate, a component instance with state of its own and no `id` | a placeholder in its place: a dark red recess, in the element's own box, routing nothing |
+| a `text` with no `content`, a `path` with no `d`, a bound element with no `id`, an element nobody knows, a property whose *expression* will not evaluate, a component instance with state of its own and no `id` | a placeholder in its place: a dark red recess, in the element's own box, routing nothing |
 | a `let`, an `if` or a `for` that will not evaluate | that item and nothing else: no binding, neither arm, no repetitions |
-| the file will not parse, or has no `scene`, or the scene's own `size` will not evaluate, or a model slot's initial value will not, or a `use` names a file that is missing, uses itself, or takes a built-in's name | the last good picture |
+| the file will not parse, or has no `scene`, or the scene's own `size` will not evaluate, or a model slot's initial value will not, or a `use` names a file that is missing, uses itself, has no `scene`, takes a built-in's name or an alias already used, or a component declares a prop with a placement name | the last good picture |
 
 The placeholder is marked, and deliberately: a box that merely lost its `radius`
 is still a box, but an element that is *not there* has nothing else on screen to
@@ -1006,8 +1048,10 @@ above repairs, and report all of it rather than the first. The document tests
 use them; the viewer does not. Without it, making local mistakes into warnings
 would mean a test suite that no longer catches anything.
 
-If you want the strict reading of a file you are editing, `open_strict` is
-what it is for, though the viewer has no flag for it — the default is
+The viewer's `--check` is the nearest thing to it from the command line: it
+loads the file the way the viewer does and builds one frame, but prints every
+warning as well as any error and exits non-zero if there was either, so a
+file it passes is one nothing was repaired in. The window itself is
 deliberately the other way, because a frame missing a property is a better
 answer than a frame from thirty seconds ago.
 
@@ -1032,9 +1076,12 @@ scene {
 
 `use` goes at the top level. The path is relative to the file that says it,
 and the name after `as` is the element. A name a built-in already has is
-refused, so replacing `button` is a change somebody made on purpose. Each file
-is loaded once however many files use it, and a file that ends up using
-itself is refused with the chain that does it.
+refused, so `use "…" as text` is an error rather than a quiet replacement, and
+so is one alias written twice in a file. The file used must have a `scene`,
+since that is what an instance draws. Each file is loaded once however many
+files use it, and a file that ends up using itself is refused with the chain
+that does it. The uilib components are conventionally used as `lib_` and
+their file's name, `lib_knob`, but the alias is the caller's choice.
 
 **The interface is two blocks.** `props` holds values and `model` holds
 places:
@@ -1164,26 +1211,39 @@ change is heard, so a button that means "again" counts its presses:
 `value = model.fresh + 1`. A controller is not told of a value it wrote
 itself, and what it writes in answer is delivered in turn, round by round,
 until nothing changes. Controllers that keep answering each other are a bug,
-and panic after 32 rounds naming the slots. See
-`botdocs/proposal-components.md` for the details.
+and panic after 32 rounds naming the slots.
+
+### What `uilib/` holds
 
 `uilib/` is where shared components live, and it is where the controls are:
-there are none built in. Each that stands in for one of the Rust widgets is
-held to it by `crates/fairlightui-lang/tests/uilib.rs`, which builds both and
-compares what they draw and what they announce: `button.fui`, `switch.fui`,
-`slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui`,
-`stereo_meter.fui`, `panel.fui` and `heading.fui`. The bound slot is `slot`,
-as any component's is; a knob's size is `diameter` and a heading's type size
-`type_size`, since `size` is the caller's; and none takes `scale`. The control
-inside each is `hit`, so a slider placed as `atk` is pressed as `atk/hit`.
-`panel.fui` is a raised plate, or a recess when `inset`, holding its caller's
-body; `heading.fui` a bold centred line, `content`.
-`cell.fui`, a caption over an inset panel of whatever the caller puts in it,
-stands in for no widget, and is held to the `cell` the Rust showcase built; its
-contents go down a column or, `across`, along a row, with `pad`, `gap`,
-`align` and `justify` for that box. `bar.fui` is a raised row, which is what a
-tab row and a toolbar are; it is as tall as what it holds plus its padding, so
-its caller gives it no height.
+there are none built in. Each is held to a snapshot of what it draws and what
+it announces by `crates/fairlightui-lang/tests/uilib.rs`, so a control that
+changes how it looks changes there on purpose.
+
+A control's bound slot is `slot`, as any component's is, and holds 0 to 1
+where it is continuous; a `range` only labels it. The control inside each is
+`hit`, so a slider placed as `atk` is pressed as `atk/hit`. A knob's size is
+`diameter` and a heading's type size `type_size`, since `size` is the
+caller's. The meters are not controls: they take a value, `level =
+model.left`, rather than a place.
+
+| component | props, with their defaults | model | |
+| --- | --- | --- | --- |
+| `button.fui` | `label = "OK"`, `value = 1`, `active = model.slot == value` | `slot = 0` | 60x28; a click writes `value` to `slot`, lit in `theme.accent * 0.35` while `active`, and sits below the panel while held |
+| `switch.fui` | `label = "ON"`, `value = true`, `active = model.slot == value` | `slot = false` | 58x20; a button's shape lit at a quarter of a button's strength, for "this is switched on" |
+| `knob.fui` | `label = "GAIN"`, `accent = theme.accent`, `diameter = 100px`, `range = 0 .. 1` | `slot = 0.5` | a domed body with a pointer, a signed dB readout above and the label below; 200px of vertical travel for the whole range, and 1.28 times `diameter` wide |
+| `slider.fui` | `label = "ATK"`, `unit = ""`, `range = 0 .. 1`, `steps = 0` | `slot = 0.3` | label, track and readout in a row; fills the width it is given, 18px tall |
+| `stacked_slider.fui` | `label = "LEVEL"`, `unit = ""`, `range = 0 .. 1` | `slot = 0.3` | the label and readout on a line of their own above the track, for a narrow column; 23px tall |
+| `response_slider.fui` | none | `slot = 0.5` | a FAST-to-SLOW track with five detent dots, `dot[0]` to `dot[4]`; 40px tall |
+| `meter.fui` | `accent = theme.accent`, `level = 0.6`, `top_down = false`, `width = 24px` | none | a sunk track lit `level` of the way up it, or down it if `top_down`; as tall as its caller makes it |
+| `stereo_meter.fui` | `label = "IN"`, `accent = theme.accent`, `left = 0.6`, `right = 0.5`, `top_down = false`, `marks = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]` | none | two `meter.fui`s with each mark's `text` centred `at` of the way down between them, and the label below |
+| `panel.fui` | `inset = false`, `clip = false` | none | a raised plate in `theme.bg_panel`, or a recess when `inset`, with its caller's body stacked over it; no size of its own |
+| `heading.fui` | `content = "HEADING"`, `type_size = 9px`, `tracking = 1px`, `finish = theme.text_label` | none | a bold line centred across whatever width it is given |
+| `cell.fui` | `caption = "CELL"`, `across = false`, `pad = 8px`, `gap = 6px`, `align = stretch`, `justify = start` | none | a caption over an inset panel whose contents go down a column or, `across`, along a row, padded `pad`; no width of its own |
+| `bar.fui` | `gap = 5px`, `align = center` | none | a raised row padded 5px, which is what a tab row and a toolbar are; as tall as what it holds, so its caller gives it no height |
+
+Every one of them opens in the viewer on its own, which is how one is looked
+at while it is edited.
 
 ---
 
@@ -1200,8 +1260,8 @@ Components are files and only files: there is no way to define a small one
 inside the document that uses it. A `for` has no keys, so an instance's id and
 state follow its index, and a list that reorders moves state between the
 instances it builds. Material names are not namespaced, so two components
-cannot both define one. See `botdocs/proposal-components.md` for these and for
-what else is not done yet.
+cannot both define one. What else is not done yet is listed at the end of
+`botdocs/fairlightui-progress.md`.
 
 ---
 
@@ -1216,16 +1276,21 @@ what else is not done yet.
   arithmetic on `at` and `size`; `fairlightui-view/examples/tiles.rs` measures
   what it costs.
 
-The first three are parsed, evaluated, laid out and driven with synthetic
-gestures by `crates/fairlightui-lang/tests/documents.rs`, so they are also the
-answer to "is this still valid syntax".
+`swatches.fui` and `compressor.fui`, with the showcase below, are parsed,
+evaluated, laid out and driven with synthetic gestures by
+`crates/fairlightui-lang/tests/documents.rs`, so they are also the answer to
+"is this still valid syntax"; for any other file, `--check` is.
 
-`uilib/` holds the prelude and the shared components. `button.fui`,
-`switch.fui`, `slider.fui`, `response_slider.fui`, `knob.fui`, `meter.fui`,
-`stereo_meter.fui`, `panel.fui` and `heading.fui` are the controls, held to the
-Rust widgets they replaced by `tests/uilib.rs`; `cell.fui` and `bar.fui` are
-the captioned group and the raised row the showcase and the typography example
-are built from. Each opens in the viewer on its own.
+`uilib/` holds the prelude and the shared components of §13; each opens in
+the viewer on its own.
+
+`swatches/` at the top of the repository holds three sheets for looking at
+the library rather than at an example: `library.fui` is every uilib component
+and every material and theme role of the prelude as it stands, with no rig or
+theme of its own, so an edit to the prelude or to a component shows there on
+save; `controls.fui` is the buttons and switches under a rig and a theme
+written out in full; and `elevation.fui` is one plate raised and sunk by 2 to
+8 pixels.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that
@@ -1234,9 +1299,18 @@ drives the fourteen numeric lighting fields from sliders. Its groups are
 model by the Rust beside it, which is all of the example that is Rust.
 
 `crates/fairlightui-view/examples/nonogram/` is the worked example of
-everything since: `nonogram.fui` uses `button.fui` and the components
-`setting.fui`, `choice.fui` and `board.fui`, which uses `clue.fui`, and replaces
-the whole theme in a `theme` block. `board.fui` is a grid of hand-assembled
+components with state and Rust behind them: `nonogram.fui` uses `button.fui`
+and `heading.fui` and the components `setting.fui`, `choice.fui` and
+`board.fui`, which uses `clue.fui`, and replaces the whole theme in a `theme`
+block. `board.fui` is a grid of hand-assembled
 buttons bound to the elements of one list, stroked and right-clicked, with
 `in` and `out` slots and a Rust controller, `Board` in `main.rs`, behind it.
 `cargo run -p fairlightui-view --example nonogram` runs it.
+
+The other examples in `crates/fairlightui-view/examples/`, each run with
+`cargo run -p fairlightui-view --example NAME`: `mixer` is four channel
+strips and a master bus whose levels the Rust beside it writes into the
+model; `typography` is everything the toolkit does with text, on four pages;
+and `glyphs` is every Lucide icon and Twemoji emoji, a page at a time, in
+several finishes.
+

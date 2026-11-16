@@ -1,5 +1,5 @@
 // A slider with its name and readout on a line of their own above the track,
-// the one the Rust `stacked_slider` widget builds.
+// for a narrow column.
 //
 //     use "../uilib/stacked_slider.fui" as lib_stacked_slider
 //     lib_stacked_slider { id = bloom; slot = model.bloom; label = "BLOOM THRESHOLD"; range = 0 .. 4; unit = "x" }
@@ -32,7 +32,7 @@ scene {
     row {
       h = 9px; gap = 4px; align = center
 
-      // The default material, as the widget's labels are.
+      // The default material, as every label is.
       text {
         content = label; grow = 1; shrink = 1; size = 7px; weight = 700
         tracking = 0.4px; valign = center; overflow = elide

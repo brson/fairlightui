@@ -1,5 +1,5 @@
-// The detented response slider, the one the `response_slider` element builds
-// in Rust: a short track from FAST to SLOW with five detent dots along it.
+// The detented response slider: a short track from FAST to SLOW with five
+// detent dots along it.
 //
 //     use "../uilib/response_slider.fui" as lib_response_slider
 //     lib_response_slider { id = resp; slot = model.response }
