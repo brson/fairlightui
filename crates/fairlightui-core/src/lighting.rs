@@ -231,7 +231,7 @@ impl Lighting {
     pub const STUDIO: Lighting = Lighting {
         key_azimuth_deg: -15.0,
         key_elevation_deg: 55.0,
-        key_intensity: 1.0509038,
+        key_intensity: 1.0498662,
         key_softness_deg: 30.0,
         shadow_strength: 0.4,
         ambient: 0.14,
@@ -475,7 +475,10 @@ mod tests {
         // made of, so a rendered swatch reads a little lighter than authored:
         // a level or two on a light colour, and more on a dark one, because the
         // sheen is additive rather than proportional.
-        assert!(close(Lighting::STUDIO.flat_irradiance(), 1.0));
+        // To f32 precision rather than `close`'s 1e-3, which passes a key
+        // 0.1% hot.
+        let flat = Lighting::STUDIO.flat_irradiance();
+        assert!((flat - 1.0).abs() < 1e-6, "{flat}");
         let sheen = flat_specular(&Material::default(), &Lighting::STUDIO);
         assert!(sheen > 0.0 && sheen < 0.02, "sheen out of the expected range: {sheen}");
 

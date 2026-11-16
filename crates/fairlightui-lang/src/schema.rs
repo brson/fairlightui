@@ -483,7 +483,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
 pub const LIGHTING: &[PropSpec] = &[
     prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-15.0, Unit::Deg)),
     prop(Prop::KeyElevation, Want::Angle, Default_::Angle(55.0, Unit::Deg)),
-    prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0509038)),
+    prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0498662)),
     prop(Prop::KeySoftness, Want::Angle, Default_::Angle(30.0, Unit::Deg)),
     prop(Prop::ShadowStrength, Want::Ratio, Default_::Ratio(0.4)),
     prop(Prop::Ambient, Want::Ratio, Default_::Ratio(0.14)),
@@ -522,16 +522,43 @@ pub const FINISH: &[PropSpec] = &[
 /// The scene, which is a block rather than an element and has a vocabulary
 /// all the same.
 ///
-/// It lays out and it paints, so it reads what a `stack` reads bar the two a
-/// root has nowhere to put: it is not a rounded rect, and nothing routes a
-/// gesture to it. `size` is required, being the viewport the host opens at.
-///
-/// Nothing checked this bag at all before it was written down -- the primer's
-/// "a typo on the `scene` block is silent", which was true because `unused`
-/// was never called on it.
+/// It lays out its children and it paints, so it reads what a `stack` reads
+/// bar what a root has nowhere to put. It fills the viewport, so nothing
+/// sizes or places it among siblings it does not have; it is not a rounded
+/// rect; it is always shown; and nothing routes a gesture to it or announces
+/// it. `dim` it keeps, turning the whole picture down. `size` is required, being the viewport the host opens at.
 pub const SCENE: ElementSpec = ElementSpec {
     name: "scene",
-    reads: Reads::Without(&[]),
+    reads: Reads::Without(&[
+        Prop::W,
+        Prop::H,
+        Prop::MinW,
+        Prop::MinH,
+        Prop::MaxW,
+        Prop::MaxH,
+        Prop::At,
+        Prop::Pin,
+        Prop::PinX,
+        Prop::Margin,
+        Prop::Grow,
+        Prop::Shrink,
+        Prop::Aspect,
+        Prop::Square,
+        Prop::PlaceX,
+        Prop::PlaceY,
+        Prop::Visible,
+        Prop::Radius,
+        Prop::Border,
+        Prop::Role,
+        Prop::Label,
+        Prop::Readout,
+        Prop::Steps,
+        Prop::Travel,
+        Prop::Wheel,
+        Prop::Strokable,
+        Prop::Id,
+        Prop::Bind,
+    ]),
     own: &[],
     overrides: &[prop(Prop::Size, Want::Pair, Default_::Required { say: "declares its `size`", because: "`scene { size = (840px, 340px) }`" })],
 };

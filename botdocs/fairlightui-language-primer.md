@@ -205,7 +205,9 @@ row     column     stack
 
 `scene` is laid out as a `stack` and paints like one, but it is the root
 block rather than an element: there is one, at the top level, and it cannot
-be nested.
+be nested. It fills the viewport, so it takes `size` and how it lays out its
+children (`padding`, `gap`, `align`, `justify`, `wrap`, `clip`), its
+`finish`, `elevation`, `profile` and `dim`, and reports anything else.
 
 Three drawing leaves:
 
@@ -542,7 +544,10 @@ every name the table has.
 
 **A metal has no diffuse term.** For a `metallic = 1` material the node's
 colour *is* its specular reflectance, so a dark albedo on a metal comes out
-near black. Metals want a light colour, near the 0.9 ceiling. The showcase's
+near black. Metals want a light colour, near the 0.9 ceiling, and one whose
+brightest channel is below 0.5 in linear light (about `#bcbcbc`) is reported,
+since no metal reflects that little. A dark metallic look is a coating, which
+is a dielectric: `anodised_aluminium`, or a material with `metallic = 0`. The showcase's
 `materials` block has a set of them -- cast, bare, polished, brushed and
 turned -- to copy from.
 
@@ -672,7 +677,7 @@ line were not there.
 | --- | --- | --- |
 | `key_azimuth` | `-15deg` | clockwise from the top; 0 lights from above, 90 from the right |
 | `key_elevation` | `55deg` | 90 is head-on and flattens every bevel; low angles rake |
-| `key_intensity` | `1.0509038` | irradiance from the key at a surface facing it squarely |
+| `key_intensity` | `1.0498662` | irradiance from the key at a surface facing it squarely |
 | `key_softness` | `30deg` | the angle the key subtends; a shadow's edge blurs in proportion to its distance from what casts it, and 0 is a point light with a hard edge everywhere |
 | `shadow_strength` | `0.4` | how dark the key's shadows are, 0 to 1; 0 turns them off and 1 leaves a shadow only the ambient |
 | `ambient` | `0.14` | uniform from every direction, so a surface facing away is not black |
@@ -690,8 +695,7 @@ The block starts from the prelude's, which gives every field, and overrides
 what it names, so a document that omits `lighting` entirely gets the studio rig
 the prelude spells out. That rig is normalized as written, so it leaves
 `normalize` out: under it a flat surface facing the viewer returns its albedo,
-`key_intensity * sin(key_elevation) + ambient` being 1 to within a tenth of a
-percent. `normalize` is the exception to the defaults: it is an instruction
+`key_intensity * sin(key_elevation) + ambient` being 1. `normalize` is the exception to the defaults: it is an instruction
 rather than a value, and it happens only if you write it.
 
 **A step casts a shadow `h / tan(key_elevation)` long**, so an 8px plate under
@@ -713,7 +717,7 @@ a shading layer off is zeroing a magnitude the rig already had:
 
 ```fui
 lighting {
-  key_intensity = if model.key { 1.0509 } else { 0 }
+  key_intensity = if model.key { 1.0499 } else { 0 }
   key_azimuth = lerp(-180deg, 180deg, model.az)
 }
 ```

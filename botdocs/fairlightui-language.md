@@ -284,13 +284,14 @@ over a bare number keeps its unit; and the other two cases have no answer to
 give. The evaluator refuses those at the frame and the check pass at load, in
 the same words, because a pass that typed `20px / 2px` as a ratio while the
 evaluator made it a length would report a document that works. The sums and
-products in the table are refused by the check pass (§8.3), which is where a
-unit mismatch is reported; the evaluator itself keeps whichever unit is
-present.
+products in the table are refused the same way: the check pass reports them at
+load (§8.3), and the evaluator refuses the value, so `10px + 5deg` costs the
+property rather than drawing fifteen pixels.
 
 `==` and `!=` compare numbers ignoring their units, strings, booleans,
-colours, names and lists element by element; a finish, a record or a range is
-equal to nothing. The four ordering comparisons take two numbers. `and` and
+colours, names, finishes and ranges; lists and calls element by element; and
+records field by field, by name, so `{ a = 1, b = 2 }` equals
+`{ b = 2, a = 1 }`. The four ordering comparisons take two numbers. `and` and
 `or` take booleans and do not evaluate their right side when the left decides,
 and a value `if` evaluates only the arm it takes.
 
@@ -675,7 +676,7 @@ lighting {
 | --- | --- | --- |
 | `key_azimuth` | an angle | `-15deg` |
 | `key_elevation` | an angle | `55deg` |
-| `key_intensity` | a bare number | `1.0509038` |
+| `key_intensity` | a bare number | `1.0498662` |
 | `key_softness` | an angle | `30deg` |
 | `shadow_strength` | a bare number | `0.4` |
 | `ambient` | a bare number | `0.14` |
@@ -703,7 +704,7 @@ something a document drives rather than something a host wires up:
 
 ```fui
 lighting {
-  key_intensity = if model.key { 1.0509 } else { 0 }
+  key_intensity = if model.key { 1.0499 } else { 0 }
   ambient = if model.amb { 0.14 } else { 0 }
 }
 ```
@@ -899,9 +900,13 @@ caller may pass a place for, and a slot may be marked `in fresh = 0` or
 `out solved = false` to say which way it carries state (§3.8).
 
 **`scene`** is what is drawn: a `stack` filling the viewport, with a `size`
-that is required and in pixels, being the size the host opens at. It reads the
-layout, paint and relief vocabulary as a `stack` does, and holds the elements,
-`let`s, `for`s and `if`s of the picture.
+that is required and in pixels, being the size the host opens at. It holds
+the elements, `let`s, `for`s and `if`s of the picture, and reads only what a
+root can use: how it lays them out (`padding`, `gap`, `align`, `justify`,
+`wrap`, `clip`), its `finish`, `elevation`, `profile` and `dim`. Anything that
+would size or place it among siblings, `visible`, `radius`, `border`, and the
+semantic and gesture properties are reported, since it fills the viewport, has
+no siblings, and is never routed to.
 
 ### 3.6 Binding: the one rule about data
 
@@ -1266,6 +1271,12 @@ materials {
   gloss_lacquer = { roughness = 0.08, specular = 0.85 }
 }
 
+// The grey the material chips share: light enough to be a metal's, since a
+// metal's colour is what it reflects and none reflects less than half.
+palette {
+  chip = { albedo = #bcbcbc }
+}
+
 let materials = [
   "default", "matte_plastic", "anodised_aluminium"
   "gloss_lacquer", "machined", "rubbery"
@@ -1294,13 +1305,13 @@ scene {
           gap = 4px; align = center
 
           // One colour worn by six substances. `.albedo` reads that
-          // term off the theme's finish, which is the only way to
+          // term off the palette's finish, which is the only way to
           // take a colour out of one: a finish is the unit, and a
           // colour on its own has no meaning until a field gives it
           // one.
           stack {
             size = (40px, 40px); radius = 20px
-            finish = { albedo = theme.knob_surface.albedo, material = m }
+            finish = { albedo = chip.albedo, material = m }
             elevation = 4px; profile = dome
           }
           text { content = m; size = 6px; finish = theme.text_label }
@@ -1846,10 +1857,11 @@ Each reload is said on stderr, `reloaded` or `changed, and will not parse`.
 not actually hurt, but a document that is broken at startup should fail before a
 window opens, and that is the same code path.
 
-**Poll the mtime; do not add a watcher.** The host already runs an unthrottled
-redraw loop, a `stat` is microseconds, and `notify` costs a dependency, a thread
-and the editor-writes-the-file-twice problem. If polling ever shows up in
-`stages.rs`, revisit.
+**Poll the mtime; do not add a watcher.** A document that reads `t` is drawn
+every refresh and checks its files then. One that does not is woken every
+quarter second to compare their timestamps, and drawn only if one moved. A
+`stat` is microseconds, and `notify` costs a dependency, a thread and the
+editor-writes-the-file-twice problem.
 
 ### A broken file is a normal state
 

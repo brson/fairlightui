@@ -33,9 +33,9 @@ fn a_flag_without_its_value_is_refused_rather_than_skipped() {
 
 #[test]
 fn a_value_that_does_not_read_is_refused_and_one_out_of_range_ignored() {
-    let e = try_args(&["--zoom", "big"]).err().expect("a zoom that is not a number");
+    let e = try_args(&["--zoom", "big"]).expect_err("a zoom that is not a number");
     assert!(e.contains("`big` is not one"), "{e}");
-    let e = try_args(&["--size", "100by50"]).err().expect("a size that is not WxH");
+    let e = try_args(&["--size", "100by50"]).expect_err("a size that is not WxH");
     assert!(e.contains("WIDTHxHEIGHT"), "{e}");
     // A negative number is a value, not a flag.
     assert_eq!(args(&["--zoom", "-2"]).zoom, args(&[]).zoom);
@@ -43,7 +43,7 @@ fn a_value_that_does_not_read_is_refused_and_one_out_of_range_ignored() {
 
 #[test]
 fn an_unknown_flag_is_refused_rather_than_opened_as_a_file() {
-    let e = try_args(&["--chek", "panel.fui"]).err().expect("a misspelt flag");
+    let e = try_args(&["--chek", "panel.fui"]).expect_err("a misspelt flag");
     assert!(e.contains("no flag `--chek`"), "{e}");
     assert!(args(&["--check", "panel.fui"]).check);
 }

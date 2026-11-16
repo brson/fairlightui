@@ -1,4 +1,4 @@
-the prelude's rig, flat irradiance 1.001
+the prelude's rig, flat irradiance 1.000
 
 name             authored  sdr       hdr(4x)   drive       material
 ------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 //! The two complete documents from `botdocs/fairlightui-language.md`, end to
 //! end: parse, evaluate, lay out, and drive with gestures.
 //!
-//! These are the exit criteria for L0 through L4. They are checked in as
-//! `examples/*.fui` rather than inlined so the viewer can open the same files.
+//! They are checked in as `examples/*.fui` rather than inlined so the viewer
+//! can open the same files.
 
 use fairlightui_core::geom::Point;
 use fairlightui_core::interact::{Button, Event};
@@ -28,7 +28,7 @@ fn scene(doc: &Document, t: f32) -> fairlightui_io::Scene {
 }
 
 // ---------------------------------------------------------------------------
-// L0: the materials and lighting sheet, which has no model at all
+// The materials and lighting sheet, which has no model at all
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -78,7 +78,7 @@ fn dim_turns_a_whole_subtree_down() {
 }
 
 // ---------------------------------------------------------------------------
-// L1 to L3: the compressor, with widgets, expressions, `for` and `if`
+// The compressor, with components, expressions, `for` and `if`
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -141,7 +141,7 @@ fn a_bound_control_declares_its_value_and_a_role() {
 }
 
 // ---------------------------------------------------------------------------
-// L4: writes. The document is interactive with no Rust at all.
+// Writes. The document is interactive with no Rust at all.
 // ---------------------------------------------------------------------------
 
 fn centre_of(doc: &Document, id: Id) -> Point {
@@ -946,7 +946,7 @@ fn wrap_on_text_wraps_the_text_and_lines_caps_it() {
     let doc = |props: &str| {
         Document::parse(
             "t.fui",
-            &format!(
+            format!(
                 r#"scene {{ size = (400px, 200px); column {{ w = 60px
                     text {{ content = "one two three four five six seven"; {props} }}
                 }} }}"#
@@ -975,7 +975,7 @@ fn overflow_says_how_a_text_that_does_not_fit_is_cut() {
     let overflow = |props: &str| {
         let doc = Document::parse(
             "t.fui",
-            &format!(r#"scene {{ size = (100px, 20px); text {{ content = "BD_808_Punchy_Long_Tail_Room.wav"; w = 60px; {props} }} }}"#),
+            format!(r#"scene {{ size = (100px, 20px); text {{ content = "BD_808_Punchy_Long_Tail_Room.wav"; w = 60px; {props} }} }}"#),
         )
         .unwrap_or_else(|e| panic!("{e}"));
         the_text(&scene(&doc, 0.0)).0.overflow
@@ -997,7 +997,7 @@ fn the_rect(src: &str) -> (fairlightui_core::geom::Corners, fairlightui_core::fi
         .cmds
         .iter()
         .find_map(|c| match c {
-            fairlightui_core::display::Cmd::Rect { radius, finish, .. } => Some((*radius, finish.clone())),
+            fairlightui_core::display::Cmd::Rect { radius, finish, .. } => Some((*radius, *finish)),
             _ => None,
         })
         .expect("a rect")
@@ -1230,6 +1230,32 @@ fn a_rig_typo_is_still_caught_at_load() {
 }
 
 #[test]
+fn a_frame_says_whether_it_read_the_clock() {
+    let read = |src: &str| {
+        let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+        doc.scene(1.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+        doc.reads_clock()
+    };
+    assert!(!read("scene { size = (10px, 10px); stack { w = 4px } }"));
+    assert!(read("scene { size = (10px, 10px); stack { w = 4px + sin(t) * 1px } }"));
+    // And in the rig, which is evaluated with the frame.
+    assert!(read("lighting { key_azimuth = t * 1deg }\nscene { size = (10px, 10px) }"));
+}
+
+#[test]
+fn a_dark_metal_is_reported_and_a_bright_one_is_not() {
+    let warned = |albedo: &str| {
+        let src = format!(
+            "materials {{ steel = {{ roughness = 0.3, metallic = 1 }} }}\n\
+             scene {{ size = (10px, 10px); stack {{ size = (4px, 4px); finish = {{ albedo = {albedo}, material = steel }} }} }}\n"
+        );
+        warnings(&src).contains("darker than any metal")
+    };
+    assert!(warned("#424648"), "a dark grey is no metal");
+    assert!(!warned("#c8c8c8"), "a light grey is aluminium");
+}
+
+#[test]
 fn normalize_rebalances_the_key_against_the_ambient() {
     // It used to be a no-op that confirmed the default, which was harmless
     // while a rig was fixed. A rig that reads the model is not fixed, and then
@@ -1245,6 +1271,12 @@ fn normalize_rebalances_the_key_against_the_ambient() {
     let off = rig("key_intensity = 3; ambient = 0.5");
     assert!(off.lighting().flat_irradiance() > 1.5, "{}", off.lighting().flat_irradiance());
     assert_eq!(off.lighting().ambient, 0.5, "left alone, the numbers are the ones written");
+
+    // A value that is not true or false is reported and normalizes nothing,
+    // rather than meaning true.
+    let bad = rig("key_intensity = 3; ambient = 0.5; normalize = 5");
+    assert!(bad.lighting().flat_irradiance() > 1.5, "{}", bad.lighting().flat_irradiance());
+    assert!(bad.take_warnings().iter().any(|w| w.contains("`normalize` is true or false")));
 }
 
 #[test]
@@ -2032,7 +2064,7 @@ fn an_icon_draws_what_the_icon_library_draws() {
         let elevation = if engraved { "; elevation = -1.5px" } else { "" };
         let doc = Document::parse(
             "t.fui",
-            &format!("scene {{ size = (100px, 100px); icon {{ name = \"{name}\"; size = 48px; weight = {weight}; finish = theme.accent{elevation} }} }}"),
+            format!("scene {{ size = (100px, 100px); icon {{ name = \"{name}\"; size = 48px; weight = {weight}; finish = theme.accent{elevation} }} }}"),
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let ours = scene(&doc, 0.0).display;

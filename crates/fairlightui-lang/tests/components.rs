@@ -364,7 +364,7 @@ fn a_components_materials_join_the_one_table() {
         (
             "shiny.fui",
             "materials { chrome = { roughness = 0.1, metallic = 1.0 } }\n\
-             palette { face = { albedo = #808080, material = chrome } }\n\
+             palette { face = { albedo = #c8c8c8, material = chrome } }\n\
              scene { size = (10px, 10px); stack { size = (10px, 10px); finish = face } }\n",
         ),
     ]);

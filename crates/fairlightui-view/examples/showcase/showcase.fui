@@ -79,8 +79,7 @@ lighting {
 // whole axis rather than the one point on it the theme needs. A document's
 // materials join the standard table rather than replacing it.
 //
-// The angle is in radians, which is what `Grain::Linear` holds: 1.5708 is the
-// quarter turn from `brushed_metal`. With the key overhead a dome's highlight
+// `linear(90deg)` is the quarter turn from `brushed_metal`. With the key overhead a dome's highlight
 // is already a band across the top, so a grain that runs the same way
 // lengthens something the eye has nothing to compare against; one at right
 // angles pulls it down the face instead.
@@ -137,7 +136,7 @@ model {
   detent = 0.5
   az = 0.4583
   elev = 0.5625
-  key_i = 0.5254519
+  key_i = 0.5249331
   soft_i = 0.5
   shadow_i = 0.4
   amb_i = 0.28

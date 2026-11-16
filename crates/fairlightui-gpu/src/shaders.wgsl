@@ -910,9 +910,8 @@ fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
 // botdocs/fairlightui-design.md; the magic constant below is from the paper
 // and encodes all eight equivalence classes of a quadratic's y-sign pattern.
 //
-// Only horizontal rays for now. The paper averages two axes for better
-// isotropy at a cost; one axis is the conservative starting point and the
-// place to look first if small text reads unevenly.
+// Rays are cast along both axes and the coverages averaged, as the paper
+// does, for isotropy; see `glyph_alpha`.
 // ---------------------------------------------------------------------------
 
 struct GlyphInstance {

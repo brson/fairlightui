@@ -112,9 +112,9 @@ impl Icon {
     /// elements are filled.
     pub fn draw(&self, b: &mut Builder, size: f32, look: &Look) -> NodeId {
         let style = Style::stack().size(size, size);
-        let stroke = Stroke::new(look.finish.clone(), look.width_at(size)).cap(LineCap::Round);
+        let stroke = Stroke::new(look.finish, look.width_at(size)).cap(LineCap::Round);
         let lines =
-            |style| Node::path(style, self.stroke.clone(), stroke.clone()).relief(look.relief);
+            |style| Node::path(style, self.stroke.clone(), stroke).relief(look.relief);
         let Some(fill) = &self.fill else {
             return b.leaf(lines(style));
         };
@@ -122,8 +122,8 @@ impl Icon {
             style: Style::inset_fill(0.0),
             paint: Paint::Path {
                 cmds: fill.clone(),
-                fill: Some(look.finish.clone()),
-                stroke: Some(stroke.clone()),
+                fill: Some(look.finish),
+                stroke: Some(stroke),
             },
             ..Default::default()
         }

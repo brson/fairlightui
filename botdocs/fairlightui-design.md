@@ -194,17 +194,18 @@ change:
 
 Font tables are parsed once per run and text measurements are memoized,
 since layout asks 3072 times for 101 distinct answers; together that took
-~20x off text measurement. What remains:
+~20x off text measurement. Idle frames are skipped: an application answers
+`next_frame` with when it next needs drawing (`NextFrame`, in
+`fairlightui-core::ui`). A plugin editor whose meters rest answers `Idle`,
+and a document that does not read `t` answers a quarter-second wake that
+draws only if a file it came from was saved. Input always draws. What
+remains:
 
-1. **Skip idle frames.** Most UIs are idle most of the time. The plugin window
-   can do this now: a `PluginApp` answers `next_frame` with when it next needs
-   drawing, and an editor whose meters rest answers `Idle`. The viewer still
-   spins under `ControlFlow::Poll`.
-2. **Retain taffy's tree and `mark_dirty`.** taffy is built for this; we throw
+1. **Retain taffy's tree and `mark_dirty`.** taffy is built for this; we throw
    its cached measurements away every frame.
-3. **Virtualize long lists.**
-4. Diff the display list and patch GPU buffers.
-5. Damage rectangles — the worst fit here, since deferred lighting means a rig
+2. **Virtualize long lists.**
+3. Diff the display list and patch GPU buffers.
+4. Damage rectangles — the worst fit here, since deferred lighting means a rig
    change touches every pixel. Probably never.
 
 **Incrementality beats parallelism when the delta is small**, which for a UI it

@@ -3,7 +3,7 @@
 //! Replaces the reflection-based audit that walked Slint's element tree with
 //! `ElementHandle`. Everything it needs is already in the display list: the
 //! semantics entries give roles and rectangles, and the commands give font
-//! sizes. Thresholds come from `botdocs/ux-design-checklist.md`.
+//! sizes. Thresholds come from synth4's `botdocs/ux-design-checklist.md`.
 
 use fairlightui_core::display::{Cmd, DisplayList};
 use fairlightui_core::geom::Rect;

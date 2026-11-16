@@ -141,6 +141,17 @@ impl Value {
             (Value::List(a), Value::List(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
+            (Value::Finish(a), Value::Finish(b)) => a == b,
+            (Value::Range(a, b), Value::Range(c, d)) => a == c && b == d,
+            // By name rather than position: `{ a = 1, b = 2 }` and
+            // `{ b = 2, a = 1 }` are the same record.
+            (Value::Record(a), Value::Record(b)) => {
+                a.len() == b.len()
+                    && a.iter().all(|(k, x)| b.iter().find(|(j, _)| j == k).is_some_and(|(_, y)| x.equals(y)))
+            }
+            (Value::Call(f, a), Value::Call(g, b)) => {
+                f == g && a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
+            }
             _ => false,
         }
     }
@@ -201,6 +212,21 @@ mod tests {
         // index against a model slot must not care how either was written.
         assert!(Value::Num(200.0, Unit::None).equals(&Value::Num(200.0, Unit::Px)));
         assert!(!Value::num(1.0).equals(&Value::num(2.0)));
+    }
+
+    #[test]
+    fn a_compound_value_equals_itself() {
+        let rec = |fs: &[(&str, f32)]| {
+            Value::Record(fs.iter().map(|(k, v)| (k.to_string(), Value::num(*v))).collect())
+        };
+        assert!(rec(&[("a", 1.0), ("b", 2.0)]).equals(&rec(&[("b", 2.0), ("a", 1.0)])));
+        assert!(!rec(&[("a", 1.0)]).equals(&rec(&[("a", 2.0)])));
+        assert!(!rec(&[("a", 1.0)]).equals(&rec(&[("a", 1.0), ("b", 2.0)])));
+        assert!(Value::Range(0.0, 1.0).equals(&Value::Range(0.0, 1.0)));
+        assert!(!Value::Range(0.0, 1.0).equals(&Value::Range(0.0, 2.0)));
+        let f = Finish::new(Color::hex(0x4fc3f7));
+        assert!(Value::Finish(f).equals(&Value::Finish(f)));
+        assert!(!Value::Finish(f).equals(&Value::Finish(Finish::new(Color::hex(0x000000)))));
         assert!(!Value::num(1.0).equals(&Value::Bool(true)));
     }
 }

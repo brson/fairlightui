@@ -1,7 +1,6 @@
 // The materials and lighting sheet, from fairlightui-language.md §5.
 //
-// No model, no controls and no bindings: this is the L0 slice, and it is
-// enough to tune a theme without a Rust rebuild.
+// No model, no controls and no bindings, which is enough to tune a theme.
 
 lighting {
   key_azimuth = -25deg
@@ -16,6 +15,12 @@ materials {
   machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
   rubbery = { roughness = 0.92, specular = 0.35 }
   gloss_lacquer = { roughness = 0.08, specular = 0.85 }
+}
+
+// The grey the material chips share: light enough to be a metal's, since a
+// metal's colour is what it reflects and none reflects less than half.
+palette {
+  chip = { albedo = #bcbcbc }
 }
 
 let materials = [
@@ -46,13 +51,13 @@ scene {
           gap = 4px; align = center
 
           // One colour worn by six substances. `.albedo` reads that
-          // term off the theme's finish, which is the only way to
+          // term off the palette's finish, which is the only way to
           // take a colour out of one: a finish is the unit, and a
           // colour on its own has no meaning until a field gives it
           // one.
           stack {
             size = (40px, 40px); radius = 20px
-            finish = { albedo = theme.knob_surface.albedo, material = m }
+            finish = { albedo = chip.albedo, material = m }
             elevation = 4px; profile = dome
           }
           text { content = m; size = 6px; finish = theme.text_label }

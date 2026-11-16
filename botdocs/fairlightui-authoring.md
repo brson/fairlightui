@@ -475,7 +475,7 @@ Set once, globally, in a `lighting` block over the prelude's:
 lighting {
   key_azimuth = -15deg     // 0 lights from above, 90 from the right
   key_elevation = 55deg    // 90 is head-on and flattens every bevel
-  key_intensity = 1.0509038
+  key_intensity = 1.0498662
   ambient = 0.14           // keeps surfaces facing away from the key off black
   exposure = 1.0
 }

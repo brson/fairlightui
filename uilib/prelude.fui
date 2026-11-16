@@ -54,7 +54,7 @@ theme {
 lighting {
   key_azimuth = -15deg
   key_elevation = 55deg
-  key_intensity = 1.0509038
+  key_intensity = 1.0498662
   key_softness = 30deg
   shadow_strength = 0.4
   ambient = 0.14

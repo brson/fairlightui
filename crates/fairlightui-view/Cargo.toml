@@ -18,7 +18,7 @@ wgpu = "30"
 winit = "0.30"
 
 [dev-dependencies]
-# For `examples/glyphs.rs`; the viewer itself draws no icons.
+# For `examples/glyphs/main.rs`; the viewer itself draws no icons.
 fairlightui-icons = { path = "../fairlightui-icons" }
 pollster = "1.0"
 rmx.workspace = true

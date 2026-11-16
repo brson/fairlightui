@@ -13,7 +13,7 @@ use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Document, Hosted};
 
-use crate::{App, Scene};
+use crate::{App, NextFrame, Scene};
 
 /// A document opened from a file, reloaded when the file changes.
 pub struct DocumentApp {
@@ -187,6 +187,20 @@ pub fn check(path: &std::path::Path) -> Vec<String> {
 }
 
 impl App for DocumentApp {
+    /// Every refresh while the document reads `t`; otherwise only often
+    /// enough to notice the file being saved, since nothing else about it
+    /// changes without input.
+    fn next_frame(&self, _t: f32) -> NextFrame {
+        match self.hosted.borrow().doc.reads_clock() {
+            true => NextFrame::Now,
+            false => NextFrame::After(crate::RELOAD_POLL),
+        }
+    }
+
+    fn wake(&self) -> bool {
+        self.hosted.borrow().doc.stamp() != *self.stamp.borrow()
+    }
+
     fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
         self.reload_if_changed();
         let scene = {

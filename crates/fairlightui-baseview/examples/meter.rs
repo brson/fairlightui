@@ -5,8 +5,8 @@
 //! cargo run -p fairlightui-baseview --example meter -- --parented
 //! ```
 //!
-//! The scene synth4's loudness plugin wants, drawn by `fairlightui-widgets` in
-//! a baseview window. `--parented` nests it inside another window, which is the
+//! The scene synth4's loudness plugin wants, the document `examples/meter.fui`,
+//! in a baseview window. `--parented` nests it inside another window, which is the
 //! configuration a CLAP editor is in.
 
 // The scene is shared with the tests rather than written twice.

@@ -1,5 +1,6 @@
 //! Scopes, the model, and expression evaluation.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -77,6 +78,10 @@ pub struct Env<'a> {
     pub theme: Rc<Vec<(String, Value)>>,
     /// The prelude's palette, in every module's scope beneath its own names.
     pub shared: Rc<Vec<(String, Value)>>,
+    /// Set when anything evaluated here read `t`, shared with every instance
+    /// scope made from this one, so a host can tell a frame that moves with
+    /// the clock from one that will look the same until something changes.
+    pub clock_read: Rc<Cell<bool>>,
 }
 
 /// Where a component instance keeps its state and its ids.
@@ -153,6 +158,7 @@ impl<'a> Env<'a> {
             instance: Rc::new(Instance::default()),
             theme: Rc::default(),
             shared: Rc::default(),
+            clock_read: Rc::default(),
         }
     }
 
@@ -167,6 +173,7 @@ impl<'a> Env<'a> {
             instance: Rc::new(instance),
             theme: self.theme.clone(),
             shared: self.shared.clone(),
+            clock_read: self.clock_read.clone(),
         }
     }
 
@@ -255,6 +262,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 return Ok(v);
             }
             if n == "t" {
+                env.clock_read.set(true);
                 return Ok(Value::num(env.t));
             }
             // Bound by an element with an `id` for itself and what is inside
@@ -484,6 +492,24 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         };
     }
 
+    // A sum is of two of the same thing, and a product scales a measurement by
+    // a bare number. `check::binary` says so at load; this is the same rule at
+    // the value, so a document the check pass warned about does not then draw
+    // `10px + 5deg` as fifteen pixels.
+    if let (Value::Num(_, p), Value::Num(_, q)) = (&a, &b)
+        && *p != Unit::None
+        && *q != Unit::None
+    {
+        let (wp, wq) = (written_unit(*p), written_unit(*q));
+        match op {
+            "+" | "-" if p != q => {
+                return Err(Diag::new(span, format!("{wp} and {wq} are not the same quantity")));
+            }
+            "*" => return Err(Diag::new(span, format!("{wp} times {wq} is not a quantity this language has"))),
+            _ => {}
+        }
+    }
+
     Ok(match op {
         "+" => Value::Num(x + y, unit),
         "-" => Value::Num(x - y, unit),
@@ -673,6 +699,15 @@ mod tests {
         // number, since it is a multiplier on an emitter's drive.
         assert!(matches!(ev("100px * 1.28"), Value::Num(v, Unit::Px) if (v - 128.0).abs() < 1e-4));
         assert!(matches!(ev("(1 + 1) / 4"), Value::Num(v, Unit::None) if v == 0.5));
+    }
+
+    #[test]
+    fn arithmetic_refuses_what_the_check_pass_warns_about() {
+        assert!(err("10px + 5deg").message.contains("not the same quantity"));
+        assert!(err("10deg - 1rad").message.contains("not the same quantity"));
+        assert!(err("2px * 3px").message.contains("not a quantity"));
+        assert!(matches!(ev("10px + 5px"), Value::Num(v, Unit::Px) if v == 15.0));
+        assert!(matches!(ev("10px + 5"), Value::Num(v, Unit::Px) if v == 15.0));
     }
 
     #[test]

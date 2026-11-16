@@ -470,6 +470,26 @@ impl Ui {
     }
 }
 
+/// When a host's application next needs drawing, by its own account.
+///
+/// Input, a resize and an expose are drawn regardless; this is for
+/// everything else. A frame that moves with the clock answers [`Now`], one
+/// that changes at its own rate [`After`], and one that will look the same
+/// until something happens to it [`Idle`].
+///
+/// [`Now`]: NextFrame::Now
+/// [`After`]: NextFrame::After
+/// [`Idle`]: NextFrame::Idle
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextFrame {
+    /// At the next display refresh.
+    Now,
+    /// Once this long has passed, for something that moves at its own rate.
+    After(std::time::Duration),
+    /// Not until something wakes the window.
+    Idle,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

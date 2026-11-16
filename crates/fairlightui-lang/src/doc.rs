@@ -10,7 +10,7 @@ use fairlightui_core::display;
 use fairlightui_core::geom::Size;
 use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
-use fairlightui_core::node::{Dim, Id, Layout, Node, NodeId};
+use fairlightui_core::node::{Dim, Id, Node, NodeId};
 use fairlightui_core::material::{Grain, Material, MaterialTable};
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
@@ -107,6 +107,8 @@ pub struct Document {
     /// The control under the pointer and the one held down, as the host's
     /// router last said, for `hovered` and `pressed`.
     pointer: Cell<(Option<Id>, Option<Id>)>,
+    /// Whether the last frame read `t`.
+    clock_read: Cell<bool>,
     /// The prelude's table plus the document's own. Static, unlike the rig:
     /// a material id is baked into the display list, so the table is identity
     /// rather than value and there is nothing sensible for a frame to vary.
@@ -176,6 +178,7 @@ impl Document {
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
             pointer: Cell::new((None, None)),
+            clock_read: Cell::new(false),
             prelude,
             prelude_theme: Rc::default(),
             prelude_palette: Rc::default(),
@@ -476,7 +479,7 @@ impl Document {
         }
     }
 
-    /// The rig this frame is lit by.
+    /// The rig a frame is lit by.
     ///
     /// Evaluated per frame against the same scope the tree gets, so a field
     /// may read the model: `key_intensity = if model.key { 1.05 } else { 0 }`
@@ -484,11 +487,10 @@ impl Document {
     /// built into the host. That is a *read*, so the model still has exactly
     /// one writer.
     ///
-    /// It costs nine expressions a frame against a hundred and sixty
-    /// microseconds of layout, and every consumer already treats the rig as
-    /// per-frame data: it travels on the `Scene`, and the host rescales its
-    /// lengths for the fit on every frame it draws.
-    /// The rig a frame is lit by.
+    /// It costs one expression per field written, a frame, against a hundred
+    /// and sixty microseconds of layout, and every consumer already treats the
+    /// rig as per-frame data: it travels on the `Scene`, and the host rescales
+    /// its lengths for the fit on every frame it draws.
     ///
     /// The vocabulary and the types are `schema::LIGHTING`'s; what is here is
     /// only which field each name lands in. A rig is not an element and has no
@@ -536,7 +538,13 @@ impl Document {
                 // between switching the key off and going dark, and switching
                 // it off while the ambient takes over the exposure. A document
                 // that wants to *show* what a layer contributes leaves it out.
-                normalize = v.as_bool().unwrap_or(true);
+                match v.as_bool() {
+                    Some(on) => normalize = on,
+                    None => self.damaged(
+                        Diag::new(p.value.span, format!("`normalize` is true or false, and this is {}", v.described())),
+                        "leaving the rig as written",
+                    ),
+                }
                 continue;
             }
             match rig_number(spec.want, &v, spec.name, p.value.span) {
@@ -618,6 +626,12 @@ impl Document {
         self.modules[self.prelude].ast.theme.iter().map(|p| p.name.clone()).collect()
     }
 
+    /// Whether the last frame read the clock, `t`, and so whether the next
+    /// one at a later time could look different with nothing else changed.
+    pub fn reads_clock(&self) -> bool {
+        self.clock_read.get()
+    }
+
     /// Build one frame.
     pub fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Result<fairlightui_io::Scene, String> {
         self.current.set(0);
@@ -663,10 +677,9 @@ impl Document {
                     .note("`scene { size = (840px, 340px) }`"));
             }
         };
-        let root_style = build::style_of(&root_props, Layout::Stack)?.fill();
-        let mut root = Node::new(root_style);
+        let mut root = Node::new(build::scene_style(&root_props));
         if let Some(f) = root_props.opt_finish(Prop::Finish) {
-            root = Node::fill(build::style_of(&root_props, Layout::Stack)?.fill(), f);
+            root = Node::fill(build::scene_style(&root_props), f);
         }
         root.relief = build::relief_of(&root_props)?;
         // A scene's bag was never checked, so `albeedo = theme.bg_panel` loaded
@@ -679,6 +692,7 @@ impl Document {
         let tree = builder.tree();
         let solved = layout::solve(tree, Size::new(w, h), metrics);
         let list = display::flatten(tree, &solved);
+        self.clock_read.set(env.clock_read.get());
         Ok(fairlightui_io::Scene::new(list, self.materials.clone(), lighting))
     }
 
@@ -871,7 +885,7 @@ impl Document {
                 // `bind` is claimed on every element, since the document
                 // resolves it rather than the element -- but only an element
                 // that can be routed to has an `id` to record it against.
-                // `meter`, `stereo_meter`, `panel` and `heading` have none.
+                // `icon` has none.
                 if let Some(slot) = &bound.slot
                     && props.declares(Prop::Id)
                     && let Some(id) = props.opt_id(Prop::Id)
@@ -945,7 +959,7 @@ impl Document {
         // Read in the caller's scope, as every argument is, and as a `stack`
         // would read them, since that is the vocabulary they come from.
         let placement = match self.props("stack", e.span, &placed, env) {
-            Ok(p) => Some(p).filter(|_| !placed.is_empty()),
+            Ok(p) => (!placed.is_empty()).then_some(p),
             Err(d) => {
                 self.damaged(d, "placing it where the component puts it");
                 None

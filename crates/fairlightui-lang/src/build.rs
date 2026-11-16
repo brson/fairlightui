@@ -157,9 +157,23 @@ pub fn style_of_typeset(p: &Props, layout: Layout) -> Result<Style, Diag> {
     style_inner(p, layout, false)
 }
 
+/// The scene's root, which fills the viewport and has no siblings to be
+/// placed among, so it reads how it lays out its children and nothing else.
+pub fn scene_style(p: &Props) -> Style {
+    let mut s = Style::new(Layout::Stack);
+    arrangement(p, &mut s, true);
+    s.fill()
+}
+
 fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     let mut s = Style::new(layout);
     placement(p, &mut s, boxy);
+    arrangement(p, &mut s, boxy);
+    Ok(s)
+}
+
+/// How a box lays out its own children.
+fn arrangement(p: &Props, s: &mut Style, boxy: bool) {
     if let Some(pad) = p.opt_edges(Prop::Padding) {
         s.padding = pad;
     }
@@ -170,7 +184,6 @@ fn style_inner(p: &Props, layout: Layout, boxy: bool) -> Result<Style, Diag> {
     s.justify = p.justify(Prop::Justify);
     s.wrap = p.flag(Prop::Wrap);
     s.clip = p.flag(Prop::Clip);
-    Ok(s)
 }
 
 /// Place a component instance's root as its caller says: each of the
@@ -214,8 +227,9 @@ fn placement(p: &Props, s: &mut Style, boxy: bool) {
         s.max_height = d;
     }
 
-    // Positioning. `pin` wins over `at` if both are given, which no document
-    // should do; the property bag reports neither as unused either way.
+    // Positioning. Each of `pin`, `pin_x` and `at` replaces the last, so `at`
+    // wins if several are given, which no document should do; the property
+    // bag reports none of them as unused either way.
     if let Some(e) = p.opt_edges(Prop::Pin) {
         s.position = Position::Absolute {
             left: Some(Dim::Px(e.left)),
@@ -316,7 +330,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
 pub fn steps_of(p: &Props) -> Result<Option<u32>, Diag> {
     match p.opt_f32(Prop::Steps) {
         None => Ok(None),
-        Some(n) if n == 0.0 => Ok(None),
+        Some(0.0) => Ok(None),
         Some(n) if n >= 2.0 && n.fract() == 0.0 && n <= u32::MAX as f32 => Ok(Some(n as u32)),
         Some(n) => Err(Diag::new(
             p.span_of(Prop::Steps).unwrap_or(p.span),

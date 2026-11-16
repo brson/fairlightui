@@ -51,6 +51,7 @@ use fairlightui_core::ui::Action;
 use fairlightui_core::geom::{Point, Rect};
 use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer};
 
+pub use fairlightui_core::ui::NextFrame;
 pub use fairlightui_io::Scene;
 
 /// An application the viewer can host.
@@ -88,7 +89,32 @@ pub trait App {
     fn title(&self) -> &str {
         "fairlightui"
     }
+
+    /// When the application next needs a frame that no input will ask for.
+    ///
+    /// Asked after every frame drawn, at the time it was drawn for. Input, a
+    /// resize and a window event of any kind are drawn regardless. The
+    /// default is [`NextFrame::Now`], a frame at every refresh, which is
+    /// correct for anything and wasteful for a scene that is standing still.
+    fn next_frame(&self, t: f32) -> NextFrame {
+        let _ = t;
+        NextFrame::Now
+    }
+
+    /// Whether a frame asked for by [`NextFrame::After`] has anything new to
+    /// show, asked when its time comes.
+    ///
+    /// `false` skips it and asks again after the same wait, which is how a
+    /// host watching a file for edits costs a file's timestamp rather than a
+    /// frame. The default is `true`.
+    fn wake(&self) -> bool {
+        true
+    }
 }
+
+/// How often a host whose scene is standing still looks at the file it came
+/// from, so an edit is drawn without anything else waking the window.
+pub(crate) const RELOAD_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The flags every host accepts, for a `--help` message.
 pub const FLAGS: &str = include_str!("flags.txt");
@@ -509,6 +535,8 @@ pub struct SceneFile {
     /// scene for that frame is the only answer that is not a lie about what
     /// the file contains.
     last: std::cell::RefCell<Scene>,
+    /// When the file was last written, as of the last time it was read.
+    stamp: std::cell::Cell<Option<std::time::SystemTime>>,
 }
 
 impl SceneFile {
@@ -519,16 +547,32 @@ impl SceneFile {
             eprintln!("{}: {e}", path.display());
             std::process::exit(1);
         });
-        SceneFile { path, last: std::cell::RefCell::new(scene) }
+        let stamp = std::cell::Cell::new(modified(&path));
+        SceneFile { path, last: std::cell::RefCell::new(scene), stamp }
     }
+}
+
+/// When `path` was last written, if that can be said.
+fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 impl App for SceneFile {
     fn scene(&self, _t: f32, _metrics: &mut dyn TextMeasure) -> Scene {
+        self.stamp.set(modified(&self.path));
         if let Ok(fresh) = fairlightui_io::read(&self.path) {
             *self.last.borrow_mut() = fresh;
         }
         self.last.borrow().clone()
+    }
+
+    /// A scene file has no clock, so it changes only when it is rewritten.
+    fn next_frame(&self, _t: f32) -> NextFrame {
+        NextFrame::After(RELOAD_POLL)
+    }
+
+    fn wake(&self) -> bool {
+        modified(&self.path) != self.stamp.get()
     }
 }
 
@@ -675,7 +719,7 @@ mod window {
     use fairlightui_core::ui::Ui;
     use fairlightui_text::Shaper;
     use winit::application::ApplicationHandler;
-    use winit::event::WindowEvent;
+    use winit::event::{StartCause, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
     use winit::window::{Window, WindowId};
 
@@ -692,6 +736,9 @@ mod window {
         start: std::time::Instant,
         state: Option<State>,
         drawn: u32,
+        /// The wait the application last asked for, for a timed wake that
+        /// found nothing new and has to be put back.
+        wait: Option<std::time::Duration>,
         /// The control sidebar, when there is one.
         ///
         /// Its absence is the viewer as it was: the whole window is the scene
@@ -1267,10 +1314,31 @@ mod window {
                 adapter,
                 present,
             });
+            if let Some(state) = &self.state {
+                state.window.request_redraw();
+            }
+        }
+
+        /// A frame the application asked for by time, which nothing else
+        /// will have asked for.
+        fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+            let (StartCause::ResumeTimeReached { .. }, Some(state)) = (cause, &self.state) else { return };
+            match (self.app.wake(), self.wait) {
+                (false, Some(wait)) => {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + wait));
+                }
+                _ => state.window.request_redraw(),
+            }
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
             let Some(state) = self.state.as_mut() else { return };
+            // Anything that happens to the window may change what it shows:
+            // a hover, a press, a key, a resize. The frame is drawn once
+            // however many of them arrive before it.
+            if !matches!(event, WindowEvent::RedrawRequested) {
+                state.window.request_redraw();
+            }
             match event {
                 WindowEvent::CloseRequested => event_loop.exit(),
                 WindowEvent::CursorMoved { position, .. } => {
@@ -1517,7 +1585,23 @@ mod window {
                         event_loop.exit();
                         return;
                     }
-                    state.window.request_redraw();
+                    // `--frames` counts frames, so it draws them back to back
+                    // whatever the scene would rather.
+                    let next = match self.args.frames {
+                        Some(_) => NextFrame::Now,
+                        None => self.app.next_frame(t),
+                    };
+                    match next {
+                        NextFrame::Now => {
+                            event_loop.set_control_flow(ControlFlow::Wait);
+                            state.window.request_redraw();
+                        }
+                        NextFrame::After(wait) => {
+                            self.wait = Some(wait);
+                            event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + wait));
+                        }
+                        NextFrame::Idle => event_loop.set_control_flow(ControlFlow::Wait),
+                    }
                 }
                 _ => {}
             }
@@ -1533,7 +1617,7 @@ mod window {
         rig_flags: RigFlags,
     ) {
         let event_loop = EventLoop::new().expect("event loop");
-        event_loop.set_control_flow(ControlFlow::Poll);
+        event_loop.set_control_flow(ControlFlow::Wait);
         let mut host = Host {
             args,
             app,
@@ -1545,6 +1629,7 @@ mod window {
             start: std::time::Instant::now(),
             state: None,
             drawn: 0,
+            wait: None,
             sidebar: inspector.as_ref().map(|_| {
                 crate::sidebar::Sidebar::open().unwrap_or_else(|e| {
                     eprintln!("{e}");

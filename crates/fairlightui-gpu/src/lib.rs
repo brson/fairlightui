@@ -10,8 +10,9 @@
 //! Everything composites in `Rgba16Float` linear light. Encoding happens once,
 //! at the very end.
 //!
-//! Text and paths are not drawn yet; those are M2. What exists is the rect
-//! path, which is 53 of the roughly 140 elements in the UIs being ported.
+//! Rects (a column series expands into them), path strokes, path fills and
+//! glyphs each write the G-buffer with a pipeline of their own; everything
+//! after that is shared.
 
 use bytemuck::{Pod, Zeroable};
 use fairlightui_core::color::{Brush, Color};

@@ -322,8 +322,8 @@ design calls for and nothing implements yet.
 
 > The plugin's half is fixed: the baseview editor draws only when the app's
 > `next_frame` asks (see "baseview from crates.io, and the editor draws only
-> when it has to"). The winit viewer still polls, which suits a tool. Damage
-> tracking is still not built.
+> when it has to"). The viewer does too now: see "Smaller fixes after the
+> docs audit". Damage tracking is still not built.
 
 ### Running it
 
@@ -3208,6 +3208,36 @@ directional sheen dropped from more than double to about a sixth.
   so only emitters and glints bloom; at 0.8, paint paler than that glowed.
 - **The showcase's RIG page opens at the new values**, and its softness slider
   reaches 60 degrees, since 30 is now where it starts.
+
+### Smaller fixes after the docs audit
+
+The audit that rewrote these docs turned up a handful of code problems:
+
+- **The studio key is normalized exactly.** It was 1.0509038, which lit a
+  flat surface at 1.00085; `(1 - 0.14) / sin(55deg)` is 1.0498662. The test
+  that held it used a 1e-3 tolerance, which is how the extra 0.1% lasted, and
+  now holds it to f32 precision.
+- **Finishes, records, ranges and calls compare equal** when they are, so a
+  button whose `value` is one of them lights. Records compare by field name.
+- **`scene` refuses what it cannot use**: sizing and placement, `visible`,
+  `radius`, `border`, and the semantic and gesture properties. It reads its
+  own layout through `build::scene_style`, so it never reads the others.
+- **The evaluator refuses what the check pass warns about**: `10px + 5deg`
+  and `2px * 3px` cost the value rather than drawing fifteen pixels.
+- **`normalize = 5` is reported and normalizes nothing**, where it meant true.
+- **A metal darker than any metal is reported.** `is_plausible_pairing` was
+  used only by its own test; a finish whose material is metallic now warns
+  when its colour is below `METAL_BASE_FLOOR`. The swatches example's chip
+  row was exactly that, the knob grey over a bare metal, and now wears a grey
+  a metal can have.
+- **The viewer skips idle frames.** `App::next_frame` and `App::wake`, with
+  `NextFrame` moved to `fairlightui-core::ui` so the plugin window and the
+  viewer share it. A document that reads `t` draws every refresh; one that
+  does not wakes every quarter second and draws only if a file it came from
+  was saved. Input always draws, and `--frames` draws back to back. The
+  examples with their own `App` keep the default, every refresh.
+- Clippy is clean, and stale comments in `build.rs`, `doc.rs`, the GPU crate
+  and the baseview meter example are corrected.
 
 ## baseview from crates.io, and the editor draws only when it has to
 

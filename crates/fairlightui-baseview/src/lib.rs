@@ -123,16 +123,7 @@ pub trait PluginApp: Send + 'static {
     }
 }
 
-/// When an editor next needs drawing, by its own account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NextFrame {
-    /// At the next display refresh.
-    Now,
-    /// Once this long has passed, for something that moves at its own rate.
-    After(Duration),
-    /// Not until something wakes the window.
-    Idle,
-}
+pub use fairlightui_core::ui::NextFrame;
 
 /// How to open the editor.
 pub struct Options {

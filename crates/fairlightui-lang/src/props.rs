@@ -11,7 +11,7 @@ use std::rc::Rc;
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::finish::Finish;
 use fairlightui_core::geom::Corners;
-use fairlightui_core::lighting::ALBEDO_CEILING;
+use fairlightui_core::lighting::{ALBEDO_CEILING, METAL_BASE_FLOOR, is_plausible_pairing};
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
@@ -802,7 +802,41 @@ impl Props {
                 }
             }
         }
+        self.check_pairing(&f, span);
         Ok(f)
+    }
+
+    /// Warn of a metal whose colour is darker than any metal's.
+    ///
+    /// A metal's colour is what it reflects specularly, and every real one
+    /// reflects at least [`METAL_BASE_FLOOR`] of some channel, so a dark
+    /// colour over a metallic material describes nothing that exists. It is
+    /// only reported: the surface draws as written, since a dark metallic look
+    /// has an honest spelling the author may not know yet.
+    fn check_pairing(&self, f: &Finish, span: Span) {
+        let m = self.materials.get(f.material);
+        let colours = match f.albedo {
+            Brush::Solid(c) => [c, c],
+            Brush::Linear { from, to, .. } => [from, to],
+        };
+        if let Some(c) = colours.into_iter().find(|c| !is_plausible_pairing(*c, m)) {
+            let [r, g, b, _] = c.to_srgb8();
+            self.warn(
+                Diag::warning(
+                    span,
+                    format!(
+                        "#{:06x} is darker than any metal: a metal's colour is what it reflects, \
+                         and none reflects less than {METAL_BASE_FLOOR}",
+                        ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
+                    ),
+                )
+                .note(format!("`{}` is metallic", m.name))
+                .note(
+                    "a dark metallic look is a coating over the metal, which is a dielectric: \
+                     `anodised_aluminium`, or a material of your own with `metallic = 0`",
+                ),
+            );
+        }
     }
 
     /// What `albedo` paints: a colour, or `linear(angle, from, to)`, a
