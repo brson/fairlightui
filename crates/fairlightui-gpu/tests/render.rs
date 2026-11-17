@@ -34,6 +34,10 @@ const RIG: Lighting = Lighting {
     bloom_strength: 0.11,
     bloom_threshold: 1.0,
     bloom_radius: 16.0,
+    studio_sweep: 3.0,
+    studio_floor: 0.2,
+    studio_card: 1.0,
+    studio_horizon_deg: 12.0,
 };
 
 fn renderer() -> Option<Renderer> {

@@ -690,7 +690,19 @@ lighting {
 | `bloom_strength` | a bare number | `0.05` |
 | `bloom_threshold` | a bare number | `1` |
 | `bloom_radius` | a `px` length | `4px` |
+| `studio_sweep` | a bare number | `3` |
+| `studio_floor` | a bare number | `0.2` |
+| `studio_card` | a bare number | `1` |
+| `studio_horizon` | an angle | `12deg` |
 | `normalize` | a flag | absent |
+
+The four `studio_` fields are what every surface reflects besides the key: a
+bright sweep on the key's side, a floor on the other across a horizon tilted
+`studio_horizon` toward the key, and a card behind the camera, which is what
+a flat face seen head on reflects. Each brightness is in multiples of
+`ambient`. A smooth surface shows the studio and a rough one its average; a
+metal shows nothing else away from the key's highlight. `studio_card = 0` is
+a black flag, and a polished flat face goes black under it.
 
 The studio rig is normalized as written: its key is whatever brings a flat
 surface to 1 under its ambient, `(1 - 0.14) / sin(55deg)`, so it needs no

@@ -200,6 +200,34 @@ pub struct Lighting {
     /// It also measures at four doublings of this, so it reaches sixteen
     /// times as far for a step tall enough to matter there.
     pub ao_radius: f32,
+    /// How bright the studio is on the key's side, in multiples of
+    /// [`Lighting::ambient`].
+    ///
+    /// The studio is what every surface reflects besides the key itself: a
+    /// broad bright sweep on the key's side, falling across a horizon to a
+    /// floor on the other, and a bounce card behind the camera. It is what a
+    /// smooth surface shows a picture of and a rough one the average of,
+    /// which is most of how glossy and matte differ away from the key's
+    /// highlight. Measured in the ambient because it is the same room the
+    /// ambient is the average of. See [`studio`].
+    pub studio_sweep: f32,
+    /// How bright the studio is on the side away from the key, in multiples
+    /// of the ambient.
+    pub studio_floor: f32,
+    /// The card behind the camera, which is what a flat face seen head on
+    /// reflects, in multiples of the ambient.
+    ///
+    /// A fill rather than a flag: a polished faceplate in front of a black
+    /// flag is black, which is true and is not what anyone photographing one
+    /// does. 0 is the flag.
+    pub studio_card: f32,
+    /// How far the sweep's horizon is tilted toward the key, in degrees.
+    ///
+    /// Past zero, so a face seen head on reflects the floor's side of it and
+    /// only a face tilted toward the key reflects the sweep: a raised edge
+    /// catches the light and a flat one does not. Negative brings the sweep
+    /// over the camera, and the flat faces with it.
+    pub studio_horizon_deg: f32,
 }
 
 impl Default for Lighting {
@@ -243,6 +271,10 @@ impl Lighting {
         bloom_strength: 0.05,
         bloom_threshold: 1.0,
         bloom_radius: 4.0,
+        studio_sweep: 3.0,
+        studio_floor: 0.2,
+        studio_card: 1.0,
+        studio_horizon_deg: 12.0,
     };
 
     /// Irradiance reaching a flat surface in the UI plane.
@@ -359,27 +391,6 @@ pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &L
     }
 }
 
-/// How bright the studio is where the key's side of it is lit, in multiples
-/// of the rig's `ambient`.
-///
-/// The studio is what every surface reflects besides the key itself: a broad
-/// bright sweep on the key's side, falling to a dark floor on the other, and
-/// a bounce card behind the camera. It is what a smooth surface shows a
-/// picture of and a rough one the average of, which is the whole of how
-/// glossy and matte differ away from the key's highlight. See [`studio`].
-pub const STUDIO_CEILING: f32 = 3.0;
-/// The studio on the side away from the key, in multiples of `ambient`.
-pub const STUDIO_FLOOR: f32 = 0.2;
-/// The card behind the camera, which is what a flat face seen head on
-/// reflects, in multiples of `ambient`. A fill rather than a flag: a polished
-/// faceplate in front of a black flag is black, which is true and is not what
-/// anyone photographing one does.
-pub const STUDIO_CARD: f32 = 1.0;
-/// How far toward the key the sweep's horizon sits, in the reflected
-/// direction's component along the key's bearing, so a face tilted toward
-/// the key reflects the lit side and one tilted away the floor.
-pub const STUDIO_HORIZON: f32 = 0.2;
-
 /// What the studio returns along the reflected direction `r`, in multiples of
 /// the rig's `ambient`, to a surface whose GGX width is `a` (roughness
 /// squared).
@@ -399,11 +410,13 @@ pub fn studio(r: [f32; 3], a: f32, light: &Lighting) -> f32 {
     let bearing = if len > 1e-4 { [k[0] / len, k[1] / len] } else { [0.0, -1.0] };
     let along = r[0] * bearing[0] + r[1] * bearing[1];
     let width = 0.03 + a;
-    let sweep = STUDIO_FLOOR + (STUDIO_CEILING - STUDIO_FLOOR) * smoothstep(-width, width, along - STUDIO_HORIZON);
+    let horizon = light.studio_horizon_deg.to_radians().sin();
+    let sweep = light.studio_floor
+        + (light.studio_sweep - light.studio_floor) * smoothstep(-width, width, along - horizon);
     // The card is a disc about the camera, and a rough surface's lobe reaches
     // past its edge, so the edge widens with the lobe.
     let card = smoothstep(0.7 - 0.7 * a, 1.0, r[2]);
-    sweep + (STUDIO_CARD - sweep) * card
+    sweep + (light.studio_card - sweep) * card
 }
 
 /// The split sum's scale and bias on the reflectance at normal incidence, for
@@ -950,9 +963,9 @@ mod tests {
         };
         // Head on, the card; toward the key past the card, the sweep; away,
         // the floor.
-        assert!((studio([0.0, 0.0, 1.0], 0.001, &light) - STUDIO_CARD).abs() < 1e-3);
-        assert!((studio(tilt(0.8), 0.001, &light) - STUDIO_CEILING).abs() < 1e-3);
-        assert!((studio(tilt(-0.8), 0.001, &light) - STUDIO_FLOOR).abs() < 1e-3);
+        assert!((studio([0.0, 0.0, 1.0], 0.001, &light) - light.studio_card).abs() < 1e-3);
+        assert!((studio(tilt(0.8), 0.001, &light) - light.studio_sweep).abs() < 1e-3);
+        assert!((studio(tilt(-0.8), 0.001, &light) - light.studio_floor).abs() < 1e-3);
         // Rough, the three draw together.
         let spread = |a| studio(tilt(0.8), a, &light) - studio(tilt(-0.8), a, &light);
         assert!(spread(0.6) < spread(0.001) * 0.6, "{} {}", spread(0.6), spread(0.001));

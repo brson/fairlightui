@@ -73,6 +73,8 @@ lighting {
   bloom_strength = if model.bloom { lerp(0, 0.5, model.bloom_i) } else { 0 }
   ao_radius = lerp(0px, 8px, model.ao_r); bloom_threshold = lerp(0, 2, model.bloom_t)
   bloom_radius = lerp(0px, 48px, model.bloom_r); exposure = lerp(0, 2, model.exposure)
+  studio_sweep = lerp(0, 8, model.sweep); studio_floor = lerp(0, 2, model.floor)
+  studio_card = lerp(0, 4, model.card); studio_horizon = lerp(-45deg, 45deg, model.horizon)
 }
 
 // Materials the theme has no reason to carry, so the grain row can show a
@@ -148,6 +150,10 @@ model {
   bloom_i = 0.1
   bloom_t = 0.5
   bloom_r = 0.0833
+  sweep = 0.375
+  floor = 0.1
+  card = 0.25
+  horizon = 0.6333333
   key = true
   amb = true
   spec = true
@@ -956,7 +962,7 @@ scene {
                   gap = 10px; h = 150px
 
                   lib_cell {
-                    caption = "KEY"; w = 290px; gap = 2px
+                    caption = "KEY"; w = 210px; gap = 2px
 
                     lib_slider {
                       id = az; slot = model.az; label = "AZ"
@@ -994,7 +1000,7 @@ scene {
                     }
                   }
                   lib_cell {
-                    caption = "FILL AND TONE"; w = 290px; gap = 2px
+                    caption = "FILL AND TONE"; w = 200px; gap = 2px
 
                     lib_slider {
                       id = amb_i; slot = model.amb_i
@@ -1049,6 +1055,39 @@ scene {
                       id = bloom_r; slot = model.bloom_r
                       label = "BLM R"; unit = "px"
                       range = 0 .. 48
+                    }
+                  }
+                  // What every surface reflects besides the key: a sweep on
+                  // the key's side, a floor opposite and a card behind the
+                  // camera, in multiples of the ambient. The metal and the
+                  // domes below are where it shows.
+                  lib_cell {
+                    caption = "STUDIO"; grow = 1; gap = 2px
+
+                    lib_slider {
+                      id = sweep; slot = model.sweep
+                      label = "SWEEP"; unit = "x"
+                      range = 0 .. 8
+                    }
+                    lib_slider {
+                      id = floor; slot = model.floor
+                      label = "FLOOR"; unit = "x"
+                      range = 0 .. 2
+                    }
+                    lib_slider {
+                      id = card; slot = model.card
+                      label = "CARD"; unit = "x"
+                      range = 0 .. 4
+                    }
+                    lib_slider {
+                      id = horizon; slot = model.horizon
+                      label = "HORIZ"; unit = "deg"
+                      range = -45 .. 45
+                    }
+                    stack { grow = 1 }
+                    text {
+                      content = "card 0 is a black flag"
+                      size = 7px; valign = center
                     }
                   }
                 }

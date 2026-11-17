@@ -166,6 +166,15 @@ globals! {
     /// image alone, which is what sRGB assumes and what every other application
     /// on the desktop does. See `fairlightui_core::output::ootf`.
     ootf_gamma: f32 => "f32",
+    /// The studio every surface reflects, in multiples of `ambient`: the
+    /// sweep on the key's side, the floor opposite and the card behind the
+    /// camera. See `fairlightui_core::lighting::studio`.
+    studio_sweep: f32 => "f32",
+    studio_floor: f32 => "f32",
+    studio_card: f32 => "f32",
+    /// The sine of the horizon's tilt toward the key, which is the reflected
+    /// ray's component along the key's bearing where the sweep begins.
+    studio_horizon: f32 => "f32",
     /// Rounds the Rust side up to the multiple of sixteen bytes that WGSL
     /// rounds its own struct up to. Without it wgpu is handed a binding
     /// smaller than the shader's idea of the type.
@@ -1869,6 +1878,10 @@ impl Renderer {
             bloom_radius: frame.lighting.bloom_radius,
             specular: frame.lighting.specular,
             relief: frame.lighting.relief,
+            studio_sweep: frame.lighting.studio_sweep,
+            studio_floor: frame.lighting.studio_floor,
+            studio_card: frame.lighting.studio_card,
+            studio_horizon: frame.lighting.studio_horizon_deg.to_radians().sin(),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         let instances = build_instances(frame.display, frame.materials);

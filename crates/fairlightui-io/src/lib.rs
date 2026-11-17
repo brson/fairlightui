@@ -53,7 +53,11 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// 6: `Profile::Dome` takes an optional rim angle. A half-ellipsoid's rim is
 /// vertical whatever its height, so the angle a dome meets its plane at was not
 /// a thing a document could choose.
-pub const VERSION: u16 = 6;
+///
+/// 7: the rig carries the studio every surface reflects -- `studio_sweep`,
+/// `studio_floor`, `studio_card` and `studio_horizon_deg` -- so a scene file
+/// says what its surfaces reflect as well as what lights them.
+pub const VERSION: u16 = 7;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

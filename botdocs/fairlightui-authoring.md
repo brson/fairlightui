@@ -481,10 +481,12 @@ lighting {
 }
 ```
 
-The five fields shown are the ones a palette depends on. The other nine --
+The five fields shown are the ones a palette depends on. The other thirteen --
 `key_softness` and `shadow_strength`, the `specular` and `relief`
 multipliers, `ao_strength` and `ao_radius`, `bloom_strength`,
-`bloom_threshold` and `bloom_radius` -- shape the shading around it, and are
+`bloom_threshold` and `bloom_radius`, and the studio every surface reflects,
+`studio_sweep`, `studio_floor`, `studio_card` and `studio_horizon` -- shape
+the shading around it, and are
 what the viewer's sidebar puts on sliders. Its PRINT RIG writes what you
 dialled in as a `lighting` block, ready to paste.
 

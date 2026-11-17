@@ -1366,7 +1366,7 @@ type RigField = (&'static str, fn(&fairlightui_core::lighting::Lighting) -> f32)
 
 #[test]
 fn every_field_of_the_rig_is_on_a_slider() {
-    // The RIG page is fourteen `slider`s bound to fourteen slots the `lighting`
+    // The RIG page is eighteen `slider`s bound to eighteen slots the `lighting`
     // block reads. Nothing on it is a rig control in the sense of a widget that
     // knows about light, which is the claim worth pinning: drag each one and
     // the field it names moves, and nothing else does.
@@ -1380,10 +1380,15 @@ fn every_field_of_the_rig_is_on_a_slider() {
     let studio = fairlightui_core::lighting::Lighting::STUDIO;
     assert!((opened.key_softness_deg - studio.key_softness_deg).abs() < 0.01, "{}", opened.key_softness_deg);
     assert_eq!(opened.shadow_strength, studio.shadow_strength);
+    // And the studio's four.
+    assert!((opened.studio_sweep - studio.studio_sweep).abs() < 1e-4, "{}", opened.studio_sweep);
+    assert!((opened.studio_floor - studio.studio_floor).abs() < 1e-4, "{}", opened.studio_floor);
+    assert!((opened.studio_card - studio.studio_card).abs() < 1e-4, "{}", opened.studio_card);
+    assert!((opened.studio_horizon_deg - studio.studio_horizon_deg).abs() < 1e-3, "{}", opened.studio_horizon_deg);
 
     // Every slider, and the field it should move. `az` and `elev` have their
-    // own test; these are the twelve magnitudes.
-    let fields: [RigField; 12] = [
+    // own test; these are the sixteen magnitudes.
+    let fields: [RigField; 16] = [
         ("key_i", |l| l.key_intensity),
         ("soft_i", |l| l.key_softness_deg),
         ("shadow_i", |l| l.shadow_strength),
@@ -1396,6 +1401,10 @@ fn every_field_of_the_rig_is_on_a_slider() {
         ("bloom_i", |l| l.bloom_strength),
         ("bloom_t", |l| l.bloom_threshold),
         ("bloom_r", |l| l.bloom_radius),
+        ("sweep", |l| l.studio_sweep),
+        ("floor", |l| l.studio_floor),
+        ("card", |l| l.studio_card),
+        ("horizon", |l| l.studio_horizon_deg),
     ];
 
     for (id, read) in fields {

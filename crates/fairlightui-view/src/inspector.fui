@@ -24,7 +24,8 @@ model {
   // The window's height, in this file's units. The sidebar is never shorter
   // than its contents, so a short window clips the page instead.
   h = 0
-  // Which page: 0 shading, 1 key, 2 fill and tone, 3 occlusion and bloom.
+  // Which page: 0 shading, 1 key, 2 fill and tone, 3 occlusion and bloom,
+  // 4 the studio.
   tab = 0
   // 0 while the rig follows the scene's, 1 once the sliders have adopted it.
   source = 0
@@ -47,9 +48,11 @@ let gap = 7px
 let tight = 3.5px
 let row = 18.2px
 let label = 7px
-let tabs_h = 2 * row + 3 * tight
+let tabs_h = 3 * row + 4 * tight
 let slider_h = 23px
-let tabs = ["SHADING", "KEY", "FILL & TONE", "OCCLUSION & BLOOM"]
+let tabs = ["SHADING", "KEY", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
+// The pages, two to a row and the last alone.
+let tab_rows = [[0, 1], [2, 3], [4]]
 let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
 
 // The shortest the contents fit in: the occlusion page is the tallest, at
@@ -80,21 +83,21 @@ scene {
         lib_switch { id = viewer; w = 56px; h = row; slot = model.source; value = 1; label = "VIEWER" }
       }
 
-      // The pages, two to a row.
+      // The pages.
       lib_panel {
         h = tabs_h
 
         column {
           pin = tight; gap = tight
 
-          for r in [0, 2] {
+          for r in tab_rows {
             row {
               h = row; gap = tight; align = stretch
 
-              for c in [0, 1] {
+              for i in r {
                 lib_switch {
-                  id = tab[r + c]; grow = 1; h = row
-                  slot = model.tab; value = r + c; label = tabs[r + c]
+                  id = tab[i]; grow = 1; h = row
+                  slot = model.tab; value = i; label = tabs[i]
                 }
               }
             }

@@ -691,6 +691,10 @@ line were not there.
 | `bloom_strength` | `0.05` | how much light above the threshold spreads; 0 turns bloom off |
 | `bloom_threshold` | `1.0` | multiples of diffuse white above which a surface glows |
 | `bloom_radius` | `4px` | how far a glow spreads |
+| `studio_sweep` | `3.0` | the studio every surface reflects, on the key's side, in multiples of `ambient` |
+| `studio_floor` | `0.2` | the studio on the side away from the key |
+| `studio_card` | `1.0` | the card behind the camera, which a flat face seen head on reflects; 0 is a black flag |
+| `studio_horizon` | `12deg` | how far the line between sweep and floor is tilted toward the key; past zero, a flat face reflects the floor's side and a face tilted toward the key the sweep |
 | `normalize` | *off* | see below |
 
 The block starts from the prelude's, which gives every field, and overrides

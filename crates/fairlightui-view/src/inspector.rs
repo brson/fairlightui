@@ -37,10 +37,12 @@ pub enum Tab {
     Key,
     FillTone,
     Occlusion,
+    /// What every surface reflects besides the key.
+    Studio,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Shading, Tab::Key, Tab::FillTone, Tab::Occlusion];
+    pub const ALL: [Tab; 5] = [Tab::Shading, Tab::Key, Tab::FillTone, Tab::Occlusion, Tab::Studio];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -48,6 +50,7 @@ impl Tab {
             Tab::Key => "KEY",
             Tab::FillTone => "FILL & TONE",
             Tab::Occlusion => "OCCLUSION & BLOOM",
+            Tab::Studio => "STUDIO",
         }
     }
 }
@@ -105,7 +108,7 @@ pub struct Param {
 }
 
 /// Every numeric field of [`Lighting`], in the language's order.
-pub const PARAMS: [Param; 14] = [
+pub const PARAMS: [Param; 18] = [
     Param {
         name: "key_azimuth",
         label: "AZIMUTH",
@@ -259,6 +262,52 @@ pub const PARAMS: [Param; 14] = [
         max: 64.0,
         get: |l| l.bloom_radius,
         set: |l, v| l.bloom_radius = v,
+    },
+    Param {
+        name: "studio_sweep",
+        label: "SWEEP",
+        unit: "x",
+        tab: Tab::Studio,
+        // Multiples of the ambient. Past about 8 a glossy surface's
+        // reflection of the room rivals the key's own highlight.
+        min: 0.0,
+        max: 8.0,
+        get: |l| l.studio_sweep,
+        set: |l, v| l.studio_sweep = v,
+    },
+    Param {
+        name: "studio_floor",
+        label: "FLOOR",
+        unit: "x",
+        tab: Tab::Studio,
+        min: 0.0,
+        max: 4.0,
+        get: |l| l.studio_floor,
+        set: |l, v| l.studio_floor = v,
+    },
+    Param {
+        name: "studio_card",
+        label: "CARD",
+        unit: "x",
+        tab: Tab::Studio,
+        // 0 is a black flag behind the camera, and a polished flat face
+        // goes black with it.
+        min: 0.0,
+        max: 4.0,
+        get: |l| l.studio_card,
+        set: |l, v| l.studio_card = v,
+    },
+    Param {
+        name: "studio_horizon",
+        label: "HORIZON",
+        unit: "deg",
+        tab: Tab::Studio,
+        // Negative brings the sweep over the camera, and every flat face
+        // into it.
+        min: -45.0,
+        max: 45.0,
+        get: |l| l.studio_horizon_deg,
+        set: |l, v| l.studio_horizon_deg = v,
     },
 ];
 

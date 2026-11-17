@@ -5,7 +5,8 @@ fairlightui-view -- look at a fairlightui scene
 
 A scene declares the size it was designed for and the window opens at
 exactly that, with the control sidebar beside it. The sidebar holds the
-rig -- the key, the fill, the tone, the occlusion and the bloom -- with
+rig -- the key, the fill, the tone, the occlusion, the bloom and the
+studio every surface reflects -- with
 the six layers of the shading chain switchable on their own, so any
 scene can be asked what each of them was contributing. It is lit by a
 rig of its own, so it stays legible with the scene's switched right off.

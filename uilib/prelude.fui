@@ -66,4 +66,8 @@ lighting {
   bloom_strength = 0.05
   bloom_threshold = 1.0
   bloom_radius = 4px
+  studio_sweep = 3.0
+  studio_floor = 0.2
+  studio_card = 1.0
+  studio_horizon = 12deg
 }

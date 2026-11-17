@@ -117,6 +117,10 @@ props! {
     Square = "square",
     Stroke = "stroke",
     Strokable = "strokable",
+    StudioCard = "studio_card",
+    StudioFloor = "studio_floor",
+    StudioHorizon = "studio_horizon",
+    StudioSweep = "studio_sweep",
     Tracking = "tracking",
     Travel = "travel",
     Valign = "valign",
@@ -495,6 +499,10 @@ pub const LIGHTING: &[PropSpec] = &[
     prop(Prop::BloomStrength, Want::Ratio, Default_::Ratio(0.05)),
     prop(Prop::BloomThreshold, Want::Ratio, Default_::Ratio(1.0)),
     prop(Prop::BloomRadius, Want::Length, Default_::Length(4.0)),
+    prop(Prop::StudioSweep, Want::Ratio, Default_::Ratio(3.0)),
+    prop(Prop::StudioFloor, Want::Ratio, Default_::Ratio(0.2)),
+    prop(Prop::StudioCard, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::StudioHorizon, Want::Angle, Default_::Angle(12.0, Unit::Deg)),
     prop(Prop::Normalize, Want::Bool, Default_::Bool(false)),
 ];
 
@@ -896,7 +904,7 @@ mod tests {
     #[test]
     fn the_rig_and_a_material_declare_their_fields() {
         let rig: Vec<&str> = LIGHTING.iter().map(|p| p.name.name()).collect();
-        assert_eq!(rig.len(), 15);
+        assert_eq!(rig.len(), 19);
         assert_eq!(rig[0], "key_azimuth");
         assert_eq!(rig[rig.len() - 1], "normalize");
 
@@ -1063,5 +1071,9 @@ mod tests {
         assert_eq!(of("bloom_strength"), studio.bloom_strength);
         assert_eq!(of("bloom_threshold"), studio.bloom_threshold);
         assert_eq!(of("bloom_radius"), studio.bloom_radius);
+        assert_eq!(of("studio_sweep"), studio.studio_sweep);
+        assert_eq!(of("studio_floor"), studio.studio_floor);
+        assert_eq!(of("studio_card"), studio.studio_card);
+        assert_eq!(of("studio_horizon"), studio.studio_horizon_deg);
     }
 }

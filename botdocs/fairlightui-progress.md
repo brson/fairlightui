@@ -3290,6 +3290,20 @@ irradiance, which would have moved every palette; and the studio's
 reflection is isotropic, so a brushed surface stretches the key's highlight
 but not its reflection of the studio.
 
+### The studio is part of the rig
+
+The studio's four numbers were constants; they are rig fields now, spelled
+as the others are and reaching everywhere the others reach: `studio_sweep`,
+`studio_floor` and `studio_card` in multiples of `ambient`, and
+`studio_horizon`, an angle, where it had been the sine of one (0.2, now
+12 degrees, which moves no swatch by a level). The language's `lighting`
+block and the prelude, `Lighting` and the GPU uniforms, the scene file
+(version 7), `--rig` and PRINT RIG, a STUDIO page in the viewer's sidebar
+(the tabs are two rows of two and STUDIO alone), and a STUDIO cell on the
+showcase's RIG page, whose drag-every-slider test covers the four. The
+bearing still follows the key's: a studio lit from somewhere the key is not
+is a second light, and would want to be one.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from

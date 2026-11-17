@@ -462,28 +462,24 @@ fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -> f3
     return 1.0 / (PI * ax * ay * q * q);
 }
 
-// The studio every surface reflects besides the key, in multiples of the
-// rig's ambient, along the reflected direction `r` for a lobe of GGX width
-// `a`. A bright sweep on the key's side, a dark floor opposite and a bounce
-// card behind the camera, prefiltered by widening its steps. Must match `studio`
-// and its constants in `fairlightui-core::lighting`.
 // The tangent of the sun's angular radius, the smallest the key is taken to
 // be. Must match `SUN_TAN` in `fairlightui-core::lighting`.
 const SUN_TAN: f32 = 0.0047;
-const STUDIO_CEILING: f32 = 3.0;
-const STUDIO_FLOOR: f32 = 0.2;
-const STUDIO_CARD: f32 = 1.0;
-const STUDIO_HORIZON: f32 = 0.2;
 
+// The studio every surface reflects besides the key, in multiples of the
+// rig's ambient, along the reflected direction `r` for a lobe of GGX width
+// `a`. A bright sweep on the key's side, a floor opposite and a bounce card
+// behind the camera, each as the rig says, prefiltered by widening its
+// steps. Must match `studio` in `fairlightui-core::lighting`.
 fn studio(r: vec3<f32>, a: f32) -> f32 {
     let len = length(globals.key_dir.xy);
     let bearing = select(vec2<f32>(0.0, -1.0), globals.key_dir.xy / max(len, 1e-6), len > 1e-4);
     let along = dot(r.xy, bearing);
     let width = 0.03 + a;
-    let sweep = STUDIO_FLOOR + (STUDIO_CEILING - STUDIO_FLOOR)
-        * smoothstep(-width, width, along - STUDIO_HORIZON);
+    let sweep = globals.studio_floor + (globals.studio_sweep - globals.studio_floor)
+        * smoothstep(-width, width, along - globals.studio_horizon);
     let card = smoothstep(0.7 - 0.7 * a, 1.0, r.z);
-    return mix(sweep, STUDIO_CARD, card);
+    return mix(sweep, globals.studio_card, card);
 }
 
 // The split sum's scale and bias on f0: Karis's analytic fit to the

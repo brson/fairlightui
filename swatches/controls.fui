@@ -24,6 +24,10 @@ lighting {
   bloom_strength = 0.05
   bloom_threshold = 0.8
   bloom_radius = 4px
+  studio_sweep = 3.0
+  studio_floor = 0.2
+  studio_card = 1.0
+  studio_horizon = 12deg
   // Not normalized: a flat surface returns 0.7 of its albedo. The studio rig
   // is this one with the key at 55 degrees, an ambient of 0.14, and the key's
   // intensity whatever brings a flat surface to 1.

@@ -1314,6 +1314,10 @@ fn set_rig_field(rig: &mut Lighting, prop: Prop, x: f32) {
         Prop::BloomStrength => rig.bloom_strength = x,
         Prop::BloomThreshold => rig.bloom_threshold = x,
         Prop::BloomRadius => rig.bloom_radius = x,
+        Prop::StudioSweep => rig.studio_sweep = x,
+        Prop::StudioFloor => rig.studio_floor = x,
+        Prop::StudioCard => rig.studio_card = x,
+        Prop::StudioHorizon => rig.studio_horizon_deg = x,
         other => unreachable!("`{other}` is in `schema::LIGHTING` and read nowhere"),
     }
 }
