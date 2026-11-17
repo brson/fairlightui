@@ -95,11 +95,13 @@ Six worked examples:
   grooved, a rod, a stroked ring, a border band, text and a column series --
   and a sidebar in the viewer's style with a page each for the albedo (one
   colour or a two-stop gradient, as hue, saturation and value of the sRGB
-  literal), the material (roughness, metallic, specular, anisotropy, a
-  grain linear at an angle or radial, and a clearcoat, with every material in the table but
-  the edited one offered as a preset, including a matte paint and a metal
-  under a clearcoat) and the emission (a hue, a saturation
-  and a strength in multiples of diffuse white). The viewer's rig sidebar is
+  literal), the material (roughness, metallic, specular, anisotropy and a
+  grain linear at an angle or radial, with every material in the table but
+  the edited one offered as a preset: paints and metals under gloss and
+  satin coats, velvet, soft-touch), the layers over it (a clearcoat and its
+  roughness, a sheen and its roughness, each roughness shown only with its
+  layer) and the emission (a hue, a saturation and a strength in multiples
+  of diffuse white). The viewer's rig sidebar is
   on by default, on the other side, so the light is as adjustable as the
   finish; `--no-inspector` turns it off. Under the sliders it spells the
   finish as a `.fui` would and says what about it cannot exist: an albedo

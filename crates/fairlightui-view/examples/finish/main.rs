@@ -23,7 +23,7 @@
 //! The sidebar is part of the scene, so unlike the viewer's it is lit by the
 //! rig being edited and moves with the zoom.
 //!
-//! `FINISH_PAGE` (0 to 2) and `FINISH_PRESET` (a material's name) set the
+//! `FINISH_PAGE` (0 to 3) and `FINISH_PRESET` (a material's name) set the
 //! starting state, so `--png` can capture one without a display. The document
 //! is reloaded when it is saved, and keeps the settings.
 
@@ -48,7 +48,7 @@ const EDITED: &str = "edited";
 /// What PRINT FINISH calls the palette entry.
 const PRINTED: &str = "edited_finish";
 
-const PAGES: usize = 3;
+const PAGES: usize = 4;
 
 /// When a slider is on show, beyond being on the page that is.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -63,6 +63,10 @@ enum Show {
     Gradient,
     /// The grain's direction, which a radial grain does not have.
     LinearGrain,
+    /// The coat's roughness, which no coat does not have.
+    Coated,
+    /// The sheen's roughness, likewise.
+    Sheened,
 }
 
 /// One field of the finish, as a slider.
@@ -102,7 +106,7 @@ const UNIT: (f32, f32) = (0.0, 1.0);
 /// The emission has no value of its own: its colour is at full value and its
 /// strength says how bright, in multiples of diffuse white, as `#4fc3f7 * 6`
 /// does.
-const PARAMS: [Param; 16] = [
+const PARAMS: [Param; 19] = [
     param("HUE", "deg", 0, Show::From, HUE, 210.0),
     param("SATURATION", "%", 0, Show::From, PERCENT, 18.0),
     param("VALUE", "%", 0, Show::From, PERCENT, 66.0),
@@ -118,10 +122,14 @@ const PARAMS: [Param; 16] = [
     param("ANISOTROPY", "", 1, Show::Always, UNIT, 0.0),
     // An orientation, so half a turn is all of them.
     param("GRAIN ANGLE", "deg", 1, Show::LinearGrain, (0.0, 180.0), 0.0),
-    param("CLEARCOAT", "", 1, Show::Always, UNIT, 0.0),
-    param("HUE", "deg", 2, Show::Always, HUE, 195.0),
-    param("SATURATION", "%", 2, Show::Always, PERCENT, 70.0),
-    param("STRENGTH", "x", 2, Show::Always, (0.0, 16.0), 0.0),
+    // What lies over the surface: a coat, then fibres over that.
+    param("CLEARCOAT", "", 2, Show::Always, UNIT, 0.0),
+    param("COAT ROUGHNESS", "", 2, Show::Coated, UNIT, fairlightui_core::lighting::CLEARCOAT_ROUGHNESS),
+    param("SHEEN", "", 2, Show::Always, UNIT, 0.0),
+    param("SHEEN ROUGHNESS", "", 2, Show::Sheened, UNIT, 0.5),
+    param("HUE", "deg", 3, Show::Always, HUE, 195.0),
+    param("SATURATION", "%", 3, Show::Always, PERCENT, 70.0),
+    param("STRENGTH", "x", 3, Show::Always, (0.0, 16.0), 0.0),
 ];
 
 const FROM_H: usize = 0;
@@ -133,9 +141,12 @@ const SPECULAR: usize = 9;
 const ANISOTROPY: usize = 10;
 const GRAIN: usize = 11;
 const CLEARCOAT: usize = 12;
-const EMIT_H: usize = 13;
-const EMIT_S: usize = 14;
-const STRENGTH: usize = 15;
+const COAT_ROUGHNESS: usize = 13;
+const SHEEN: usize = 14;
+const SHEEN_ROUGHNESS: usize = 15;
+const EMIT_H: usize = 16;
+const EMIT_S: usize = 17;
+const STRENGTH: usize = 18;
 
 /// Everything the sidebar says, in the units its labels read.
 #[derive(Clone, PartialEq, Debug)]
@@ -250,6 +261,9 @@ impl Settings {
                 false => Grain::Linear(self.vals[GRAIN].to_radians()),
             },
             clearcoat: self.vals[CLEARCOAT],
+            clearcoat_roughness: self.vals[COAT_ROUGHNESS],
+            sheen: self.vals[SHEEN],
+            sheen_roughness: self.vals[SHEEN_ROUGHNESS],
         }
     }
 
@@ -266,6 +280,9 @@ impl Settings {
         self.vals[SPECULAR] = m.specular;
         self.vals[ANISOTROPY] = m.anisotropy;
         self.vals[CLEARCOAT] = m.clearcoat;
+        self.vals[COAT_ROUGHNESS] = m.clearcoat_roughness;
+        self.vals[SHEEN] = m.sheen;
+        self.vals[SHEEN_ROUGHNESS] = m.sheen_roughness;
         match m.grain {
             Grain::Radial => self.radial = true,
             Grain::Linear(a) => {
@@ -288,6 +305,8 @@ impl Settings {
                         Show::To => self.gradient && stop == 1,
                         Show::Gradient => self.gradient,
                         Show::LinearGrain => !self.radial,
+                        Show::Coated => self.vals[CLEARCOAT] > 0.0,
+                        Show::Sheened => self.vals[SHEEN] > 0.0,
                     }
             })
             .collect()
@@ -315,13 +334,22 @@ impl Settings {
             Grain::Radial => "radial".to_string(),
             Grain::Linear(_) => format!("linear({}deg)", round(self.vals[GRAIN])),
         };
+        // A layer's roughness is written only with the layer, as its slider
+        // is shown only with it.
+        let coat = match m.clearcoat > 0.0 {
+            true => format!(", clearcoat = {}, clearcoat_roughness = {}", round(m.clearcoat), round(m.clearcoat_roughness)),
+            false => String::new(),
+        };
+        let sheen = match m.sheen > 0.0 {
+            true => format!(", sheen = {}, sheen_roughness = {}", round(m.sheen), round(m.sheen_roughness)),
+            false => String::new(),
+        };
         format!(
-            "{{ roughness = {}, metallic = {}, specular = {}, anisotropy = {}, grain = {grain}, clearcoat = {} }}",
+            "{{ roughness = {}, metallic = {}, specular = {}, anisotropy = {}, grain = {grain}{coat}{sheen} }}",
             round(m.roughness),
             round(m.metallic),
             round(m.specular),
             round(m.anisotropy),
-            round(m.clearcoat),
         )
     }
 
@@ -755,6 +783,12 @@ mod tests {
         let r = Settings { radial: true, ..Settings::default() };
         assert!(!r.visible(1, 0)[GRAIN], "a radial grain has no direction");
         assert!(s.visible(1, 0)[GRAIN]);
+        // A layer's roughness shows with the layer.
+        assert!(!s.visible(2, 0)[COAT_ROUGHNESS] && !s.visible(2, 0)[SHEEN_ROUGHNESS]);
+        let mut l = Settings::default();
+        l.vals[CLEARCOAT] = 0.5;
+        l.vals[SHEEN] = 0.5;
+        assert!(l.visible(2, 0)[COAT_ROUGHNESS] && l.visible(2, 0)[SHEEN_ROUGHNESS]);
     }
 
     #[test]
@@ -839,6 +873,9 @@ mod tests {
         s.vals[GRAIN] = 30.0;
         s.vals[STRENGTH] = 2.5;
         s.vals[CLEARCOAT] = 0.6;
+        s.vals[COAT_ROUGHNESS] = 0.3;
+        s.vals[SHEEN] = 0.4;
+        s.vals[SHEEN_ROUGHNESS] = 0.7;
         for gradient in [false, true] {
             for radial in [false, true] {
                 let s = Settings { gradient, radial, ..s.clone() };
@@ -846,6 +883,9 @@ mod tests {
                 let want = s.material();
                 assert!((m.roughness - want.roughness).abs() < 1e-3);
                 assert!((m.clearcoat - want.clearcoat).abs() < 1e-3);
+                assert!((m.clearcoat_roughness - want.clearcoat_roughness).abs() < 1e-3);
+                assert!((m.sheen - want.sheen).abs() < 1e-3);
+                assert!((m.sheen_roughness - want.sheen_roughness).abs() < 1e-3);
                 assert_eq!((m.metallic, m.specular), (want.metallic, want.specular));
                 assert!((m.anisotropy - want.anisotropy).abs() < 1e-3);
                 match (m.grain, want.grain) {

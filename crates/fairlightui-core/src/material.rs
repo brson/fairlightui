@@ -76,12 +76,34 @@ pub struct Material {
     ///
     /// A second, glossy dielectric layer over whatever is under it: the coat
     /// of a car's paint, a knob cap's gloss over its colour, piano black.
-    /// It reflects the key and the studio as a lacquer at
-    /// [`CLEARCOAT_ROUGHNESS`](crate::lighting::CLEARCOAT_ROUGHNESS) does, and
-    /// what it reflects the surface under it does not receive, so a matte
-    /// paint under a coat is a matte colour with a sharp reflection on it.
-    /// The coat's own roughness is fixed, so a coat is one number.
+    /// It reflects the key and the studio as a lacquer of
+    /// [`Material::clearcoat_roughness`] does, and what it reflects the
+    /// surface under it does not receive, so a matte paint under a coat is a
+    /// matte colour with a sharp reflection on it.
     pub clearcoat: f32,
+    /// The coat's own microfacet roughness, on the same scale as
+    /// `roughness`. Ignored when `clearcoat` is 0.
+    ///
+    /// The default,
+    /// [`CLEARCOAT_ROUGHNESS`](crate::lighting::CLEARCOAT_ROUGHNESS), is a
+    /// polished lacquer. Raising it gives a satin or frosted coat: the sharp
+    /// reflection over the paint softens while the paint's own roughness
+    /// stays what it was.
+    pub clearcoat_roughness: f32,
+    /// How much of a soft retroreflective sheen the surface has, from 0 for
+    /// none to 1: the fibres of velvet and felt, the soft-touch coating on a
+    /// hardware knob, peach-fuzz rubber.
+    ///
+    /// A lobe of its own (Estevez and Kulla's "Charlie") that is strongest at
+    /// grazing, so it rims a dome or a rod rather than putting a highlight on
+    /// a face, and the surface under it receives what it reflects. Its colour
+    /// is the albedo's hue lifted halfway to white; see
+    /// [`sheen_tint`](crate::lighting::sheen_tint).
+    pub sheen: f32,
+    /// How far the sheen's fibres lean: low is a tight rim at the silhouette,
+    /// as of short-pile velvet, and high spreads it over the face, as of felt.
+    /// Ignored when `sheen` is 0.
+    pub sheen_roughness: f32,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -131,6 +153,9 @@ impl Default for Material {
             anisotropy: 0.0,
             grain: Grain::Linear(0.0),
             clearcoat: 0.0,
+            clearcoat_roughness: crate::lighting::CLEARCOAT_ROUGHNESS,
+            sheen: 0.0,
+            sheen_roughness: 0.5,
         }
     }
 }

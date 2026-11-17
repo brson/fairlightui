@@ -576,11 +576,15 @@ reported, and the one loaded first, the document before its components, is
 used, since one table serves the whole scene; the prelude is the exception,
 being the thing replaced.
 
-The fields are `roughness`, `metallic`, `specular`, `anisotropy`, `grain` and
-`clearcoat`, and nothing else. Defaults for an entry you declare are roughness
-0.5, metallic 0, specular 0.5, no grain and no coat. `clearcoat`, 0 to 1, is a
-clear gloss lacquer over the surface: a matte paint under one is still matte,
-with a sharp reflection of the key and the studio on top. `grain` is `radial` or `linear(angle)`, the angle
+The fields are `roughness`, `metallic`, `specular`, `anisotropy`, `grain`,
+`clearcoat`, `clearcoat_roughness`, `sheen` and `sheen_roughness`, and nothing
+else. Defaults for an entry you declare are roughness 0.5, metallic 0,
+specular 0.5, no grain, no coat and no sheen. `clearcoat`, 0 to 1, is a clear
+gloss lacquer over the surface: a matte paint under one is still matte, with
+a sharp reflection of the key and the studio on top, and
+`clearcoat_roughness`, 0.08 unless said, makes it satin. `sheen`, 0 to 1, is
+fibres over everything, velvet or soft-touch rubber, brightest at grazing, and
+`sheen_roughness`, 0.5 unless said, spreads it from a rim to a haze. `grain` is `radial` or `linear(angle)`, the angle
 anticlockwise from the x axis and written `deg` or `rad` like any other; it is
 an orientation rather than a heading, so it is periodic in a half turn.
 

@@ -27,15 +27,20 @@ materials {
   turned = { roughness = 0.3, metallic = 1, anisotropy = 0.6, grain = radial }
   lacquer = { roughness = 0.08, specular = 0.85 }
   rubber = { roughness = 0.92, specular = 0.35 }
-  // A matte paint under a gloss coat, and a metal under one.
+  // A matte paint under a gloss coat, the same under a satin one, and a
+  // metal under one.
   lacquered = { roughness = 0.7, clearcoat = 1 }
+  satin_coat = { roughness = 0.7, clearcoat = 1, clearcoat_roughness = 0.35 }
   coated_metal = { roughness = 0.45, metallic = 1, clearcoat = 1 }
+  // Fibres: a short pile, and the soft-touch coating of a hardware knob.
+  velvet = { roughness = 0.9, sheen = 1, sheen_roughness = 0.4 }
+  soft_touch = { roughness = 0.8, sheen = 0.6, sheen_roughness = 0.5 }
 }
 
 // Written by the host. What is here is only what it is before the first
 // frame, which is also what opening this file on its own shows.
 model {
-  // Which page: 0 albedo, 1 material, 2 emission.
+  // Which page: 0 albedo, 1 material, 2 layers, 3 emission.
   page = 0
   // The albedo is a gradient rather than one colour, and which of its two
   // stops the colour sliders show.
@@ -68,8 +73,8 @@ let gap = 6px
 let tight = 3px
 let row = 18px
 let label = 7px
-let side = 224px
-let pages = ["ALBEDO", "MATERIAL", "EMISSION"]
+let side = 256px
+let pages = ["ALBEDO", "MATERIAL", "LAYERS", "EMISSION"]
 
 // The ring as four cubics in the path's unit box, inset by half the stroke.
 let ring = "M 0.5,0.06 C 0.743,0.06 0.94,0.257 0.94,0.5 C 0.94,0.743 0.743,0.94 0.5,0.94 C 0.257,0.94 0.06,0.743 0.06,0.5 C 0.06,0.257 0.257,0.06 0.5,0.06 Z"
@@ -105,7 +110,7 @@ scene {
             pin = tight; gap = tight; align = stretch
 
             for (i, p) in pages {
-              lib_switch { id = page[i]; grow = 1; h = row; slot = model.page; value = i; label = p }
+              lib_switch { id = page[i]; grow = 1; shrink = 1; h = row; slot = model.page; value = i; label = p }
             }
           }
         }

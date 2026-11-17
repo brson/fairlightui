@@ -378,13 +378,21 @@ pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &L
     // seen head on.
     let coat = material.clearcoat.clamp(0.0, 1.0);
     let under = 1.0 - CLEARCOAT_F0 * coat;
-    let coated = coat * flat_coat(light);
+    let coated = coat * flat_coat(material.clearcoat_roughness, light);
+    // The sheen sits over everything, coat included, as OpenPBR's fuzz does:
+    // the fibres are the outermost thing light meets.
+    let sheen = material.sheen.clamp(0.0, 1.0);
+    let sheen_rough = material.sheen_roughness;
+    let tint = sheen_tint(albedo);
+    let sheen_e = sheen_albedo(sheen_rough, 1.0);
+    let fuzz_under = 1.0 - sheen * tint[0].max(tint[1]).max(tint[2]) * sheen_e;
+    let fuzz = sheen * flat_sheen(sheen_rough, light);
     let e = light.exposure;
     // Per channel, because a metal's reflectance is its colour, and the
     // Fresnel, the studio's split sum and the energy compensation all take
     // the reflectance rather than a scale on it. Blended between dielectric
     // and metal rather than chosen, as the renderer blends it.
-    let channel = |c: f32, light_made: f32| {
+    let channel = |c: f32, light_made: f32, tint: f32| {
         let f0 = material.f0() * (1.0 - metal) + c * metal;
         let comp = energy_compensation(f0, rough, 1.0);
         let spec = key.lobe * (f0 + (1.0 - f0) * key.weight) * comp;
@@ -393,12 +401,12 @@ pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &L
         // between. Emission is not scaled by the material or the rig -- a
         // lamp in a crease is still a lamp -- but it does take the exposure,
         // because that is the camera rather than the scene.
-        ((c * gain + spec + env) * under + coated + light_made) * e
+        (((c * gain + spec + env) * under + coated) * fuzz_under + fuzz * tint + light_made) * e
     };
     Color {
-        r: channel(albedo.r, emission.r),
-        g: channel(albedo.g, emission.g),
-        b: channel(albedo.b, emission.b),
+        r: channel(albedo.r, emission.r, tint[0]),
+        g: channel(albedo.g, emission.g, tint[1]),
+        b: channel(albedo.b, emission.b, tint[2]),
         a: albedo.a,
     }
 }
@@ -524,16 +532,21 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 /// `fairlightui-gpu`'s shaders, which reads the same table the same way.
 pub fn env_brdf(roughness: f32, n_dot_v: f32) -> (f32, f32) {
     let t = dfg();
+    let read = |k: usize| bilinear(roughness, n_dot_v, |x, y| t[y * DFG_SIZE + x][k]);
+    (read(0), read(1))
+}
+
+/// A [`DFG_SIZE`] table read between its cells, `n_dot_v` across and
+/// `roughness` down, as the shader's `textureLoad`s read it.
+fn bilinear(roughness: f32, n_dot_v: f32, at: impl Fn(usize, usize) -> f32) -> f32 {
     let last = (DFG_SIZE - 1) as f32;
     let fx = n_dot_v.clamp(0.0, 1.0) * last;
     let fy = roughness.clamp(0.0, 1.0) * last;
     let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
     let (x1, y1) = ((x0 + 1).min(DFG_SIZE - 1), (y0 + 1).min(DFG_SIZE - 1));
     let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
-    let at = |x: usize, y: usize, k: usize| t[y * DFG_SIZE + x][k];
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let read = |k| lerp(lerp(at(x0, y0, k), at(x1, y0, k), tx), lerp(at(x0, y1, k), at(x1, y1, k), tx), ty);
-    (read(0), read(1))
+    lerp(lerp(at(x0, y0), at(x1, y0), tx), lerp(at(x0, y1), at(x1, y1), tx), ty)
 }
 
 /// How much to scale a surface's specular by for the light a single bounce
@@ -565,25 +578,169 @@ pub fn v_smith(n_dot_v: f32, n_dot_l: f32, a: f32) -> f32 {
     0.5 / (lv + ll).max(1e-6)
 }
 
-/// The clearcoat's roughness: a clear lacquer's, fixed, so a coat is one
-/// number on a material. Must match the shader's.
+/// A clearcoat's roughness unless its material says otherwise: a polished
+/// lacquer's. See [`Material::clearcoat_roughness`].
 pub const CLEARCOAT_ROUGHNESS: f32 = 0.08;
 
 /// The clearcoat's reflectance at normal incidence: a lacquer's index of
 /// about 1.5. Must match the shader's.
 pub const CLEARCOAT_F0: f32 = 0.04;
 
-/// What a full coat over a flat, front-facing surface returns of the key and
-/// the studio.
-fn flat_coat(light: &Lighting) -> f32 {
-    let rough = CLEARCOAT_ROUGHNESS;
-    let a = rough * rough;
+/// What a full coat of `roughness` over a flat, front-facing surface returns
+/// of the key and the studio.
+fn flat_coat(roughness: f32, light: &Lighting) -> f32 {
+    let rough = roughness.clamp(0.02, 1.0);
+    let a = (rough * rough).max(1e-3);
     let key = flat_key_at(a, a, 0.0, light);
     let (scale, bias) = env_brdf(rough, 1.0);
     let seen = studio([0.0, 0.0, 1.0], a, light) * light.ambient * light.specular;
     key.lobe * (CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * key.weight) + (CLEARCOAT_F0 * scale + bias) * seen
 }
 
+
+/// The least sheen roughness the lobe is evaluated at. Below it the Charlie
+/// distribution's exponent passes 200 and the rim is thinner than a pixel on
+/// anything a UI draws. The same floor glTF's sheen uses.
+pub const SHEEN_ROUGHNESS_MIN: f32 = 0.07;
+
+/// Estevez and Kulla's "Charlie" sheen distribution, at sheen `roughness`.
+///
+/// A distribution of fibres rather than of facets: `sin(theta_h)` raised to
+/// `1 / a`, so it peaks where the half vector lies *in* the surface, which is
+/// to say at grazing, and is least facing the viewer -- the opposite of GGX,
+/// and why velvet is brightest at its silhouette. Must match `d_charlie` in
+/// `fairlightui-gpu`'s shaders.
+pub fn d_charlie(n_dot_h: f32, roughness: f32) -> f32 {
+    let r = roughness.clamp(SHEEN_ROUGHNESS_MIN, 1.0);
+    let inv = 1.0 / (r * r);
+    // Never quite zero, so the GPU's `pow`, which is undefined at a zero
+    // base, agrees with this one.
+    let sin2 = (1.0 - n_dot_h * n_dot_h).max(1e-6);
+    (2.0 + inv) * sin2.powf(0.5 * inv) / (2.0 * std::f32::consts::PI)
+}
+
+/// Estevez and Kulla's visibility for the Charlie sheen: the shadowing their
+/// fibres cast on each other, through their fitted `lambda`, over
+/// `4 n_dot_v n_dot_l`, and held to at most one as the glTF reference holds
+/// it.
+///
+/// Neubelt and Pettineo's simpler form was tried first and does not conserve
+/// energy: at grazing on a short pile it returned 5.5 times the light that
+/// arrived. Must match `v_charlie` in `fairlightui-gpu`'s shaders.
+pub fn v_charlie(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    let r = roughness.clamp(SHEEN_ROUGHNESS_MIN, 1.0);
+    let a = r * r;
+    let lv = charlie_lambda(n_dot_v, a);
+    let ll = charlie_lambda(n_dot_l, a);
+    (1.0 / ((1.0 + lv + ll) * 4.0 * n_dot_v * n_dot_l).max(1e-6)).min(1.0)
+}
+
+/// Estevez and Kulla's fit to the Charlie fibres' `lambda`, at width `a`.
+fn charlie_lambda(cos_theta: f32, a: f32) -> f32 {
+    let l = |x: f32| {
+        let t = (1.0 - a) * (1.0 - a);
+        let mix = |p: f32, q: f32| p + (q - p) * t;
+        mix(21.5473, 25.3245) / (1.0 + mix(3.82987, 3.32435) * x.max(1e-6).powf(mix(0.19823, 0.16801)))
+            + mix(-1.97760, -1.27393) * x
+            + mix(-4.32054, -4.85967)
+    };
+    if cos_theta < 0.5 { l(cos_theta).exp() } else { (2.0 * l(0.5) - l(1.0 - cos_theta)).exp() }
+}
+
+/// The colour of a sheen over `albedo`: the albedo's hue at full value,
+/// mixed halfway to white.
+///
+/// The fibres are the surface's own material, so a red velvet's sheen is
+/// red, but a sheen is light that has scattered off a fibre's outside rather
+/// than through it, so it is paler than the body. A grey or black albedo has
+/// no hue and its sheen is white. Must match `sheen_tint` in
+/// `fairlightui-gpu`'s shaders.
+pub fn sheen_tint(albedo: Color) -> [f32; 3] {
+    let peak = albedo.r.max(albedo.g).max(albedo.b);
+    if peak <= 1e-4 {
+        return [1.0; 3];
+    }
+    [albedo.r, albedo.g, albedo.b].map(|c| 0.5 + 0.5 * (c / peak).clamp(0.0, 1.0))
+}
+
+/// Steps per axis when integrating [`sheen_table`]: a grid over the cosine
+/// of the light's angle and its azimuth, which agrees with a grid four times
+/// as fine to about 0.002 everywhere but the capped grazing cells.
+const SHEEN_STEPS: usize = 64;
+
+/// The sheen's directional albedo, the fraction of a uniform environment a
+/// full sheen of white returns, over the same [`DFG_SIZE`] square as [`dfg`]:
+/// `n_dot_v` across and sheen roughness down. What the sheen reflects of the
+/// studio, and what the surface under it does not receive.
+///
+/// Computed once, on first use, and uploaded beside [`dfg`]'s two in one
+/// texture.
+pub fn sheen_table() -> &'static [f32] {
+    static TABLE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut out = Vec::with_capacity(DFG_SIZE * DFG_SIZE);
+        for y in 0..DFG_SIZE {
+            for x in 0..DFG_SIZE {
+                let at = |i: usize| i as f32 / (DFG_SIZE - 1) as f32;
+                // Capped at one, because the fit is not reciprocal at the
+                // silhouette: in the grazing column a pile shorter than
+                // roughness 0.2 integrates to as much as 1.64. A cell further
+                // in is never above 0.92.
+                out.push(sheen_integrate(at(y), at(x), SHEEN_STEPS).min(1.0));
+            }
+        }
+        out
+    })
+}
+
+/// One cell of [`sheen_table`], on a `steps` square grid.
+///
+/// The lobe is broad and smooth everywhere but at grazing, so a midpoint
+/// grid over `cos(theta_l)` and azimuth does better per evaluation than
+/// importance sampling would, and gives the same answer on every machine.
+/// The azimuth runs over half the circle and doubles, by the lobe's symmetry
+/// about the plane of the view.
+pub fn sheen_integrate(roughness: f32, n_dot_v: f32, steps: usize) -> f32 {
+    let nv = n_dot_v.max(1e-3);
+    let v = [(1.0 - nv * nv).sqrt(), 0.0, nv];
+    let mut sum = 0.0f64;
+    for i in 0..steps {
+        let nl = (i as f32 + 0.5) / steps as f32;
+        let sl = (1.0 - nl * nl).sqrt();
+        for j in 0..steps {
+            let phi = std::f32::consts::PI * (j as f32 + 0.5) / steps as f32;
+            let l = [sl * phi.cos(), sl * phi.sin(), nl];
+            let h = normalize([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
+            sum += (d_charlie(h[2], roughness) * v_charlie(nv, nl, roughness) * nl) as f64;
+        }
+    }
+    // Each cell is `1 / steps` of cosine by `PI / steps` of azimuth, and the
+    // half circle counts twice.
+    (sum * 2.0 * std::f64::consts::PI / (steps * steps) as f64) as f32
+}
+
+/// [`sheen_table`], bilinearly, at sheen `roughness` and `n_dot_v`. Must
+/// match `sheen_albedo` in `fairlightui-gpu`'s shaders.
+pub fn sheen_albedo(roughness: f32, n_dot_v: f32) -> f32 {
+    let t = sheen_table();
+    bilinear(roughness, n_dot_v, |x, y| t[y * DFG_SIZE + x])
+}
+
+/// What a full white sheen of `roughness` on a flat, front-facing surface
+/// returns of the key and the studio. The key is taken from its centre: the
+/// lobe is far wider than the disc.
+fn flat_sheen(roughness: f32, light: &Lighting) -> f32 {
+    let l = light.key_direction();
+    let n_dot_l = l[2].max(0.0);
+    let hn = (l[0] * l[0] + l[1] * l[1] + (l[2] + 1.0) * (l[2] + 1.0)).sqrt();
+    let key = if hn > 0.0 && n_dot_l > 0.0 {
+        let n_dot_h = (l[2] + 1.0) / hn;
+        d_charlie(n_dot_h, roughness) * v_charlie(1.0, n_dot_l, roughness) * light.key_intensity * n_dot_l
+    } else {
+        0.0
+    };
+    (key + sheen_albedo(roughness, 1.0) * light.ambient) * light.specular
+}
 
 /// The GGX width the key's disc widens a lobe of width `a` to, for
 /// normalizing the energy of [`key_toward`]'s highlight.
@@ -1228,5 +1385,73 @@ mod tests {
         // stretched lobe's tail is far fatter along its grain than an
         // isotropic one's. The bound is what stops that growing unnoticed.
         assert!(worst < 0.65, "a radial grain averaged {:.1}% off isotropic", worst * 100.0);
+    }
+
+    #[test]
+    fn the_sheen_table_is_as_good_as_it_says() {
+        let mut worst = 0.0f32;
+        for (r, nv) in [(0.07, 0.05), (0.1, 0.3), (0.3, 0.6), (0.6, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+            let table = sheen_integrate(r, nv, SHEEN_STEPS);
+            let fine = sheen_integrate(r, nv, 4 * SHEEN_STEPS);
+            worst = worst.max((table - fine).abs());
+        }
+        // Measured: 0.0022 at the shortest pile, a little in from grazing.
+        assert!(worst < 0.003, "{worst}");
+    }
+
+    #[test]
+    fn a_sheen_is_brightest_at_grazing_and_never_returns_more_than_arrives() {
+        for i in 0..=10 {
+            let r = 0.07 + 0.093 * i as f32;
+            for j in 0..=10 {
+                let e = sheen_albedo(r, j as f32 / 10.0);
+                assert!((0.0..=1.0).contains(&e), "{r} {j}: {e}");
+            }
+            // Fibres lit along their length are what velvet's rim is.
+            assert!(sheen_albedo(r, 0.1) > sheen_albedo(r, 1.0), "{r}");
+        }
+    }
+
+    #[test]
+    fn a_sheen_takes_from_what_is_under_it() {
+        let rig = Lighting::STUDIO;
+        let plain = Material { roughness: 0.9, ..Default::default() };
+        let fuzzy = Material { sheen: 1.0, sheen_roughness: 0.4, ..plain.clone() };
+        // On black, the sheen is all there is to see, and it is grey: black
+        // has no hue to tint it with.
+        let black = Color::linear(0.0, 0.0, 0.0, 1.0);
+        let (bare, fuzz) = (shade_flat(black, &plain, Color::BLACK, &rig), shade_flat(black, &fuzzy, Color::BLACK, &rig));
+        assert!(fuzz.r > bare.r, "{bare:?} {fuzz:?}");
+        assert!(close(fuzz.r, fuzz.b), "{fuzz:?}");
+        // On a pale surface, what the fibres take from the body is about what
+        // they give back, so the face barely moves: velvet is its colour head
+        // on and pale only at its rim.
+        let pale = Color::linear(0.7, 0.7, 0.7, 1.0);
+        let (bare, fuzz) = (shade_flat(pale, &plain, Color::BLACK, &rig), shade_flat(pale, &fuzzy, Color::BLACK, &rig));
+        assert!((fuzz.r / bare.r - 1.0).abs() < 0.1, "{bare:?} {fuzz:?}");
+        // A coloured sheen keeps its hue, paler.
+        let red = Color::linear(0.5, 0.05, 0.05, 1.0);
+        let tint = sheen_tint(red);
+        assert!(close(tint[0], 1.0) && close(tint[1], 0.55), "{tint:?}");
+        let none = Material { sheen: 0.0, ..fuzzy.clone() };
+        assert_eq!(shade_flat(red, &none, Color::BLACK, &rig), shade_flat(red, &plain, Color::BLACK, &rig));
+    }
+
+    #[test]
+    fn a_coat_has_a_roughness_of_its_own() {
+        let rig = Lighting::STUDIO;
+        let black = Color::linear(0.0, 0.0, 0.0, 1.0);
+        let polished = Material { roughness: 0.9, clearcoat: 1.0, ..Default::default() };
+        assert_eq!(polished.clearcoat_roughness, CLEARCOAT_ROUGHNESS);
+        let frosted = Material { clearcoat_roughness: 0.5, ..polished.clone() };
+        let p = shade_flat(black, &polished, Color::BLACK, &rig);
+        let f = shade_flat(black, &frosted, Color::BLACK, &rig);
+        // Head on, a flat face sees the key in its lobe's tail, which a rough
+        // coat's is fat with; a polished coat shows only the studio.
+        assert!(f.r > p.r, "{p:?} {f:?}");
+        // And nothing under the coat moved: the same paint, rougher coat.
+        let paint = Material { clearcoat: 0.0, ..polished.clone() };
+        let paint_f = Material { clearcoat: 0.0, ..frosted.clone() };
+        assert_eq!(shade_flat(black, &paint, Color::BLACK, &rig), shade_flat(black, &paint_f, Color::BLACK, &rig));
     }
 }

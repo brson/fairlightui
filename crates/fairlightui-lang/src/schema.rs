@@ -66,6 +66,7 @@ props! {
     Border = "border",
     Cap = "cap",
     Clearcoat = "clearcoat",
+    ClearcoatRoughness = "clearcoat_roughness",
     Clip = "clip",
     Content = "content",
     D = "d",
@@ -112,6 +113,8 @@ props! {
     Role = "role",
     Roughness = "roughness",
     ShadowStrength = "shadow_strength",
+    Sheen = "sheen",
+    SheenRoughness = "sheen_roughness",
     Shrink = "shrink",
     Size = "size",
     Specular = "specular",
@@ -515,6 +518,9 @@ pub const MATERIAL: &[PropSpec] = &[
     prop(Prop::Anisotropy, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::Grain, Want::Grain, Default_::Name("none")),
     prop(Prop::Clearcoat, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::ClearcoatRoughness, Want::Ratio, Default_::Ratio(0.08)),
+    prop(Prop::Sheen, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::SheenRoughness, Want::Ratio, Default_::Ratio(0.5)),
 ];
 
 /// A finish's three fields.
@@ -911,7 +917,20 @@ mod tests {
         assert_eq!(rig[rig.len() - 1], "normalize");
 
         let mat: Vec<&str> = MATERIAL.iter().map(|p| p.name.name()).collect();
-        assert_eq!(mat, ["roughness", "metallic", "specular", "anisotropy", "grain", "clearcoat"]);
+        assert_eq!(
+            mat,
+            [
+                "roughness",
+                "metallic",
+                "specular",
+                "anisotropy",
+                "grain",
+                "clearcoat",
+                "clearcoat_roughness",
+                "sheen",
+                "sheen_roughness",
+            ]
+        );
     }
 
     // -- what the schema found ---------------------------------------------

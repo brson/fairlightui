@@ -338,7 +338,8 @@ twice.
 
 ## 5. Material
 
-Three numbers do the work, and a fourth and fifth for surfaces with a grain.
+Three numbers do the work, a fourth and fifth for surfaces with a grain, and
+four more for what lies over a surface: a coat, and fibres.
 
 ```fui
 materials {
@@ -356,12 +357,24 @@ materials {
 - **`anisotropy` and `grain`** — brushed and turned metal. See below.
 - **`clearcoat`** — 0 to 1: a clear gloss lacquer over whatever the rest of
   the material describes. Car paint, a knob cap's gloss over its colour, piano
-  black. The coat's own roughness is fixed at a lacquer's, 0.08, so it is one
-  number; what it reflects, the surface under it does not receive, so a coat
+  black. What it reflects, the surface under it does not receive, so a coat
   darkens pale paint slightly and puts a sharp reflection on dark paint.
   `{ roughness = 0.7, clearcoat = 1 }` is matte paint under gloss, which reads
   differently from glossy paint (`roughness = 0.08`) wherever the key is not
   reflected: the body stays matte.
+- **`clearcoat_roughness`** — the coat's own roughness, 0.08 (a polished
+  lacquer) unless said. Around 0.3 is a satin coat: the reflection over the
+  paint softens into a broad sheen and the paint under it is unchanged.
+- **`sheen`** and **`sheen_roughness`** — 0 to 1, fibres over the surface:
+  velvet, felt, the soft-touch coating on a hardware knob. A sheen is
+  strongest at grazing, so it is a pale rim where a dome turns away and
+  lifts the side away from the key, and next to nothing on a face seen head
+  on. Its colour is the albedo's hue halfway to white, so it shows on dark
+  and saturated colours and barely on pale ones, which is what white velvet
+  does. `sheen_roughness` (0.5 unless said) runs from a thin rim at 0.3 to a
+  haze over the whole face at 0.8. `{ roughness = 0.8, sheen = 0.6 }` on a
+  dark grey is soft-touch rubber; on the shallow domes a UI draws, the rim is
+  the last few pixels, so a sheen reads best on a knob or a deep bevel.
 
 Emission is *not* here. A material describes how a surface responds to light
 that arrives; emission is light it makes. The two sit side by side in a finish

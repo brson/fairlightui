@@ -3380,6 +3380,42 @@ measurement, back to where it started.
 answered first now, through `fairlightui_view::caps`, and `caps_needs_no_file`
 runs the binary to hold it.
 
+### A sheen, a coat's own roughness, and a lookup for what will not fit
+
+`Material` gains `clearcoat_roughness` (0.08 unless said, the old fixed
+value), `sheen` and `sheen_roughness`; scene format 9, three `materials`
+fields, and a LAYERS page in the finish editor with velvet, soft-touch and
+satin-coat presets.
+
+**The sheen** is Estevez and Kulla's Charlie distribution with their fitted
+visibility, layered over everything as OpenPBR's fuzz is: what the fibres
+reflect, the surface and coat under them do not receive, by the sheen's
+directional albedo, integrated on the CPU into the DFG texture's third
+channel. Neubelt and Pettineo's simpler visibility was tried first and returned
+5.5 times the light that arrived at grazing on a short pile. Even Charlie's
+fit is not reciprocal at the very silhouette (1.64 in the grazing column below
+roughness 0.2), so the table is capped at one there. Its colour is the
+albedo's hue halfway to white, a fixed choice rather than a field. It lifts a
+flat face seen head on by less than a level, which is right and is why
+`a_sheen_rims_a_dome_and_leaves_its_face_alone` looks at a dome; on the
+shallow domes a UI draws, the grazing part is the last few pixels, and it
+shows best on dark or saturated colours.
+
+**The plumbing** is what the design called for. The rect instance was at the
+varying limit, so the coat and sheen numbers are not on instances: each
+frame's builders dedupe the drawn materials' four layer numbers into `Layers`,
+uploaded as a 256-entry uniform, and an instance carries a slot per surface
+where the clearcoat used to ride. The fragment shader writes what it looks
+up, never the slot. The slot is keyed by the numbers, not the id, so
+`an_instance_carries_a_materials_numbers_and_not_its_id` still holds. The
+grain pass became the *layers pass*, writing a second attachment (coat
+roughness, sheen, sheen roughness) and running when anything is brushed,
+coated or fuzzed; otherwise both its targets are the zero texel.
+
+**Cost**: a plain 3840x2160 frame, seven interleaved rounds against the
+revision before, +0.12 ms median paired difference, and +0.09 ms with the
+sheen code removed -- inside the noise, and none of it the sheen itself.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from

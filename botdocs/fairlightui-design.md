@@ -420,6 +420,9 @@ pub struct Material {
     pub anisotropy: f32,    // how much of the highlight runs along the grain
     pub grain:      Grain,  // Linear(radians) or Radial
     pub clearcoat:  f32,    // 0 none, 1 a full gloss coat over the base
+    pub clearcoat_roughness: f32,  // the coat's own, 0.08 a polished lacquer
+    pub sheen:      f32,    // fibres over everything, brightest at grazing
+    pub sheen_roughness: f32,      // from a thin rim to a haze
 }
 
 pub struct Semantics {
@@ -545,7 +548,8 @@ reconstructs normals from the elevation, and applies GGX specular (anisotropic
 where there is grain) lit from the nearest point of the key's disc, fresnel
 with energy compensation, the reflection of an analytic studio through a
 split-sum table integrated from the same model (smeared along the grain by a
-bent normal), a clearcoat lobe where a material has one, the key's soft
+bent normal), a clearcoat lobe of the material's own roughness where it has
+one, a Charlie sheen over everything where it has that, the key's soft
 shadow, AO and bloom. Then the
 output pass tone maps for the display (§3A.5). The old `PostFxConfig`
 uniforms survived as the *lighting rig*; what moved into the G-buffer is the
@@ -558,18 +562,33 @@ All of it is in `fairlightui-gpu/src/lib.rs`, and the attachment layouts are
 commented where the shader declares them (`RectTargets`, `GrainTargets` in
 `shaders.wgsl`).
 
-**There is no material table on the GPU.** A `MaterialId` stops at the
-instance builders (`build_instances`, `build_glyphs`, `build_strokes`), which
-look it up in the frame's `MaterialTable` and write the numbers into each
-instance: `material_of` gives roughness, metallic, specular and clearcoat, and
-`grain_of` packs anisotropy and grain as `(strength, angle, centre)`, the sign
-of the strength selecting radial. So the number of materials costs nothing,
-editing one is a different instance buffer next frame, and a host that
-patches `scene.materials` (as the finish editor does) needs no GPU call. A
-bordered rect is one instance carrying two of everything: the face's terms
-and the band's (`border_material`, `border_emission`, band clearcoat in
-`grad.z`). The id cannot reach the G-buffer anyway, because an index cannot
-be blended at an antialiased edge.
+**There is no material table on the GPU, indexed by id.** A `MaterialId`
+stops at the instance builders (`build_instances`, `build_glyphs`,
+`build_strokes`), which look it up in the frame's `MaterialTable` and write
+the numbers into each instance: `material_of` gives roughness, metallic and
+specular, and `grain_of` packs anisotropy and grain as `(strength, angle,
+centre)`, the sign of the strength selecting radial. So the number of
+materials costs nothing, editing one is a different instance buffer next
+frame, and a host that patches `scene.materials` (as the finish editor does)
+needs no GPU call. A bordered rect is one instance carrying two of
+everything: the face's terms and the band's (`border_material`,
+`border_emission`). The id cannot reach the G-buffer anyway, because an index
+cannot be blended at an antialiased edge.
+
+**What lies over a surface is looked up, by slot.** The rect instance is at
+the downlevel limit on what a vertex stage may pass a fragment stage (15
+vec4s), so a coat's two numbers and a sheen's two, for each of two surfaces,
+had nowhere to ride. Instead the builders dedupe each drawn material's
+`(clearcoat, clearcoat_roughness, sheen, sheen_roughness)` into the frame's
+`Layers`, up to 256 of them, uploaded as a uniform array (`layer_table`, group
+0 binding 1; a uniform because the downlevel limits do not promise a fragment
+stage storage buffers). An instance carries one slot per surface: the face's
+in `emission.w` and the band's in `grad.z` on a rect, `material.z` on a glyph,
+fill or stroke. The fragment shader looks its slot up and writes the
+*numbers*, never the slot, so the G-buffer still blends. The slot is found by
+the numbers rather than the id, so an instance still changes only when what it
+draws does. **A new per-surface term goes here**: another lane in the table
+costs nothing per instance.
 
 **The G-buffer** is `Rgba16Float` throughout, each attachment's alpha spent on
 coverage because the whole buffer is alpha-blended:
@@ -580,30 +599,35 @@ coverage because the whole buffer is alpha-blended:
 | `gbuffer` | elevation | roughness | dim | coverage |
 | `material` | metallic | specular | clearcoat | coverage |
 | `emission` | emission r | g | b | coverage |
-| `aniso` (own pass) | grain vector x | y | spare | coverage |
+| `aniso` (layers pass) | grain vector x | y | spare | coverage |
+| `layers` (layers pass) | coat roughness | sheen | sheen roughness | coverage |
 
-Four attachments of eight bytes is the 32-byte downlevel limit, and all four
-are full. Grain is in a second pass over the same instances for that reason;
-the pass is skipped whole when no material in the frame has anisotropy, and
-the deferred pass then binds a 1x1 zero texel instead of the stale pooled
-`aniso`. **The next per-surface term** (a sheen, a coat roughness) needs
-either a lane in `aniso`'s spare channel or another such pass -- price it with
-`examples/target_cost.rs`, since every full-resolution attachment is paid in
-bandwidth by every pixel.
+Four attachments of eight bytes is the 32-byte downlevel limit, and the main
+pass's four are full. The last two are written by a second pass over the same
+instances, the *layers pass*, for that reason; it is skipped whole when no
+material in the frame has anisotropy, a clearcoat or a sheen, and the deferred
+pass then binds a 1x1 zero texel for both instead of the stale pooled targets.
+A frame of plain materials pays nothing for either. The one channel left is
+`aniso`'s blue; a term past that is a third attachment on the layers pass,
+which still fits the limit -- price it with `examples/target_cost.rs`, since a
+full-resolution attachment is paid in bandwidth by every pixel of every frame
+that runs the pass.
 
 **Allocated once**, in `Renderer::new`: the pipelines (four geometry kinds,
-each with a grain variant; height, deferred, the four bloom stages), the
-`globals` uniform buffer (rewritten each frame), a linear-clamp sampler, and
-the split sum's DFG table -- `lighting::dfg()` integrated on the CPU on first
-use, uploaded as a 32x32 `Rg32Float` that is read with `textureLoad` (not every
-adapter filters `f32`), which is also how the CPU preview reads it. Output
+each with a layers variant; height, deferred, the four bloom stages), the
+`globals` and `layers` uniform buffers (both rewritten each frame), a
+linear-clamp sampler, and one 32x32 `Rgba32Float` of lookup tables, all
+integrated on the CPU on first use: the split sum's scale and bias
+(`lighting::dfg()`) and the sheen's directional albedo
+(`lighting::sheen_table()`). It is read with `textureLoad` (not every adapter
+filters `f32`), which is also how the CPU preview reads it. Output
 pipelines are built on first use per target format and composition, and kept.
 
 **Per viewport size**, pooled in `Targets` (`TARGET_SIZES` = 2, most recent
-first, rebuilt only when the size moves): the five attachments above, `lit`
+first, rebuilt only when the size moves): the six attachments above, `lit`
 (the deferred output), the elevation pyramid (one mipmapped texture, up to 9
 levels, for AO and shadows), the bloom chain (up to six halvings, kept even
-when the rig does not bloom), and the grain stub. Allocating these every frame
+when the rig does not bloom), and the zero texel the layers pass's skip binds. Allocating these every frame
 used to cost more than the rest of the frame put together.
 
 **Per frame**: three instance buffers -- rects, fills-then-strokes in one, and

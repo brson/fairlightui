@@ -103,6 +103,11 @@ const SATIN: MaterialId = MaterialId(8);
 /// A matte paint and a satin metal, each under a full clearcoat.
 const COATED_PAINT: MaterialId = MaterialId(9);
 const COATED_METAL: MaterialId = MaterialId(10);
+/// The matte paint again, under a satin coat rather than a polished one.
+const FROSTED_COAT: MaterialId = MaterialId(11);
+/// A dark cloth with a full sheen, and the same cloth without it.
+const VELVET: MaterialId = MaterialId(12);
+const CLOTH: MaterialId = MaterialId(13);
 
 fn materials() -> MaterialTable {
     let mut t = MaterialTable::new();
@@ -117,7 +122,7 @@ fn materials() -> MaterialTable {
                 specular: 0.5,
                 anisotropy: 0.85,
                 grain: Grain::Linear(angle),
-                clearcoat: 0.0,
+                ..Default::default()
             }),
             *id
         );
@@ -131,6 +136,15 @@ fn materials() -> MaterialTable {
         t.push(Material { name: "coated metal".into(), roughness: 0.6, metallic: 1.0, clearcoat: 1.0, ..Default::default() }),
         COATED_METAL
     );
+    assert_eq!(
+        t.push(Material { name: "frosted coat".into(), clearcoat_roughness: 0.4, ..t.get(COATED_PAINT).clone() }),
+        FROSTED_COAT
+    );
+    assert_eq!(
+        t.push(Material { name: "velvet".into(), roughness: 0.9, sheen: 1.0, sheen_roughness: 0.3, ..Default::default() }),
+        VELVET
+    );
+    assert_eq!(t.push(Material { name: "cloth".into(), sheen: 0.0, ..t.get(VELVET).clone() }), CLOTH);
     t
 }
 
@@ -515,6 +529,9 @@ fn the_cpu_preview_predicts_the_gpu_for_what_reflects_the_studio() {
             (COATED_PAINT, 0x1c1c20),
             (COATED_PAINT, 0x9898a8),
             (COATED_METAL, 0xc8c8cc),
+            (FROSTED_COAT, 0x1c1c20),
+            (VELVET, 0x1c1c20),
+            (VELVET, 0x6a2030),
         ] {
             let colour = Color::hex(hex);
             let m = mats.get(id);
@@ -544,6 +561,10 @@ fn the_cpu_preview_predicts_the_gpu_for_what_reflects_the_studio() {
         // card behind the camera, where the paint under it is dark, and what
         // it takes, where the metal under it is bright.
         assert!(seen[4] != seen[0] && seen[6] < seen[3], "the coat changed nothing: {seen:?}");
+        // A satin coat is not a polished one.
+        assert!(seen[7] != seen[4], "the coat's roughness changed nothing: {seen:?}");
+        // A sheen head on is all but nothing, which is right and is why
+        // `a_sheen_rims_a_dome_and_leaves_its_face_alone` looks at a dome.
     });
 }
 
@@ -624,6 +645,50 @@ fn a_grain_shapes_the_studio_it_reflects_and_not_only_the_key() {
         // A flat face is untouched -- seen head on, the bent normal is the
         // surface's -- which `the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too`
         // holds, since the preview has no term for the bend at all.
+    });
+}
+
+#[test]
+fn a_sheen_rims_a_dome_and_leaves_its_face_alone() {
+    // Fibres are lit along their length at grazing, so a sheen is a pale rim
+    // where a dome turns away and next to nothing where it faces the viewer.
+    // That is the whole look of velvet, and the opposite of what a rough GGX
+    // lobe does.
+    gpu_test!(r, {
+        let mats = materials();
+        let mut at = |id| {
+            let list = one_rect(Finish::new(Color::hex(0x4a2030)).with_material(id), Relief::dome(8.0));
+            let empty = Default::default();
+            let frame = Frame {
+                display: &list,
+                materials: &mats,
+                lighting: RIG,
+                transform: OutputTransform::Sdr,
+                white_scale: 1.0,
+                gamma: OOTF_UNITY,
+                glyphs: &empty,
+            };
+            r.render_to_image(&frame, W, H)
+        };
+        let (velvet, cloth) = (at(VELVET), at(CLOTH));
+        // The lift, averaged over each ring of pixels at a distance in from
+        // the edge. A rect's dome slopes in its outer few pixels and is
+        // nearly flat inside them.
+        let mut rings = vec![(0i32, 0i32); (W.min(H) / 2) as usize];
+        for y in 0..H {
+            for x in 0..W {
+                let d = velvet.pixel(x, y)[0] as i32 - cloth.pixel(x, y)[0] as i32;
+                let e = x.min(y).min(W - 1 - x).min(H - 1 - y) as usize;
+                rings[e].0 += d;
+                rings[e].1 += 1;
+            }
+        }
+        let lift = |e: usize| rings[e].0 as f32 / rings[e].1 as f32;
+        let inside = (8..rings.len()).map(lift).fold(0.0f32, f32::max);
+        // Measured: 5.2 levels a pixel in, where the dome turns away, and no
+        // ring from eight pixels in above 0.3.
+        assert!(lift(1) > 3.0, "the rim was lifted by {} levels", lift(1));
+        assert!(inside < 1.0, "the face was lifted by up to {inside} levels");
     });
 }
 

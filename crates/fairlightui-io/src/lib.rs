@@ -59,7 +59,11 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// says what its surfaces reflect as well as what lights them.
 ///
 /// 8: a material carries `clearcoat`, a lacquer over it.
-pub const VERSION: u16 = 8;
+///
+/// 9: a material carries `clearcoat_roughness`, `sheen` and
+/// `sheen_roughness`: a coat need not be polished, and fibres over a surface
+/// are a layer of their own.
+pub const VERSION: u16 = 9;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -23,7 +23,7 @@ use fairlightui_core::geom::{Corners, Rect};
 use fairlightui_core::node::Border;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::output::OutputTransform;
-use fairlightui_core::material::{Grain, Material, MaterialTable};
+use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_core::relief::{Profile};
 
 /// Colour and G-buffer are both float so nothing clamps before the output
@@ -197,7 +197,7 @@ struct GlyphInst {
     /// elevation, roughness, dim, unused
     surface: [f32; 4],
     clip: [f32; 4],
-    /// metallic, specular, clearcoat, and one spare
+    /// metallic, specular, its slot in the frame's [`Layers`], and one spare
     material: [f32; 4],
     grain: [f32; 4],
     /// Light this primitive makes: premultiplied rgb, one spare.
@@ -214,7 +214,7 @@ struct StrokeInst {
     /// elevation, roughness, dim, unused
     surface: [f32; 4],
     clip: [f32; 4],
-    /// metallic, specular, clearcoat, and one spare
+    /// metallic, specular, its slot in the frame's [`Layers`], and one spare
     material: [f32; 4],
     grain: [f32; 4],
     /// Light this primitive makes: premultiplied rgb, one spare.
@@ -234,8 +234,8 @@ struct Instance {
     misc: [f32; 4],
     clip: [f32; 4],
     grain: [f32; 4],
-    /// Light this primitive makes, premultiplied rgb, and the face's
-    /// clearcoat. The band's clearcoat is `grad.z`.
+    /// Light this primitive makes, premultiplied rgb, and the face's slot in
+    /// the frame's [`Layers`]. The band's slot is `grad.z`.
     emission: [f32; 4],
     /// The band's own three terms, for the same reason: a bordered rect is one
     /// instance drawing two surfaces, so it carries two of everything the
@@ -274,9 +274,12 @@ struct Targets {
     material: wgpu::TextureView,
     emission: wgpu::TextureView,
     aniso: wgpu::TextureView,
+    /// The coat's roughness and the sheen: what the layers pass writes beside
+    /// the grain. See `GrainTargets` in the shader.
+    layers: wgpu::TextureView,
     lit: wgpu::TextureView,
-    /// One zeroed texel, bound in `aniso`'s place when the frame has no
-    /// anisotropic material.
+    /// One zeroed texel, bound in `aniso`'s and `layers`' places when the
+    /// frame has no brushed, coated or fuzzed material.
     ///
     /// Worth its own field because the full-res `aniso` costs 16 bytes of
     /// bandwidth per pixel it is used -- eight to clear and eight for the
@@ -378,6 +381,7 @@ impl Targets {
             material: make("material", width, height),
             emission: make("emission", width, height),
             aniso: make("aniso", width, height),
+            layers: make("layers", width, height),
             lit: make("lit", width, height),
             bloom,
         }
@@ -412,6 +416,7 @@ fn shader_source() -> String {
          const DIELECTRIC_F0: f32 = {DIELECTRIC_F0:?};\n\
          const TONE_START_COMPRESSION: f32 = {START_COMPRESSION:?};\n\
          const TONE_DESATURATION: f32 = {DESATURATION:?};\n\
+         const LAYER_SLOTS: u32 = {LAYER_SLOTS}u;\n\
          {}{}",
         globals_wgsl(),
         include_str!("shaders.wgsl")
@@ -474,34 +479,93 @@ fn light(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, 0.0]
 }
 
-/// [`light`], with a rect face's clearcoat in the spare lane: the rect
+/// [`light`], with a rect face's [`Layers`] slot in the spare lane: the rect
 /// instance is at the varying limit, and this lane was the one unused.
-fn lit_coat(c: Color, clearcoat: f32) -> [f32; 4] {
-    [c.r, c.g, c.b, clearcoat]
+fn lit_slot(c: Color, slot: f32) -> [f32; 4] {
+    [c.r, c.g, c.b, slot]
 }
 
-/// A material's three numbers, resolved here rather than in the shader.
+/// How many distinct coat-and-sheen layerings a frame may hold: one per
+/// material, which is as many as there can be.
+const LAYER_SLOTS: usize = MaterialTable::CAPACITY;
+
+/// The coats and sheens of a frame's materials, each distinct one once: what
+/// the `layers` uniform holds and an instance's slot indexes.
 ///
-/// The G-buffer used to carry the `MaterialId` and the shader looked it up.
-/// **An index cannot survive being blended**, and the G-buffer is
-/// alpha-blended like any other target, so a partly covered edge between two
-/// materials was shaded with whatever happened to sit at the id between them --
-/// a metal, in the case that made it visible, which turned the rim of a rubber
-/// dome near black. These three interpolate, so an edge is now a surface part
-/// way between its neighbours rather than a third, unrelated one.
+/// **Why a lookup, when a material's other numbers ride on the instance.**
+/// The rect instance carries two surfaces and is at the limit on what a vertex
+/// stage may hand a fragment stage, so a coat's roughness and a sheen's two
+/// numbers, times two surfaces, had nowhere to go. One slot per surface does.
 ///
-/// It also retires the 256-entry material uniform and its binding. The table's
-/// own cap survives, because a `MaterialId` is still one byte -- but nothing
-/// downstream of here reads that byte.
-fn material_of(t: &MaterialTable, id: fairlightui_core::material::MaterialId) -> (f32, f32, f32, f32) {
-    let m = t.get(id);
-    (m.roughness, m.metallic, m.specular, m.clearcoat)
+/// **Why it is not the [`MaterialId`](fairlightui_core::material::MaterialId).**
+/// The slot is found by the numbers, so two materials layered alike share one,
+/// and an instance still changes only when what it draws does --
+/// `an_instance_carries_a_materials_numbers_and_not_its_id` holds. And the slot
+/// stops at the fragment shader, which writes what it looked up: a slot is an
+/// index too, and an index cannot be blended at an edge.
+///
+/// It holds the frame's table too, since every builder that takes a slot
+/// also reads the numbers that ride on the instance, so the two travel as one.
+struct Layers<'a> {
+    table: &'a MaterialTable,
+    /// `(clearcoat, clearcoat_roughness, sheen, sheen_roughness)` per slot.
+    slots: Vec<[f32; 4]>,
 }
+
+impl<'a> Layers<'a> {
+    fn new(table: &'a MaterialTable) -> Self {
+        Layers { table, slots: Vec::new() }
+    }
+
+    fn get(&self, id: MaterialId) -> &'a Material {
+        self.table.get(id)
+    }
+
+    /// A material's numbers, resolved here rather than in the shader, and its
+    /// slot for what would not fit on the instance.
+    ///
+    /// The G-buffer used to carry the `MaterialId` and the shader looked it up.
+    /// **An index cannot survive being blended**, and the G-buffer is
+    /// alpha-blended like any other target, so a partly covered edge between two
+    /// materials was shaded with whatever happened to sit at the id between them --
+    /// a metal, in the case that made it visible, which turned the rim of a rubber
+    /// dome near black. These three interpolate, so an edge is now a surface part
+    /// way between its neighbours rather than a third, unrelated one.
+    ///
+    /// The 256-entry uniform it retired came back as these layers, keyed by
+    /// the numbers rather than the id, for the reason given on the type.
+    /// Nothing downstream of here reads a `MaterialId`.
+    fn material(&mut self, id: MaterialId) -> (f32, f32, f32, f32) {
+        let m = self.get(id);
+        (m.roughness, m.metallic, m.specular, self.slot(m))
+    }
+
+    /// The slot for `m`'s layering, taking a new one if no material before it
+    /// was layered alike. As an `f32`, which is how an instance carries it;
+    /// every slot is an integer well inside its range.
+    fn slot(&mut self, m: &Material) -> f32 {
+        let entry = [m.clearcoat, m.clearcoat_roughness, m.sheen, m.sheen_roughness];
+        let i = match self.slots.iter().position(|e| e.map(f32::to_bits) == entry.map(f32::to_bits)) {
+            Some(i) => i,
+            None => {
+                assert!(self.slots.len() < LAYER_SLOTS, "more layerings than materials");
+                self.slots.push(entry);
+                self.slots.len() - 1
+            }
+        };
+        i as f32
+    }
+}
+
 
 /// The split sum's table as a texture: scale and bias, `n_dot_v` across and
-/// roughness down, as `fairlightui_core::lighting::dfg` lays it out.
+/// roughness down, as `fairlightui_core::lighting::dfg` lays it out, and the
+/// sheen's albedo in the third channel over the same square, from
+/// `sheen_table`.
 fn dfg_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
-    use fairlightui_core::lighting::{DFG_SIZE, dfg};
+    use fairlightui_core::lighting::{DFG_SIZE, dfg, sheen_table};
+    let texels: Vec<[f32; 4]> =
+        dfg().iter().zip(sheen_table()).map(|(d, &e)| [d[0], d[1], e, 0.0]).collect();
     let size = wgpu::Extent3d { width: DFG_SIZE as u32, height: DFG_SIZE as u32, depth_or_array_layers: 1 };
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("dfg"),
@@ -509,14 +573,14 @@ fn dfg_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView 
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rg32Float,
+        format: wgpu::TextureFormat::Rgba32Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     queue.write_texture(
         tex.as_image_copy(),
-        bytemuck::cast_slice(dfg()),
-        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8 * DFG_SIZE as u32), rows_per_image: None },
+        bytemuck::cast_slice(&texels),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(16 * DFG_SIZE as u32), rows_per_image: None },
         size,
     );
     tex.create_view(&Default::default())
@@ -552,7 +616,7 @@ fn centre_of(r: Rect) -> (f32, f32) {
 /// Clip regions are honoured by intersecting rectangles rather than by a
 /// scissor stack: a rect is the only primitive here, so the cheap thing is
 /// also the correct thing. Text and paths are skipped until M2.
-fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
+fn build_instances(list: &DisplayList, layers: &mut Layers) -> Vec<Instance> {
     let mut out = Vec::with_capacity(list.cmds.len());
     let mut clip: Vec<Rect> = Vec::new();
     let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
@@ -571,7 +635,7 @@ fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
                 if region.intersect(rect).is_empty() {
                     continue;
                 }
-                out.push(rect_instance(*rect, *radius, finish, *border, physical, region, mats));
+                out.push(rect_instance(*rect, *radius, finish, *border, physical, region, layers));
             }
             Cmd::Columns { rect, values, finish, physical, .. } => {
                 // Expanded here, not at flatten, because the count depends on
@@ -586,7 +650,7 @@ fn build_instances(list: &DisplayList, mats: &MaterialTable) -> Vec<Instance> {
                     if region.intersect(&r).is_empty() {
                         continue;
                     }
-                    out.push(rect_instance(r, Corners::ZERO, finish, None, physical, region, mats));
+                    out.push(rect_instance(r, Corners::ZERO, finish, None, physical, region, layers));
                 }
             }
             Cmd::Text { .. } | Cmd::Path { .. } => {}
@@ -610,11 +674,11 @@ fn rect_instance(
     border: Option<Border>,
     physical: &Physical,
     region: Rect,
-    mats: &MaterialTable,
+    layers: &mut Layers,
 ) -> Instance {
     let (kind, param) = profile_kind(physical.profile);
-    let (roughness, metallic, specular, clearcoat) = material_of(mats, finish.material);
-    let grain = grain_of(mats.get(finish.material), centre_of(rect));
+    let (roughness, metallic, specular, slot) = layers.material(finish.material);
+    let grain = grain_of(layers.get(finish.material), centre_of(rect));
     // A solid fill is a gradient with no direction, which is how the shader
     // tells them apart.
     let (color_a, color_b, grad_dir) = match finish.albedo {
@@ -627,17 +691,17 @@ fn rect_instance(
     };
     // The band's own surface, or the face's again where there is no band.
     let band = border.map(|b| b.finish).unwrap_or(*finish);
-    let (b_roughness, b_metallic, b_specular, b_clearcoat) = material_of(mats, band.material);
-    let band_grain = grain_of(mats.get(band.material), centre_of(rect));
+    let (b_roughness, b_metallic, b_specular, b_slot) = layers.material(band.material);
+    let band_grain = grain_of(layers.get(band.material), centre_of(rect));
     Instance {
         rect: [rect.x, rect.y, rect.w, rect.h],
         radius: radius_array(radius),
         color_a,
         color_b,
-        // `z` is the band's clearcoat. It was a flag saying whether the fill
+        // `z` is the band's layers slot. It was a flag saying whether the fill
         // was a gradient, which the direction already says, and the instance
         // is at the varying limit with nowhere else to put it.
-        grad: [grad_dir[0], grad_dir[1], b_clearcoat, border.map_or(0.0, |b| b.width)],
+        grad: [grad_dir[0], grad_dir[1], b_slot, border.map_or(0.0, |b| b.width)],
         border_color: rgba(band.solid()),
         // `surface.z` carried a second copy of `dim`, which the rect shader has
         // never read -- it takes dim from `misc.y`. The profile's other height
@@ -646,7 +710,7 @@ fn rect_instance(
         misc: [param, physical.dim, metallic, specular],
         grain,
         clip: [region.x, region.y, region.w, region.h],
-        emission: lit_coat(finish.emission, clearcoat),
+        emission: lit_slot(finish.emission, slot),
         border_emission: [band.emission.r, band.emission.g, band.emission.b, band_grain[1]],
         border_material: [b_roughness, b_metallic, b_specular, band_grain[0]],
     }
@@ -656,7 +720,11 @@ fn rect_instance(
 type TextPaint = (Rect, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4]);
 
 /// Glyph instances, resolved against the clip in force for each text command.
-fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) -> Vec<GlyphInst> {
+fn build_glyphs(
+    list: &DisplayList,
+    atlas: &GlyphAtlas,
+    layers: &mut Layers,
+) -> Vec<GlyphInst> {
     // Clip and paint per text command, walked the same way as the rects.
     let mut per_cmd: Vec<Option<TextPaint>> = vec![None; list.cmds.len()];
     let mut clip: Vec<Rect> = Vec::new();
@@ -673,7 +741,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
             }
             Cmd::Text { rect, finish, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
-                let (roughness, metallic, specular, clearcoat) = material_of(mats, finish.material);
+                let (roughness, metallic, specular, slot) = layers.material(finish.material);
                 per_cmd[i] = Some((
                     region,
                     rgba(finish.solid()),
@@ -681,8 +749,8 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
                     // shader ever read it. It carries the dim factor now,
                     // which they do.
                     [physical.elevation, roughness, physical.dim, 0.0],
-                    [metallic, specular, clearcoat, 0.0],
-                    grain_of(mats.get(finish.material), centre_of(*rect)),
+                    [metallic, specular, slot, 0.0],
+                    grain_of(layers.get(finish.material), centre_of(*rect)),
                     light(finish.emission),
                 ));
             }
@@ -742,7 +810,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
 fn build_strokes(
     list: &DisplayList,
     seg_base: usize,
-    mats: &MaterialTable,
+    layers: &mut Layers,
 ) -> (Vec<StrokeInst>, Vec<StrokeInst>, Vec<[f32; 4]>) {
     let mut out = Vec::new();
     let mut fills = Vec::new();
@@ -767,12 +835,12 @@ fn build_strokes(
                 // instances, so each reads its own finish and the pairing
                 // costs nothing. `w` on `surface` is the dim factor; see the
                 // note in `build_glyphs`.
-                let shading = |fin: &Finish| {
-                    let (roughness, metallic, specular, clearcoat) = material_of(mats, fin.material);
+                let mut shading = |fin: &Finish| {
+                    let (roughness, metallic, specular, slot) = layers.material(fin.material);
                     (
                         [physical.elevation, roughness, physical.dim, 0.0],
-                        [metallic, specular, clearcoat, 0.0],
-                        grain_of(mats.get(fin.material), centre_of(*rect)),
+                        [metallic, specular, slot, 0.0],
+                        grain_of(layers.get(fin.material), centre_of(*rect)),
                         light(fin.emission),
                     )
                 };
@@ -1002,16 +1070,19 @@ pub struct Renderer {
     instance_capacity: u64,
     globals_layout: wgpu::BindGroupLayout,
     tex_layout: wgpu::BindGroupLayout,
-    /// The split sum's table, `fairlightui_core::lighting::dfg`, uploaded
-    /// once.
+    /// The split sum's table, `fairlightui_core::lighting::dfg`, and the
+    /// sheen's, `sheen_table`, uploaded once.
     dfg: wgpu::TextureView,
+    /// The frame's [`Layers`], [`LAYER_SLOTS`] of them, rewritten every frame.
+    layers: wgpu::Buffer,
     globals_bind: wgpu::BindGroup,
     sampler: wgpu::Sampler,
     /// Recent frames' attachments, most recent first, kept for reuse at the
     /// same size. At most [`TARGET_SIZES`].
     targets: Vec<Targets>,
     rect_pipeline: wgpu::RenderPipeline,
-    /// The grain pass: the same instances, the same coverage, one attachment.
+    /// The layers pass: the same instances, the same coverage, and two
+    /// attachments, the grain and the coat and sheen.
     ///
     /// Four of them because a fragment shader's outputs are fixed by its return
     /// type, so a pass with a different attachment set needs its own entry
@@ -1216,12 +1287,31 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let layers = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("layers"),
+            size: (LAYER_SLOTS * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                // The frame's layers, which the geometry passes look a slot
+                // up in. A uniform rather than a storage buffer, which the
+                // downlevel limits do not promise a fragment stage.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1236,6 +1326,7 @@ impl Renderer {
             layout: &globals_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: layers.as_entire_binding() },
             ],
         });
 
@@ -1264,6 +1355,7 @@ impl Renderer {
                 tex_entry(4),
                 tex_entry(5),
                 tex_entry(6),
+                tex_entry(8),
                 // The split sum's table, read texel by texel: it is `f32`,
                 // which not every adapter can filter, and the preview reads
                 // it with the same arithmetic.
@@ -1759,11 +1851,10 @@ impl Renderer {
         // The coverage each needs is factored in the shader and shared with the
         // four G-buffer shaders rather than copied, which is what made a second
         // pass affordable -- four wrappers, not four copies of an algorithm.
-        let one_target = [Some(wgpu::ColorTargetState {
-            format: HDR_FORMAT,
-            blend,
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
+        let layer_targets = [
+            Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend, write_mask: wgpu::ColorWrites::ALL }),
+            Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend, write_mask: wgpu::ColorWrites::ALL }),
+        ];
         let grain_pipeline = |label: &'static str,
                               vs: &'static str,
                               fs: &'static str,
@@ -1787,7 +1878,7 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &one_target,
+                    targets: &layer_targets,
                 }),
                 primitive: Default::default(),
                 depth_stencil: None,
@@ -1819,6 +1910,7 @@ impl Renderer {
             globals_layout,
             tex_layout,
             dfg,
+            layers,
             globals_bind,
             sampler,
             rect_pipeline,
@@ -1904,7 +1996,7 @@ impl Renderer {
         &self.output_pipelines.last().unwrap().2
     }
 
-    fn upload(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> u32 {
+    fn upload(&mut self, frame: &Frame<'_>, width: u32, height: u32, layers: &mut Layers) -> u32 {
         let g = Globals {
             viewport: [width as f32, height as f32],
             _pad0: [0.0; 2],
@@ -1938,7 +2030,7 @@ impl Renderer {
             studio_horizon: frame.lighting.studio_horizon_deg.to_radians().sin(),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
-        let instances = build_instances(frame.display, frame.materials);
+        let instances = build_instances(frame.display, layers);
         // The grant used to happen here. It does not any more: capping the
         // emission before it reaches the G-buffer destroys the difference
         // between a 6x indicator and a 12x alarm on an SDR panel -- both arrive
@@ -1969,14 +2061,18 @@ impl Renderer {
     /// is two, but both fit in the same two-texel slot, so sharing the resource
     /// costs an unused texel per segment and saves a second upload path that
     /// would have drifted from this one.
-    fn upload_geometry(&mut self, frame: &Frame<'_>) -> (u32, u32, u32, Option<wgpu::BindGroup>) {
-        let glyphs = build_glyphs(frame.display, frame.glyphs, frame.materials);
+    fn upload_geometry(
+        &mut self,
+        frame: &Frame<'_>,
+        layers: &mut Layers,
+    ) -> (u32, u32, u32, Option<wgpu::BindGroup>) {
+        let glyphs = build_glyphs(frame.display, frame.glyphs, layers);
         let have_glyphs = !glyphs.is_empty() && !frame.glyphs.curves.is_empty();
         let glyph_curves = if have_glyphs { frame.glyphs.curves.len() } else { 0 };
         // Segments are numbered from the end of the glyph curves, so one range
         // scheme addresses both.
         let (strokes, fills, segments) =
-            build_strokes(frame.display, glyph_curves, frame.materials);
+            build_strokes(frame.display, glyph_curves, layers);
         if !have_glyphs && strokes.is_empty() && fills.is_empty() {
             return (0, 0, 0, None);
         }
@@ -2115,8 +2211,12 @@ impl Renderer {
         height: u32,
         compose: Compose,
     ) {
-        let count = self.upload(frame, width, height);
-        let (glyph_count, stroke_count, fill_count, curve_bind) = self.upload_geometry(frame);
+        let mut layers = Layers::new(frame.materials);
+        let count = self.upload(frame, width, height, &mut layers);
+        let (glyph_count, stroke_count, fill_count, curve_bind) = self.upload_geometry(frame, &mut layers);
+        if !layers.slots.is_empty() {
+            self.queue.write_buffer(&self.layers, 0, bytemuck::cast_slice(&layers.slots));
+        }
 
         // Reuse last frame's attachments unless the size moved. See `Targets`
         // for what this is worth, which is most of the frame.
@@ -2131,19 +2231,28 @@ impl Renderer {
             }
         }
         let targets = &self.targets[0];
-        // Whether anything in this frame is brushed decides two things at once:
-        // whether the grain pass runs, and whether the deferred pass reads its
-        // full-resolution output or a single zero texel. Both are the same
-        // question, so it is asked once.
-        let grained = frame.display.cmds.iter().any(|c| {
-            c.finishes().any(|f| frame.materials.get(f.material).anisotropy > 0.0)
+        // Whether anything in this frame is brushed, coated or fuzzed decides
+        // two things at once: whether the layers pass runs, and whether the
+        // deferred pass reads its full-resolution output or a single zero
+        // texel. Both are the same question, so it is asked once.
+        //
+        // A coat is in the question for its roughness, not its amount, which
+        // the main pass writes: without the pass, a coated pixel would read a
+        // roughness of zero.
+        let layered = frame.display.cmds.iter().any(|c| {
+            c.finishes().any(|f| {
+                let m = frame.materials.get(f.material);
+                m.anisotropy > 0.0 || m.clearcoat > 0.0 || m.sheen > 0.0
+            })
         });
         let albedo = &targets.albedo;
         let gbuffer = &targets.gbuffer;
         let material = &targets.material;
         let emission = &targets.emission;
         let aniso = &targets.aniso;
-        let grain_src = if grained { &targets.aniso } else { &targets.grain_stub };
+        let layers_view = &targets.layers;
+        let grain_src = if layered { &targets.aniso } else { &targets.grain_stub };
+        let layers_src = if layered { &targets.layers } else { &targets.grain_stub };
         let lit = &targets.lit;
         let dfg = &self.dfg;
 
@@ -2198,6 +2307,10 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 7,
                         resource: wgpu::BindingResource::TextureView(dfg),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(layers_src),
                     },
                 ],
             })
@@ -2302,25 +2415,29 @@ impl Renderer {
             }
         }
 
-        // The grain pass. Same instances, same coverage, one attachment, and
-        // skipped whole when nothing in the frame is brushed.
+        // The layers pass. Same instances, same coverage, two attachments --
+        // the grain, and the coat's roughness and the sheen -- and skipped
+        // whole when nothing in the frame is brushed, coated or fuzzed.
         //
         // Skipping it is safe only because the deferred pass binds `grain_stub`
-        // in that case and never reads what this left behind. Clearing instead
-        // would also be correct and would still cost the eight bytes a pixel
-        // that not reading it saves.
-        if grained {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("grain"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: aniso,
+        // for both in that case and never reads what this left behind.
+        // Clearing instead would also be correct and would still cost the
+        // sixteen bytes a pixel that not reading them saves.
+        if layered {
+            let attach = |view| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Store,
                     },
-                })],
+                })
+            };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("layers"),
+                color_attachments: &[attach(aniso), attach(layers_view)],
                 ..Default::default()
             });
             if count > 0 {
@@ -2903,7 +3020,10 @@ mod tests {
             specular: 0.7,
             anisotropy: 0.6,
             grain: Grain::Linear(0.4),
-            clearcoat: 0.0,
+            clearcoat: 0.5,
+            clearcoat_roughness: 0.2,
+            sheen: 0.3,
+            sheen_roughness: 0.6,
         };
         let filler = || Material { name: Str::Static("filler"), ..Default::default() };
 
@@ -2917,8 +3037,11 @@ mod tests {
         let id_late = late.push(brushed());
         assert_ne!(id_early, id_late, "the two tables must disagree about the id");
 
-        let a = build_instances(&one_rect(id_early), &early);
-        let b = build_instances(&one_rect(id_late), &late);
+        // Only what is drawn takes a slot in the frame's layers, so where a
+        // material sits in its table cannot reach the instance that way
+        // either.
+        let a = build_instances(&one_rect(id_early), &mut Layers::new(&early));
+        let b = build_instances(&one_rect(id_late), &mut Layers::new(&late));
         assert_eq!(
             bytemuck::cast_slice::<_, u8>(&a),
             bytemuck::cast_slice::<_, u8>(&b),

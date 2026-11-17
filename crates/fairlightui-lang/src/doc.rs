@@ -353,6 +353,9 @@ impl Document {
                     Prop::Specular => m.specular = x,
                     Prop::Anisotropy => m.anisotropy = x,
                     Prop::Clearcoat => m.clearcoat = x,
+                    Prop::ClearcoatRoughness => m.clearcoat_roughness = x,
+                    Prop::Sheen => m.sheen = x,
+                    Prop::SheenRoughness => m.sheen_roughness = x,
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
