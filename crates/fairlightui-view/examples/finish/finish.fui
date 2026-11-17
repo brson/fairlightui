@@ -1,0 +1,307 @@
+// The finish editor: one finish, worn by every kind of surface the toolkit
+// draws, and a sidebar that edits all of it.
+//
+// A view, as the viewer's own sidebar is. `main.rs` owns the table of
+// fields: it writes `params` once, reads the sliders out of `vals` and the
+// switches out of their slots before every frame, and writes back the finish
+// they describe, which slider is on show and what is wrong with the result.
+// The finish is in `model.finish` and every surface below wears it.
+//
+// Its material is `edited`. A document's material table cannot read the
+// model, so the entry here is only where the editor starts; the host
+// replaces it in every frame's table with what the sliders say.
+//
+// Opened in the viewer on its own, it draws the starting finish and the
+// controls do nothing that lasts.
+
+use "../../../../uilib/panel.fui" as lib_panel
+use "../../../../uilib/switch.fui" as lib_switch
+use "../../../../uilib/stacked_slider.fui" as lib_stacked_slider
+
+materials {
+  edited = { roughness = 0.6, metallic = 0, specular = 0.5 }
+
+  // Presets beside the prelude's four. Every material in the table but
+  // `edited` is offered as one, so a line here is a new button.
+  brushed = { roughness = 0.35, metallic = 1, anisotropy = 0.7, grain = linear(0deg) }
+  turned = { roughness = 0.3, metallic = 1, anisotropy = 0.6, grain = radial }
+  lacquer = { roughness = 0.08, specular = 0.85 }
+  rubber = { roughness = 0.92, specular = 0.35 }
+}
+
+// Written by the host. What is here is only what it is before the first
+// frame, which is also what opening this file on its own shows.
+model {
+  // Which page: 0 albedo, 1 material, 2 emission.
+  page = 0
+  // The albedo is a gradient rather than one colour, and which of its two
+  // stops the colour sliders show.
+  gradient = false
+  stop = 0
+  // The grain runs round the centre rather than in a direction.
+  radial = false
+  // Every field: its slider, by index into `params`, at 0 to 1, and whether
+  // it is on show.
+  params = [{ label = "HUE", unit = "deg", lo = 0, hi = 360, page = 0 }]
+  vals = [0.5]
+  visible = [true]
+  // The materials offered as presets, by name and as labelled.
+  presets = [{ name = "default", label = "DEFAULT" }]
+  // Where a preset switch writes its index. The host reads it, applies the
+  // preset and puts it back to -1.
+  preset = -1
+  // Where a momentary switch writes its name, read and cleared the same way.
+  act = ""
+  finish = { albedo = #8a99a8, material = edited }
+  // The finish as a `.fui` would write it, and what is wrong with it.
+  spelled = ""
+  caption = ""
+  wave = [0.2, -0.4, 0.6, -0.2]
+}
+
+let pad = 8px
+let inner = 6px
+let gap = 6px
+let tight = 3px
+let row = 18px
+let label = 7px
+let side = 224px
+let pages = ["ALBEDO", "MATERIAL", "EMISSION"]
+
+// The ring as four cubics in the path's unit box, inset by half the stroke.
+let ring = "M 0.5,0.06 C 0.743,0.06 0.94,0.257 0.94,0.5 C 0.94,0.743 0.743,0.94 0.5,0.94 C 0.257,0.94 0.06,0.743 0.06,0.5 C 0.06,0.257 0.257,0.06 0.5,0.06 Z"
+
+let cell = 104px
+
+scene {
+  size = (side + 600px, 520px)
+
+  stack {
+    pin = 0px; finish = theme.bg_backdrop
+
+    row {
+      pin = 0px
+
+      // The editor.
+      column {
+        w = side; padding = pad; gap = gap
+
+        row {
+          h = row; align = stretch
+
+          text {
+            content = "FINISH"; size = label; weight = 700; tracking = 0.8px; valign = center
+            finish = { albedo = theme.text_label.albedo }
+          }
+        }
+
+        lib_panel {
+          h = row + 2 * tight
+
+          row {
+            pin = tight; gap = tight; align = stretch
+
+            for (i, p) in pages {
+              lib_switch { id = page[i]; grow = 1; h = row; slot = model.page; value = i; label = p }
+            }
+          }
+        }
+
+        // The page, clipped so a short window truncates it.
+        lib_panel {
+          inset; clip; grow = 1
+
+          column {
+            pin = inner; gap = gap
+
+            if model.page == 0 {
+              row {
+                h = row; gap = tight; align = stretch
+
+                lib_switch { id = solid; grow = 1; h = row; slot = model.gradient; value = false; label = "SOLID" }
+                lib_switch { id = gradient; grow = 1; h = row; slot = model.gradient; value = true; label = "GRADIENT" }
+              }
+              if model.gradient {
+                row {
+                  h = row; gap = tight; align = stretch
+
+                  lib_switch { id = from; grow = 1; h = row; slot = model.stop; value = 0; label = "FROM" }
+                  lib_switch { id = to; grow = 1; h = row; slot = model.stop; value = 1; label = "TO" }
+                }
+              }
+            }
+            if model.page == 1 {
+              row {
+                h = row; gap = tight; align = stretch
+
+                lib_switch { id = linear; grow = 1; h = row; slot = model.radial; value = false; label = "LINEAR GRAIN" }
+                lib_switch { id = radial; grow = 1; h = row; slot = model.radial; value = true; label = "RADIAL GRAIN" }
+              }
+            }
+
+            for (i, p) in model.params {
+              if model.visible[i] {
+                lib_stacked_slider {
+                  id = param[i]; slot = model.vals[i]
+                  label = p.label; unit = p.unit; range = p.lo .. p.hi
+                }
+              }
+            }
+
+            if model.page == 1 {
+              text {
+                content = "PRESETS"; size = label; weight = 700; tracking = 0.8px
+                finish = { albedo = theme.text_label.albedo }
+              }
+              row {
+                wrap = true; gap = tight
+
+                for (i, m) in model.presets {
+                  lib_switch {
+                    id = preset[i]; w = (side - 2 * pad - 2 * inner - tight) / 2; h = row
+                    slot = model.preset; value = i; active = false; label = m.label
+                  }
+                }
+              }
+            }
+            stack { grow = 1 }
+          }
+        }
+
+        // What the finish is, and what is wrong with it. A panel takes no
+        // height from what is in it, so this is room for six lines.
+        lib_panel {
+          inset; h = 6 * 9px + 2 * inner
+
+          column {
+            pin = inner; gap = tight
+
+            text {
+              content = model.spelled; wrap = true; size = label
+              finish = { albedo = theme.text_label.albedo }
+            }
+            text {
+              content = model.caption; wrap = true; size = label
+              finish = { albedo = theme.text_label.albedo }
+            }
+          }
+        }
+
+        row {
+          h = row; gap = tight; align = stretch
+
+          lib_switch { id = reset; grow = 1; h = row; slot = model.act; value = "reset"; active = false; label = "RESET" }
+          lib_switch { id = print; grow = 1; h = row; slot = model.act; value = "print"; active = false; label = "PRINT FINISH" }
+        }
+      }
+
+      // The swatch: every kind of surface, all in the one finish.
+      row {
+        grow = 1; padding = 16px; gap = 16px
+
+        // The largest dome, where a highlight has room to show its shape
+        // and a grain which way it runs.
+        column {
+          w = 200px; gap = 6px; align = center
+
+          stack { grow = 1 }
+          stack {
+            size = (200px, 200px); radius = 100px
+            finish = model.finish; elevation = 12px; profile = dome
+          }
+          text { content = "DOME"; size = label; tracking = 0.8px; finish = theme.text_label }
+          stack { grow = 1 }
+        }
+
+        column {
+          grow = 1; gap = 10px
+
+          stack { grow = 1 }
+          row {
+            gap = 10px
+
+            column {
+              w = cell; gap = 6px; align = center
+              stack { size = (cell, cell); radius = 8px; finish = model.finish }
+              text { content = "FLAT"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell); radius = 8px; finish = model.finish
+                elevation = 4px; profile = bevel(6px)
+              }
+              text { content = "RAISED"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell); radius = 8px; finish = model.finish
+                elevation = -4px; profile = bevel(6px)
+              }
+              text { content = "SUNK"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+          }
+          row {
+            gap = 10px
+
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell); radius = 8px; finish = model.finish
+                elevation = -3px; profile = groove(4px)
+              }
+              text { content = "GROOVE"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell)
+                stack {
+                  at = (0px, 36px); size = (cell, 32px); radius = 16px
+                  finish = model.finish; elevation = 6px; profile = dome
+                }
+              }
+              text { content = "ROD"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              path {
+                d = ring; size = (cell, cell)
+                stroke = (10px, model.finish); cap = round; elevation = 3px
+              }
+              text { content = "STROKE"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+          }
+          row {
+            gap = 10px
+
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell); radius = 8px
+                finish = theme.bg_panel; border = (8px, model.finish)
+                elevation = 3px; profile = bevel(8px)
+              }
+              text { content = "BORDER"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              text {
+                content = "Aa"; w = cell; h = cell; align = center; valign = center
+                size = 56px; weight = 800; finish = model.finish; elevation = 2px
+              }
+              text { content = "TEXT"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              columns { data = model.wave; size = (cell, cell); finish = model.finish; elevation = 2px }
+              text { content = "SERIES"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+          }
+          stack { grow = 1 }
+        }
+      }
+    }
+  }
+}

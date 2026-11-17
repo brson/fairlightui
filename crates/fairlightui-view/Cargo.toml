@@ -44,3 +44,7 @@ test = true
 [[example]]
 name = "glyphs"
 test = true
+
+[[example]]
+name = "finish"
+test = true

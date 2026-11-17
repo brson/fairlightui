@@ -21,7 +21,7 @@ because it is the cheapest answer to "how big is this thing".
 | `fairlightui-lang` | 9360 | the document language: parser over `bcts`, schema, check pass, evaluator, element vocabulary, components and their controllers, the prelude's loading, diagnostics |
 | `fairlightui-core` | 9310 | geometry, colour, `Finish`, `Relief`, `Semantics`, text seam, node arena, builder, taffy layout, display list, hit-testing, interaction FSMs and the pointer router, lighting rig, output transforms |
 | `fairlightui-gpu` | 4460 | wgpu renderer and shaders |
-| `fairlightui-view` | 3770 | application host, document host, viewer binary, the sidebar (`inspector.rs` and the document `inspector.fui`), the compressor as a fixture (plus examples, among them the showcase, a mixer and a nonogram, and benchmarks) |
+| `fairlightui-view` | 3770 | application host, document host, viewer binary, the sidebar (`inspector.rs` and the document `inspector.fui`), the compressor as a fixture (plus examples, among them the showcase, a mixer, a nonogram and the finish editor, and benchmarks) |
 | `fairlightui-text` | 2700 | skrifa fonts, HarfRust shaping, line breaking, glyph outlines, the bundled faces and emoji fallback |
 | `fairlightui-baseview` | 910 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-io` | 400 | the scene file format |

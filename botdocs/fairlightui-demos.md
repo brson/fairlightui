@@ -74,7 +74,7 @@ core, lang, text, gpu and io are all in scope with no new manifest. A demo
 that outgrows an example becomes its own crate depending on `fairlightui-view`,
 and nothing about it changes.
 
-Five worked examples:
+Six worked examples:
 
 - **`examples/showcase/`** -- every capability the toolkit has, on five tabbed
   pages: shapes, surface, layout, controls and the rig. Written to be read as much as run,
@@ -90,6 +90,28 @@ Five worked examples:
   into the model before each frame. `SHOWCASE_PAGE=2` picks the starting page
   and `SHOWCASE_LAYERS=111011` the switches, so `--png` can capture any state
   without a display. Its unit tests run with the suite.
+- **`examples/finish/`** -- the finish editor: one finish worn by every kind
+  of surface the toolkit draws -- a large dome, plates flat, raised, sunk and
+  grooved, a rod, a stroked ring, a border band, text and a column series --
+  and a sidebar in the viewer's style with a page each for the albedo (one
+  colour or a two-stop gradient, as hue, saturation and value of the sRGB
+  literal), the material (roughness, metallic, specular, anisotropy, and a
+  grain linear at an angle or radial, with every material in the table but
+  the edited one offered as a preset) and the emission (a hue, a saturation
+  and a strength in multiples of diffuse white). The viewer's rig sidebar is
+  on by default, on the other side, so the light is as adjustable as the
+  finish; `--no-inspector` turns it off. Under the sliders it spells the
+  finish as a `.fui` would and says what about it cannot exist: an albedo
+  past the ceiling (drawn as the nearest that is not), a metal darker than
+  any metal, a material that is part metal. PRINT FINISH writes a `materials`
+  and a `palette` entry, which a test parses back through the real parser.
+  The material half is the host's: a document's table cannot read its model,
+  so `main.rs` replaces the `edited` entry in each frame's table with what the
+  sliders say, and writes the finish itself into `model.finish`. Its sidebar
+  is part of the scene, so unlike the viewer's it is lit by the rig being
+  edited and zooms with the swatch. `FINISH_PAGE=1` and
+  `FINISH_PRESET=turned` set the starting state for `--png`. Its unit tests
+  run with the suite.
 - **`examples/typography/`** -- everything the toolkit does with text, on
   four pages. TYPE: the faces, sizes, the weight axis with a slider, tracking,
   and an animated readout whose digits hold still. SHAPING: kerning,

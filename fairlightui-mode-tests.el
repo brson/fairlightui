@@ -107,6 +107,7 @@
                   "crates/fairlightui-view/examples/typography/typography.fui"
                   "crates/fairlightui-view/examples/glyphs/glyphs.fui"
                   "crates/fairlightui-view/examples/glyphs/glyph.fui"
+                  "crates/fairlightui-view/examples/finish/finish.fui"
                   "uilib/button.fui"
                   "uilib/switch.fui"
                   "uilib/cell.fui"
