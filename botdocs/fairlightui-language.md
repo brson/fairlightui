@@ -785,7 +785,7 @@ Three things follow from the rig moving per frame:
 is not an invitation; §7's line about animation applies to the rig too.
 
 **`materials`** adds to the prelude's table. Each entry is a record of up to
-five fields:
+six fields:
 
 | field | takes | absent |
 | --- | --- | --- |
@@ -794,11 +794,13 @@ five fields:
 | `specular` | a bare number | `0.5` |
 | `anisotropy` | a bare number, 0 to 1 | `0` |
 | `grain` | `radial`, or `linear(angle)`, the direction it runs | none |
+| `clearcoat` | a bare number, 0 to 1, a gloss lacquer over it | `0` |
 
 ```fui
 materials {
   machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
   soft_touch = { roughness = 0.88, specular = 0.4 }
+  piano_black = { roughness = 0.5, clearcoat = 1 }
 }
 ```
 

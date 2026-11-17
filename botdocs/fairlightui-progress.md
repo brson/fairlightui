@@ -3304,6 +3304,50 @@ showcase's RIG page, whose drag-every-slider test covers the four. The
 bearing still follows the key's: a studio lit from somewhere the key is not
 is a second light, and would want to be one.
 
+### Energy compensation, and a clearcoat
+
+**The visibility term was wrong first.** Compensating for the light a single
+bounce loses needs that loss measured, and integrating the shader's own lobe
+showed the loss was mostly not real: the Schlick-k visibility (`k = (r+1)^2 /
+8`, a direct-lighting remap) returned 29% of a smooth surface's light at
+grazing, where GGX returns all of it. Compensating against that would have
+amplified an artifact threefold. It is height-correlated Smith now
+(`v_smith`, Heitz's form), on the GPU and in the preview.
+
+**The split sum is integrated rather than fitted.** Karis's analytic fit was
+made for another visibility term and was off by 5 to 16% against this one.
+`lighting::dfg` integrates the model's own scale and bias over a 32x32 grid of
+`n_dot_v` and roughness, once per process, by Hammersley points over Heitz's
+visible normals: 512 per cell agree with 65536 to 0.0015, where sampling the
+distribution itself was 0.029 at 512 and 0.009 at 4096. The renderer uploads
+the same numbers as an `Rg32Float` texture and reads it texel by texel (`f32`
+is not filterable everywhere), and the preview does the same bilinear
+arithmetic.
+
+**Compensation** is Fdez-Aguera's `1 + f0 (1 / E - 1)`, on the key's
+highlight and the studio's reflection alike. A rough white metal returns all
+of a uniform room now, where the roughest returned 31%
+(`a_rough_white_metal_returns_what_a_smooth_one_does`, the white furnace).
+Metals brighten with roughness: the GPU test's brushed metal rose six levels.
+
+**Clearcoat** is a material field, 0 to 1, with the coat's roughness fixed at
+0.08 and its index at about 1.5. It is a second lobe over everything else, lit
+from the same point of the key's disc and reflecting the same studio, and the
+surface under it loses what it reflects, by its Fresnel at the view. It rides
+in the material target's spare channel; a rect instance had no spare lane
+left at the varying limit, so the face's goes in the emission's `w` and the
+band's in `grad.z`, which held a solid-or-gradient flag that the gradient's
+direction already says. The finish editor has a CLEARCOAT slider and two
+presets, LACQUERED (matte paint under a coat) and COATED METAL. Scene files
+are version 8.
+
+What it cost: the theme's darkest colours moved a level more, and a GPU test
+that a turned grain reads nearer the perpendicular brushing than the parallel
+one by a factor of four now passes at three (3 levels against 11, where it
+was 2 against 12). The first shader draft evaluated the coat's lobe with the
+half vector's tangent components zeroed, which reads the peak everywhere; the
+preview parity test caught it as a white rect.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from

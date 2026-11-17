@@ -72,6 +72,16 @@ pub struct Material {
     pub anisotropy: f32,
     /// Which way the grain runs. Ignored when `anisotropy` is 0.
     pub grain: Grain,
+    /// How much of a clear lacquer covers it, from 0 for none to 1.
+    ///
+    /// A second, glossy dielectric layer over whatever is under it: the coat
+    /// of a car's paint, a knob cap's gloss over its colour, piano black.
+    /// It reflects the key and the studio as a lacquer at
+    /// [`CLEARCOAT_ROUGHNESS`](crate::lighting::CLEARCOAT_ROUGHNESS) does, and
+    /// what it reflects the surface under it does not receive, so a matte
+    /// paint under a coat is a matte colour with a sharp reflection on it.
+    /// The coat's own roughness is fixed, so a coat is one number.
+    pub clearcoat: f32,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -120,6 +130,7 @@ impl Default for Material {
             specular: 0.5,
             anisotropy: 0.0,
             grain: Grain::Linear(0.0),
+            clearcoat: 0.0,
         }
     }
 }

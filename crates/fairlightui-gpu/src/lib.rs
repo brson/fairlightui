@@ -197,7 +197,7 @@ struct GlyphInst {
     /// elevation, roughness, dim, unused
     surface: [f32; 4],
     clip: [f32; 4],
-    /// metallic, specular, and two spare
+    /// metallic, specular, clearcoat, and one spare
     material: [f32; 4],
     grain: [f32; 4],
     /// Light this primitive makes: premultiplied rgb, one spare.
@@ -214,7 +214,7 @@ struct StrokeInst {
     /// elevation, roughness, dim, unused
     surface: [f32; 4],
     clip: [f32; 4],
-    /// metallic, specular, and two spare
+    /// metallic, specular, clearcoat, and one spare
     material: [f32; 4],
     grain: [f32; 4],
     /// Light this primitive makes: premultiplied rgb, one spare.
@@ -234,7 +234,8 @@ struct Instance {
     misc: [f32; 4],
     clip: [f32; 4],
     grain: [f32; 4],
-    /// Light this primitive makes: premultiplied rgb, one spare.
+    /// Light this primitive makes, premultiplied rgb, and the face's
+    /// clearcoat. The band's clearcoat is `grad.z`.
     emission: [f32; 4],
     /// The band's own three terms, for the same reason: a bordered rect is one
     /// instance drawing two surfaces, so it carries two of everything the
@@ -473,6 +474,12 @@ fn light(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, 0.0]
 }
 
+/// [`light`], with a rect face's clearcoat in the spare lane: the rect
+/// instance is at the varying limit, and this lane was the one unused.
+fn lit_coat(c: Color, clearcoat: f32) -> [f32; 4] {
+    [c.r, c.g, c.b, clearcoat]
+}
+
 /// A material's three numbers, resolved here rather than in the shader.
 ///
 /// The G-buffer used to carry the `MaterialId` and the shader looked it up.
@@ -486,9 +493,33 @@ fn light(c: Color) -> [f32; 4] {
 /// It also retires the 256-entry material uniform and its binding. The table's
 /// own cap survives, because a `MaterialId` is still one byte -- but nothing
 /// downstream of here reads that byte.
-fn material_of(t: &MaterialTable, id: fairlightui_core::material::MaterialId) -> (f32, f32, f32) {
+fn material_of(t: &MaterialTable, id: fairlightui_core::material::MaterialId) -> (f32, f32, f32, f32) {
     let m = t.get(id);
-    (m.roughness, m.metallic, m.specular)
+    (m.roughness, m.metallic, m.specular, m.clearcoat)
+}
+
+/// The split sum's table as a texture: scale and bias, `n_dot_v` across and
+/// roughness down, as `fairlightui_core::lighting::dfg` lays it out.
+fn dfg_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    use fairlightui_core::lighting::{DFG_SIZE, dfg};
+    let size = wgpu::Extent3d { width: DFG_SIZE as u32, height: DFG_SIZE as u32, depth_or_array_layers: 1 };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dfg"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rg32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        tex.as_image_copy(),
+        bytemuck::cast_slice(dfg()),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8 * DFG_SIZE as u32), rows_per_image: None },
+        size,
+    );
+    tex.create_view(&Default::default())
 }
 
 /// A material's grain packed for the shader's `grain_vector`.
@@ -582,26 +613,31 @@ fn rect_instance(
     mats: &MaterialTable,
 ) -> Instance {
     let (kind, param) = profile_kind(physical.profile);
-    let (roughness, metallic, specular) = material_of(mats, finish.material);
+    let (roughness, metallic, specular, clearcoat) = material_of(mats, finish.material);
     let grain = grain_of(mats.get(finish.material), centre_of(rect));
-    let (color_a, color_b, grad_dir, is_grad) = match finish.albedo {
-        Brush::Solid(c) => (rgba(c), rgba(c), [0.0, 0.0], 0.0),
+    // A solid fill is a gradient with no direction, which is how the shader
+    // tells them apart.
+    let (color_a, color_b, grad_dir) = match finish.albedo {
+        Brush::Solid(c) => (rgba(c), rgba(c), [0.0, 0.0]),
         Brush::Linear { angle_deg, from, to } => {
             // CSS convention: 0 points up, 90 right.
             let a = angle_deg.to_radians();
-            (rgba(from), rgba(to), [a.sin(), -a.cos()], 1.0)
+            (rgba(from), rgba(to), [a.sin(), -a.cos()])
         }
     };
     // The band's own surface, or the face's again where there is no band.
     let band = border.map(|b| b.finish).unwrap_or(*finish);
-    let (b_roughness, b_metallic, b_specular) = material_of(mats, band.material);
+    let (b_roughness, b_metallic, b_specular, b_clearcoat) = material_of(mats, band.material);
     let band_grain = grain_of(mats.get(band.material), centre_of(rect));
     Instance {
         rect: [rect.x, rect.y, rect.w, rect.h],
         radius: radius_array(radius),
         color_a,
         color_b,
-        grad: [grad_dir[0], grad_dir[1], is_grad, border.map_or(0.0, |b| b.width)],
+        // `z` is the band's clearcoat. It was a flag saying whether the fill
+        // was a gradient, which the direction already says, and the instance
+        // is at the varying limit with nowhere else to put it.
+        grad: [grad_dir[0], grad_dir[1], b_clearcoat, border.map_or(0.0, |b| b.width)],
         border_color: rgba(band.solid()),
         // `surface.z` carried a second copy of `dim`, which the rect shader has
         // never read -- it takes dim from `misc.y`. The profile's other height
@@ -610,7 +646,7 @@ fn rect_instance(
         misc: [param, physical.dim, metallic, specular],
         grain,
         clip: [region.x, region.y, region.w, region.h],
-        emission: light(finish.emission),
+        emission: lit_coat(finish.emission, clearcoat),
         border_emission: [band.emission.r, band.emission.g, band.emission.b, band_grain[1]],
         border_material: [b_roughness, b_metallic, b_specular, band_grain[0]],
     }
@@ -637,7 +673,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
             }
             Cmd::Text { rect, finish, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
-                let (roughness, metallic, specular) = material_of(mats, finish.material);
+                let (roughness, metallic, specular, clearcoat) = material_of(mats, finish.material);
                 per_cmd[i] = Some((
                     region,
                     rgba(finish.solid()),
@@ -645,7 +681,7 @@ fn build_glyphs(list: &DisplayList, atlas: &GlyphAtlas, mats: &MaterialTable) ->
                     // shader ever read it. It carries the dim factor now,
                     // which they do.
                     [physical.elevation, roughness, physical.dim, 0.0],
-                    [metallic, specular, 0.0, 0.0],
+                    [metallic, specular, clearcoat, 0.0],
                     grain_of(mats.get(finish.material), centre_of(*rect)),
                     light(finish.emission),
                 ));
@@ -732,10 +768,10 @@ fn build_strokes(
                 // costs nothing. `w` on `surface` is the dim factor; see the
                 // note in `build_glyphs`.
                 let shading = |fin: &Finish| {
-                    let (roughness, metallic, specular) = material_of(mats, fin.material);
+                    let (roughness, metallic, specular, clearcoat) = material_of(mats, fin.material);
                     (
                         [physical.elevation, roughness, physical.dim, 0.0],
-                        [metallic, specular, 0.0, 0.0],
+                        [metallic, specular, clearcoat, 0.0],
                         grain_of(mats.get(fin.material), centre_of(*rect)),
                         light(fin.emission),
                     )
@@ -966,6 +1002,9 @@ pub struct Renderer {
     instance_capacity: u64,
     globals_layout: wgpu::BindGroupLayout,
     tex_layout: wgpu::BindGroupLayout,
+    /// The split sum's table, `fairlightui_core::lighting::dfg`, uploaded
+    /// once.
+    dfg: wgpu::TextureView,
     globals_bind: wgpu::BindGroup,
     sampler: wgpu::Sampler,
     /// Recent frames' attachments, most recent first, kept for reuse at the
@@ -1165,6 +1204,7 @@ impl Renderer {
     }
 
     fn build(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        let dfg = dfg_texture(&device, &queue);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fairlightui"),
             source: wgpu::ShaderSource::Wgsl(shader_source().into()),
@@ -1224,6 +1264,19 @@ impl Renderer {
                 tex_entry(4),
                 tex_entry(5),
                 tex_entry(6),
+                // The split sum's table, read texel by texel: it is `f32`,
+                // which not every adapter can filter, and the preview reads
+                // it with the same arithmetic.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -1765,6 +1818,7 @@ impl Renderer {
             instance_capacity,
             globals_layout,
             tex_layout,
+            dfg,
             globals_bind,
             sampler,
             rect_pipeline,
@@ -2091,6 +2145,7 @@ impl Renderer {
         let aniso = &targets.aniso;
         let grain_src = if grained { &targets.aniso } else { &targets.grain_stub };
         let lit = &targets.lit;
+        let dfg = &self.dfg;
 
         // Bloom is a mip chain: halve the frame five or so times, then walk
         // back up adding each level into the one above with a tent filter.
@@ -2139,6 +2194,10 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 6,
                         resource: wgpu::BindingResource::TextureView(grain_src),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(dfg),
                     },
                 ],
             })
@@ -2844,6 +2903,7 @@ mod tests {
             specular: 0.7,
             anisotropy: 0.6,
             grain: Grain::Linear(0.4),
+            clearcoat: 0.0,
         };
         let filler = || Material { name: Str::Static("filler"), ..Default::default() };
 

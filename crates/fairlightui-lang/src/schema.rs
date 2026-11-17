@@ -65,6 +65,7 @@ props! {
     BloomThreshold = "bloom_threshold",
     Border = "border",
     Cap = "cap",
+    Clearcoat = "clearcoat",
     Clip = "clip",
     Content = "content",
     D = "d",
@@ -513,6 +514,7 @@ pub const MATERIAL: &[PropSpec] = &[
     prop(Prop::Specular, Want::Ratio, Default_::Ratio(0.5)),
     prop(Prop::Anisotropy, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::Grain, Want::Grain, Default_::Name("none")),
+    prop(Prop::Clearcoat, Want::Ratio, Default_::Ratio(0.0)),
 ];
 
 /// A finish's three fields.
@@ -909,7 +911,7 @@ mod tests {
         assert_eq!(rig[rig.len() - 1], "normalize");
 
         let mat: Vec<&str> = MATERIAL.iter().map(|p| p.name.name()).collect();
-        assert_eq!(mat, ["roughness", "metallic", "specular", "anisotropy", "grain"]);
+        assert_eq!(mat, ["roughness", "metallic", "specular", "anisotropy", "grain", "clearcoat"]);
     }
 
     // -- what the schema found ---------------------------------------------

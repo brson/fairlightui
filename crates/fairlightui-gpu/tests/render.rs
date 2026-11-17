@@ -100,6 +100,9 @@ const TURNED: MaterialId = MaterialId(5);
 const LACQUER: MaterialId = MaterialId(6);
 const CHROME: MaterialId = MaterialId(7);
 const SATIN: MaterialId = MaterialId(8);
+/// A matte paint and a satin metal, each under a full clearcoat.
+const COATED_PAINT: MaterialId = MaterialId(9);
+const COATED_METAL: MaterialId = MaterialId(10);
 
 fn materials() -> MaterialTable {
     let mut t = MaterialTable::new();
@@ -114,6 +117,7 @@ fn materials() -> MaterialTable {
                 specular: 0.5,
                 anisotropy: 0.85,
                 grain: Grain::Linear(angle),
+                clearcoat: 0.0,
             }),
             *id
         );
@@ -122,6 +126,11 @@ fn materials() -> MaterialTable {
     assert_eq!(t.push(Material { name: "lacquer".into(), roughness: 0.08, specular: 0.85, ..Default::default() }), LACQUER);
     assert_eq!(t.push(Material { name: "chrome".into(), roughness: 0.05, metallic: 1.0, ..Default::default() }), CHROME);
     assert_eq!(t.push(Material { name: "satin".into(), roughness: 0.6, metallic: 1.0, ..Default::default() }), SATIN);
+    assert_eq!(t.push(Material { name: "coated paint".into(), roughness: 0.75, clearcoat: 1.0, ..Default::default() }), COATED_PAINT);
+    assert_eq!(
+        t.push(Material { name: "coated metal".into(), roughness: 0.6, metallic: 1.0, clearcoat: 1.0, ..Default::default() }),
+        COATED_METAL
+    );
     t
 }
 
@@ -493,11 +502,20 @@ fn gamma_darkens_a_midtone_and_holds_black() {
 fn the_cpu_preview_predicts_the_gpu_for_what_reflects_the_studio() {
     // The studio is reflected by every material, through the split sum, and a
     // flat face reflects the card behind the camera. Glossy and rough, metal
-    // and not, the preview has to agree, or the term is in one model only.
+    // and not, coated and bare, the preview has to agree, or a term is in one
+    // model only.
     gpu_test!(r, {
         let mats = materials();
         let mut seen = Vec::new();
-        for (id, hex) in [(LACQUER, 0x1c1c20u32), (LACQUER, 0x9898a8), (CHROME, 0xc8c8cc), (SATIN, 0xc8c8cc)] {
+        for (id, hex) in [
+            (LACQUER, 0x1c1c20u32),
+            (LACQUER, 0x9898a8),
+            (CHROME, 0xc8c8cc),
+            (SATIN, 0xc8c8cc),
+            (COATED_PAINT, 0x1c1c20),
+            (COATED_PAINT, 0x9898a8),
+            (COATED_METAL, 0xc8c8cc),
+        ] {
             let colour = Color::hex(hex);
             let m = mats.get(id);
             let cpu =
@@ -522,6 +540,10 @@ fn the_cpu_preview_predicts_the_gpu_for_what_reflects_the_studio() {
         // A polished metal and a satin one of the same colour are different
         // surfaces on a flat face, or the studio is not doing its job.
         assert!(seen[2].abs_diff(seen[3]) > 4, "chrome and satin agree: {seen:?}");
+        // And a coat is visible on a flat face too: what it gives back of the
+        // card behind the camera, where the paint under it is dark, and what
+        // it takes, where the metal under it is bright.
+        assert!(seen[4] != seen[0] && seen[6] < seen[3], "the coat changed nothing: {seen:?}");
     });
 }
 
@@ -615,10 +637,13 @@ fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
         // the pixel's centre sits half a pixel off the axis, so the grain there
         // is a degree or two past the right angle, and on this surface a degree
         // is worth several levels of grey.
+        //
+        // Three times nearer: it was 2 levels against 12 until the energy
+        // compensation lifted this metal by six, and is 3 against 11 now.
         let turned = img.pixel(W / 2 + d, H / 2);
         let (near, far) = (diff(turned, perpendicular), diff(turned, parallel));
         assert!(
-            near * 4 < far,
+            near * 3 < far,
             "a turned grain read as {turned:?}: {near} from the perpendicular \
              brushing {perpendicular:?} but {far} from the parallel one {parallel:?}"
         );

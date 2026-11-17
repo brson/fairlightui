@@ -354,6 +354,14 @@ materials {
   0.5 gives the 4% that almost every non-metal has. Leave it at 0.5 unless
   there is a reason. Ignored entirely for metals.
 - **`anisotropy` and `grain`** — brushed and turned metal. See below.
+- **`clearcoat`** — 0 to 1: a clear gloss lacquer over whatever the rest of
+  the material describes. Car paint, a knob cap's gloss over its colour, piano
+  black. The coat's own roughness is fixed at a lacquer's, 0.08, so it is one
+  number; what it reflects, the surface under it does not receive, so a coat
+  darkens pale paint slightly and puts a sharp reflection on dark paint.
+  `{ roughness = 0.7, clearcoat = 1 }` is matte paint under gloss, which reads
+  differently from glossy paint (`roughness = 0.08`) wherever the key is not
+  reflected: the body stays matte.
 
 Emission is *not* here. A material describes how a surface responds to light
 that arrives; emission is light it makes. The two sit side by side in a finish

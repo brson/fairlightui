@@ -102,7 +102,7 @@ const UNIT: (f32, f32) = (0.0, 1.0);
 /// The emission has no value of its own: its colour is at full value and its
 /// strength says how bright, in multiples of diffuse white, as `#4fc3f7 * 6`
 /// does.
-const PARAMS: [Param; 15] = [
+const PARAMS: [Param; 16] = [
     param("HUE", "deg", 0, Show::From, HUE, 210.0),
     param("SATURATION", "%", 0, Show::From, PERCENT, 18.0),
     param("VALUE", "%", 0, Show::From, PERCENT, 66.0),
@@ -118,6 +118,7 @@ const PARAMS: [Param; 15] = [
     param("ANISOTROPY", "", 1, Show::Always, UNIT, 0.0),
     // An orientation, so half a turn is all of them.
     param("GRAIN ANGLE", "deg", 1, Show::LinearGrain, (0.0, 180.0), 0.0),
+    param("CLEARCOAT", "", 1, Show::Always, UNIT, 0.0),
     param("HUE", "deg", 2, Show::Always, HUE, 195.0),
     param("SATURATION", "%", 2, Show::Always, PERCENT, 70.0),
     param("STRENGTH", "x", 2, Show::Always, (0.0, 16.0), 0.0),
@@ -131,9 +132,10 @@ const METALLIC: usize = 8;
 const SPECULAR: usize = 9;
 const ANISOTROPY: usize = 10;
 const GRAIN: usize = 11;
-const EMIT_H: usize = 12;
-const EMIT_S: usize = 13;
-const STRENGTH: usize = 14;
+const CLEARCOAT: usize = 12;
+const EMIT_H: usize = 13;
+const EMIT_S: usize = 14;
+const STRENGTH: usize = 15;
 
 /// Everything the sidebar says, in the units its labels read.
 #[derive(Clone, PartialEq, Debug)]
@@ -247,6 +249,7 @@ impl Settings {
                 true => Grain::Radial,
                 false => Grain::Linear(self.vals[GRAIN].to_radians()),
             },
+            clearcoat: self.vals[CLEARCOAT],
         }
     }
 
@@ -262,6 +265,7 @@ impl Settings {
         self.vals[METALLIC] = m.metallic;
         self.vals[SPECULAR] = m.specular;
         self.vals[ANISOTROPY] = m.anisotropy;
+        self.vals[CLEARCOAT] = m.clearcoat;
         match m.grain {
             Grain::Radial => self.radial = true,
             Grain::Linear(a) => {
@@ -312,11 +316,12 @@ impl Settings {
             Grain::Linear(_) => format!("linear({}deg)", round(self.vals[GRAIN])),
         };
         format!(
-            "{{ roughness = {}, metallic = {}, specular = {}, anisotropy = {}, grain = {grain} }}",
+            "{{ roughness = {}, metallic = {}, specular = {}, anisotropy = {}, grain = {grain}, clearcoat = {} }}",
             round(m.roughness),
             round(m.metallic),
             round(m.specular),
             round(m.anisotropy),
+            round(m.clearcoat),
         )
     }
 
@@ -686,14 +691,18 @@ mod tests {
         let names: Vec<String> = presets(&table).iter().map(|m| m.name.as_str().to_string()).collect();
         press(&mut e, "page[1]");
         let before = settings(&e);
-        for want in ["matte_plastic", "lens", "brushed", "turned"] {
+        for want in ["matte_plastic", "lens", "brushed", "turned", "lacquered", "coated_metal"] {
             let i = names.iter().position(|n| n == want).unwrap_or_else(|| panic!("no {want} in {names:?}"));
             press(&mut e, &format!("preset[{i}]"));
             let after = settings(&e);
             let got = after.material();
             let m = table.get(table.find(want).expect("in the table"));
             assert!((got.roughness - m.roughness).abs() < 1e-5, "{want}");
-            assert_eq!((got.metallic, got.specular, got.anisotropy), (m.metallic, m.specular, m.anisotropy), "{want}");
+            assert_eq!(
+                (got.metallic, got.specular, got.anisotropy, got.clearcoat),
+                (m.metallic, m.specular, m.anisotropy, m.clearcoat),
+                "{want}"
+            );
             match (got.grain, m.grain) {
                 (Grain::Radial, Grain::Radial) => {}
                 (Grain::Linear(a), Grain::Linear(b)) => assert!((a - b).abs() < 1e-5, "{want}"),
@@ -829,12 +838,14 @@ mod tests {
         s.vals[ANISOTROPY] = 0.7;
         s.vals[GRAIN] = 30.0;
         s.vals[STRENGTH] = 2.5;
+        s.vals[CLEARCOAT] = 0.6;
         for gradient in [false, true] {
             for radial in [false, true] {
                 let s = Settings { gradient, radial, ..s.clone() };
                 let (m, f) = printed(&s);
                 let want = s.material();
                 assert!((m.roughness - want.roughness).abs() < 1e-3);
+                assert!((m.clearcoat - want.clearcoat).abs() < 1e-3);
                 assert_eq!((m.metallic, m.specular), (want.metallic, want.specular));
                 assert!((m.anisotropy - want.anisotropy).abs() < 1e-3);
                 match (m.grain, want.grain) {

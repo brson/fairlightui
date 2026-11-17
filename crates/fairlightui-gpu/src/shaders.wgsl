@@ -23,7 +23,6 @@
 // `shader_source()`, so the two cannot disagree about field order or padding.
 
 @group(0) @binding(0) var<uniform> globals: Globals;
-// One vec4 per material: roughness, metallic, specular, unused.
 
 // ---------------------------------------------------------------------------
 // Pass 1: rects
@@ -34,13 +33,13 @@ struct Instance {
     @location(1) radius: vec4<f32>,        // tl, tr, br, bl
     @location(2) color_a: vec4<f32>,       // linear; solid, or gradient start
     @location(3) color_b: vec4<f32>,       // gradient end
-    @location(4) grad: vec4<f32>,          // dir.xy, is_gradient, border_width
+    @location(4) grad: vec4<f32>,          // dir.xy (zero for a solid fill), the bands clearcoat, border_width
     @location(5) border_color: vec4<f32>,
     @location(6) surface: vec4<f32>,       // elevation, roughness, the profile's plane, profile kind
     @location(7) misc: vec4<f32>,          // profile param, dim, metallic, specular
     @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
     @location(9) grain: vec4<f32>,         // see `grain_vector`
-    @location(10) emission: vec4<f32>,     // premultiplied light this makes
+    @location(10) emission: vec4<f32>,     // premultiplied light this makes; w the faces clearcoat
     // The band's own three terms -- a lit ring on an unlit face, a brushed rim
     // on a plastic one. `w` of each carries the band's grain strength and
     // angle; see `border_grain_of`.
@@ -130,7 +129,7 @@ struct RectTargets {
     // its own now and has a whole target; `dim` moved up into the slot it
     // vacated, and the target that carried `dim` carries the material terms.
     @location(1) gbuffer: vec4<f32>,
-    // R metallic, G specular, B spare, A coverage.
+    // R metallic, G specular, B clearcoat, A coverage.
     //
     // The spare is deliberate. Grain moved to a pass of its own rather than
     // being squeezed in beside these, which left one channel over; a buffer
@@ -272,7 +271,7 @@ fn rect_alpha(in: RectOut) -> f32 {
         discard;
     }
     var alpha = in.color_a.a;
-    if (in.grad.z > 0.5) {
+    if (any(in.grad.xy != vec2<f32>(0.0))) {
         let extent = max(abs(in.grad.x) * in.size.x + abs(in.grad.y) * in.size.y, 1e-6);
         let s = clamp(dot(in.local - half, in.grad.xy) / extent + 0.5, 0.0, 1.0);
         alpha = mix(in.color_a.a, in.color_b.a, s);
@@ -316,7 +315,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
 
     // Fill: solid or a two-stop gradient along `grad.xy`.
     var color = in.color_a;
-    if (in.grad.z > 0.5) {
+    if (any(in.grad.xy != vec2<f32>(0.0))) {
         let dir = in.grad.xy;
         // Project onto the gradient axis and normalize to the rect's extent.
         // The rect projects onto the gradient axis over `extent`, centred on
@@ -333,12 +332,14 @@ fn rect_fs(in: RectOut) -> RectTargets {
     var roughness = in.surface.y;
     var metallic = in.misc.z;
     var specular = in.misc.w;
+    var clearcoat = in.emission.w;
     if (in_border(in, d)) {
         color = in.border_color;
         emission = in.border_emission.rgb;
         roughness = in.border_material.x;
         metallic = in.border_material.y;
         specular = in.border_material.z;
+        clearcoat = in.grad.z;
     }
 
     // Distance inward from the edge, which is what every profile shapes on.
@@ -404,7 +405,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
     var out: RectTargets;
     out.albedo = vec4<f32>(color.rgb, a);
     out.gbuffer = vec4<f32>(elevation, roughness, in.misc.y, a);
-    out.material = vec4<f32>(metallic, specular, 0.0, a);
+    out.material = vec4<f32>(metallic, specular, clearcoat, a);
     out.emission = vec4<f32>(emission, a);
     return out;
 }
@@ -435,6 +436,9 @@ fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
 @group(1) @binding(4) var material_tex: texture_2d<f32>;
 @group(1) @binding(5) var emission_tex: texture_2d<f32>;
 @group(1) @binding(6) var aniso_tex: texture_2d<f32>;
+// The split sum's scale and bias, `n_dot_v` across and roughness down. See
+// `env_brdf`.
+@group(1) @binding(7) var dfg_tex: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -482,20 +486,45 @@ fn studio(r: vec3<f32>, a: f32) -> f32 {
     return mix(sweep, globals.studio_card, card);
 }
 
-// The split sum's scale and bias on f0: Karis's analytic fit to the
-// integrated GGX table. Must match `env_brdf` in `fairlightui-core::lighting`.
+// The split sum's scale and bias on f0, from the table integrated from this
+// model's own lobe, bilinearly between its cells. Read texel by texel rather
+// than sampled: it is `f32`, which not every adapter filters, and the CPU
+// preview does the same arithmetic. Must match `env_brdf` in
+// `fairlightui-core::lighting`.
 fn env_brdf(roughness: f32, n_dot_v: f32) -> vec2<f32> {
-    let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
-    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
-    return vec2<f32>(-1.04 * a004 + r.z, max(1.04 * a004 + r.w, 0.0));
+    let last = f32(textureDimensions(dfg_tex).x - 1u);
+    let f = vec2<f32>(clamp(n_dot_v, 0.0, 1.0), clamp(roughness, 0.0, 1.0)) * last;
+    let i0 = vec2<u32>(floor(f));
+    let i1 = min(i0 + vec2<u32>(1u), vec2<u32>(u32(last)));
+    let t = f - floor(f);
+    let a = textureLoad(dfg_tex, vec2<u32>(i0.x, i0.y), 0).rg;
+    let b = textureLoad(dfg_tex, vec2<u32>(i1.x, i0.y), 0).rg;
+    let c = textureLoad(dfg_tex, vec2<u32>(i0.x, i1.y), 0).rg;
+    let d = textureLoad(dfg_tex, vec2<u32>(i1.x, i1.y), 0).rg;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 }
 
-fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
-    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-    let gv = n_dot_v / (n_dot_v * (1.0 - k) + k);
-    let gl = n_dot_l / (n_dot_l * (1.0 - k) + k);
-    return gv * gl;
+// How much to scale a specular lobe by for the light one bounce loses: the
+// table's scale plus bias is the single-scatter albedo at f0 = 1. Must match
+// `energy_compensation` in `fairlightui-core::lighting`.
+fn energy_compensation(f0: vec3<f32>, ab: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(1.0) + f0 * (1.0 / max(ab.x + ab.y, 1e-3) - 1.0);
 }
+
+// Height-correlated Smith visibility for GGX of width `a`, the shadowing over
+// `4 n_dot_v n_dot_l`. Must match `v_smith` in `fairlightui-core::lighting`.
+fn v_smith(n_dot_v: f32, n_dot_l: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let lv = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
+    let ll = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
+    return 0.5 / max(lv + ll, 1e-6);
+}
+
+// The clearcoat: a clear lacquer of fixed roughness and an index of about
+// 1.5. Must match `CLEARCOAT_ROUGHNESS` and `CLEARCOAT_F0` in
+// `fairlightui-core::lighting`.
+const CLEARCOAT_ROUGHNESS: f32 = 0.08;
+const CLEARCOAT_F0: f32 = 0.04;
 
 // How much of an emitter's requested drive this display can actually give.
 //
@@ -665,6 +694,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let dim = unmix(g.b, coverage, 1.0);
     let metallic = clamp(unmix(mat_g.r, coverage, 0.0), 0.0, 1.0);
     let specular = clamp(unmix(mat_g.g, coverage, 0.0), 0.0, 1.0);
+    let clearcoat = clamp(unmix(mat_g.b, coverage, 0.0), 0.0, 1.0);
     // Cleared to 1: an untouched pixel is undimmed and returns all of what
     // falls on it, so the mix ran toward 1 rather than 0.
 
@@ -767,15 +797,21 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let energy = (a / key_a) * (a / key_a);
     let axes = anisotropy_axes(a, anisotropy);
 
-    let ndf = d_ggx_aniso(dot(hk, t), dot(hk, b), max(dot(n, hk), 0.0), axes.x, axes.y);
-    // The visibility term stays isotropic. It is the distribution that gives a
-    // brushed surface its stretched highlight; Smith's anisotropic form changes
-    // the shoulder by a few percent and would need the whole term rewritten
-    // from the Schlick-k approximation this shares with the CPU preview.
-    let vis = smith_g(n_dot_v, n_dot_k, roughness);
-    let key_fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(hk, v), 0.0), 5.0);
-    let spec = ndf * vis * key_fresnel / max(4.0 * n_dot_v * max(n_dot_k, 1e-4), 1e-4)
-        * globals.key_intensity * n_dot_k * energy * key_vis * globals.specular;
+    let n_dot_hk = max(dot(n, hk), 0.0);
+    let ndf = d_ggx_aniso(dot(hk, t), dot(hk, b), n_dot_hk, axes.x, axes.y);
+    // The visibility term stays isotropic, at the lobe's area-preserving
+    // width. It is the distribution that gives a brushed surface its
+    // stretched highlight; Smith's anisotropic form moves the shoulder by a
+    // few percent.
+    let vis = v_smith(n_dot_v, n_dot_k, a);
+    let key_weight = pow(1.0 - max(dot(hk, v), 0.0), 5.0);
+    let key_fresnel = f0 + (vec3<f32>(1.0) - f0) * key_weight;
+    // A single bounce loses what a rough surface's facets shadow from each
+    // other; this puts it back, on the key's highlight and the studio's alike.
+    let ab = env_brdf(roughness, n_dot_v);
+    let compensation = energy_compensation(f0, ab);
+    let key_light = globals.key_intensity * n_dot_k * key_vis * globals.specular;
+    let spec = ndf * vis * key_fresnel * key_light * energy * compensation;
     // The diffuse split is the key's own direction's, as it always was.
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
 
@@ -791,8 +827,26 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // the split sum's scale and bias on f0, and the crease occlusion takes it
     // as it takes the ambient it is measured in.
     let seen = studio(r, a) * globals.ambient * amb_vis * globals.specular;
-    let ab = env_brdf(roughness, n_dot_v);
-    let ambient_spec = (f0 * ab.x + ab.y) * seen;
+    let ambient_spec = (f0 * ab.x + ab.y) * seen * compensation;
+
+    // The clearcoat: a second, glossy dielectric over all of the above, lit
+    // by the same key from the same point of its disc and reflecting the
+    // same studio, sharper. What it reflects, the surface under it does not
+    // receive, by its Fresnel at the view -- the key's half vector would be
+    // a second, slightly different factor for one light, and the preview
+    // uses the view's for both.
+    let coat_a = sqrt(CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS + turning);
+    let coat_key_a = min(coat_a + 0.5 * max(globals.key_softness, SUN_TAN), 1.0);
+    let coat_energy = (coat_a / coat_key_a) * (coat_a / coat_key_a);
+    let coat_ndf = d_ggx_aniso(dot(hk, t), dot(hk, b), n_dot_hk, coat_a, coat_a);
+    let coat_key = coat_ndf * v_smith(n_dot_v, n_dot_k, coat_a)
+        * (CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * key_weight) * key_light * coat_energy;
+    let coat_ab = env_brdf(CLEARCOAT_ROUGHNESS, n_dot_v);
+    let coat_seen = studio(r, coat_a) * globals.ambient * amb_vis * globals.specular;
+    let coat_env = (CLEARCOAT_F0 * coat_ab.x + coat_ab.y) * coat_seen;
+    let coat_view = CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * pow(1.0 - n_dot_v, 5.0);
+    let under = 1.0 - coat_view * clearcoat;
+    let coat = vec3<f32>((coat_key + coat_env) * clearcoat);
 
     // Emission is light the surface makes, so it ignores the lighting -- and
     // the occlusion with it. A lamp in a crease is still a lamp; the Slint
@@ -805,7 +859,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // sheen at full strength -- a few percent of the key whatever the surface
     // is made of -- which on a dark panel is a 49% error and reads as barely
     // dimmed. See `Surface::dim`.
-    let lit = (diffuse + spec + ambient_spec + emission) * globals.exposure * dim;
+    let lit = ((diffuse + spec + ambient_spec) * under + coat + emission) * globals.exposure * dim;
     // Premultiplied: the surface was shaded at full strength, so the coverage
     // is applied here, once. Over an opaque backdrop this is a multiply by one
     // and nothing moves; against the background it is what makes a half-covered
@@ -987,7 +1041,7 @@ struct GlyphInstance {
     @location(3) color: vec4<f32>,
     @location(4) surface: vec4<f32>,   // elevation, roughness, dim, unused
     @location(5) clip: vec4<f32>,
-    @location(6) material: vec4<f32>,  // metallic, specular, _, _
+    @location(6) material: vec4<f32>,  // metallic, specular, clearcoat, _
     @location(7) grain: vec4<f32>,     // see `grain_vector`
     @location(8) emission: vec4<f32>,  // premultiplied light this makes
 };
@@ -1147,7 +1201,7 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.material = vec4<f32>(in.material.x, in.material.y, 0.0, alpha);
+    out.material = vec4<f32>(in.material.x, in.material.y, in.material.z, alpha);
     out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;
 }
@@ -1174,7 +1228,7 @@ struct StrokeInstance {
     @location(2) color: vec4<f32>,
     @location(3) surface: vec4<f32>, // elevation, roughness, dim, unused
     @location(4) clip: vec4<f32>,
-    @location(5) material: vec4<f32>, // metallic, specular, _, _
+    @location(5) material: vec4<f32>, // metallic, specular, clearcoat, _
     @location(6) grain: vec4<f32>,    // see `grain_vector`
     @location(7) emission: vec4<f32>, // premultiplied light this makes
 };
@@ -1316,7 +1370,7 @@ fn fill_fs(in: StrokeOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.material = vec4<f32>(in.material.x, in.material.y, 0.0, alpha);
+    out.material = vec4<f32>(in.material.x, in.material.y, in.material.z, alpha);
     out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;
 }
@@ -1364,7 +1418,7 @@ fn stroke_fs(in: StrokeOut) -> RectTargets {
     out.albedo = vec4<f32>(in.color.rgb, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
-    out.material = vec4<f32>(in.material.x, in.material.y, 0.0, alpha);
+    out.material = vec4<f32>(in.material.x, in.material.y, in.material.z, alpha);
     out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;
 }

@@ -27,6 +27,9 @@ materials {
   turned = { roughness = 0.3, metallic = 1, anisotropy = 0.6, grain = radial }
   lacquer = { roughness = 0.08, specular = 0.85 }
   rubber = { roughness = 0.92, specular = 0.35 }
+  // A matte paint under a gloss coat, and a metal under one.
+  lacquered = { roughness = 0.7, clearcoat = 1 }
+  coated_metal = { roughness = 0.45, metallic = 1, clearcoat = 1 }
 }
 
 // Written by the host. What is here is only what it is before the first

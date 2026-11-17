@@ -366,27 +366,39 @@ pub fn is_plausible_pairing(base: Color, material: &Material) -> bool {
 /// reflected term rather than replacing it, so a dark window with a lamp
 /// behind it is one surface rather than two.
 pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &Lighting) -> Color {
-    let spec = flat_specular(material, light);
-    let (env_scale, env_bias) = flat_environment(material, light);
-    let kd = 1.0 - material.f0() * (1.0 - material.metallic).min(1.0);
-    let gain = light.flat_irradiance() * kd * (1.0 - material.metallic);
-    let e = light.exposure;
-    // A metal has no diffuse path, so its whole response is the specular term
-    // tinted by its base colour.
+    let rough = material.roughness.clamp(0.02, 1.0);
     let metal = material.metallic;
-    let mk = spec * metal;
-    // What the studio returns, through the reflectance at normal incidence:
-    // the dielectric's few percent, or for a metal its colour. Blended rather
-    // than chosen, as the renderer blends it.
-    let env = |c: f32| (material.f0() * (1.0 - metal) + c * metal) * env_scale + env_bias;
-    // The rendering equation's two terms, added rather than chosen between.
-    // Emission is not scaled by the material or the rig -- a lamp in a crease
-    // is still a lamp -- but it does take the exposure, because that is the
-    // camera rather than the scene.
+    let key = flat_key(material, light);
+    let (scale, bias) = env_brdf(rough, 1.0);
+    let seen = studio([0.0, 0.0, 1.0], rough * rough, light) * light.ambient * light.specular;
+    let kd = 1.0 - material.f0() * (1.0 - metal).min(1.0);
+    let gain = light.flat_irradiance() * kd * (1.0 - metal);
+    // What the coat reflects, which the surface under it does not receive:
+    // its Fresnel at normal incidence, `CLEARCOAT_F0`, since a flat face is
+    // seen head on.
+    let coat = material.clearcoat.clamp(0.0, 1.0);
+    let under = 1.0 - CLEARCOAT_F0 * coat;
+    let coated = coat * flat_coat(light);
+    let e = light.exposure;
+    // Per channel, because a metal's reflectance is its colour, and the
+    // Fresnel, the studio's split sum and the energy compensation all take
+    // the reflectance rather than a scale on it. Blended between dielectric
+    // and metal rather than chosen, as the renderer blends it.
+    let channel = |c: f32, light_made: f32| {
+        let f0 = material.f0() * (1.0 - metal) + c * metal;
+        let comp = energy_compensation(f0, rough, 1.0);
+        let spec = key.lobe * (f0 + (1.0 - f0) * key.weight) * comp;
+        let env = (f0 * scale + bias) * seen * comp;
+        // The rendering equation's two terms, added rather than chosen
+        // between. Emission is not scaled by the material or the rig -- a
+        // lamp in a crease is still a lamp -- but it does take the exposure,
+        // because that is the camera rather than the scene.
+        ((c * gain + spec + env) * under + coated + light_made) * e
+    };
     Color {
-        r: (albedo.r * (gain + mk) + spec * (1.0 - metal) + env(albedo.r) + emission.r) * e,
-        g: (albedo.g * (gain + mk) + spec * (1.0 - metal) + env(albedo.g) + emission.g) * e,
-        b: (albedo.b * (gain + mk) + spec * (1.0 - metal) + env(albedo.b) + emission.b) * e,
+        r: channel(albedo.r, emission.r),
+        g: channel(albedo.g, emission.g),
+        b: channel(albedo.b, emission.b),
         a: albedo.a,
     }
 }
@@ -419,36 +431,159 @@ pub fn studio(r: [f32; 3], a: f32, light: &Lighting) -> f32 {
     sweep + (light.studio_card - sweep) * card
 }
 
+/// The side of [`dfg`]'s table: cells at `n_dot_v` and `roughness` of
+/// `i / (DFG_SIZE - 1)`.
+pub const DFG_SIZE: usize = 32;
+
+/// Samples per cell when integrating [`dfg`]'s table: Hammersley points over
+/// the visible normals, which agree with 65536 of them to about 0.0015.
+const DFG_SAMPLES: u32 = 512;
+
 /// The split sum's scale and bias on the reflectance at normal incidence, for
-/// a surface of `roughness` seen at `n_dot_v`.
+/// every cell of a [`DFG_SIZE`] square over `n_dot_v` (across) and
+/// `roughness` (down), row-major: the fraction of a uniform environment a
+/// surface returns is `f0 * scale + bias`.
 ///
-/// Karis's analytic fit to the integrated GGX-Smith-Schlick table: the
-/// fraction of a uniform environment a surface returns is `f0 * scale +
-/// bias`. The bias is Fresnel's rise toward grazing, which a rough surface
-/// spends some of at every angle. Must match `env_brdf` in
-/// `fairlightui-gpu`'s shaders.
-pub fn env_brdf(roughness: f32, n_dot_v: f32) -> (f32, f32) {
-    let r = [
-        1.0 - roughness,
-        roughness * -0.0275 + 0.0425,
-        roughness * -0.572 + 1.04,
-        roughness * 0.022 - 0.04,
-    ];
-    let a004 = (r[0] * r[0]).min((-9.28 * n_dot_v).exp2()) * r[0] + r[1];
-    // The fit dips a hair below zero for the roughest surfaces, and a
-    // surface does not return negative light.
-    (-1.04 * a004 + r[2], (1.04 * a004 + r[3]).max(0.0))
+/// Integrated from this renderer's own model, GGX with height-correlated
+/// Smith visibility and Schlick's Fresnel, rather than taken from a fit to
+/// someone else's. Karis's analytic fit was used first, and it was made for
+/// a different visibility term: against this one it under-reflected by up to
+/// 16% on smooth surfaces and over-reflected at grazing on rough ones.
+///
+/// Computed once, on first use. The renderer uploads the same numbers, so
+/// the preview and the GPU read one table.
+pub fn dfg() -> &'static [[f32; 2]] {
+    static TABLE: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut out = Vec::with_capacity(DFG_SIZE * DFG_SIZE);
+        for y in 0..DFG_SIZE {
+            for x in 0..DFG_SIZE {
+                let at = |i: usize| i as f32 / (DFG_SIZE - 1) as f32;
+                out.push(dfg_integrate(at(y), at(x), DFG_SAMPLES));
+            }
+        }
+        out
+    })
 }
 
-/// What a flat, front-facing surface returns of the studio: a scale on its
-/// reflectance at normal incidence and a bias, both already in the rig's
-/// light. See [`studio`] and [`env_brdf`].
-pub fn flat_environment(material: &Material, light: &Lighting) -> (f32, f32) {
-    let rough = material.roughness.clamp(0.02, 1.0);
-    let seen = studio([0.0, 0.0, 1.0], rough * rough, light) * light.ambient * light.specular;
-    let (scale, bias) = env_brdf(rough, 1.0);
-    (scale * seen, bias * seen)
+/// One cell of [`dfg`]: the split sum's scale and bias at `roughness` and
+/// `n_dot_v`, from `samples` points.
+pub fn dfg_integrate(roughness: f32, n_dot_v: f32, samples: u32) -> [f32; 2] {
+    let a = (roughness * roughness).max(1e-3);
+    let nv = n_dot_v.max(1e-3);
+    let v = [(1.0 - nv * nv).sqrt(), 0.0, nv];
+    // The view direction in the lobe's stretched frame, and a basis about it.
+    let vh = normalize([a * v[0], a * v[1], v[2]]);
+    let len = (vh[0] * vh[0] + vh[1] * vh[1]).sqrt();
+    let t1 = if len > 0.0 { [-vh[1] / len, vh[0] / len, 0.0] } else { [1.0, 0.0, 0.0] };
+    let t2 = cross(vh, t1);
+    // The masking of the view, which every sample's weight divides by.
+    let g1 = 2.0 * nv / (nv + (a * a + (1.0 - a * a) * nv * nv).sqrt());
+    let (mut scale, mut bias) = (0.0f64, 0.0f64);
+    for i in 0..samples {
+        // Hammersley: stratified in one axis, the radical inverse in the
+        // other, so the table is the same on every run and every machine.
+        let u1 = (i as f32 + 0.5) / samples as f32;
+        let u2 = i.reverse_bits() as f32 / 4_294_967_296.0;
+        // Heitz's visible normals: a point on the projected hemisphere, so
+        // only facets the view can see are drawn, in proportion to how much
+        // of them it sees.
+        let r = u1.sqrt();
+        let phi = 2.0 * std::f32::consts::PI * u2;
+        let p1 = r * phi.cos();
+        let s = 0.5 * (1.0 + vh[2]);
+        let p2 = (1.0 - s) * (1.0 - p1 * p1).max(0.0).sqrt() + s * r * phi.sin();
+        let p3 = (1.0 - p1 * p1 - p2 * p2).max(0.0).sqrt();
+        let nh = [0, 1, 2].map(|k| p1 * t1[k] + p2 * t2[k] + p3 * vh[k]);
+        let h = normalize([a * nh[0], a * nh[1], nh[2].max(0.0)]);
+        let v_dot_h = v[0] * h[0] + v[1] * h[1] + v[2] * h[2];
+        let nl = 2.0 * v_dot_h * h[2] - v[2];
+        if nl <= 0.0 {
+            continue;
+        }
+        // `f * n_dot_l / pdf` comes to `G2 / G1`, and `G2` is `4 nv nl V`.
+        let w = (4.0 * nv * nl * v_smith(nv, nl, a) / g1) as f64;
+        let fc = (1.0 - v_dot_h).max(0.0).powi(5) as f64;
+        scale += (1.0 - fc) * w;
+        bias += fc * w;
+    }
+    [(scale / samples as f64) as f32, (bias / samples as f64) as f32]
 }
+
+fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    v.map(|c| c / n)
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// The split sum's scale and bias for a surface of `roughness` seen at
+/// `n_dot_v`: [`dfg`], bilinearly. Must match `env_brdf` in
+/// `fairlightui-gpu`'s shaders, which reads the same table the same way.
+pub fn env_brdf(roughness: f32, n_dot_v: f32) -> (f32, f32) {
+    let t = dfg();
+    let last = (DFG_SIZE - 1) as f32;
+    let fx = n_dot_v.clamp(0.0, 1.0) * last;
+    let fy = roughness.clamp(0.0, 1.0) * last;
+    let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(DFG_SIZE - 1), (y0 + 1).min(DFG_SIZE - 1));
+    let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+    let at = |x: usize, y: usize, k: usize| t[y * DFG_SIZE + x][k];
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let read = |k| lerp(lerp(at(x0, y0, k), at(x1, y0, k), tx), lerp(at(x0, y1, k), at(x1, y1, k), tx), ty);
+    (read(0), read(1))
+}
+
+/// How much to scale a surface's specular by for the light a single bounce
+/// loses.
+///
+/// A microfacet model reflects each ray once, and a rough surface's facets
+/// shadow light that a real one would reflect again: the energy a white
+/// rough metal returns falls to 0.31 at roughness 1. Fdez-Aguera's
+/// correction scales the lobe by `1 + f0 (1 / E - 1)`, with `E` the
+/// single-scatter albedo at `f0 = 1`, which is the table's scale plus bias.
+/// A dielectric's few percent barely moves; a rough metal's is what it
+/// restores. Must match the shader's.
+pub fn energy_compensation(f0: f32, roughness: f32, n_dot_v: f32) -> f32 {
+    let (scale, bias) = env_brdf(roughness, n_dot_v);
+    1.0 + f0 * (1.0 / (scale + bias).max(1e-3) - 1.0)
+}
+
+/// Height-correlated Smith visibility for GGX of width `a`: the shadowing
+/// term divided by `4 n_dot_v n_dot_l`, so a lobe is `D * V * F`.
+///
+/// Heitz's form, which conserves energy where the Schlick-k approximation
+/// this replaced did not: that one returned 29% of a smooth surface's light
+/// at grazing, which nothing could tell from a real loss. Must match
+/// `v_smith` in `fairlightui-gpu`'s shaders.
+pub fn v_smith(n_dot_v: f32, n_dot_l: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let lv = n_dot_l * (n_dot_v * n_dot_v * (1.0 - a2) + a2).sqrt();
+    let ll = n_dot_v * (n_dot_l * n_dot_l * (1.0 - a2) + a2).sqrt();
+    0.5 / (lv + ll).max(1e-6)
+}
+
+/// The clearcoat's roughness: a clear lacquer's, fixed, so a coat is one
+/// number on a material. Must match the shader's.
+pub const CLEARCOAT_ROUGHNESS: f32 = 0.08;
+
+/// The clearcoat's reflectance at normal incidence: a lacquer's index of
+/// about 1.5. Must match the shader's.
+pub const CLEARCOAT_F0: f32 = 0.04;
+
+/// What a full coat over a flat, front-facing surface returns of the key and
+/// the studio.
+fn flat_coat(light: &Lighting) -> f32 {
+    let rough = CLEARCOAT_ROUGHNESS;
+    let a = rough * rough;
+    let key = flat_key_at(a, a, 0.0, light);
+    let (scale, bias) = env_brdf(rough, 1.0);
+    let seen = studio([0.0, 0.0, 1.0], a, light) * light.ambient * light.specular;
+    key.lobe * (CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * key.weight) + (CLEARCOAT_F0 * scale + bias) * seen
+}
+
 
 /// The GGX width the key's disc widens a lobe of width `a` to, for
 /// normalizing the energy of [`key_toward`]'s highlight.
@@ -533,8 +668,11 @@ pub fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -
 }
 
 /// The specular response of a flat, front-facing surface: GGX with the key,
-/// lit from the nearest point of its disc ([`key_toward`]). What it returns
-/// of the studio is [`flat_environment`].
+/// lit from the nearest point of its disc ([`key_toward`]), at the
+/// material's reflectance -- its dielectric `f0`, or 1 for a metal, which
+/// [`shade_flat`] then tints with its colour -- and with the energy a single
+/// bounce loses put back ([`energy_compensation`]). What it returns of the
+/// studio, and a clearcoat, are [`shade_flat`]'s.
 ///
 /// This is the term that makes an authored colour and a rendered one differ.
 /// It is additive and independent of base colour, because a dielectric
@@ -546,8 +684,9 @@ pub fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -
 /// mean over the grain angle. That is the area average of a turned cap rather
 /// than a fudge -- on a full annulus every angle occurs equally often -- and it
 /// is the only defensible single number. Picking one direction instead is not:
-/// measured across the grain angle at roughness 0.25 the response spans 0.246
-/// to 0.974, so previewing along x alone is wrong by up to 47%.
+/// at roughness 0.25 and anisotropy 0.9 the response spans 0.001 to 0.363
+/// across the grain angle, so a preview along x alone could be off by any
+/// factor at all.
 ///
 /// The mean tracks the isotropic response to within about 3% for light
 /// brushing and drifts to 63% at the strongest, because conserving the lobe's
@@ -555,57 +694,68 @@ pub fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -
 /// the key in the lobe's tail, where the stretch matters most.
 /// `a_radial_preview_is_the_mean_over_the_grain_angle` pins both halves.
 pub fn flat_specular(material: &Material, light: &Lighting) -> f32 {
+    let key = flat_key(material, light);
+    let rough = material.roughness.clamp(0.02, 1.0);
+    let f0 = if material.metallic > 0.5 { 1.0 } else { material.f0() };
+    key.lobe * (f0 + (1.0 - f0) * key.weight) * energy_compensation(f0, rough, 1.0)
+}
+
+/// The key's highlight on a flat face, without its Fresnel.
+struct FlatKey {
+    /// `D * V * E * n_dot_l`, normalized for the key's size and scaled by the
+    /// rig's `specular`.
+    lobe: f32,
+    /// Schlick's `(1 - h_dot_v)^5`, for the Fresnel the lobe is to be taken
+    /// with: `f0 + (1 - f0) * weight`.
+    weight: f32,
+}
+
+/// [`FlatKey`] for a material, averaged over the grain angle when the grain
+/// is radial.
+fn flat_key(material: &Material, light: &Lighting) -> FlatKey {
+    let rough = material.roughness.clamp(0.02, 1.0);
+    let a = (rough * rough).max(1e-3);
+    let (ax, ay) = anisotropy_axes(a, material.anisotropy);
     let Grain::Radial = material.grain else {
-        return flat_specular_at(material, light);
+        let Grain::Linear(angle) = material.grain else { unreachable!("not radial") };
+        return flat_key_at(ax, ay, angle, light);
     };
     // Enough samples that the mean has stopped moving; see the test.
     const N: usize = 32;
-    let mut sum = 0.0;
+    let mut lobe = 0.0;
+    let mut weight = 0.0;
     for i in 0..N {
-        let angle = std::f32::consts::PI * i as f32 / N as f32;
-        let m = Material { grain: Grain::Linear(angle), ..material.clone() };
-        sum += flat_specular_at(&m, light);
+        let k = flat_key_at(ax, ay, std::f32::consts::PI * i as f32 / N as f32, light);
+        lobe += k.lobe;
+        weight = k.weight;
     }
-    sum / N as f32
+    FlatKey { lobe: lobe / N as f32, weight }
 }
 
-/// [`flat_specular`] for a grain that has a direction.
-fn flat_specular_at(material: &Material, light: &Lighting) -> f32 {
+/// [`FlatKey`] for a lobe `ax` wide along a grain at `angle` and `ay` across
+/// it.
+fn flat_key_at(ax: f32, ay: f32, angle: f32, light: &Lighting) -> FlatKey {
     // n and v are both (0, 0, 1) for a flat surface seen head on, and so is
     // the reflected ray.
     let l = key_toward([0.0, 0.0, 1.0], light);
     let hn = (l[0] * l[0] + l[1] * l[1] + (l[2] + 1.0) * (l[2] + 1.0)).sqrt();
-    if hn <= 0.0 {
-        return 0.0;
+    let n_dot_l = l[2];
+    if hn <= 0.0 || n_dot_l <= 0.0 {
+        return FlatKey { lobe: 0.0, weight: 0.0 };
     }
     let n_dot_h = (l[2] + 1.0) / hn;
-    let h_dot_v = n_dot_h;
-    let n_dot_l = l[2].max(0.0);
-    if n_dot_l <= 0.0 {
-        return 0.0;
-    }
-    let rough = material.roughness.clamp(0.02, 1.0);
-    let a = (rough * rough).max(1e-3);
+    // The lobe's width for the visibility and the key's size is the area's:
+    // `ax * ay` is `a * a` whatever the grain.
+    let a = (ax * ay).sqrt();
     let energy = (a / key_width(a, light)).powi(2);
 
     // The half vector lies in the plane spanned by the grain and its
     // perpendicular, so its components along each are all the lobe needs.
-    let Grain::Linear(angle) = material.grain else {
-        unreachable!("`flat_specular` resolves a radial grain before it gets here")
-    };
     let (ct, st) = (angle.cos(), angle.sin());
     let (hx, hy) = (l[0] / hn, l[1] / hn);
-    let (ax, ay) = anisotropy_axes(a, material.anisotropy);
     let ndf = d_ggx_aniso(hx * ct + hy * st, -hx * st + hy * ct, n_dot_h, ax, ay);
-
-    let k = (rough + 1.0) * (rough + 1.0) / 8.0;
-    let gv = 1.0 / (1.0 * (1.0 - k) + k);
-    let gl = n_dot_l / (n_dot_l * (1.0 - k) + k);
-
-    let f0 = if material.metallic > 0.5 { 1.0 } else { material.f0() };
-    let fresnel = f0 + (1.0 - f0) * (1.0 - h_dot_v).powi(5);
-
-    ndf * gv * gl * fresnel / (4.0 * n_dot_l).max(1e-4) * light.key_intensity * n_dot_l * energy * light.specular
+    let lobe = ndf * v_smith(1.0, n_dot_l, a) * light.key_intensity * n_dot_l * energy * light.specular;
+    FlatKey { lobe, weight: (1.0 - n_dot_h).powi(5) }
 }
 
 #[cfg(test)]
@@ -635,8 +785,11 @@ mod tests {
         // Diffuse is albedo scaled by what did not reflect specularly, and on
         // top of the key's sheen is what the surface returns of the studio.
         let kd = 1.0 - Material::default().f0();
-        let (scale, bias) = flat_environment(&Material::default(), &Lighting::STUDIO);
-        let studio = Material::default().f0() * scale + bias;
+        let m = Material::default();
+        let (scale, bias) = env_brdf(m.roughness, 1.0);
+        let seen = super::studio([0.0, 0.0, 1.0], m.roughness * m.roughness, &Lighting::STUDIO)
+            * Lighting::STUDIO.ambient;
+        let studio = (m.f0() * scale + bias) * seen * energy_compensation(m.f0(), m.roughness, 1.0);
         assert!(studio > 0.0 && studio < 0.005, "the studio is a glint, not a light: {studio}");
         assert!(close(out.r, 0.35 * kd + sheen + studio), "{out:?}");
         assert!(out.r > 0.35 * 0.9 && out.r < 0.35 * 1.1, "still recognisably its albedo: {out:?}");
@@ -726,8 +879,10 @@ mod tests {
     fn emission_preserves_hue() {
         let c = Color::linear(0.08, 0.55, 0.93, 1.0);
         let out = shade_flat(Color::BLACK, &Material::default(), c.scale(6.0), &Lighting::STUDIO);
-        // Ratios survive, so a blue LED driven hard is still blue.
-        assert!(close(out.g / out.b, c.g / c.b), "{out:?}");
+        // Ratios survive, so a blue LED driven hard is still blue. Of what the
+        // lamp adds, that is: the window's own sheen is neutral and on top.
+        let sheen = shade_flat(Color::BLACK, &Material::default(), Color::BLACK, &Lighting::STUDIO);
+        assert!(close((out.g - sheen.g) / (out.b - sheen.b), c.g / c.b), "{out:?}");
         assert!(out.b > 1.0, "a driven LED must exceed diffuse white: {out:?}");
     }
 
@@ -969,6 +1124,77 @@ mod tests {
         // Rough, the three draw together.
         let spread = |a| studio(tilt(0.8), a, &light) - studio(tilt(-0.8), a, &light);
         assert!(spread(0.6) < spread(0.001) * 0.6, "{} {}", spread(0.6), spread(0.001));
+    }
+
+    #[test]
+    fn the_split_sum_table_is_as_good_as_it_says() {
+        // 512 samples against 65536, across the corners and the middle.
+        // Sampling the GGX distribution itself rather than its visible
+        // normals was 0.029 out here at 512, and still 0.009 at 4096.
+        for rough in [0.02f32, 0.25, 0.5, 0.75, 1.0] {
+            for nv in [0.05f32, 0.4, 1.0] {
+                let [a, b] = dfg_integrate(rough, nv, DFG_SAMPLES);
+                let [ta, tb] = dfg_integrate(rough, nv, 65536);
+                assert!((a - ta).abs() < 0.0025 && (b - tb).abs() < 0.0025, "{rough} {nv}: {a} {b} against {ta} {tb}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_smooth_surface_returns_all_of_a_uniform_room() {
+        // What the Schlick-k visibility this replaced got wrong: it returned
+        // 29% at grazing on a smooth surface, as though the light were lost.
+        for nv in [0.15f32, 0.4, 0.7, 1.0] {
+            let (scale, bias) = env_brdf(0.05, nv);
+            assert!((scale + bias - 1.0).abs() < 0.02, "at {nv}: {}", scale + bias);
+        }
+        // And a rough one loses what a single bounce cannot return.
+        let (scale, bias) = env_brdf(1.0, 1.0);
+        assert!((0.25..0.4).contains(&(scale + bias)), "{}", scale + bias);
+        // Visibility at normal incidence is 1 / 4 whatever the width.
+        for a in [0.01, 0.3, 1.0] {
+            assert!((v_smith(1.0, 1.0, a) - 0.25).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_rough_white_metal_returns_what_a_smooth_one_does() {
+        // The white furnace: in a room that is the same brightness everywhere,
+        // with no key, a white metal returns all of it whatever its
+        // roughness. Without the compensation the roughest returned 31%.
+        let furnace = Lighting {
+            key_intensity: 0.0,
+            ambient: 1.0,
+            studio_sweep: 1.0,
+            studio_floor: 1.0,
+            studio_card: 1.0,
+            ..Lighting::STUDIO
+        };
+        let white = Color::linear(1.0, 1.0, 1.0, 1.0);
+        for rough in [0.05, 0.5, 1.0] {
+            let m = Material { roughness: rough, metallic: 1.0, ..Material::default() };
+            let out = shade_flat(white, &m, Color::BLACK, &furnace);
+            assert!((out.r - 1.0).abs() < 0.01, "roughness {rough} returned {}", out.r);
+        }
+    }
+
+    #[test]
+    fn a_coat_reflects_what_the_paint_under_it_does_not_receive() {
+        let matte = Material { roughness: 0.75, ..Material::default() };
+        let coated = Material { clearcoat: 1.0, ..matte.clone() };
+        let rig = Lighting::STUDIO;
+        // On black paint the coat's reflection is all there is to see.
+        let black = Color::linear(0.0, 0.0, 0.0, 1.0);
+        let (bare, coat) = (shade_flat(black, &matte, Color::BLACK, &rig), shade_flat(black, &coated, Color::BLACK, &rig));
+        assert!(coat.r > bare.r, "{bare:?} {coat:?}");
+        // On pale paint, what the coat takes is more than it gives back from
+        // a dim room.
+        let pale = Color::linear(0.8, 0.8, 0.8, 1.0);
+        let (bare, coat) = (shade_flat(pale, &matte, Color::BLACK, &rig), shade_flat(pale, &coated, Color::BLACK, &rig));
+        assert!(coat.r < bare.r, "{bare:?} {coat:?}");
+        // And none is none.
+        let none = Material { clearcoat: 0.0, ..matte.clone() };
+        assert_eq!(shade_flat(pale, &none, Color::BLACK, &rig), bare);
     }
 
     #[test]
