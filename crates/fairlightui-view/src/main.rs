@@ -39,6 +39,11 @@ fn main() {
     // The viewer is the host the sidebar was built for, so it is on unless
     // asked otherwise. Every other host built on `run_with` leaves it off.
     args.inspector.get_or_insert(true);
+    // Asked of the machine rather than of a file, so it needs none.
+    if args.caps {
+        fairlightui_view::caps();
+        return;
+    }
     if args.check
         && let Some(path) = &args.scene
     {

@@ -46,9 +46,8 @@ On the native Linux host (an AMD Radeon 780M at the time of writing) the
 sandbox is given `/dev/dri/renderD128`, readable and writable by everyone,
 and Mesa's RADV is installed, so **offscreen rendering is on the hardware**:
 `--png`, the GPU tests and the benchmarks all pick
-`Vulkan AMD Radeon 780M Graphics (RADV PHOENIX)`. Any example's `--caps`
-lists the adapters and says which was chosen. (`fairlightui-view --caps`
-does not: the binary asks for a file before it reads the flag.)
+`Vulkan AMD Radeon 780M Graphics (RADV PHOENIX)`. `fairlightui-view --caps`
+lists the adapters and says which was chosen.
 
 A **window** is a different matter. Under `xvfb-run` there is no DRI3 to
 present through, so a window renders on llvmpipe, which is fine for a

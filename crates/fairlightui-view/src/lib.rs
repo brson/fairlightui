@@ -432,12 +432,11 @@ pub fn run(app: impl App + 'static) {
 /// an environment variable to reach the GPU, and that is only sound while the
 /// program is still single-threaded.
 pub fn run_with(args: Args, app: impl App + 'static) {
-    prefer_hardware_driver();
-
     if args.caps {
-        report_capabilities();
+        caps();
         return;
     }
+    prefer_hardware_driver();
 
     // One shaper for the life of the host: it caches measurements, and nearly
     // all of the win is within a frame but some of it is across frames.
@@ -600,6 +599,17 @@ fn prefer_hardware_driver() {
 
 #[cfg(not(target_os = "linux"))]
 fn prefer_hardware_driver() {}
+
+/// Print what `--caps` prints: the adapters, which one a window would get,
+/// and what the display reports where it can be asked.
+///
+/// For a host with no [`App`] to hand [`run_with`], which is the viewer
+/// before it has a file to open. The same rule as `run_with` applies: call it
+/// before starting a thread of your own.
+pub fn caps() {
+    prefer_hardware_driver();
+    report_capabilities();
+}
 
 /// What the adapters and, where we can ask, the display report.
 fn report_capabilities() {

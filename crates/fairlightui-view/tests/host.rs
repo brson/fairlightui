@@ -183,3 +183,19 @@ fn a_half_written_file_shows_the_last_good_scene() {
     std::fs::write(&path, &bytes).unwrap();
     assert_eq!(app.scene(0.0, &mut FixedMetrics::default()).display.snapshot(), good);
 }
+
+#[test]
+fn caps_needs_no_file() {
+    // It is a question about the machine, and the viewer used to ask for a
+    // file before it read the flag, so `fairlightui-view --caps` said "no file
+    // to look at" and nothing else.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fairlightui-view"))
+        .arg("--caps")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .output()
+        .expect("the viewer runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}{said}", String::from_utf8_lossy(&out.stderr));
+    assert!(said.starts_with("adapters:"), "{said}");
+}

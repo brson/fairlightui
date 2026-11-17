@@ -849,18 +849,26 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // receive, by its Fresnel at the view -- the key's half vector would be
     // a second, slightly different factor for one light, and the preview
     // uses the view's for both.
-    let coat_a = sqrt(CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS + turning);
-    let coat_key_a = min(coat_a + 0.5 * max(globals.key_softness, SUN_TAN), 1.0);
-    let coat_energy = (coat_a / coat_key_a) * (coat_a / coat_key_a);
-    let coat_ndf = d_ggx_aniso(dot(hk, t), dot(hk, b), n_dot_hk, coat_a, coat_a);
-    let coat_key = coat_ndf * v_smith(n_dot_v, n_dot_k, coat_a)
-        * (CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * key_weight) * key_light * coat_energy;
-    let coat_ab = env_brdf(CLEARCOAT_ROUGHNESS, n_dot_v);
-    let coat_seen = studio(r, coat_a) * globals.ambient * amb_vis * globals.specular;
-    let coat_env = (CLEARCOAT_F0 * coat_ab.x + coat_ab.y) * coat_seen;
-    let coat_view = CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * pow(1.0 - n_dot_v, 5.0);
-    let under = 1.0 - coat_view * clearcoat;
-    let coat = vec3<f32>((coat_key + coat_env) * clearcoat);
+    //
+    // Most of a frame has no coat, and the second lobe and second studio are
+    // the dearest thing in this pass, so they run only where there is one:
+    // an uncoated region is coherent, and a wave over it skips the lot.
+    var under = 1.0;
+    var coat = vec3<f32>(0.0);
+    if (clearcoat > 0.0) {
+        let coat_a = sqrt(CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS + turning);
+        let coat_key_a = min(coat_a + 0.5 * max(globals.key_softness, SUN_TAN), 1.0);
+        let coat_energy = (coat_a / coat_key_a) * (coat_a / coat_key_a);
+        let coat_ndf = d_ggx_aniso(dot(hk, t), dot(hk, b), n_dot_hk, coat_a, coat_a);
+        let coat_key = coat_ndf * v_smith(n_dot_v, n_dot_k, coat_a)
+            * (CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * key_weight) * key_light * coat_energy;
+        let coat_ab = env_brdf(CLEARCOAT_ROUGHNESS, n_dot_v);
+        let coat_seen = studio(r, coat_a) * globals.ambient * amb_vis * globals.specular;
+        let coat_env = (CLEARCOAT_F0 * coat_ab.x + coat_ab.y) * coat_seen;
+        let coat_view = CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * pow(1.0 - n_dot_v, 5.0);
+        under = 1.0 - coat_view * clearcoat;
+        coat = vec3<f32>((coat_key + coat_env) * clearcoat);
+    }
 
     // Emission is light the surface makes, so it ignores the lighting -- and
     // the occlusion with it. A lamp in a crease is still a lamp; the Slint

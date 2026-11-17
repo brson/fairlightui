@@ -3363,6 +3363,23 @@ up to about a hundred levels. `a_grain_shapes_the_studio_it_reflects_and_not_onl
 renders a brushed dome with the key off at two grain angles; before this, no
 pixel differed.
 
+### What the material work cost, and the clearcoat skip
+
+Measured on the hardware for the first time from a sandbox (RADV on the
+host's Radeon 780M; see `running-the-viewer.md`), `stage_cost` at 3840x2160,
+medians of seven interleaved rounds: 11.90 ms before the studio, 12.12 after
+it, 12.71 after compensation and the clearcoat, 12.72 with the bent normal.
+Most of the 0.82 was the coat, whose second lobe and second studio ran on
+every pixel whether it had a coat or not. They run only where `clearcoat` is
+above zero now, a per-pixel branch rather than a frame flag: an uncoated
+region is coherent, so whole waves skip it, and only those straddling a
+coat's edge pay. An uncoated frame went from 12.50 to 11.88 ms in the same
+measurement, back to where it started.
+
+`fairlightui-view --caps` asked for a file before reading the flag; it is
+answered first now, through `fairlightui_view::caps`, and `caps_needs_no_file`
+runs the binary to hold it.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from
