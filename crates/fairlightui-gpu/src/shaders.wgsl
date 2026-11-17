@@ -131,10 +131,9 @@ struct RectTargets {
     @location(1) gbuffer: vec4<f32>,
     // R metallic, G specular, B clearcoat, A coverage.
     //
-    // The spare is deliberate. Grain moved to a pass of its own rather than
-    // being squeezed in beside these, which left one channel over; a buffer
-    // with nowhere to put the next thing is how the last relayout became
-    // urgent.
+    // Full. Grain moving to a pass of its own left B spare, and the clearcoat
+    // took it, so the next per-surface term needs a fifth attachment or a
+    // second pass like the grain's.
     @location(2) material: vec4<f32>,
     // RGB the light this surface makes, premultiplied; A coverage.
     //
@@ -153,12 +152,12 @@ struct RectTargets {
 // Emission growing from one channel to three cost one more than that, and
 // grain is what moved -- it is two channels where `dim` is one, so shifting it
 // buys a spare, and anisotropy is the thing a whole frame most often has none
-// of -- so a frame that uses no brushed material runs this pass with no draws
-// in it, leaving a cleared target, and zero grain is exactly isotropic.
+// of -- so a frame that uses no brushed material skips this pass whole.
 //
-// The pass runs either way rather than being skipped whole, because the target
-// is pooled between frames: skipping it would leave the previous frame's grain
-// for this one to read. See `a_pooled_target_carries_nothing_from_the_frame_before`.
+// The target is pooled between frames, so after a skip it still holds the
+// previous frame's grain. The deferred pass therefore binds a single zeroed
+// texel in its place, and zero grain is exactly isotropic. See
+// `a_pooled_target_carries_nothing_from_the_frame_before`.
 struct GrainTargets {
     // RG the grain vector, B spare, A coverage.
     @location(0) aniso: vec4<f32>,

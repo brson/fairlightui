@@ -419,6 +419,7 @@ pub struct Material {
     pub specular:   f32,    // dielectric reflectance, 0.5 is the usual 4%
     pub anisotropy: f32,    // how much of the highlight runs along the grain
     pub grain:      Grain,  // Linear(radians) or Radial
+    pub clearcoat:  f32,    // 0 none, 1 a full gloss coat over the base
 }
 
 pub struct Semantics {
@@ -533,19 +534,94 @@ alpha-blended at an antialiased edge.
 53 of ~140 elements in the Slint UIs were rounded rects and every gradient a
 vertical two-stop, so one instanced rect shader draws most of a UI. Text
 (Slug, §2.1), paths and column series have instanced pipelines of their own
-writing the same attachments. Runs of consecutive same-kind commands batch;
-the display list is mostly rects, so the runs are long.
+writing the same attachments. Every primitive of a kind is one instanced draw,
+in a fixed order -- rects (columns included), then fills, then glyphs, then
+strokes -- so a frame issues the same handful of draws however long its list
+is. Within a kind, the list's order is the draw order.
 
 Then the deferred pass -- descended from synth4's `postfx.rs`, including its
 ambient occlusion, which is horizon marching over the same elevation field --
 reconstructs normals from the elevation, and applies GGX specular (anisotropic
-where there is grain) lit from the nearest point of the key's disc, fresnel,
-the reflection of an analytic studio through a split-sum fit, the key's soft
+where there is grain) lit from the nearest point of the key's disc, fresnel
+with energy compensation, the reflection of an analytic studio through a
+split-sum table integrated from the same model (smeared along the grain by a
+bent normal), a clearcoat lobe where a material has one, the key's soft
 shadow, AO and bloom. Then the
 output pass tone maps for the display (§3A.5). The old `PostFxConfig`
 uniforms survived as the *lighting rig*; what moved into the G-buffer is the
 *surface description*. Its vignette, film grain and dither did not come
 across.
+
+### 3.3a GPU resources, and where a material lives
+
+All of it is in `fairlightui-gpu/src/lib.rs`, and the attachment layouts are
+commented where the shader declares them (`RectTargets`, `GrainTargets` in
+`shaders.wgsl`).
+
+**There is no material table on the GPU.** A `MaterialId` stops at the
+instance builders (`build_instances`, `build_glyphs`, `build_strokes`), which
+look it up in the frame's `MaterialTable` and write the numbers into each
+instance: `material_of` gives roughness, metallic, specular and clearcoat, and
+`grain_of` packs anisotropy and grain as `(strength, angle, centre)`, the sign
+of the strength selecting radial. So the number of materials costs nothing,
+editing one is a different instance buffer next frame, and a host that
+patches `scene.materials` (as the finish editor does) needs no GPU call. A
+bordered rect is one instance carrying two of everything: the face's terms
+and the band's (`border_material`, `border_emission`, band clearcoat in
+`grad.z`). The id cannot reach the G-buffer anyway, because an index cannot
+be blended at an antialiased edge.
+
+**The G-buffer** is `Rgba16Float` throughout, each attachment's alpha spent on
+coverage because the whole buffer is alpha-blended:
+
+| attachment | R | G | B | A |
+| --- | --- | --- | --- | --- |
+| `albedo` | albedo r | g | b | coverage |
+| `gbuffer` | elevation | roughness | dim | coverage |
+| `material` | metallic | specular | clearcoat | coverage |
+| `emission` | emission r | g | b | coverage |
+| `aniso` (own pass) | grain vector x | y | spare | coverage |
+
+Four attachments of eight bytes is the 32-byte downlevel limit, and all four
+are full. Grain is in a second pass over the same instances for that reason;
+the pass is skipped whole when no material in the frame has anisotropy, and
+the deferred pass then binds a 1x1 zero texel instead of the stale pooled
+`aniso`. **The next per-surface term** (a sheen, a coat roughness) needs
+either a lane in `aniso`'s spare channel or another such pass -- price it with
+`examples/target_cost.rs`, since every full-resolution attachment is paid in
+bandwidth by every pixel.
+
+**Allocated once**, in `Renderer::new`: the pipelines (four geometry kinds,
+each with a grain variant; height, deferred, the four bloom stages), the
+`globals` uniform buffer (rewritten each frame), a linear-clamp sampler, and
+the split sum's DFG table -- `lighting::dfg()` integrated on the CPU on first
+use, uploaded as a 32x32 `Rg32Float` that is read with `textureLoad` (not every
+adapter filters `f32`), which is also how the CPU preview reads it. Output
+pipelines are built on first use per target format and composition, and kept.
+
+**Per viewport size**, pooled in `Targets` (`TARGET_SIZES` = 2, most recent
+first, rebuilt only when the size moves): the five attachments above, `lit`
+(the deferred output), the elevation pyramid (one mipmapped texture, up to 9
+levels, for AO and shadows), the bloom chain (up to six halvings, kept even
+when the rig does not bloom), and the grain stub. Allocating these every frame
+used to cost more than the rest of the frame put together.
+
+**Per frame**: three instance buffers -- rects, fills-then-strokes in one, and
+glyphs -- each grown to the next power of two when outgrown and never shrunk,
+and filled with `write_buffer`. The curve texture is *created* every frame:
+`Rgba32Float`, 1024 texels wide, two texels per glyph curve or path segment,
+with its bind group; paths are re-flattened and re-banded to fill it. So is the
+bind group the deferred and bloom passes read the attachments through.
+
+**What a frame costs**, measured on a Radeon 780M at 1920x1080 (2026-11-17,
+with a benchmark since discarded): a fixed 2.5-4 ms for the full-screen
+passes; about 0.07 us of CPU per rect, 0.5 us per short label and 45 ns per
+path segment; and on the GPU, about 0.27 ms per screenful of covered pixels.
+A screen tiled with 14,400 small domes was 8 ms all told. Commands entirely
+outside the viewport are dropped by `flatten`, so the list is bounded by the
+screen. The one cost that grows with content detail rather than primitive
+count is the per-frame curve texture and path re-flattening above: 1000
+paths of 256 segments was 12 ms of CPU.
 
 ### 3.4 Interaction
 
