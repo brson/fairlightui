@@ -377,7 +377,9 @@ value.
 `roughness` says how big the highlight is; `anisotropy` says how much of that
 size is spent *along* the grain instead of across it. It moves light without
 adding any, so a brushed surface has a streak where a bead-blasted one has a
-blob, and neither is brighter than the other.
+blob, and neither is brighter than the other. The studio the surface reflects
+is smeared the same way, so a brushed or turned metal shows its grain with
+the key switched off too.
 
 ```fui
 brushed_metal = { roughness = 0.3, metallic = 1, specular = 0.5, anisotropy = 0.85, grain = linear(0deg) }

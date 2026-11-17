@@ -826,7 +826,21 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // matte away from the key's highlight. Every material sees it, through
     // the split sum's scale and bias on f0, and the crease occlusion takes it
     // as it takes the ambient it is measured in.
-    let seen = studio(r, a) * globals.ambient * amb_vis * globals.specular;
+    //
+    // A grain smears the studio as it smears the key. The lobe is wide along
+    // `t`, so the reflection is taken about a normal bent toward the plane
+    // that holds `b` and the view: McAuley's bent normal, as Filament uses
+    // it, damped on smooth surfaces, whose lobe is too narrow for the
+    // stretch to show. Seen head on, that plane's normal is the surface's,
+    // so a flat face is untouched and the preview needs no term for it.
+    let bent_to = cross(cross(b, v), b);
+    let bent_len = length(bent_to);
+    let bend = anisotropy * clamp(5.0 * roughness, 0.0, 1.0);
+    // Edge on, `b` runs along the view and the plane is undefined; the
+    // reflection is left as it was.
+    let bent = normalize(mix(n, bent_to / max(bent_len, 1e-6), bend));
+    let r_grain = select(r, reflect(-v, bent), bent_len > 1e-4);
+    let seen = studio(r_grain, a) * globals.ambient * amb_vis * globals.specular;
     let ambient_spec = (f0 * ab.x + ab.y) * seen * compensation;
 
     // The clearcoat: a second, glossy dielectric over all of the above, lit

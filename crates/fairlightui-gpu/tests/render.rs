@@ -589,6 +589,45 @@ fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
 }
 
 #[test]
+fn a_grain_shapes_the_studio_it_reflects_and_not_only_the_key() {
+    // With the key off, all a metal shows is the studio. Until the studio's
+    // reflection was taken about a normal bent by the grain, a brushed dome
+    // drew the same at every grain angle with the key off, because only the
+    // key's highlight knew about the grain.
+    gpu_test!(r, {
+        let mats = materials();
+        let studio_only = Lighting { key_intensity: 0.0, ..RIG };
+        let mut at = |id| {
+            let list = one_rect(Finish::new(Color::hex(0xc8c8cc)).with_material(id), Relief::dome(8.0));
+            let empty = Default::default();
+            let frame = Frame {
+                display: &list,
+                materials: &mats,
+                lighting: studio_only,
+                transform: OutputTransform::Sdr,
+                white_scale: 1.0,
+                gamma: OOTF_UNITY,
+                glyphs: &empty,
+            };
+            r.render_to_image(&frame, W, H)
+        };
+        let (along_x, along_y) = (at(BRUSHED[0]), at(BRUSHED[2]));
+        let mut moved = 0;
+        for y in 0..H {
+            for x in 0..W {
+                if diff(along_x.pixel(x, y), along_y.pixel(x, y)) > 4 {
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved > (W * H) as usize / 20, "a quarter turn of the grain moved {moved} pixels of the studio");
+        // A flat face is untouched -- seen head on, the bent normal is the
+        // surface's -- which `the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too`
+        // holds, since the preview has no term for the bend at all.
+    });
+}
+
+#[test]
 fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
     // A grain is an orientation, not a heading, so a lathe's grain at a point
     // and at the point opposite it are the *same* grain -- and on a flat rect

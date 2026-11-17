@@ -3348,6 +3348,21 @@ was 2 against 12). The first shader draft evaluated the coat's lobe with the
 half vector's tangent components zeroed, which reads the peak everywhere; the
 preview parity test caught it as a white rect.
 
+### A grain smears the studio as well as the key
+
+The studio entry above left this undone: a brushed metal stretched the key's
+highlight and reflected the studio as though it had no grain, so with the key
+off a brushed dome drew the same at every grain angle. The studio is now
+reflected about McAuley's bent normal, as Filament does: bent toward the plane
+holding the across-grain direction and the view, so the reflection does not
+change along the grain, by the anisotropy, damped below roughness 0.2 where
+the lobe is too narrow to show it. Seen head on the bent normal is the
+surface's, so a flat face is unchanged and the CPU preview, which shades only
+flat faces, needs no term for it. On domes and rims the reflection moves by
+up to about a hundred levels. `a_grain_shapes_the_studio_it_reflects_and_not_only_the_key`
+renders a brushed dome with the key off at two grain angles; before this, no
+pixel differed.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from
