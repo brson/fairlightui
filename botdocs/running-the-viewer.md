@@ -39,3 +39,36 @@ So, from an agent session:
 A flag that takes a value now refuses to run without one: `--dump` with
 nothing after it is an error rather than a window. That was how the forty
 windows happened, and `tests/host.rs` holds it.
+
+## The GPU, from a sandbox
+
+On the native Linux host (an AMD Radeon 780M at the time of writing) the
+sandbox is given `/dev/dri/renderD128`, readable and writable by everyone,
+and Mesa's RADV is installed, so **offscreen rendering is on the hardware**:
+`--png`, the GPU tests and the benchmarks all pick
+`Vulkan AMD Radeon 780M Graphics (RADV PHOENIX)`. Any example's `--caps`
+lists the adapters and says which was chosen. (`fairlightui-view --caps`
+does not: the binary asks for a file before it reads the flag.)
+
+A **window** is a different matter. Under `xvfb-run` there is no DRI3 to
+present through, so a window renders on llvmpipe, which is fine for a
+screenshot of the layout and useless for timing. `eglinfo` reports failure
+for the same sandbox reason, opening the card node rather than the render
+node, and says nothing about what wgpu can use.
+
+To compare revisions, build each in a throwaway worktree with its own target
+directory and run them interleaved, since the integrated GPU's clocks move
+with whatever the desktop is doing:
+
+```sh
+git worktree add --detach /tmp/bench/REV REV
+(cd /tmp/bench/REV && CARGO_TARGET_DIR=/tmp/bench/target-REV \
+  cargo build --release -p fairlightui-gpu --example stage_cost)
+/tmp/bench/target-REV/release/examples/stage_cost 3840 2160
+```
+
+At 1800x1120 run-to-run noise is about half a millisecond, as large as the
+differences worth measuring; at 3840x2160 the lighting pass dominates, and
+the median of seven interleaved rounds separates changes of a tenth of a
+millisecond. The timing is wall clock with a GPU sync per frame, so it
+includes submission; there are no timestamp queries yet.
