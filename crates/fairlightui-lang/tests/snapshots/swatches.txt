@@ -3,19 +3,19 @@ the prelude's rig, flat irradiance 1.000
 name             authored  sdr       hdr(4x)   drive       material
 ------------------------------------------------------------------------
 reflective
-  bg_backdrop      #27272d   #2d2d32   #2d2d32   -           matte_plastic
-  bg_inset         #2b2b31   #303036   #303036   -           matte_plastic
-  bg_panel         #3f3f3f   #424242   #424242   -           matte_plastic
-  knob_surface     #424648   #44484a   #44484a   -           anodised_aluminium
-  text_label       #9898a8   #9797a7   #9797a7   -           default
-  text_on_lit      #343434   #3a3a3a   #3a3a3a   -           default
+  bg_backdrop      #27272d   #2f2f34   #2f2f34   -           matte_plastic
+  bg_inset         #2b2b31   #323237   #323237   -           matte_plastic
+  bg_panel         #3f3f3f   #434343   #434343   -           matte_plastic
+  knob_surface     #424648   #484c4d   #484c4d   -           anodised_aluminium
+  text_label       #9898a8   #9898a8   #9898a8   -           default
+  text_on_lit      #343434   #3d3d3d   #3d3d3d   -           default
 
 emissive, at their default drive
-  accent           #1c5168   #68c8f8   #a4ffff   5.6 -> 4.3  lens
+  accent           #1c5168   #6ac8f8   #a6ffff   5.6 -> 4.3  lens
 
 the accent across its drive range
-  dim              #1c5168   #40a0cb   #40a0cb   -           lens
-  quarter          #1c5168   #68c8f8   #64f3ff   1.4 -> 1.4  lens
-  half             #1c5168   #68c8f8   #88ffff   2.8 -> 2.8  lens
-  indicator        #1c5168   #68c8f8   #a4ffff   5.6 -> 4.3  lens
-  alarm            #1c5168   #68c8f8   #a4ffff   11.2 -> 4.3 lens
+  dim              #1c5168   #44a1cc   #44a1cc   -           lens
+  quarter          #1c5168   #6ac8f8   #67f4ff   1.4 -> 1.4  lens
+  half             #1c5168   #6ac8f8   #8affff   2.8 -> 2.8  lens
+  indicator        #1c5168   #6ac8f8   #a6ffff   5.6 -> 4.3  lens
+  alarm            #1c5168   #6ac8f8   #a6ffff   11.2 -> 4.3 lens

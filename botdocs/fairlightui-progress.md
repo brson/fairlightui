@@ -3239,6 +3239,57 @@ The audit that rewrote these docs turned up a handful of code problems:
 - Clippy is clean, and stale comments in `build.rs`, `doc.rs`, the GPU crate
   and the baseview meter example are corrected.
 
+### A studio to reflect, and a key with a size
+
+The finish editor showed the presets looking alike, and the reason was the
+light rather than the materials: one directional key and a flat ambient. A
+smooth surface had only the key's highlight to show it was smooth, and a
+dielectric reflected no environment at all, so lacquer, lens and matte
+plastic differed only inside one glint.
+
+- **A studio.** `studio` in `lighting.rs` and the shader: a bright sweep on
+  the key's side (3x the ambient), a dark floor opposite (0.2x) and a bounce
+  card behind the camera (1x), seen along the reflected ray and prefiltered
+  analytically by widening its steps with the lobe. It replaces the "ambient
+  specular" stand-in, which had no direction and was weighted by metalness.
+  Every material reflects it through Karis's analytic split-sum fit
+  (`env_brdf`), scaled by `ambient`, `specular` and the crease occlusion. A
+  black flag behind the camera was tried first and dropped: a polished flat
+  faceplate in front of one is black, which is true and is not what anyone
+  photographing one does. No new rig fields: the bearing is the key's.
+- **The key has a size.** Karis's representative point: the highlight is lit
+  from the nearest point of the key's disc, `key_softness` across, with the
+  lobe's energy divided by `(a / key_width)^2`. A glossy surface shows the
+  softbox with an edge, a rough one is unchanged, and the softness slider now
+  trades a highlight's size for its brightness. Below the sun's size the key
+  is taken as the sun's, so softness 0 is bright rather than unbounded.
+- **The GGX distribution was clamped.** `d_ggx_aniso` divided by `max(PI d^2,
+  1e-6)` with `d` of order `a^2`, and for a glossy surface the guard was the
+  answer: at roughness 0.08 it held the peak 190 times low. That cap was all
+  that kept a point key's glint finite. It is now `1 / (PI ax ay q^2)`, which
+  needs no guard, and the key's size bounds it instead.
+- **Specular antialiasing.** The lobe is widened by how fast the normal turns
+  across a pixel (Tokuyoshi and Kaplanyan), and by the slope error the half
+  precision elevation carries, `h * 2^-11`. The second is the one that
+  mattered: a mirror's softbox on a 12px dome drew a hatched edge. Its factor
+  of four was set by eye; neither term exists on a flat surface, so the CPU
+  preview has neither.
+
+What it costs a palette: dark dielectrics reflect a little of the card, so
+the theme's darkest colours arrive 2 to 4 levels lighter than before, and
+`text_on_lit` 9 levels off its authored `#343434` where the bound was 8, now
+10. The accent's lens window keeps 84% of its authored saturation where the
+bound was 85%, now 82%. A flat metal face reflects the card rather than a
+uniform fill, and reads darker than it did: brushed `#d9e5f2` flat on was
+`#5e6874` and is `#48515a`, with its relief carrying the sweep.
+
+Not done, and the next steps for diversity: a clearcoat lobe, multiple-
+scattering energy compensation for rough metals, sheen, and procedural
+micro-surface. Diffuse still takes a flat ambient rather than the studio's
+irradiance, which would have moved every palette; and the studio's
+reflection is isotropic, so a brushed surface stretches the key's highlight
+but not its reflection of the studio.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from

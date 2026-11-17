@@ -453,14 +453,45 @@ fn anisotropy_axes(a: f32, anisotropy: f32) -> vec2<f32> {
 // and along the normal.
 //
 // An exact generalisation of the isotropic form, which is why this runs on
-// every fragment rather than behind a branch: at `ax == ay` it agrees term for
-// term, guard included. Scaling by `ax * ay` is what makes that true -- the
-// textbook `1 / (PI * ax * ay * d * d)` clamps a different quantity and at
-// roughness 0.04 that alone moves the peak by a factor of 48000.
+// every fragment rather than behind a branch. Written so it needs no guard:
+// `q` is at least about one for any width under one. Must match
+// `d_ggx_aniso` in `fairlightui-core::lighting`, which says what the guarded
+// form it replaced was costing.
 fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -> f32 {
-    let d = ax * ay * ((h_dot_t / ax) * (h_dot_t / ax)
-        + (h_dot_b / ay) * (h_dot_b / ay) + n_dot_h * n_dot_h);
-    return ax * ay / max(PI * d * d, 1e-6);
+    let q = (h_dot_t / ax) * (h_dot_t / ax) + (h_dot_b / ay) * (h_dot_b / ay) + n_dot_h * n_dot_h;
+    return 1.0 / (PI * ax * ay * q * q);
+}
+
+// The studio every surface reflects besides the key, in multiples of the
+// rig's ambient, along the reflected direction `r` for a lobe of GGX width
+// `a`. A bright sweep on the key's side, a dark floor opposite and a bounce
+// card behind the camera, prefiltered by widening its steps. Must match `studio`
+// and its constants in `fairlightui-core::lighting`.
+// The tangent of the sun's angular radius, the smallest the key is taken to
+// be. Must match `SUN_TAN` in `fairlightui-core::lighting`.
+const SUN_TAN: f32 = 0.0047;
+const STUDIO_CEILING: f32 = 3.0;
+const STUDIO_FLOOR: f32 = 0.2;
+const STUDIO_CARD: f32 = 1.0;
+const STUDIO_HORIZON: f32 = 0.2;
+
+fn studio(r: vec3<f32>, a: f32) -> f32 {
+    let len = length(globals.key_dir.xy);
+    let bearing = select(vec2<f32>(0.0, -1.0), globals.key_dir.xy / max(len, 1e-6), len > 1e-4);
+    let along = dot(r.xy, bearing);
+    let width = 0.03 + a;
+    let sweep = STUDIO_FLOOR + (STUDIO_CEILING - STUDIO_FLOOR)
+        * smoothstep(-width, width, along - STUDIO_HORIZON);
+    let card = smoothstep(0.7 - 0.7 * a, 1.0, r.z);
+    return mix(sweep, STUDIO_CARD, card);
+}
+
+// The split sum's scale and bias on f0: Karis's analytic fit to the
+// integrated GGX table. Must match `env_brdf` in `fairlightui-core::lighting`.
+fn env_brdf(roughness: f32, n_dot_v: f32) -> vec2<f32> {
+    let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
+    return vec2<f32>(-1.04 * a004 + r.z, max(1.04 * a004 + r.w, 0.0));
 }
 
 fn smith_g(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
@@ -670,7 +701,6 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let h = normalize(l + v);
     let n_dot_l = max(dot(n, l), 0.0);
     let n_dot_v = max(dot(n, v), 1e-4);
-    let n_dot_h = max(dot(n, h), 0.0);
 
     // A dielectric's colour is diffuse albedo and its reflectance is a few
     // percent; a metal has no diffuse and its colour *is* the reflectance.
@@ -700,17 +730,58 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // dome rather than the screen.
     let t = normalize(flat_t - n * dot(n, flat_t));
     let b = cross(n, t);
-    let axes = anisotropy_axes(max(roughness * roughness, 1e-3), anisotropy);
+    // The key has a size, so a mirror shows it as a disc rather than a point.
+    // Karis's representative point: the highlight is evaluated toward the
+    // point of the key's disc nearest the reflected ray, which is the ray
+    // itself wherever the ray lands on the disc, and the lobe's energy is
+    // divided by how much the disc widened it. A glossy surface then shows a
+    // softbox with an edge; a rough one, whose lobe is wider than the disc,
+    // is as it was. Must match `key_toward` and `key_width` in
+    // `fairlightui-core::lighting`.
+    let r = reflect(-v, n);
+    let disc_cos = inverseSqrt(1.0 + globals.key_softness * globals.key_softness);
+    let disc_sin = globals.key_softness * disc_cos;
+    let along_key = dot(l, r);
+    let off = r - along_key * l;
+    let off_len = length(off);
+    let toward = select(
+        r,
+        normalize(disc_cos * l + disc_sin * off / max(off_len, 1e-6)),
+        along_key < disc_cos && off_len > 1e-6,
+    );
+    let hk = normalize(toward + v);
+    let n_dot_k = max(dot(n, toward), 0.0);
+    // Specular antialiasing (Tokuyoshi and Kaplanyan): the lobe is widened by
+    // how fast the normal turns across the pixel, so a mirror's edge is
+    // filtered rather than sampled. Nothing turns across a flat surface, and
+    // the CPU preview's surfaces sit at no height, so it needs neither term.
+    let dndx = dpdx(n);
+    let dndy = dpdy(n);
+    // The elevation is half precision, so the slope differenced from it is
+    // only good to half an ulp of the height either side over two texels:
+    // `h * 2^-11`. That error is structured rather than random, so the
+    // derivatives miss it, and on a mirror it draws a hatched edge. Widening
+    // by four times it was found by eye, on a 12px dome under an overhead
+    // key: twice left the hatching, and ten times visibly softened the
+    // reflection. At an ordinary 1px or 2px of elevation it is invisible.
+    let slope_error = abs(g.r) * globals.relief * exp2(-11.0);
+    let turning = min(0.5 * (dot(dndx, dndx) + dot(dndy, dndy)) + 16.0 * slope_error * slope_error, 0.18);
+    let a = sqrt(max(roughness * roughness, 1e-3) * max(roughness * roughness, 1e-3) + turning);
+    let key_a = min(a + 0.5 * max(globals.key_softness, SUN_TAN), 1.0);
+    let energy = (a / key_a) * (a / key_a);
+    let axes = anisotropy_axes(a, anisotropy);
 
-    let ndf = d_ggx_aniso(dot(h, t), dot(h, b), n_dot_h, axes.x, axes.y);
+    let ndf = d_ggx_aniso(dot(hk, t), dot(hk, b), max(dot(n, hk), 0.0), axes.x, axes.y);
     // The visibility term stays isotropic. It is the distribution that gives a
     // brushed surface its stretched highlight; Smith's anisotropic form changes
     // the shoulder by a few percent and would need the whole term rewritten
     // from the Schlick-k approximation this shares with the CPU preview.
-    let vis = smith_g(n_dot_v, n_dot_l, roughness);
+    let vis = smith_g(n_dot_v, n_dot_k, roughness);
+    let key_fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(hk, v), 0.0), 5.0);
+    let spec = ndf * vis * key_fresnel / max(4.0 * n_dot_v * max(n_dot_k, 1e-4), 1e-4)
+        * globals.key_intensity * n_dot_k * energy * key_vis * globals.specular;
+    // The diffuse split is the key's own direction's, as it always was.
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-    let spec = ndf * vis * fresnel / max(4.0 * n_dot_v * max(n_dot_l, 1e-4), 1e-4)
-        * globals.key_intensity * n_dot_l * key_vis * globals.specular;
 
     // Energy conservation: light that reflects specularly is not also
     // available to scatter diffusely, and a metal has no diffuse path at all.
@@ -718,15 +789,14 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
     let diffuse = base * kd * irradiance;
 
-    // Ambient specular, standing in for an environment. Without it a metal has
-    // no diffuse path and only a point key to reflect, so it renders black
-    // everywhere the highlight misses -- which is what a mirror in an empty
-    // room actually looks like, and not what a knob should.
-    // Weighted by metalness: a dielectric already gets its few percent from
-    // the key, and adding an environment term on top lifts a near-black panel
-    // far more than it deserves. A metal has nothing else, so it gets it all.
-    let ambient_spec =
-        f0 * globals.ambient * amb_vis * (2.0 - roughness) * metallic * globals.specular;
+    // The studio, reflected. A smooth surface shows its sweep and horizon and
+    // a rough one their average, which is most of what tells glossy from
+    // matte away from the key's highlight. Every material sees it, through
+    // the split sum's scale and bias on f0, and the crease occlusion takes it
+    // as it takes the ambient it is measured in.
+    let seen = studio(r, a) * globals.ambient * amb_vis * globals.specular;
+    let ab = env_brdf(roughness, n_dot_v);
+    let ambient_spec = (f0 * ab.x + ab.y) * seen;
 
     // Emission is light the surface makes, so it ignores the lighting -- and
     // the occlusion with it. A lamp in a crease is still a lamp; the Slint

@@ -91,6 +91,11 @@ fn one_rect(finish: impl Into<Finish>, surface: Relief) -> DisplayList {
 const BRUSHED: [MaterialId; 3] = [MaterialId(2), MaterialId(3), MaterialId(4)];
 /// The same metal turned about the centre instead.
 const TURNED: MaterialId = MaterialId(5);
+/// Isotropic surfaces at either end of glossy, metal and not, for the studio
+/// term: a lacquer, a polished metal and a satin one.
+const LACQUER: MaterialId = MaterialId(6);
+const CHROME: MaterialId = MaterialId(7);
+const SATIN: MaterialId = MaterialId(8);
 
 fn materials() -> MaterialTable {
     let mut t = MaterialTable::new();
@@ -110,6 +115,9 @@ fn materials() -> MaterialTable {
         );
     }
     assert_eq!(t.push(Material { grain: Grain::Radial, ..t.get(BRUSHED[0]).clone() }), TURNED);
+    assert_eq!(t.push(Material { name: "lacquer".into(), roughness: 0.08, specular: 0.85, ..Default::default() }), LACQUER);
+    assert_eq!(t.push(Material { name: "chrome".into(), roughness: 0.05, metallic: 1.0, ..Default::default() }), CHROME);
+    assert_eq!(t.push(Material { name: "satin".into(), roughness: 0.6, metallic: 1.0, ..Default::default() }), SATIN);
     t
 }
 
@@ -478,6 +486,42 @@ fn gamma_darkens_a_midtone_and_holds_black() {
 }
 
 #[test]
+fn the_cpu_preview_predicts_the_gpu_for_what_reflects_the_studio() {
+    // The studio is reflected by every material, through the split sum, and a
+    // flat face reflects the card behind the camera. Glossy and rough, metal
+    // and not, the preview has to agree, or the term is in one model only.
+    gpu_test!(r, {
+        let mats = materials();
+        let mut seen = Vec::new();
+        for (id, hex) in [(LACQUER, 0x1c1c20u32), (LACQUER, 0x9898a8), (CHROME, 0xc8c8cc), (SATIN, 0xc8c8cc)] {
+            let colour = Color::hex(hex);
+            let m = mats.get(id);
+            let cpu =
+                OutputTransform::Sdr.apply(shade_flat(colour, m, Color::BLACK, &RIG)).to_srgb8();
+            let img = shot(
+                &mut r,
+                &one_rect(Finish::new(colour).with_material(id), Relief::FLAT),
+                OutputTransform::Sdr,
+            );
+            let gpu = img.pixel(W / 2, H / 2);
+            assert!(
+                diff(cpu, gpu) <= 1,
+                "{} #{hex:06x}: preview says #{:02x}{:02x}{:02x}, renderer says {}",
+                m.name,
+                cpu[0],
+                cpu[1],
+                cpu[2],
+                img.hex(W / 2, H / 2)
+            );
+            seen.push(gpu[0]);
+        }
+        // A polished metal and a satin one of the same colour are different
+        // surfaces on a flat face, or the studio is not doing its job.
+        assert!(seen[2].abs_diff(seen[3]) > 4, "chrome and satin agree: {seen:?}");
+    });
+}
+
+#[test]
 fn the_cpu_preview_predicts_the_gpu_for_a_grained_surface_too() {
     // A flat rect is where the two models are directly comparable: every
     // fragment shares one normal, so the renderer is solving exactly the
@@ -580,10 +624,11 @@ fn a_turned_grain_is_the_same_surface_either_side_of_its_centre() {
 #[test]
 fn an_albedo_arrives_close_to_itself_lifted_by_the_sheen() {
     // Not exactly itself: a dielectric reflects a few percent specularly
-    // whatever it is made of, and that lift is additive, so it is a level or
-    // two on a light colour and up to eight on the darkest in the theme.
+    // whatever it is made of -- of the key, and of the studio's card behind
+    // the camera -- and that lift is additive, so it is a level or two on a
+    // light colour and up to twelve on the darkest in the theme.
     gpu_test!(r, {
-        for (hex, tolerance) in [(0x27272du32, 10), (0x3f3f3f, 6), (0x9898a8, 3), (0xc0c0c0, 3)] {
+        for (hex, tolerance) in [(0x27272du32, 13), (0x3f3f3f, 8), (0x9898a8, 3), (0xc0c0c0, 3)] {
             let img = shot(&mut r, &one_rect(Color::hex(hex), Relief::FLAT), OutputTransform::Sdr);
             let got = img.pixel(W / 2, H / 2);
             let want = [

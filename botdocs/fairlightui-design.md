@@ -539,7 +539,9 @@ the display list is mostly rects, so the runs are long.
 Then the deferred pass -- descended from synth4's `postfx.rs`, including its
 ambient occlusion, which is horizon marching over the same elevation field --
 reconstructs normals from the elevation, and applies GGX specular (anisotropic
-where there is grain), fresnel, the key's soft shadow, AO and bloom. Then the
+where there is grain) lit from the nearest point of the key's disc, fresnel,
+the reflection of an analytic studio through a split-sum fit, the key's soft
+shadow, AO and bloom. Then the
 output pass tone maps for the display (§3A.5). The old `PostFxConfig`
 uniforms survived as the *lighting rig*; what moved into the G-buffer is the
 *surface description*. Its vignette, film grain and dither did not come

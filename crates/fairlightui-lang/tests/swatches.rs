@@ -123,15 +123,17 @@ fn palette_swatch_sheet() {
 fn an_authored_albedo_arrives_recognisably_itself() {
     // Not identically itself. The rig is normalized so the *diffuse* response
     // is the albedo, and on top of that a dielectric reflects a few percent
-    // specularly whatever it is made of. That lift is additive, so it is a
-    // level or two on a light colour and rather more on a dark one; the sheet
-    // above shows exactly how much for every entry in the theme.
+    // specularly whatever it is made of -- of the key and of the studio's card
+    // behind the camera. That lift is additive, so it is a level or two on a
+    // light colour and rather more on a dark one: nine on `text_on_lit`, three
+    // of them the studio's. The sheet above shows exactly how much for every
+    // entry in the theme.
     let doc = prelude();
     for (name, f) in SURFACES.iter().zip(roles(&SURFACES)) {
         let got = OutputTransform::Sdr.apply(lit(f, doc.materials(), doc.lighting(), OutputTransform::Sdr)).to_srgb8();
         let want = f.solid().to_srgb8();
         let delta = (0..3).map(|i| (got[i] as i32 - want[i] as i32).abs()).max().unwrap();
-        assert!(delta <= 8, "{name}: authored {} arrived {delta} levels away", srgb_hex(f.solid()));
+        assert!(delta <= 10, "{name}: authored {} arrived {delta} levels away", srgb_hex(f.solid()));
     }
 }
 
@@ -178,7 +180,9 @@ fn an_sdr_indicator_keeps_most_of_its_colour() {
     let rationed = sat(OutputTransform::Sdr.apply(lit(f, t, rig, OutputTransform::Sdr)));
     let ungranted = sat(OutputTransform::Sdr.apply(shade_flat(f.solid(), t.get(f.material), f.emission, rig)));
     assert!(rationed > ungranted * 1.5, "rationing should buy back colour: {rationed} against {ungranted} ungranted");
-    assert!(rationed > authored * 0.85, "and most of the authored colour survives: {rationed} against {authored} authored");
+    // 84%: the window is a glossy lens, and the little of the studio's card
+    // it reflects is neutral, which costs a point of saturation.
+    assert!(rationed > authored * 0.82, "and most of the authored colour survives: {rationed} against {authored} authored");
 }
 
 #[test]

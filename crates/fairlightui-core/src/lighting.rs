@@ -335,6 +335,7 @@ pub fn is_plausible_pairing(base: Color, material: &Material) -> bool {
 /// behind it is one surface rather than two.
 pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &Lighting) -> Color {
     let spec = flat_specular(material, light);
+    let (env_scale, env_bias) = flat_environment(material, light);
     let kd = 1.0 - material.f0() * (1.0 - material.metallic).min(1.0);
     let gain = light.flat_irradiance() * kd * (1.0 - material.metallic);
     let e = light.exposure;
@@ -342,16 +343,147 @@ pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &L
     // tinted by its base colour.
     let metal = material.metallic;
     let mk = spec * metal;
+    // What the studio returns, through the reflectance at normal incidence:
+    // the dielectric's few percent, or for a metal its colour. Blended rather
+    // than chosen, as the renderer blends it.
+    let env = |c: f32| (material.f0() * (1.0 - metal) + c * metal) * env_scale + env_bias;
     // The rendering equation's two terms, added rather than chosen between.
     // Emission is not scaled by the material or the rig -- a lamp in a crease
     // is still a lamp -- but it does take the exposure, because that is the
     // camera rather than the scene.
     Color {
-        r: (albedo.r * (gain + mk) + spec * (1.0 - metal) + emission.r) * e,
-        g: (albedo.g * (gain + mk) + spec * (1.0 - metal) + emission.g) * e,
-        b: (albedo.b * (gain + mk) + spec * (1.0 - metal) + emission.b) * e,
+        r: (albedo.r * (gain + mk) + spec * (1.0 - metal) + env(albedo.r) + emission.r) * e,
+        g: (albedo.g * (gain + mk) + spec * (1.0 - metal) + env(albedo.g) + emission.g) * e,
+        b: (albedo.b * (gain + mk) + spec * (1.0 - metal) + env(albedo.b) + emission.b) * e,
         a: albedo.a,
     }
+}
+
+/// How bright the studio is where the key's side of it is lit, in multiples
+/// of the rig's `ambient`.
+///
+/// The studio is what every surface reflects besides the key itself: a broad
+/// bright sweep on the key's side, falling to a dark floor on the other, and
+/// a bounce card behind the camera. It is what a smooth surface shows a
+/// picture of and a rough one the average of, which is the whole of how
+/// glossy and matte differ away from the key's highlight. See [`studio`].
+pub const STUDIO_CEILING: f32 = 3.0;
+/// The studio on the side away from the key, in multiples of `ambient`.
+pub const STUDIO_FLOOR: f32 = 0.2;
+/// The card behind the camera, which is what a flat face seen head on
+/// reflects, in multiples of `ambient`. A fill rather than a flag: a polished
+/// faceplate in front of a black flag is black, which is true and is not what
+/// anyone photographing one does.
+pub const STUDIO_CARD: f32 = 1.0;
+/// How far toward the key the sweep's horizon sits, in the reflected
+/// direction's component along the key's bearing, so a face tilted toward
+/// the key reflects the lit side and one tilted away the floor.
+pub const STUDIO_HORIZON: f32 = 0.2;
+
+/// What the studio returns along the reflected direction `r`, in multiples of
+/// the rig's `ambient`, to a surface whose GGX width is `a` (roughness
+/// squared).
+///
+/// Prefiltered analytically rather than from a cube map: the studio is a few
+/// smooth steps, and blurring a step by a rough surface's lobe is widening it,
+/// so a rough surface sees the sweep's average and a smooth one its edge. The
+/// bearing is the key's, so the reflections and the highlight agree about
+/// where the light is; a key straight at the screen has none, and the studio
+/// is lit from the top of the screen.
+///
+/// `r` is in the rig's coordinates, x right, y down, z out of the screen.
+/// Must match `studio` in `fairlightui-gpu`'s shaders.
+pub fn studio(r: [f32; 3], a: f32, light: &Lighting) -> f32 {
+    let k = light.key_direction();
+    let len = (k[0] * k[0] + k[1] * k[1]).sqrt();
+    let bearing = if len > 1e-4 { [k[0] / len, k[1] / len] } else { [0.0, -1.0] };
+    let along = r[0] * bearing[0] + r[1] * bearing[1];
+    let width = 0.03 + a;
+    let sweep = STUDIO_FLOOR + (STUDIO_CEILING - STUDIO_FLOOR) * smoothstep(-width, width, along - STUDIO_HORIZON);
+    // The card is a disc about the camera, and a rough surface's lobe reaches
+    // past its edge, so the edge widens with the lobe.
+    let card = smoothstep(0.7 - 0.7 * a, 1.0, r[2]);
+    sweep + (STUDIO_CARD - sweep) * card
+}
+
+/// The split sum's scale and bias on the reflectance at normal incidence, for
+/// a surface of `roughness` seen at `n_dot_v`.
+///
+/// Karis's analytic fit to the integrated GGX-Smith-Schlick table: the
+/// fraction of a uniform environment a surface returns is `f0 * scale +
+/// bias`. The bias is Fresnel's rise toward grazing, which a rough surface
+/// spends some of at every angle. Must match `env_brdf` in
+/// `fairlightui-gpu`'s shaders.
+pub fn env_brdf(roughness: f32, n_dot_v: f32) -> (f32, f32) {
+    let r = [
+        1.0 - roughness,
+        roughness * -0.0275 + 0.0425,
+        roughness * -0.572 + 1.04,
+        roughness * 0.022 - 0.04,
+    ];
+    let a004 = (r[0] * r[0]).min((-9.28 * n_dot_v).exp2()) * r[0] + r[1];
+    // The fit dips a hair below zero for the roughest surfaces, and a
+    // surface does not return negative light.
+    (-1.04 * a004 + r[2], (1.04 * a004 + r[3]).max(0.0))
+}
+
+/// What a flat, front-facing surface returns of the studio: a scale on its
+/// reflectance at normal incidence and a bias, both already in the rig's
+/// light. See [`studio`] and [`env_brdf`].
+pub fn flat_environment(material: &Material, light: &Lighting) -> (f32, f32) {
+    let rough = material.roughness.clamp(0.02, 1.0);
+    let seen = studio([0.0, 0.0, 1.0], rough * rough, light) * light.ambient * light.specular;
+    let (scale, bias) = env_brdf(rough, 1.0);
+    (scale * seen, bias * seen)
+}
+
+/// The GGX width the key's disc widens a lobe of width `a` to, for
+/// normalizing the energy of [`key_toward`]'s highlight.
+///
+/// A key of angular radius `theta` is reflected by a mirror as a disc of
+/// radiance `E / (pi tan^2 theta)`, and a GGX lobe's peak is that at a width
+/// of half the radius's tangent, so that is what the disc adds. Karis's
+/// normalization divides the highlight by `(a / key_width)^2`, which is one
+/// for a lobe already much wider than the disc. Must match the shader's.
+///
+/// The disc is never taken as smaller than the sun's, a quarter of a degree
+/// in radius, so a key with no softness at all lights a mirror brightly
+/// rather than without bound.
+pub fn key_width(a: f32, light: &Lighting) -> f32 {
+    (a + 0.5 * key_tan(light).max(SUN_TAN)).min(1.0)
+}
+
+/// The tangent of the sun's angular radius: the smallest a key is taken to
+/// be when normalizing its highlight.
+pub const SUN_TAN: f32 = 0.0047;
+
+/// The tangent of the key's angular radius: half its `key_softness`.
+fn key_tan(light: &Lighting) -> f32 {
+    (light.key_softness_deg.to_radians() / 2.0).tan()
+}
+
+/// The direction to light a highlight from, for a surface reflecting along
+/// `r`: the point of the key's disc nearest `r`, which is `r` itself when it
+/// lands on the disc. Karis's representative point. Must match the shader's.
+pub fn key_toward(r: [f32; 3], light: &Lighting) -> [f32; 3] {
+    let l = light.key_direction();
+    let tan = key_tan(light);
+    let cos = 1.0 / (1.0 + tan * tan).sqrt();
+    let sin = tan * cos;
+    let along = l[0] * r[0] + l[1] * r[1] + l[2] * r[2];
+    let off = [r[0] - along * l[0], r[1] - along * l[1], r[2] - along * l[2]];
+    let len = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt();
+    if along >= cos || len <= 1e-6 {
+        return r;
+    }
+    let d = [0, 1, 2].map(|i| cos * l[i] + sin * off[i] / len);
+    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    d.map(|c| c / n)
+}
+
+fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Split a GGX roughness into the two the grain runs along and across.
@@ -376,15 +508,20 @@ pub fn anisotropy_axes(a: f32, anisotropy: f32) -> (f32, f32) {
 /// term for term, which is why the renderer runs this one always rather than
 /// branching on whether a surface has a grain.
 pub fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -> f32 {
-    // Scaled by `ax * ay` so that at `ax == ay` this is the isotropic form
-    // term for term, guard included. Writing the textbook
-    // `1 / (PI * ax * ay * d * d)` instead clamps a different quantity, and at
-    // roughness 0.04 that alone moved the peak by a factor of 48000.
-    let d = ax * ay * ((h_dot_t / ax).powi(2) + (h_dot_b / ay).powi(2) + n_dot_h * n_dot_h);
-    ax * ay / (std::f32::consts::PI * d * d).max(1e-6)
+    // Written so nothing needs a guard: `q` is the squared length of the half
+    // vector in the lobe's stretched frame, which is at least about one for
+    // any width under one, so `q * q` never underflows. The form this
+    // replaced divided `ax * ay` by `max(PI * d * d, 1e-6)` with `d` of order
+    // `a^2`, and for a glossy surface the guard was the answer: at roughness
+    // 0.08 it held the peak 190 times low, which was all that kept a point
+    // key's glint finite. The key has a size now, and that is what does.
+    let q = (h_dot_t / ax).powi(2) + (h_dot_b / ay).powi(2) + n_dot_h * n_dot_h;
+    1.0 / (std::f32::consts::PI * ax * ay * q * q)
 }
 
-/// The specular response of a flat, front-facing surface: GGX with the key.
+/// The specular response of a flat, front-facing surface: GGX with the key,
+/// lit from the nearest point of its disc ([`key_toward`]). What it returns
+/// of the studio is [`flat_environment`].
 ///
 /// This is the term that makes an authored colour and a rendered one differ.
 /// It is additive and independent of base colour, because a dielectric
@@ -399,9 +536,10 @@ pub fn d_ggx_aniso(h_dot_t: f32, h_dot_b: f32, n_dot_h: f32, ax: f32, ay: f32) -
 /// measured across the grain angle at roughness 0.25 the response spans 0.246
 /// to 0.974, so previewing along x alone is wrong by up to 47%.
 ///
-/// The mean tracks the isotropic response to within about 1% for light
-/// brushing and drifts to 17% at the strongest, because conserving the lobe's
-/// *area* does not conserve a nonlinear response to it.
+/// The mean tracks the isotropic response to within about 3% for light
+/// brushing and drifts to 63% at the strongest, because conserving the lobe's
+/// *area* does not conserve a nonlinear response to it, and a flat face sees
+/// the key in the lobe's tail, where the stretch matters most.
 /// `a_radial_preview_is_the_mean_over_the_grain_angle` pins both halves.
 pub fn flat_specular(material: &Material, light: &Lighting) -> f32 {
     let Grain::Radial = material.grain else {
@@ -420,8 +558,9 @@ pub fn flat_specular(material: &Material, light: &Lighting) -> f32 {
 
 /// [`flat_specular`] for a grain that has a direction.
 fn flat_specular_at(material: &Material, light: &Lighting) -> f32 {
-    let l = light.key_direction();
-    // n and v are both (0, 0, 1) for a flat surface seen head on.
+    // n and v are both (0, 0, 1) for a flat surface seen head on, and so is
+    // the reflected ray.
+    let l = key_toward([0.0, 0.0, 1.0], light);
     let hn = (l[0] * l[0] + l[1] * l[1] + (l[2] + 1.0) * (l[2] + 1.0)).sqrt();
     if hn <= 0.0 {
         return 0.0;
@@ -434,6 +573,7 @@ fn flat_specular_at(material: &Material, light: &Lighting) -> f32 {
     }
     let rough = material.roughness.clamp(0.02, 1.0);
     let a = (rough * rough).max(1e-3);
+    let energy = (a / key_width(a, light)).powi(2);
 
     // The half vector lies in the plane spanned by the grain and its
     // perpendicular, so its components along each are all the lobe needs.
@@ -452,12 +592,7 @@ fn flat_specular_at(material: &Material, light: &Lighting) -> f32 {
     let f0 = if material.metallic > 0.5 { 1.0 } else { material.f0() };
     let fresnel = f0 + (1.0 - f0) * (1.0 - h_dot_v).powi(5);
 
-    let key = ndf * gv * gl * fresnel / (4.0 * n_dot_l).max(1e-4) * light.key_intensity * n_dot_l;
-    // Ambient specular, standing in for an environment. A metal has no diffuse
-    // path, so without this it is black wherever the key's highlight misses.
-    // Weighted by metalness; see the shader for why a dielectric is excluded.
-    let ambient = f0 * light.ambient * (2.0 - rough) * material.metallic;
-    key + ambient
+    ndf * gv * gl * fresnel / (4.0 * n_dot_l).max(1e-4) * light.key_intensity * n_dot_l * energy * light.specular
 }
 
 #[cfg(test)]
@@ -484,9 +619,13 @@ mod tests {
 
         let albedo = Color::linear(0.35, 0.2, 0.1, 1.0);
         let out = shade_flat(albedo, &Material::default(), Color::BLACK, &Lighting::STUDIO);
-        // Diffuse is albedo scaled by what did not reflect specularly.
+        // Diffuse is albedo scaled by what did not reflect specularly, and on
+        // top of the key's sheen is what the surface returns of the studio.
         let kd = 1.0 - Material::default().f0();
-        assert!(close(out.r, 0.35 * kd + sheen), "{out:?}");
+        let (scale, bias) = flat_environment(&Material::default(), &Lighting::STUDIO);
+        let studio = Material::default().f0() * scale + bias;
+        assert!(studio > 0.0 && studio < 0.005, "the studio is a glint, not a light: {studio}");
+        assert!(close(out.r, 0.35 * kd + sheen + studio), "{out:?}");
         assert!(out.r > 0.35 * 0.9 && out.r < 0.35 * 1.1, "still recognisably its albedo: {out:?}");
     }
 
@@ -647,10 +786,14 @@ mod tests {
     }
 
     /// The isotropic GGX lobe, as it was written before the grain existed.
+    /// The textbook isotropic form, in f64: at roughness 0.04 and the peak,
+    /// `1 + n_dot_h^2 (a^2 - 1)` cancels to `a^2` and f32 keeps a quarter of
+    /// a percent less than the form under test does.
     fn d_ggx_isotropic(n_dot_h: f32, a: f32) -> f32 {
+        let (n_dot_h, a) = (n_dot_h as f64, a as f64);
         let a2 = a * a;
         let d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
-        a2 / (std::f32::consts::PI * d * d).max(1e-6)
+        (a2 / (std::f64::consts::PI * d * d)) as f32
     }
 
     #[test]
@@ -746,6 +889,76 @@ mod tests {
     }
 
     #[test]
+    fn a_glossy_lobe_peaks_where_the_formula_says() {
+        // The guarded form this replaced held this peak 190 times low.
+        for a in [0.0016f32, 0.0064, 0.04] {
+            let peak = d_ggx_aniso(0.0, 0.0, 1.0, a, a);
+            let want = 1.0 / (std::f32::consts::PI * a * a);
+            assert!((peak / want - 1.0).abs() < 1e-4, "a {a}: {peak} against {want}");
+        }
+    }
+
+    #[test]
+    fn the_key_is_lit_from_the_nearest_point_of_its_disc() {
+        let light = Lighting { key_softness_deg: 20.0, ..Lighting::STUDIO };
+        let l = light.key_direction();
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // A ray that lands on the disc is lit from where it lands.
+        assert_eq!(key_toward(l, &light), l);
+        // One that misses is lit from the disc's edge, on the ray's side.
+        let r = [0.0, 0.0, 1.0];
+        let t = key_toward(r, &light);
+        assert!((dot(t, t) - 1.0).abs() < 1e-5);
+        assert!((dot(t, l).acos().to_degrees() - 10.0).abs() < 1e-3, "{t:?}");
+        assert!(dot(t, r) > dot(l, r), "the edge nearer the ray");
+    }
+
+    #[test]
+    fn a_smaller_key_is_a_brighter_one() {
+        // The disc's energy is conserved, so shrinking it raises what a mirror
+        // shows of it -- down to the sun, where it stops.
+        let a = 0.0016;
+        let peak = |deg: f32| {
+            let light = Lighting { key_softness_deg: deg, ..Lighting::STUDIO };
+            (a / key_width(a, &light)).powi(2) / (std::f32::consts::PI * a * a)
+        };
+        assert!(peak(30.0) < peak(8.0) && peak(8.0) < peak(1.0));
+        assert_eq!(peak(0.0), peak(0.01), "no smaller than the sun");
+        assert!(peak(0.0).is_finite());
+    }
+
+    #[test]
+    fn the_split_sum_returns_what_a_mirror_should_and_never_more() {
+        let (scale, bias) = env_brdf(0.0, 1.0);
+        assert!((scale - 1.0).abs() < 0.02 && bias < 0.01, "{scale} {bias}");
+        for rough in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            for n_dot_v in [0.05, 0.3, 0.7, 1.0] {
+                let (scale, bias) = env_brdf(rough, n_dot_v);
+                assert!(bias >= 0.0 && scale + bias <= 1.0 + 1e-3, "{rough} {n_dot_v}: {scale} {bias}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_glossy_surface_sees_the_studio_and_a_rough_one_its_average() {
+        let light = Lighting::STUDIO;
+        let k = light.key_direction();
+        let len = (k[0] * k[0] + k[1] * k[1]).sqrt();
+        let tilt = |s: f32| {
+            let (x, y) = (s * k[0] / len, s * k[1] / len);
+            [x, y, (1.0 - x * x - y * y).sqrt()]
+        };
+        // Head on, the card; toward the key past the card, the sweep; away,
+        // the floor.
+        assert!((studio([0.0, 0.0, 1.0], 0.001, &light) - STUDIO_CARD).abs() < 1e-3);
+        assert!((studio(tilt(0.8), 0.001, &light) - STUDIO_CEILING).abs() < 1e-3);
+        assert!((studio(tilt(-0.8), 0.001, &light) - STUDIO_FLOOR).abs() < 1e-3);
+        // Rough, the three draw together.
+        let spread = |a| studio(tilt(0.8), a, &light) - studio(tilt(-0.8), a, &light);
+        assert!(spread(0.6) < spread(0.001) * 0.6, "{} {}", spread(0.6), spread(0.001));
+    }
+
+    #[test]
     fn a_radial_grain_averages_to_about_isotropic() {
         // `flat_specular` previews a radial grain along x, which is only honest
         // if no direction is special. Averaging the response over the grain
@@ -770,8 +983,11 @@ mod tests {
             let mean = sum / N as f32;
             worst = worst.max((mean / iso - 1.0).abs());
         }
-        // Measured, not chosen: 0.5% at aniso 0.3 and 15.5% at 0.9 on this
-        // material. The bound is what stops that growing unnoticed.
-        assert!(worst < 0.16, "a radial grain averaged {:.1}% off isotropic", worst * 100.0);
+        // Measured, not chosen: 2.9% at aniso 0.3 and 63% at 0.9 on this
+        // material. A flat face sees the key's highlight in the lobe's tail,
+        // ten degrees out from the nearest edge of the key's disc, and a
+        // stretched lobe's tail is far fatter along its grain than an
+        // isotropic one's. The bound is what stops that growing unnoticed.
+        assert!(worst < 0.65, "a radial grain averaged {:.1}% off isotropic", worst * 100.0);
     }
 }
