@@ -9,7 +9,7 @@
 //! stroked ring, a border band, text and a column series, all wearing
 //! `model.finish`, and beside them a sidebar in the viewer's style with a page
 //! each for the albedo, the material, the layers over it, its texture and the
-//! emission. The viewer's own rig
+//! emission, and one of presets. The viewer's own rig
 //! sidebar is on by default, on the other side, so the light a finish is
 //! judged under is as adjustable as the finish.
 //!
@@ -24,7 +24,7 @@
 //! The sidebar is part of the scene, so unlike the viewer's it is lit by the
 //! rig being edited and moves with the zoom.
 //!
-//! `FINISH_PAGE` (0 to 4) and `FINISH_PRESET` (a material's name) set the
+//! `FINISH_PAGE` (0 to 5) and `FINISH_PRESET` (a material's name) set the
 //! starting state, so `--png` can capture one without a display. The document
 //! is reloaded when it is saved, and keeps the settings.
 
@@ -50,7 +50,7 @@ const EDITED: &str = "edited";
 /// What PRINT FINISH calls the palette entry.
 const PRINTED: &str = "edited_finish";
 
-const PAGES: usize = 5;
+const PAGES: usize = 6;
 
 /// When a slider is on show, beyond being on the page that is.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -682,7 +682,7 @@ const USAGE: &str = "finish -- one finish on every kind of surface, and every fi
 
 The rig sidebar is on unless --no-inspector says otherwise. PRINT FINISH
 writes the finish as a `materials` and a `palette` entry. FINISH_PAGE (0
-to 2) and FINISH_PRESET (a material's name) set the starting state.
+to 5) and FINISH_PRESET (a material's name) set the starting state.
 ";
 
 fn main() {
@@ -703,6 +703,10 @@ mod tests {
     use fairlightui_core::display::Cmd;
     use fairlightui_core::text::FixedMetrics;
     use fairlightui_view::App as _;
+
+    /// The page of presets, which has no sliders: where `finish.fui` puts the
+    /// switches `presets` lists.
+    const PRESETS_PAGE: usize = 5;
 
     fn frame(e: &Editor) -> fairlightui_io::Scene {
         e.scene(0.0, &mut FixedMetrics::default())
@@ -788,7 +792,7 @@ mod tests {
         let mut e = Editor::new(path());
         let table = e.hosted.borrow().doc.materials().clone();
         let names: Vec<String> = presets(&table).iter().map(|m| m.name.as_str().to_string()).collect();
-        press(&mut e, "page[1]");
+        press(&mut e, &format!("page[{PRESETS_PAGE}]"));
         let before = settings(&e);
         for want in ["matte_plastic", "lens", "brushed", "turned", "lacquered", "coated_metal"] {
             let i = names.iter().position(|n| n == want).unwrap_or_else(|| panic!("no {want} in {names:?}"));
@@ -872,7 +876,8 @@ mod tests {
     #[test]
     fn every_param_is_on_a_page_and_no_page_is_empty() {
         for page in 0..PAGES {
-            assert!(PARAMS.iter().any(|p| p.page == page), "page {page} is empty");
+            let any = PARAMS.iter().any(|p| p.page == page);
+            assert_eq!(any, page != PRESETS_PAGE, "page {page} has sliders, or has none and should");
         }
         for p in &PARAMS {
             assert!(p.page < PAGES);

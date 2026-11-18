@@ -112,12 +112,13 @@ Six worked examples:
   so `main.rs` replaces the `edited` entry in each frame's table with what the
   sliders say, and writes the finish itself into `model.finish`. Its sidebar
   is part of the scene, so unlike the viewer's it is lit by the rig being
-  edited and zooms with the swatch. Five pages: ALBEDO, MATERIAL, LAYERS (coat and sheen), TEXTURE (the
-  pattern, its scale, relief, tone, gloss, stretch, detail and seed) and
-  EMISSION. Presets include `brushed` and `turned` with tool-mark streaks,
+  edited and zooms with the swatch. Six pages, their tabs in two rows: ALBEDO, MATERIAL, LAYERS (coat and
+  sheen), TEXTURE (the pattern, its scale, relief, tone, gloss, stretch,
+  detail and seed), EMISSION, and PRESETS, a page of its own since the
+  presets outgrew the bottom of MATERIAL. Presets include `brushed` and `turned` with tool-mark streaks,
   `cast` and `powder` with relief, `hammered` (dimples) and `leather`
   (pebbles), `velvet`, `soft_touch` and the coats.
-  `FINISH_PAGE=3` and `FINISH_PRESET=turned` set the starting state for
+  `FINISH_PAGE=3` (0 to 5) and `FINISH_PRESET=turned` set the starting state for
   `--png`. Its unit tests
   run with the suite.
 - **`examples/typography/`** -- everything the toolkit does with text, on
