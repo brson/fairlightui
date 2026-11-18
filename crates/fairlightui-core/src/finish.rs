@@ -106,11 +106,13 @@ impl Finish {
 
     /// Whether drawing this would put nothing on the screen.
     ///
-    /// Transparent paint is still worth drawing when the surface emits: that
-    /// is a lamp behind clear glass, and the emission target does not care
-    /// what the albedo target got.
+    /// Decided by the paint alone, emission or not. The paint's alpha is the
+    /// surface's coverage, and a surface's light is weighted by its coverage
+    /// as everything else about it is, so transparent paint makes no light
+    /// either: there is no lamp behind clear glass. A lamp is a surface of its
+    /// own, under the glass.
     pub fn is_invisible(&self) -> bool {
-        self.albedo.is_invisible() && !self.emits()
+        self.albedo.is_invisible()
     }
 
     /// The single colour a consumer that cannot draw a gradient should use.
@@ -162,11 +164,12 @@ mod tests {
     }
 
     #[test]
-    fn a_lamp_behind_clear_glass_is_still_drawn() {
-        // The albedo target gets nothing and the emission target gets the
-        // lamp, so "invisible" cannot be decided from the paint alone.
+    fn transparent_paint_is_invisible_however_much_light_it_makes() {
+        // The renderer weights emission by the paint's alpha, so a lamp
+        // behind clear glass draws nothing, and flattening should not keep a
+        // command for it.
         let f = Finish::new(Color::TRANSPARENT).with_emission(Color::WHITE.scale(6.0));
-        assert!(!f.is_invisible());
+        assert!(f.is_invisible());
         assert!(Finish::NONE.is_invisible());
     }
 }
