@@ -205,6 +205,11 @@ struct GlyphInst {
     /// Light this primitive makes, premultiplied rgb, and the command's
     /// texture seed, [`Physical::seed`].
     emission: [f32; 4],
+    /// The colour the albedo runs to, `color` being where it starts.
+    color_b: [f32; 4],
+    /// The direction the albedo runs in, zero for a solid, and the size of the
+    /// command's box, which it spans from the texture's anchor.
+    grad: [f32; 4],
 }
 
 /// One stroked path. `range` is (first segment, segment count, half width, _).
@@ -224,6 +229,10 @@ struct StrokeInst {
     /// Light this primitive makes, premultiplied rgb, and the command's
     /// texture seed, [`Physical::seed`].
     emission: [f32; 4],
+    /// As on a [`GlyphInst`]: where the albedo runs to, which way, and over
+    /// what box.
+    color_b: [f32; 4],
+    grad: [f32; 4],
 }
 
 #[repr(C)]
@@ -255,11 +264,16 @@ struct Instance {
     /// not per-surface.
     border_emission: [f32; 4],
     border_material: [f32; 4],
-    /// The command's texture seed, [`Physical::seed`], a spare, and for a
-    /// column series the first of its columns in the curve texture and how
-    /// many there are; zero columns is an ordinary rect. The face and the
-    /// band share the seed, as they share the rect.
+    /// The command's texture seed, [`Physical::seed`], the angle the band's
+    /// colours run at in radians, and for a column series the first of its
+    /// columns in the curve texture and how many there are; zero columns is
+    /// an ordinary rect. The face and the band share the seed, as they share
+    /// the rect.
     seed: [f32; 4],
+    /// The band's second colour, the first being `border_color`. Equal to it
+    /// for a solid band, which the shader then draws the same whichever way
+    /// the two run.
+    border_to: [f32; 4],
 }
 
 /// Every full-resolution attachment a frame needs, kept between frames.
@@ -738,6 +752,21 @@ fn build_instances(
     (out, columns)
 }
 
+/// A brush as an instance carries it: the colour it starts from, the colour
+/// it runs to, and the direction it runs in, zero for a solid.
+///
+/// The direction is CSS's, 0 pointing up and 90 right, and the colours span
+/// the box of the command that paints with it, as a texture is anchored to.
+fn brush_lanes(b: Brush) -> ([f32; 4], [f32; 4], [f32; 2]) {
+    match b {
+        Brush::Solid(c) => (rgba(c), rgba(c), [0.0, 0.0]),
+        Brush::Linear { angle_deg, from, to } => {
+            let a = angle_deg.to_radians();
+            (rgba(from), rgba(to), [a.sin(), -a.cos()])
+        }
+    }
+}
+
 /// How many glyph curves open the curve texture, which is where a series'
 /// columns and a path's segments are numbered from.
 fn glyph_curves(frame: &Frame<'_>) -> usize {
@@ -764,18 +793,15 @@ fn rect_instance(
     let (kind, param) = profile_kind(physical.profile);
     let (roughness, metallic, specular, slot) = layers.material(finish.material);
     let grain = grain_of(layers.get(finish.material), centre_of(rect));
-    // A solid fill is a gradient with no direction, which is how the shader
-    // tells them apart.
-    let (color_a, color_b, grad_dir) = match finish.albedo {
-        Brush::Solid(c) => (rgba(c), rgba(c), [0.0, 0.0]),
-        Brush::Linear { angle_deg, from, to } => {
-            // CSS convention: 0 points up, 90 right.
-            let a = angle_deg.to_radians();
-            (rgba(from), rgba(to), [a.sin(), -a.cos()])
-        }
-    };
+    let (color_a, color_b, grad_dir) = brush_lanes(finish.albedo);
     // The band's own surface, or the face's again where there is no band.
     let band = border.map(|b| b.finish).unwrap_or(*finish);
+    // An angle rather than a direction, since one lane is what is left; the
+    // vertex stage turns it into one.
+    let (band_from, band_to, band_angle) = match band.albedo {
+        Brush::Solid(c) => (rgba(c), rgba(c), 0.0),
+        Brush::Linear { angle_deg, from, to } => (rgba(from), rgba(to), angle_deg.to_radians()),
+    };
     let (b_roughness, b_metallic, b_specular, b_slot) = layers.material(band.material);
     let band_grain = grain_of(layers.get(band.material), centre_of(rect));
     Instance {
@@ -787,7 +813,7 @@ fn rect_instance(
         // was a gradient, which the direction already says, and the instance
         // is at the varying limit with nowhere else to put it.
         grad: [grad_dir[0], grad_dir[1], b_slot, border.map_or(0.0, |b| b.width)],
-        border_color: rgba(band.solid()),
+        border_color: band_from,
         // `surface.z` carried a second copy of `dim`, which the rect shader has
         // never read -- it takes dim from `misc.y`. The profile's other height
         // goes there rather than growing the instance.
@@ -798,13 +824,25 @@ fn rect_instance(
         emission: lit_slot(finish.emission, slot),
         border_emission: [band.emission.r, band.emission.g, band.emission.b, band_grain[1]],
         border_material: [b_roughness, b_metallic, b_specular, band_grain[0]],
+        border_to: band_to,
         // Exact as a float: `SEED_BITS` is the mantissa's width.
-        seed: [physical.seed as f32, 0.0, 0.0, 0.0],
+        seed: [physical.seed as f32, band_angle, 0.0, 0.0],
     }
 }
 
-/// Clip, colour, surface, material and grain for one text command.
-type TextPaint = (Rect, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4]);
+/// What every glyph of one text command shares: the clip, and the lanes of a
+/// [`GlyphInst`] that describe its surface.
+#[derive(Clone, Copy)]
+struct TextPaint {
+    region: Rect,
+    color: [f32; 4],
+    color_b: [f32; 4],
+    grad: [f32; 4],
+    surface: [f32; 4],
+    material: [f32; 4],
+    grain: [f32; 4],
+    emission: [f32; 4],
+}
 
 /// Glyph instances, resolved against the clip in force for each text command.
 fn build_glyphs(
@@ -829,17 +867,22 @@ fn build_glyphs(
             Cmd::Text { rect, finish, physical, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 let (roughness, metallic, specular, slot) = layers.material(finish.material);
-                per_cmd[i] = Some((
+                let (color, color_b, dir) = brush_lanes(finish.albedo);
+                per_cmd[i] = Some(TextPaint {
                     region,
-                    rgba(finish.solid()),
+                    color,
+                    color_b,
+                    // A gradient spans the command's box, as the texture does,
+                    // so a label is one surface rather than a gradient a glyph.
+                    grad: [dir[0], dir[1], rect.w, rect.h],
                     // The two spare lanes carry the texture's anchor: the
                     // command's corner, so a label's glyphs share one
                     // pattern and it moves with them.
-                    [physical.elevation, roughness, physical.dim, rect.x],
-                    [metallic, specular, slot, rect.y],
-                    grain_of(layers.get(finish.material), centre_of(*rect)),
-                    lit_slot(finish.emission, physical.seed as f32),
-                ));
+                    surface: [physical.elevation, roughness, physical.dim, rect.x],
+                    material: [metallic, specular, slot, rect.y],
+                    grain: grain_of(layers.get(finish.material), centre_of(*rect)),
+                    emission: lit_slot(finish.emission, physical.seed as f32),
+                });
             }
             _ => {}
         }
@@ -847,11 +890,10 @@ fn build_glyphs(
 
     let mut out = Vec::with_capacity(atlas.placements.len());
     for g in &atlas.placements {
-        let Some(Some((region, color, surface, material, grain, emission))) =
-            per_cmd.get(g.cmd as usize).copied()
-        else {
+        let Some(Some(paint)) = per_cmd.get(g.cmd as usize).copied() else {
             continue;
         };
+        let region = paint.region;
         if g.curve_count == 0 {
             continue;
         }
@@ -869,21 +911,27 @@ fn build_glyphs(
             continue;
         }
         // A layer's own alpha is coverage within the picture, and the text's
-        // alpha still fades the whole of it.
-        let color = match g.color {
-            Some(c) => [c.r, c.g, c.b, c.a * color[3]],
-            None => color,
+        // alpha still fades the whole of it. A layer is painted in its own
+        // colour, so the text's gradient does not reach it.
+        let (color, color_b, grad) = match g.color {
+            Some(c) => {
+                let c = [c.r, c.g, c.b, c.a * paint.color[3]];
+                (c, c, [0.0, 0.0, paint.grad[2], paint.grad[3]])
+            }
+            None => (paint.color, paint.color_b, paint.grad),
         };
         out.push(GlyphInst {
             rect: [rect.x, rect.y, rect.w, rect.h],
             origin: [g.origin[0], g.origin[1], s, 0.0],
             range: [g.first_curve as f32, g.curve_count as f32, 0.0, 0.0],
             color,
-            surface,
+            surface: paint.surface,
             clip: [region.x, region.y, region.w, region.h],
-            material,
-            grain,
-            emission,
+            material: paint.material,
+            grain: paint.grain,
+            emission: paint.emission,
+            color_b,
+            grad,
         });
     }
     out
@@ -922,14 +970,22 @@ fn build_strokes(
                 // instances, so each reads its own finish and the pairing
                 // costs nothing. The anchor is the path's corner, as a
                 // label's is; see `build_glyphs`.
-                let mut shading = |fin: &Finish| {
+                // So is the box a gradient spans.
+                let mut shading = |fin: &Finish, quad: Rect, range: [f32; 4]| {
                     let (roughness, metallic, specular, slot) = layers.material(fin.material);
-                    (
-                        [physical.elevation, roughness, physical.dim, rect.x],
-                        [metallic, specular, slot, rect.y],
-                        grain_of(layers.get(fin.material), centre_of(*rect)),
-                        lit_slot(fin.emission, physical.seed as f32),
-                    )
+                    let (color, color_b, dir) = brush_lanes(fin.albedo);
+                    StrokeInst {
+                        rect: [quad.x, quad.y, quad.w, quad.h],
+                        range,
+                        color,
+                        surface: [physical.elevation, roughness, physical.dim, rect.x],
+                        clip: [region.x, region.y, region.w, region.h],
+                        material: [metallic, specular, slot, rect.y],
+                        grain: grain_of(layers.get(fin.material), centre_of(*rect)),
+                        emission: lit_slot(fin.emission, physical.seed as f32),
+                        color_b,
+                        grad: [dir[0], dir[1], rect.w, rect.h],
+                    }
                 };
 
                 if let Some(fin) = fill {
@@ -939,22 +995,8 @@ fn build_strokes(
                     if let Some(quad) = segment_bounds(&closed, 1.0)
                         && !region.intersect(&quad).is_empty()
                     {
-                        let (surface, material, grain, emission) = shading(fin);
-                        fills.push(StrokeInst {
-                            rect: [quad.x, quad.y, quad.w, quad.h],
-                            range: [
-                                (seg_base + segs.len()) as f32,
-                                closed.len() as f32,
-                                0.0,
-                                0.0,
-                            ],
-                            color: rgba(fin.solid()),
-                            surface,
-                            clip: [region.x, region.y, region.w, region.h],
-                            material,
-                            grain,
-                            emission,
-                        });
+                        let range = [(seg_base + segs.len()) as f32, closed.len() as f32, 0.0, 0.0];
+                        fills.push(shading(fin, quad, range));
                         segs.extend(closed);
                     }
                 }
@@ -970,23 +1012,13 @@ fn build_strokes(
                 if region.intersect(&quad).is_empty() {
                     continue;
                 }
-                let color = rgba(stroke.finish.solid());
-                let (surface, material, grain, emission) = shading(&stroke.finish);
                 band_stroke(&these, quad, pad, &mut segs, &mut bands);
-                for &(rect, first, count) in &bands {
-                    if region.intersect(&rect).is_empty() {
+                for &(band, first, count) in &bands {
+                    if region.intersect(&band).is_empty() {
                         continue;
                     }
-                    out.push(StrokeInst {
-                        rect: [rect.x, rect.y, rect.w, rect.h],
-                        range: [(seg_base + first) as f32, count as f32, half, 0.0],
-                        color,
-                        surface,
-                        clip: [region.x, region.y, region.w, region.h],
-                        material,
-                        grain,
-                        emission,
-                    });
+                    let range = [(seg_base + first) as f32, count as f32, half, 0.0];
+                    out.push(shading(&stroke.finish, band, range));
                 }
             }
             _ => {}
@@ -1541,8 +1573,10 @@ impl Renderer {
             immediate_size: 0,
         });
 
-        // Instance layout mirrors `Instance`, fourteen vec4s.
-        let attrs: Vec<wgpu::VertexAttribute> = (0..14)
+        // Instance layouts mirror the structs, a vec4 at a time, and are
+        // counted from them so a lane added to one cannot be left unread.
+        let vec4s = |size: usize| 0..(size / 16) as u32;
+        let attrs: Vec<wgpu::VertexAttribute> = vec4s(std::mem::size_of::<Instance>())
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
@@ -1777,14 +1811,14 @@ impl Renderer {
             cache: None,
         });
 
-        let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..9)
+        let glyph_attrs: Vec<wgpu::VertexAttribute> = vec4s(std::mem::size_of::<GlyphInst>())
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
                 shader_location: i as u32,
             })
             .collect();
-        let stroke_attrs: Vec<wgpu::VertexAttribute> = (0..8)
+        let stroke_attrs: Vec<wgpu::VertexAttribute> = vec4s(std::mem::size_of::<StrokeInst>())
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,

@@ -1273,8 +1273,8 @@ at while it is edited.
 
 ## 14. What the language does not have
 
-No functions of your own, no gradient on a light or a stroke's band (only
-paint may run between two colours), no taking a string apart, and no
+No functions of your own, no gradient on a light (only paint may run
+between two colours), no taking a string apart, and no
 animation beyond `t` with
 `sin` and `cos`. A document is a *view*; anything that wants more belongs in
 Rust, computed into the model -- by the host, or by a component's controller

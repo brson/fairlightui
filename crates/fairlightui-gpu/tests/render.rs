@@ -1129,6 +1129,15 @@ const FONTS: &[&str] = &[
 
 /// A display list with one line of text, and the glyph atlas for it.
 fn text_scene(s: &str, size: f32) -> Option<(DisplayList, fairlightui_gpu::GlyphAtlas)> {
+    text_scene_in(s, size, Color::hex(0xf0f0f0).into())
+}
+
+/// [`text_scene`], with the text in `finish`.
+fn text_scene_in(
+    s: &str,
+    size: f32,
+    finish: Finish,
+) -> Option<(DisplayList, fairlightui_gpu::GlyphAtlas)> {
     let font = fairlightui_text::Font::find_any(FONTS)?;
     let shaper = fairlightui_text::Shaper::new(font, fairlightui_text::bundled::mono());
     let mut b = Builder::new();
@@ -1143,7 +1152,7 @@ fn text_scene(s: &str, size: f32) -> Option<(DisplayList, fairlightui_gpu::Glyph
                 valign: TextValign::Center,
                 ..Default::default()
             },
-            Color::hex(0xf0f0f0),
+            finish,
         ));
     });
     let mut m = FixedMetrics::default();
@@ -1172,7 +1181,11 @@ fn text_scene(s: &str, size: f32) -> Option<(DisplayList, fairlightui_gpu::Glyph
 }
 
 fn shoot_text(r: &mut Renderer, s: &str, size: f32) -> Option<Image> {
-    let (list, atlas) = text_scene(s, size)?;
+    shoot_text_in(r, s, size, Color::hex(0xf0f0f0).into())
+}
+
+fn shoot_text_in(r: &mut Renderer, s: &str, size: f32, finish: Finish) -> Option<Image> {
+    let (list, atlas) = text_scene_in(s, size, finish)?;
     let mats = materials();
     let frame = Frame {
         display: &list,
@@ -1791,6 +1804,66 @@ fn a_solid_series_has_no_seams_between_its_columns() {
                 (0..width.floor() as u32 - 1).map(|x| pixel(&img, x, 32)[3]).collect();
             let worst = *interior.iter().min().unwrap();
             assert_eq!(worst, 255, "{label}: a seam at alpha {worst} in {interior:?}");
+        }
+    });
+}
+
+#[test]
+fn every_surface_paints_a_gradient() {
+    // A gradient used to reach a rect's face and nothing else: a border, a
+    // label, a filled path and a stroke each drew its first colour alone. Each
+    // here runs red to blue from left to right, and the ink nearest either
+    // side of a middle row must show it.
+    let across = Finish::new(Brush::Linear {
+        angle_deg: 90.0,
+        from: Color::hex(0xc03030),
+        to: Color::hex(0x3050c0),
+    });
+    let ends = |img: &Image, y: u32| {
+        let inked: Vec<u32> = (0..W).filter(|&x| pixel(img, x, y)[3] == 255).collect();
+        let (first, last) = (*inked.first().expect("no ink"), *inked.last().expect("no ink"));
+        (pixel(img, first, y), pixel(img, last, y))
+    };
+    let solve = |tree| {
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        display::flatten(tree, &l)
+    };
+    let square: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(
+        [
+            PathCmd::MoveTo(0.1, 0.1),
+            PathCmd::LineTo(0.9, 0.1),
+            PathCmd::LineTo(0.9, 0.9),
+            PathCmd::LineTo(0.1, 0.9),
+            PathCmd::Close,
+        ]
+        .as_slice(),
+    );
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let border = solve(b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::fill(Style::inset_fill(0.0), Finish::NONE).border(12.0, across));
+        }));
+        let mut b = Builder::new();
+        let fill = solve(b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::filled_path(Style::inset_fill(0.0), square.clone(), across));
+        }));
+        let mut b = Builder::new();
+        let stroke = solve(b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::path(Style::inset_fill(0.0), square.clone(), Stroke::new(across, 6.0)));
+        }));
+        let mut shots = vec![
+            ("border", shot(&mut r, &border, OutputTransform::Sdr)),
+            ("fill", shot(&mut r, &fill, OutputTransform::Sdr)),
+            ("stroke", shot(&mut r, &stroke, OutputTransform::Sdr)),
+        ];
+        if let Some(img) = shoot_text_in(&mut r, "HH", 30.0, across) {
+            shots.push(("text", img));
+        }
+        for (what, img) in &shots {
+            let (left, right) = ends(img, H / 2);
+            assert!(left[0] > right[0] + 40, "{what}: red should fall across it: {left:?} {right:?}");
+            assert!(right[2] > left[2] + 40, "{what}: blue should rise across it: {left:?} {right:?}");
         }
     });
 }

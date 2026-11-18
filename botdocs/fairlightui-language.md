@@ -318,8 +318,9 @@ table does not have is shaded as though it named none, with a warning.
 
 `albedo` also takes a gradient, `linear(angle, from, to)`: two colours, each
 held to the bound as one alone is, running from `from` to `to` in the
-direction the angle gives. A gradient is paint only; a light and a stroke's
-band are one colour.
+direction the angle gives, across the box of whatever wears it: a node's box
+for a face and its border alike, a label's box, a path's. Any surface takes
+one. A gradient is paint only; a light is one colour.
 
 The bound is one-sided. Nothing returns more light than fell on it, so 0.9 is a
 real ceiling, and there is nothing below — `{ albedo = #000000 }` is piano black,

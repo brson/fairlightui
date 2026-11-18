@@ -585,8 +585,17 @@ materials costs nothing, editing one is a different instance buffer next
 frame, and a host that patches `scene.materials` (as the finish editor does)
 needs no GPU call. A bordered rect is one instance carrying two of
 everything: the face's terms and the band's (`border_material`,
-`border_emission`). The id cannot reach the G-buffer anyway, because an index
+`border_emission`, and its brush in `border_color`, `border_to` and the angle
+in `seed.y`). The id cannot reach the G-buffer anyway, because an index
 cannot be blended at an antialiased edge.
+
+**A brush is on the instance, on every primitive.** A glyph, fill or stroke
+carries `color`, `color_b` and `grad`, the direction and the command's size,
+and the shader's `brush_at` lays the gradient over the command's box from the
+corner the texture is anchored at. The rect had no varying to spare for the
+band's, so its face's two colours travel as flat half-floats in one varying
+and the band's second colour and direction in another; an albedo is at most
+0.9, which a half holds to a part in two thousand.
 
 **What lies over a surface is looked up, by slot.** The rect instance is at
 the downlevel limit on what a vertex stage may pass a fragment stage (15
@@ -721,9 +730,9 @@ occluded and shadowed like any profile.
   `seed = n` property overrides it, and on an instance starts its whole
   subtree from `n`, so two instances given one seed match. Built from Rust, a
   node takes `Node::seed`, or the builder's, or its `Id`'s, or 0. The rect
-  carries it in a fourteenth attribute, and made room among the varyings by
-  packing `local` and `size` into one `frame`; glyphs and paths in their
-  emission's spare lane.
+  carries it in `seed.x`, and made room among the varyings by packing
+  `local` and `size` into one `frame`; glyphs and paths in their emission's
+  spare lane.
 - **Parity.** Integer hash and plain f32 arithmetic on both sides, so
   `the_cpu_preview_predicts_a_textured_surface` compares every pixel of a flat
   textured rect -- every pattern, and the fold -- with `shade_flat` at the

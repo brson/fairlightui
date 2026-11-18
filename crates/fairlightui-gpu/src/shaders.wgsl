@@ -272,9 +272,12 @@ struct Instance {
     // angle; see `border_grain_of`.
     @location(11) border_emission: vec4<f32>,
     @location(12) border_material: vec4<f32>,
-    // The command's texture seed, a spare, and a series' first column in the
-    // curve texture and its count; no columns is an ordinary rect.
+    // The command's texture seed, the angle the band's colours run at, and a
+    // series' first column in the curve texture and its count; no columns is
+    // an ordinary rect.
     @location(13) seed: vec4<f32>,
+    // The colour the band runs to, `border_color` being where it starts.
+    @location(14) border_to: vec4<f32>,
 };
 
 struct RectOut {
@@ -286,8 +289,14 @@ struct RectOut {
     // neighbours ride with it for nothing.
     @location(1) @interpolate(flat) seed: vec4<f32>,
     @location(2) radius: vec4<f32>,
-    @location(3) color_a: vec4<f32>,
-    @location(4) color_b: vec4<f32>,
+    // The face's two colours, as four pairs of halves: `color_a` and
+    // `color_b` on the instance. Packed because the band's gradient needed a
+    // varying and the rect was at the limit; an albedo is at most 0.9, and a
+    // half holds it to a part in two thousand.
+    @location(3) @interpolate(flat) face: vec4<u32>,
+    // The band's second colour as two pairs of halves, and its direction as
+    // one; its first is `border_color`.
+    @location(4) @interpolate(flat) band: vec4<u32>,
     @location(5) grad: vec4<f32>,
     @location(6) border_color: vec4<f32>,
     @location(7) surface: vec4<f32>,
@@ -328,8 +337,20 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     out.frame = vec4<f32>(local, inst.rect.zw);
     out.seed = inst.seed;
     out.radius = inst.radius;
-    out.color_a = inst.color_a;
-    out.color_b = inst.color_b;
+    out.face = vec4<u32>(
+        pack2x16float(inst.color_a.xy),
+        pack2x16float(inst.color_a.zw),
+        pack2x16float(inst.color_b.xy),
+        pack2x16float(inst.color_b.zw),
+    );
+    // CSS's convention, as `brush_lanes` turns the face's angle: 0 points up.
+    let angle = inst.seed.y;
+    out.band = vec4<u32>(
+        pack2x16float(inst.border_to.xy),
+        pack2x16float(inst.border_to.zw),
+        pack2x16float(vec2<f32>(sin(angle), -cos(angle))),
+        0u,
+    );
     out.grad = inst.grad;
     out.border_color = inst.border_color;
     out.surface = inst.surface;
@@ -506,6 +527,38 @@ fn in_border(in: RectOut, d: f32) -> bool {
     return in.grad.w > 0.0 && d > -in.grad.w;
 }
 
+// A brush at `p`, measured from the corner of the box it spans, `size`: `from`
+// at one side, `to` at the other, along `dir`. A solid has no direction and is
+// `start` everywhere.
+//
+// Every primitive paints through this, so a gradient on a border, a label or a
+// path runs exactly as it does on a face.
+fn brush_at(start: vec4<f32>, to: vec4<f32>, dir: vec2<f32>, p: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
+    if (all(dir == vec2<f32>(0.0))) {
+        return start;
+    }
+    // The box projects onto the direction over `extent`, centred on its middle.
+    let extent = max(abs(dir.x) * size.x + abs(dir.y) * size.y, 1e-6);
+    let t = clamp(dot(p - size * 0.5, dir) / extent + 0.5, 0.0, 1.0);
+    return mix(start, to, t);
+}
+
+fn unpack_colour(a: u32, b: u32) -> vec4<f32> {
+    return vec4<f32>(unpack2x16float(a), unpack2x16float(b));
+}
+
+// The albedo of whichever of a rect's two surfaces this fragment is on. Both
+// span the rect, so a band's gradient lines up with the face's.
+fn rect_brush(in: RectOut, on_band: bool) -> vec4<f32> {
+    if (on_band) {
+        let to = unpack_colour(in.band.x, in.band.y);
+        return brush_at(in.border_color, to, unpack2x16float(in.band.z), in.frame.xy, in.frame.zw);
+    }
+    let start = unpack_colour(in.face.x, in.face.y);
+    let to = unpack_colour(in.face.z, in.face.w);
+    return brush_at(start, to, in.grad.xy, in.frame.xy, in.frame.zw);
+}
+
 // The distance coverage is taken from, given `d`, the distance to the rect.
 //
 // For a column series the rect is the series' box and the outline is the
@@ -547,16 +600,7 @@ fn rect_alpha(in: RectOut) -> f32 {
     if (coverage <= 0.0) {
         discard;
     }
-    var alpha = in.color_a.a;
-    if (any(in.grad.xy != vec2<f32>(0.0))) {
-        let extent = max(abs(in.grad.x) * in.frame.zw.x + abs(in.grad.y) * in.frame.zw.y, 1e-6);
-        let s = clamp(dot(in.frame.xy - half, in.grad.xy) / extent + 0.5, 0.0, 1.0);
-        alpha = mix(in.color_a.a, in.color_b.a, s);
-    }
-    if (in_border(in, d)) {
-        alpha = in.border_color.a;
-    }
-    return alpha * coverage;
+    return rect_brush(in, in_border(in, d)).a * coverage;
 }
 
 @fragment
@@ -593,17 +637,8 @@ fn rect_fs(in: RectOut) -> RectTargets {
         discard;
     }
 
-    // Fill: solid or a two-stop gradient along `grad.xy`.
-    var color = in.color_a;
-    if (any(in.grad.xy != vec2<f32>(0.0))) {
-        let dir = in.grad.xy;
-        // Project onto the gradient axis and normalize to the rect's extent.
-        // The rect projects onto the gradient axis over `extent`, centred on
-        // the middle of the rect.
-        let extent = max(abs(dir.x) * in.frame.zw.x + abs(dir.y) * in.frame.zw.y, 1e-6);
-        let t = clamp(dot(in.frame.xy - half, dir) / extent + 0.5, 0.0, 1.0);
-        color = mix(in.color_a, in.color_b, t);
-    }
+    let on_band = in_border(in, d);
+    let color = rect_brush(in, on_band);
 
     // Border, drawn inside the edge. It is a second surface on this rect, so
     // every term of it swaps: what it reflects, what it is made of, and what
@@ -614,8 +649,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
     var specular = in.misc.w;
     var slot = in.emission.w;
     var angle = in.grain.y;
-    if (in_border(in, d)) {
-        color = in.border_color;
+    if (on_band) {
         emission = in.border_emission.rgb;
         roughness = in.border_material.x;
         metallic = in.border_material.y;
@@ -1443,6 +1477,8 @@ struct GlyphInstance {
     @location(6) material: vec4<f32>,  // metallic, specular, layers slot, anchor y
     @location(7) grain: vec4<f32>,     // see `grain_vector`
     @location(8) emission: vec4<f32>,  // premultiplied light this makes; w the texture seed
+    @location(9) color_b: vec4<f32>,   // the colour the albedo runs to
+    @location(10) grad: vec4<f32>,     // its direction, and the command's size
 };
 
 struct GlyphOut {
@@ -1456,6 +1492,8 @@ struct GlyphOut {
     @location(6) material: vec4<f32>,
     @location(7) grain: vec4<f32>,
     @location(8) emission: vec4<f32>,
+    @location(9) color_b: vec4<f32>,
+    @location(10) grad: vec4<f32>,
 };
 
 @group(2) @binding(0) var curve_tex: texture_2d<f32>;
@@ -1478,7 +1516,16 @@ fn glyph_vs(@builtin(vertex_index) vi: u32, inst: GlyphInstance) -> GlyphOut {
     out.material = inst.material;
     out.grain = inst.grain;
     out.emission = inst.emission;
+    out.color_b = inst.color_b;
+    out.grad = inst.grad;
     return out;
+}
+
+// The albedo, spanning the text command's box from its corner, which is the
+// texture's anchor.
+fn glyph_brush(in: GlyphOut) -> vec4<f32> {
+    let p = in.screen - vec2<f32>(in.surface.w, in.material.w);
+    return brush_at(in.color, in.color_b, in.grad.xy, p, in.grad.zw);
 }
 
 // Two texels per curve: (p0, p1) then (p2, unused).
@@ -1577,7 +1624,7 @@ fn glyph_alpha(in: GlyphOut) -> f32 {
     // summing, or they cancel.
     let horizontal = abs(slug_axis(e, first, count, size, false));
     let vertical = abs(slug_axis(e, first, count, size, true));
-    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * in.color.a;
+    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * glyph_brush(in).a;
     if (alpha <= 0.0) {
         discard;
     }
@@ -1598,7 +1645,7 @@ fn glyph_grain_fs(in: GlyphOut) -> GrainTargets {
 fn glyph_fs(in: GlyphOut) -> RectTargets {
     let alpha = glyph_alpha(in);
     var out: RectTargets;
-    let surface = anchored(in.material.z, in.color.rgb, in.surface, in.material.w, in.screen, in.grain, in.emission.w);
+    let surface = anchored(in.material.z, glyph_brush(in).rgb, in.surface, in.material.w, in.screen, in.grain, in.emission.w);
     out.albedo = vec4<f32>(surface.albedo, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(surface.elevation, surface.roughness, in.surface.z, alpha);
@@ -1632,6 +1679,8 @@ struct StrokeInstance {
     @location(5) material: vec4<f32>, // metallic, specular, layers slot, anchor y
     @location(6) grain: vec4<f32>,    // see `grain_vector`
     @location(7) emission: vec4<f32>, // premultiplied light this makes; w the texture seed
+    @location(8) color_b: vec4<f32>,  // the colour the albedo runs to
+    @location(9) grad: vec4<f32>,     // its direction, and the path's size
 };
 
 struct StrokeOut {
@@ -1644,6 +1693,8 @@ struct StrokeOut {
     @location(5) material: vec4<f32>,
     @location(6) grain: vec4<f32>,
     @location(7) emission: vec4<f32>,
+    @location(8) color_b: vec4<f32>,
+    @location(9) grad: vec4<f32>,
 };
 
 @vertex
@@ -1663,7 +1714,17 @@ fn stroke_vs(@builtin(vertex_index) vi: u32, inst: StrokeInstance) -> StrokeOut 
     out.material = inst.material;
     out.grain = inst.grain;
     out.emission = inst.emission;
+    out.color_b = inst.color_b;
+    out.grad = inst.grad;
     return out;
+}
+
+// The albedo of a fill or a stroke, spanning the path's box from its corner,
+// which is the texture's anchor. A stroke is drawn in bands, and taking the box
+// from the path rather than the band is what keeps one gradient across them.
+fn stroke_brush(in: StrokeOut) -> vec4<f32> {
+    let p = in.screen - vec2<f32>(in.surface.w, in.material.w);
+    return brush_at(in.color, in.color_b, in.grad.xy, p, in.grad.zw);
 }
 
 // Segments share the curve texture: texel 0 holds (p0, p1), texel 1 is unused.
@@ -1748,7 +1809,7 @@ fn fill_alpha(in: StrokeOut) -> f32 {
     // for self-intersecting ones, which nothing here draws.
     let horizontal = abs(fill_axis(in.screen, first, count, false));
     let vertical = abs(fill_axis(in.screen, first, count, true));
-    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * in.color.a;
+    let alpha = clamp((horizontal + vertical) * 0.5, 0.0, 1.0) * stroke_brush(in).a;
     if (alpha <= 0.0) {
         discard;
     }
@@ -1769,7 +1830,7 @@ fn fill_grain_fs(in: StrokeOut) -> GrainTargets {
 fn fill_fs(in: StrokeOut) -> RectTargets {
     let alpha = fill_alpha(in);
     var out: RectTargets;
-    let surface = anchored(in.material.z, in.color.rgb, in.surface, in.material.w, in.screen, in.grain, in.emission.w);
+    let surface = anchored(in.material.z, stroke_brush(in).rgb, in.surface, in.material.w, in.screen, in.grain, in.emission.w);
     out.albedo = vec4<f32>(surface.albedo, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(surface.elevation, surface.roughness, in.surface.z, alpha);
@@ -1798,7 +1859,7 @@ fn stroke_alpha(in: StrokeOut) -> f32 {
 
     // A pixel-wide falloff either side of the edge. The geometry is already in
     // device pixels, so this needs no derivative.
-    let alpha = (1.0 - smoothstep(half_width - 0.5, half_width + 0.5, d)) * in.color.a;
+    let alpha = (1.0 - smoothstep(half_width - 0.5, half_width + 0.5, d)) * stroke_brush(in).a;
     if (alpha <= 0.0) {
         discard;
     }
@@ -1819,7 +1880,7 @@ fn stroke_grain_fs(in: StrokeOut) -> GrainTargets {
 fn stroke_fs(in: StrokeOut) -> RectTargets {
     let alpha = stroke_alpha(in);
     var out: RectTargets;
-    let surface = anchored(in.material.z, in.color.rgb, in.surface, in.material.w, in.screen, in.grain, in.emission.w);
+    let surface = anchored(in.material.z, stroke_brush(in).rgb, in.surface, in.material.w, in.screen, in.grain, in.emission.w);
     out.albedo = vec4<f32>(surface.albedo, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
     out.gbuffer = vec4<f32>(surface.elevation, surface.roughness, in.surface.z, alpha);
