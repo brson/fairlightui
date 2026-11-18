@@ -103,10 +103,9 @@ let tight = 3px
 let row = 18px
 let label = 7px
 let side = 256px
-// The tabs, a row of them each, since six do not fit across the sidebar.
-// A tab's page is its place in the two read in order.
-let pages = ["ALBEDO", "MATERIAL", "LAYERS"]
-let more_pages = ["TEXTURE", "EMISSION", "PRESETS"]
+// The tabs, and how many fit across the sidebar. Six do not, so they wrap.
+let pages = ["ALBEDO", "MATERIAL", "LAYERS", "TEXTURE", "EMISSION", "PRESETS"]
+let tabs_across = 3
 
 // The ring as four cubics in the path's unit box, inset by half the stroke.
 let ring = "M 0.5,0.06 C 0.743,0.06 0.94,0.257 0.94,0.5 C 0.94,0.743 0.743,0.94 0.5,0.94 C 0.257,0.94 0.06,0.743 0.06,0.5 C 0.06,0.257 0.257,0.06 0.5,0.06 Z"
@@ -135,27 +134,18 @@ scene {
           }
         }
 
+        // A panel takes no height from what is in it, so this is room for
+        // two rows of tabs.
         lib_panel {
           h = 2 * row + 3 * tight
 
-          column {
-            pin = tight; gap = tight
+          row {
+            pin = tight; wrap = true; gap = tight
 
-            row {
-              h = row; gap = tight; align = stretch
-
-              for (i, p) in pages {
-                lib_switch { id = page[i]; grow = 1; shrink = 1; h = row; slot = model.page; value = i; label = p }
-              }
-            }
-            row {
-              h = row; gap = tight; align = stretch
-
-              for (i, p) in more_pages {
-                lib_switch {
-                  id = page[i + 3]; grow = 1; shrink = 1; h = row
-                  slot = model.page; value = i + 3; label = p
-                }
+            for (i, p) in pages {
+              lib_switch {
+                id = page[i]; h = row; slot = model.page; value = i; label = p
+                w = (side - 2 * pad - 2 * tight - (tabs_across - 1) * tight) / tabs_across
               }
             }
           }
