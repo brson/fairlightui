@@ -319,7 +319,7 @@ pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between"];
 pub const TEXT_ALIGNS: &[&str] = &["left", "center", "right"];
 pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
 /// A material's texture patterns, as `fairlightui_core::texture::Pattern`.
-pub const PATTERNS: &[&str] = &["none", "noise", "streaks"];
+pub const PATTERNS: &[&str] = &["none", "noise", "streaks", "dimples", "pebbles"];
 pub const FACES: &[&str] = &["sans", "mono", "emoji"];
 pub const CAPS: &[&str] = &["butt", "round", "square"];
 /// What a `text` does with what does not fit: cut it at the box, or end the

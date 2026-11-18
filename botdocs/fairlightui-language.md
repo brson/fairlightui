@@ -798,7 +798,7 @@ seventeen fields:
 | `clearcoat_roughness` | a bare number, 0 to 1, the coat's own roughness | `0.08` |
 | `sheen` | a bare number, 0 to 1, fibres over it, brightest at grazing | `0` |
 | `sheen_roughness` | a bare number, 0 to 1, from a thin rim to a haze | `0.5` |
-| `texture` | `none`, `noise` or `streaks` (drawn out along the `grain`) | `none` |
+| `texture` | `none`, `noise`, `streaks` (drawn out along the `grain`), `dimples` or `pebbles` | `none` |
 | `texture_scale` | a length, the largest features' size | `4px` |
 | `texture_relief` | a length, how far the surface rises and falls | `0px` |
 | `texture_tone` | a bare number, how much the albedo varies, as a fraction | `0` |

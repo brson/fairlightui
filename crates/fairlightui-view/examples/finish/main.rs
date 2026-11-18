@@ -169,7 +169,7 @@ const EMIT_S: usize = 24;
 const STRENGTH: usize = 25;
 
 /// The patterns, in the order `finish.fui`'s switches number them.
-const PATTERNS: [Pattern; 3] = [Pattern::None, Pattern::Noise, Pattern::Streaks];
+const PATTERNS: [Pattern; 5] = [Pattern::None, Pattern::Noise, Pattern::Streaks, Pattern::Dimples, Pattern::Pebbles];
 
 /// Everything the sidebar says, in the units its labels read.
 #[derive(Clone, PartialEq, Debug)]
@@ -395,10 +395,13 @@ impl Settings {
         let t = &m.texture;
         let texture = match t.pattern {
             Pattern::None => String::new(),
-            Pattern::Noise | Pattern::Streaks => {
+            _ => {
                 let (name, stretch) = match t.pattern {
                     Pattern::Streaks => ("streaks", format!(", texture_stretch = {}", round(t.stretch))),
-                    _ => ("noise", String::new()),
+                    Pattern::Noise => ("noise", String::new()),
+                    Pattern::Dimples => ("dimples", String::new()),
+                    Pattern::Pebbles => ("pebbles", String::new()),
+                    Pattern::None => unreachable!("matched above"),
                 };
                 format!(
                     ", texture = {name}, texture_scale = {}px, texture_relief = {}px, texture_tone = {}, \
@@ -962,7 +965,8 @@ mod tests {
             (false, false, Pattern::None),
             (true, false, Pattern::Noise),
             (false, true, Pattern::Streaks),
-            (true, true, Pattern::Noise),
+            (true, true, Pattern::Dimples),
+            (false, false, Pattern::Pebbles),
         ] {
             {
                 let s = Settings { gradient, radial, pattern, ..s.clone() };

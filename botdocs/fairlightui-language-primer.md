@@ -578,7 +578,8 @@ being the thing replaced.
 
 The fields are `roughness`, `metallic`, `specular`, `anisotropy`, `grain`,
 `clearcoat`, `clearcoat_roughness`, `sheen`, `sheen_roughness`, and the
-texture's eight: `texture` (`none`, `noise` or `streaks`), `texture_scale`
+texture's eight: `texture` (`none`, `noise`, `streaks`, `dimples` or
+`pebbles`), `texture_scale`
 and `texture_relief` (lengths), `texture_tone`, `texture_gloss`,
 `texture_stretch`, `texture_detail` and `texture_seed`; nothing else. Defaults for an entry you declare are roughness 0.5, metallic 0,
 specular 0.5, no grain, no coat and no sheen. `clearcoat`, 0 to 1, is a clear
@@ -591,8 +592,9 @@ anticlockwise from the x axis and written `deg` or `rad` like any other; it is
 an orientation rather than a heading, so it is periodic in a half turn.
 A texture is a pattern across the face: `tone` varies the albedo, `gloss` the
 roughness and `relief` the height, which is lit; `streaks` draws it out along
-the grain, as brushing lines or as a lathe's rings. Detail finer than a pixel
-is not drawn, so a texture smaller than about 1px is none.
+the grain, as brushing lines or as a lathe's rings; `dimples` are a hammer's
+bowls and `pebbles` a leather's grain. Detail finer than a pixel is not drawn
+but is not lost either: relief too fine to show makes the surface rougher.
 
 Unlike the rig, the table is resolved once at load and **cannot read the
 model**: a material id is baked into the display list, so the table is identity

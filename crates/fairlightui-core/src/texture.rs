@@ -7,12 +7,18 @@
 //! the deferred pass takes its normal from the elevation's differences, so a
 //! height added here is lit, coated, occluded and shadowed like any other.
 //!
-//! The pattern is gradient noise summed over a few octaves, and each octave
-//! fades out before it reaches the pixel grid. A UI has no perspective, so
-//! how many device pixels a feature covers is known from the fit alone and
-//! the cut-off is exact rather than estimated from derivatives. What falls
-//! below it is not drawn at all, which is the band-limited answer: noise
-//! finer than a pixel would only alias.
+//! The pattern is gradient noise summed over a few octaves, or cells with
+//! that noise over them, and each octave fades out before it reaches the
+//! pixel grid. A UI has no perspective, so how many device pixels a feature
+//! covers is known from the fit alone and the cut-off is exact rather than
+//! estimated from derivatives. What falls below it is not drawn, which is the
+//! band-limited answer: noise finer than a pixel would only alias.
+//!
+//! **What is not drawn still counts.** Relief too fine to resolve is what a
+//! rough surface *is*, so the slopes of the octaves faded out are added to the
+//! roughness instead (the third value [`Texture::field`] returns). A textured
+//! surface seen small is then a little rougher rather than a little glossier,
+//! and zooming moves detail between the two without changing the surface.
 //!
 //! The renderer's shader computes the same values, step for step. Every step
 //! is either an integer hash or plain `f32` arithmetic, so the two agree to
@@ -36,6 +42,13 @@ pub enum Pattern {
     /// leaves along a linear grain, the rings a lathe leaves around a radial
     /// one.
     Streaks,
+    /// Cells, each a shallow bowl, meeting at ridges: the dimples of a
+    /// planishing hammer, peened metal, an orange's skin. Finer octaves are
+    /// noise over them.
+    Dimples,
+    /// Cells, each a rounded plateau, parted by grooves: leather, pebbled
+    /// plastic, crazed glaze. Finer octaves are noise over them.
+    Pebbles,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -127,20 +140,25 @@ impl Texture {
         self.pattern == Pattern::None
     }
 
-    /// The pattern's two fields at a point: what the tone and gloss are
-    /// scaled by, and what the relief is, each about -1 to 1.
+    /// The pattern's fields at a point: what the tone and gloss are scaled
+    /// by and what the relief is, each about -1 to 1, and the variance of the
+    /// slope the relief would have had in the octaves too fine to draw, per
+    /// device pixel of relief squared.
     ///
     /// `p` and `centre` are in device pixels from the surface's anchor, and
     /// `unit` is device pixels per logical pixel. `centre` is where a radial
-    /// grain turns about and is not read otherwise. The two differ only in
-    /// which octaves they keep; see [`RELIEF_FINEST`].
+    /// grain turns about and is not read otherwise. The first two differ only
+    /// in which octaves they keep; see [`RELIEF_FINEST`]. The third is
+    /// applied by [`fold`].
     ///
     /// Must match `texture_field` in `fairlightui-gpu`'s shaders.
-    pub fn field(&self, grain: Grain, p: [f32; 2], centre: [f32; 2], unit: f32) -> [f32; 2] {
+    pub fn field(&self, grain: Grain, p: [f32; 2], centre: [f32; 2], unit: f32) -> [f32; 3] {
         let cell = self.scale * unit;
         let (q, period, along_at) = match (self.pattern, grain) {
-            (Pattern::None, _) => return [0.0, 0.0],
-            (Pattern::Noise, _) => ([p[0] / cell, p[1] / cell], 0.0, f32::INFINITY),
+            (Pattern::None, _) => return [0.0; 3],
+            (Pattern::Noise | Pattern::Dimples | Pattern::Pebbles, _) => {
+                ([p[0] / cell, p[1] / cell], 0.0, f32::INFINITY)
+            }
             (Pattern::Streaks, Grain::Linear(angle)) => {
                 let (s, c) = angle.sin_cos();
                 let along = p[0] * c + p[1] * s;
@@ -157,7 +175,23 @@ impl Texture {
                 ([r / cell, turn * cells], cells, std::f32::consts::TAU * r / cells)
             }
         };
-        fbm(q, period, cell, along_at, self.detail, self.seed)
+        fbm(self.pattern, q, period, cell, along_at, self.detail, self.seed)
+    }
+
+    /// A roughness with the unresolved relief `fine` folded into it, as
+    /// [`Texture::field`] gave it, for a texture drawn at `unit` under a rig
+    /// whose `relief` is `rig_relief`.
+    ///
+    /// The slopes add in variance to the microfacets' own: GGX's alpha
+    /// squared is about twice the slope variance, as Beckmann's is, so
+    /// `alpha^2 + 2 * sigma^2`. The rig's relief scales the slopes as it
+    /// scales every height the deferred pass differences.
+    ///
+    /// Must match `textured` in `fairlightui-gpu`'s shaders.
+    pub fn fold(&self, roughness: f32, fine: f32, unit: f32, rig_relief: f32) -> f32 {
+        let h = self.relief * unit * rig_relief;
+        let a = roughness * roughness;
+        (a * a + 2.0 * fine * h * h).sqrt().sqrt()
     }
 }
 
@@ -166,33 +200,115 @@ pub fn radial_cells(stretch: f32) -> f32 {
     (RADIAL_CELLS / stretch.max(1.0)).round().max(1.0)
 }
 
-/// Octaves of [`gradient_noise`] at `q`, faded by size, as `[tone, relief]`.
+/// The root mean square of [`gradient_noise`]'s slope, per cell. Measured:
+/// `the_slopes_are_what_the_fold_assumes`.
+pub const NOISE_SLOPE: f32 = 0.71;
+
+/// The dimple's height is the squared distance to the nearest cell point,
+/// less its mean, which is this.
+pub const DIMPLE_MEAN: f32 = 0.22;
+/// Its slope, per cell, as [`NOISE_SLOPE`] is.
+pub const DIMPLE_SLOPE: f32 = 0.94;
+
+/// How wide a pebble's groove is, from where two cells meet to where the
+/// plateau begins, as a fraction of a cell.
+pub const PEBBLE_GROOVE: f32 = 0.3;
+/// The pebble's plateau height, from 0 in a groove to 1, averages this.
+pub const PEBBLE_MEAN: f32 = 0.66;
+/// Brings the pebble's spread to gradient noise's, so a cell octave weighs
+/// what a noise octave does in the sum.
+pub const PEBBLE_SCALE: f32 = 0.45;
+/// Its slope, per cell, scaled, as [`NOISE_SLOPE`] is.
+pub const PEBBLE_SLOPE: f32 = 2.1;
+
+/// Octaves at `q`, faded by size, as `[tone, relief, fine]`; see
+/// [`Texture::field`].
 ///
-/// `cell` is the largest octave's cell across, in device pixels, and
-/// `along` its length the other way, which is infinite except around a
-/// radial grain, where it shrinks toward the centre. An octave fades by the
-/// smaller.
-fn fbm(q: [f32; 2], period: f32, cell: f32, along: f32, detail: f32, seed: u32) -> [f32; 2] {
+/// The largest octave is the pattern's own shape -- noise, or a cell -- and
+/// every finer one is [`gradient_noise`]. `cell` is the largest octave's cell
+/// across, in device pixels, and `along` its length the other way, which is
+/// infinite except around a radial grain, where it shrinks toward the centre.
+/// An octave fades by the smaller, and a pebble's by its groove, which is
+/// what is finest about it.
+fn fbm(pattern: Pattern, q: [f32; 2], period: f32, cell: f32, along: f32, detail: f32, seed: u32) -> [f32; 3] {
     let mut amp = 1.0;
     let mut norm = 0.0;
     let mut tone = 0.0;
     let mut relief = 0.0;
+    let mut fine = 0.0;
     let mut scale = 1.0;
     for i in 0..OCTAVES {
+        let (finest, slope) = match (i, pattern) {
+            (0, Pattern::Dimples) => (1.0, DIMPLE_SLOPE),
+            (0, Pattern::Pebbles) => (2.0 * PEBBLE_GROOVE, PEBBLE_SLOPE),
+            _ => (1.0, NOISE_SLOPE),
+        };
         let size = (cell / scale).min(along / scale);
-        let wt = (size / TONE_FINEST - 1.0).clamp(0.0, 1.0);
-        let wr = (size / RELIEF_FINEST - 1.0).clamp(0.0, 1.0);
+        let wt = (size * finest / TONE_FINEST - 1.0).clamp(0.0, 1.0);
+        let wr = (size * finest / RELIEF_FINEST - 1.0).clamp(0.0, 1.0);
         norm += amp;
         if wt > 0.0 {
-            let n = gradient_noise([q[0] * scale, q[1] * scale], period * scale, seed.wrapping_add(i));
+            let at = [q[0] * scale, q[1] * scale];
+            let n = match (i, pattern) {
+                (0, Pattern::Dimples) => {
+                    let w = cells(at, seed);
+                    w[0] * w[0] - DIMPLE_MEAN
+                }
+                (0, Pattern::Pebbles) => {
+                    let w = cells(at, seed);
+                    (smoothstep(PEBBLE_GROOVE, w[1] - w[0]) - PEBBLE_MEAN) * PEBBLE_SCALE
+                }
+                _ => gradient_noise(at, period * scale, seed.wrapping_add(i)),
+            };
             tone += amp * wt * n;
             relief += amp * wr * n;
         }
+        // The slope this octave would have had, in the part of it not drawn.
+        let missing = (1.0 - wr) * amp * slope / size;
+        fine += missing * missing;
         amp *= detail;
         scale *= 2.0;
     }
     let k = NOISE_GAIN / norm;
-    [tone * k, relief * k]
+    [tone * k, relief * k, fine * k * k]
+}
+
+/// Hermite's step from 0 at 0 to 1 at `edge`.
+fn smoothstep(edge: f32, x: f32) -> f32 {
+    let t = (x / edge).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Worley's cells: the distances from `q` to the nearest and second-nearest
+/// of one point scattered in each unit cell, searched over the nine cells
+/// about `q`'s.
+///
+/// Nine rather than the twenty-five that would make the second distance
+/// exact: it is wrong only where a cell's point sits in a far corner, where
+/// it makes a groove a little wider, and the shader pays for every cell.
+pub fn cells(q: [f32; 2], seed: u32) -> [f32; 2] {
+    let ix = q[0].floor() as i32;
+    let iy = q[1].floor() as i32;
+    let f = [q[0] - ix as f32, q[1] - iy as f32];
+    let s = pcg(seed);
+    let mut d1 = 8.0f32;
+    let mut d2 = 8.0f32;
+    for dy in -1..=1 {
+        let row = pcg((iy.wrapping_add(dy) as u32).wrapping_add(s));
+        for dx in -1..=1 {
+            let h = pcg((ix.wrapping_add(dx) as u32).wrapping_add(row));
+            let px = dx as f32 + (h & 0xffff) as f32 / 65536.0 - f[0];
+            let py = dy as f32 + (h >> 16) as f32 / 65536.0 - f[1];
+            let d = px * px + py * py;
+            if d < d1 {
+                d2 = d1;
+                d1 = d;
+            } else if d < d2 {
+                d2 = d;
+            }
+        }
+    }
+    [d1.sqrt(), d2.sqrt()]
 }
 
 /// Gradient noise on the unit lattice, about -0.7 to 0.7. Periodic in y with
@@ -268,7 +384,7 @@ mod tests {
         // whose mean is not zero would change the colour as well as varying
         // it.
         for grain in [Grain::Linear(0.3), Grain::Radial] {
-            for pattern in [Pattern::Noise, Pattern::Streaks] {
+            for pattern in [Pattern::Noise, Pattern::Streaks, Pattern::Dimples, Pattern::Pebbles] {
                 let t = Texture { pattern, ..noise(6.0) };
                 let (mean, sd) = stats(&t, grain, 1.0, 256);
                 assert!(mean.abs() < 0.05, "{pattern:?} on {grain:?} averaged {mean}");
@@ -300,6 +416,80 @@ mod tests {
         let between = Texture { relief: 1.0, ..noise(RELIEF_FINEST) };
         let f = between.field(Grain::Linear(0.0), [10.3, 4.7], [0.0; 2], 1.0);
         assert!(f[0] != 0.0 && f[1] == 0.0, "{f:?}");
+    }
+
+    #[test]
+    fn relief_too_fine_to_draw_is_roughness_instead() {
+        let t = |scale| Texture { relief: 0.5, ..noise(scale) };
+        let rough = |scale: f32, unit| {
+            let t = t(scale);
+            let f = t.field(Grain::Linear(0.0), [10.3, 4.7], [0.0; 2], unit);
+            t.fold(0.3, f[2], unit, 1.0)
+        };
+        // Some of the finest octaves are always past the cut-off, so a
+        // texture with relief is never quite as glossy as without it; the
+        // smaller it is drawn, the more of it is roughness.
+        assert!(rough(32.0, 1.0) > 0.3);
+        assert!(rough(1.0, 1.0) > rough(4.0, 1.0) && rough(4.0, 1.0) > rough(32.0, 1.0));
+        // Zoom in and detail moves out of the roughness into the picture.
+        assert!(rough(4.0, 4.0) < rough(4.0, 1.0));
+        // And no relief is no roughness, however fine.
+        let flat = noise(1.0);
+        let f = flat.field(Grain::Linear(0.0), [10.3, 4.7], [0.0; 2], 1.0);
+        assert!((flat.fold(0.3, f[2], 1.0, 1.0) - 0.3).abs() < 1e-6);
+    }
+
+    /// The root mean square slope of `g`, per unit, by central differences.
+    fn slope(g: impl Fn([f32; 2]) -> f32) -> f32 {
+        let (mut sum, n, e) = (0.0f64, 300, 1e-3f32);
+        for y in 0..n {
+            for x in 0..n {
+                let q = [x as f32 * 0.0731 + 0.3, y as f32 * 0.0677 + 0.1];
+                let dx = (g([q[0] + e, q[1]]) - g([q[0] - e, q[1]])) / (2.0 * e);
+                let dy = (g([q[0], q[1] + e]) - g([q[0], q[1] - e])) / (2.0 * e);
+                sum += (dx * dx + dy * dy) as f64;
+            }
+        }
+        (sum / (n * n) as f64).sqrt() as f32
+    }
+
+    #[test]
+    fn the_slopes_are_what_the_fold_assumes() {
+        let near = |got: f32, want: f32| (got - want).abs() < want * 0.1;
+        let noise = slope(|q| gradient_noise(q, 0.0, 3));
+        assert!(near(noise, NOISE_SLOPE), "noise {noise}");
+        let dimple = slope(|q| cells(q, 3)[0].powi(2));
+        assert!(near(dimple, DIMPLE_SLOPE), "dimple {dimple}");
+        let pebble = slope(|q| {
+            let w = cells(q, 3);
+            smoothstep(PEBBLE_GROOVE, w[1] - w[0]) * PEBBLE_SCALE
+        });
+        assert!(near(pebble, PEBBLE_SLOPE), "pebble {pebble}");
+    }
+
+    #[test]
+    fn a_cell_is_a_bowl_or_a_plateau() {
+        // At a cell's point a dimple is at its deepest and a pebble at its
+        // highest; where two cells meet, the reverse.
+        let w = cells([0.5, 0.5], 1);
+        assert!(w[0] < w[1]);
+        let mut centre = [0.0, 0.0];
+        let mut edge = [0.0, 0.0];
+        for i in 0..2000 {
+            let q = [i as f32 * 0.137, i as f32 * 0.071];
+            let w = cells(q, 4);
+            if w[0] < 0.05 {
+                centre = [w[0], w[1]];
+            }
+            if w[1] - w[0] < 0.01 {
+                edge = [w[0], w[1]];
+            }
+        }
+        assert!(centre[0] * centre[0] < edge[0] * edge[0], "a dimple is not deepest at its point");
+        assert!(
+            smoothstep(PEBBLE_GROOVE, centre[1] - centre[0]) > smoothstep(PEBBLE_GROOVE, edge[1] - edge[0]),
+            "a pebble is not highest at its point"
+        );
     }
 
     #[test]
@@ -342,3 +532,4 @@ mod tests {
         assert_ne!(hash(3, 4, 5), hash(4, 3, 5));
     }
 }
+

@@ -52,6 +52,15 @@ materials {
     roughness = 0.6
     texture = noise, texture_scale = 3px, texture_relief = 0.3px, texture_tone = 0.04, texture_gloss = 0.1
   }
+  // Cells: a planished metal's dimples, and a leather's pebbled grain.
+  hammered = {
+    roughness = 0.25, metallic = 1
+    texture = dimples, texture_scale = 12px, texture_relief = 1px, texture_detail = 0.2, texture_gloss = 0.05
+  }
+  leather = {
+    roughness = 0.7
+    texture = pebbles, texture_scale = 7px, texture_relief = 0.6px, texture_tone = 0.06, texture_gloss = 0.15, texture_detail = 0.35
+  }
 }
 
 // Written by the host. What is here is only what it is before the first
@@ -65,7 +74,7 @@ model {
   stop = 0
   // The grain runs round the centre rather than in a direction.
   radial = false
-  // The texture's pattern: 0 none, 1 noise, 2 streaks.
+  // The texture's pattern: 0 none, 1 noise, 2 streaks, 3 dimples, 4 pebbles.
   pattern = 0
   // Every field: its slider, by index into `params`, at 0 to 1, and whether
   // it is on show.
@@ -172,6 +181,12 @@ scene {
                 lib_switch { id = untextured; grow = 1; h = row; slot = model.pattern; value = 0; label = "NONE" }
                 lib_switch { id = noise; grow = 1; h = row; slot = model.pattern; value = 1; label = "NOISE" }
                 lib_switch { id = streaks; grow = 1; h = row; slot = model.pattern; value = 2; label = "STREAKS" }
+              }
+              row {
+                h = row; gap = tight; align = stretch
+
+                lib_switch { id = dimples; grow = 1; h = row; slot = model.pattern; value = 3; label = "DIMPLES" }
+                lib_switch { id = pebbles; grow = 1; h = row; slot = model.pattern; value = 4; label = "PEBBLES" }
               }
             }
 

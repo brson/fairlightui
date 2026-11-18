@@ -3460,6 +3460,34 @@ periodic patterns (knurling, ribs, grilles) with analytic filtering. Noise
 read as a casting rather than as planishing dimples, so the preset is called
 `cast`.
 
+### Cells, and relief too fine to draw is roughness
+
+Two more patterns, `dimples` (`F1^2` of Worley cells: bowls meeting at
+ridges) and `pebbles` (a smoothstep of `F2 - F1`: plateaus parted by
+grooves), each the largest octave with noise over it, centred and scaled by
+measured constants so a cell octave weighs what a noise octave does. A
+pebble's octave fades by its groove, its finest feature. Presets `hammered`
+and `leather`; the editor's pattern switches are two rows.
+
+**The fold.** Octaves faded out for being too fine used to vanish, which made
+a textured surface glossier the smaller it was drawn. Their slope variance is
+now known per octave from measured rms slopes, pinned within 10% by
+`the_slopes_are_what_the_fold_assumes`, and folded into the roughness as
+`alpha^2 + 2 sigma^2`, scaled by the rig's relief. It is not small: 0.6px of
+relief on a 2px noise takes a roughness of 0.4 to 0.76. A flat dielectric's
+face hardly shows a roughness change, so the test of it uses a glossy metal.
+
+**Text** now has its own test, `text_wears_the_texture_a_rect_does`: wholly
+covered glyph pixels match the full-viewport rect's.
+
+**Cost**: a cell octave is a little dearer than a noise octave -- nine cells
+of hashing against four corners. At 12px on a 4K screen-filling dome, noise
+was +5.4 ms and dimples or pebbles +6.0.
+
+**Left**: periodic patterns (knurling, ribs, grilles) with analytic filtering,
+crackle (pebbles with a thin groove, which wants the groove as a field), and a
+per-node seed.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from

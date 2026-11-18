@@ -1901,13 +1901,16 @@ fn grain_of(v: &Value, span: Span) -> Result<Grain, Diag> {
     }
 }
 
-/// `none`, `noise` or `streaks`.
+/// `none`, `noise`, `streaks`, `dimples` or `pebbles`.
 fn pattern_of(v: &Value, span: Span) -> Result<Pattern, Diag> {
     match v {
         Value::Name(n) if &**n == "none" => Ok(Pattern::None),
         Value::Name(n) if &**n == "noise" => Ok(Pattern::Noise),
         Value::Name(n) if &**n == "streaks" => Ok(Pattern::Streaks),
-        _ => Err(Diag::new(span, "`texture` is `none`, `noise` or `streaks`").about("not a pattern")),
+        Value::Name(n) if &**n == "dimples" => Ok(Pattern::Dimples),
+        Value::Name(n) if &**n == "pebbles" => Ok(Pattern::Pebbles),
+        _ => Err(Diag::new(span, "`texture` is `none`, `noise`, `streaks`, `dimples` or `pebbles`")
+            .about("not a pattern")),
     }
 }
 

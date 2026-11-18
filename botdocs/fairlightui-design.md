@@ -426,8 +426,8 @@ pub struct Material {
     pub texture:    Texture,       // procedural variation across the face
 }
 
-// What varies across a surface: a pattern (None, Noise, or Streaks along the
-// grain) at a scale in logical px, scaling the albedo by `tone`, moving the
+// What varies across a surface: a pattern (None, Noise, Streaks along the
+// grain, or the cells Dimples and Pebbles) at a scale in logical px, scaling the albedo by `tone`, moving the
 // roughness by `gloss` and adding `relief` px to the elevation. See
 // `fairlightui_core::texture` and §3.3b.
 pub struct Texture {
@@ -677,13 +677,26 @@ occluded and shadowed like any profile.
   `Streaks` squeezes one axis by `stretch` along the grain: along a linear
   grain's angle, or around a radial grain's centre, where the lattice is made
   periodic in the angle (`RADIAL_CELLS / stretch` cells round, rounded) so it
-  meets itself.
+  meets itself. `Dimples` and `Pebbles` make the largest octave Worley cells
+  (one jittered point per cell, nine cells searched): a dimple is `F1^2`, a
+  bowl meeting its neighbours at ridges; a pebble is a smoothstep of `F2 - F1`
+  over `PEBBLE_GROOVE` of a cell, a plateau parted by grooves. Each is
+  centred and scaled by measured constants to weigh what a noise octave does,
+  and the finer octaves are noise over it. A pebble's octave fades by its
+  groove rather than its cell, since that is its finest feature.
 - **Band-limited by construction.** A UI has no perspective, so an octave's
   size in device pixels is known from the fit. Tone and gloss fade out from a
   2px cell to a 1px one (`TONE_FINEST`); relief from 4px to 2px
   (`RELIEF_FINEST`), since the normal is differenced over two pixels. What is
   finer is not drawn, so a texture never aliases into shimmer, and a scale
   under 1 device pixel is no texture.
+- **What is not drawn becomes roughness.** Each octave's slope is known
+  statistically (`NOISE_SLOPE`, `DIMPLE_SLOPE`, `PEBBLE_SLOPE`, rms per cell,
+  pinned by `the_slopes_are_what_the_fold_assumes`), so the part of the relief
+  faded out is summed as slope variance and folded into the roughness as
+  `alpha^2 + 2 sigma^2` (`Texture::fold`), scaled by the rig's `relief`. Seen
+  small, a textured surface is rougher rather than glossier, and zooming moves
+  detail between the picture and the roughness.
 - **Units.** Its lengths are logical pixels, but the material table is not
   fitted, so `DisplayList::scale` records how much `fitted` scaled the list
   and `Layers` multiplies by it.
@@ -691,10 +704,12 @@ occluded and shadowed like any profile.
   its centre; a glyph's, fill's or stroke's at its command's corner, carried in
   the spare `w` lanes of `surface` and `material`, with the radial centre from
   `grain.zw`. So a pattern moves with what wears it, every glyph of a label
-  shares one, and two identical controls are identical.
+  shares one (`text_wears_the_texture_a_rect_does`), and two identical
+  controls are identical.
 - **Parity.** Integer hash and plain f32 arithmetic on both sides, so
   `the_cpu_preview_predicts_a_textured_surface` compares every pixel of a flat
-  textured rect with `shade_flat` at the field's value there (within 2 levels,
+  textured rect -- every pattern, and the fold -- with `shade_flat` at the
+  field's value there (within 2 levels,
   under 1% of pixels off by more than 1).
 
 **Cost** (Radeon 780M, 3840x2160, a screen-filling dome, 2026-11-18): about
@@ -702,7 +717,9 @@ occluded and shadowed like any profile.
 per octave per 1080p screenful of textured pixels. A 3px texture evaluates two
 octaves; a 24px one all five. Radial streaks cost the same as noise once the
 lattice's wrap was made a compare rather than an integer remainder (which had
-doubled it). Untextured surfaces branch past it on the slot's kind.
+doubled it). A cell octave costs a little more than a noise octave: at 12px,
+4K, noise was +5.4 ms and dimples or pebbles +6.0. Untextured surfaces branch
+past it on the slot's kind.
 
 ### 3.4 Interaction
 

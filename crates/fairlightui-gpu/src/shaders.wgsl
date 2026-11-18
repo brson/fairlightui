@@ -102,13 +102,48 @@ fn gradient_noise(q: vec2<f32>, period: f32, seed: u32) -> f32 {
     return a + (b - a) * u.y;
 }
 
-// The texture's two fields at `p`, device pixels from the surface's anchor:
-// what scales the tone and gloss, and what scales the relief. See
-// `Texture::field` in fairlightui-core, which this must match.
+// Worley's cells: the distances to the nearest and second-nearest of one
+// point scattered in each unit cell, over the nine cells about `q`'s. See
+// `cells` in fairlightui-core.
+fn cells(q: vec2<f32>, seed: u32) -> vec2<f32> {
+    let ix = i32(floor(q.x));
+    let iy = i32(floor(q.y));
+    let f = q - vec2<f32>(f32(ix), f32(iy));
+    let s = pcg(seed);
+    var d1 = 8.0;
+    var d2 = 8.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        let row = pcg(bitcast<u32>(iy + dy) + s);
+        for (var dx = -1; dx <= 1; dx++) {
+            let h = pcg(bitcast<u32>(ix + dx) + row);
+            let px = f32(dx) + f32(h & 0xffffu) / 65536.0 - f.x;
+            let py = f32(dy) + f32(h >> 16u) / 65536.0 - f.y;
+            let d = px * px + py * py;
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+            } else if (d < d2) {
+                d2 = d;
+            }
+        }
+    }
+    return vec2<f32>(sqrt(d1), sqrt(d2));
+}
+
+// Hermite's step from 0 at 0 to 1 at `edge`, as fairlightui-core's.
+fn step_to(edge: f32, x: f32) -> f32 {
+    let t = clamp(x / edge, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The texture's fields at `p`, device pixels from the surface's anchor: what
+// scales the tone and gloss, what scales the relief, and the slope variance
+// of the relief too fine to draw. See `Texture::field` in fairlightui-core,
+// which this must match.
 //
 // `t1` and `t2` are the slot's texture rows; `angle` is a linear grain's
 // direction and `centre` where a radial one turns about, from the anchor.
-fn texture_field(t1: vec4<f32>, t2: vec4<f32>, p: vec2<f32>, centre: vec2<f32>, angle: f32) -> vec2<f32> {
+fn texture_field(t1: vec4<f32>, t2: vec4<f32>, p: vec2<f32>, centre: vec2<f32>, angle: f32) -> vec3<f32> {
     let kind = u32(t1.x + 0.5);
     let cell = t1.y;
     var q = p / cell;
@@ -134,21 +169,46 @@ fn texture_field(t1: vec4<f32>, t2: vec4<f32>, p: vec2<f32>, centre: vec2<f32>, 
     var norm = 0.0;
     var tone = 0.0;
     var relief = 0.0;
+    var fine = 0.0;
     var scale = 1.0;
     for (var i = 0u; i < TEXTURE_OCTAVES; i++) {
+        // The largest octave is the pattern's own shape, and a pebble's
+        // fades by its groove, which is what is finest about it.
+        var finest = 1.0;
+        var slope = NOISE_SLOPE;
+        if (i == 0u && kind == 4u) {
+            slope = DIMPLE_SLOPE;
+        } else if (i == 0u && kind == 5u) {
+            finest = 2.0 * PEBBLE_GROOVE;
+            slope = PEBBLE_SLOPE;
+        }
         let size = min(cell / scale, along / scale);
-        let wt = clamp(size / TONE_FINEST - 1.0, 0.0, 1.0);
-        let wr = clamp(size / RELIEF_FINEST - 1.0, 0.0, 1.0);
+        let wt = clamp(size * finest / TONE_FINEST - 1.0, 0.0, 1.0);
+        let wr = clamp(size * finest / RELIEF_FINEST - 1.0, 0.0, 1.0);
         norm += amp;
         if (wt > 0.0) {
-            let n = gradient_noise(q * scale, period * scale, seed + i);
+            let at = q * scale;
+            var n: f32;
+            if (i == 0u && kind == 4u) {
+                let w = cells(at, seed);
+                n = w.x * w.x - DIMPLE_MEAN;
+            } else if (i == 0u && kind == 5u) {
+                let w = cells(at, seed);
+                n = (step_to(PEBBLE_GROOVE, w.y - w.x) - PEBBLE_MEAN) * PEBBLE_SCALE;
+            } else {
+                n = gradient_noise(at, period * scale, seed + i);
+            }
             tone += amp * wt * n;
             relief += amp * wr * n;
         }
+        // The slope this octave would have had, in the part of it not drawn.
+        let missing = (1.0 - wr) * amp * slope / size;
+        fine += missing * missing;
         amp *= t2.z;
         scale *= 2.0;
     }
-    return vec2<f32>(tone, relief) * (NOISE_GAIN / norm);
+    let k = NOISE_GAIN / norm;
+    return vec3<f32>(tone * k, relief * k, fine * k * k);
 }
 
 // `textured` for a glyph, fill or stroke, whose texture is anchored at its
@@ -160,8 +220,9 @@ fn anchored(slot: f32, albedo: vec3<f32>, surface: vec4<f32>, anchor_y: f32, scr
 }
 
 // A surface with its slot's texture laid over it: the albedo scaled by the
-// tone, the roughness moved by the gloss, and the relief added to the height,
-// which the deferred pass turns into a normal like any other.
+// tone, the roughness moved by the gloss and roughened by the relief too fine
+// to draw, and the relief added to the height, which the deferred pass turns
+// into a normal like any other.
 fn textured(slot: f32, s: Surface, p: vec2<f32>, centre: vec2<f32>, angle: f32) -> Surface {
     let row = 3u * u32(slot + 0.5);
     let t1 = layer_table[row + 1u];
@@ -172,7 +233,14 @@ fn textured(slot: f32, s: Surface, p: vec2<f32>, centre: vec2<f32>, angle: f32) 
     let f = texture_field(t1, t2, p, centre, angle);
     var out = s;
     out.albedo = s.albedo * max(1.0 + t1.w * f.x, 0.0);
-    out.roughness = clamp(s.roughness + t2.x * f.x, 0.0, 1.0);
+    // The gloss moves the roughness, and then the relief too fine to draw is
+    // folded into it, as `Texture::fold` does: alpha squared gains twice the
+    // slope variance, the slopes scaled by the rig's relief as every height
+    // the deferred pass differences is.
+    let rough = clamp(s.roughness + t2.x * f.x, 0.0, 1.0);
+    let h = t1.z * globals.relief;
+    let a = rough * rough;
+    out.roughness = sqrt(sqrt(a * a + 2.0 * f.z * h * h));
     out.elevation = s.elevation + t1.z * f.y;
     return out;
 }

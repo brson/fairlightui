@@ -375,7 +375,8 @@ materials {
   haze over the whole face at 0.8. `{ roughness = 0.8, sheen = 0.6 }` on a
   dark grey is soft-touch rubber; on the shallow domes a UI draws, the rim is
   the last few pixels, so a sheen reads best on a knob or a deep bevel.
-- **`texture`** — a pattern across the face, `noise` or `streaks`, with
+- **`texture`** — a pattern across the face, `noise`, `streaks`, `dimples`
+  (a planishing hammer's bowls) or `pebbles` (leather's plateaus and grooves), with
   `texture_scale` (the largest features, a length, 4px unless said) and three
   amounts: `texture_tone` scales the albedo by about that fraction either way,
   `texture_gloss` moves the roughness, and `texture_relief` is a height, which
@@ -385,10 +386,14 @@ materials {
   grain gives brushing lines and a radial one a lathe's rings; give a brushed
   or turned metal both, since the anisotropy shapes the highlight and only the
   texture shows the marks. `texture_detail` (0.5) is how much each finer
-  octave adds, and `texture_seed` picks another variant. Nothing finer than
+  octave adds, and `texture_seed` picks another variant; give dimples a low
+  detail (0.2) for clean bowls. Cells want a larger scale than noise: 12px of
+  1px relief is a hammered panel, 7px of 0.6px a leather. Nothing finer than
   about a pixel is drawn, and relief finer than about 2px is not either, so
   the smallest texture that shows is set by the screen, and a zoomed UI shows
-  more of the texture's detail rather than a magnified copy.
+  more of the texture's detail rather than a magnified copy. The relief that
+  is not drawn makes the surface rougher instead, so a small texture with
+  relief is a satin version of its material rather than the material.
 
 Emission is *not* here. A material describes how a surface responds to light
 that arrives; emission is light it makes. The two sit side by side in a finish

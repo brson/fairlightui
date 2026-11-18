@@ -120,6 +120,9 @@ const HAMMERED: MaterialId = MaterialId(17);
 const TOO_FINE: MaterialId = MaterialId(18);
 /// The noise at half its cell, for drawing at twice the fit.
 const NOISY_HALF: MaterialId = MaterialId(19);
+/// The two cell patterns, toned like the noise.
+const DIMPLED: MaterialId = MaterialId(20);
+const PEBBLED: MaterialId = MaterialId(21);
 
 fn materials() -> MaterialTable {
     let mut t = MaterialTable::new();
@@ -167,15 +170,20 @@ fn materials() -> MaterialTable {
     assert_eq!(t.push(toned(Pattern::Noise, 6.0, Grain::Linear(0.0))), NOISY);
     assert_eq!(t.push(toned(Pattern::Streaks, 3.0, Grain::Linear(0.52))), STREAKED);
     assert_eq!(t.push(toned(Pattern::Streaks, 3.0, Grain::Radial)), RINGED);
+    // A glossy metal, whose flat face shows a change of roughness; a
+    // dielectric's barely does.
     let raised = |scale| Material {
         name: "raised".into(),
-        roughness: 0.4,
+        roughness: 0.2,
+        metallic: 1.0,
         texture: Texture { pattern: Pattern::Noise, scale, relief: 0.6, ..Default::default() },
         ..Default::default()
     };
     assert_eq!(t.push(raised(6.0)), HAMMERED);
     assert_eq!(t.push(raised(fairlightui_core::texture::RELIEF_FINEST)), TOO_FINE);
     assert_eq!(t.push(toned(Pattern::Noise, 3.0, Grain::Linear(0.0))), NOISY_HALF);
+    assert_eq!(t.push(toned(Pattern::Dimples, 10.0, Grain::Linear(0.0))), DIMPLED);
+    assert_eq!(t.push(toned(Pattern::Pebbles, 10.0, Grain::Linear(0.0))), PEBBLED);
     t
 }
 
@@ -3557,20 +3565,26 @@ fn the_cpu_preview_predicts_a_textured_surface() {
     // field at its centre. That holds the shader's noise to the core's --
     // the hash, the lattice, the octaves, the fade and the grain's frame --
     // which a picture that merely varied would not.
+    //
+    // `TOO_FINE` is relief and nothing else, all of it too fine to draw, so
+    // its face is flat and what the preview predicts is the roughness the
+    // relief was folded into.
     gpu_test!(r, {
         let mats = materials();
         let colour = Color::hex(0x8a7a6a);
-        for id in [NOISY, STREAKED, RINGED] {
+        for id in [NOISY, STREAKED, RINGED, DIMPLED, PEBBLED, TOO_FINE] {
             let m = mats.get(id);
             let img = shot(&mut r, &one_rect(Finish::new(colour).with_material(id), Relief::FLAT), OutputTransform::Sdr);
             let (mut worst, mut off, mut lo, mut hi) = (0, 0, 255u8, 0u8);
             for y in 0..H {
                 for x in 0..W {
                     let p = [x as f32 + 0.5, y as f32 + 0.5];
-                    let n = m.texture.field(m.grain, p, [W as f32 * 0.5, H as f32 * 0.5], 1.0)[0];
+                    let f = m.texture.field(m.grain, p, [W as f32 * 0.5, H as f32 * 0.5], 1.0);
+                    let n = f[0];
                     let k = (1.0 + m.texture.tone * n).max(0.0);
                     let albedo = Color { r: colour.r * k, g: colour.g * k, b: colour.b * k, ..colour };
                     let rough = (m.roughness + m.texture.gloss * n).clamp(0.0, 1.0);
+                    let rough = m.texture.fold(rough, f[2], 1.0, RIG.relief);
                     let at = Material { roughness: rough, ..m.clone() };
                     let cpu = OutputTransform::Sdr.apply(shade_flat(albedo, &at, Color::BLACK, &RIG)).to_srgb8();
                     let gpu = img.pixel(x, y);
@@ -3581,7 +3595,13 @@ fn the_cpu_preview_predicts_a_textured_surface() {
                 }
             }
             assert!(worst <= 2 && off < (W * H) as usize / 100, "{id:?}: {off} pixels off by more than one, the worst by {worst}");
-            assert!(hi - lo > 10, "{id:?} hardly varied: {lo} to {hi}");
+            if id == TOO_FINE {
+                let plain = Material { roughness: m.roughness, ..Default::default() };
+                let smooth = OutputTransform::Sdr.apply(shade_flat(colour, &plain, Color::BLACK, &RIG)).to_srgb8();
+                assert!(diff(smooth, img.pixel(W / 2, H / 2)) > 2, "the folded relief changed nothing: {smooth:?} {:?}", img.pixel(W / 2, H / 2));
+            } else {
+                assert!(hi - lo > 10, "{id:?} hardly varied: {lo} to {hi}");
+            }
         }
     });
 }
@@ -3641,7 +3661,8 @@ fn a_path_wears_the_texture_a_rect_does() {
 fn relief_is_lit_and_relief_too_fine_to_show_is_not_drawn() {
     // Relief is height, so on a flat face it is the only thing that varies:
     // the tone and gloss are zero. And a pattern no coarser than the relief's
-    // cut-off has no octave left to give, and draws the plain surface.
+    // cut-off has no octave left to draw: its face is uniform, and only
+    // rougher, which `the_cpu_preview_predicts_a_textured_surface` holds.
     gpu_test!(r, {
         let colour = Color::hex(0x8a7a6a);
         let at = |r: &mut Renderer, id| shot(r, &one_rect(Finish::new(colour).with_material(id), Relief::FLAT), OutputTransform::Sdr);
@@ -3662,5 +3683,54 @@ fn relief_is_lit_and_relief_too_fine_to_show_is_not_drawn() {
         let f = inner(&fine);
         let (lo, hi) = (f.iter().min().unwrap(), f.iter().max().unwrap());
         assert!(hi == lo, "relief too fine to show moved the face by {lo} to {hi}");
+    });
+}
+
+#[test]
+fn text_wears_the_texture_a_rect_does() {
+    // A label is anchored at its command's corner, which for text filling
+    // the viewport is the full-viewport rect's corner too, so wherever a
+    // glyph covers a pixel wholly the two are the same pixel. Holds the
+    // anchor that rides in the spare lanes of a glyph's instance.
+    gpu_test!(r, {
+        let Some((mut list, atlas)) = text_scene("HM", 44.0) else {
+            eprintln!("no font; skipping");
+            return;
+        };
+        let colour = Color::hex(0xf0f0f0);
+        for cmd in &mut list.cmds {
+            if let Cmd::Text { finish, .. } = cmd {
+                finish.material = NOISY;
+            }
+        }
+        let mats = materials();
+        let frame = Frame {
+            display: &list,
+            materials: &mats,
+            lighting: RIG,
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: 1.0,
+            glyphs: &atlas,
+        };
+        let text = r.render_to_image(&frame, W, H);
+        let rect = shot(&mut r, &one_rect(Finish::new(colour).with_material(NOISY), Relief::FLAT), OutputTransform::Sdr);
+        // Wholly covered, and so are its neighbours, so the normal there is
+        // the face's and not an outline's.
+        let solid = |x: u32, y: u32| (x - 1..=x + 1).all(|i| (y - 1..=y + 1).all(|j| text.pixel(i, j)[3] == 255));
+        let mut compared = 0;
+        let mut seen = std::collections::BTreeSet::new();
+        for y in 1..H - 1 {
+            for x in 1..W - 1 {
+                if solid(x, y) {
+                    let d = diff(text.pixel(x, y), rect.pixel(x, y));
+                    assert!(d <= 1, "({x}, {y}) differs by {d}");
+                    seen.insert(text.pixel(x, y)[0]);
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 50, "only {compared} pixels were inside the glyphs");
+        assert!(seen.len() > 5, "the text was not textured: {seen:?}");
     });
 }

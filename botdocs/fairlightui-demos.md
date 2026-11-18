@@ -115,7 +115,8 @@ Six worked examples:
   edited and zooms with the swatch. Five pages: ALBEDO, MATERIAL, LAYERS (coat and sheen), TEXTURE (the
   pattern, its scale, relief, tone, gloss, stretch, detail and seed) and
   EMISSION. Presets include `brushed` and `turned` with tool-mark streaks,
-  `cast` and `powder` with relief, `velvet`, `soft_touch` and the coats.
+  `cast` and `powder` with relief, `hammered` (dimples) and `leather`
+  (pebbles), `velvet`, `soft_touch` and the coats.
   `FINISH_PAGE=3` and `FINISH_PRESET=turned` set the starting state for
   `--png`. Its unit tests
   run with the suite.
