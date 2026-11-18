@@ -23,8 +23,15 @@ materials {
 
   // Presets beside the prelude's four. Every material in the table but
   // `edited` is offered as one, so a line here is a new button.
-  brushed = { roughness = 0.35, metallic = 1, anisotropy = 0.7, grain = linear(0deg) }
-  turned = { roughness = 0.3, metallic = 1, anisotropy = 0.6, grain = radial }
+  // Brushed and turned show their tool marks as streaks along the grain.
+  brushed = {
+    roughness = 0.35, metallic = 1, anisotropy = 0.7, grain = linear(0deg)
+    texture = streaks, texture_scale = 3px, texture_tone = 0.08, texture_gloss = 0.1, texture_stretch = 40
+  }
+  turned = {
+    roughness = 0.3, metallic = 1, anisotropy = 0.6, grain = radial
+    texture = streaks, texture_scale = 2px, texture_tone = 0.08, texture_gloss = 0.1, texture_stretch = 24
+  }
   lacquer = { roughness = 0.08, specular = 0.85 }
   rubber = { roughness = 0.92, specular = 0.35 }
   // A matte paint under a gloss coat, the same under a satin one, and a
@@ -35,12 +42,22 @@ materials {
   // Fibres: a short pile, and the soft-touch coating of a hardware knob.
   velvet = { roughness = 0.9, sheen = 1, sheen_roughness = 0.4 }
   soft_touch = { roughness = 0.8, sheen = 0.6, sheen_roughness = 0.5 }
+  // Textures with relief: the lumpy skin of a sand casting, and the fine
+  // orange peel of a powder coat.
+  cast = {
+    roughness = 0.45, metallic = 1
+    texture = noise, texture_scale = 8px, texture_relief = 0.6px, texture_detail = 0.45, texture_tone = 0.04, texture_gloss = 0.08
+  }
+  powder = {
+    roughness = 0.6
+    texture = noise, texture_scale = 3px, texture_relief = 0.3px, texture_tone = 0.04, texture_gloss = 0.1
+  }
 }
 
 // Written by the host. What is here is only what it is before the first
 // frame, which is also what opening this file on its own shows.
 model {
-  // Which page: 0 albedo, 1 material, 2 layers, 3 emission.
+  // Which page: 0 albedo, 1 material, 2 layers, 3 texture, 4 emission.
   page = 0
   // The albedo is a gradient rather than one colour, and which of its two
   // stops the colour sliders show.
@@ -48,6 +65,8 @@ model {
   stop = 0
   // The grain runs round the centre rather than in a direction.
   radial = false
+  // The texture's pattern: 0 none, 1 noise, 2 streaks.
+  pattern = 0
   // Every field: its slider, by index into `params`, at 0 to 1, and whether
   // it is on show.
   params = [{ label = "HUE", unit = "deg", lo = 0, hi = 360, page = 0 }]
@@ -74,7 +93,7 @@ let tight = 3px
 let row = 18px
 let label = 7px
 let side = 256px
-let pages = ["ALBEDO", "MATERIAL", "LAYERS", "EMISSION"]
+let pages = ["ALBEDO", "MATERIAL", "LAYERS", "TEXTURE", "EMISSION"]
 
 // The ring as four cubics in the path's unit box, inset by half the stroke.
 let ring = "M 0.5,0.06 C 0.743,0.06 0.94,0.257 0.94,0.5 C 0.94,0.743 0.743,0.94 0.5,0.94 C 0.257,0.94 0.06,0.743 0.06,0.5 C 0.06,0.257 0.257,0.06 0.5,0.06 Z"
@@ -144,6 +163,15 @@ scene {
 
                 lib_switch { id = linear; grow = 1; h = row; slot = model.radial; value = false; label = "LINEAR GRAIN" }
                 lib_switch { id = radial; grow = 1; h = row; slot = model.radial; value = true; label = "RADIAL GRAIN" }
+              }
+            }
+            if model.page == 3 {
+              row {
+                h = row; gap = tight; align = stretch
+
+                lib_switch { id = untextured; grow = 1; h = row; slot = model.pattern; value = 0; label = "NONE" }
+                lib_switch { id = noise; grow = 1; h = row; slot = model.pattern; value = 1; label = "NOISE" }
+                lib_switch { id = streaks; grow = 1; h = row; slot = model.pattern; value = 2; label = "STREAKS" }
               }
             }
 

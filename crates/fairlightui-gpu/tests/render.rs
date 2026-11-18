@@ -7,6 +7,7 @@
 use fairlightui_core::prelude::*;
 use fairlightui_core::output::{ootf, OOTF_UNITY};
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
+use fairlightui_core::texture::{Pattern, Texture};
 use fairlightui_gpu::{Frame, Image, Renderer};
 
 const W: u32 = 64;
@@ -108,6 +109,17 @@ const FROSTED_COAT: MaterialId = MaterialId(11);
 /// A dark cloth with a full sheen, and the same cloth without it.
 const VELVET: MaterialId = MaterialId(12);
 const CLOTH: MaterialId = MaterialId(13);
+/// Textures with no relief, which the CPU preview can predict pixel by pixel:
+/// a noise, a brushing at 30 degrees and a turning, each varying the tone and
+/// the gloss.
+const NOISY: MaterialId = MaterialId(14);
+const STREAKED: MaterialId = MaterialId(15);
+const RINGED: MaterialId = MaterialId(16);
+/// Relief alone, at a scale it shows at and at one too fine to.
+const HAMMERED: MaterialId = MaterialId(17);
+const TOO_FINE: MaterialId = MaterialId(18);
+/// The noise at half its cell, for drawing at twice the fit.
+const NOISY_HALF: MaterialId = MaterialId(19);
 
 fn materials() -> MaterialTable {
     let mut t = MaterialTable::new();
@@ -145,6 +157,25 @@ fn materials() -> MaterialTable {
         VELVET
     );
     assert_eq!(t.push(Material { name: "cloth".into(), sheen: 0.0, ..t.get(VELVET).clone() }), CLOTH);
+    let toned = |pattern, scale, grain| Material {
+        name: "toned".into(),
+        roughness: 0.4,
+        grain,
+        texture: Texture { pattern, scale, tone: 0.3, gloss: 0.3, stretch: 10.0, ..Default::default() },
+        ..Default::default()
+    };
+    assert_eq!(t.push(toned(Pattern::Noise, 6.0, Grain::Linear(0.0))), NOISY);
+    assert_eq!(t.push(toned(Pattern::Streaks, 3.0, Grain::Linear(0.52))), STREAKED);
+    assert_eq!(t.push(toned(Pattern::Streaks, 3.0, Grain::Radial)), RINGED);
+    let raised = |scale| Material {
+        name: "raised".into(),
+        roughness: 0.4,
+        texture: Texture { pattern: Pattern::Noise, scale, relief: 0.6, ..Default::default() },
+        ..Default::default()
+    };
+    assert_eq!(t.push(raised(6.0)), HAMMERED);
+    assert_eq!(t.push(raised(fairlightui_core::texture::RELIEF_FINEST)), TOO_FINE);
+    assert_eq!(t.push(toned(Pattern::Noise, 3.0, Grain::Linear(0.0))), NOISY_HALF);
     t
 }
 
@@ -3516,5 +3547,120 @@ fn pixel_mode_gives_each_pixel_the_one_to_one_texel_under_its_centre() {
                 }
             }
         }
+    });
+}
+
+#[test]
+fn the_cpu_preview_predicts_a_textured_surface() {
+    // On a flat face every pixel is the flat case with its own albedo and
+    // roughness, so the preview can say what each one is from the texture's
+    // field at its centre. That holds the shader's noise to the core's --
+    // the hash, the lattice, the octaves, the fade and the grain's frame --
+    // which a picture that merely varied would not.
+    gpu_test!(r, {
+        let mats = materials();
+        let colour = Color::hex(0x8a7a6a);
+        for id in [NOISY, STREAKED, RINGED] {
+            let m = mats.get(id);
+            let img = shot(&mut r, &one_rect(Finish::new(colour).with_material(id), Relief::FLAT), OutputTransform::Sdr);
+            let (mut worst, mut off, mut lo, mut hi) = (0, 0, 255u8, 0u8);
+            for y in 0..H {
+                for x in 0..W {
+                    let p = [x as f32 + 0.5, y as f32 + 0.5];
+                    let n = m.texture.field(m.grain, p, [W as f32 * 0.5, H as f32 * 0.5], 1.0)[0];
+                    let k = (1.0 + m.texture.tone * n).max(0.0);
+                    let albedo = Color { r: colour.r * k, g: colour.g * k, b: colour.b * k, ..colour };
+                    let rough = (m.roughness + m.texture.gloss * n).clamp(0.0, 1.0);
+                    let at = Material { roughness: rough, ..m.clone() };
+                    let cpu = OutputTransform::Sdr.apply(shade_flat(albedo, &at, Color::BLACK, &RIG)).to_srgb8();
+                    let gpu = img.pixel(x, y);
+                    worst = worst.max(diff(cpu, gpu));
+                    off += usize::from(diff(cpu, gpu) > 1);
+                    lo = lo.min(gpu[0]);
+                    hi = hi.max(gpu[0]);
+                }
+            }
+            assert!(worst <= 2 && off < (W * H) as usize / 100, "{id:?}: {off} pixels off by more than one, the worst by {worst}");
+            assert!(hi - lo > 10, "{id:?} hardly varied: {lo} to {hi}");
+        }
+    });
+}
+
+#[test]
+fn a_texture_is_measured_in_logical_pixels() {
+    // A cell of 3 at twice the fit is a cell of 6 at none, so the two are
+    // the same picture: the renderer has scaled the texture by the fit, as
+    // it scales every other length.
+    gpu_test!(r, {
+        let colour = Color::hex(0x8a7a6a);
+        let whole = shot(&mut r, &one_rect(Finish::new(colour).with_material(NOISY), Relief::FLAT), OutputTransform::Sdr);
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::fill(Style::inset_fill(0.0), Finish::new(colour).with_material(NOISY_HALF)));
+        });
+        let mut m = FixedMetrics::default();
+        let half = Size::new(W as f32 / 2.0, H as f32 / 2.0);
+        let l = layout::solve(tree, half, &mut m);
+        let fitted = display::flatten(tree, &l).fitted(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
+        let doubled = shot(&mut r, &fitted, OutputTransform::Sdr);
+        for y in 0..H {
+            for x in 0..W {
+                let d = diff(whole.pixel(x, y), doubled.pixel(x, y));
+                assert!(d <= 1, "({x}, {y}) differs by {d}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_path_wears_the_texture_a_rect_does() {
+    // A fill is anchored at its command's corner, which for a path filling
+    // the viewport is the full-viewport rect's corner too, so inside the
+    // square the two are the same pixels. Holds the anchor that rides in the
+    // spare lanes of a path's instance.
+    gpu_test!(r, {
+        let colour = Color::hex(0x8a7a6a);
+        let rect = shot(&mut r, &one_rect(Finish::new(colour).with_material(NOISY), Relief::FLAT), OutputTransform::Sdr);
+        let mut list = one_fill(&square(true), colour);
+        for cmd in &mut list.cmds {
+            if let Cmd::Path { fill: Some(f), .. } = cmd {
+                f.material = NOISY;
+            }
+        }
+        let fill = shot(&mut r, &list, OutputTransform::Sdr);
+        for y in H / 4 + 1..H * 3 / 4 - 1 {
+            for x in W / 4 + 1..W * 3 / 4 - 1 {
+                let d = diff(rect.pixel(x, y), fill.pixel(x, y));
+                assert!(d <= 1, "({x}, {y}) differs by {d}");
+            }
+        }
+    });
+}
+
+#[test]
+fn relief_is_lit_and_relief_too_fine_to_show_is_not_drawn() {
+    // Relief is height, so on a flat face it is the only thing that varies:
+    // the tone and gloss are zero. And a pattern no coarser than the relief's
+    // cut-off has no octave left to give, and draws the plain surface.
+    gpu_test!(r, {
+        let colour = Color::hex(0x8a7a6a);
+        let at = |r: &mut Renderer, id| shot(r, &one_rect(Finish::new(colour).with_material(id), Relief::FLAT), OutputTransform::Sdr);
+        let (hammered, fine) = (at(&mut r, HAMMERED), at(&mut r, TOO_FINE));
+        // Away from the edges, where the relief's neighbours are off the rect.
+        let inner = |img: &Image| {
+            let mut v: Vec<u8> = Vec::new();
+            for y in 2..H - 2 {
+                for x in 2..W - 2 {
+                    v.push(img.pixel(x, y)[0]);
+                }
+            }
+            v
+        };
+        let h = inner(&hammered);
+        let (lo, hi) = (h.iter().min().unwrap(), h.iter().max().unwrap());
+        assert!(hi - lo > 10, "relief of 0.6px moved the face by {lo} to {hi}");
+        let f = inner(&fine);
+        let (lo, hi) = (f.iter().min().unwrap(), f.iter().max().unwrap());
+        assert!(hi == lo, "relief too fine to show moved the face by {lo} to {hi}");
     });
 }

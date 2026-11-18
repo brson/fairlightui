@@ -785,7 +785,7 @@ Three things follow from the rig moving per frame:
 is not an invitation; §7's line about animation applies to the rig too.
 
 **`materials`** adds to the prelude's table. Each entry is a record of up to
-nine fields:
+seventeen fields:
 
 | field | takes | absent |
 | --- | --- | --- |
@@ -798,6 +798,14 @@ nine fields:
 | `clearcoat_roughness` | a bare number, 0 to 1, the coat's own roughness | `0.08` |
 | `sheen` | a bare number, 0 to 1, fibres over it, brightest at grazing | `0` |
 | `sheen_roughness` | a bare number, 0 to 1, from a thin rim to a haze | `0.5` |
+| `texture` | `none`, `noise` or `streaks` (drawn out along the `grain`) | `none` |
+| `texture_scale` | a length, the largest features' size | `4px` |
+| `texture_relief` | a length, how far the surface rises and falls | `0px` |
+| `texture_tone` | a bare number, how much the albedo varies, as a fraction | `0` |
+| `texture_gloss` | a bare number, how much the roughness varies | `0` |
+| `texture_stretch` | a bare number, a streak's length over its width | `24` |
+| `texture_detail` | a bare number, 0 to 1, each finer octave's share | `0.5` |
+| `texture_seed` | a whole number, which variant | `0` |
 
 ```fui
 materials {
@@ -806,6 +814,11 @@ materials {
   piano_black = { roughness = 0.5, clearcoat = 1 }
   satin_coat = { roughness = 0.7, clearcoat = 1, clearcoat_roughness = 0.35 }
   velvet = { roughness = 0.9, sheen = 1, sheen_roughness = 0.4 }
+  brushed = {
+    roughness = 0.35, metallic = 1, anisotropy = 0.7, grain = linear(0deg)
+    texture = streaks, texture_scale = 3px, texture_tone = 0.08, texture_stretch = 40
+  }
+  cast = { roughness = 0.45, metallic = 1, texture = noise, texture_scale = 8px, texture_relief = 0.6px }
 }
 ```
 

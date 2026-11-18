@@ -3416,6 +3416,50 @@ coated or fuzzed; otherwise both its targets are the zero texel.
 revision before, +0.12 ms median paired difference, and +0.09 ms with the
 sheen code removed -- inside the noise, and none of it the sheen itself.
 
+### Procedural texture: noise and streaks, with relief
+
+`Material` gains a `texture` (`fairlightui_core::texture`): `noise` or
+`streaks` along the grain, with a scale, a relief in pixels, and a tone and a
+gloss that vary the albedo and roughness. Scene format 10, eight `texture_*`
+fields, a TEXTURE page in the finish editor, and `brushed` and `turned` now
+show their tool marks, with `cast` and `powder` for relief. The design is
+§3.3b.
+
+**No new attachment and no new pass.** The main pass's fragment shaders lay
+the texture over the albedo, roughness and elevation they already write; the
+deferred pass's normal comes from the elevation, so relief is lit for free.
+The texture's two rows ride in the per-material lookup table beside the
+coats and sheens, which is now three rows a slot (12 KB of the 16 KB a
+uniform is promised). Glyphs, fills and strokes carry their command's corner
+as the anchor in two lanes that were spare.
+
+**Band-limited by construction**: with no perspective, an octave's size in
+device pixels is known, so octaves finer than a pixel (tone) or two (relief)
+fade out and are skipped rather than aliased. That needed the fit's scale at
+the renderer, which the material table never sees: `DisplayList::scale`.
+
+**Parity**: an integer hash, so the CPU's field and the shader's agree, and
+`the_cpu_preview_predicts_a_textured_surface` compares a flat textured rect
+pixel by pixel. Other new tests: the fit scales a texture
+(`a_texture_is_measured_in_logical_pixels`), a fill wears the rect's pattern,
+and relief too fine to show draws the plain surface.
+
+**Cost**: about 0.25 ms per octave per 1080p screenful of textured pixels on
+the 780M; five octaves on a 4K screen-filling dome were +4.7 ms. The first
+radial version cost twice that, from an integer remainder wrapping the
+lattice, now a compare; hashing the corners' shared steps once took the rest
+from twelve PCG steps to seven.
+
+**Found on the way**: a radial grain on a rect's *border* took its centre from
+the face's grain lanes, which hold it only when the face is radial too, so a
+turned band on a linearly brushed face turned about the screen's corner. It
+is now computed from the rect.
+
+**Not done**, from the proposal: Worley cells (hammered dimples, leather), and
+periodic patterns (knurling, ribs, grilles) with analytic filtering. Noise
+read as a casting rather than as planishing dimples, so the preset is called
+`cast`.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from

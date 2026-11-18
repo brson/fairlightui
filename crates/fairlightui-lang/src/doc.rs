@@ -12,6 +12,7 @@ use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Id, Node, NodeId};
 use fairlightui_core::material::{Grain, Material, MaterialTable};
+use fairlightui_core::texture::Pattern;
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 
@@ -340,7 +341,15 @@ impl Document {
                     }
                     continue;
                 }
-                let x = match rig_number(schema::Want::Ratio, &v, field, p.value.span) {
+                if field == Prop::Texture {
+                    match pattern_of(&v, p.value.span) {
+                        Ok(t) => m.texture.pattern = t,
+                        Err(d) => self.damaged(d, "leaving the material untextured"),
+                    }
+                    continue;
+                }
+                let want = schema::MATERIAL.iter().find(|s| s.name == field).expect("filtered to `schema::MATERIAL` above").want;
+                let x = match rig_number(want, &v, field, p.value.span) {
                     Ok(x) => x,
                     Err(d) => {
                         self.damaged(d, "leaving the field at its default");
@@ -356,6 +365,13 @@ impl Document {
                     Prop::ClearcoatRoughness => m.clearcoat_roughness = x,
                     Prop::Sheen => m.sheen = x,
                     Prop::SheenRoughness => m.sheen_roughness = x,
+                    Prop::TextureScale => m.texture.scale = x,
+                    Prop::TextureRelief => m.texture.relief = x,
+                    Prop::TextureTone => m.texture.tone = x,
+                    Prop::TextureGloss => m.texture.gloss = x,
+                    Prop::TextureStretch => m.texture.stretch = x,
+                    Prop::TextureDetail => m.texture.detail = x,
+                    Prop::TextureSeed => m.texture.seed = x.max(0.0) as u32,
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
@@ -1885,6 +1901,16 @@ fn grain_of(v: &Value, span: Span) -> Result<Grain, Diag> {
     }
 }
 
+/// `none`, `noise` or `streaks`.
+fn pattern_of(v: &Value, span: Span) -> Result<Pattern, Diag> {
+    match v {
+        Value::Name(n) if &**n == "none" => Ok(Pattern::None),
+        Value::Name(n) if &**n == "noise" => Ok(Pattern::Noise),
+        Value::Name(n) if &**n == "streaks" => Ok(Pattern::Streaks),
+        _ => Err(Diag::new(span, "`texture` is `none`, `noise` or `streaks`").about("not a pattern")),
+    }
+}
+
 /// The complaint for a name a material does not have.
 fn unknown_material_field(p: &ast::Prop) -> Diag {
     let names: Vec<&str> = schema::MATERIAL.iter().map(|s| s.name.name()).collect();
@@ -1940,6 +1966,28 @@ mod tests {
         let d = doc("materials { a = { roughness = 0.1 } }\n\
                      materials { b = { roughness = 0.2 } }\nscene { size = (10px,10px) }");
         assert!(d.materials().find("a").is_some() && d.materials().find("b").is_some());
+    }
+
+    #[test]
+    fn a_material_reads_its_texture() {
+        use fairlightui_core::texture::{Pattern, Texture};
+        let d = doc("materials { m = { texture = streaks, texture_scale = 3px, texture_relief = 0.4px,\n\
+                     texture_tone = 0.1, texture_gloss = 0.2, texture_stretch = 40,\n\
+                     texture_detail = 0.7, texture_seed = 9 } }\nscene { size = (10px,10px) }");
+        let m = d.materials().get(d.materials().find("m").unwrap());
+        assert_eq!(
+            m.texture,
+            Texture {
+                pattern: Pattern::Streaks,
+                scale: 3.0,
+                relief: 0.4,
+                tone: 0.1,
+                gloss: 0.2,
+                stretch: 40.0,
+                detail: 0.7,
+                seed: 9,
+            }
+        );
     }
 
     // -- what may read what ------------------------------------------------

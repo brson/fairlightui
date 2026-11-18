@@ -24,14 +24,157 @@
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 
-// The frame's coats and sheens, one per distinct layering: clearcoat, its
-// roughness, sheen, its roughness. An instance carries a slot here for each
-// surface it draws, and what a fragment writes is what it looks up, never the
-// slot, which could not be blended. See `Layers` in lib.rs.
-@group(0) @binding(1) var<uniform> layer_table: array<vec4<f32>, LAYER_SLOTS>;
+// The frame's coats, sheens and textures, one entry per distinct set, three
+// rows each. Row 0 is clearcoat, its roughness, sheen, its roughness; rows 1
+// and 2 are the texture, as `texture_field` reads them. An instance carries a
+// slot here for each surface it draws, and what a fragment writes is what it
+// looks up, never the slot, which could not be blended. See `Layers` and
+// `LayerEntry` in lib.rs.
+@group(0) @binding(1) var<uniform> layer_table: array<vec4<f32>, LAYER_ROWS>;
 
 fn layer(slot: f32) -> vec4<f32> {
-    return layer_table[u32(slot + 0.5)];
+    return layer_table[3u * u32(slot + 0.5)];
+}
+
+// ---------------------------------------------------------------------------
+// Texture. Must match `fairlightui_core::texture`, function for function.
+// ---------------------------------------------------------------------------
+
+// What a texture varies, before and after it has.
+struct Surface {
+    albedo: vec3<f32>,
+    roughness: f32,
+    elevation: f32,
+}
+
+// One step of PCG, as Jarzynski and Olano recommend for hashing on a GPU.
+// Unsigned arithmetic wraps in WGSL, as `wrapping_mul` does on the CPU.
+fn pcg(v: u32) -> u32 {
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+fn lattice_gradient(h: u32) -> vec2<f32> {
+    return vec2<f32>(f32(h & 0xffffu), f32(h >> 16u)) / 32767.5 - 1.0;
+}
+
+// A lattice row, wrapped into `period` when that is positive, as bits.
+//
+// One step rather than a remainder: a radial pattern's rows run from about
+// minus half the period to half, so a row is never a whole period outside
+// it, and an integer division is the dearest thing a fragment could do here.
+// The CPU's `rem_euclid` agrees wherever that holds.
+fn lattice_row(y: i32, period: i32) -> u32 {
+    let below = select(y, y + period, y < 0);
+    let wrapped = select(below, below - period, below >= period);
+    return bitcast<u32>(select(y, wrapped, period > 0));
+}
+
+// Gradient noise on the unit lattice, periodic in y with `period` cells when
+// that is positive. See `gradient_noise` in fairlightui-core.
+fn gradient_noise(q: vec2<f32>, period: f32, seed: u32) -> f32 {
+    let i = floor(q);
+    let f = q - i;
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let ix = i32(i.x);
+    let iy = i32(i.y);
+    let p = i32(period);
+    let x0 = bitcast<u32>(ix);
+    let x1 = bitcast<u32>(ix + 1);
+    let y0 = lattice_row(iy, p);
+    let y1 = lattice_row(iy + 1, p);
+    // `pcg(x + pcg(y + pcg(seed)))` per corner, with what the corners share
+    // hashed once: seven steps of PCG rather than twelve.
+    let s = pcg(seed);
+    let r0 = pcg(y0 + s);
+    let r1 = pcg(y1 + s);
+    let g00 = lattice_gradient(pcg(x0 + r0));
+    let g10 = lattice_gradient(pcg(x1 + r0));
+    let g01 = lattice_gradient(pcg(x0 + r1));
+    let g11 = lattice_gradient(pcg(x1 + r1));
+    let n00 = g00.x * f.x + g00.y * f.y;
+    let n10 = g10.x * (f.x - 1.0) + g10.y * f.y;
+    let n01 = g01.x * f.x + g01.y * (f.y - 1.0);
+    let n11 = g11.x * (f.x - 1.0) + g11.y * (f.y - 1.0);
+    let a = n00 + (n10 - n00) * u.x;
+    let b = n01 + (n11 - n01) * u.x;
+    return a + (b - a) * u.y;
+}
+
+// The texture's two fields at `p`, device pixels from the surface's anchor:
+// what scales the tone and gloss, and what scales the relief. See
+// `Texture::field` in fairlightui-core, which this must match.
+//
+// `t1` and `t2` are the slot's texture rows; `angle` is a linear grain's
+// direction and `centre` where a radial one turns about, from the anchor.
+fn texture_field(t1: vec4<f32>, t2: vec4<f32>, p: vec2<f32>, centre: vec2<f32>, angle: f32) -> vec2<f32> {
+    let kind = u32(t1.x + 0.5);
+    let cell = t1.y;
+    var q = p / cell;
+    var period = 0.0;
+    // Infinite on the CPU. Anything past every cell divides out the same.
+    var along = 1e30;
+    if (kind == 2u) {
+        let s = sin(angle);
+        let c = cos(angle);
+        let a = p.x * c + p.y * s;
+        let x = -p.x * s + p.y * c;
+        q = vec2<f32>(x / cell, a / (cell * t2.y));
+    } else if (kind == 3u) {
+        let o = p - centre;
+        let r = sqrt(o.x * o.x + o.y * o.y);
+        let turn = atan2(o.y, o.x) / (2.0 * PI);
+        q = vec2<f32>(r / cell, turn * t2.y);
+        period = t2.y;
+        along = 2.0 * PI * r / t2.y;
+    }
+    let seed = u32(t2.w + 0.5);
+    var amp = 1.0;
+    var norm = 0.0;
+    var tone = 0.0;
+    var relief = 0.0;
+    var scale = 1.0;
+    for (var i = 0u; i < TEXTURE_OCTAVES; i++) {
+        let size = min(cell / scale, along / scale);
+        let wt = clamp(size / TONE_FINEST - 1.0, 0.0, 1.0);
+        let wr = clamp(size / RELIEF_FINEST - 1.0, 0.0, 1.0);
+        norm += amp;
+        if (wt > 0.0) {
+            let n = gradient_noise(q * scale, period * scale, seed + i);
+            tone += amp * wt * n;
+            relief += amp * wr * n;
+        }
+        amp *= t2.z;
+        scale *= 2.0;
+    }
+    return vec2<f32>(tone, relief) * (NOISE_GAIN / norm);
+}
+
+// `textured` for a glyph, fill or stroke, whose texture is anchored at its
+// command's corner: `surface.w` and `anchor_y` on the instance. A radial
+// grain's centre is in `grain.zw`, and a linear one's angle in `grain.y`.
+fn anchored(slot: f32, albedo: vec3<f32>, surface: vec4<f32>, anchor_y: f32, screen: vec2<f32>, grain: vec4<f32>) -> Surface {
+    let anchor = vec2<f32>(surface.w, anchor_y);
+    return textured(slot, Surface(albedo, surface.y, surface.x), screen - anchor, grain.zw - anchor, grain.y);
+}
+
+// A surface with its slot's texture laid over it: the albedo scaled by the
+// tone, the roughness moved by the gloss, and the relief added to the height,
+// which the deferred pass turns into a normal like any other.
+fn textured(slot: f32, s: Surface, p: vec2<f32>, centre: vec2<f32>, angle: f32) -> Surface {
+    let row = 3u * u32(slot + 0.5);
+    let t1 = layer_table[row + 1u];
+    if (t1.x < 0.5) {
+        return s;
+    }
+    let t2 = layer_table[row + 2u];
+    let f = texture_field(t1, t2, p, centre, angle);
+    var out = s;
+    out.albedo = s.albedo * max(1.0 + t1.w * f.x, 0.0);
+    out.roughness = clamp(s.roughness + t2.x * f.x, 0.0, 1.0);
+    out.elevation = s.elevation + t1.z * f.y;
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -264,8 +407,13 @@ fn unmix3(v: vec3<f32>, coverage: f32, cleared: f32) -> vec3<f32> {
 // Strength and angle are the band's own; the centre a radial grain turns about
 // is the rect's, which both surfaces share. Four varyings for two numbers is
 // what the downlevel limit could not pay for.
+//
+// The centre is worked out from the rect rather than taken from the face's
+// `grain.zw`, which holds it only when the *face* is radial. A turned band on
+// a face brushed straight used to turn about the screen's corner.
 fn border_grain_of(in: RectOut) -> vec4<f32> {
-    return vec4<f32>(in.border_material.w, in.border_emission.w, in.grain.z, in.grain.w);
+    let centre = in.screen - in.local + in.size * 0.5;
+    return vec4<f32>(in.border_material.w, in.border_emission.w, centre);
 }
 
 // Whether this fragment is in the border band rather than on the face.
@@ -353,15 +501,18 @@ fn rect_fs(in: RectOut) -> RectTargets {
     var roughness = in.surface.y;
     var metallic = in.misc.z;
     var specular = in.misc.w;
-    var clearcoat = layer(in.emission.w).x;
+    var slot = in.emission.w;
+    var angle = in.grain.y;
     if (in_border(in, d)) {
         color = in.border_color;
         emission = in.border_emission.rgb;
         roughness = in.border_material.x;
         metallic = in.border_material.y;
         specular = in.border_material.z;
-        clearcoat = layer(in.grad.z).x;
+        slot = in.grad.z;
+        angle = in.border_emission.w;
     }
+    let clearcoat = layer(slot).x;
 
     // Distance inward from the edge, which is what every profile shapes on.
     //
@@ -412,6 +563,10 @@ fn rect_fs(in: RectOut) -> RectTargets {
         elevation = plane + rise * (1.0 - pow(u, n));
     }
 
+    // The texture is anchored at the rect's corner, so it moves with the
+    // rect, and turns about its centre, as a radial grain does.
+    let surface = textured(slot, Surface(color.rgb, roughness, elevation), in.local, half, angle);
+
     // The G-buffer carries *quantities* -- an elevation in pixels, an emission
     // strength, a material index -- not colours, and it is alpha-blended like
     // the albedo target. `ALPHA_BLENDING` computes `src * src.a + dst * (1-a)`,
@@ -424,8 +579,8 @@ fn rect_fs(in: RectOut) -> RectTargets {
     // through the sRGB encode, or above 1.0, the ratio is not a ratio.
     let a = color.a * coverage;
     var out: RectTargets;
-    out.albedo = vec4<f32>(color.rgb, a);
-    out.gbuffer = vec4<f32>(elevation, roughness, in.misc.y, a);
+    out.albedo = vec4<f32>(surface.albedo, a);
+    out.gbuffer = vec4<f32>(surface.elevation, surface.roughness, in.misc.y, a);
     out.material = vec4<f32>(metallic, specular, clearcoat, a);
     out.emission = vec4<f32>(emission, a);
     return out;
@@ -1172,9 +1327,9 @@ struct GlyphInstance {
     @location(1) origin: vec4<f32>,    // pen x, baseline y, font size px, _
     @location(2) range: vec4<f32>,     // first curve, curve count, _, _
     @location(3) color: vec4<f32>,
-    @location(4) surface: vec4<f32>,   // elevation, roughness, dim, unused
+    @location(4) surface: vec4<f32>,   // elevation, roughness, dim, anchor x
     @location(5) clip: vec4<f32>,
-    @location(6) material: vec4<f32>,  // metallic, specular, layers slot, _
+    @location(6) material: vec4<f32>,  // metallic, specular, layers slot, anchor y
     @location(7) grain: vec4<f32>,     // see `grain_vector`
     @location(8) emission: vec4<f32>,  // premultiplied light this makes
 };
@@ -1332,9 +1487,10 @@ fn glyph_grain_fs(in: GlyphOut) -> GrainTargets {
 fn glyph_fs(in: GlyphOut) -> RectTargets {
     let alpha = glyph_alpha(in);
     var out: RectTargets;
-    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    let surface = anchored(in.material.z, in.color.rgb, in.surface, in.material.w, in.screen, in.grain);
+    out.albedo = vec4<f32>(surface.albedo, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
-    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.gbuffer = vec4<f32>(surface.elevation, surface.roughness, in.surface.z, alpha);
     out.material = vec4<f32>(in.material.x, in.material.y, layer(in.material.z).x, alpha);
     out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;
@@ -1360,9 +1516,9 @@ struct StrokeInstance {
     @location(0) rect: vec4<f32>,    // screen quad: x, y, w, h
     @location(1) range: vec4<f32>,   // first segment, segment count, half width, _
     @location(2) color: vec4<f32>,
-    @location(3) surface: vec4<f32>, // elevation, roughness, dim, unused
+    @location(3) surface: vec4<f32>, // elevation, roughness, dim, anchor x
     @location(4) clip: vec4<f32>,
-    @location(5) material: vec4<f32>, // metallic, specular, layers slot, _
+    @location(5) material: vec4<f32>, // metallic, specular, layers slot, anchor y
     @location(6) grain: vec4<f32>,    // see `grain_vector`
     @location(7) emission: vec4<f32>, // premultiplied light this makes
 };
@@ -1502,9 +1658,10 @@ fn fill_grain_fs(in: StrokeOut) -> GrainTargets {
 fn fill_fs(in: StrokeOut) -> RectTargets {
     let alpha = fill_alpha(in);
     var out: RectTargets;
-    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    let surface = anchored(in.material.z, in.color.rgb, in.surface, in.material.w, in.screen, in.grain);
+    out.albedo = vec4<f32>(surface.albedo, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
-    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.gbuffer = vec4<f32>(surface.elevation, surface.roughness, in.surface.z, alpha);
     out.material = vec4<f32>(in.material.x, in.material.y, layer(in.material.z).x, alpha);
     out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;
@@ -1551,9 +1708,10 @@ fn stroke_grain_fs(in: StrokeOut) -> GrainTargets {
 fn stroke_fs(in: StrokeOut) -> RectTargets {
     let alpha = stroke_alpha(in);
     var out: RectTargets;
-    out.albedo = vec4<f32>(in.color.rgb, alpha);
+    let surface = anchored(in.material.z, in.color.rgb, in.surface, in.material.w, in.screen, in.grain);
+    out.albedo = vec4<f32>(surface.albedo, alpha);
     // Straight, not premultiplied: see the note in `rect_fs`.
-    out.gbuffer = vec4<f32>(in.surface.x, in.surface.y, in.surface.z, alpha);
+    out.gbuffer = vec4<f32>(surface.elevation, surface.roughness, in.surface.z, alpha);
     out.material = vec4<f32>(in.material.x, in.material.y, layer(in.material.z).x, alpha);
     out.emission = vec4<f32>(in.emission.rgb, alpha);
     return out;

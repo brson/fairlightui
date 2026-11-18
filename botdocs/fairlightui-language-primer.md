@@ -577,8 +577,10 @@ used, since one table serves the whole scene; the prelude is the exception,
 being the thing replaced.
 
 The fields are `roughness`, `metallic`, `specular`, `anisotropy`, `grain`,
-`clearcoat`, `clearcoat_roughness`, `sheen` and `sheen_roughness`, and nothing
-else. Defaults for an entry you declare are roughness 0.5, metallic 0,
+`clearcoat`, `clearcoat_roughness`, `sheen`, `sheen_roughness`, and the
+texture's eight: `texture` (`none`, `noise` or `streaks`), `texture_scale`
+and `texture_relief` (lengths), `texture_tone`, `texture_gloss`,
+`texture_stretch`, `texture_detail` and `texture_seed`; nothing else. Defaults for an entry you declare are roughness 0.5, metallic 0,
 specular 0.5, no grain, no coat and no sheen. `clearcoat`, 0 to 1, is a clear
 gloss lacquer over the surface: a matte paint under one is still matte, with
 a sharp reflection of the key and the studio on top, and
@@ -587,6 +589,10 @@ fibres over everything, velvet or soft-touch rubber, brightest at grazing, and
 `sheen_roughness`, 0.5 unless said, spreads it from a rim to a haze. `grain` is `radial` or `linear(angle)`, the angle
 anticlockwise from the x axis and written `deg` or `rad` like any other; it is
 an orientation rather than a heading, so it is periodic in a half turn.
+A texture is a pattern across the face: `tone` varies the albedo, `gloss` the
+roughness and `relief` the height, which is lit; `streaks` draws it out along
+the grain, as brushing lines or as a lathe's rings. Detail finer than a pixel
+is not drawn, so a texture smaller than about 1px is none.
 
 Unlike the rig, the table is resolved once at load and **cannot read the
 model**: a material id is baked into the display list, so the table is identity

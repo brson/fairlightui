@@ -297,11 +297,24 @@ impl SemanticEntry {
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// A frame's drawing commands, in back-to-front order.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct DisplayList {
     pub cmds: Vec<Cmd>,
     pub semantics: Vec<SemanticEntry>,
     pub viewport: Size,
+    /// Device pixels per logical pixel: how much [`DisplayList::fitted`] has
+    /// scaled every length in the list. 1 for a list as built.
+    ///
+    /// For the lengths the list does not carry. A material's texture is
+    /// measured in logical pixels and lives in the material table, which a
+    /// fit does not touch, so the renderer scales it by this instead.
+    pub scale: f32,
+}
+
+impl Default for DisplayList {
+    fn default() -> Self {
+        DisplayList { cmds: Vec::new(), semantics: Vec::new(), viewport: Size::default(), scale: 1.0 }
+    }
 }
 
 impl DisplayList {

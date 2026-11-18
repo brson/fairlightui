@@ -52,6 +52,7 @@ pub mod paint_kind;
 pub mod semantics;
 pub mod ui;
 pub mod text;
+pub mod texture;
 
 /// The names most UI code needs.
 pub mod prelude {

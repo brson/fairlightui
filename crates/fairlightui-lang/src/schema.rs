@@ -125,6 +125,14 @@ props! {
     StudioFloor = "studio_floor",
     StudioHorizon = "studio_horizon",
     StudioSweep = "studio_sweep",
+    Texture = "texture",
+    TextureDetail = "texture_detail",
+    TextureGloss = "texture_gloss",
+    TextureRelief = "texture_relief",
+    TextureScale = "texture_scale",
+    TextureSeed = "texture_seed",
+    TextureStretch = "texture_stretch",
+    TextureTone = "texture_tone",
     Tracking = "tracking",
     Travel = "travel",
     Valign = "valign",
@@ -310,6 +318,8 @@ pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between"];
 pub const TEXT_ALIGNS: &[&str] = &["left", "center", "right"];
 pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
+/// A material's texture patterns, as `fairlightui_core::texture::Pattern`.
+pub const PATTERNS: &[&str] = &["none", "noise", "streaks"];
 pub const FACES: &[&str] = &["sans", "mono", "emoji"];
 pub const CAPS: &[&str] = &["butt", "round", "square"];
 /// What a `text` does with what does not fit: cut it at the box, or end the
@@ -521,6 +531,14 @@ pub const MATERIAL: &[PropSpec] = &[
     prop(Prop::ClearcoatRoughness, Want::Ratio, Default_::Ratio(0.08)),
     prop(Prop::Sheen, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::SheenRoughness, Want::Ratio, Default_::Ratio(0.5)),
+    prop(Prop::Texture, Want::OneOf(PATTERNS), Default_::Name("none")),
+    prop(Prop::TextureScale, Want::Length, Default_::Length(4.0)),
+    prop(Prop::TextureRelief, Want::Length, Default_::Length(0.0)),
+    prop(Prop::TextureTone, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::TextureGloss, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::TextureStretch, Want::Ratio, Default_::Ratio(24.0)),
+    prop(Prop::TextureDetail, Want::Ratio, Default_::Ratio(0.5)),
+    prop(Prop::TextureSeed, Want::Ratio, Default_::Ratio(0.0)),
 ];
 
 /// A finish's three fields.
@@ -929,6 +947,14 @@ mod tests {
                 "clearcoat_roughness",
                 "sheen",
                 "sheen_roughness",
+                "texture",
+                "texture_scale",
+                "texture_relief",
+                "texture_tone",
+                "texture_gloss",
+                "texture_stretch",
+                "texture_detail",
+                "texture_seed",
             ]
         );
     }

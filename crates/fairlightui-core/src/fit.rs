@@ -129,6 +129,7 @@ impl DisplayList {
         let s = fit.scale;
         let mut out = self.clone();
         out.viewport = Size::new(self.viewport.w * s, self.viewport.h * s);
+        out.scale = self.scale * s;
         for cmd in &mut out.cmds {
             match cmd {
                 Cmd::Rect { rect, radius, border, physical, .. } => {

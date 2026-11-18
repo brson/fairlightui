@@ -11,6 +11,7 @@
 //! table rather than parameters scattered through every widget.
 
 use crate::text::Str;
+use crate::texture::Texture;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
@@ -104,6 +105,14 @@ pub struct Material {
     /// as of short-pile velvet, and high spreads it over the face, as of felt.
     /// Ignored when `sheen` is 0.
     pub sheen_roughness: f32,
+    /// How the surface varies across its face: a pattern in its albedo, its
+    /// roughness and its height. See [`Texture`].
+    ///
+    /// The one field here that is not uniform over a surface. It is still
+    /// response rather than shape -- a hammered panel is a panel, and its
+    /// dimples are what its metal is like -- so it belongs to the material,
+    /// and the profile a node is given is laid over it.
+    pub texture: Texture,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -156,6 +165,7 @@ impl Default for Material {
             clearcoat_roughness: crate::lighting::CLEARCOAT_ROUGHNESS,
             sheen: 0.0,
             sheen_roughness: 0.5,
+            texture: Texture::default(),
         }
     }
 }

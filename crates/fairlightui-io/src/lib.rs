@@ -63,7 +63,10 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// 9: a material carries `clearcoat_roughness`, `sheen` and
 /// `sheen_roughness`: a coat need not be polished, and fibres over a surface
 /// are a layer of their own.
-pub const VERSION: u16 = 9;
+///
+/// 10: a material carries a `texture`, and a display list the `scale` its fit
+/// applied, which is what a texture's lengths are multiplied by.
+pub const VERSION: u16 = 10;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

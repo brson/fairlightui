@@ -1,0 +1,344 @@
+//! Procedural surface texture: the variation a real finish has across its
+//! face, computed where it is drawn rather than read from an image.
+//!
+//! A texture changes three things the renderer already carries for every
+//! surface -- the albedo, the roughness and the elevation -- and adds nothing
+//! of its own to the G-buffer. The elevation is the one that makes it relief:
+//! the deferred pass takes its normal from the elevation's differences, so a
+//! height added here is lit, coated, occluded and shadowed like any other.
+//!
+//! The pattern is gradient noise summed over a few octaves, and each octave
+//! fades out before it reaches the pixel grid. A UI has no perspective, so
+//! how many device pixels a feature covers is known from the fit alone and
+//! the cut-off is exact rather than estimated from derivatives. What falls
+//! below it is not drawn at all, which is the band-limited answer: noise
+//! finer than a pixel would only alias.
+//!
+//! The renderer's shader computes the same values, step for step. Every step
+//! is either an integer hash or plain `f32` arithmetic, so the two agree to
+//! rounding;
+//! `the_cpu_preview_predicts_a_textured_surface` in `fairlightui-gpu` holds
+//! them together.
+
+use crate::material::Grain;
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// What a surface's texture is made of.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Pattern {
+    /// No texture: the surface is uniform.
+    #[default]
+    None,
+    /// Noise with no direction: powder coat, bead blasting, cast metal, stone.
+    Noise,
+    /// Noise drawn out along the material's [`Grain`]: the lines a brush
+    /// leaves along a linear grain, the rings a lathe leaves around a radial
+    /// one.
+    Streaks,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// How a surface varies across its face.
+///
+/// Lengths are in logical pixels and scale with the fit, as every other
+/// length does. The amounts are each about the largest departure the pattern
+/// makes, which most of the surface stays well inside.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Texture {
+    /// Which pattern, if any.
+    pub pattern: Pattern,
+    /// The size of the pattern's largest features, in logical pixels.
+    ///
+    /// Each finer octave is half the size of the one before. An octave whose
+    /// features would be smaller than [`TONE_FINEST`] device pixels is not
+    /// drawn, so a texture smaller than that is no texture.
+    pub scale: f32,
+    /// How far the surface rises and falls, in logical pixels.
+    ///
+    /// Relief is the strongest of the three: a few tenths of a pixel reads
+    /// as hammered. Octaves finer than [`RELIEF_FINEST`] device pixels add
+    /// none, since a normal differenced from neighbouring pixels cannot show
+    /// them.
+    pub relief: f32,
+    /// How much the albedo varies, as a fraction of itself. The average is
+    /// the albedo.
+    pub tone: f32,
+    /// How much the roughness varies, on the roughness's own scale.
+    pub gloss: f32,
+    /// How many times longer a streak is than it is wide. Only
+    /// [`Pattern::Streaks`] reads it.
+    pub stretch: f32,
+    /// How much each finer octave contributes, as a fraction of the one
+    /// before: low is smooth, high is gritty.
+    pub detail: f32,
+    /// Which of the pattern's variants. Two surfaces of the same texture and
+    /// seed side by side are identical.
+    pub seed: u32,
+}
+
+impl Default for Texture {
+    fn default() -> Self {
+        Texture {
+            pattern: Pattern::None,
+            scale: 4.0,
+            relief: 0.0,
+            tone: 0.0,
+            gloss: 0.0,
+            stretch: 24.0,
+            detail: 0.5,
+            seed: 0,
+        }
+    }
+}
+
+/// How many octaves a pattern sums at most.
+pub const OCTAVES: u32 = 5;
+
+/// The feature size, in device pixels, at which an octave's tone and gloss
+/// have faded out. Whole at twice this.
+pub const TONE_FINEST: f32 = 1.0;
+
+/// The feature size, in device pixels, at which an octave's relief has faded
+/// out. Whole at twice this.
+///
+/// Coarser than [`TONE_FINEST`] because the normal is a difference across two
+/// pixels, which turns finer relief into speckle rather than into a surface.
+pub const RELIEF_FINEST: f32 = 2.0;
+
+/// How many cells a [`Pattern::Streaks`] pattern has around its centre on a
+/// radial grain, at its largest octave and a `stretch` of 1.
+///
+/// A turned surface's pattern is periodic around the centre, so its cells
+/// are counted around the circle rather than measured in pixels, and the
+/// count has to be a whole number for the pattern to meet itself. The rings
+/// are measured in pixels as usual.
+pub const RADIAL_CELLS: f32 = 512.0;
+
+/// Scales the summed noise so its peaks are near 1 and an amount reads as
+/// about the largest departure. Gradient noise alone peaks near 0.7 and
+/// mostly stays under 0.3.
+pub const NOISE_GAIN: f32 = 1.6;
+
+impl Texture {
+    /// Whether this texture changes anything.
+    pub fn is_none(&self) -> bool {
+        self.pattern == Pattern::None
+    }
+
+    /// The pattern's two fields at a point: what the tone and gloss are
+    /// scaled by, and what the relief is, each about -1 to 1.
+    ///
+    /// `p` and `centre` are in device pixels from the surface's anchor, and
+    /// `unit` is device pixels per logical pixel. `centre` is where a radial
+    /// grain turns about and is not read otherwise. The two differ only in
+    /// which octaves they keep; see [`RELIEF_FINEST`].
+    ///
+    /// Must match `texture_field` in `fairlightui-gpu`'s shaders.
+    pub fn field(&self, grain: Grain, p: [f32; 2], centre: [f32; 2], unit: f32) -> [f32; 2] {
+        let cell = self.scale * unit;
+        let (q, period, along_at) = match (self.pattern, grain) {
+            (Pattern::None, _) => return [0.0, 0.0],
+            (Pattern::Noise, _) => ([p[0] / cell, p[1] / cell], 0.0, f32::INFINITY),
+            (Pattern::Streaks, Grain::Linear(angle)) => {
+                let (s, c) = angle.sin_cos();
+                let along = p[0] * c + p[1] * s;
+                let across = -p[0] * s + p[1] * c;
+                ([across / cell, along / (cell * self.stretch)], 0.0, f32::INFINITY)
+            }
+            (Pattern::Streaks, Grain::Radial) => {
+                let o = [p[0] - centre[0], p[1] - centre[1]];
+                let r = (o[0] * o[0] + o[1] * o[1]).sqrt();
+                let turn = o[1].atan2(o[0]) / std::f32::consts::TAU;
+                let cells = radial_cells(self.stretch);
+                // How long a cell is around the circle at this radius, at
+                // the largest octave.
+                ([r / cell, turn * cells], cells, std::f32::consts::TAU * r / cells)
+            }
+        };
+        fbm(q, period, cell, along_at, self.detail, self.seed)
+    }
+}
+
+/// The whole number of cells around the circle a radial streak pattern has.
+pub fn radial_cells(stretch: f32) -> f32 {
+    (RADIAL_CELLS / stretch.max(1.0)).round().max(1.0)
+}
+
+/// Octaves of [`gradient_noise`] at `q`, faded by size, as `[tone, relief]`.
+///
+/// `cell` is the largest octave's cell across, in device pixels, and
+/// `along` its length the other way, which is infinite except around a
+/// radial grain, where it shrinks toward the centre. An octave fades by the
+/// smaller.
+fn fbm(q: [f32; 2], period: f32, cell: f32, along: f32, detail: f32, seed: u32) -> [f32; 2] {
+    let mut amp = 1.0;
+    let mut norm = 0.0;
+    let mut tone = 0.0;
+    let mut relief = 0.0;
+    let mut scale = 1.0;
+    for i in 0..OCTAVES {
+        let size = (cell / scale).min(along / scale);
+        let wt = (size / TONE_FINEST - 1.0).clamp(0.0, 1.0);
+        let wr = (size / RELIEF_FINEST - 1.0).clamp(0.0, 1.0);
+        norm += amp;
+        if wt > 0.0 {
+            let n = gradient_noise([q[0] * scale, q[1] * scale], period * scale, seed.wrapping_add(i));
+            tone += amp * wt * n;
+            relief += amp * wr * n;
+        }
+        amp *= detail;
+        scale *= 2.0;
+    }
+    let k = NOISE_GAIN / norm;
+    [tone * k, relief * k]
+}
+
+/// Gradient noise on the unit lattice, about -0.7 to 0.7. Periodic in y with
+/// `period` cells when that is positive.
+pub fn gradient_noise(q: [f32; 2], period: f32, seed: u32) -> f32 {
+    let i = [q[0].floor(), q[1].floor()];
+    let f = [q[0] - i[0], q[1] - i[1]];
+    let u = [fade(f[0]), fade(f[1])];
+    let ix = i[0] as i32;
+    let iy = i[1] as i32;
+    let p = period as i32;
+    let wrap = |y: i32| if p > 0 { y.rem_euclid(p) } else { y };
+    let corner = |dx: i32, dy: i32| {
+        let g = gradient(hash(ix.wrapping_add(dx) as u32, wrap(iy.wrapping_add(dy)) as u32, seed));
+        g[0] * (f[0] - dx as f32) + g[1] * (f[1] - dy as f32)
+    };
+    let a = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * u[0];
+    let b = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * u[0];
+    a + (b - a) * u[1]
+}
+
+/// Perlin's quintic, which has no second-derivative seam at a cell's edge.
+/// Relief needs that, since its normal is a derivative and a kink in it is a
+/// visible line.
+fn fade(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+/// A lattice point's gradient, each component -1 to 1, from its hash.
+fn gradient(h: u32) -> [f32; 2] {
+    [(h & 0xffff) as f32 / 32767.5 - 1.0, (h >> 16) as f32 / 32767.5 - 1.0]
+}
+
+/// One step of PCG, as Jarzynski and Olano recommend for hashing on a GPU.
+fn pcg(v: u32) -> u32 {
+    let state = v.wrapping_mul(747796405).wrapping_add(2891336453);
+    let word = ((state >> ((state >> 28) + 4)) ^ state).wrapping_mul(277803737);
+    (word >> 22) ^ word
+}
+
+/// A lattice point and seed to 32 well-mixed bits.
+fn hash(x: u32, y: u32, seed: u32) -> u32 {
+    pcg(x.wrapping_add(pcg(y.wrapping_add(pcg(seed)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn noise(scale: f32) -> Texture {
+        Texture { pattern: Pattern::Noise, scale, tone: 1.0, ..Default::default() }
+    }
+
+    fn stats(t: &Texture, grain: Grain, unit: f32, n: u32) -> (f32, f32) {
+        let mut sum = 0.0;
+        let mut sq = 0.0;
+        for y in 0..n {
+            for x in 0..n {
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                let v = t.field(grain, p, [n as f32 * 0.5; 2], unit)[0];
+                sum += v;
+                sq += v * v;
+            }
+        }
+        let count = (n * n) as f32;
+        let mean = sum / count;
+        (mean, (sq / count - mean * mean).sqrt())
+    }
+
+    #[test]
+    fn a_pattern_averages_to_nothing() {
+        // The tone multiplies the albedo by `1 + tone * n`, so a pattern
+        // whose mean is not zero would change the colour as well as varying
+        // it.
+        for grain in [Grain::Linear(0.3), Grain::Radial] {
+            for pattern in [Pattern::Noise, Pattern::Streaks] {
+                let t = Texture { pattern, ..noise(6.0) };
+                let (mean, sd) = stats(&t, grain, 1.0, 256);
+                assert!(mean.abs() < 0.05, "{pattern:?} on {grain:?} averaged {mean}");
+                assert!(sd > 0.15, "{pattern:?} on {grain:?} hardly varied: {sd}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pattern_scales_with_the_fit() {
+        // At twice the unit the same logical point is twice as many device
+        // pixels from the anchor, and has to be the same point of the
+        // pattern -- provided no octave is cut off at one unit and kept at
+        // the other, which a coarse scale and one octave arranges.
+        let t = Texture { detail: 0.0, ..noise(16.0) };
+        for (x, y) in [(3.0, 7.5), (40.25, 11.0), (-9.0, 100.0)] {
+            let one = t.field(Grain::Linear(0.0), [x, y], [0.0; 2], 1.0);
+            let two = t.field(Grain::Linear(0.0), [x * 2.0, y * 2.0], [0.0; 2], 2.0);
+            assert!((one[0] - two[0]).abs() < 1e-5, "{one:?} at 1x, {two:?} at 2x");
+        }
+    }
+
+    #[test]
+    fn what_is_finer_than_a_pixel_is_not_drawn() {
+        let fine = noise(TONE_FINEST);
+        assert_eq!(stats(&fine, Grain::Linear(0.0), 1.0, 32).1, 0.0);
+        // Relief keeps fewer octaves than tone does: at a scale between the
+        // two cut-offs there is tone and no relief.
+        let between = Texture { relief: 1.0, ..noise(RELIEF_FINEST) };
+        let f = between.field(Grain::Linear(0.0), [10.3, 4.7], [0.0; 2], 1.0);
+        assert!(f[0] != 0.0 && f[1] == 0.0, "{f:?}");
+    }
+
+    #[test]
+    fn a_streak_runs_along_its_grain() {
+        // Along the grain the pattern changes `stretch` times more slowly
+        // than across it.
+        let t = Texture { pattern: Pattern::Streaks, stretch: 32.0, ..noise(4.0) };
+        let roughness = |dx: f32, dy: f32| {
+            let mut s = 0.0;
+            for i in 0..512 {
+                let p = [i as f32 * 0.37 + 50.0, i as f32 * 0.21 + 50.0];
+                let a = t.field(Grain::Linear(0.0), p, [0.0; 2], 1.0)[0];
+                let b = t.field(Grain::Linear(0.0), [p[0] + dx, p[1] + dy], [0.0; 2], 1.0)[0];
+                s += (a - b).abs();
+            }
+            s
+        };
+        let (along, across) = (roughness(1.0, 0.0), roughness(0.0, 1.0));
+        assert!(along * 8.0 < across, "along {along}, across {across}");
+    }
+
+    #[test]
+    fn a_turned_pattern_meets_itself_all_the_way_round() {
+        // The angle jumps from a half turn to minus a half turn on the
+        // negative x axis, and the lattice's period has to hide it.
+        let t = Texture { pattern: Pattern::Streaks, stretch: 6.0, ..noise(4.0) };
+        let at = |y: f32| t.field(Grain::Radial, [-60.0, y], [0.0; 2], 1.0)[0];
+        let (above, below) = (at(-0.01), at(0.01));
+        assert!((above - below).abs() < 0.01, "{above} above the seam and {below} below it");
+    }
+
+    #[test]
+    fn the_hash_is_pinned() {
+        // The reference PCG's outputs. The shader's copy is held to these
+        // through `the_cpu_preview_predicts_a_textured_surface`; this catches
+        // a change on this side without a GPU.
+        assert_eq!(pcg(0), 129708002);
+        assert_eq!(pcg(1), 2831084092);
+        assert_eq!(hash(3, 4, 5), hash(3, 4, 5));
+        assert_ne!(hash(3, 4, 5), hash(4, 3, 5));
+    }
+}

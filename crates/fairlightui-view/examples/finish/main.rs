@@ -8,7 +8,8 @@
 //! `finish.fui` draws a dome, plates raised, sunk and grooved, a rod, a
 //! stroked ring, a border band, text and a column series, all wearing
 //! `model.finish`, and beside them a sidebar in the viewer's style with a page
-//! each for the albedo, the material and the emission. The viewer's own rig
+//! each for the albedo, the material, the layers over it, its texture and the
+//! emission. The viewer's own rig
 //! sidebar is on by default, on the other side, so the light a finish is
 //! judged under is as adjustable as the finish.
 //!
@@ -23,7 +24,7 @@
 //! The sidebar is part of the scene, so unlike the viewer's it is lit by the
 //! rig being edited and moves with the zoom.
 //!
-//! `FINISH_PAGE` (0 to 3) and `FINISH_PRESET` (a material's name) set the
+//! `FINISH_PAGE` (0 to 4) and `FINISH_PRESET` (a material's name) set the
 //! starting state, so `--png` can capture one without a display. The document
 //! is reloaded when it is saved, and keeps the settings.
 
@@ -39,6 +40,7 @@ use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_core::node::Id;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::text::{Str, TextMeasure};
+use fairlightui_core::texture::{Pattern, Texture};
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Document, Hosted, Model, Value};
 
@@ -48,7 +50,7 @@ const EDITED: &str = "edited";
 /// What PRINT FINISH calls the palette entry.
 const PRINTED: &str = "edited_finish";
 
-const PAGES: usize = 4;
+const PAGES: usize = 5;
 
 /// When a slider is on show, beyond being on the page that is.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -67,6 +69,10 @@ enum Show {
     Coated,
     /// The sheen's roughness, likewise.
     Sheened,
+    /// A texture's fields, which no texture does not have.
+    Textured,
+    /// How far a streak is drawn out, which only streaks have.
+    Streaked,
 }
 
 /// One field of the finish, as a slider.
@@ -106,7 +112,7 @@ const UNIT: (f32, f32) = (0.0, 1.0);
 /// The emission has no value of its own: its colour is at full value and its
 /// strength says how bright, in multiples of diffuse white, as `#4fc3f7 * 6`
 /// does.
-const PARAMS: [Param; 19] = [
+const PARAMS: [Param; 26] = [
     param("HUE", "deg", 0, Show::From, HUE, 210.0),
     param("SATURATION", "%", 0, Show::From, PERCENT, 18.0),
     param("VALUE", "%", 0, Show::From, PERCENT, 66.0),
@@ -127,9 +133,16 @@ const PARAMS: [Param; 19] = [
     param("COAT ROUGHNESS", "", 2, Show::Coated, UNIT, fairlightui_core::lighting::CLEARCOAT_ROUGHNESS),
     param("SHEEN", "", 2, Show::Always, UNIT, 0.0),
     param("SHEEN ROUGHNESS", "", 2, Show::Sheened, UNIT, 0.5),
-    param("HUE", "deg", 3, Show::Always, HUE, 195.0),
-    param("SATURATION", "%", 3, Show::Always, PERCENT, 70.0),
-    param("STRENGTH", "x", 3, Show::Always, (0.0, 16.0), 0.0),
+    param("SCALE", "px", 3, Show::Textured, (1.0, 24.0), 4.0),
+    param("RELIEF", "px", 3, Show::Textured, (0.0, 2.0), 0.0),
+    param("TONE", "", 3, Show::Textured, (0.0, 0.5), 0.0),
+    param("GLOSS", "", 3, Show::Textured, (0.0, 0.5), 0.0),
+    param("STRETCH", "x", 3, Show::Streaked, (1.0, 64.0), 24.0),
+    param("DETAIL", "", 3, Show::Textured, UNIT, 0.5),
+    param("SEED", "", 3, Show::Textured, (0.0, 64.0), 0.0),
+    param("HUE", "deg", 4, Show::Always, HUE, 195.0),
+    param("SATURATION", "%", 4, Show::Always, PERCENT, 70.0),
+    param("STRENGTH", "x", 4, Show::Always, (0.0, 16.0), 0.0),
 ];
 
 const FROM_H: usize = 0;
@@ -144,9 +157,19 @@ const CLEARCOAT: usize = 12;
 const COAT_ROUGHNESS: usize = 13;
 const SHEEN: usize = 14;
 const SHEEN_ROUGHNESS: usize = 15;
-const EMIT_H: usize = 16;
-const EMIT_S: usize = 17;
-const STRENGTH: usize = 18;
+const TEXTURE_SCALE: usize = 16;
+const RELIEF: usize = 17;
+const TONE: usize = 18;
+const GLOSS: usize = 19;
+const STRETCH: usize = 20;
+const DETAIL: usize = 21;
+const SEED: usize = 22;
+const EMIT_H: usize = 23;
+const EMIT_S: usize = 24;
+const STRENGTH: usize = 25;
+
+/// The patterns, in the order `finish.fui`'s switches number them.
+const PATTERNS: [Pattern; 3] = [Pattern::None, Pattern::Noise, Pattern::Streaks];
 
 /// Everything the sidebar says, in the units its labels read.
 #[derive(Clone, PartialEq, Debug)]
@@ -154,11 +177,12 @@ struct Settings {
     vals: [f32; PARAMS.len()],
     gradient: bool,
     radial: bool,
+    pattern: Pattern,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { vals: PARAMS.map(|p| p.start), gradient: false, radial: false }
+        Settings { vals: PARAMS.map(|p| p.start), gradient: false, radial: false, pattern: Pattern::None }
     }
 }
 
@@ -214,7 +238,8 @@ impl Settings {
         let vals = std::array::from_fn(|i| {
             PARAMS[i].value(xs[i].as_num().unwrap_or_else(|| panic!("`vals` holds {:?}", xs[i])))
         });
-        Settings { vals, gradient: flag(model, "gradient"), radial: flag(model, "radial") }
+        let pattern = PATTERNS[num(model, "pattern") as usize];
+        Settings { vals, gradient: flag(model, "gradient"), radial: flag(model, "radial"), pattern }
     }
 
     /// Write it back, as the sliders and switches hold it.
@@ -223,6 +248,8 @@ impl Settings {
         model.set("vals", list(vals));
         model.set("gradient", Value::Bool(self.gradient));
         model.set("radial", Value::Bool(self.radial));
+        let pattern = PATTERNS.iter().position(|p| *p == self.pattern).expect("every pattern is a switch");
+        model.set("pattern", Value::num(pattern as f32));
     }
 
     fn stop(&self, first: usize) -> Stop {
@@ -264,6 +291,17 @@ impl Settings {
             clearcoat_roughness: self.vals[COAT_ROUGHNESS],
             sheen: self.vals[SHEEN],
             sheen_roughness: self.vals[SHEEN_ROUGHNESS],
+            texture: Texture {
+                pattern: self.pattern,
+                scale: self.vals[TEXTURE_SCALE],
+                relief: self.vals[RELIEF],
+                tone: self.vals[TONE],
+                gloss: self.vals[GLOSS],
+                stretch: self.vals[STRETCH],
+                detail: self.vals[DETAIL],
+                // A whole number, which the slider is not.
+                seed: self.vals[SEED].round() as u32,
+            },
         }
     }
 
@@ -283,6 +321,14 @@ impl Settings {
         self.vals[COAT_ROUGHNESS] = m.clearcoat_roughness;
         self.vals[SHEEN] = m.sheen;
         self.vals[SHEEN_ROUGHNESS] = m.sheen_roughness;
+        self.pattern = m.texture.pattern;
+        self.vals[TEXTURE_SCALE] = m.texture.scale;
+        self.vals[RELIEF] = m.texture.relief;
+        self.vals[TONE] = m.texture.tone;
+        self.vals[GLOSS] = m.texture.gloss;
+        self.vals[STRETCH] = m.texture.stretch;
+        self.vals[DETAIL] = m.texture.detail;
+        self.vals[SEED] = m.texture.seed as f32;
         match m.grain {
             Grain::Radial => self.radial = true,
             Grain::Linear(a) => {
@@ -307,6 +353,8 @@ impl Settings {
                         Show::LinearGrain => !self.radial,
                         Show::Coated => self.vals[CLEARCOAT] > 0.0,
                         Show::Sheened => self.vals[SHEEN] > 0.0,
+                        Show::Textured => self.pattern != Pattern::None,
+                        Show::Streaked => self.pattern == Pattern::Streaks,
                     }
             })
             .collect()
@@ -344,8 +392,28 @@ impl Settings {
             true => format!(", sheen = {}, sheen_roughness = {}", round(m.sheen), round(m.sheen_roughness)),
             false => String::new(),
         };
+        let t = &m.texture;
+        let texture = match t.pattern {
+            Pattern::None => String::new(),
+            Pattern::Noise | Pattern::Streaks => {
+                let (name, stretch) = match t.pattern {
+                    Pattern::Streaks => ("streaks", format!(", texture_stretch = {}", round(t.stretch))),
+                    _ => ("noise", String::new()),
+                };
+                format!(
+                    ", texture = {name}, texture_scale = {}px, texture_relief = {}px, texture_tone = {}, \
+                     texture_gloss = {}{stretch}, texture_detail = {}, texture_seed = {}",
+                    round(t.scale),
+                    round(t.relief),
+                    round(t.tone),
+                    round(t.gloss),
+                    round(t.detail),
+                    t.seed,
+                )
+            }
+        };
         format!(
-            "{{ roughness = {}, metallic = {}, specular = {}, anisotropy = {}, grain = {grain}{coat}{sheen} }}",
+            "{{ roughness = {}, metallic = {}, specular = {}, anisotropy = {}, grain = {grain}{coat}{sheen}{texture} }}",
             round(m.roughness),
             round(m.metallic),
             round(m.specular),
@@ -767,6 +835,7 @@ mod tests {
             assert!((s.vals[i] - p.start).abs() < 1e-4, "{} {} is {}", p.label, i, s.vals[i]);
         }
         assert!(!s.gradient && !s.radial);
+        assert_eq!(s.pattern, Pattern::None);
     }
 
     #[test]
@@ -789,6 +858,12 @@ mod tests {
         l.vals[CLEARCOAT] = 0.5;
         l.vals[SHEEN] = 0.5;
         assert!(l.visible(2, 0)[COAT_ROUGHNESS] && l.visible(2, 0)[SHEEN_ROUGHNESS]);
+        // A texture's fields show with a texture, and the stretch with streaks.
+        assert!(!s.visible(3, 0)[TEXTURE_SCALE]);
+        let n = Settings { pattern: Pattern::Noise, ..Settings::default() };
+        assert!(n.visible(3, 0)[TEXTURE_SCALE] && !n.visible(3, 0)[STRETCH]);
+        let t = Settings { pattern: Pattern::Streaks, ..Settings::default() };
+        assert!(t.visible(3, 0)[STRETCH]);
     }
 
     #[test]
@@ -876,9 +951,21 @@ mod tests {
         s.vals[COAT_ROUGHNESS] = 0.3;
         s.vals[SHEEN] = 0.4;
         s.vals[SHEEN_ROUGHNESS] = 0.7;
-        for gradient in [false, true] {
-            for radial in [false, true] {
-                let s = Settings { gradient, radial, ..s.clone() };
+        s.vals[TEXTURE_SCALE] = 5.5;
+        s.vals[RELIEF] = 0.3;
+        s.vals[TONE] = 0.1;
+        s.vals[GLOSS] = 0.05;
+        s.vals[STRETCH] = 30.0;
+        s.vals[DETAIL] = 0.6;
+        s.vals[SEED] = 12.0;
+        for (gradient, radial, pattern) in [
+            (false, false, Pattern::None),
+            (true, false, Pattern::Noise),
+            (false, true, Pattern::Streaks),
+            (true, true, Pattern::Noise),
+        ] {
+            {
+                let s = Settings { gradient, radial, pattern, ..s.clone() };
                 let (m, f) = printed(&s);
                 let want = s.material();
                 assert!((m.roughness - want.roughness).abs() < 1e-3);
@@ -888,6 +975,21 @@ mod tests {
                 assert!((m.sheen_roughness - want.sheen_roughness).abs() < 1e-3);
                 assert_eq!((m.metallic, m.specular), (want.metallic, want.specular));
                 assert!((m.anisotropy - want.anisotropy).abs() < 1e-3);
+                match pattern {
+                    // Untextured, the fields are not written and read back
+                    // as their defaults.
+                    Pattern::None => assert_eq!(m.texture.pattern, Pattern::None),
+                    _ => {
+                        let (a, b) = (m.texture, want.texture);
+                        assert_eq!((a.pattern, a.seed), (b.pattern, b.seed));
+                        for (x, y) in [(a.scale, b.scale), (a.relief, b.relief), (a.tone, b.tone), (a.gloss, b.gloss), (a.detail, b.detail)] {
+                            assert!((x - y).abs() < 1e-3, "{a:?} {b:?}");
+                        }
+                        if pattern == Pattern::Streaks {
+                            assert!((a.stretch - b.stretch).abs() < 1e-3);
+                        }
+                    }
+                }
                 match (m.grain, want.grain) {
                     (Grain::Radial, Grain::Radial) => {}
                     (Grain::Linear(a), Grain::Linear(b)) => assert!((a - b).abs() < 1e-3),

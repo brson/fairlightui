@@ -423,6 +423,16 @@ pub struct Material {
     pub clearcoat_roughness: f32,  // the coat's own, 0.08 a polished lacquer
     pub sheen:      f32,    // fibres over everything, brightest at grazing
     pub sheen_roughness: f32,      // from a thin rim to a haze
+    pub texture:    Texture,       // procedural variation across the face
+}
+
+// What varies across a surface: a pattern (None, Noise, or Streaks along the
+// grain) at a scale in logical px, scaling the albedo by `tone`, moving the
+// roughness by `gloss` and adding `relief` px to the elevation. See
+// `fairlightui_core::texture` and §3.3b.
+pub struct Texture {
+    pub pattern: Pattern, pub scale: f32, pub relief: f32, pub tone: f32,
+    pub gloss: f32, pub stretch: f32, pub detail: f32, pub seed: u32,
 }
 
 pub struct Semantics {
@@ -579,16 +589,22 @@ cannot be blended at an antialiased edge.
 the downlevel limit on what a vertex stage may pass a fragment stage (15
 vec4s), so a coat's two numbers and a sheen's two, for each of two surfaces,
 had nowhere to ride. Instead the builders dedupe each drawn material's
-`(clearcoat, clearcoat_roughness, sheen, sheen_roughness)` into the frame's
-`Layers`, up to 256 of them, uploaded as a uniform array (`layer_table`, group
-0 binding 1; a uniform because the downlevel limits do not promise a fragment
-stage storage buffers). An instance carries one slot per surface: the face's
+`(clearcoat, clearcoat_roughness, sheen, sheen_roughness)` and its texture
+into the frame's `Layers`, up to 256 of them, uploaded as a uniform array
+(`layer_table`, group 0 binding 1; a uniform because the downlevel limits do
+not promise a fragment stage storage buffers). An entry is three vec4 rows
+(`LayerEntry`): the layers, then the texture as `(kind, cell, relief, tone)`
+and `(gloss, stretch, detail, seed)` with its lengths already in device pixels.
+That is 12 KB, and the binding is promised 16 KB, so **a fourth row would
+fit and a fifth would not** without fewer slots. An instance carries one slot per surface: the face's
 in `emission.w` and the band's in `grad.z` on a rect, `material.z` on a glyph,
 fill or stroke. The fragment shader looks its slot up and writes the
 *numbers*, never the slot, so the G-buffer still blends. The slot is found by
 the numbers rather than the id, so an instance still changes only when what it
 draws does. **A new per-surface term goes here**: another lane in the table
-costs nothing per instance.
+costs nothing per instance. The texture is read by the *main* pass, which
+writes what it does to the albedo, roughness and elevation; the layers pass
+does not look at it, and a textured frame does not make that pass run.
 
 **The G-buffer** is `Rgba16Float` throughout, each attachment's alpha spent on
 coverage because the whole buffer is alpha-blended:
@@ -646,6 +662,47 @@ outside the viewport are dropped by `flatten`, so the list is bounded by the
 screen. The one cost that grows with content detail rather than primitive
 count is the per-frame curve texture and path re-flattening above: 1000
 paths of 256 segments was 12 ms of CPU.
+
+### 3.3b Procedural texture
+
+A material's `texture` varies three things the G-buffer already carries --
+albedo, roughness and elevation -- in the fragment shaders of the main pass
+(`textured` in `shaders.wgsl`, `Texture::field` in `fairlightui-core`). It
+needs no attachment and no pass: the deferred pass takes its normal from the
+elevation's differences, so relief added there is lit, coated, sheened,
+occluded and shadowed like any profile.
+
+- **The pattern** is gradient noise (PCG hash, quintic fade) over up to five
+  octaves, each half the size of the one before and weighted by `detail`.
+  `Streaks` squeezes one axis by `stretch` along the grain: along a linear
+  grain's angle, or around a radial grain's centre, where the lattice is made
+  periodic in the angle (`RADIAL_CELLS / stretch` cells round, rounded) so it
+  meets itself.
+- **Band-limited by construction.** A UI has no perspective, so an octave's
+  size in device pixels is known from the fit. Tone and gloss fade out from a
+  2px cell to a 1px one (`TONE_FINEST`); relief from 4px to 2px
+  (`RELIEF_FINEST`), since the normal is differenced over two pixels. What is
+  finer is not drawn, so a texture never aliases into shimmer, and a scale
+  under 1 device pixel is no texture.
+- **Units.** Its lengths are logical pixels, but the material table is not
+  fitted, so `DisplayList::scale` records how much `fitted` scaled the list
+  and `Layers` multiplies by it.
+- **Anchoring.** A rect's pattern is anchored at its corner and turns about
+  its centre; a glyph's, fill's or stroke's at its command's corner, carried in
+  the spare `w` lanes of `surface` and `material`, with the radial centre from
+  `grain.zw`. So a pattern moves with what wears it, every glyph of a label
+  shares one, and two identical controls are identical.
+- **Parity.** Integer hash and plain f32 arithmetic on both sides, so
+  `the_cpu_preview_predicts_a_textured_surface` compares every pixel of a flat
+  textured rect with `shade_flat` at the field's value there (within 2 levels,
+  under 1% of pixels off by more than 1).
+
+**Cost** (Radeon 780M, 3840x2160, a screen-filling dome, 2026-11-18): about
+0.9 ms per octave evaluated, plus a little, per 4K screenful -- roughly 0.25 ms
+per octave per 1080p screenful of textured pixels. A 3px texture evaluates two
+octaves; a 24px one all five. Radial streaks cost the same as noise once the
+lattice's wrap was made a compare rather than an integer remainder (which had
+doubled it). Untextured surfaces branch past it on the slot's kind.
 
 ### 3.4 Interaction
 
