@@ -66,7 +66,9 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 ///
 /// 10: a material carries a `texture`, and a display list the `scale` its fit
 /// applied, which is what a texture's lengths are multiplied by.
-pub const VERSION: u16 = 10;
+///
+/// 11: a command's `Physical` carries its texture `seed`.
+pub const VERSION: u16 = 11;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -3488,6 +3488,26 @@ was +5.4 ms and dimples or pebbles +6.0.
 crackle (pebbles with a thin groove, which wants the groove as a field), and a
 per-node seed.
 
+### Every surface its own variant of a texture
+
+Two surfaces of one textured material were the same picture. Now each command
+carries `Physical::seed`, added to the material's in the hash. A document
+seeds an element by its path through the document -- item index in its block,
+`for` repetition, `if` arm, component instance -- hashed in `Env::path`, so
+the seed survives frames, reloads, state changes and scrolling, and an `if`
+opening before an element does not reseed it. `seed = n` on any element
+overrides it (on an instance, for its whole subtree). Rust callers get
+`Node::seed`, `Builder::set_seed`, and an `Id`-derived default. Scene format
+11.
+
+The rect instance had no spare lane, so it gained an attribute and its
+`local` and `size` varyings were packed into one to make room under the
+fifteen-varying limit. A seed is 24 bits so a float carries it exactly; the
+first try rounded it with `+ 0.5`, which above 2^23 lands on the next even
+number, and `a_seed_picks_another_variant_and_the_preview_knows_which` caught
+it at 16 levels off. The icon test that compares a document's paths with the
+icon library's now ignores the seed, which is not geometry.
+
 ## baseview from crates.io, and the editor draws only when it has to
 
 baseview is published now, and `fairlightui-baseview` takes 0.4.2 from

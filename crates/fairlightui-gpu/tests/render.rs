@@ -3734,3 +3734,63 @@ fn text_wears_the_texture_a_rect_does() {
         assert!(seen.len() > 5, "the text was not textured: {seen:?}");
     });
 }
+
+/// [`one_rect`], flat, with the node's texture seed given.
+fn seeded_rect(finish: impl Into<Finish>, seed: u32) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::fill(Style::inset_fill(0.0), finish).seed(seed));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn a_seed_picks_another_variant_and_the_preview_knows_which() {
+    // Two surfaces of one textured material differ by their seeds, on every
+    // kind of primitive, and the variant drawn is the one the core says:
+    // the rect's seed rides in an attribute of its own and a path's in its
+    // emission's spare lane, and both are added to the material's.
+    gpu_test!(r, {
+        let mats = materials();
+        let colour = Color::hex(0x8a7a6a);
+        let seed = 0x00ab_cdef;
+        let fin = Finish::new(colour).with_material(NOISY);
+        let plain = shot(&mut r, &seeded_rect(fin, 0), OutputTransform::Sdr);
+        let other = shot(&mut r, &seeded_rect(fin, seed), OutputTransform::Sdr);
+        let moved = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).filter(|&(x, y)| diff(plain.pixel(x, y), other.pixel(x, y)) > 2).count();
+        assert!(moved > (W * H) as usize / 4, "a new seed moved {moved} pixels");
+
+        let m = mats.get(NOISY);
+        let t = m.texture.seeded(seed);
+        let mut worst = 0;
+        for y in 0..H {
+            for x in 0..W {
+                let n = t.field(m.grain, [x as f32 + 0.5, y as f32 + 0.5], [0.0; 2], 1.0)[0];
+                let k = (1.0 + t.tone * n).max(0.0);
+                let albedo = Color { r: colour.r * k, g: colour.g * k, b: colour.b * k, ..colour };
+                let at = Material { roughness: (m.roughness + t.gloss * n).clamp(0.0, 1.0), ..m.clone() };
+                let cpu = OutputTransform::Sdr.apply(shade_flat(albedo, &at, Color::BLACK, &RIG)).to_srgb8();
+                worst = worst.max(diff(cpu, other.pixel(x, y)));
+            }
+        }
+        assert!(worst <= 2, "the seeded rect is off the preview by {worst}");
+
+        // A fill with the same seed is the same picture inside the square.
+        let mut list = one_fill(&square(true), colour);
+        for cmd in &mut list.cmds {
+            if let Cmd::Path { fill: Some(f), physical, .. } = cmd {
+                f.material = NOISY;
+                physical.seed = seed;
+            }
+        }
+        let fill = shot(&mut r, &list, OutputTransform::Sdr);
+        for y in H / 4 + 1..H * 3 / 4 - 1 {
+            for x in W / 4 + 1..W * 3 / 4 - 1 {
+                let d = diff(other.pixel(x, y), fill.pixel(x, y));
+                assert!(d <= 1, "({x}, {y}) differs by {d}");
+            }
+        }
+    });
+}

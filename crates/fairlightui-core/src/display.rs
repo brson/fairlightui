@@ -81,11 +81,21 @@ pub struct Physical {
     /// ignores this field draws everything at full brightness rather than
     /// wrongly.
     pub dim: f32,
+    /// Which variant of its material's texture this command wears, so that
+    /// two surfaces of one textured material are not the same picture.
+    ///
+    /// The node's own, not composed: see [`Node::seed`](crate::node::Node::seed).
+    /// Only the low [`SEED_BITS`] are kept, which is what a renderer can
+    /// carry exactly in an `f32`.
+    pub seed: u32,
 }
+
+/// How many bits of a [`Physical::seed`] are kept.
+pub const SEED_BITS: u32 = 24;
 
 impl Default for Physical {
     fn default() -> Self {
-        Physical { elevation: 0.0, plane: 0.0, profile: Profile::Flat, dim: 1.0 }
+        Physical { elevation: 0.0, plane: 0.0, profile: Profile::Flat, dim: 1.0, seed: 0 }
     }
 }
 
@@ -556,6 +566,7 @@ fn emit(
         plane: parent_elevation,
         profile: node.relief.profile,
         dim: parent_dim * node.relief.dim,
+        seed: node.seed_or_id() & ((1 << SEED_BITS) - 1),
     };
 
     if !clip.intersect(&rect).is_empty() || rect.is_empty() {

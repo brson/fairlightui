@@ -703,9 +703,24 @@ occluded and shadowed like any profile.
 - **Anchoring.** A rect's pattern is anchored at its corner and turns about
   its centre; a glyph's, fill's or stroke's at its command's corner, carried in
   the spare `w` lanes of `surface` and `material`, with the radial centre from
-  `grain.zw`. So a pattern moves with what wears it, every glyph of a label
-  shares one (`text_wears_the_texture_a_rect_does`), and two identical
-  controls are identical.
+  `grain.zw`. So a pattern moves with what wears it, and every glyph of a
+  label shares one (`text_wears_the_texture_a_rect_does`).
+- **Seeds.** Each command carries `Physical::seed` (24 bits, exact as an
+  `f32`), added to the material's `texture_seed` in the hash, so two surfaces
+  of one material differ. A document seeds each element by *where it is
+  written*: `Env::path` steps by the item's index in its block, the `for`
+  repetition, the `if` arm and the component instance (whose own body and the
+  caller's `children` step apart), and the `Builder` gives the element's
+  nodes that seed. It is stable across frames, reloads, state changes,
+  scrolling and resizing; an `if` that starts drawing something does not
+  reseed what follows it (`a_seed_survives_what_appears_before_it`). An edit
+  to the document reseeds only what comes after it in the same block. A
+  `seed = n` property overrides it, and on an instance starts its whole
+  subtree from `n`, so two instances given one seed match. Built from Rust, a
+  node takes `Node::seed`, or the builder's, or its `Id`'s, or 0. The rect
+  carries it in a fourteenth attribute, and made room among the varyings by
+  packing `local` and `size` into one `frame`; glyphs and paths in their
+  emission's spare lane.
 - **Parity.** Integer hash and plain f32 arithmetic on both sides, so
   `the_cpu_preview_predicts_a_textured_surface` compares every pixel of a flat
   textured rect -- every pattern, and the fold -- with `shade_flat` at the

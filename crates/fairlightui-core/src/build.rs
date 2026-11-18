@@ -11,6 +11,9 @@ use crate::node::{Entry, Node, NodeId, Tree};
 pub struct Builder {
     tree: Tree,
     stack: Vec<NodeId>,
+    /// Given to every node built without a seed of its own; see
+    /// [`Builder::set_seed`].
+    seed: Option<u32>,
 }
 
 impl Builder {
@@ -31,6 +34,15 @@ impl Builder {
 
         debug_assert!(self.stack.is_empty(), "unbalanced Builder::child calls");
         &self.tree
+    }
+
+    /// Seed every node built from here on that has none of its own, and
+    /// return the seed this replaces so a caller can put it back.
+    ///
+    /// For a builder that knows something stable about what it is building
+    /// that the nodes do not: a document knows where each element is in it.
+    pub fn set_seed(&mut self, seed: Option<u32>) -> Option<u32> {
+        std::mem::replace(&mut self.seed, seed)
     }
 
     /// The tree built by the last call to [`Builder::build`].
@@ -72,7 +84,10 @@ impl Builder {
         }
     }
 
-    fn alloc(&mut self, node: Node) -> NodeId {
+    fn alloc(&mut self, mut node: Node) -> NodeId {
+        if node.seed.is_none() {
+            node.seed = self.seed;
+        }
         let id = NodeId(self.tree.entries.len() as u32);
         self.tree.entries.push(Entry {
             node,
@@ -102,6 +117,23 @@ mod tests {
 
     fn n() -> Node {
         Node::new(Style::stack())
+    }
+
+    #[test]
+    fn a_node_takes_the_builders_seed_unless_it_has_its_own() {
+        let mut b = Builder::new();
+        let tree = b.build(n(), |b| {
+            b.leaf(n());
+            b.set_seed(Some(9));
+            b.leaf(n());
+            b.leaf(n().seed(4));
+            b.set_seed(None);
+            b.leaf(n().id(crate::node::Id::new("knob")));
+        });
+        let seeds: Vec<u32> = (1..5).map(|i| tree.node(NodeId(i)).seed_or_id()).collect();
+        assert_eq!(seeds[..3], [0, 9, 4]);
+        // With neither, the id's.
+        assert_ne!(seeds[3], 0);
     }
 
     #[test]

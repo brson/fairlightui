@@ -82,6 +82,19 @@ pub struct Env<'a> {
     /// scope made from this one, so a host can tell a frame that moves with
     /// the clock from one that will look the same until something changes.
     pub clock_read: Rc<Cell<bool>>,
+    /// Where in the document this is: every item index, `for` repetition,
+    /// `if` arm and component instance on the way here, hashed. An element
+    /// takes its texture seed from it, so the seed is the same every frame
+    /// and two elements are different places.
+    pub path: u64,
+}
+
+/// One more step along a [`Env::path`]: splitmix64's finaliser over the two.
+pub fn step(path: u64, n: u64) -> u64 {
+    let mut z = path ^ n.wrapping_add(0x9e37_79b9_7f4a_7c15).wrapping_add(path << 6).wrapping_add(path >> 2);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 /// Where a component instance keeps its state and its ids.
@@ -159,6 +172,7 @@ impl<'a> Env<'a> {
             theme: Rc::default(),
             shared: Rc::default(),
             clock_read: Rc::default(),
+            path: 0,
         }
     }
 
@@ -174,6 +188,7 @@ impl<'a> Env<'a> {
             theme: self.theme.clone(),
             shared: self.shared.clone(),
             clock_read: self.clock_read.clone(),
+            path: self.path,
         }
     }
 

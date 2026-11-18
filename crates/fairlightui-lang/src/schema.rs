@@ -115,6 +115,7 @@ props! {
     ShadowStrength = "shadow_strength",
     Sheen = "sheen",
     SheenRoughness = "sheen_roughness",
+    Seed = "seed",
     Shrink = "shrink",
     Size = "size",
     Specular = "specular",
@@ -376,6 +377,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Elevation, Want::Length, Default_::Length(0.0)),
     prop(Prop::Profile, Want::Profile, Default_::Name("flat")),
     prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::Seed, Want::Ratio, Default_::None),
     prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
     prop(Prop::Label, Want::Str, Default_::None),
     prop(Prop::Readout, Want::Str, Default_::None),
@@ -478,7 +480,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
     element("columns", Reads::Without(&[Prop::Radius, Prop::Border]), &[prop(Prop::Data, Want::List, Default_::Required { say: "needs `data`", because: "" })], &[]),
     element(
         "icon",
-        Reads::Only(&[Prop::Size, Prop::Finish, Prop::Elevation, Prop::Profile, Prop::Dim]),
+        Reads::Only(&[Prop::Size, Prop::Finish, Prop::Elevation, Prop::Profile, Prop::Dim, Prop::Seed]),
         &[
             prop(Prop::Name, Want::Str, Default_::Required { say: "needs a `name`", because: "the name is which of the Lucide icons it draws" }),
             // A bare number is grid units, of the icon's 24; a length is
@@ -592,6 +594,7 @@ pub const SCENE: ElementSpec = ElementSpec {
         Prop::Strokable,
         Prop::Id,
         Prop::Bind,
+        Prop::Seed,
     ]),
     own: &[],
     overrides: &[prop(Prop::Size, Want::Pair, Default_::Required { say: "declares its `size`", because: "`scene { size = (840px, 340px) }`" })],

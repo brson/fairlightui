@@ -87,7 +87,11 @@ pub struct Texture {
     /// before: low is smooth, high is gritty.
     pub detail: f32,
     /// Which of the pattern's variants. Two surfaces of the same texture and
-    /// seed side by side are identical.
+    /// seed side by side are identical, which is why each command adds its
+    /// own; see [`Texture::seeded`].
+    ///
+    /// Only the low 24 bits ([`SEED_MASK`]) reach the renderer, which carries
+    /// a seed as an `f32`.
     pub seed: u32,
 }
 
@@ -105,6 +109,9 @@ impl Default for Texture {
         }
     }
 }
+
+/// The bits of a [`Texture::seed`] the renderer keeps.
+pub const SEED_MASK: u32 = (1 << crate::display::SEED_BITS) - 1;
 
 /// How many octaves a pattern sums at most.
 pub const OCTAVES: u32 = 5;
@@ -135,6 +142,14 @@ pub const RADIAL_CELLS: f32 = 512.0;
 pub const NOISE_GAIN: f32 = 1.6;
 
 impl Texture {
+    /// This texture as one command wears it: the material's seed with the
+    /// command's added, as the renderer adds them. See
+    /// [`Physical::seed`](crate::display::Physical::seed).
+    pub fn seeded(mut self, node: u32) -> Texture {
+        self.seed = (self.seed & SEED_MASK).wrapping_add(node & SEED_MASK);
+        self
+    }
+
     /// Whether this texture changes anything.
     pub fn is_none(&self) -> bool {
         self.pattern == Pattern::None

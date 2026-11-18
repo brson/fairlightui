@@ -2076,7 +2076,14 @@ fn an_icon_draws_what_the_icon_library_draws() {
             format!("scene {{ size = (100px, 100px); icon {{ name = \"{name}\"; size = 48px; weight = {weight}; finish = theme.accent{elevation} }} }}"),
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        let ours = scene(&doc, 0.0).display;
+        let mut ours = scene(&doc, 0.0).display;
+        // A document seeds what it draws by where it is written, and the
+        // library has no document; the seed is not geometry.
+        for cmd in &mut ours.cmds {
+            if let fairlightui_core::display::Cmd::Path { physical, .. } = cmd {
+                physical.seed = 0;
+            }
+        }
 
         let mut b = Builder::new();
         b.build(Node::new(Style::stack().fill()), |b| {
@@ -2110,4 +2117,89 @@ fn an_icon_that_is_not_there_says_what_might_be_meant() {
     assert!(e.contains("rocket"), "it should suggest the near one: {e}");
     let e = error(r#"scene { size = (10px, 10px); icon { name = "rocket"; weight = 2deg } }"#);
     assert!(e.contains("grid units"), "{e}");
+}
+
+// -- texture seeds ---------------------------------------------------------
+
+/// Every rect's texture seed, in drawing order.
+fn seeds(doc: &Document) -> Vec<u32> {
+    scene(doc, 0.0)
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Rect { physical, .. } => Some(physical.seed),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_element_is_seeded_by_where_it_is_written() {
+    // Two identical plates side by side are two places, so two seeds, and
+    // the same document gives the same seeds every frame.
+    let src = "scene { size = (100px, 40px)\n\
+               row { pin = 0px\n\
+                 stack { w = 20px; finish = theme.bg_panel }\n\
+                 stack { w = 20px; finish = theme.bg_panel }\n\
+                 for i in 0 .. 3 { stack { w = 10px; finish = theme.bg_panel } }\n\
+               } }";
+    let doc = Document::parse("t.fui", src).unwrap();
+    let s = seeds(&doc);
+    assert_eq!(s.len(), 5);
+    let mut distinct = s.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 5, "{s:?}");
+    assert_eq!(seeds(&doc), s, "a second frame seeded differently");
+    assert_eq!(seeds(&Document::parse("t.fui", src).unwrap()), s, "a second load seeded differently");
+}
+
+#[test]
+fn a_seed_survives_what_appears_before_it() {
+    // An `if` that starts drawing something is a change of state, not of
+    // the document, so the plate after it keeps its seed: seeds follow where
+    // an element is written, not how many nodes were built before it.
+    let mut doc = Document::parse(
+        "t.fui",
+        "model { open = false }\n\
+         scene { size = (100px, 40px)\n\
+           row { pin = 0px\n\
+             if model.open { stack { w = 20px; finish = theme.bg_panel } }\n\
+             stack { w = 20px; finish = theme.bg_inset }\n\
+           } }",
+    )
+    .unwrap();
+    let closed = seeds(&doc);
+    doc.model.set("open", Value::Bool(true));
+    let open = seeds(&doc);
+    assert_eq!(closed.len(), 1);
+    assert_eq!(open.len(), 2);
+    assert_eq!(open[1], closed[0]);
+}
+
+#[test]
+fn a_written_seed_is_the_seed_and_two_instances_differ_without_one() {
+    // `seed = n` on an element is its seed; on a component's instance it
+    // starts the instance's subtree from `n`, so two instances given one seed
+    // are the same and two given none are not.
+    let doc = Document::parse(
+        "t.fui",
+        "use \"../../uilib/panel.fui\" as lib_panel\n\
+         scene { size = (100px, 40px)\n\
+           row { pin = 0px\n\
+             stack { w = 10px; seed = 7; finish = theme.bg_panel }\n\
+             lib_panel { w = 20px }\n\
+             lib_panel { w = 20px }\n\
+             lib_panel { w = 20px; seed = 3 }\n\
+             lib_panel { w = 20px; seed = 3 }\n\
+           } }",
+    )
+    .unwrap();
+    let s = seeds(&doc);
+    assert_eq!(s.len(), 5, "{s:?}");
+    assert_eq!(s[0], 7);
+    assert_ne!(s[1], s[2], "two instances drew alike");
+    assert_eq!(s[3], s[4], "two instances given one seed drew differently");
+    assert_ne!(s[1], s[3]);
 }

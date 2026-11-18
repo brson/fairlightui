@@ -251,6 +251,13 @@ impl Props {
         })
     }
 
+    pub fn opt_ratio(&self, name: Prop) -> Option<f32> {
+        self.expect(name, |r| match r {
+            Read::Ratio(v) => Some(v),
+            _ => None,
+        })
+    }
+
     pub fn opt_len(&self, name: Prop) -> Option<f32> {
         self.expect(name, |r| match r {
             Read::Length(v) => Some(v),

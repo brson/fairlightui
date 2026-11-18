@@ -12,14 +12,14 @@ use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Id, Node, NodeId};
 use fairlightui_core::material::{Grain, Material, MaterialTable};
-use fairlightui_core::texture::Pattern;
+use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 
 use crate::ast;
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
-use crate::env::{Env, Instance, Model, Slot, eval};
+use crate::env::{Env, Instance, Model, Slot, eval, step as path_step};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props};
@@ -371,7 +371,7 @@ impl Document {
                     Prop::TextureGloss => m.texture.gloss = x,
                     Prop::TextureStretch => m.texture.stretch = x,
                     Prop::TextureDetail => m.texture.detail = x,
-                    Prop::TextureSeed => m.texture.seed = x.max(0.0) as u32,
+                    Prop::TextureSeed => m.texture.seed = x.max(0.0) as u32 & SEED_MASK,
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
@@ -752,7 +752,13 @@ impl Document {
     /// so a container never fails once it has committed.
     fn items<'a>(&'a self, items: &'a [ast::Item], b: &mut Builder, env: &mut Env<'a>) {
         let mark = env.mark();
-        for item in items {
+        let base = env.path;
+        for (k, item) in items.iter().enumerate() {
+            // Each item is a step along the path by its place in the block,
+            // so an element is identified by where it is written rather than
+            // by what was built before it, which a model change can alter.
+            let here = path_step(base, k as u64);
+            env.path = here;
             match item {
                 ast::Item::Let(name, e) => match eval(e, env) {
                     Ok(v) => env.push(name, v),
@@ -770,7 +776,10 @@ impl Document {
                             )
                         })
                     }) {
-                        Ok(taken) => self.items(if taken { then } else { otherwise }, b, env),
+                        Ok(taken) => {
+                            env.path = path_step(here, taken as u64);
+                            self.items(if taken { then } else { otherwise }, b, env)
+                        }
                         Err(d) => self.damaged(d, "drawing neither arm"),
                     }
                 }
@@ -796,6 +805,7 @@ impl Document {
                                     env.push(ix, Value::num(i as f32));
                                 }
                                 env.push(binding, v);
+                                env.path = path_step(here, i as u64);
                                 self.items(body, b, env);
                                 env.truncate(inner);
                             }
@@ -816,6 +826,7 @@ impl Document {
                 }
             }
         }
+        env.path = base;
         env.truncate(mark);
     }
 
@@ -886,6 +897,16 @@ impl Document {
             }
         };
 
+        // Its texture seed: the one written, or where it is in the document.
+        // What is inside it steps on from the same place, so a `seed` gives a
+        // whole subtree its variants and two elements given one seed match.
+        let (seed, base) = match props.opt_ratio(Prop::Seed) {
+            Some(s) => (s.max(0.0) as u32 & SEED_MASK, path_step(SEED_ROOT, s.max(0.0) as u64)),
+            None => (fold_path(env.path), env.path),
+        };
+        env.path = base;
+        let outer = b.set_seed(Some(seed));
+
         let instance = env.instance.prefix.clone();
         let cell = RefCell::new(env);
         let mut kids = |b: &mut Builder| -> Result<(), Diag> {
@@ -894,6 +915,7 @@ impl Document {
             Ok(())
         };
         let out = ctor(b, &props, &bound, &mut kids);
+        b.set_seed(outer);
         cell.into_inner().truncate(scope);
 
         match out {
@@ -951,6 +973,7 @@ impl Document {
         let mut given = Vec::new();
         let mut passed: Vec<(String, String, Option<usize>)> = Vec::new();
         let mut placed: Vec<ast::Prop> = Vec::new();
+        let mut seed = None;
         for p in &e.props {
             if p.name == "id" {
                 match eval(&p.value, env).and_then(|v| id_segment(&v, p.value.span)) {
@@ -972,6 +995,14 @@ impl Document {
                 }
             } else if schema::places(&p.name) {
                 placed.push(p.clone());
+            } else if p.name == "seed" {
+                match eval(&p.value, env).and_then(|v| match v {
+                    Value::Num(x, Unit::None) => Ok(x),
+                    other => Err(Diag::new(p.value.span, format!("`seed` is a whole number, and this is {}", other.described()))),
+                }) {
+                    Ok(x) => seed = Some(x.max(0.0) as u64),
+                    Err(d) => self.damaged(d, "seeding it by where it is"),
+                }
             } else {
                 self.damaged(not_an_argument(e, ast, p), "ignoring it");
             }
@@ -1027,12 +1058,18 @@ impl Document {
         if segment.is_some() {
             self.instances.borrow_mut().push(Seen { path: prefix.clone(), module: m, slots: slots.clone() });
         }
+        // The component's own elements and the caller's body inside it each
+        // step on from the instance's place, or from its `seed`, apart.
+        let base = seed.map_or(env.path, |s| path_step(SEED_ROOT, s));
+        let mut caller = env.clone();
+        caller.path = path_step(base, 2);
         let mut inner = env.instance(Instance {
             prefix,
             slots: Some(slots),
             module: m,
-            children: Some((&e.body, env.clone())),
+            children: Some((&e.body, caller)),
         });
+        inner.path = path_step(base, 1);
 
         let was = self.current.replace(m);
         let first = b.tree().len();
@@ -1912,6 +1949,14 @@ fn pattern_of(v: &Value, span: Span) -> Result<Pattern, Diag> {
         _ => Err(Diag::new(span, "`texture` is `none`, `noise`, `streaks`, `dimples` or `pebbles`")
             .about("not a pattern")),
     }
+}
+
+/// Where a written `seed` starts a path from, rather than where it is.
+const SEED_ROOT: u64 = 0x5eed;
+
+/// A path as a texture seed.
+fn fold_path(path: u64) -> u32 {
+    (path ^ (path >> 32)) as u32 & SEED_MASK
 }
 
 /// The complaint for a name a material does not have.

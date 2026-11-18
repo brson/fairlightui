@@ -632,6 +632,12 @@ and a document wanting one of its own writes the record.
 that a muted channel's indicator goes out with it. It multiplies down the tree.
 Greying out is `dim = 0.4`, never a paler colour.
 
+`seed`, a whole number, picks which variant of a textured material an element
+wears. Without one, every element is seeded by where it is written in the
+document, so two plates of one hammered metal are hammered differently and
+each stays the same from frame to frame. Give two elements one `seed` to make
+them match; on a component's instance it seeds everything inside it.
+
 ### 3.4 An element with two surfaces
 
 Most elements draw one, and `finish` is it. Two draw a second: a box with

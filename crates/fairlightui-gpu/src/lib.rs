@@ -202,7 +202,8 @@ struct GlyphInst {
     /// the texture's anchor
     material: [f32; 4],
     grain: [f32; 4],
-    /// Light this primitive makes: premultiplied rgb, one spare.
+    /// Light this primitive makes, premultiplied rgb, and the command's
+    /// texture seed, [`Physical::seed`].
     emission: [f32; 4],
 }
 
@@ -220,7 +221,8 @@ struct StrokeInst {
     /// the texture's anchor
     material: [f32; 4],
     grain: [f32; 4],
-    /// Light this primitive makes: premultiplied rgb, one spare.
+    /// Light this primitive makes, premultiplied rgb, and the command's
+    /// texture seed, [`Physical::seed`].
     emission: [f32; 4],
 }
 
@@ -253,6 +255,9 @@ struct Instance {
     /// not per-surface.
     border_emission: [f32; 4],
     border_material: [f32; 4],
+    /// The command's texture seed, [`Physical::seed`], and three spare. The
+    /// face and the band share it, as they share the rect.
+    seed: [f32; 4],
 }
 
 /// Every full-resolution attachment a frame needs, kept between frames.
@@ -493,14 +498,11 @@ fn rgba(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
 
-/// An emission for an instance slot: rgb and a spare, because light has no
-/// alpha — coverage is carried by the primitive that makes it.
-fn light(c: Color) -> [f32; 4] {
-    [c.r, c.g, c.b, 0.0]
-}
-
-/// [`light`], with a rect face's [`Layers`] slot in the spare lane: the rect
-/// instance is at the varying limit, and this lane was the one unused.
+/// An emission for an instance slot: rgb, since light has no alpha --
+/// coverage is carried by the primitive that makes it -- and in the spare
+/// lane a rect face's [`Layers`] slot, since the rect instance is at the
+/// varying limit and this lane was the one unused, or a glyph's or path's
+/// texture seed.
 fn lit_slot(c: Color, slot: f32) -> [f32; 4] {
     [c.r, c.g, c.b, slot]
 }
@@ -562,8 +564,8 @@ fn texture_rows(t: &Texture, grain: Grain, unit: f32) -> [[f32; 4]; 2] {
     };
     [
         [kind, t.scale * unit, t.relief * unit, t.tone],
-        // The seed as a float is exact to 2^24, far past any seed written.
-        [t.gloss, stretch, t.detail, t.seed as f32],
+        // As a float, which is exact for the 24 bits a seed keeps.
+        [t.gloss, stretch, t.detail, (t.seed & texture::SEED_MASK) as f32],
     ]
 }
 
@@ -770,6 +772,8 @@ fn rect_instance(
         emission: lit_slot(finish.emission, slot),
         border_emission: [band.emission.r, band.emission.g, band.emission.b, band_grain[1]],
         border_material: [b_roughness, b_metallic, b_specular, band_grain[0]],
+        // Exact as a float: `SEED_BITS` is the mantissa's width.
+        seed: [physical.seed as f32, 0.0, 0.0, 0.0],
     }
 }
 
@@ -808,7 +812,7 @@ fn build_glyphs(
                     [physical.elevation, roughness, physical.dim, rect.x],
                     [metallic, specular, slot, rect.y],
                     grain_of(layers.get(finish.material), centre_of(*rect)),
-                    light(finish.emission),
+                    lit_slot(finish.emission, physical.seed as f32),
                 ));
             }
             _ => {}
@@ -898,7 +902,7 @@ fn build_strokes(
                         [physical.elevation, roughness, physical.dim, rect.x],
                         [metallic, specular, slot, rect.y],
                         grain_of(layers.get(fin.material), centre_of(*rect)),
-                        light(fin.emission),
+                        lit_slot(fin.emission, physical.seed as f32),
                     )
                 };
 
@@ -1455,8 +1459,8 @@ impl Renderer {
             immediate_size: 0,
         });
 
-        // Instance layout mirrors `Instance`, eight vec4s.
-        let attrs: Vec<wgpu::VertexAttribute> = (0..13)
+        // Instance layout mirrors `Instance`, fourteen vec4s.
+        let attrs: Vec<wgpu::VertexAttribute> = (0..14)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,

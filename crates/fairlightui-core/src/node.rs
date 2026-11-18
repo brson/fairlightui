@@ -548,9 +548,28 @@ pub struct Node {
     pub relief: Relief,
     pub semantics: Semantics,
     pub id: Option<Id>,
+    /// Which variant of a textured material this node wears.
+    ///
+    /// Stable identity for what has no [`Id`]: a document derives it from
+    /// where the element is in the document, which survives every frame,
+    /// state change, scroll and resize. `None` takes the [`Builder`]'s
+    /// current seed when the node is built, and failing that the id's, and
+    /// failing that 0.
+    ///
+    /// [`Builder`]: crate::build::Builder
+    pub seed: Option<u32>,
 }
 
 impl Node {
+    /// The seed this node is drawn with: its own, or one from its id, or 0.
+    pub fn seed_or_id(&self) -> u32 {
+        match (self.seed, self.id) {
+            (Some(s), _) => s,
+            (None, Some(Id(h))) => (h ^ (h >> 32)) as u32,
+            (None, None) => 0,
+        }
+    }
+
     pub fn new(style: Style) -> Self {
         Node { style, ..Default::default() }
     }
@@ -630,6 +649,13 @@ impl Node {
 
     pub fn id(mut self, id: Id) -> Self {
         self.id = Some(id);
+        self
+    }
+
+    /// Set which variant of a textured material this wears; see
+    /// [`Node::seed`](Node#structfield.seed).
+    pub fn seed(mut self, seed: u32) -> Self {
+        self.seed = Some(seed);
         self
     }
 
