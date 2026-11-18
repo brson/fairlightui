@@ -272,7 +272,9 @@ struct Instance {
     // angle; see `border_grain_of`.
     @location(11) border_emission: vec4<f32>,
     @location(12) border_material: vec4<f32>,
-    @location(13) seed: vec4<f32>,         // the command's texture seed, three spare
+    // The command's texture seed, a spare, and a series' first column in the
+    // curve texture and its count; no columns is an ordinary rect.
+    @location(13) seed: vec4<f32>,
 };
 
 struct RectOut {
@@ -280,7 +282,9 @@ struct RectOut {
     // The position within the rect, in px, and the rect's size: one varying
     // rather than two, to make room for the seed under the downlevel limit.
     @location(0) frame: vec4<f32>,
-    @location(1) @interpolate(flat) seed: f32,
+    // The limit counts varyings rather than lanes, so the seed's three
+    // neighbours ride with it for nothing.
+    @location(1) @interpolate(flat) seed: vec4<f32>,
     @location(2) radius: vec4<f32>,
     @location(3) color_a: vec4<f32>,
     @location(4) color_b: vec4<f32>,
@@ -322,7 +326,7 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     ndc.y = -ndc.y;
     out.pos = vec4<f32>(ndc, 0.0, 1.0);
     out.frame = vec4<f32>(local, inst.rect.zw);
-    out.seed = inst.seed.x;
+    out.seed = inst.seed;
     out.radius = inst.radius;
     out.color_a = inst.color_a;
     out.color_b = inst.color_b;
@@ -502,6 +506,36 @@ fn in_border(in: RectOut, d: f32) -> bool {
     return in.grad.w > 0.0 && d > -in.grad.w;
 }
 
+// The distance coverage is taken from, given `d`, the distance to the rect.
+//
+// For a column series the rect is the series' box and the outline is the
+// column under the fragment, found in the curve texture. Columns tile the box
+// along x with their inner edges on whole pixels, so the column a pixel's
+// centre falls in is the only one that covers any of it, and one lookup is the
+// whole answer. Every other term is laid over the box, which is what makes a
+// series one surface rather than a row of them.
+fn shape_distance(in: RectOut, d: f32) -> f32 {
+    let count = i32(in.seed.w + 0.5);
+    if (count == 0) {
+        return d;
+    }
+    let first = u32(in.seed.z + 0.5);
+    // A rounded inner edge is within half a pixel of where the even split
+    // puts it, and a column is at least a pixel wide, so the guess is at most
+    // one column out.
+    var i = clamp(i32(floor(in.frame.x * f32(count) / in.frame.z)), 0, count - 1);
+    var c = fetch_segment(first + u32(i));
+    if (in.screen.x < c.x && i > 0) {
+        i -= 1;
+        c = fetch_segment(first + u32(i));
+    } else if (in.screen.x >= c.z && i < count - 1) {
+        i += 1;
+        c = fetch_segment(first + u32(i));
+    }
+    let half = (c.zw - c.xy) * 0.5;
+    return sd_round_rect(in.screen - c.xy - half, half, vec4<f32>(0.0));
+}
+
 fn rect_alpha(in: RectOut) -> f32 {
     if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
         || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
@@ -509,7 +543,7 @@ fn rect_alpha(in: RectOut) -> f32 {
     }
     let half = in.frame.zw * 0.5;
     let d = sd_round_rect(in.frame.xy - half, half, in.radius);
-    let coverage = clamp(0.5 - d, 0.0, 1.0);
+    let coverage = clamp(0.5 - shape_distance(in, d), 0.0, 1.0);
     if (coverage <= 0.0) {
         discard;
     }
@@ -554,7 +588,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
     let d = sd_round_rect(p, half, in.radius);
 
     // One-pixel analytic antialiasing on the outline.
-    let coverage = clamp(0.5 - d, 0.0, 1.0);
+    let coverage = clamp(0.5 - shape_distance(in, d), 0.0, 1.0);
     if (coverage <= 0.0) {
         discard;
     }
@@ -642,7 +676,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
 
     // The texture is anchored at the rect's corner, so it moves with the
     // rect, and turns about its centre, as a radial grain does.
-    let surface = textured(slot, Surface(color.rgb, roughness, elevation), in.frame.xy, half, angle, in.seed);
+    let surface = textured(slot, Surface(color.rgb, roughness, elevation), in.frame.xy, half, angle, in.seed.x);
 
     // The G-buffer carries *quantities* -- an elevation in pixels, an emission
     // strength, a material index -- not colours, and it is alpha-blended like

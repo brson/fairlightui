@@ -255,8 +255,10 @@ struct Instance {
     /// not per-surface.
     border_emission: [f32; 4],
     border_material: [f32; 4],
-    /// The command's texture seed, [`Physical::seed`], and three spare. The
-    /// face and the band share it, as they share the rect.
+    /// The command's texture seed, [`Physical::seed`], a spare, and for a
+    /// column series the first of its columns in the curve texture and how
+    /// many there are; zero columns is an ordinary rect. The face and the
+    /// band share the seed, as they share the rect.
     seed: [f32; 4],
 }
 
@@ -670,13 +672,20 @@ fn centre_of(r: Rect) -> (f32, f32) {
     (r.x + r.w * 0.5, r.y + r.h * 0.5)
 }
 
-/// Turn a display list into instances, dropping what this pass cannot draw.
+/// Turn a display list into rect instances, and the columns of every series
+/// among them as `[left, top, right, bottom]`, to be numbered from `col_base`
+/// in the curve texture.
 ///
 /// Clip regions are honoured by intersecting rectangles rather than by a
 /// scissor stack: a rect is the only primitive here, so the cheap thing is
-/// also the correct thing. Text and paths are skipped until M2.
-fn build_instances(list: &DisplayList, layers: &mut Layers) -> Vec<Instance> {
+/// also the correct thing. Text and paths have builders of their own.
+fn build_instances(
+    list: &DisplayList,
+    col_base: usize,
+    layers: &mut Layers,
+) -> (Vec<Instance>, Vec<[f32; 4]>) {
     let mut out = Vec::with_capacity(list.cmds.len());
+    let mut columns = Vec::new();
     let mut clip: Vec<Rect> = Vec::new();
     let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
 
@@ -701,21 +710,38 @@ fn build_instances(list: &DisplayList, layers: &mut Layers) -> Vec<Instance> {
                 // device pixels and the fit has already been applied. A zoomed
                 // series therefore gains columns rather than widening them,
                 // exactly as a zoomed path gains segments.
+                //
+                // One instance over the series' box, with the columns in the
+                // curve texture for the fragment to find its own in. Drawn as
+                // a rect per column, every term that is laid out over a box --
+                // a gradient, a texture, a radial grain's centre, a profile --
+                // started again in every column.
                 let region = clip.last().copied().unwrap_or(unbounded);
                 if region.intersect(rect).is_empty() {
                     continue;
                 }
-                for r in column_rects(*rect, values) {
-                    if region.intersect(&r).is_empty() {
-                        continue;
-                    }
-                    out.push(rect_instance(r, Corners::ZERO, finish, None, physical, region, layers));
+                let first = col_base + columns.len();
+                columns.extend(column_rects(*rect, values).map(|r| [r.x, r.y, r.x + r.w, r.y + r.h]));
+                let count = col_base + columns.len() - first;
+                if count == 0 {
+                    continue;
                 }
+                let mut inst = rect_instance(*rect, Corners::ZERO, finish, None, physical, region, layers);
+                // Exact as floats far past any texture the device would accept.
+                inst.seed[2] = first as f32;
+                inst.seed[3] = count as f32;
+                out.push(inst);
             }
             Cmd::Text { .. } | Cmd::Path { .. } => {}
         }
     }
-    out
+    (out, columns)
+}
+
+/// How many glyph curves open the curve texture, which is where a series'
+/// columns and a path's segments are numbered from.
+fn glyph_curves(frame: &Frame<'_>) -> usize {
+    frame.glyphs.curves.len()
 }
 
 /// One rounded-rect instance. Shared so a column series produces exactly what
@@ -1163,6 +1189,8 @@ pub struct Renderer {
     stroke_instances: wgpu::Buffer,
     stroke_capacity: u64,
     curve_layout: wgpu::BindGroupLayout,
+    /// Group 2 for a frame that put nothing in the curve texture.
+    curve_stub: wgpu::BindGroup,
     empty_bind: wgpu::BindGroup,
     deferred_pipeline: wgpu::RenderPipeline,
     bloom_cut_pipeline: wgpu::RenderPipeline,
@@ -1446,13 +1474,67 @@ impl Renderer {
             ..Default::default()
         });
 
-        // The rect pass writes the albedo and G-buffer targets, so it must not
-        // also bind them: a texture cannot be sampled and written in one pass.
-        let rect_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("rects"),
-            bind_group_layouts: &[Some(&globals_layout)],
+        // Curves live in a texture rather than a storage buffer so the
+        // downlevel limits stay reachable; fragment-stage storage buffers are
+        // not available everywhere.
+        let curve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("curves"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        // Group 1 is empty on purpose. The glyph pass writes the albedo and
+        // G-buffer targets, so it must not bind them, but the curve texture
+        // sits at group 2 in the shared shader module and bind group layouts
+        // have to be contiguous.
+        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("empty"),
+            entries: &[],
+        });
+        let empty_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("empty"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let glyph_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("glyphs"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&empty_layout), Some(&curve_layout)],
             immediate_size: 0,
         });
+        // The rect pass writes the albedo and G-buffer targets, so it must not
+        // also bind them: a texture cannot be sampled and written in one pass.
+        // It reads the curve texture, which is where a series' columns are, so
+        // it shares the glyphs' layout.
+        let rect_layout = &glyph_layout;
+        // What group 2 holds in a frame with nothing in the curve texture,
+        // since the rect pass binds it whether or not a series is drawn.
+        let curve_stub = {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("curve stub"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("curve stub"),
+                layout: &curve_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())),
+                }],
+            })
+        };
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fullscreen"),
             bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout)],
@@ -1471,7 +1553,7 @@ impl Renderer {
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
         let rect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("rects"),
-            layout: Some(&rect_layout),
+            layout: Some(rect_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("rect_vs"),
@@ -1695,40 +1777,6 @@ impl Renderer {
             cache: None,
         });
 
-        // Curves live in a texture rather than a storage buffer so the
-        // downlevel limits stay reachable; fragment-stage storage buffers are
-        // not available everywhere.
-        let curve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("curves"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        // Group 1 is empty on purpose. The glyph pass writes the albedo and
-        // G-buffer targets, so it must not bind them, but the curve texture
-        // sits at group 2 in the shared shader module and bind group layouts
-        // have to be contiguous.
-        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("empty"),
-            entries: &[],
-        });
-        let empty_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("empty"),
-            layout: &empty_layout,
-            entries: &[],
-        });
-        let glyph_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("glyphs"),
-            bind_group_layouts: &[Some(&globals_layout), Some(&empty_layout), Some(&curve_layout)],
-            immediate_size: 0,
-        });
         let glyph_attrs: Vec<wgpu::VertexAttribute> = (0..9)
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
@@ -1950,7 +1998,7 @@ impl Renderer {
         };
         let rect_grain_pipeline = grain_pipeline(
             "rect grain", "rect_vs", "rect_grain_fs",
-            std::mem::size_of::<Instance>() as u64, &attrs, &rect_layout);
+            std::mem::size_of::<Instance>() as u64, &attrs, rect_layout);
         let glyph_grain_pipeline = grain_pipeline(
             "glyph grain", "glyph_vs", "glyph_grain_fs",
             std::mem::size_of::<GlyphInst>() as u64, &glyph_attrs, &glyph_layout);
@@ -1987,6 +2035,7 @@ impl Renderer {
             stroke_instances,
             stroke_capacity,
             curve_layout,
+            curve_stub,
             empty_bind,
             deferred_pipeline,
             bloom_cut_pipeline,
@@ -2057,7 +2106,16 @@ impl Renderer {
         &self.output_pipelines.last().unwrap().2
     }
 
-    fn upload(&mut self, frame: &Frame<'_>, width: u32, height: u32, layers: &mut Layers) -> u32 {
+    /// Upload the globals and the rect instances. Returns how many instances
+    /// there are, and the columns they index, for [`Renderer::upload_geometry`]
+    /// to put in the curve texture after the glyph curves.
+    fn upload(
+        &mut self,
+        frame: &Frame<'_>,
+        width: u32,
+        height: u32,
+        layers: &mut Layers,
+    ) -> (u32, Vec<[f32; 4]>) {
         let g = Globals {
             viewport: [width as f32, height as f32],
             _pad0: [0.0; 2],
@@ -2091,7 +2149,7 @@ impl Renderer {
             studio_horizon: frame.lighting.studio_horizon_deg.to_radians().sin(),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
-        let instances = build_instances(frame.display, layers);
+        let (instances, columns) = build_instances(frame.display, glyph_curves(frame), layers);
         // The grant used to happen here. It does not any more: capping the
         // emission before it reaches the G-buffer destroys the difference
         // between a 6x indicator and a 12x alarm on an SDR panel -- both arrive
@@ -2099,7 +2157,7 @@ impl Renderer {
         // that refused light on area instead. `deferred_fs` grants it now, and
         // `bloom_cut_fs` gets what was refused.
         if instances.is_empty() {
-            return 0;
+            return (0, columns);
         }
         let needed = instances.len() as u64;
         if needed > self.instance_capacity {
@@ -2112,40 +2170,45 @@ impl Renderer {
             });
         }
         self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
-        instances.len() as u32
+        (instances.len() as u32, columns)
     }
 
-    /// Upload glyph instances and the curve texture they index into.
-    /// Upload glyph curves and path segments, and the instances indexing them.
+    /// Upload glyph curves, a series' columns and path segments, and the
+    /// instances indexing them.
     ///
-    /// One texture for both. A glyph curve is three points and a path segment
-    /// is two, but both fit in the same two-texel slot, so sharing the resource
-    /// costs an unused texel per segment and saves a second upload path that
-    /// would have drifted from this one.
+    /// One texture for all three, in that order. A glyph curve is three points
+    /// and a path segment two, and a column is a box of two corners, but all
+    /// fit in the same two-texel slot, so sharing the resource costs an unused
+    /// texel per segment and saves a second upload path that would have
+    /// drifted from this one.
+    ///
+    /// The bind group is `None` when there is nothing to put in it, and the
+    /// passes bind [`Renderer::curve_stub`] instead.
     fn upload_geometry(
         &mut self,
         frame: &Frame<'_>,
+        columns: &[[f32; 4]],
         layers: &mut Layers,
     ) -> (u32, u32, u32, Option<wgpu::BindGroup>) {
         let glyphs = build_glyphs(frame.display, frame.glyphs, layers);
-        let have_glyphs = !glyphs.is_empty() && !frame.glyphs.curves.is_empty();
-        let glyph_curves = if have_glyphs { frame.glyphs.curves.len() } else { 0 };
-        // Segments are numbered from the end of the glyph curves, so one range
-        // scheme addresses both.
+        let glyph_curves = glyph_curves(frame);
+        // Columns are numbered from the end of the glyph curves, and segments
+        // from the end of the columns, so one range scheme addresses all three.
         let (strokes, fills, segments) =
-            build_strokes(frame.display, glyph_curves, layers);
-        if !have_glyphs && strokes.is_empty() && fills.is_empty() {
+            build_strokes(frame.display, glyph_curves + columns.len(), layers);
+        if glyph_curves == 0 && columns.is_empty() && strokes.is_empty() && fills.is_empty() {
             return (0, 0, 0, None);
         }
 
         // Two RGBA32F texels per entry: a curve is (p0, p1) then (p2, unused);
-        // a segment is (p0, p1) then unused.
+        // a column is (left, top, right, bottom) then unused; a segment is
+        // (p0, p1) then unused.
         const W: u32 = 1024;
-        let entries = glyph_curves + segments.len();
+        let entries = glyph_curves + columns.len() + segments.len();
         let texels = entries * 2;
         let rows = (texels as u32).div_ceil(W).max(1);
         let mut data = vec![0f32; (W * rows * 4) as usize];
-        if have_glyphs {
+        if glyph_curves > 0 {
             for (i, c) in frame.glyphs.curves.iter().enumerate() {
                 let a = i * 8;
                 data[a] = c[0];
@@ -2156,7 +2219,7 @@ impl Renderer {
                 data[a + 5] = c[5];
             }
         }
-        for (i, seg) in segments.iter().enumerate() {
+        for (i, seg) in columns.iter().chain(&segments).enumerate() {
             let a = (glyph_curves + i) * 8;
             data[a] = seg[0];
             data[a + 1] = seg[1];
@@ -2273,8 +2336,10 @@ impl Renderer {
         compose: Compose,
     ) {
         let mut layers = Layers::new(frame.materials, frame.display.scale);
-        let count = self.upload(frame, width, height, &mut layers);
-        let (glyph_count, stroke_count, fill_count, curve_bind) = self.upload_geometry(frame, &mut layers);
+        let (count, columns) = self.upload(frame, width, height, &mut layers);
+        let (glyph_count, stroke_count, fill_count, curve_bind) =
+            self.upload_geometry(frame, &columns, &mut layers);
+        let rect_curves = curve_bind.as_ref().unwrap_or(&self.curve_stub);
         if !layers.slots.is_empty() {
             self.queue.write_buffer(&self.layers, 0, bytemuck::cast_slice(&layers.slots));
         }
@@ -2437,6 +2502,8 @@ impl Renderer {
             if count > 0 {
                 pass.set_pipeline(&self.rect_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, rect_curves, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..count);
             }
@@ -2504,6 +2571,8 @@ impl Renderer {
             if count > 0 {
                 pass.set_pipeline(&self.rect_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, rect_curves, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..count);
             }
@@ -3112,8 +3181,8 @@ mod tests {
         // Only what is drawn takes a slot in the frame's layers, so where a
         // material sits in its table cannot reach the instance that way
         // either.
-        let a = build_instances(&one_rect(id_early), &mut Layers::new(&early, 1.0));
-        let b = build_instances(&one_rect(id_late), &mut Layers::new(&late, 1.0));
+        let (a, _) = build_instances(&one_rect(id_early), 0, &mut Layers::new(&early, 1.0));
+        let (b, _) = build_instances(&one_rect(id_late), 0, &mut Layers::new(&late, 1.0));
         assert_eq!(
             bytemuck::cast_slice::<_, u8>(&a),
             bytemuck::cast_slice::<_, u8>(&b),

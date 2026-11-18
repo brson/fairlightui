@@ -1796,6 +1796,34 @@ fn a_solid_series_has_no_seams_between_its_columns() {
 }
 
 #[test]
+fn a_series_is_one_surface_rather_than_a_row_of_them() {
+    // Every term laid out over a box -- a gradient, a texture, a radial grain,
+    // a profile -- used to be laid over each column, because each column was a
+    // rect of its own. A gradient across the series is the plainest witness:
+    // it ran across each column instead, so the middle of every column was the
+    // same colour and the series had no left or right.
+    gpu_test!(r, {
+        let values: Vec<Column> = (0..8).map(|_| Column::new(0.0, 1.0)).collect();
+        let brush = Brush::Linear {
+            angle_deg: 90.0,
+            from: Color::hex(0xc03030),
+            to: Color::hex(0x3050c0),
+        };
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::columns(Style::inset_fill(0.0), values, Finish::new(brush)));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let img = shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr);
+        // The middles of the first and last columns, eight pixels wide each.
+        let (left, right) = (pixel(&img, 4, 32), pixel(&img, W - 4, 32));
+        assert!(left[0] > right[0] + 60, "red should fall across the series: {left:?} {right:?}");
+        assert!(right[2] > left[2] + 60, "blue should rise across the series: {left:?} {right:?}");
+    });
+}
+
+#[test]
 fn a_column_series_actually_draws() {
     gpu_test!(r, {
         // A band across the middle third, so what is drawn and what is not are

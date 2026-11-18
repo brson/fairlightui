@@ -546,8 +546,11 @@ alpha-blended at an antialiased edge.
 
 53 of ~140 elements in the Slint UIs were rounded rects and every gradient a
 vertical two-stop, so one instanced rect shader draws most of a UI. Text
-(Slug, §2.1), paths and column series have instanced pipelines of their own
-writing the same attachments. Every primitive of a kind is one instanced draw,
+(Slug, §2.1) and paths have instanced pipelines of their own writing the same
+attachments. A column series is one rect instance over its whole box, with its
+columns in the curve texture (`seed.zw` on the instance says where), so a
+gradient, a texture, a radial grain and a profile lie over the series rather
+than restarting in every column. Every primitive of a kind is one instanced draw,
 in a fixed order -- rects (columns included), then fills, then glyphs, then
 strokes -- so a frame issues the same handful of draws however long its list
 is. Within a kind, the list's order is the draw order.
