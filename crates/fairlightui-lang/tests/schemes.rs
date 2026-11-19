@@ -121,3 +121,12 @@ fn only_three_blocks_take_a_scheme_and_only_two_schemes_exist() {
         .expect("a scheme inside the scene");
     assert!(e.contains("goes at the top level"), "{e}");
 }
+
+#[test]
+fn a_reload_keeps_the_scheme_the_host_asked_for() {
+    // Every host reloads through `Hosted`, so it is what carries the scheme
+    // over, and no host has to remember to.
+    let mut h = fairlightui_lang::Hosted::new(doc_in(Scheme::Light, PANEL));
+    h.reload(doc(PANEL)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(h.doc.scheme(), Scheme::Light, "the reloaded document went back to dark");
+}

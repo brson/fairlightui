@@ -4,7 +4,7 @@
 //! windows. What is here is the reload loop: stat the file, reparse when it
 //! moves, and keep drawing the last good scene when it does not parse.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -34,8 +34,6 @@ pub struct DocumentApp {
     /// observable behaviour -- which line, and how often -- something a test
     /// can read without a window or a captured stderr.
     notices: RefCell<Vec<String>>,
-    /// What the host last asked for, which a reload keeps.
-    scheme: Cell<Scheme>,
 }
 
 impl DocumentApp {
@@ -54,7 +52,6 @@ impl DocumentApp {
             title,
             reported: RefCell::new(None),
             notices: RefCell::new(Vec::new()),
-            scheme: Cell::new(Scheme::default()),
         };
         app.spill();
         app.flush();
@@ -109,18 +106,18 @@ impl DocumentApp {
         // "will not parse" followed immediately by "drawing again" while the
         // file was still broken.
         match Document::open(&self.path) {
-            Ok(mut doc) => {
-                if let Err(e) = doc.set_scheme(self.scheme.get()) {
-                    self.say(format!("{}: changed, and will not draw {}\n", self.path.display(), self.scheme.get()));
-                    self.say(e);
-                    return;
-                }
+            Ok(doc) => {
                 // A reload starts the model over, which is the honest reading
                 // of an edited `model` block. Preserving values across a
                 // reload would mean guessing which slots are "the same".
                 // What it uses now, which an edit may have changed.
                 *self.stamp.borrow_mut() = doc.stamp();
-                self.hosted.borrow_mut().reload(doc);
+                if let Err(e) = self.hosted.borrow_mut().reload(doc) {
+                    let scheme = self.hosted.borrow().doc.scheme();
+                    self.say(format!("{}: changed, and will not draw {scheme}\n", self.path.display()));
+                    self.say(e);
+                    return;
+                }
                 // A new document's frame errors start from nothing.
                 *self.reported.borrow_mut() = None;
                 self.say(format!("{}: reloaded\n", self.path.display()));
@@ -238,7 +235,6 @@ impl App for DocumentApp {
     }
 
     fn scheme(&mut self, scheme: Scheme) {
-        self.scheme.set(scheme);
         if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
             self.say(format!("{}: will not draw {scheme}\n", self.path.display()));
             self.say(e);

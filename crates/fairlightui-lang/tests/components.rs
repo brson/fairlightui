@@ -502,7 +502,7 @@ fn a_controller_outlives_its_instance_going_away_and_a_reload() {
     assert_eq!(frame_texts(&mut h), ["a:0 1", "b:1 1"], "b kept its count");
 
     // A reload starts the model over, and each controller writes it again.
-    h.reload(open(&main));
+    h.reload(open(&main)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(frame_texts(&mut h), ["a:0 2", "b:1 2"]);
     assert_eq!(log.borrow().iter().filter(|l| l.starts_with("make")).count(), 2, "{:?}", log.borrow());
 }

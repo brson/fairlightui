@@ -20,6 +20,8 @@
 //!     fn apply(&mut self, action: Action) {
 //!         if let Action::SetValue { normalized, .. } = action { self.gain = normalized }
 //!     }
+//!     // One look, light or dark.
+//!     fn scheme(&mut self, _scheme: fairlightui_view::Scheme) {}
 //! }
 //!
 //! fairlightui_view::run(Mine { gain: 0.5 });
@@ -87,13 +89,13 @@ pub trait App {
     }
 
     /// Draw in `scheme` from the next frame on: what the window system asked
-    /// for, unless `--scheme` said otherwise.
+    /// for, unless `--scheme` or the sidebar said otherwise.
     ///
-    /// Told once before the first frame and again whenever it changes. The
-    /// default ignores it, which is what a scene with one look wants.
-    fn scheme(&mut self, scheme: Scheme) {
-        let _ = scheme;
-    }
+    /// Told once before the first frame and again whenever it changes. No
+    /// default, because one that ignored it is how six document hosts came to
+    /// stay dark whatever the sidebar said: an application with a single look
+    /// says so.
+    fn scheme(&mut self, scheme: Scheme);
 
     /// The window title.
     fn title(&self) -> &str {
@@ -582,6 +584,10 @@ fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
 }
 
 impl App for SceneFile {
+    /// A scene file is a picture with its paint already decided, so it has
+    /// one look whatever is asked.
+    fn scheme(&mut self, _scheme: Scheme) {}
+
     fn scene(&self, _t: f32, _metrics: &mut dyn TextMeasure) -> Scene {
         self.stamp.set(modified(&self.path));
         if let Ok(fresh) = fairlightui_io::read(&self.path) {

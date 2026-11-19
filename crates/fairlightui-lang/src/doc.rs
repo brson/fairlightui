@@ -1766,12 +1766,18 @@ impl Hosted {
     }
 
     /// Replace the document with a reloaded one, keeping the controllers,
-    /// which write their instances' state into its fresh model.
-    pub fn reload(&mut self, doc: Document) {
+    /// which write their instances' state into its fresh model, and the
+    /// scheme the host asked for.
+    ///
+    /// Refused, with the old document kept, when the new one will not draw
+    /// in that scheme.
+    pub fn reload(&mut self, mut doc: Document) -> Result<(), String> {
+        doc.set_scheme(self.doc.scheme())?;
         self.doc = doc;
         *self.error.borrow_mut() = None;
         let all: Vec<usize> = (0..self.controllers.len()).collect();
         self.step(|h, wrote| h.start(&all, wrote));
+        Ok(())
     }
 
     /// The diagnostic from the most recent failed frame, if any.

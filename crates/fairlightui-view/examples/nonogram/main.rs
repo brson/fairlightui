@@ -201,8 +201,10 @@ impl Nonogram {
         match Document::open(&self.path) {
             Ok(doc) => {
                 *self.stamp.borrow_mut() = doc.stamp();
-                self.hosted.borrow_mut().reload(doc);
-                eprintln!("{}: reloaded", self.path.display());
+                match self.hosted.borrow_mut().reload(doc) {
+                    Ok(()) => eprintln!("{}: reloaded", self.path.display()),
+                    Err(e) => eprintln!("{}: changed, and will not draw in this scheme\n{e}", self.path.display()),
+                }
             }
             Err(e) => eprintln!("{}: changed, and will not parse\n{e}", self.path.display()),
         }
@@ -226,6 +228,12 @@ impl fairlightui_view::App for Nonogram {
 
     fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
         self.hosted.borrow().doc.pointer(hover, pressed);
+    }
+
+    fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
+        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
+            eprintln!("{}: will not draw {scheme}\n{e}", self.path.display());
+        }
     }
 
     fn title(&self) -> &str {
