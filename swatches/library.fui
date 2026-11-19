@@ -48,6 +48,7 @@ let roles = [
   { name = "bg_inset", f = theme.bg_inset }
   { name = "bg_panel", f = theme.bg_panel }
   { name = "knob_surface", f = theme.knob_surface }
+  { name = "knob_pointer", f = theme.knob_pointer }
   { name = "text_label", f = theme.text_label }
   { name = "text_on_lit", f = theme.text_on_lit }
   { name = "accent", f = theme.accent }

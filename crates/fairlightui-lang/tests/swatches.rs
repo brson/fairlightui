@@ -19,7 +19,7 @@ use fairlightui_test::assert_snapshot;
 
 /// The roles, in the order the prelude declares the reflective ones and then
 /// the accent.
-const SURFACES: [&str; 6] = ["bg_backdrop", "bg_inset", "bg_panel", "knob_surface", "text_label", "text_on_lit"];
+const SURFACES: [&str; 7] = ["bg_backdrop", "bg_inset", "bg_panel", "knob_surface", "knob_pointer", "text_label", "text_on_lit"];
 const ACCENTS: [&str; 1] = ["accent"];
 
 /// How hard the prelude drives its accents: six times diffuse white, the

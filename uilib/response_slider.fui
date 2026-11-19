@@ -43,7 +43,7 @@ scene {
             at = (i / 4 * 100pct, 2px); size = (12px, 12px); margin = (-6px, 0px, 0px, 0px)
             radius = 6px; finish = theme.bg_panel
             elevation = 1px; profile = dome
-            stack { pin = 3px; radius = 3px; finish = { albedo = #878795 } }
+            stack { pin = 3px; radius = 3px; finish = { albedo = theme.text_label.albedo } }
           }
         }
       }

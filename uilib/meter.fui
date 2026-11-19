@@ -25,7 +25,7 @@ scene {
 
   stack {
     w = width
-    finish = { albedo = #2a2a2a }; elevation = -0.5px; profile = groove(1px)
+    finish = { albedo = theme.bg_inset.albedo }; elevation = -0.5px; profile = groove(1px)
 
     stack {
       at = (0px, if top_down { 0pct } else { (1 - fill) * 100pct }); w = 100pct; h = fill * 100pct

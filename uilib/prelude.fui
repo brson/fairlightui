@@ -41,6 +41,7 @@ theme {
   bg_inset = { albedo = #2b2b31, material = matte_plastic }
   bg_panel = { albedo = #3f3f3f, material = matte_plastic }
   knob_surface = { albedo = #424648, material = anodised_aluminium }
+  knob_pointer = { albedo = #f3f3f3, material = default }
   text_label = { albedo = #9898a8, material = default }
   text_on_lit = { albedo = #343434, material = default }
   accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }

@@ -159,9 +159,9 @@ and nothing else:
 
 - **`materials`** — the standard table: `default`, `matte_plastic`,
   `anodised_aluminium` and `lens`.
-- **`theme`** — the seven roles a component asks for: `bg_backdrop`,
-  `bg_inset`, `bg_panel`, `knob_surface`, `text_label`, `text_on_lit` and
-  `accent`. Each is a whole finish, colour and material together.
+- **`theme`** — the eight roles a component asks for: `bg_backdrop`,
+  `bg_inset`, `bg_panel`, `knob_surface`, `knob_pointer`, `text_label`,
+  `text_on_lit` and `accent`. Each is a whole finish, colour and material together.
 - **`palette`** — finishes in every file's scope. The standard prelude has
   none, since no component uses one.
 - **`lighting`** — the studio rig, every field given.

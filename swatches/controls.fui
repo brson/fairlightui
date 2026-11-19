@@ -2,7 +2,7 @@
 // full.
 //
 // Every field of the rig is here, close to the studio rig but unnormalized,
-// every one of the seven theme entries at the built-in one, and every
+// every one of the eight theme entries at the built-in one, and every
 // material they use at the standard table's, so the picture moves only when
 // this file does and each line is a place to start changing it.
 
@@ -54,6 +54,7 @@ theme {
   bg_inset = { albedo = #2b2b31 * 3, material = my_anodised_aluminium }
   bg_panel = { albedo = #3f3f3f, material = my_matte_plastic }
   knob_surface = { albedo = #424648, material = my_anodised_aluminium }
+  knob_pointer = { albedo = #f3f3f3, material = my_satin_paint }
   text_label = { albedo = #9898a8, material = my_satin_paint }
   text_on_lit = { albedo = #343434, material = my_satin_paint }
   accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = my_lens }

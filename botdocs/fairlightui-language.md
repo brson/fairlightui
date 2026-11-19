@@ -871,7 +871,7 @@ uses one; a prelude given by `FAIRLIGHTUI_PRELUDE` may.
 not: shared. A palette is its own file's, and nothing outside the file sees it;
 a document's `theme` block reaches every component the document uses, so a
 component asks for `theme.bg_inset` as a role and the document it is used in
-says what that role looks like. The roles are the prelude's seven:
+says what that role looks like. The roles are the prelude's eight:
 
 | role | what asks for it |
 | --- | --- |
@@ -879,6 +879,7 @@ says what that role looks like. The roles are the prelude's seven:
 | `bg_inset` | a recess: a track, a well, an unlit button |
 | `bg_panel` | a panel's face |
 | `knob_surface` | a knob's cap |
+| `knob_pointer` | the line on a knob's cap |
 | `text_label` | a label, and any `text`, `columns` or `icon` given no finish |
 | `text_on_lit` | text on a lit accent |
 | `accent` | an indicator: a dark window, the lens, and a lamp at six times diffuse white |

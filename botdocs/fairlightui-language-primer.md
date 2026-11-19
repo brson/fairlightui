@@ -474,11 +474,12 @@ block is what says which roles exist and what they look like.
 | `theme.bg_inset` | `#2b2b31`, matte plastic |
 | `theme.bg_panel` | `#3f3f3f`, matte plastic |
 | `theme.knob_surface` | `#424648`, anodised aluminium |
+| `theme.knob_pointer` | `#f3f3f3`, the default material |
 | `theme.text_label` | `#9898a8`, the default material |
 | `theme.text_on_lit` | `#343434`, the default material |
 | `theme.accent` | a `#4fc3f7` indicator: window, lens and lamp |
 
-Those seven, and nothing else resolves. They are exactly the roles the
+Those eight, and nothing else resolves. They are exactly the roles the
 components in `uilib/` ask for: a colour only a document uses, a second
 indicator hue or a metal, belongs in that document's `palette`, and a control
 lit in something other than the accent is handed it, `accent = warning`. An

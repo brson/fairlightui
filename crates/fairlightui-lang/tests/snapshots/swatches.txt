@@ -7,6 +7,7 @@ reflective
   bg_inset         #2b2b31   #333338   #333338   -           matte_plastic
   bg_panel         #3f3f3f   #444444   #444444   -           matte_plastic
   knob_surface     #424648   #494c4e   #494c4e   -           anodised_aluminium
+  knob_pointer     #f3f3f3   #ececec   #f0f0f0   -           default
   text_label       #9898a8   #9898a8   #9898a8   -           default
   text_on_lit      #343434   #3d3d3d   #3d3d3d   -           default
 

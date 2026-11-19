@@ -956,8 +956,8 @@ controls**:
   once as a component, had two looks to keep in step and only one of them
   could be edited without a compile.
 - **The defaults are a file.** `uilib/prelude.fui` holds the standard
-  materials, the seven theme roles (`bg_backdrop`, `bg_inset`, `bg_panel`,
-  `knob_surface`, `text_label`, `text_on_lit`, `accent`) and the lighting rig,
+  materials, the eight theme roles (`bg_backdrop`, `bg_inset`, `bg_panel`,
+  `knob_surface`, `knob_pointer`, `text_label`, `text_on_lit`, `accent`) and the lighting rig,
   and every document is evaluated over it. A theme role exists because a
   component asks for it and for no other reason, so a document's `theme`
   block may restyle a role but not add one. `Lighting::STUDIO` survives in

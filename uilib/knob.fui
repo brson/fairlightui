@@ -50,7 +50,7 @@ scene {
         finish = theme.knob_surface
         elevation = 4px; profile = dome
 
-        path { pin = 0px; d = pointer; stroke = (diameter * 0.02, { albedo = #f3f3f3 }); cap = round }
+        path { pin = 0px; d = pointer; stroke = (diameter * 0.02, theme.knob_pointer); cap = round }
       }
     }
 
