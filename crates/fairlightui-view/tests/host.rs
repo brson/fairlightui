@@ -22,7 +22,7 @@ fn try_args(list: &[&str]) -> Result<Args, String> {
 fn a_flag_without_its_value_is_refused_rather_than_skipped() {
     // `--dump` last, with no file, used to leave the dump unasked for, and the
     // viewer opened a window instead of writing one.
-    for flag in ["--png", "--dump", "--layers", "--rig", "--display", "--zoom", "--size", "--frames", "--gamma", "--ui-scale"] {
+    for flag in ["--png", "--dump", "--layers", "--rig", "--display", "--zoom", "--size", "--frames", "--gamma", "--ui-scale", "--scheme"] {
         let e = try_args(&["panel.fui", flag]).err().unwrap_or_else(|| panic!("`{flag}` with nothing after it"));
         assert!(e.contains(flag) && e.contains("needs a value"), "{e}");
         // And another flag where its value should be is the same mistake.
@@ -124,6 +124,17 @@ fn the_presentation_flags_are_read() {
     let a = args(&[]);
     assert!(!a.sdr);
     assert_eq!(a.display, None);
+}
+
+#[test]
+fn the_scheme_flag_is_read() {
+    use fairlightui_view::Scheme;
+    assert_eq!(args(&["--scheme", "light"]).scheme, Some(Scheme::Light));
+    assert_eq!(args(&["--scheme", "dark"]).scheme, Some(Scheme::Dark));
+    // Absent, the window system decides, which is not the same as dark.
+    assert_eq!(args(&[]).scheme, None);
+    let e = try_args(&["--scheme", "sepia"]).err().expect("no sepia");
+    assert!(e.contains("`light` or `dark`"), "{e}");
 }
 
 #[test]

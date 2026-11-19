@@ -17,7 +17,7 @@ use fairlightui_core::node::Id;
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 use fairlightui_io::Scene;
-use fairlightui_lang::{Document, Value};
+use fairlightui_lang::{Document, Scheme, Value};
 
 use crate::inspector::{
     self, Inspector, LAYERS, PARAMS, Source, Tab, layer_id, param_id, tab_id,
@@ -76,7 +76,10 @@ impl Sidebar {
         }
         self.stamp = self.doc.stamp();
         match Sidebar::open() {
-            Ok(fresh) => {
+            Ok(mut fresh) => {
+                if let Err(e) = fresh.scheme(self.doc.scheme()) {
+                    return Some(format!("sidebar: will not draw {}\n{e}\n", self.doc.scheme()));
+                }
                 *self = fresh;
                 Some("sidebar: reloaded\n".into())
             }
@@ -86,6 +89,11 @@ impl Sidebar {
             }
             Err(_) => None,
         }
+    }
+
+    /// Draw in `scheme`, as the scene beside it is.
+    pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
+        self.doc.set_scheme(scheme)
     }
 
     /// The table of rig fields, which does not change.

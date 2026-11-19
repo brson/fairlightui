@@ -53,6 +53,7 @@ use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer};
 
 pub use fairlightui_core::ui::NextFrame;
 pub use fairlightui_io::Scene;
+pub use fairlightui_lang::Scheme;
 
 /// An application the viewer can host.
 ///
@@ -83,6 +84,15 @@ pub trait App {
     /// undoes it. The default ignores it.
     fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
         let _ = (hover, pressed);
+    }
+
+    /// Draw in `scheme` from the next frame on: what the window system asked
+    /// for, unless `--scheme` said otherwise.
+    ///
+    /// Told once before the first frame and again whenever it changes. The
+    /// default ignores it, which is what a scene with one look wants.
+    fn scheme(&mut self, scheme: Scheme) {
+        let _ = scheme;
     }
 
     /// The window title.
@@ -209,6 +219,10 @@ pub struct Args {
     /// display to render it. Applied whether or not there is a sidebar --
     /// which is the point, since the headless path has no window at all.
     pub rig: Option<String>,
+    /// `--scheme light|dark`: draw in this one whatever the window system
+    /// asks for. Without it a window follows the system, and a PNG or a
+    /// dump, which has no system to ask, is dark.
+    pub scheme: Option<Scheme>,
 }
 
 /// How much larger than its natural size a scene opens by default.
@@ -237,6 +251,7 @@ impl Default for Args {
             rig: None,
             pixels: false,
             ui_scale: inspector::DEFAULT_UI_SCALE,
+            scheme: None,
         }
     }
 }
@@ -304,6 +319,12 @@ impl Args {
                 }
                 "--layers" => a.layers = Some(value(&arg, &mut it)?),
                 "--rig" => a.rig = Some(value(&arg, &mut it)?),
+                "--scheme" => {
+                    let v = value(&arg, &mut it)?;
+                    a.scheme = Some(Scheme::from_name(&v).ok_or_else(|| {
+                        format!("`--scheme` is `light` or `dark`, and `{v}` is neither")
+                    })?);
+                }
                 "--gamma" => {
                     let g: f32 = number(&arg, &mut it)?;
                     if g > 0.0 {
@@ -431,7 +452,7 @@ pub fn run(app: impl App + 'static) {
 /// Call this from `main` before starting a thread of your own: on WSL it sets
 /// an environment variable to reach the GPU, and that is only sound while the
 /// program is still single-threaded.
-pub fn run_with(args: Args, app: impl App + 'static) {
+pub fn run_with(args: Args, mut app: impl App + 'static) {
     if args.caps {
         caps();
         return;
@@ -450,6 +471,9 @@ pub fn run_with(args: Args, app: impl App + 'static) {
     for line in complaints {
         eprintln!("{line}");
     }
+
+    // A window asks the system once it has one; nothing else can.
+    app.scheme(args.scheme.unwrap_or_default());
 
     // A host's own scene has nothing to load, so checking it is building one
     // frame: whatever is wrong with it, the app says as it does every frame.
@@ -1068,6 +1092,20 @@ mod window {
     }
 
     impl Host {
+        /// Draw in what the window system asks for, unless `--scheme` said
+        /// otherwise. A system that says nothing gets the default.
+        fn follow(&mut self, theme: Option<winit::window::Theme>) {
+            let scheme = self.args.scheme.unwrap_or(match theme {
+                Some(winit::window::Theme::Light) => Scheme::Light,
+                Some(winit::window::Theme::Dark) => Scheme::Dark,
+                None => Scheme::default(),
+            });
+            self.app.scheme(scheme);
+            if let Some(Err(e)) = self.sidebar.as_mut().map(|s| s.scheme(scheme)) {
+                eprintln!("sidebar: will not draw {scheme}\n{e}");
+            }
+        }
+
         /// One input event: route it, then apply whatever the user asked for.
         ///
         /// This is the whole loop. The toolkit decides *what was asked*; the
@@ -1266,6 +1304,7 @@ mod window {
                 }
             }
             let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+            self.follow(window.theme());
 
             let instance = wgpu::Instance::default();
             let surface = instance.create_surface(window.clone()).expect("create surface");
@@ -1351,6 +1390,7 @@ mod window {
             }
             match event {
                 WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::ThemeChanged(theme) => self.follow(Some(theme)),
                 WindowEvent::CursorMoved { position, .. } => {
                     let to = Point::new(position.x as f32, position.y as f32);
                     let was = self.cursor;

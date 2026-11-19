@@ -17,6 +17,8 @@
                     100000 is the key light and nothing else
   --rig K=V,...     rig fields by their `lighting` block names, e.g.
                     key_elevation=12deg,bloom_strength=0.4
+  --scheme S        draw light or dark whatever the window system asks for;
+                    a PNG or a dump is dark without it
   --sdr             present in SDR even where the display offers headroom
   --gamma N         scene-to-display exponent, 1.0 (default) changes nothing;
                     above 1 deepens the image, below 1 lifts it

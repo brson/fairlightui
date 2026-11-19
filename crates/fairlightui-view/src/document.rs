@@ -4,14 +4,14 @@
 //! windows. What is here is the reload loop: stat the file, reparse when it
 //! moves, and keep drawing the last good scene when it does not parse.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_lang::{Document, Hosted};
+use fairlightui_lang::{Document, Hosted, Scheme};
 
 use crate::{App, NextFrame, Scene};
 
@@ -34,6 +34,8 @@ pub struct DocumentApp {
     /// observable behaviour -- which line, and how often -- something a test
     /// can read without a window or a captured stderr.
     notices: RefCell<Vec<String>>,
+    /// What the host last asked for, which a reload keeps.
+    scheme: Cell<Scheme>,
 }
 
 impl DocumentApp {
@@ -52,6 +54,7 @@ impl DocumentApp {
             title,
             reported: RefCell::new(None),
             notices: RefCell::new(Vec::new()),
+            scheme: Cell::new(Scheme::default()),
         };
         app.spill();
         app.flush();
@@ -106,7 +109,12 @@ impl DocumentApp {
         // "will not parse" followed immediately by "drawing again" while the
         // file was still broken.
         match Document::open(&self.path) {
-            Ok(doc) => {
+            Ok(mut doc) => {
+                if let Err(e) = doc.set_scheme(self.scheme.get()) {
+                    self.say(format!("{}: changed, and will not draw {}\n", self.path.display(), self.scheme.get()));
+                    self.say(e);
+                    return;
+                }
                 // A reload starts the model over, which is the honest reading
                 // of an edited `model` block. Preserving values across a
                 // reload would mean guessing which slots are "the same".
@@ -172,7 +180,8 @@ impl DocumentApp {
 ///
 /// The first frame and not only the load, because most of what a document
 /// can get wrong -- a finish of the wrong kind, a component given a prop it
-/// cannot use -- is found evaluating it.
+/// cannot use -- is found evaluating it. A first frame in every scheme, since
+/// a palette entry for one is read only in it.
 pub fn check(path: &std::path::Path) -> Vec<String> {
     let doc = match Document::open(path) {
         Ok(doc) => doc,
@@ -180,9 +189,15 @@ pub fn check(path: &std::path::Path) -> Vec<String> {
     };
     let mut said = doc.take_warnings();
     let mut hosted = Hosted::new(doc);
-    hosted.frame(0.0, &mut fairlightui_text::bundled::shaper());
-    said.extend(hosted.doc.take_warnings());
-    said.extend(hosted.error());
+    for scheme in Scheme::ALL {
+        if let Err(e) = hosted.doc.set_scheme(scheme) {
+            said.push(e);
+            continue;
+        }
+        hosted.frame(0.0, &mut fairlightui_text::bundled::shaper());
+        said.extend(hosted.doc.take_warnings());
+        said.extend(hosted.error());
+    }
     said
 }
 
@@ -220,6 +235,15 @@ impl App for DocumentApp {
 
     fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
         self.hosted.borrow().doc.pointer(hover, pressed);
+    }
+
+    fn scheme(&mut self, scheme: Scheme) {
+        self.scheme.set(scheme);
+        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
+            self.say(format!("{}: will not draw {scheme}\n", self.path.display()));
+            self.say(e);
+        }
+        self.flush();
     }
 
     fn title(&self) -> &str {
@@ -274,6 +298,35 @@ mod tests {
 
         app.reload_if_changed();
         assert!(app.take_notices().is_empty(), "nothing changed since");
+    }
+
+    #[test]
+    fn a_reload_keeps_the_scheme_the_host_asked_for() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let (path, mut app) = open_at(dir.path(), GOOD);
+        app.scheme(Scheme::Light);
+        assert_eq!(app.hosted.borrow().doc.scheme(), Scheme::Light);
+
+        write_at(&path, &GOOD.replace("20px", "21px"), 2);
+        app.reload_if_changed();
+        app.take_notices();
+        assert_eq!(app.hosted.borrow().doc.scheme(), Scheme::Light, "the reload went back to dark");
+    }
+
+    #[test]
+    fn check_reports_a_mistake_in_the_scheme_not_in_force() {
+        // The light palette's entry is a length, which nothing drawn dark
+        // reads.
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("doc.fui");
+        std::fs::write(
+            &path,
+            "palette { face = { albedo = #303030 } }\npalette light { face = 4px }\n\
+             scene { size = (20px, 20px); finish = face }",
+        )
+        .unwrap();
+        let said = check(&path);
+        assert!(!said.is_empty(), "the light scheme's mistake went unsaid");
     }
 
     /// The reported bug: saving a file that was already fine said nothing.
