@@ -753,15 +753,31 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)], shared: &S
         scope.push(name, Ty::Finish);
     }
 
-    for p in &ast.theme {
+    // Every scheme's blocks after the shared ones, each checked once.
+    let blocks = || std::iter::once(&ast.shared).chain(&ast.schemes);
+    for p in blocks().flat_map(|b| &b.theme) {
         match shared.theme.contains(&p.name) {
             true => check(&scope, &p.value, &Want::Finish, &p.name, &mut out),
             false => out.push(crate::doc::unknown_theme_entry(p, shared.theme)),
         }
     }
-    for (name, e) in &ast.palette {
+    for (name, e) in blocks().flat_map(|b| &b.palette) {
         check(&scope, e, &Want::Finish, name, &mut out);
         scope.push(name, Ty::Finish);
+    }
+    // A name only some schemes give is one the others do not have, and a
+    // file reading it works until the host switches.
+    let [dark, light] = &ast.schemes;
+    for (here, there, other) in [(dark, light, ast::Scheme::Light), (light, dark, ast::Scheme::Dark)] {
+        for (name, e) in &here.palette {
+            let given = |b: &ast::Blocks| b.palette.iter().any(|(n, _)| n == name);
+            if !given(&ast.shared) && !given(there) {
+                out.push(
+                    Diag::new(e.span, format!("`{name}` is given for one scheme, so under {other} there is no `{name}`"))
+                        .note(format!("give it in a shared `palette`, or in `palette {other}` as well")),
+                );
+            }
+        }
     }
     // A prop is a `let` its caller may override, typed by its default.
     for (name, e, _) in &ast.props {
@@ -772,7 +788,9 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)], shared: &S
         let t = synth(&scope, e, &mut out);
         scope.push(name, t);
     }
-    fields(&scope, &ast.lighting, schema::LIGHTING, "the rig has no", &mut out);
+    for b in blocks() {
+        fields(&scope, &b.lighting, schema::LIGHTING, "the rig has no", &mut out);
+    }
     for (_, props, _) in &ast.materials {
         fields(&scope, props, schema::MATERIAL, "a material has no", &mut out);
     }
@@ -1064,8 +1082,8 @@ mod tests {
         let path = crate::doc::prelude_path();
         let text = std::fs::read_to_string(&path).expect("the prelude");
         let pre = crate::parse::parse(&text).expect("the prelude parses");
-        let theme: Vec<String> = pre.theme.iter().map(|p| p.name.clone()).collect();
-        let palette: Vec<String> = pre.palette.iter().map(|(n, _)| n.clone()).collect();
+        let theme: Vec<String> = pre.shared.theme.iter().map(|p| p.name.clone()).collect();
+        let palette: Vec<String> = pre.shared.palette.iter().map(|(n, _)| n.clone()).collect();
         let shared = Shared { theme: &theme, palette: &palette };
         document(&ast, &[], &shared).iter().map(|d| d.render("t.fui", src)).collect()
     }

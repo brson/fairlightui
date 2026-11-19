@@ -83,4 +83,15 @@ fn the_prelude_is_found_where_it_is_said_to_be_and_must_be_whole() {
     // A mistake in it is said against its own file.
     let e = with(&standard.replace("albedo = #27272d", "albedo = 12px")).err().expect("a bad theme entry");
     assert!(e.contains("prelude.fui"), "{e}");
+
+    // A role is a role in every scheme, or a component asking for it would
+    // get nothing in the one that left it out.
+    let e = with(&format!("{standard}\ntheme dark {{ glow = {{ albedo = #808080 }} }}\n")).err().expect("a dark-only role");
+    assert!(e.contains("`glow` is given for dark and not light"), "{e}");
+
+    // And the rig is whole in every scheme.
+    let e = with(&format!("{}\nlighting dark {{ ao_radius = 5px }}\n", standard.replace(ao_radius, "")))
+        .err()
+        .expect("a rig whole only in the dark");
+    assert!(e.contains("under light is missing ao_radius"), "{e}");
 }

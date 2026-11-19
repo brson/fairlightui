@@ -38,7 +38,7 @@ use bct::text::Text;
 use bct::{source_map, split};
 use salsa::Database as Db;
 
-use crate::ast::{Document, Element, Expr, ExprKind, Flow, Item, Prop, Scene};
+use crate::ast::{Blocks, Document, Element, Expr, ExprKind, Flow, Item, Prop, Scene, Scheme};
 use crate::diag::{Diag, Span};
 use crate::unit::Unit;
 
@@ -97,6 +97,9 @@ fn unbalanced(span: Span, sigil: Sigil) -> Diag {
 enum Member {
     Prop(Prop),
     Element(Element),
+    /// `theme light { … }`: a block with a word between its name and its
+    /// brace, which only the top level has, and only for a scheme.
+    Qualified(String, Span, Element),
     Let(String, Expr),
     If { cond: Expr, then: Vec<Member>, otherwise: Vec<Member>, span: Span },
     For { index: Option<String>, binding: String, seq: Expr, body: Vec<Member>, span: Span },
@@ -182,6 +185,15 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
             d.note("a newline, a `;` or a `,` separates one member from the next")
         })?;
         return Ok(Member::Prop(Prop { name, value, name_span, flow: None }));
+    }
+
+    // `name word { … }`
+    if s.peek_word().is_some() && matches!(s.peek_next(), Some(TreeToken::Branch { sigil: Sigil::BraceOpen, .. })) {
+        let (word, word_span) = s.word().expect("peeked a word");
+        let inner = s.branch(Sigil::BraceOpen).expect("peeked a brace");
+        let body = members_of(db, text, inner)?;
+        s.expect_end(&format!("`{name} {word} {{ … }}`"))?;
+        return Ok(Member::Qualified(word, word_span, element(name, span, body)?));
     }
 
     // `name { … }`
@@ -304,6 +316,10 @@ fn item(m: Member) -> Result<Item, Diag> {
             span,
         },
         Member::Children(span) => Item::Children(span),
+        Member::Qualified(word, span, e) => {
+            return Err(Diag::new(span, format!("`{} {word}` is a block for a scheme, and goes at the top level", e.name))
+                .note("an element is `name { … }`, with nothing between the name and the brace"));
+        }
         Member::Prop(p) => {
             return Err(Diag::new(p.name_span, format!("`{}` is a property here", p.name)));
         }
@@ -324,10 +340,9 @@ fn items(members: Vec<Member>) -> Result<Vec<Item>, Diag> {
 fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Document, Diag> {
     const BLOCKS: &str = TOP;
     let mut doc = Document {
-        lighting: Vec::new(),
+        shared: Blocks::default(),
+        schemes: Default::default(),
         materials: Vec::new(),
-        palette: Vec::new(),
-        theme: Vec::new(),
         model: Vec::new(),
         props: Vec::new(),
         uses: Vec::new(),
@@ -343,14 +358,25 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
             Member::Children(span) => {
                 return Err(Diag::new(span, "`children` goes inside the scene").note(BLOCKS));
             }
+            Member::Qualified(word, span, e) => {
+                let Some(scheme) = Scheme::from_name(&word) else {
+                    return Err(Diag::new(span, format!("`{word}` is not a scheme"))
+                        .did_you_mean(&word, Scheme::ALL.map(Scheme::name))
+                        .note(format!("`{} light {{ … }}` is a block for the light scheme, and `{} dark {{ … }}` the dark", e.name, e.name)));
+                };
+                if !SCHEMED.contains(&e.name.as_str()) {
+                    return Err(Diag::new(e.span, format!("`{}` is the same in every scheme", e.name))
+                        .note("only `lighting`, `palette` and `theme` may be given for one scheme"));
+                }
+                schemed(&mut doc.schemes[scheme.index()], e)?;
+            }
+            Member::Element(e) if SCHEMED.contains(&e.name.as_str()) => schemed(&mut doc.shared, e)?,
             Member::Element(e) => match e.name.as_str() {
                 // Appended, not assigned: a second block of any kind adds to
                 // the first, and a name written twice takes the last. `model`,
                 // `materials` and `palette` already did, and a `lighting` that
                 // replaced instead threw away every field of the block above
                 // it without a word.
-                "lighting" => doc.lighting.extend(block_props(e)?),
-                "theme" => doc.theme.extend(block_props(e)?),
                 "model" => {
                     for p in block_props(e)? {
                         let flow = p.flow.map(|(f, _)| f).unwrap_or(Flow::Both);
@@ -360,11 +386,6 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                 "props" => {
                     for p in block_props(e)? {
                         doc.props.push((p.name, p.value, p.name_span));
-                    }
-                }
-                "palette" => {
-                    for p in block_props(e)? {
-                        doc.palette.push((p.name, p.value));
                     }
                 }
                 "materials" => {
@@ -415,6 +436,25 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
         }
     }
     Ok(doc)
+}
+
+/// The blocks that may be given for one scheme.
+const SCHEMED: [&str; 3] = ["lighting", "palette", "theme"];
+
+/// One of `SCHEMED`, added to the blocks it belongs in.
+///
+/// Appended, not assigned: a second block of any kind adds to the first, and
+/// a name written twice takes the last.
+fn schemed(blocks: &mut Blocks, e: Element) -> Result<(), Diag> {
+    let name = e.name.clone();
+    let props = block_props(e)?;
+    match name.as_str() {
+        "lighting" => blocks.lighting.extend(props),
+        "theme" => blocks.theme.extend(props),
+        "palette" => blocks.palette.extend(props.into_iter().map(|p| (p.name, p.value))),
+        other => unreachable!("`{other}` is not in `SCHEMED`"),
+    }
+    Ok(())
 }
 
 /// What may appear at the top level, for a complaint's `available:`.
@@ -615,7 +655,7 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
         for m in members_of(s.db, s.text, inner)? {
             match m {
                 Member::Prop(p) => fields.push((p.name, p.value)),
-                Member::Element(e) => {
+                Member::Element(e) | Member::Qualified(_, _, e) => {
                     return Err(Diag::new(e.span, format!("`{}` is a field here", e.name))
                         .note("a record's members are `name = value`"));
                 }

@@ -8,15 +8,13 @@ use crate::unit::Unit;
 
 #[derive(Clone, Debug)]
 pub struct Document {
-    pub lighting: Vec<Prop>,
+    /// The `lighting`, `palette` and `theme` blocks written for every scheme.
+    pub shared: Blocks,
+    /// The same three written for one scheme, `theme light { … }`, indexed
+    /// by `Scheme::index`.
+    pub schemes: [Blocks; 2],
     /// Extra materials, by name, added to the standard table.
     pub materials: Vec<(String, Vec<Prop>, Span)>,
-    /// Named finishes: a table of surfaces, which is what a palette is once
-    /// paint, material and light travel together.
-    pub palette: Vec<(String, Expr)>,
-    /// Entries of the theme replaced for this document and every component
-    /// it uses, by `theme` name. Ignored in a component, as `lighting` is.
-    pub theme: Vec<Prop>,
     /// The state the document owns, with its initial value. Used as a
     /// component, these are the slots a caller may bind, and which way each
     /// carries state.
@@ -29,6 +27,81 @@ pub struct Document {
     /// Document-scope `let`s, in order, since a later one may use an earlier.
     pub lets: Vec<(String, Expr)>,
     pub scene: Option<Scene>,
+}
+
+/// The three blocks that may differ between light and dark.
+#[derive(Clone, Debug, Default)]
+pub struct Blocks {
+    pub lighting: Vec<Prop>,
+    /// Named finishes: a table of surfaces, which is what a palette is once
+    /// paint, material and light travel together.
+    pub palette: Vec<(String, Expr)>,
+    /// Entries of the theme replaced for this document and every component
+    /// it uses, by `theme` name. Ignored in a component, as `lighting` is.
+    pub theme: Vec<Prop>,
+}
+
+impl Blocks {
+    /// What one scheme sees: these shared blocks with `own`, the scheme's,
+    /// written over them.
+    ///
+    /// A theme or palette entry the scheme gives is put where the shared one
+    /// of that name stands, so an entry below that reads it sees the scheme's.
+    /// One the shared blocks do not have follows them. A rig field the scheme
+    /// gives follows the shared ones, and so replaces them, the last of a
+    /// name being the one that counts.
+    pub fn resolved(&self, own: &Blocks) -> Blocks {
+        fn over<T: Clone>(shared: &[T], own: &[T], name: impl Fn(&T) -> &str) -> Vec<T> {
+            let mut out: Vec<T> = shared
+                .iter()
+                .map(|e| own.iter().rev().find(|o| name(o) == name(e)).unwrap_or(e).clone())
+                .collect();
+            out.extend(own.iter().filter(|o| !shared.iter().any(|e| name(e) == name(o))).cloned());
+            out
+        }
+        Blocks {
+            lighting: self.lighting.iter().chain(&own.lighting).cloned().collect(),
+            palette: over(&self.palette, &own.palette, |(n, _)| n.as_str()),
+            theme: over(&self.theme, &own.theme, |p| p.name.as_str()),
+        }
+    }
+}
+
+/// Light or dark: which of a document's schemed blocks are in force.
+///
+/// The host says which, as it says what time it is. Dark is what every
+/// document was written in before there was a choice, so it is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Scheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Scheme {
+    pub const ALL: [Scheme; 2] = [Scheme::Dark, Scheme::Light];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scheme::Dark => "dark",
+            Scheme::Light => "light",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Scheme> {
+        Scheme::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Its place in `Document::schemes`.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+impl std::fmt::Display for Scheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// `use "../uilib/button.fui" as button`.
