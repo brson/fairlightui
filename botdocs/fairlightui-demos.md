@@ -201,8 +201,9 @@ just view uilib/knob.fui                                    # any one component,
 ```
 
 `swatches/controls.fui` (buttons and switches under a rig written out in
-full) and `swatches/elevation.fui` (plates raised and sunk) are two more
-sheets, and
+full), `swatches/elevation.fui` (plates raised and sunk) and
+`swatches/cylinders.fui` (cylinders on both axes, every kind of corner, rim
+angles, and sunk) are three more sheets, and
 `crates/fairlightui-lang/examples/tiles.fui` is the tile grid that
 `examples/tiles.rs` times.
 

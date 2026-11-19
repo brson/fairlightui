@@ -1,0 +1,162 @@
+// Cylinders: both axes, every kind of corner, rim angles, and sunk.
+//
+// Nothing here reads the theme. Every surface is from the palette below, and
+// every field of the rig is written out, so the picture moves only when this
+// file does.
+
+lighting {
+  key_azimuth = -30deg
+  key_elevation = 30deg
+  key_intensity = 0.8
+  key_softness = 30deg
+  shadow_strength = 0.4
+  ambient = 0.3
+  exposure = 1.0
+  specular = 1.0
+  relief = 1.0
+  ao_strength = 1.4
+  ao_radius = 5.0px
+  bloom_strength = 0.11
+  bloom_threshold = 1.0
+  bloom_radius = 16px
+}
+
+materials {
+  backdrop_material = { roughness = 0.75, metallic = 0, specular = 0.5 }
+  rod_material = { roughness = 0.35, metallic = 0, specular = 0.5 }
+  ink_material = { roughness = 0.5, metallic = 0, specular = 0.5 }
+}
+
+palette {
+  backdrop = { albedo = #cccccc, material = backdrop_material }
+  rod_high = { albedo = #eeeeee, material = rod_material }
+  rod_low = { albedo = #aaaaaa, material = rod_material }
+  ink = { albedo = #666666, material = ink_material }
+}
+
+// Change these to restyle every cylinder.
+let rise = 6px
+let long = 72px
+let short = 32px
+
+scene {
+  size = (500px, 470px)
+  finish = backdrop
+
+  column {
+    pin = 20px; gap = 12px
+
+    // The corners, each against the axis it runs along. Square is the exact
+    // cylinder; a radius under half the short side tapers the ends; a full
+    // half is a capsule; corners unlike each other move the cross-section's
+    // centre off the axis.
+    text { content = "HORIZONTAL"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (long, short); finish = rod_high; elevation = rise; profile = cylinder(horizontal) }
+        text { content = "SQUARE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (long, short); radius = 8px; finish = rod_high; elevation = rise; profile = cylinder(horizontal) }
+        text { content = "8PX"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (long, short); radius = 16px; finish = rod_high; elevation = rise; profile = cylinder(horizontal) }
+        text { content = "CAPSULE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (long, short); radius = (16px, 2px, 16px, 2px); finish = rod_high; elevation = rise; profile = cylinder(horizontal) }
+        text { content = "UNEVEN"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (short, short); radius = 16px; finish = rod_high; elevation = rise; profile = cylinder(horizontal) }
+        text { content = "CIRCLE"; size = 6px; finish = ink }
+      }
+    }
+
+    text { content = "VERTICAL"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (short, long); finish = rod_high; elevation = rise; profile = cylinder(vertical) }
+        text { content = "SQUARE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (short, long); radius = 8px; finish = rod_high; elevation = rise; profile = cylinder(vertical) }
+        text { content = "8PX"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (short, long); radius = 16px; finish = rod_high; elevation = rise; profile = cylinder(vertical) }
+        text { content = "CAPSULE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (short, long); radius = (16px, 2px, 16px, 2px); finish = rod_high; elevation = rise; profile = cylinder(vertical) }
+        text { content = "UNEVEN"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (long, long); radius = 8px; finish = rod_high; elevation = rise; profile = cylinder(vertical) }
+        text { content = "WIDE"; size = 6px; finish = ink }
+      }
+    }
+
+    // The rim angle, on a capsule so the caps show it too. Below the cone's
+    // angle, atan(rise / half the short side), every angle is the cone.
+    text { content = "RIM ANGLE"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      for a in [0, 75, 45, 30, 20] {
+        column {
+          gap = 6px; align = center
+          if a == 0 {
+            stack { size = (long, short); radius = 16px; finish = rod_high; elevation = rise; profile = cylinder(horizontal) }
+            text { content = "WALL"; size = 6px; finish = ink }
+          } else {
+            stack { size = (long, short); radius = 16px; finish = rod_high; elevation = rise; profile = cylinder(horizontal, a * 1deg) }
+            text { content = format(a, "DEG"); size = 6px; finish = ink }
+          }
+        }
+      }
+    }
+
+    // A negative elevation turns the solid into a trough of the same shape.
+    text { content = "SUNK"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (long, short); finish = rod_low; elevation = -rise; profile = cylinder(horizontal) }
+        text { content = "SQUARE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (long, short); radius = 16px; finish = rod_low; elevation = -rise; profile = cylinder(horizontal) }
+        text { content = "CAPSULE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (long, short); radius = 16px; finish = rod_low; elevation = -rise; profile = cylinder(horizontal, 30deg) }
+        text { content = "30DEG"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (short, long); radius = 16px; finish = rod_low; elevation = -rise; profile = cylinder(vertical) }
+        text { content = "VERTICAL"; size = 6px; finish = ink }
+      }
+    }
+  }
+}

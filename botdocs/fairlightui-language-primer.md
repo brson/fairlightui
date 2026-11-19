@@ -1333,13 +1333,14 @@ evaluated, laid out and driven with synthetic gestures by
 `uilib/` holds the prelude and the shared components of §13; each opens in
 the viewer on its own.
 
-`swatches/` at the top of the repository holds three sheets for looking at
+`swatches/` at the top of the repository holds four sheets for looking at
 the library rather than at an example: `library.fui` is every uilib component
 and every material and theme role of the prelude as it stands, with no rig or
 theme of its own, so an edit to the prelude or to a component shows there on
 save; `controls.fui` is the buttons and switches under a rig and a theme
-written out in full; and `elevation.fui` is one plate raised and sunk by 2 to
-8 pixels.
+written out in full; `elevation.fui` is one plate raised and sunk by 2 to
+8 pixels; and `cylinders.fui` is the cylinder profile on both axes, with
+every kind of corner, a range of rim angles, and sunk.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that

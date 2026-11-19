@@ -17,6 +17,14 @@ use fairlightui_lang::{Document, Value};
 /// from here the way the others are, as a path under `examples/`.
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
+/// The sheets under `swatches/` at the top of the tree, reached the same way.
+const SHEETS: [&str; 4] = [
+    "../../../swatches/controls.fui",
+    "../../../swatches/cylinders.fui",
+    "../../../swatches/elevation.fui",
+    "../../../swatches/library.fui",
+];
+
 fn open(name: &str) -> Document {
     let path = format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"));
     Document::open(&path).unwrap_or_else(|e| panic!("{e}"))
@@ -1123,7 +1131,7 @@ fn the_checked_in_documents_fit_the_size_they_declare() {
     // host opens it at exactly that. Content past the edge is simply lost, so
     // it is worth a guard: `swatches.fui` declared 260 before it had ever been
     // laid out, and its last row hung 12px off the bottom.
-    for name in ["swatches.fui", "compressor.fui", SHOWCASE] {
+    for name in ["swatches.fui", "compressor.fui", SHOWCASE].into_iter().chain(SHEETS) {
         let doc = open(name);
         let s = scene(&doc, 0.0);
         let r = reach(&s);
@@ -1720,7 +1728,7 @@ fn strict_refuses_and_reports_all_of_it() {
 /// A document that is whole is whole under either.
 #[test]
 fn strict_says_nothing_about_the_checked_in_documents() {
-    for name in ["swatches.fui", "compressor.fui", SHOWCASE] {
+    for name in ["swatches.fui", "compressor.fui", SHOWCASE].into_iter().chain(SHEETS) {
         let path = format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"));
         let doc = Document::open_strict(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let mut m = FixedMetrics::default();
