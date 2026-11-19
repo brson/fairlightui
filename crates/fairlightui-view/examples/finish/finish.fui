@@ -113,7 +113,7 @@ let ring = "M 0.5,0.06 C 0.743,0.06 0.94,0.257 0.94,0.5 C 0.94,0.743 0.743,0.94 
 let cell = 104px
 
 scene {
-  size = (side + 600px, 520px)
+  size = (side + 600px, 650px)
 
   stack {
     pin = 0px; finish = theme.bg_backdrop
@@ -352,6 +352,37 @@ scene {
               w = cell; gap = 6px; align = center
               columns { data = model.wave; size = (cell, cell); finish = model.finish; elevation = 2px }
               text { content = "SERIES"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+          }
+          row {
+            gap = 10px
+
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell); radius = 52px
+                finish = model.finish; elevation = 6px; profile = dome(20deg)
+              }
+              text { content = "CAPPED"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell)
+                finish = model.finish; elevation = 10px; profile = cylinder(horizontal)
+              }
+              text { content = "CYLINDER"; size = label; tracking = 0.8px; finish = theme.text_label }
+            }
+            column {
+              w = cell; gap = 6px; align = center
+              stack {
+                size = (cell, cell)
+                stack {
+                  at = (36px, 0px); size = (32px, cell); radius = 16px
+                  finish = model.finish; elevation = 6px; profile = cylinder(vertical)
+                }
+              }
+              text { content = "CAPSULE"; size = label; tracking = 0.8px; finish = theme.text_label }
             }
           }
           stack { grow = 1 }

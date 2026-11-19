@@ -5,7 +5,8 @@
 //!     cargo run -p fairlightui-view --example finish -- --png /tmp/finish.png
 //!     FINISH_PRESET=brushed FINISH_PAGE=1 cargo run -p fairlightui-view --example finish
 //!
-//! `finish.fui` draws a dome, plates raised, sunk and grooved, a rod, a
+//! `finish.fui` draws a dome, plates raised, sunk and grooved, a rod, a capped
+//! dome, a cylinder and a capsule, a
 //! stroked ring, a border band, text and a column series, all wearing
 //! `model.finish`, and beside them a sidebar in the viewer's style with a page
 //! each for the albedo, the material, the layers over it, its texture and the
@@ -764,8 +765,8 @@ mod tests {
         let id = edited(&e.hosted.borrow().doc);
         let want = settings(&e).finish(id);
         let n = finishes(&scene).iter().filter(|f| **f == want).count();
-        // The dome, nine cells, and the border's band beside its plate.
-        assert_eq!(n, 10, "{n} surfaces wear the finish");
+        // The dome, twelve cells, and the border's band beside its plate.
+        assert_eq!(n, 13, "{n} surfaces wear the finish");
     }
 
     #[test]
