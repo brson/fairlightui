@@ -129,6 +129,12 @@ impl Sidebar {
         m.set("caption", Value::Str(Str::from(caption(&insp.layers))));
         m.set("zoom", Value::Str(Str::from(format!("{:.0}%", insp.zoom * 100.0))));
         m.set("pixels", Value::Bool(insp.pixels));
+        let scheme = match insp.scheme {
+            None => 0.0,
+            Some(Scheme::Light) => 1.0,
+            Some(Scheme::Dark) => 2.0,
+        };
+        m.set("scheme", Value::num(scheme));
     }
 
     /// The sidebar for a `window` logical pixels big, lit and coloured as the
@@ -182,6 +188,12 @@ impl Sidebar {
             ("source", _, Some(_)) => inspector::SOURCE_VIEWER,
             ("layers", Some(i), _) => layer_id(i),
             ("pixels", _, _) => inspector::PIXELS,
+            ("scheme", _, Some(v)) => match v.as_num()? as usize {
+                0 => inspector::SCHEME_SYSTEM,
+                1 => inspector::SCHEME_LIGHT,
+                2 => inspector::SCHEME_DARK,
+                other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
+            },
             ("act", _, Some(Value::Str(name))) => match name.as_str() {
                 "all" => inspector::ALL_ON,
                 "none" => inspector::ALL_OFF,

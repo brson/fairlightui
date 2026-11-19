@@ -538,6 +538,7 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
             zoom: args.zoom,
             pixels: args.pixels,
             ui: args.ui_scale,
+            scheme: args.scheme,
             ..Inspector::default()
         };
         rig_flags.seed(&mut insp);
@@ -801,6 +802,9 @@ mod window {
         /// for itself from then on, and has to, or a slider would be fighting
         /// a flag every frame.
         rig_flags: RigFlags,
+        /// What the window system last asked for, kept so that choosing
+        /// SYSTEM again has something to go back to.
+        system: Option<winit::window::Theme>,
     }
 
     /// **Field order is drop order, and it is the whole fix.** Measured: with
@@ -1092,10 +1096,27 @@ mod window {
     }
 
     impl Host {
-        /// Draw in what the window system asks for, unless `--scheme` said
-        /// otherwise. A system that says nothing gets the default.
+        /// Take note of what the window system asks for, and draw in it
+        /// unless something said otherwise.
         fn follow(&mut self, theme: Option<winit::window::Theme>) {
-            let scheme = self.args.scheme.unwrap_or(match theme {
+            self.system = theme;
+            self.choose_scheme();
+        }
+
+        /// Tell the scene and the sidebar which scheme is in force: the
+        /// sidebar's choice where there is one, which `--scheme` seeded, and
+        /// otherwise the flag; failing both, the window system's. A system
+        /// that says nothing gets the default.
+        ///
+        /// Called after anything that may have changed it. Saying the same
+        /// scheme again costs nothing, since a document that is already in it
+        /// does nothing.
+        fn choose_scheme(&mut self) {
+            let chosen = match self.inspector.as_ref() {
+                Some(insp) => insp.scheme,
+                None => self.args.scheme,
+            };
+            let scheme = chosen.unwrap_or(match self.system {
                 Some(winit::window::Theme::Light) => Scheme::Light,
                 Some(winit::window::Theme::Dark) => Scheme::Dark,
                 None => Scheme::default(),
@@ -1181,6 +1202,7 @@ mod window {
                             print!("{line}");
                         }
                     }
+                    self.choose_scheme();
                 }
             }
         }
@@ -1224,11 +1246,13 @@ mod window {
                 "1" => act(insp, inspector::ZOOM_ONE),
                 "n" | "N" => act(insp, inspector::PIXELS),
                 "p" | "P" => act(insp, inspector::PRINT_RIG),
+                "t" | "T" => act(insp, inspector::SCHEME_NEXT),
                 // Hiding the sidebar gives the whole window to the scene,
                 // which is what a screenshot of the design wants.
                 "s" | "S" => insp.shown = !insp.shown,
                 _ => return false,
             }
+            self.choose_scheme();
             true
         }
     }
@@ -1691,6 +1715,7 @@ mod window {
             over: Target::default(),
             panning: None,
             rig_flags,
+            system: None,
         };
         event_loop.run_app(&mut host).expect("run");
     }

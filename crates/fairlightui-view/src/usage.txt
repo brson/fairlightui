@@ -11,6 +11,9 @@ the six layers of the shading chain switchable on their own, so any
 scene can be asked what each of them was contributing. It is lit by a
 rig of its own, so it stays legible with the scene's switched right off.
 
+SCHEME draws the scene and the sidebar light or dark, or as the window
+system asks, which is where it starts unless --scheme said otherwise.
+
 RIG SCENE shows the scene's own rig and follows it; touching any slider
 adopts it and switches to RIG VIEWER. PRINT RIG writes what you dialled
 in as a `lighting` block, ready to paste into a .fui.
@@ -28,6 +31,7 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
   -/=   zoom out/in one step     0   fit      1   one to one
   Tab   next tab                 S   hide the sidebar
   N     pixels on/off            P   print the rig
+  T     scheme: system, light, dark
   ctrl-wheel over the canvas zooms
   middle-drag pans the canvas
 

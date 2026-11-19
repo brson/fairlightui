@@ -12,6 +12,7 @@
 use fairlightui_core::prelude::*;
 
 use crate::sidebar;
+use fairlightui_lang::Scheme;
 
 /// The narrowest canvas worth calling one, for the minimum inner width.
 const MIN_CANVAS_W: f32 = 160.0;
@@ -482,6 +483,12 @@ pub const ZOOM_ONE: Id = Id::new("fl.zoom.one");
 pub const PIXELS: Id = Id::new("fl.zoom.pixels");
 pub const RESET_RIG: Id = Id::new("fl.rig.reset");
 pub const PRINT_RIG: Id = Id::new("fl.rig.print");
+pub const SCHEME_SYSTEM: Id = Id::new("fl.scheme.system");
+pub const SCHEME_LIGHT: Id = Id::new("fl.scheme.light");
+pub const SCHEME_DARK: Id = Id::new("fl.scheme.dark");
+/// Steps system, light, dark and round again: the key's answer to the three
+/// switches.
+pub const SCHEME_NEXT: Id = Id::new("fl.scheme.next");
 
 /// The sidebar's state: everything the viewer knows that the scene does not.
 pub struct Inspector {
@@ -517,6 +524,9 @@ pub struct Inspector {
     /// How much bigger than its designed size the sidebar is drawn. See
     /// [`DEFAULT_UI_SCALE`].
     pub ui: f32,
+    /// Light or dark, for the scene and the sidebar both, or `None` for
+    /// whatever the window system asks for.
+    pub scheme: Option<Scheme>,
 }
 
 impl Default for Inspector {
@@ -532,6 +542,7 @@ impl Default for Inspector {
             unit: 1.0,
             shown: true,
             ui: DEFAULT_UI_SCALE,
+            scheme: None,
         }
     }
 }
@@ -609,12 +620,14 @@ impl Inspector {
     /// the scene is and this adds the furniture, so a scene opens at the size
     /// it was designed for whether or not there is a sidebar.
     pub fn window(&self, scene: (u32, u32)) -> (u32, u32) {
-        (scene.0 + self.sidebar_w() as u32, scene.1.max(self.min_h() as u32))
+        // Up, not down: a window a fraction short of the sidebar cuts its
+        // last row.
+        (scene.0 + self.sidebar_w().ceil() as u32, scene.1.max(self.min_h().ceil() as u32))
     }
 
     /// The smallest window the sidebar can be drawn in.
     pub fn min_window(&self) -> (u32, u32) {
-        ((self.sidebar_w() + MIN_CANVAS_W) as u32, self.min_h().max(1.0) as u32)
+        ((self.sidebar_w() + MIN_CANVAS_W).ceil() as u32, self.min_h().max(1.0).ceil() as u32)
     }
 
     /// Apply one intent from the sidebar's own scene.
@@ -678,6 +691,16 @@ impl Inspector {
             PIXELS => self.pixels = !self.pixels,
             RESET_RIG => self.source = Source::Scene,
             PRINT_RIG => return Some(self.print()),
+            SCHEME_SYSTEM => self.scheme = None,
+            SCHEME_LIGHT => self.scheme = Some(Scheme::Light),
+            SCHEME_DARK => self.scheme = Some(Scheme::Dark),
+            SCHEME_NEXT => {
+                self.scheme = match self.scheme {
+                    None => Some(Scheme::Light),
+                    Some(Scheme::Light) => Some(Scheme::Dark),
+                    Some(Scheme::Dark) => None,
+                }
+            }
             _ => {}
         }
         None
@@ -886,8 +909,11 @@ mod tests {
     #[test]
     fn the_window_opens_wide_enough_for_the_sidebar_and_the_scene() {
         let i = Inspector::default();
-        let w = 840 + i.sidebar_w() as u32;
-        assert_eq!(i.window((840, 408)), (w, i.min_h() as u32));
+        let w = 840 + i.sidebar_w().ceil() as u32;
+        let (_, h) = i.window((840, 408));
+        assert_eq!(i.window((840, 408)), (w, h));
+        // All of the sidebar, its last fraction of a pixel included.
+        assert!(h as f32 >= i.min_h() && (h as f32) < i.min_h() + 1.0, "{h} for a sidebar {} tall", i.min_h());
         // A tall scene is not cropped to make room for controls that fit.
         assert_eq!(i.window((840, 900)), (w, 900));
     }
@@ -1029,6 +1055,25 @@ mod tests {
             "a flat surface returns {} of what fell on it",
             i.rig.flat_irradiance()
         );
+    }
+
+    #[test]
+    fn the_scheme_is_system_light_or_dark_and_the_key_steps_through_them() {
+        let mut i = Inspector::default();
+        assert_eq!(i.scheme, None, "a sidebar opens following the system");
+        press(&mut i, SCHEME_LIGHT);
+        assert_eq!(i.scheme, Some(Scheme::Light));
+        press(&mut i, SCHEME_DARK);
+        assert_eq!(i.scheme, Some(Scheme::Dark));
+        press(&mut i, SCHEME_SYSTEM);
+        assert_eq!(i.scheme, None);
+
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            press(&mut i, SCHEME_NEXT);
+            seen.push(i.scheme);
+        }
+        assert_eq!(seen, [Some(Scheme::Light), Some(Scheme::Dark), None]);
     }
 
     #[test]

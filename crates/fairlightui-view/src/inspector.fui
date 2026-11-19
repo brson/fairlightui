@@ -1,4 +1,5 @@
-// The viewer's sidebar: the rig, the shading switches and the zoom.
+// The viewer's sidebar: the rig, the shading switches, the scheme and the
+// zoom.
 //
 // A view and nothing else. The viewer owns the state -- `Inspector` in
 // `inspector.rs` -- and writes it into this model before every frame; a click
@@ -37,6 +38,8 @@ model {
   caption = "switch a layer off to see what it was doing"
   zoom = "100%"
   pixels = false
+  // 0 follows the window system, 1 is light and 2 dark.
+  scheme = 0
   // Where a momentary switch writes its name. The host reads which switch
   // was pressed from its binding, and the slot itself is never read.
   act = ""
@@ -58,7 +61,7 @@ let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
 // The shortest the contents fit in: the occlusion page is the tallest, at
 // five sliders.
 let page_h = 5 * slider_h + 4 * gap + 2 * inner
-let footer_h = 3 * row + 2 * tight
+let footer_h = 4 * row + 3 * tight
 let min_h = 2 * pad + row + tabs_h + footer_h + page_h + 3 * gap
 
 scene {
@@ -158,9 +161,22 @@ scene {
         }
       }
 
-      // The zoom, and what to do with the rig.
+      // The scheme, the zoom, and what to do with the rig.
       column {
         gap = tight
+
+        row {
+          h = row; gap = tight; align = stretch
+
+          text {
+            content = "SCHEME"; size = label; weight = 700; tracking = 0.8px; valign = center
+            finish = { albedo = theme.text_label.albedo }
+          }
+          stack { grow = 1 }
+          lib_switch { id = system; w = 52px; h = row; slot = model.scheme; value = 0; label = "SYSTEM" }
+          lib_switch { id = light; w = 52px; h = row; slot = model.scheme; value = 1; label = "LIGHT" }
+          lib_switch { id = dark; w = 52px; h = row; slot = model.scheme; value = 2; label = "DARK" }
+        }
 
         row {
           h = row; gap = tight; align = stretch

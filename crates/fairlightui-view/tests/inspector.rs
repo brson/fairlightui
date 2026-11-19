@@ -150,7 +150,7 @@ fn sidebar_w() -> f32 {
 /// The window these render into. Not a round number on purpose: it is what the
 /// viewer opens at, so a size the sidebar cannot fit in fails here.
 const W: u32 = 1160;
-const H: u32 = 520;
+const H: u32 = 522;
 
 /// Which is what this holds it to.
 #[test]
@@ -301,6 +301,19 @@ fn clicking_a_switch_in_the_sidebar_changes_what_the_next_frame_draws() {
     assert_eq!(insp.lighting().ao_strength, 0.0, "the AO switch did not reach the rig");
     click(&mut insp, "AO", size);
     assert_eq!(insp.lighting().ao_strength, 0.3);
+}
+
+#[test]
+fn clicking_a_scheme_in_the_sidebar_chooses_it() {
+    use fairlightui_lang::Scheme;
+    let size = Size::new(W as f32, H as f32);
+    let mut insp = Inspector::default();
+    click(&mut insp, "LIGHT", size);
+    assert_eq!(insp.scheme, Some(Scheme::Light));
+    click(&mut insp, "DARK", size);
+    assert_eq!(insp.scheme, Some(Scheme::Dark));
+    click(&mut insp, "SYSTEM", size);
+    assert_eq!(insp.scheme, None);
 }
 
 #[test]
