@@ -1030,7 +1030,7 @@ fn a_square_cylinder_shades_across_its_axis_and_not_along_it() {
             p[0] as i32 + p[1] as i32 + p[2] as i32
         };
 
-        let across = shot(&mut r, &bar(Profile::Cylinder(Axis::Horizontal)), OutputTransform::Sdr);
+        let across = shot(&mut r, &bar(Profile::Cylinder(Axis::Horizontal, None)), OutputTransform::Sdr);
         for y in [14, 22, 32, 42, 50] {
             let row: Vec<i32> = (14..50).step_by(6).map(|x| lum(&across, x, y)).collect();
             let spread = row.iter().max().unwrap() - row.iter().min().unwrap();
@@ -1039,7 +1039,7 @@ fn a_square_cylinder_shades_across_its_axis_and_not_along_it() {
         let slope = lum(&across, 32, 50) - lum(&across, 32, 14);
         assert!(slope < -20, "the key is above, so the top should be the bright side: {slope}");
 
-        let down = shot(&mut r, &bar(Profile::Cylinder(Axis::Vertical)), OutputTransform::Sdr);
+        let down = shot(&mut r, &bar(Profile::Cylinder(Axis::Vertical, None)), OutputTransform::Sdr);
         for x in [14, 22, 32, 42, 50] {
             let column: Vec<i32> = (14..50).step_by(6).map(|y| lum(&down, x, y)).collect();
             let spread = column.iter().max().unwrap() - column.iter().min().unwrap();
@@ -1069,7 +1069,7 @@ fn a_pill_cylinders_caps_are_domes() {
             let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
             display::flatten(tree, &l)
         };
-        let pill = shot(&mut r, &shape(48.0, Profile::Cylinder(Axis::Horizontal)), OutputTransform::Sdr);
+        let pill = shot(&mut r, &shape(48.0, Profile::Cylinder(Axis::Horizontal, None)), OutputTransform::Sdr);
         let disc = shot(&mut r, &shape(24.0, Profile::Dome(None)), OutputTransform::Sdr);
         let lum = |img: &Image, x: u32, y: u32| {
             let p = img.pixel(x, y);
@@ -1079,6 +1079,45 @@ fn a_pill_cylinders_caps_are_domes() {
         for (x, y) in [(12, 32), (14, 26), (14, 38), (17, 24), (17, 40)] {
             let (a, b) = (lum(&pill, x, y), lum(&disc, x, y));
             assert!((a - b).abs() <= 6, "the cap at ({x}, {y}) should shade as the dome does: {a} against {b}");
+        }
+    });
+}
+
+/// A cylinder's rim angle is the one it was given, as a dome's is, and a
+/// capped cylinder is still the same all along its axis.
+#[test]
+fn a_cylinders_rim_angle_is_the_one_it_was_given() {
+    gpu_test!(r, {
+        let bar = |rim| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x707070))
+                        .relief(Relief { elevation: 5.0, profile: Profile::Cylinder(Axis::Horizontal, rim), ..Relief::FLAT }),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+
+        let plain = shot(&mut r, &bar(None), OutputTransform::Sdr);
+        let soft = shot(&mut r, &bar(Some(15f32.to_radians())), OutputTransform::Sdr);
+        let steep = shot(&mut r, &bar(Some(70f32.to_radians())), OutputTransform::Sdr);
+
+        // Near the edge turned away from the key, where the tangent decides.
+        let (p, s, t) = (lum(&plain, 32, 53), lum(&soft, 32, 53), lum(&steep, 32, 53));
+        assert!(s > p, "a shallow rim should catch more light than the cylinder's wall: soft {s}, plain {p}");
+        assert!(t < s, "and a steep one less: steep {t}, soft {s}");
+
+        for y in [14, 32, 50] {
+            let row: Vec<i32> = (14..50).step_by(6).map(|x| lum(&soft, x, y)).collect();
+            let spread = row.iter().max().unwrap() - row.iter().min().unwrap();
+            assert!(spread <= 3, "a capped cylinder should not vary along its axis at y={y}: {row:?}");
         }
     });
 }

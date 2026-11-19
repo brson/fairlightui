@@ -81,9 +81,20 @@ pub enum Profile {
     /// need not be symmetric about the axis, and the cross-section's centre
     /// moves off it to sit between them.
     ///
-    /// Like an unangled dome its rim is vertical, with the hard edge that
-    /// brings.
-    Cylinder(Axis),
+    /// **The angle is the one the rim makes with the plane**, as a
+    /// [`Profile::Dome`]'s is, and `None` is the vertical rim of a true
+    /// cylinder, with the hard edge that brings. With an angle the half circle
+    /// of each cross-section becomes `1 - (r/R)^n`, scaled to the cross-section
+    /// as the circle is, with `n` chosen so the rim meets the plane at the
+    /// angle asked for. Because the scaling is the same everywhere, so is the
+    /// rim's angle -- where a corner narrows the solid it lowers it in
+    /// proportion, and the slope at the edge is unchanged. An angle under the
+    /// cone's is met with the cone.
+    ///
+    /// A capped cylinder's caps are not quite a capped dome: each
+    /// cross-section is the curve the dome would make across its own width,
+    /// not a slice of the dome's surface, which only agree for a circle.
+    Cylinder(Axis, Option<f32>),
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]

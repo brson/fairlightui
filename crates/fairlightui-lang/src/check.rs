@@ -486,17 +486,22 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // A tagged call: the tag, the arity and each argument's own want all
         // come from the position.
         (ExprKind::Call(tag, args), Want::Profile) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[("bevel", Want::Length), ("groove", Want::Length), ("dome", Want::Angle), ("cylinder", Want::OneOf(&["horizontal", "vertical"]))], out);
+            tagged(scope, tag, args, e.span, name, &[
+                ("bevel", &[Want::Length]),
+                ("groove", &[Want::Length]),
+                ("dome", &[Want::Angle]),
+                ("cylinder", &[Want::OneOf(&["horizontal", "vertical"]), Want::Angle]),
+            ], out);
         }
         (ExprKind::Call(tag, args), Want::Travel) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[("vertical", Want::Length), ("horizontal", Want::Length)], out);
+            tagged(scope, tag, args, e.span, name, &[("vertical", &[Want::Length]), ("horizontal", &[Want::Length])], out);
         }
         (ExprKind::Name(n), Want::Profile) if scope.get(n).is_none() => {
             if n != "flat" && n != "dome" {
                 out.push(
                     Diag::new(
                         e.span,
-                        format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w) or cylinder(axis)"),
+                        format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
                     )
                         .about("not a profile")
                         .did_you_mean(n, ["flat", "dome", "bevel", "groove", "cylinder"]),
@@ -569,9 +574,9 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 }
 
 /// How a property's call forms read in a message.
-fn forms(name: &str, tags: &[(&str, Want)]) -> String {
+fn forms(name: &str, tags: &[(&str, &[Want])]) -> String {
     match tags.first().map(|(t, _)| *t) {
-        Some("bevel") => format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w) or cylinder(axis)"),
+        Some("bevel") => format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
         _ => format!("`{name}` is vertical(d) or horizontal(d)"),
     }
 }
@@ -582,10 +587,10 @@ fn tagged(
     args: &[Expr],
     span: Span,
     name: &str,
-    tags: &[(&str, Want)],
+    tags: &[(&str, &[Want])],
     out: &mut Vec<Diag>,
 ) {
-    let Some((_, arg_want)) = tags.iter().find(|(t, _)| *t == tag) else {
+    let Some((_, wants)) = tags.iter().find(|(t, _)| *t == tag) else {
         // The same sentence the reader uses, word for word. Both are right
         // and both fire on a branch that runs, and two spellings of one
         // complaint is one too many -- the warnings are deduplicated by span
@@ -597,14 +602,19 @@ fn tagged(
         );
         return;
     };
-    if args.len() > 1 {
+    // Every argument past the first is optional.
+    if args.len() > wants.len() {
+        let most = match wants.len() {
+            1 => "one argument".to_string(),
+            n => format!("at most {n} arguments"),
+        };
         out.push(
-            Diag::new(span, format!("`{tag}` takes one argument, given {}", args.len()))
+            Diag::new(span, format!("`{tag}` takes {most}, given {}", args.len()))
                 .about("too many arguments")
                 .note(format!("`{name} = {tag}(…)` is a name and one measurement")),
         );
     }
-    for a in args {
+    for (a, arg_want) in args.iter().zip(wants.iter()) {
         // `own` is the one length only the layout knows.
         if let ExprKind::Name(n) = &a.kind
             && n == "own"
@@ -1185,7 +1195,7 @@ mod tests {
         let out = one("scene { size = (10px, 10px)\n  stack { profile = bevel(2) } }\n");
         assert!(out.contains("is a length"), "{out}");
         let out = one("scene { size = (10px, 10px)\n  stack { profile = chamfer(2px) } }\n");
-        assert!(out.contains("is flat, dome, dome(angle), bevel(w), groove(w) or cylinder(axis)"), "{out}");
+        assert!(out.contains("is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"), "{out}");
         // `chamfer` is five edits from `bevel`, so nothing is suggested --
         // guessing there would be worse than silence.
         assert!(!out.contains("did you mean"), "{out}");

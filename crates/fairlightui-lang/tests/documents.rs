@@ -1581,7 +1581,8 @@ fn a_dome_may_be_given_the_angle_its_rim_meets_the_plane_at() {
     }
 }
 
-/// A cylinder is written with the way its axis runs.
+/// A cylinder is written with the way its axis runs, and may be given the
+/// angle its rim meets the plane at, as a dome may.
 #[test]
 fn a_cylinder_is_written_with_its_axis() {
     use fairlightui_core::relief::{Axis, Profile};
@@ -1601,13 +1602,20 @@ fn a_cylinder_is_written_with_its_axis() {
             .find(|p| !matches!(p, Profile::Flat))
             .unwrap_or_else(|| panic!("{written}: no shaped element"))
     };
-    assert_eq!(profile("cylinder(horizontal)"), Profile::Cylinder(Axis::Horizontal));
-    assert_eq!(profile("cylinder(vertical)"), Profile::Cylinder(Axis::Vertical));
+    assert_eq!(profile("cylinder(horizontal)"), Profile::Cylinder(Axis::Horizontal, None));
+    assert_eq!(profile("cylinder(vertical)"), Profile::Cylinder(Axis::Vertical, None));
+    let Profile::Cylinder(Axis::Horizontal, Some(a)) = profile("cylinder(horizontal, 25deg)") else {
+        panic!("a capped cylinder")
+    };
+    assert!((a - 25f32.to_radians()).abs() < 1e-5, "{a}");
 
     for (written, wanted) in [
         ("cylinder(sideways)", "no setting `sideways`"),
         ("cylinder(2px)", "is a name, and this is a number in px"),
         ("cylinders(vertical)", "cylinder(axis)"),
+        ("cylinder(vertical, 4px)", "is an angle, and this is a number in px"),
+        ("cylinder(vertical, 90deg)", "between 0 and 90 degrees"),
+        ("cylinder(vertical, 20deg, 2)", "takes at most 2 arguments"),
     ] {
         let src = format!(
             "scene {{ size = (60px, 60px)

@@ -482,8 +482,8 @@ stack {
   down the tree, so a panel raises its whole group and a knob inside it raises
   further. Negative recesses.
 - **`profile`** — how elevation varies across the shape: `flat`, `dome`,
-  `dome(angle)`, `bevel(width)`, `groove(width)`, `cylinder(horizontal)`,
-  `cylinder(vertical)`. A profile ramps between two
+  `dome(angle)`, `bevel(width)`, `groove(width)`, `cylinder(axis)`,
+  `cylinder(axis, angle)` with the axis `horizontal` or `vertical`. A profile ramps between two
   heights — the plane the shape is sitting on and its own elevation above that —
   so `elevation` means the same thing whether or not a profile is set, and
   whatever the parent is doing. A dome at `elevation = -6px` dishes six pixels

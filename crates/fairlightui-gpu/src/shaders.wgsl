@@ -385,7 +385,12 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>) -> f32 {
 // a corner as large as the box's half-width closes it in a hemisphere. Its
 // centre sits halfway between the edges, which is off the axis when the two
 // corners differ.
-fn lathe(along: f32, across: f32, half_along: f32, half_across: f32, lo: f32, hi: f32) -> f32 {
+//
+// With a rim angle, `tan_rim` above zero, the half circle becomes the capped
+// dome's `1 - u^n` across the section, scaled by the section's size as the
+// circle is. Its slope at the edge is then `n * rise / half_across` whatever
+// the section's size, so one `n` gives every section the same rim.
+fn lathe(along: f32, across: f32, half_along: f32, half_across: f32, lo: f32, hi: f32, tan_rim: f32, rise: f32) -> f32 {
     let a = abs(along);
     let dlo = max(a - (half_along - lo), 0.0);
     let dhi = max(a - (half_along - hi), 0.0);
@@ -394,7 +399,13 @@ fn lathe(along: f32, across: f32, half_along: f32, half_across: f32, lo: f32, hi
     let centre = 0.5 * (in_lo - in_hi);
     let radius = half_across - 0.5 * (in_lo + in_hi);
     let off = across - centre;
-    return sqrt(max(radius * radius - off * off, 0.0)) / max(half_across, 1e-6);
+    let span = max(half_across, 1e-6);
+    if (tan_rim > 0.0) {
+        let u = clamp(abs(off) / max(radius, 1e-6), 0.0, 1.0);
+        let n = max(tan_rim * span / max(abs(rise), 1e-6), 1.0);
+        return max(radius, 0.0) / span * (1.0 - pow(u, n));
+    }
+    return sqrt(max(radius * radius - off * off, 0.0)) / span;
 }
 
 struct RectTargets {
@@ -728,19 +739,21 @@ fn rect_fs(in: RectOut) -> RectTargets {
         let u = 1.0 - clamp(inward / radius, 0.0, 1.0);   // r/R
         let n = max(param * radius / max(abs(rise), 1e-6), 1.0);
         elevation = plane + rise * (1.0 - pow(u, n));
-    } else if (kind == 5u) {
-        // Cylinder, horizontal at a parameter of 0 and vertical at 1. The
-        // corners a point is between are the two at its end of the axis, on
-        // the low and the high side across it.
+    } else if (kind == 5u || kind == 6u) {
+        // Cylinder, horizontal as kind 5 and vertical as 6. The corners a
+        // point is between are the two at its end of the axis, on the low and
+        // the high side across it. The parameter is the tangent of the rim
+        // angle, or zero for a vertical rim.
         let r = in.radius;   // tl, tr, br, bl
-        if (in.misc.x < 0.5) {
+        let tan_rim = in.misc.x;
+        if (kind == 5u) {
             let right = p.x > 0.0;
             elevation = plane + rise * lathe(p.x, p.y, half.x, half.y,
-                select(r.x, r.y, right), select(r.w, r.z, right));
+                select(r.x, r.y, right), select(r.w, r.z, right), tan_rim, rise);
         } else {
             let bottom = p.y > 0.0;
             elevation = plane + rise * lathe(p.y, p.x, half.y, half.x,
-                select(r.x, r.w, bottom), select(r.y, r.z, bottom));
+                select(r.x, r.w, bottom), select(r.y, r.z, bottom), tan_rim, rise);
         }
     }
 

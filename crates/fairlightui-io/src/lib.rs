@@ -70,7 +70,9 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// 11: a command's `Physical` carries its texture `seed`.
 ///
 /// 12: `Profile::Cylinder`, a solid turned about a horizontal or vertical axis.
-pub const VERSION: u16 = 12;
+///
+/// 13: `Profile::Cylinder` takes an optional rim angle.
+pub const VERSION: u16 = 13;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]

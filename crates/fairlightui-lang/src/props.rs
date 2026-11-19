@@ -934,8 +934,8 @@ impl Props {
         Ok(None)
     }
 
-    /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)`, `groove(1px)` or
-    /// `cylinder(horizontal)`.
+    /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)`, `groove(1px)`,
+    /// `cylinder(horizontal)` or `cylinder(vertical, 25deg)`.
     ///
     /// Sign lives on `elevation`, not here: a bevel with a negative elevation
     /// is a recess.
@@ -944,7 +944,7 @@ impl Props {
         let bad = || {
             Diag::new(
                 e.span,
-                format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w) or cylinder(axis)"),
+                format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
             )
             .note("the sign lives on `elevation` a bevel with a negative elevation is a recess")
         };
@@ -957,35 +957,25 @@ impl Props {
             // A dome's argument is an angle and everything else's is a length,
             // which is the one place two profiles want different units. The
             // name is read first so each is told about its own.
-            Value::Call(n, args) if &**n == "dome" => {
-                let a = match args.first() {
-                    Some(Value::Num(v, u)) if u.is_angle() => u.to_radians(*v),
-                    Some(Value::Num(_, u)) => {
-                        return Err(Diag::new(
-                            e.span,
-                            format!("a dome's rim is an angle, and this is {}", written_as(*u)),
-                        )
-                        .help("write the unit: `dome(25deg)`"));
-                    }
-                    _ => return Err(bad()),
-                };
-                // Zero is flat and a right angle is the wall `dome` already is,
-                // so the open interval is the whole of what this can mean.
-                if a <= 0.0 || a >= std::f32::consts::FRAC_PI_2 {
-                    return Err(Diag::new(
-                        e.span,
-                        "a dome's rim angle is between 0 and 90 degrees".to_string(),
-                    )
-                    .note("0 would be flat, and 90 is the wall that plain `dome` already is"));
-                }
-                Ok(Some(Profile::Dome(Some(a))))
-            }
-            Value::Call(n, args) if &**n == "cylinder" => match args.first() {
-                Some(Value::Name(a)) if &**a == "horizontal" => Ok(Some(Profile::Cylinder(Axis::Horizontal))),
-                Some(Value::Name(a)) if &**a == "vertical" => Ok(Some(Profile::Cylinder(Axis::Vertical))),
-                _ => Err(Diag::new(e.span, "a cylinder runs horizontal or vertical".to_string())
-                    .help("`cylinder(horizontal)` or `cylinder(vertical)`")),
+            Value::Call(n, args) if &**n == "dome" => match args.first() {
+                Some(v) => Ok(Some(Profile::Dome(Some(rim_angle(e.span, "dome", "dome(25deg)", v)?)))),
+                None => Err(bad()),
             },
+            Value::Call(n, args) if &**n == "cylinder" => {
+                let axis = match args.first() {
+                    Some(Value::Name(a)) if &**a == "horizontal" => Axis::Horizontal,
+                    Some(Value::Name(a)) if &**a == "vertical" => Axis::Vertical,
+                    _ => {
+                        return Err(Diag::new(e.span, "a cylinder runs horizontal or vertical".to_string())
+                            .help("`cylinder(horizontal)` or `cylinder(vertical, 25deg)`"));
+                    }
+                };
+                let rim = match args.get(1) {
+                    Some(v) => Some(rim_angle(e.span, "cylinder", "cylinder(horizontal, 25deg)", v)?),
+                    None => None,
+                };
+                Ok(Some(Profile::Cylinder(axis, rim)))
+            }
             Value::Call(n, args) => {
                 // The ramp is a length, so it writes `px` like every other.
                 let w = match args.first() {
@@ -1172,6 +1162,26 @@ fn dim_of(v: &Value) -> Option<Dim> {
 
 /// How to describe the unit a number was written with, in a complaint.
 /// A number's unit, in the words `check::Ty::describe` uses for it.
+/// The angle a dome's or a cylinder's rim meets its plane at.
+///
+/// Zero is flat and a right angle is the wall the profile with no angle
+/// already is, so the open interval is the whole of what this can mean.
+fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Diag> {
+    let a = match v {
+        Value::Num(v, u) if u.is_angle() => u.to_radians(*v),
+        Value::Num(_, u) => {
+            return Err(Diag::new(span, format!("a {what}'s rim is an angle, and this is {}", written_as(*u)))
+                .help(format!("write the unit: `{example}`")));
+        }
+        _ => return Err(Diag::new(span, format!("a {what}'s rim is an angle")).help(format!("`{example}`"))),
+    };
+    if a <= 0.0 || a >= std::f32::consts::FRAC_PI_2 {
+        return Err(Diag::new(span, format!("a {what}'s rim angle is between 0 and 90 degrees"))
+            .note(format!("0 would be flat, and 90 is the wall that plain `{what}` already is")));
+    }
+    Ok(a)
+}
+
 fn written_as(u: Unit) -> String {
     match u {
         Unit::None => "a bare number".to_string(),
@@ -1349,15 +1359,23 @@ mod tests {
             of(call("groove", Value::Num(1.0, Unit::Px))),
             Some(Profile::Groove(1.0))
         );
-        // A cylinder's argument is the way its axis runs, and only that.
+        // A cylinder's argument is the way its axis runs, and then perhaps
+        // its rim angle.
         assert_eq!(
             of(call("cylinder", Value::Name("horizontal".into()))),
-            Some(Profile::Cylinder(Axis::Horizontal))
+            Some(Profile::Cylinder(Axis::Horizontal, None))
         );
         assert_eq!(
             of(call("cylinder", Value::Name("vertical".into()))),
-            Some(Profile::Cylinder(Axis::Vertical))
+            Some(Profile::Cylinder(Axis::Vertical, None))
         );
+        let two = |a: Value, b: Value| Value::Call("cylinder".into(), std::sync::Arc::from(vec![a, b]));
+        assert_eq!(
+            of(two(Value::Name("vertical".into()), Value::Num(30.0, Unit::Deg))),
+            Some(Profile::Cylinder(Axis::Vertical, Some(std::f32::consts::FRAC_PI_6)))
+        );
+        assert_eq!(of(two(Value::Name("vertical".into()), Value::Num(30.0, Unit::Px))), None);
+        assert_eq!(of(two(Value::Name("vertical".into()), Value::Num(90.0, Unit::Deg))), None);
         assert_eq!(of(call("cylinder", Value::Name("sideways".into()))), None);
         assert_eq!(of(call("cylinder", Value::Num(2.0, Unit::Px))), None);
         // Not a profile, and a width with no unit.

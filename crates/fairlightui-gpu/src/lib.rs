@@ -495,6 +495,9 @@ fn bloom_levels(width: u32, height: u32) -> u32 {
 
 /// The profile as the shader reads it: which shape, and its one number.
 ///
+/// A cylinder's axis is in its kind and its number is the tangent of its rim
+/// angle, zero for the vertical rim of a true cylinder.
+///
 /// A capped dome is a kind of its own rather than a sentinel in the parameter,
 /// because the shader branches on the shape and the two domes are genuinely
 /// different curves -- a half-ellipsoid and a power of `r/R`. The parameter it
@@ -507,8 +510,8 @@ fn profile_kind(p: Profile) -> (f32, f32) {
         Profile::Bevel(w) => (2.0, w),
         Profile::Groove(w) => (3.0, w),
         Profile::Dome(Some(radians)) => (4.0, radians.tan()),
-        Profile::Cylinder(Axis::Horizontal) => (5.0, 0.0),
-        Profile::Cylinder(Axis::Vertical) => (5.0, 1.0),
+        Profile::Cylinder(Axis::Horizontal, rim) => (5.0, rim.map_or(0.0, f32::tan)),
+        Profile::Cylinder(Axis::Vertical, rim) => (6.0, rim.map_or(0.0, f32::tan)),
     }
 }
 

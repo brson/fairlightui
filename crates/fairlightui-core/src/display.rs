@@ -513,8 +513,15 @@ fn phys_str(p: &Physical) -> String {
         Profile::Groove(w) => {
             let _ = write!(s, " groove={}", f(w));
         }
-        Profile::Cylinder(Axis::Horizontal) => s.push_str(" cylinder=horizontal"),
-        Profile::Cylinder(Axis::Vertical) => s.push_str(" cylinder=vertical"),
+        Profile::Cylinder(axis, rim) => {
+            s.push_str(match axis {
+                Axis::Horizontal => " cylinder=horizontal",
+                Axis::Vertical => " cylinder=vertical",
+            });
+            if let Some(a) = rim {
+                let _ = write!(s, ",{}deg", f(a.to_degrees()));
+            }
+        }
     }
     if p.dim != 1.0 {
         let _ = write!(s, " dim={}", f(p.dim));
