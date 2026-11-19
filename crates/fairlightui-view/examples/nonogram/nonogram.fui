@@ -30,32 +30,6 @@ use "setting.fui" as setting
 use "choice.fui" as choice
 use "board.fui" as board
 
-// The whole theme, at the values it has when nothing replaces it, so every
-// surface the game shares with its components is here to change. It reaches
-// into `board.fui`, `choice.fui` and the rest, which ask for these by role,
-// and into every element given no finish of its own, which is drawn in
-// `text_label`. The accent is a dark window of its hue, the lens, and a lamp
-// behind it at six times diffuse white.
-theme {
-  bg_backdrop = { albedo = #27272d, material = matte_plastic }
-  bg_inset = { albedo = #2b2b31, material = matte_plastic }
-  bg_panel = { albedo = #3f3f3f, material = matte_plastic }
-  knob_surface = { albedo = #424648, material = anodised_aluminium }
-  text_label = { albedo = #9898a8, material = default }
-  text_on_lit = { albedo = #343434, material = default }
-  accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
-}
-
-lighting {
-  key_azimuth = -25deg
-  key_elevation = 55deg
-  key_intensity = 1.05
-  ambient = 0.14
-  exposure = 1.0
-  bloom_strength = 0.05
-  normalize
-}
-
 palette {
   tray = theme.bg_inset
 }
