@@ -9,57 +9,6 @@
 use "../uilib/button.fui" as lib_button
 use "../uilib/switch.fui" as lib_switch
 
-lighting {
-  key_azimuth = -15deg
-  key_elevation = 30deg
-  key_intensity = 0.8
-  key_softness = 30deg
-  shadow_strength = 0.4
-  ambient = 0.3
-  exposure = 1.0
-  specular = 1.0
-  relief = 1.0
-  ao_strength = 1.4
-  ao_radius = 5.0px
-  bloom_strength = 0.05
-  bloom_threshold = 0.8
-  bloom_radius = 4px
-  studio_sweep = 3.0
-  studio_floor = 0.2
-  studio_card = 1.0
-  studio_horizon = 12deg
-  // Not normalized: a flat surface returns 0.7 of its albedo. The studio rig
-  // is this one with the key at 55 degrees, an ambient of 0.14, and the key's
-  // intensity whatever brings a flat surface to 1.
-}
-
-// The materials the theme is made of, copied from the standard table under
-// names of this file's own. A standard name may be redefined too, and then
-// replaces the prelude's for everything that names it.
-materials {
-  my_matte_plastic = { roughness = 0.75, metallic = 0, specular = 0.5 }
-  my_satin_paint = { roughness = 0.55, metallic = 0, specular = 0.5 }
-  my_anodised_aluminium = { roughness = 0.3, metallic = 0.5, specular = 0.9, anisotropy = 0.5, grain = linear(30deg) }
-  // An indicator's window.
-  my_lens = { roughness = 0.2, metallic = 0.0, specular = 1.0, anisotropy = 0.5, grain = linear(30deg) }
-  //my_lens = { roughness = 0.15, metallic = 0, specular = 1.0 }
-}
-
-// The theme is what the components read, so this is what restyles them.
-//
-// The accent is an indicator: a dark window of the hue, a lens, and a lamp
-// behind it, at six times diffuse white in the prelude.
-theme {
-  bg_backdrop = { albedo = #27272d, material = my_matte_plastic }
-  bg_inset = { albedo = #2b2b31 * 3, material = my_anodised_aluminium }
-  bg_panel = { albedo = #3f3f3f, material = my_matte_plastic }
-  knob_surface = { albedo = #424648, material = my_anodised_aluminium }
-  knob_pointer = { albedo = #f3f3f3, material = my_satin_paint }
-  text_label = { albedo = #9898a8, material = my_satin_paint }
-  text_on_lit = { albedo = #343434, material = my_satin_paint }
-  accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = my_lens }
-}
-
 model {
   tab = 0
   go = 0
