@@ -24,7 +24,7 @@ use fairlightui_core::node::Border;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::output::OutputTransform;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::relief::{Profile};
+use fairlightui_core::relief::{Axis, Profile};
 use fairlightui_core::texture::{self, Pattern, Texture};
 
 /// Colour and G-buffer are both float so nothing clamps before the output
@@ -507,6 +507,8 @@ fn profile_kind(p: Profile) -> (f32, f32) {
         Profile::Bevel(w) => (2.0, w),
         Profile::Groove(w) => (3.0, w),
         Profile::Dome(Some(radians)) => (4.0, radians.tan()),
+        Profile::Cylinder(Axis::Horizontal) => (5.0, 0.0),
+        Profile::Cylinder(Axis::Vertical) => (5.0, 1.0),
     }
 }
 

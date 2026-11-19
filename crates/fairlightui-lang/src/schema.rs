@@ -192,7 +192,7 @@ pub enum Want {
     Ident,
     /// A name from a closed set.
     OneOf(&'static [&'static str]),
-    /// `flat`, `dome`, `bevel(len)` or `groove(len)`.
+    /// `flat`, `dome`, `bevel(len)`, `groove(len)` or `cylinder(horizontal | vertical)`.
     Profile,
     /// `vertical(len | own)` or `horizontal(len | own)`.
     Travel,

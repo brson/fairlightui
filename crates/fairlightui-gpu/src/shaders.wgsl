@@ -375,6 +375,28 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>) -> f32 {
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
 }
 
+// The height of a cylinder's profile, 1 on the axis of a square-cornered box
+// and 0 at the edges either side of it.
+//
+// A solid turned about the axis: at `along` the cross-section is the half
+// circle spanning the box's edges there, which a corner of radius `lo` pulls in
+// on the low side across the axis and one of `hi` on the high side. Where both
+// are pulled in the circle is smaller, so the solid lowers as it narrows, and
+// a corner as large as the box's half-width closes it in a hemisphere. Its
+// centre sits halfway between the edges, which is off the axis when the two
+// corners differ.
+fn lathe(along: f32, across: f32, half_along: f32, half_across: f32, lo: f32, hi: f32) -> f32 {
+    let a = abs(along);
+    let dlo = max(a - (half_along - lo), 0.0);
+    let dhi = max(a - (half_along - hi), 0.0);
+    let in_lo = lo - sqrt(max(lo * lo - dlo * dlo, 0.0));
+    let in_hi = hi - sqrt(max(hi * hi - dhi * dhi, 0.0));
+    let centre = 0.5 * (in_lo - in_hi);
+    let radius = half_across - 0.5 * (in_lo + in_hi);
+    let off = across - centre;
+    return sqrt(max(radius * radius - off * off, 0.0)) / max(half_across, 1e-6);
+}
+
 struct RectTargets {
     @location(0) albedo: vec4<f32>,
     // R elevation, G roughness, B dim, A coverage.
@@ -706,6 +728,20 @@ fn rect_fs(in: RectOut) -> RectTargets {
         let u = 1.0 - clamp(inward / radius, 0.0, 1.0);   // r/R
         let n = max(param * radius / max(abs(rise), 1e-6), 1.0);
         elevation = plane + rise * (1.0 - pow(u, n));
+    } else if (kind == 5u) {
+        // Cylinder, horizontal at a parameter of 0 and vertical at 1. The
+        // corners a point is between are the two at its end of the axis, on
+        // the low and the high side across it.
+        let r = in.radius;   // tl, tr, br, bl
+        if (in.misc.x < 0.5) {
+            let right = p.x > 0.0;
+            elevation = plane + rise * lathe(p.x, p.y, half.x, half.y,
+                select(r.x, r.y, right), select(r.w, r.z, right));
+        } else {
+            let bottom = p.y > 0.0;
+            elevation = plane + rise * lathe(p.y, p.x, half.y, half.x,
+                select(r.x, r.w, bottom), select(r.y, r.z, bottom));
+        }
     }
 
     // The texture is anchored at the rect's corner, so it moves with the

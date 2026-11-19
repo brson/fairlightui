@@ -1581,6 +1581,51 @@ fn a_dome_may_be_given_the_angle_its_rim_meets_the_plane_at() {
     }
 }
 
+/// A cylinder is written with the way its axis runs.
+#[test]
+fn a_cylinder_is_written_with_its_axis() {
+    use fairlightui_core::relief::{Axis, Profile};
+    let profile = |written: &str| {
+        let src = format!(
+            "scene {{ size = (60px, 60px); finish = theme.bg_panel
+               stack {{ size = (40px, 20px); radius = 10px; finish = theme.bg_panel
+                        elevation = 4px; profile = {written} }} }}"
+        );
+        let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let mut m = FixedMetrics::default();
+        let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{written}: {e}"));
+        s.display
+            .cmds
+            .iter()
+            .filter_map(|c| c.physical().map(|p| p.profile))
+            .find(|p| !matches!(p, Profile::Flat))
+            .unwrap_or_else(|| panic!("{written}: no shaped element"))
+    };
+    assert_eq!(profile("cylinder(horizontal)"), Profile::Cylinder(Axis::Horizontal));
+    assert_eq!(profile("cylinder(vertical)"), Profile::Cylinder(Axis::Vertical));
+
+    for (written, wanted) in [
+        ("cylinder(sideways)", "no setting `sideways`"),
+        ("cylinder(2px)", "is a name, and this is a number in px"),
+        ("cylinders(vertical)", "cylinder(axis)"),
+    ] {
+        let src = format!(
+            "scene {{ size = (60px, 60px)
+               stack {{ size = (40px, 40px); elevation = 4px; profile = {written} }} }}"
+        );
+        let e = match Document::parse_strict("t.fui", &src) {
+            Err(e) => e,
+            Ok(doc) => {
+                let mut m = FixedMetrics::default();
+                doc.scene(0.0, &mut m)
+                    .err()
+                    .unwrap_or_else(|| panic!("`{written}` should be refused"))
+            }
+        };
+        assert!(e.contains(wanted), "`{written}`: {e}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Recovery: a document is drawn as far as it was understood
 // ---------------------------------------------------------------------------

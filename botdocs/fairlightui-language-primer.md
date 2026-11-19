@@ -608,8 +608,8 @@ rather than value.
 elevation = 4px; profile = dome
 ```
 
-`profile` is `flat`, `dome`, `dome(angle)`, `bevel(width)` or `groove(width)`,
-and that is the whole list. **Sign lives on `elevation`, not on the profile**:
+`profile` is `flat`, `dome`, `dome(angle)`, `bevel(width)`, `groove(width)` or
+`cylinder(horizontal)` / `cylinder(vertical)`, and that is the whole list. **Sign lives on `elevation`, not on the profile**:
 a bevel with a negative elevation is a recess. The house elevations, as
 `uilib/` uses them, are 1px for a panel, bar or button, 4px for a knob, -1px
 for an inset panel, and -0.5px for a meter or a slider's track.
@@ -650,6 +650,23 @@ an edge.** A dome and a bevel beside each other are two slopes, `dome`'s rim and
 `elevation/width`, and if one of them is past the terminator and the other is
 not you get a dark ring against a light one. Matching them is arithmetic, and
 `dome(angle)` is the half of it that plain `dome` cannot say.
+
+### A cylinder
+
+`cylinder(horizontal)` runs its axis along x and rises across y;
+`cylinder(vertical)` the other way. In a box with square corners it is an exact
+half-cylinder, cut off flat at the ends. Rounded corners turn it on a lathe:
+at each point along the axis the cross-section is the half circle spanning the
+box's edges there, so the solid narrows and lowers into a corner rather than
+pinching. A pill is a capsule with round caps, and a circle is a `dome`. Its
+rim, like plain `dome`'s, is vertical.
+
+```fui
+stack {
+  size = (120px, 24px); radius = 12px
+  elevation = 4px; profile = cylinder(horizontal)
+}
+```
 
 **`elevation` is always relative to the parent, profile or no profile.** It
 accumulates down the tree, and a profile ramps between the parent's plane and

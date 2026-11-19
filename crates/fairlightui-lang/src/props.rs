@@ -15,7 +15,7 @@ use fairlightui_core::lighting::{ALBEDO_CEILING, METAL_BASE_FLOOR, is_plausible_
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
-use fairlightui_core::relief::Profile;
+use fairlightui_core::relief::{Axis, Profile};
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
 
@@ -934,7 +934,8 @@ impl Props {
         Ok(None)
     }
 
-    /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)` or `groove(1px)`.
+    /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)`, `groove(1px)` or
+    /// `cylinder(horizontal)`.
     ///
     /// Sign lives on `elevation`, not here: a bevel with a negative elevation
     /// is a recess.
@@ -943,7 +944,7 @@ impl Props {
         let bad = || {
             Diag::new(
                 e.span,
-                format!("`{name}` is flat, dome, dome(angle), bevel(w) or groove(w)"),
+                format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w) or cylinder(axis)"),
             )
             .note("the sign lives on `elevation` a bevel with a negative elevation is a recess")
         };
@@ -979,6 +980,12 @@ impl Props {
                 }
                 Ok(Some(Profile::Dome(Some(a))))
             }
+            Value::Call(n, args) if &**n == "cylinder" => match args.first() {
+                Some(Value::Name(a)) if &**a == "horizontal" => Ok(Some(Profile::Cylinder(Axis::Horizontal))),
+                Some(Value::Name(a)) if &**a == "vertical" => Ok(Some(Profile::Cylinder(Axis::Vertical))),
+                _ => Err(Diag::new(e.span, "a cylinder runs horizontal or vertical".to_string())
+                    .help("`cylinder(horizontal)` or `cylinder(vertical)`")),
+            },
             Value::Call(n, args) => {
                 // The ramp is a length, so it writes `px` like every other.
                 let w = match args.first() {
@@ -1342,6 +1349,17 @@ mod tests {
             of(call("groove", Value::Num(1.0, Unit::Px))),
             Some(Profile::Groove(1.0))
         );
+        // A cylinder's argument is the way its axis runs, and only that.
+        assert_eq!(
+            of(call("cylinder", Value::Name("horizontal".into()))),
+            Some(Profile::Cylinder(Axis::Horizontal))
+        );
+        assert_eq!(
+            of(call("cylinder", Value::Name("vertical".into()))),
+            Some(Profile::Cylinder(Axis::Vertical))
+        );
+        assert_eq!(of(call("cylinder", Value::Name("sideways".into()))), None);
+        assert_eq!(of(call("cylinder", Value::Num(2.0, Unit::Px))), None);
         // Not a profile, and a width with no unit.
         assert!(of(Value::Name("domed".into())).is_none());
         assert!(of(call("bevel", Value::num(2.0))).is_none());

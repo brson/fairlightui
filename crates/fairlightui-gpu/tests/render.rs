@@ -1008,6 +1008,81 @@ fn a_domes_rim_angle_is_the_one_it_was_given() {
     });
 }
 
+/// A cylinder in a square-cornered box is a cylinder: the same all along its
+/// axis and shaded across it.
+#[test]
+fn a_square_cylinder_shades_across_its_axis_and_not_along_it() {
+    gpu_test!(r, {
+        let bar = |profile| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(
+                    Node::fill(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x707070))
+                        .relief(Relief { elevation: 6.0, profile, ..Relief::FLAT }),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+
+        let across = shot(&mut r, &bar(Profile::Cylinder(Axis::Horizontal)), OutputTransform::Sdr);
+        for y in [14, 22, 32, 42, 50] {
+            let row: Vec<i32> = (14..50).step_by(6).map(|x| lum(&across, x, y)).collect();
+            let spread = row.iter().max().unwrap() - row.iter().min().unwrap();
+            assert!(spread <= 3, "a horizontal cylinder should not vary along x at y={y}: {row:?}");
+        }
+        let slope = lum(&across, 32, 50) - lum(&across, 32, 14);
+        assert!(slope < -20, "the key is above, so the top should be the bright side: {slope}");
+
+        let down = shot(&mut r, &bar(Profile::Cylinder(Axis::Vertical)), OutputTransform::Sdr);
+        for x in [14, 22, 32, 42, 50] {
+            let column: Vec<i32> = (14..50).step_by(6).map(|y| lum(&down, x, y)).collect();
+            let spread = column.iter().max().unwrap() - column.iter().min().unwrap();
+            assert!(spread <= 3, "a vertical cylinder should not vary along y at x={x}: {column:?}");
+        }
+        let flat = shot(&mut r, &bar(Profile::Flat), OutputTransform::Sdr);
+        let side = (lum(&down, 14, 32) - lum(&flat, 14, 32)).abs()
+            + (lum(&down, 50, 32) - lum(&flat, 50, 32)).abs();
+        assert!(side > 20, "a vertical cylinder's sides should turn away from flat: {side}");
+    });
+}
+
+/// A pill-shaped cylinder is a capsule, and its caps are hemispheres: the same
+/// heights, so the same shading, as a dome of the same circle.
+#[test]
+fn a_pill_cylinders_caps_are_domes() {
+    gpu_test!(r, {
+        let shape = |w: f32, profile| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(
+                    Node::rounded(Style::stack().at(8.0, 20.0).size(w, 24.0), Color::hex(0x707070), 12.0)
+                        .relief(Relief { elevation: 6.0, profile, ..Relief::FLAT }),
+                );
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let pill = shot(&mut r, &shape(48.0, Profile::Cylinder(Axis::Horizontal)), OutputTransform::Sdr);
+        let disc = shot(&mut r, &shape(24.0, Profile::Dome(None)), OutputTransform::Sdr);
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        // The left cap, short of where it meets the pill's straight run.
+        for (x, y) in [(12, 32), (14, 26), (14, 38), (17, 24), (17, 40)] {
+            let (a, b) = (lum(&pill, x, y), lum(&disc, x, y));
+            assert!((a - b).abs() <= 6, "the cap at ({x}, {y}) should shade as the dome does: {a} against {b}");
+        }
+    });
+}
+
 /// Two surfaces at the same height are one surface, whatever their profiles.
 ///
 /// A bevel whose own relief is zero is not a bevel at all, and used to ramp

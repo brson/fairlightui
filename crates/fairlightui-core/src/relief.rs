@@ -67,6 +67,34 @@ pub enum Profile {
     /// For something that should simply look inset, use a [`Profile::Bevel`]
     /// with a negative elevation.
     Groove(f32),
+    /// A solid turned about an axis through the box's centre, highest along
+    /// the axis and meeting the plane at the two sides parallel to it.
+    ///
+    /// In a box with square corners this is an exact half-cylinder, cut off
+    /// flat at its ends. Rounded corners turn it on a lathe: at each point
+    /// along the axis the cross-section is the half-circle spanning the box's
+    /// two edges there, so where a corner pulls the edges in the solid narrows
+    /// *and lowers* with them rather than pinching into a ridge. A pill is a
+    /// capsule with hemispherical caps, and a circle is a [`Profile::Dome`].
+    ///
+    /// Corners of different radii are met the same way: the edges at a point
+    /// need not be symmetric about the axis, and the cross-section's centre
+    /// moves off it to sit between them.
+    ///
+    /// Like an unangled dome its rim is vertical, with the hard edge that
+    /// brings.
+    Cylinder(Axis),
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// Which way a [`Profile::Cylinder`] runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Axis {
+    /// Along x: the cylinder rises across y.
+    Horizontal,
+    /// Along y: the cylinder rises across x.
+    Vertical,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]

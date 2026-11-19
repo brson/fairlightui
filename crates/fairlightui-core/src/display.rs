@@ -41,7 +41,7 @@ use crate::layout::Layout;
 use crate::node::{Border, Column, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
-use crate::relief::{Profile, Relief};
+use crate::relief::{Axis, Profile, Relief};
 use crate::text::{Face, TextSpec};
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -513,6 +513,8 @@ fn phys_str(p: &Physical) -> String {
         Profile::Groove(w) => {
             let _ = write!(s, " groove={}", f(w));
         }
+        Profile::Cylinder(Axis::Horizontal) => s.push_str(" cylinder=horizontal"),
+        Profile::Cylinder(Axis::Vertical) => s.push_str(" cylinder=vertical"),
     }
     if p.dim != 1.0 {
         let _ = write!(s, " dim={}", f(p.dim));

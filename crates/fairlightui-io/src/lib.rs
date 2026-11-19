@@ -68,7 +68,9 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// applied, which is what a texture's lengths are multiplied by.
 ///
 /// 11: a command's `Physical` carries its texture `seed`.
-pub const VERSION: u16 = 11;
+///
+/// 12: `Profile::Cylinder`, a solid turned about a horizontal or vertical axis.
+pub const VERSION: u16 = 12;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
