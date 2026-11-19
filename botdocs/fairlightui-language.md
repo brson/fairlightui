@@ -935,10 +935,17 @@ A component's `palette` follows the scheme of the document it is used in. Its
 for. A scheme is not a model slot and a document does not choose it; a
 control that switches it is the host's to wire, as a window's is.
 
-The scheme changes paint, and a lit renderer needs the rig to follow: light
-albedos under the studio key carry specular past the bloom threshold, and
-shadows and occlusion that read as depth on a dark panel read as dirt on a
-light one. A light theme is a theme and a rig.
+Light is paint and not exposure: dimming a light panel keeps it
+dark-on-light, so the polarity is in the albedos, and the prelude gives every
+role in each scheme. Its light theme is lit by the same studio rig as the dark,
+which holds up -- no surface blooms and the bevels read -- but an emitter does
+not read the same way. SDR has nothing above white, so a lamp cannot be far
+brighter than a light panel, and the cyan accent arrives darker than the panel
+it sits on. On light hardware a lamp reads against its own dark window and by
+its hue, which is what `tests/swatches.rs` holds the light accent to; text
+written in an emitter, a knob's readout in `accent * 0.5`, is the place it
+shows. The two sheets, `swatches.txt` and `swatches_light.txt`, are what each
+role arrives as.
 
 **The prelude**, `uilib/prelude.fui`, is what every document is written over:
 its `materials` are the table, its `theme` declares the roles, its `palette` is

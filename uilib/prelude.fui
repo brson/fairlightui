@@ -32,17 +32,32 @@ materials {
 // nobody declared would depend on its caller to say what it is. A colour only
 // a document uses belongs in its own `palette`.
 //
+// Each scheme gives every role, and the host says which is in force. Light is
+// paint, not exposure: a dimmed light panel is still dark-on-light, so the
+// polarity has to be in the albedos.
+//
 // The accent is an indicator: a dark window of its hue, the lens, and a lamp
 // behind it at six times diffuse white. Scaling it, `theme.accent * 0.35`,
 // turns the lamp down and leaves the window. It is what a control lights in
 // unless its caller hands it another, `accent = …`.
-theme {
+theme dark {
   bg_backdrop = { albedo = #27272d, material = matte_plastic }
   bg_inset = { albedo = #2b2b31, material = matte_plastic }
   bg_panel = { albedo = #3f3f3f, material = matte_plastic }
   knob_surface = { albedo = #424648, material = anodised_aluminium }
   knob_pointer = { albedo = #f3f3f3, material = default }
   text_label = { albedo = #9898a8, material = default }
+  text_on_lit = { albedo = #343434, material = default }
+  accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
+}
+
+theme light {
+  bg_backdrop = { albedo = #c9c9ce, material = matte_plastic }
+  bg_inset = { albedo = #b6b6bd, material = matte_plastic }
+  bg_panel = { albedo = #dcdcdf, material = matte_plastic }
+  knob_surface = { albedo = #b4b7ba, material = anodised_aluminium }
+  knob_pointer = { albedo = #36363c, material = default }
+  text_label = { albedo = #4c4c58, material = default }
   text_on_lit = { albedo = #343434, material = default }
   accent = { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
 }

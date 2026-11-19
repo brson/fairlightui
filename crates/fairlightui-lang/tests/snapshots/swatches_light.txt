@@ -1,0 +1,22 @@
+the prelude's light rig, flat irradiance 1.000
+
+name             authored  sdr       hdr(4x)   drive       material
+------------------------------------------------------------------------
+reflective
+  bg_backdrop      #c9c9ce   #c7c7cc   #c7c7cc   -           matte_plastic
+  bg_inset         #b6b6bd   #b4b4bb   #b4b4bb   -           matte_plastic
+  bg_panel         #dcdcdf   #d9d9dc   #d9d9dc   -           matte_plastic
+  knob_surface     #b4b7ba   #b3b6b9   #b3b6b9   -           anodised_aluminium
+  knob_pointer     #36363c   #3f3f44   #3f3f44   -           default
+  text_label       #4c4c58   #52525c   #52525c   -           default
+  text_on_lit      #343434   #3d3d3d   #3d3d3d   -           default
+
+emissive, at their default drive
+  accent           #1c5168   #6ac8f8   #a6ffff   5.6 -> 4.3  lens
+
+the accent across its drive range
+  dim              #1c5168   #44a1cc   #44a1cc   -           lens
+  quarter          #1c5168   #6ac8f8   #67f4ff   1.4 -> 1.4  lens
+  half             #1c5168   #6ac8f8   #8affff   2.8 -> 2.8  lens
+  indicator        #1c5168   #6ac8f8   #a6ffff   5.6 -> 4.3  lens
+  alarm            #1c5168   #6ac8f8   #a6ffff   11.2 -> 4.3 lens

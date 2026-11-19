@@ -479,7 +479,8 @@ block is what says which roles exist and what they look like.
 | `theme.text_on_lit` | `#343434`, the default material |
 | `theme.accent` | a `#4fc3f7` indicator: window, lens and lamp |
 
-Those eight, and nothing else resolves. They are exactly the roles the
+Those eight, and nothing else resolves. The values are the dark scheme's; the
+prelude gives each a light one too, and the host says which is in force. They are exactly the roles the
 components in `uilib/` ask for: a colour only a document uses, a second
 indicator hue or a metal, belongs in that document's `palette`, and a control
 lit in something other than the accent is handed it, `accent = warning`. An

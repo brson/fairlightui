@@ -1082,8 +1082,9 @@ mod tests {
         let path = crate::doc::prelude_path();
         let text = std::fs::read_to_string(&path).expect("the prelude");
         let pre = crate::parse::parse(&text).expect("the prelude parses");
-        let theme: Vec<String> = pre.shared.theme.iter().map(|p| p.name.clone()).collect();
-        let palette: Vec<String> = pre.shared.palette.iter().map(|(n, _)| n.clone()).collect();
+        let dark = pre.shared.resolved(&pre.schemes[crate::ast::Scheme::Dark.index()]);
+        let theme: Vec<String> = dark.theme.iter().map(|p| p.name.clone()).collect();
+        let palette: Vec<String> = dark.palette.iter().map(|(n, _)| n.clone()).collect();
         let shared = Shared { theme: &theme, palette: &palette };
         document(&ast, &[], &shared).iter().map(|d| d.render("t.fui", src)).collect()
     }

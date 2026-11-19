@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use fairlightui_core::display::Cmd;
 use fairlightui_core::material::{Material, MaterialTable};
 use fairlightui_core::prelude::*;
-use fairlightui_lang::Document;
+use fairlightui_lang::{Document, Scheme};
 use fairlightui_test::assert_snapshot;
 
 /// The roles, in the order the prelude declares the reflective ones and then
@@ -27,15 +27,20 @@ const ACCENTS: [&str; 1] = ["accent"];
 const DRIVE: f32 = 6.0;
 
 /// A document with nothing in it, which is the prelude and nothing else.
-fn prelude() -> Document {
-    Document::parse_strict("t.fui", "scene { size = (10px, 10px) }").unwrap_or_else(|e| panic!("{e}"))
+fn prelude(scheme: Scheme) -> Document {
+    in_scheme(scheme, "scene { size = (10px, 10px) }".into())
+}
+
+fn in_scheme(scheme: Scheme, src: String) -> Document {
+    let mut d = Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    d.set_scheme(scheme).unwrap_or_else(|e| panic!("{e}"));
+    d
 }
 
 /// The finish of each named theme role, as a document draws it.
-fn roles(names: &[&str]) -> Vec<Finish> {
+fn roles(scheme: Scheme, names: &[&str]) -> Vec<Finish> {
     let body: String = names.iter().map(|n| format!("stack {{ size = 1px; finish = theme.{n} }}\n")).collect();
-    let d = Document::parse_strict("t.fui", format!("scene {{ size = (10px, 10px)\n column {{\n{body} }} }}"))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let d = in_scheme(scheme, format!("scene {{ size = (10px, 10px)\n column {{\n{body} }} }}"));
     let s = d.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
     s.display
         .cmds
@@ -86,11 +91,12 @@ fn row(name: &str, fin: Finish, table: &MaterialTable, rig: &Lighting) -> String
     )
 }
 
-fn sheet() -> String {
-    let doc = prelude();
+fn sheet(scheme: Scheme) -> String {
+    let doc = prelude(scheme);
+    let roles = |names: &[&str]| roles(scheme, names);
     let (t, rig) = (doc.materials(), doc.lighting());
     let mut s = String::new();
-    let _ = writeln!(s, "the prelude's rig, flat irradiance {:.3}\n", rig.flat_irradiance());
+    let _ = writeln!(s, "the prelude's {scheme} rig, flat irradiance {:.3}\n", rig.flat_irradiance());
     let _ = writeln!(s, "{:<16} {:<9} {:<9} {:<9} {:<11} material", "name", "authored", "sdr", "hdr(4x)", "drive");
     let _ = writeln!(s, "{}", "-".repeat(72));
 
@@ -116,24 +122,28 @@ fn sheet() -> String {
 
 #[test]
 fn palette_swatch_sheet() {
-    assert_snapshot!("swatches", &sheet());
+    assert_snapshot!("swatches", &sheet(Scheme::Dark));
+    assert_snapshot!("swatches_light", &sheet(Scheme::Light));
 }
 
 #[test]
 fn an_authored_albedo_arrives_recognisably_itself() {
-    // Not identically itself. The rig is normalized so the *diffuse* response
-    // is the albedo, and on top of that a dielectric reflects a few percent
-    // specularly whatever it is made of -- of the key and of the studio's card
-    // behind the camera. That lift is additive, so it is a level or two on a
-    // light colour and rather more on a dark one: nine on `text_on_lit`, three
-    // of them the studio's. The sheet above shows exactly how much for every
-    // entry in the theme.
-    let doc = prelude();
-    for (name, f) in SURFACES.iter().zip(roles(&SURFACES)) {
-        let got = OutputTransform::Sdr.apply(lit(f, doc.materials(), doc.lighting(), OutputTransform::Sdr)).to_srgb8();
-        let want = f.solid().to_srgb8();
-        let delta = (0..3).map(|i| (got[i] as i32 - want[i] as i32).abs()).max().unwrap();
-        assert!(delta <= 10, "{name}: authored {} arrived {delta} levels away", srgb_hex(f.solid()));
+    for scheme in Scheme::ALL {
+        // Not identically itself. The rig is normalized so the *diffuse* response
+        // is the albedo, and on top of that a dielectric reflects a few percent
+        // specularly whatever it is made of -- of the key and of the studio's card
+        // behind the camera. That lift is additive, so it is a level or two on a
+        // light colour and rather more on a dark one: nine on `text_on_lit`, three
+        // of them the studio's. The sheet above shows exactly how much for every
+        // entry in the theme.
+        let doc = prelude(scheme);
+        let roles = |names: &[&str]| roles(scheme, names);
+        for (name, f) in SURFACES.iter().zip(roles(&SURFACES)) {
+            let got = OutputTransform::Sdr.apply(lit(f, doc.materials(), doc.lighting(), OutputTransform::Sdr)).to_srgb8();
+            let want = f.solid().to_srgb8();
+            let delta = (0..3).map(|i| (got[i] as i32 - want[i] as i32).abs()).max().unwrap();
+            assert!(delta <= 10, "{name}: authored {} arrived {delta} levels away", srgb_hex(f.solid()));
+        }
     }
 }
 
@@ -143,7 +153,8 @@ fn every_emitter_reads_as_lit_against_the_panel() {
     // indicator whose chroma peaks at 0.66 has no way to get there. What it
     // can mean, and what actually reads, is far brighter than the surface it
     // sits on.
-    let doc = prelude();
+    let doc = prelude(Scheme::Dark);
+    let roles = |names: &[&str]| roles(Scheme::Dark, names);
     let (t, rig) = (doc.materials(), doc.lighting());
     let panel = roles(&["bg_panel"])[0];
     for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
@@ -165,34 +176,59 @@ fn every_emitter_reads_as_lit_against_the_panel() {
 }
 
 #[test]
-fn an_sdr_indicator_keeps_most_of_its_colour() {
-    // The reason emission is rationed. At the authored 6x an SDR display can
-    // only pay in saturation, and the accent arrives as a pale wash.
-    let doc = prelude();
+fn a_light_scheme_emitter_reads_as_lit_against_its_own_window() {
+    // A light panel is already most of the way to white, and SDR has nothing
+    // above white, so "far brighter than the panel" cannot be had: the
+    // studio-lit cyan accent arrives darker than the panel it sits on. What a
+    // lamp on light hardware reads against is its own window, the dark lens
+    // it shows when it is out, and that is what is held here.
+    let doc = prelude(Scheme::Light);
+    let roles = |names: &[&str]| roles(Scheme::Light, names);
     let (t, rig) = (doc.materials(), doc.lighting());
-    let f = roles(&["accent"])[0];
-    let sat = |c: Color| {
-        let [r, g, b, _] = c.to_srgb8();
-        let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
-        if mx == 0.0 { 0.0 } else { (mx - mn) / mx }
-    };
-    let authored = sat(f.emission.scale(1.0 / DRIVE));
-    let rationed = sat(OutputTransform::Sdr.apply(lit(f, t, rig, OutputTransform::Sdr)));
-    let ungranted = sat(OutputTransform::Sdr.apply(shade_flat(f.solid(), t.get(f.material), f.emission, rig)));
-    assert!(rationed > ungranted * 1.5, "rationing should buy back colour: {rationed} against {ungranted} ungranted");
-    // 84%: the window is a glossy lens, and the little of the studio's card
-    // it reflects is neutral, which costs a point of saturation.
-    assert!(rationed > authored * 0.82, "and most of the authored colour survives: {rationed} against {authored} authored");
+    for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
+        for (name, f) in ACCENTS.iter().zip(roles(&ACCENTS)) {
+            let on = out.apply(lit(f, t, rig, out)).luminance();
+            let off = out.apply(lit(f.dimmed(0.0), t, rig, out)).luminance();
+            assert!(on > off * 5.0, "{name} does not read as lit on {out:?}: {on:.3} against its window at {off:.3}");
+        }
+    }
+}
+
+#[test]
+fn an_sdr_indicator_keeps_most_of_its_colour() {
+    for scheme in Scheme::ALL {
+        // The reason emission is rationed. At the authored 6x an SDR display can
+        // only pay in saturation, and the accent arrives as a pale wash.
+        let doc = prelude(scheme);
+        let roles = |names: &[&str]| roles(scheme, names);
+        let (t, rig) = (doc.materials(), doc.lighting());
+        let f = roles(&["accent"])[0];
+        let sat = |c: Color| {
+            let [r, g, b, _] = c.to_srgb8();
+            let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
+            if mx == 0.0 { 0.0 } else { (mx - mn) / mx }
+        };
+        let authored = sat(f.emission.scale(1.0 / DRIVE));
+        let rationed = sat(OutputTransform::Sdr.apply(lit(f, t, rig, OutputTransform::Sdr)));
+        let ungranted = sat(OutputTransform::Sdr.apply(shade_flat(f.solid(), t.get(f.material), f.emission, rig)));
+        assert!(rationed > ungranted * 1.5, "rationing should buy back colour: {rationed} against {ungranted} ungranted");
+        // 84%: the window is a glossy lens, and the little of the studio's card
+        // it reflects is neutral, which costs a point of saturation.
+        assert!(rationed > authored * 0.82, "and most of the authored colour survives: {rationed} against {authored} authored");
+    }
 }
 
 #[test]
 fn a_dimmed_emitter_stays_below_white() {
-    // An idle indicator should be tinted, not glowing, or nothing else can
-    // stand out against it.
-    let doc = prelude();
-    let idle = roles(&["accent"])[0].dimmed(0.5 / DRIVE);
-    for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
-        let l = lit(idle, doc.materials(), doc.lighting(), out);
-        assert!(!l.is_over_white(), "{l:?} on {out:?}");
+    for scheme in Scheme::ALL {
+        // An idle indicator should be tinted, not glowing, or nothing else can
+        // stand out against it.
+        let doc = prelude(scheme);
+        let roles = |names: &[&str]| roles(scheme, names);
+        let idle = roles(&["accent"])[0].dimmed(0.5 / DRIVE);
+        for out in [OutputTransform::Sdr, OutputTransform::Hdr { headroom: 4.0 }] {
+            let l = lit(idle, doc.materials(), doc.lighting(), out);
+            assert!(!l.is_over_white(), "{l:?} on {out:?}");
+        }
     }
 }
