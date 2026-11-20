@@ -786,6 +786,11 @@ mod window {
         state: Option<State>,
         /// The scene as it was last built, and whether it still stands.
         built: Built,
+        /// What draws the built scene on its way to being, on the compose
+        /// side: a transition moves without the document being built again.
+        animator: fairlightui_core::motion::Animator,
+        /// The same, for the sidebar, whose switches spring as a scene's do.
+        chrome_animator: fairlightui_core::motion::Animator,
         drawn: u32,
         /// The wait the application last asked for, for a timed wake that
         /// found nothing new and has to be put back.
@@ -930,10 +935,11 @@ mod window {
         fn compose(
             &mut self,
             gamma: f32,
-            scene: &Scene,
+            list: &fairlightui_core::display::DisplayList,
+            materials: &fairlightui_core::material::MaterialTable,
             place: &Placement,
             lighting: fairlightui_core::lighting::Lighting,
-            chrome: Option<(&Scene, Fit)>,
+            chrome: Option<(&fairlightui_core::display::DisplayList, &Scene, Fit)>,
         ) -> bool {
             // Suboptimal still holds a usable texture, and the frame after a
             // resize is routinely suboptimal; drawing it is better than
@@ -948,11 +954,11 @@ mod window {
             // Scale to the window, then build the atlas: glyphs are placed at
             // the size they are drawn, so zooming sharpens text rather than
             // magnifying it.
-            let display = scene.display.fitted(place.drawn);
+            let display = list.fitted(place.drawn);
             let atlas = text::atlas_for(&display);
             let frame = Frame {
                 display: &display,
-                materials: &scene.materials,
+                materials,
                 lighting: lighting.scaled(place.drawn.scale),
                 transform: self.present.transform,
                 white_scale: self.present.white_scale,
@@ -961,8 +967,8 @@ mod window {
             };
             self.renderer.render_magnified(&frame, place.size, place.magnify, &view, self.config.format);
             // The sidebar, over the top.
-            if let Some((chrome, fit)) = chrome {
-                let display = chrome.display.fitted(fit);
+            if let Some((list, chrome, fit)) = chrome {
+                let display = list.fitted(fit);
                 let atlas = text::atlas_for(&display);
                 let frame = Frame {
                     display: &display,
@@ -1759,7 +1765,12 @@ mod window {
                     let place = Placement::new(self.natural, fit, area, pixels);
                     self.ui.set_fit(place.fit);
 
-                    if !state.compose(self.args.gamma, scene, &place, lighting, chrome) {
+                    // Hit-testing reads the list as built, which is where
+                    // things are going; this is only where they are drawn.
+                    let shown = self.animator.present(&scene.display, t);
+                    let chrome_shown = chrome.map(|(c, fit)| (self.chrome_animator.present(&c.display, t), c, fit));
+                    let chrome = chrome_shown.as_ref().map(|(list, c, fit)| (&**list, *c, *fit));
+                    if !state.compose(self.args.gamma, &shown, &scene.materials, &place, lighting, chrome) {
                         return;
                     }
                     self.drawn += 1;
@@ -1784,6 +1795,11 @@ mod window {
                             event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + wait));
                         }
                         NextFrame::Idle => event_loop.set_control_flow(ControlFlow::Wait),
+                    }
+                    // A transition on its way draws again without building:
+                    // the scene it is moving towards is the one already built.
+                    if self.animator.moving() || self.chrome_animator.moving() {
+                        state.window.request_redraw();
                     }
                 }
                 _ => {}
@@ -1812,6 +1828,8 @@ mod window {
             start: std::time::Instant::now(),
             state: None,
             built: Built::default(),
+            animator: fairlightui_core::motion::Animator::new(),
+            chrome_animator: fairlightui_core::motion::Animator::new(),
             drawn: 0,
             wait: None,
             sidebar: inspector.as_ref().map(|_| {

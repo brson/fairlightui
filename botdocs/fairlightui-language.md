@@ -226,6 +226,7 @@ one to six hex digits.
 | length | `200px`, `50pct` | `pct` is a fraction of the parent's inner box |
 | decibels | `-36db` | for ranges that are labelled in dB |
 | angle | `55deg`, `1.5rad` | lighting, grain, gradients, a dome's rim, and `sin`/`cos` |
+| time | `150ms`, `0.15s` | how long a `transition` takes |
 | string | `"ATK"`, `"{db} dB"` | `{}` interpolates an expression; `+` joins two strings |
 | bool | `true`, `false` | |
 | colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
@@ -646,6 +647,22 @@ document, so two plates of one hammered metal are hammered differently and
 each stays the same from frame to frame. Give two elements one `seed` to make
 them match; on a component's instance it seeds everything inside it. A seed
 picks a look and nothing else: two elements given one are still two (§3.7).
+
+`transition` says how an element moves when what it is changes: `none`, or
+`spring(time)`, or `spring(time, bounce)`. The time is how long the move takes
+to look finished, `120ms` or `0.12s`; the bounce runs from 0, which arrives as
+fast as it can without passing where it is going, up to 0.95, which rings.
+Everything inside the element moves with it unless it says otherwise, which is
+what keeps a label riding on a button that sinks rather than arriving first. On
+`scene` it reaches every element, so one line animates a change of scheme.
+
+What moves is what is drawn: position and size, elevation, dim, corner radii,
+line widths, and the colour and light of every surface. A material is a
+choice rather than a quantity and changes at once, and so does anything whose
+shape changed -- a border that appears, a solid that becomes a gradient. An
+element seen for the first time is drawn where it is. The document is not
+built again while something moves; the host draws the scene it already has,
+on its way, and a gesture still lands on where things are going.
 
 ### 3.4 An element with two surfaces
 
@@ -1631,9 +1648,13 @@ component's behaviour, where it has any, is a Rust controller behind it
 (§8.1), and the nonogram's generator, solver and verdict are Rust for exactly
 this reason.
 
-**Animation beyond `t`.** `sin` and `cos` over the clock are there so a meter
-can move and a demo can look alive. Easing curves, transitions and state
-machines are not, and if they are ever wanted they are a property of the model.
+**Animation beyond `t` and `transition`.** `sin` and `cos` over the clock are
+there so a meter can move and a demo can look alive, and `transition` (§3.3)
+moves an element from what it was to what it is. Neither is a timeline:
+keyframes, sequences and state machines are not in the language, and if they
+are ever wanted they are a property of the model. A transition is not one
+either -- where something is going is still the document's to say, every
+frame, and the transition is only how it gets there.
 
 ---
 

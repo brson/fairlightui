@@ -75,7 +75,10 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 ///
 /// 14: every drawing command carries its node's `Key`, which says which node
 /// it is from frame to frame.
-pub const VERSION: u16 = 14;
+///
+/// 15: every drawing command carries its `Motion`, how it moves when it
+/// changes.
+pub const VERSION: u16 = 15;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -367,6 +370,7 @@ mod tests {
             physical: Physical::default(),
             id: None,
             key: fairlightui_core::node::Key::ROOT,
+            motion: fairlightui_core::motion::Motion::Still,
         });
         let b = from_bytes(&to_bytes(&s).unwrap()).unwrap();
         match b.display.cmds.last().unwrap() {

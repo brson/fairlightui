@@ -3169,6 +3169,7 @@ mod tests {
             physical: Physical::default(),
             id: None,
             key: fairlightui_core::node::Key::ROOT,
+            motion: fairlightui_core::motion::Motion::Still,
         });
         list
     }

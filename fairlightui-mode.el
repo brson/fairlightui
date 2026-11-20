@@ -67,7 +67,7 @@ element, so it is in `fairlightui-block-keywords'.")
   "The closed list of functions an expression may call.")
 
 (defconst fairlightui-units
-  '("px" "pct" "db" "deg" "rad")
+  '("px" "pct" "db" "deg" "rad" "ms" "s")
   "The suffixes a number may carry.
 
 A number in a position that has a unit writes it, and one in a position that

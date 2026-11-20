@@ -303,6 +303,7 @@ its own short list.
 | `border` | `(width, finish)` | |
 | `elevation`, `profile` | a length; a profile | relief (§7) |
 | `dim` | 0..1 | turns a whole subtree down, diffuse and specular and emission together, and multiplies down the tree. Greying out is `dim = 0.4`, never a paler colour |
+| `transition` | `none`, `spring(time)`, `spring(time, bounce)` | moves the element, and everything inside it, from what it was to what it is: position, size, elevation, dim, radii and colour. `spring(120ms)` is a button's press. Bounce is 0 to 0.95. On `scene` it reaches everything |
 | `role` `label` `id` `bind` `travel` `wheel` `strokable` | | what a control is and how it is driven (§9) |
 
 **A length writes its unit.** `w = 200px`, never `w = 200`; `pct` is a fraction
@@ -351,8 +352,8 @@ costs most of a 60 Hz budget.
 | record | `{ label = "ATK", unit = "ms" }` |
 | name | `dome`, `own`, `center`, `matte_plastic`, `input` |
 
-The five units are `px`, `pct`, `db`, `deg` and `rad`, and a number that has
-one writes it. A unit survives a sum or a product if either side carried one, so
+The seven units are `px`, `pct`, `db`, `deg`, `rad`, `ms` and `s`, and a number
+that has one writes it. A unit survives a sum or a product if either side carried one, so
 `size * 1.28` stays pixels and `-240deg + model.pos * 300deg` stays an angle.
 `sin` and `cos` take an angle and refuse a bare number, which is why
 `sin(t * 0.6rad)` says `rad` rather than converting.
@@ -1309,8 +1310,8 @@ at while it is edited.
 
 No functions of your own, no gradient on a light (only paint may run
 between two colours), no taking a string apart, and no
-animation beyond `t` with
-`sin` and `cos`. A document is a *view*; anything that wants more belongs in
+animation beyond `t` with `sin` and `cos`, and `transition`, which moves an
+element to where the document says it now is and is not a timeline. A document is a *view*; anything that wants more belongs in
 Rust, computed into the model -- by the host, or by a component's controller
 (§13) -- before the document sees it.
 

@@ -23,6 +23,9 @@ pub enum Unit {
     Deg,
     /// Radians, for an angle written the way `sin` and `cos` read one.
     Rad,
+    /// Time, for how long something takes.
+    Ms,
+    S,
 }
 
 impl Unit {
@@ -35,6 +38,8 @@ impl Unit {
             "db" => Unit::Db,
             "deg" => Unit::Deg,
             "rad" => Unit::Rad,
+            "ms" => Unit::Ms,
+            "s" => Unit::S,
             _ => return None,
         })
     }
@@ -47,6 +52,20 @@ impl Unit {
             Unit::Db => "db",
             Unit::Deg => "deg",
             Unit::Rad => "rad",
+            Unit::Ms => "ms",
+            Unit::S => "s",
+        }
+    }
+
+    pub fn is_time(self) -> bool {
+        matches!(self, Unit::Ms | Unit::S)
+    }
+
+    /// The time in seconds, which is what a spring is measured in.
+    pub fn to_seconds(self, v: f32) -> f32 {
+        match self {
+            Unit::Ms => v / 1000.0,
+            _ => v,
         }
     }
 

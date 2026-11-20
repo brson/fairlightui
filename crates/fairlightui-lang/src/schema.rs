@@ -127,6 +127,7 @@ props! {
     StudioHorizon = "studio_horizon",
     StudioSweep = "studio_sweep",
     Texture = "texture",
+    Transition = "transition",
     TextureDetail = "texture_detail",
     TextureGloss = "texture_gloss",
     TextureRelief = "texture_relief",
@@ -168,6 +169,10 @@ pub enum Want {
     Dim,
     /// An angle, however it is written: `55deg` or `1.5rad`.
     Angle,
+    /// A time, however it is written: `150ms` or `0.15s`.
+    Duration,
+    /// `none`, `spring(time)` or `spring(time, bounce)`.
+    Motion,
     /// One or two of [`Want::Dim`], for `size`, `at` and `pin_x`.
     Pair,
     /// One, two or four lengths.
@@ -378,6 +383,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Profile, Want::Profile, Default_::Name("flat")),
     prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)),
     prop(Prop::Seed, Want::Ratio, Default_::None),
+    prop(Prop::Transition, Want::Motion, Default_::None),
     prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
     prop(Prop::Label, Want::Str, Default_::None),
     prop(Prop::Readout, Want::Str, Default_::None),
@@ -684,6 +690,8 @@ mod tests {
             Want::Ratio | Want::Payload => "0.5",
             Want::Length | Want::Dim | Want::Edges | Want::Corners => "4px",
             Want::Angle => "30deg",
+            Want::Duration => "150ms",
+            Want::Motion => "spring(150ms)",
             Want::Pair => "(4px, 4px)",
             Want::Str => "\"x\"",
             Want::Bool => "true",

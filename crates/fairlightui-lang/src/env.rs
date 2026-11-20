@@ -578,6 +578,7 @@ fn written_unit(u: Unit) -> &'static str {
         Unit::Pct => "a percentage",
         Unit::Db => "a level in dB",
         Unit::Deg | Unit::Rad => "an angle",
+        Unit::Ms | Unit::S => "a time",
     }
 }
 

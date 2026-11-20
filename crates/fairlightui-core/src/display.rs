@@ -38,6 +38,7 @@ use crate::color::{Brush, Color};
 use crate::finish::Finish;
 use crate::geom::{Corners, Rect, Size};
 use crate::layout::Layout;
+use crate::motion::Motion;
 use crate::node::{Border, Column, Id, Key, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
@@ -116,6 +117,8 @@ pub enum Cmd {
         id: Option<Id>,
         /// Which node drew this; see [`Key`].
         key: Key,
+        /// How it moves when it changes; see [`crate::motion`].
+        motion: Motion,
     },
     Text {
         rect: Rect,
@@ -125,6 +128,8 @@ pub enum Cmd {
         id: Option<Id>,
         /// Which node drew this; see [`Key`].
         key: Key,
+        /// How it moves when it changes; see [`crate::motion`].
+        motion: Motion,
     },
     Path {
         rect: Rect,
@@ -135,6 +140,8 @@ pub enum Cmd {
         id: Option<Id>,
         /// Which node drew this; see [`Key`].
         key: Key,
+        /// How it moves when it changes; see [`crate::motion`].
+        motion: Motion,
     },
     /// A column series, still as data.
     ///
@@ -154,6 +161,8 @@ pub enum Cmd {
         id: Option<Id>,
         /// Which node drew this; see [`Key`].
         key: Key,
+        /// How it moves when it changes; see [`crate::motion`].
+        motion: Motion,
     },
     PushClip(Rect),
     PopClip,
@@ -177,6 +186,17 @@ impl Cmd {
             | Cmd::Text { id, .. }
             | Cmd::Path { id, .. }
             | Cmd::Columns { id, .. } => *id,
+            Cmd::PushClip(_) | Cmd::PopClip => None,
+        }
+    }
+
+    /// How it moves, or `None` for clip markers.
+    pub fn motion(&self) -> Option<Motion> {
+        match self {
+            Cmd::Rect { motion, .. }
+            | Cmd::Text { motion, .. }
+            | Cmd::Path { motion, .. }
+            | Cmd::Columns { motion, .. } => Some(*motion),
             Cmd::PushClip(_) | Cmd::PopClip => None,
         }
     }
@@ -387,7 +407,7 @@ impl DisplayList {
                 Cmd::PopClip => {
                     let _ = writeln!(s, "{pad}end-clip");
                 }
-                Cmd::Rect { rect, radius, finish, border, physical, id, .. } => {
+                Cmd::Rect { rect, radius, finish, border, physical, id, motion, .. } => {
                     let _ = write!(s, "{pad}rect {} {}", rect_str(rect), finish_str(finish));
                     if !radius.is_zero() {
                         let _ = write!(s, " r={}", corners_str(radius));
@@ -395,9 +415,9 @@ impl DisplayList {
                     if let Some(b) = border {
                         let _ = write!(s, " border={}/{}", f(b.width), finish_str(&b.finish));
                     }
-                    let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
+                    let _ = writeln!(s, "{}{}", phys_str(physical), tail_str(id, motion));
                 }
-                Cmd::Text { rect, spec, finish, physical, id, .. } => {
+                Cmd::Text { rect, spec, finish, physical, id, motion, .. } => {
                     let _ = writeln!(
                         s,
                         "{pad}text {} {:?} size={} w={}{} {}{}{}",
@@ -412,10 +432,10 @@ impl DisplayList {
                         },
                         finish_str(finish),
                         phys_str(physical),
-                        id_str(id)
+                        tail_str(id, motion)
                     );
                 }
-                Cmd::Columns { rect, values, finish, physical, id, .. } => {
+                Cmd::Columns { rect, values, finish, physical, id, motion, .. } => {
                     // The series as data, plus how many it resolves to here.
                     // Printing the expanded rects instead would bury a frame's
                     // real content under 800 near-identical lines.
@@ -427,10 +447,10 @@ impl DisplayList {
                         column_rects(*rect, values).count(),
                         finish_str(finish),
                         phys_str(physical),
-                        id_str(id)
+                        tail_str(id, motion)
                     );
                 }
-                Cmd::Path { rect, cmds, fill, stroke, physical, id, .. } => {
+                Cmd::Path { rect, cmds, fill, stroke, physical, id, motion, .. } => {
                     let _ = write!(s, "{pad}path {} segs={}", rect_str(rect), cmds.len());
                     if let Some(b) = fill {
                         let _ = write!(s, " fill={}", finish_str(b));
@@ -438,7 +458,7 @@ impl DisplayList {
                     if let Some(st) = stroke {
                         let _ = write!(s, " stroke={}/{}", f(st.width), finish_str(&st.finish));
                     }
-                    let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
+                    let _ = writeln!(s, "{}{}", phys_str(physical), tail_str(id, motion));
                 }
             }
         }
@@ -552,11 +572,16 @@ fn emit_str(e: Color) -> String {
     format!("({} {} {})", f(e.r), f(e.g), f(e.b))
 }
 
-fn id_str(id: &Option<Id>) -> String {
-    match id {
-        Some(_) => " #id".to_string(),
-        None => String::new(),
+/// The id, if there is one, and the motion, if there is any.
+fn tail_str(id: &Option<Id>, motion: &Motion) -> String {
+    let mut s = String::new();
+    if id.is_some() {
+        s.push_str(" #id");
     }
+    if let Motion::Spring(sp) = motion {
+        let _ = write!(s, " spring({}s,{})", f(sp.duration), f(sp.bounce));
+    }
+    s
 }
 
 /// Flatten a laid-out tree into a display list.
@@ -564,20 +589,21 @@ pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
     let mut out = DisplayList { viewport: layout.viewport(), ..Default::default() };
     if let Some(root) = tree.root() {
         let clip = Rect::from_size(layout.viewport());
-        emit(tree, layout, root, Relief::FLAT.elevation, Relief::FLAT.dim, clip, &mut out);
+        let root_from = From { elevation: Relief::FLAT.elevation, dim: Relief::FLAT.dim, motion: Motion::Still };
+        emit(tree, layout, root, root_from, clip, &mut out);
     }
     out
 }
 
-fn emit(
-    tree: &Tree,
-    layout: &Layout,
-    id: NodeId,
-    parent_elevation: f32,
-    parent_dim: f32,
-    clip: Rect,
-    out: &mut DisplayList,
-) {
+/// What a node takes from its parent.
+#[derive(Clone, Copy)]
+struct From {
+    elevation: f32,
+    dim: f32,
+    motion: Motion,
+}
+
+fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out: &mut DisplayList) {
     let node = tree.node(id);
     if !node.style.visible {
         // Hidden subtrees are laid out but never drawn, which is how the
@@ -587,18 +613,21 @@ fn emit(
 
     let rect = layout.rect(id);
     let physical = Physical {
-        elevation: parent_elevation + node.relief.elevation,
+        elevation: parent.elevation + node.relief.elevation,
         // The surface this one is sitting on, which is where its profile's edge
         // belongs. A shape is a ramp between two heights and the renderer can
         // only guess the second one when it is zero.
-        plane: parent_elevation,
+        plane: parent.elevation,
         profile: node.relief.profile,
-        dim: parent_dim * node.relief.dim,
+        dim: parent.dim * node.relief.dim,
         seed: node.seed_or_id() & ((1 << SEED_BITS) - 1),
     };
 
+    // Inherited, because what moves is absolute: see `crate::motion`.
+    let motion = node.motion.unwrap_or(parent.motion);
+
     if !clip.intersect(&rect).is_empty() || rect.is_empty() {
-        emit_paint(node, rect, physical, out);
+        emit_paint(node, rect, physical, motion, out);
     }
 
     if node.semantics != Semantics::NONE {
@@ -618,7 +647,8 @@ fn emit(
     };
 
     for child in tree.children(id) {
-        emit(tree, layout, child, physical.elevation, physical.dim, child_clip, out);
+        let from = From { elevation: physical.elevation, dim: physical.dim, motion };
+        emit(tree, layout, child, from, child_clip, out);
     }
 
     if node.style.clip {
@@ -626,7 +656,7 @@ fn emit(
     }
 }
 
-fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList) {
+fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, out: &mut DisplayList) {
     let key = node.key.expect("a flattened node was built, and building keys it");
     match &node.paint {
         Paint::None => {}
@@ -641,6 +671,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     physical,
                     id: node.id,
                     key,
+                    motion,
                 });
             }
         }
@@ -653,6 +684,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     physical,
                     id: node.id,
                     key,
+                    motion,
                 });
             }
         }
@@ -668,6 +700,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     physical,
                     id: node.id,
                     key,
+                    motion,
                 });
             }
         }
@@ -680,6 +713,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     physical,
                     id: node.id,
                     key,
+                    motion,
                 });
             }
         }
@@ -701,6 +735,25 @@ mod tests {
         let mut m = FixedMetrics::default();
         let l = solve(tree, Size::new(w, h), &mut m);
         flatten(tree, &l)
+    }
+
+    #[test]
+    fn motion_is_inherited_unless_a_node_says_otherwise() {
+        use crate::motion::{Motion, Spring};
+        let spring = Motion::Spring(Spring::new(0.15, 0.0));
+        let dl = run(
+            |b| {
+                b.child(Node::fill(Style::inset_fill(0.0), Color::WHITE).motion(spring), |b| {
+                    b.leaf(Node::fill(Style::inset_fill(0.0), Color::BLACK));
+                    b.leaf(Node::fill(Style::inset_fill(0.0), Color::BLACK).motion(Motion::Still));
+                });
+            },
+            Node::fill(Style::new(L::Stack).fill(), Color::BLACK),
+            50.0,
+            50.0,
+        );
+        let motions: Vec<Motion> = dl.cmds.iter().filter_map(|c| c.motion()).collect();
+        assert_eq!(motions, vec![Motion::Still, spring, spring, Motion::Still]);
     }
 
     #[test]

@@ -44,6 +44,7 @@ pub mod interact;
 pub mod layout;
 pub mod lighting;
 pub mod material;
+pub mod motion;
 pub mod node;
 pub mod path;
 pub mod output;

@@ -543,6 +543,24 @@ before it does not move it. The same path picks the texture `seed`, and the
 two differ only where a written `seed` restarts the seed: two elements given
 one seed look alike and are still two.
 
+**Motion is a renderer's business, declared in the list.** A node says how it
+moves when it changes (`Node::motion`, `transition` in a document), flatten
+hands it down the tree as it hands down `dim`, and every command carries one.
+Inherited rather than per node because a command's numbers are absolute: a
+child's elevation is its parent's plus its own, so a parent that sprang alone
+would leave its children to arrive first. Springs are linear, so a parent and
+child on one spring, retargeted on one frame, move as one.
+
+The list stays the truth. An `Animator` (`fairlightui_core::motion`) sits on
+the compose side of a host, matches each command to last frame's by `Key`,
+treats it as a vector of numbers -- rect, elevation, plane, dim, radii, widths,
+the colour and light of each surface -- and runs a closed-form spring on each,
+from where it is towards what the list says. A frame while something moves is
+compose-only: nothing is evaluated or laid out, and the router hit-tests the
+list as built, which is where things are going. Being closed-form, a spring is
+as right on a late frame as on time, and is the same arithmetic a shader could
+do, which is where it goes if composing on the CPU is ever the cost.
+
 Ordered back-to-front, absolute coordinates, no transforms to resolve. It is
 `Vec<Cmd>` and it is the API that everything downstream consumes.
 

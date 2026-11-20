@@ -10,7 +10,8 @@
 // Pressing it writes `value` to `slot`, and it is lit while `slot` holds
 // `value`; a toggle, whose `value` is `not` its slot, says `active` instead.
 // The control inside is `hit`. While the pointer holds it down it sits just
-// below the panel, as a button does, and springs back when let go.
+// below the panel, as a button does, and springs back when let go; the
+// change moves rather than jumps.
 //
 // Its box is 58x20 unless the caller places it otherwise: `w = 74px`, or
 // `grow = 1` to share a row with others.
@@ -31,6 +32,9 @@ scene {
   stack {
     id = hit; bind = model.slot; value = value; role = button; label = label
     size = (58px, 20px); radius = 3px; profile = bevel(1.5px)
+    // It moves there, and lights, rather than jumping: quick enough to feel
+    // like the press, and with the label riding along inside it.
+    transition = spring(120ms)
     // Held down, it sits just below the panel, as a button does.
     elevation = if pressed { -0.5px } else { 1px }
     // `accent` is lit at six times diffuse white, and a switch at 0.55.

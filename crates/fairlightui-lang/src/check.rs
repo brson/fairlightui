@@ -453,6 +453,7 @@ fn unit_of(u: Unit) -> &'static str {
         Unit::Pct => "a percentage",
         Unit::Db => "a level in dB",
         Unit::Deg | Unit::Rad => "an angle",
+        Unit::Ms | Unit::S => "a time",
     }
 }
 
@@ -492,6 +493,18 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
                 ("dome", &[Want::Angle]),
                 ("cylinder", &[Want::OneOf(&["horizontal", "vertical"]), Want::Angle]),
             ], out);
+        }
+        (ExprKind::Call(tag, args), Want::Motion) if !FUNCTIONS.contains(&tag.as_str()) => {
+            tagged(scope, tag, args, e.span, name, &[("spring", &[Want::Duration, Want::Ratio])], out);
+        }
+        (ExprKind::Name(n), Want::Motion) if scope.get(n).is_none() => {
+            if n != "none" {
+                out.push(
+                    Diag::new(e.span, motion_forms(name))
+                        .about("not a motion")
+                        .did_you_mean(n, ["none", "spring"]),
+                );
+            }
         }
         (ExprKind::Call(tag, args), Want::Travel) if !FUNCTIONS.contains(&tag.as_str()) => {
             tagged(scope, tag, args, e.span, name, &[("vertical", &[Want::Length]), ("horizontal", &[Want::Length])], out);
@@ -577,8 +590,15 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 fn forms(name: &str, tags: &[(&str, &[Want])]) -> String {
     match tags.first().map(|(t, _)| *t) {
         Some("bevel") => format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
+        Some("spring") => motion_forms(name),
         _ => format!("`{name}` is vertical(d) or horizontal(d)"),
     }
+}
+
+/// The sentence for a `transition` that is none of its forms, shared with
+/// the reader so the two count as one complaint.
+pub fn motion_forms(name: &str) -> String {
+    format!("`{name}` is none, spring(time) or spring(time, bounce)")
 }
 
 fn tagged(
@@ -648,6 +668,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
         Want::Length => number(&[Unit::Px], "a length"),
         Want::Dim => number(&[Unit::Px, Unit::Pct], "a length"),
         Want::Angle => number(&[Unit::Deg, Unit::Rad], "an angle"),
+        Want::Duration => number(&[Unit::Ms, Unit::S], "a time"),
         // What `props::string` takes, and no less: a bare name reads as its
         // own text, which is how `label = MAIN` works, and a number is
         // formatted, which is how a readout is built without `format`.
@@ -711,7 +732,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
             Ty::Str => Ok(()),
             _ => no("a name"),
         },
-        Want::Profile | Want::Travel | Want::Grain => match ty {
+        Want::Profile | Want::Travel | Want::Grain | Want::Motion => match ty {
             Ty::Ident(_) | Ty::Tagged(..) => Ok(()),
             _ => no("a name or a call"),
         },

@@ -2401,3 +2401,60 @@ fn a_key_taken_twice_or_that_is_not_a_key_is_reported() {
     );
     assert!(w.contains("a `for` key is a number, a string or a name"), "{w}");
 }
+
+// -- transitions -------------------------------------------------------------
+
+/// Every command's motion, in drawing order.
+fn motions(src: &str) -> Vec<fairlightui_core::motion::Motion> {
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    scene(&doc, 0.0).display.cmds.iter().filter_map(|c| c.motion()).collect()
+}
+
+#[test]
+fn a_transition_is_a_spring_and_everything_inside_moves_with_it() {
+    use fairlightui_core::motion::{Motion, Spring};
+    let m = motions(
+        "scene { size = (100px, 40px)\n\
+           stack { pin = 0px; finish = theme.bg_panel; transition = spring(150ms)\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset }\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset; transition = spring(0.3s, 0.25) }\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset; transition = none }\n\
+           } }",
+    );
+    let quick = Motion::Spring(Spring::new(0.15, 0.0));
+    assert_eq!(m, vec![quick, quick, Motion::Spring(Spring::new(0.3, 0.25)), Motion::Still]);
+}
+
+#[test]
+fn a_transition_on_the_scene_reaches_everything() {
+    use fairlightui_core::motion::{Motion, Spring};
+    let m = motions(
+        "scene { size = (100px, 40px); finish = theme.bg_backdrop; transition = spring(200ms)\n\
+           stack { size = (10px, 10px); finish = theme.bg_inset } }",
+    );
+    assert!(m.iter().all(|m| *m == Motion::Spring(Spring::new(0.2, 0.0))), "{m:?}");
+}
+
+#[test]
+fn a_transition_that_is_not_one_says_what_it_should_be() {
+    let w = warnings("scene { size = (10px, 10px); stack { transition = spring(3px) } }");
+    assert!(w.contains("`transition` is a time, and this is a number in px"), "{w}");
+    let w = warnings("scene { size = (10px, 10px); stack { transition = bouncy } }");
+    assert!(w.contains("`transition` is none, spring(time) or spring(time, bounce)"), "{w}");
+    let w = warnings("scene { size = (10px, 10px); stack { transition = spring(150ms, 2) } }");
+    assert!(w.contains("a spring's bounce is from 0 to 0.95"), "{w}");
+    let w = warnings("scene { size = (10px, 10px); stack { transition = spring(0ms) } }");
+    assert!(w.contains("a spring takes longer than no time at all"), "{w}");
+}
+
+#[test]
+fn a_time_is_written_in_ms_or_s_and_adds_up_as_one() {
+    let m = motions(
+        "let quick = 100ms\n\
+         scene { size = (10px, 10px)\n\
+           stack { size = (10px, 10px); finish = theme.bg_inset; transition = spring(quick + 50ms) } }",
+    );
+    assert_eq!(m.len(), 1);
+    let fairlightui_core::motion::Motion::Spring(s) = m[0] else { panic!("{m:?}") };
+    assert!((s.duration - 0.15).abs() < 1e-6, "{s:?}");
+}

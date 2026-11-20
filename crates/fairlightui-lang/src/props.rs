@@ -15,6 +15,7 @@ use fairlightui_core::lighting::{ALBEDO_CEILING, METAL_BASE_FLOOR, is_plausible_
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
+use fairlightui_core::motion::{Motion, Spring};
 use fairlightui_core::relief::{Axis, Profile};
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
@@ -69,6 +70,9 @@ pub enum Read {
     Bool(bool),
     Finish(Finish),
     Profile(Profile),
+    Motion(Motion),
+    /// In seconds, however it was written.
+    Duration(f32),
     Ident(Id),
     /// The matched name, which the caller turns into whatever it means.
     Setting(&'static str),
@@ -97,6 +101,8 @@ impl Read {
             Read::Bool(_) => "a flag",
             Read::Finish(_) => "a finish",
             Read::Profile(_) => "a profile",
+            Read::Motion(_) => "a motion",
+            Read::Duration(_) => "a time",
             Read::Ident(_) => "an identifier",
             Read::Setting(_) => "a setting",
             Read::List(_) => "a list",
@@ -307,6 +313,13 @@ impl Props {
         })
     }
 
+    pub fn opt_motion(&self, name: Prop) -> Option<Motion> {
+        self.expect(name, |r| match r {
+            Read::Motion(v) => Some(v),
+            _ => None,
+        })
+    }
+
     pub fn opt_profile(&self, name: Prop) -> Option<Profile> {
         self.expect(name, |r| match r {
             Read::Profile(v) => Some(v),
@@ -404,6 +417,14 @@ impl Props {
             },
             Want::Angle => match self.radians(name)? {
                 Some(v) => Read::Angle(v),
+                None => return Ok(None),
+            },
+            Want::Duration => match self.find(name) {
+                Some(e) => Read::Duration(seconds(name, &e.value, e.span)?),
+                None => return Ok(None),
+            },
+            Want::Motion => match self.motion_of(name)? {
+                Some(v) => Read::Motion(v),
                 None => return Ok(None),
             },
             Want::Pair => match self.two_dims(name)? {
@@ -934,6 +955,45 @@ impl Props {
         Ok(None)
     }
 
+    /// `none`, `spring(150ms)` or `spring(300ms, 0.3)`.
+    ///
+    /// A bounce of 0 arrives as fast as it can without passing its target,
+    /// and one nearer 1 rings longer; 1 itself would ring for ever.
+    fn motion_of(&self, name: Prop) -> Result<Option<Motion>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(None) };
+        let bad = || {
+            Diag::new(e.span, crate::check::motion_forms(name.name()))
+                .help("`spring(150ms)`, or `spring(300ms, 0.3)` to overshoot")
+        };
+        match &e.value {
+            Value::Name(n) if &**n == "none" => Ok(Some(Motion::Still)),
+            Value::Call(n, args) if &**n == "spring" && !args.is_empty() && args.len() <= 2 => {
+                let duration = seconds(name, &args[0], e.span)?;
+                if duration <= 0.0 {
+                    return Err(Diag::new(e.span, "a spring takes longer than no time at all")
+                        .help("`spring(150ms)`, or `none` to change at once"));
+                }
+                let bounce = match args.get(1) {
+                    None => 0.0,
+                    Some(Value::Num(b, Unit::None)) => *b,
+                    Some(other) => {
+                        return Err(Diag::new(
+                            e.span,
+                            format!("`{name}` is a number with no unit, and this is {}", other.described()),
+                        )
+                        .about(other.described()));
+                    }
+                };
+                if !(0.0..=Spring::MAX_BOUNCE).contains(&bounce) {
+                    return Err(Diag::new(e.span, format!("a spring's bounce is from 0 to {}", Spring::MAX_BOUNCE))
+                        .note("0 arrives without passing its target, and 1 would never settle"));
+                }
+                Ok(Some(Motion::Spring(Spring::new(duration, bounce))))
+            }
+            _ => Err(bad()),
+        }
+    }
+
     /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)`, `groove(1px)`,
     /// `cylinder(horizontal)` or `cylinder(vertical, 25deg)`.
     ///
@@ -1166,6 +1226,16 @@ fn dim_of(v: &Value) -> Option<Dim> {
 ///
 /// Zero is flat and a right angle is the wall the profile with no angle
 /// already is, so the open interval is the whole of what this can mean.
+/// A time in seconds, in the sentence `check::satisfies` uses.
+fn seconds(name: Prop, v: &Value, span: Span) -> Result<f32, Diag> {
+    match v {
+        Value::Num(x, u) if u.is_time() => Ok(u.to_seconds(*x)),
+        other => Err(Diag::new(span, format!("`{name}` is a time, and this is {}", other.described()))
+            .about(other.described())
+            .help("a time is written `150ms` or `0.15s`")),
+    }
+}
+
 fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Diag> {
     let a = match v {
         Value::Num(v, u) if u.is_angle() => u.to_radians(*v),

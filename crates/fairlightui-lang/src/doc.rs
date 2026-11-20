@@ -775,6 +775,9 @@ impl Document {
             root = Node::fill(build::scene_style(&root_props), f);
         }
         root.relief = build::relief_of(&root_props)?;
+        // On the scene, every element inherits it: one line animates a
+        // change of scheme.
+        root.motion = root_props.opt_motion(Prop::Transition);
         // A scene's bag was never checked, so `albeedo = theme.bg_panel` loaded
         // clean and the backdrop was quietly not what was asked for.
         self.drain(&root_props);

@@ -598,6 +598,9 @@ pub struct Node {
     ///
     /// [`Builder`]: crate::build::Builder
     pub key: Option<Key>,
+    /// How this node's values move when they change. `None` moves as its
+    /// parent does, which for a root is at once; see [`crate::motion`].
+    pub motion: Option<crate::motion::Motion>,
 }
 
 impl Node {
@@ -694,6 +697,13 @@ impl Node {
 
     /// Set which variant of a textured material this wears; see
     /// [`Node::seed`](Node#structfield.seed).
+    /// How this node and everything inside it moves when it changes; see
+    /// [`crate::motion`].
+    pub fn motion(mut self, motion: crate::motion::Motion) -> Self {
+        self.motion = Some(motion);
+        self
+    }
+
     pub fn seed(mut self, seed: u32) -> Self {
         self.seed = Some(seed);
         self

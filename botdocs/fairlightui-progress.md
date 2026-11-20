@@ -3640,6 +3640,45 @@ steps by a millisecond after two hours or so and by eight after a day, which a
 (the mixer's engine, the showcase's waveform) now compute their phases in
 `f64` and narrow only the result.
 
+## Transitions
+
+An element says `transition = spring(120ms)` (or `spring(0.3s, 0.25)`, or
+`none`) and moves from what it was to what it is instead of jumping. The
+language gained a time unit for it, `ms` and `s`. `uilib/button.fui` and
+`switch.fui` sink and light on a 120 ms spring, and since the sidebar is built
+from them its switches do too.
+
+How it works is in the design, §3.2: `Node::motion` is inherited down the tree
+by flatten, every command carries a `Motion`, and `fairlightui_core::motion::
+Animator` sits on the compose side of the viewer -- one for the scene and one
+for the sidebar -- matching commands by `Key` and springing each of their
+numbers towards the list. While anything moves the host asks for the next
+refresh without marking the scene stale, so a transition costs compose-only
+frames. Checked in Xvfb on `button.fui`: a press is one build and then six
+compose-only frames, elevation 1.000, 0.227, -0.370, -0.490, -0.499, -0.500,
+then quiet; a release the same way back.
+
+The spring is SwiftUI's parametrisation, a duration and a bounce, evaluated in
+closed form from the displacement and velocity it set off with, so a retarget
+mid-flight keeps its velocity and a late frame is no less right. A command seen
+for the first time, or whose shape changed (a border appeared, a solid became
+a gradient), is drawn as it is; one that vanished is forgotten. Materials snap.
+
+Not done:
+
+- **Enter and exit.** Something appearing just appears, and something
+  removed is gone that frame. An exit needs the animator to keep drawing the
+  last command of a key that vanished; a key makes that possible now.
+- **baseview.** The plugin host neither has the build/compose split nor an
+  animator, so a plugin editor's transitions jump.
+- **Reduced motion.** The platform's setting is not read; it would set every
+  spring to `Still`.
+- **Text size and paths** move only their box: a glyph's size and a path's
+  shape are not numbers the animator steps.
+- **`icon`** has no `transition` of its own; it inherits its parent's.
+- **Scheme changes** move every colour when the scene has a transition, but
+  the rig is not a command and changes at once.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still
@@ -3675,8 +3714,8 @@ views are unported. They are further grids of sliders, and mechanical.
 ## Post-MVP, in rough order of what unblocks most
 
 Scroll and virtualization (one feature, §2.2) unblocks `synth4-wt-app` and the
-browser. Then an image primitive if columns has not retired the need,
-animation, and text input with keyboard focus. Subtree dimming was on this list
+browser. Then an image primitive if columns has not retired the need, and text
+input with keyboard focus. Subtree dimming was on this list
 and is built: `Relief::dim` multiplies down the tree. M1d -- the viewer as a
 tool -- has hot reload and the rig sidebar; what is left of it is a G-buffer
 channel inspector, which would show the albedo, elevation, material and
