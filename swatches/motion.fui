@@ -1,0 +1,180 @@
+// Transitions: one switch flips everything on the sheet, and each section
+// shows a different thing moving and a different way of moving it.
+//
+// With AUTO on, the sheet flips itself about every two seconds. Turn it off
+// and FLIP does it by hand, and then nothing reads the clock, so the window
+// goes still between flips. The buttons and switches up top spring on their
+// own when pressed, which is uilib's.
+//
+// The scene has a slow spring of its own, which everything without one
+// inherits, so a change of scheme -- T in the viewer -- fades rather than
+// cuts.
+
+use "../uilib/switch.fui" as lib_switch
+
+model {
+  auto = true
+  flip = false
+}
+
+// Read the clock only while it is asked to: an `if` evaluates one arm.
+let on = if model.auto { sin(t * 1.6rad) .> 0 } else { model.flip }
+
+let heading = 7px
+let caption = 6px
+let track_w = 150px
+let puck = 14px
+
+scene {
+  size = (560px, 520px)
+  finish = theme.bg_backdrop
+  transition = spring(500ms)
+
+  column {
+    pin = 20px; gap = 10px
+
+    row {
+      gap = 8px; align = center
+      text { content = "MOTION"; size = 9px; weight = 700; tracking = 1.5px; finish = theme.text_label; grow = 1 }
+      lib_switch { id = auto; slot = model.auto; value = not model.auto; active = model.auto; label = "AUTO" }
+      lib_switch { id = flip; slot = model.flip; value = not model.flip; active = model.flip; label = "FLIP" }
+    }
+
+    // Position. The same move on three springs that differ only in bounce:
+    // none arrives without passing, more rings on the way in.
+    text { content = "SLIDE, BY BOUNCE"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 20px
+      for b in [{ bounce = 0, name = "0" }, { bounce = 0.3, name = "0.3" }, { bounce = 0.6, name = "0.6" }] {
+        column {
+          gap = 4px
+          stack {
+            size = (track_w, puck); radius = 7px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+            stack {
+              size = (puck, puck); radius = 7px; place_x = if on { 1 } else { 0 }
+              finish = theme.knob_surface; elevation = 3px; profile = dome
+              transition = spring(450ms, b.bounce)
+            }
+          }
+          text { content = "BOUNCE " + b.name; size = caption; finish = theme.text_label }
+        }
+      }
+    }
+
+    // The same move again, on three durations.
+    text { content = "SLIDE, BY DURATION"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 20px
+      for d in [{ time = 120ms, name = "120MS" }, { time = 350ms, name = "350MS" }, { time = 900ms, name = "900MS" }] {
+        column {
+          gap = 4px
+          stack {
+            size = (track_w, puck); radius = 7px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+            stack {
+              size = (puck, puck); radius = 7px; place_x = if on { 1 } else { 0 }
+              finish = theme.knob_surface; elevation = 3px; profile = dome
+              transition = spring(d.time)
+            }
+          }
+          text { content = d.name; size = caption; finish = theme.text_label }
+        }
+      }
+    }
+
+    // Elevation. The light is worked out from the surface every frame, so a
+    // plate rising is relit as it goes: its highlight, its shadow and the
+    // occlusion round its foot all move with it.
+    text { content = "RISE"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 20px; align = end
+      for p in [{ shape = bevel(3px), name = "BEVEL" }, { shape = dome, name = "DOME" }, { shape = cylinder(horizontal), name = "CYLINDER" }, { shape = groove(3px), name = "GROOVE" }] {
+        column {
+          gap = 6px; align = center
+          stack {
+            size = (56px, 40px); radius = 6px; finish = theme.bg_panel; profile = p.shape
+            elevation = if on { 7px } else { 0.5px }
+            transition = spring(500ms, 0.25)
+          }
+          text { content = p.name; size = caption; finish = theme.text_label }
+        }
+      }
+    }
+
+    // Colour and light: a lamp's paint and the light it makes are numbers
+    // like any other, so it fades up rather than switching. Each is lit a
+    // little more than the last, and kept under white so that shows: the
+    // accent is six times white, and anything past one is clipped alike.
+    text { content = "GLOW"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 14px; align = center
+      for i in 0 .. 6 {
+        stack {
+          size = (22px, 22px); radius = 11px; elevation = 1.5px; profile = dome
+          finish = if on { theme.accent * ((i + 1) * 0.03) } else { theme.bg_inset }
+          transition = spring(300ms + i * 120ms)
+        }
+      }
+      stack {
+        size = (120px, 22px); radius = 4px; elevation = 1px; profile = bevel(1px)
+        finish = if on { theme.accent * 0.35 } else { theme.bg_inset }
+        transition = spring(600ms)
+        text {
+          pin = 0px; align = center; valign = center; size = 7px; weight = 700; tracking = 0.5px
+          content = "LABEL RIDES ALONG"
+          finish = if on { theme.text_on_lit } else { theme.text_label }
+        }
+      }
+    }
+
+    // Size and corners. A corner radius is a number too, so a square becomes
+    // a disc; and a box that grows pushes its neighbour along, which moves
+    // because the neighbour's place is a number as well.
+    text { content = "SHAPE"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 14px; align = center
+      transition = spring(550ms, 0.2)
+      stack {
+        size = (36px, 36px); finish = theme.bg_panel; elevation = 3px; profile = bevel(2px)
+        radius = if on { 18px } else { 3px }
+      }
+      stack {
+        h = 18px; radius = 4px; finish = theme.knob_surface; elevation = 2px; profile = bevel(1px)
+        w = if on { 220px } else { 60px }
+      }
+      stack { size = (18px, 18px); radius = 9px; finish = theme.accent * 0.5; elevation = 2px; profile = dome }
+    }
+
+    // Many springs a little apart in time read as one wave.
+    text { content = "CASCADE"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 6px
+      for i in 0 .. 16 {
+        stack {
+          size = (14px, 54px); radius = 7px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          stack {
+            size = (14px, 14px); radius = 7px; place_y = if on { 0 } else { 1 }
+            finish = theme.accent * 0.6; elevation = 2px; profile = dome
+            transition = spring(250ms + i * 45ms, 0.35)
+          }
+        }
+      }
+    }
+
+    // `dim` turns a whole subtree down, and is a number like the rest. The
+    // lamps are lit under white, or dimming one that is past it would still
+    // clip to white and look as bright as before.
+    text { content = "DIM"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    stack {
+      size = (520px, 44px); radius = 6px; finish = theme.bg_panel; elevation = 2px; profile = bevel(1.5px)
+      dim = if on { 0.2 } else { 1 }
+      transition = spring(700ms)
+      row {
+        pin = 12px; gap = 10px; align = center
+        for i in 0 .. 5 {
+          stack { size = (18px, 18px); radius = 9px; finish = theme.accent * 0.15; elevation = 1px; profile = dome }
+        }
+        text { content = "A CHANNEL, MUTED AND BACK"; size = 7px; weight = 700; tracking = 0.5px; finish = theme.text_label }
+      }
+    }
+  }
+}

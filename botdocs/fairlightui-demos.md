@@ -197,13 +197,20 @@ the quickest way to see a control or a look:
 just view crates/fairlightui-lang/examples/compressor.fui   # the compressor front panel
 just view crates/fairlightui-lang/examples/swatches.fui     # the materials and lighting sheet
 just view swatches/library.fui                              # every uilib component, and the prelude
+just view swatches/motion.fui                               # transitions: slide, rise, glow, shape, cascade, dim
 just view uilib/knob.fui                                    # any one component, alone
 ```
 
 `swatches/controls.fui` (buttons and switches under a rig written out in
 full), `swatches/elevation.fui` (plates raised and sunk) and
 `swatches/cylinders.fui` (cylinders on both axes, every kind of corner, rim
-angles, and sunk) are three more sheets, and
+angles, and sunk) are three more sheets. `swatches/motion.fui` is the
+transitions, flipping itself about every two seconds while AUTO is on, or by
+hand with FLIP: the same slide on three bounces and three durations, plates
+of each profile rising and relit as they go, lamps fading up, a square turning
+into a disc beside a bar that pushes its neighbour along, a cascade of
+staggered springs, and a panel dimming. It is the one sheet that has to be
+watched rather than looked at, since `--png` draws the first frame only. And
 `crates/fairlightui-lang/examples/tiles.fui` is the tile grid that
 `examples/tiles.rs` times.
 
