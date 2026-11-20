@@ -98,8 +98,8 @@ fn main() {
         let placing = Instant::now();
         let atlas = glyphs.update(&display);
         let rendering = Instant::now();
-        host.fit += placing - fitting;
-        host.atlas += rendering - placing;
+        host.fit = placing - fitting;
+        host.atlas = rendering - placing;
         let frame = Frame {
             display: &display,
             materials: &on.materials,
@@ -118,84 +118,95 @@ fn main() {
     }
     r.measure(true);
 
-    let mut rows: Vec<(&str, Host, Timing)> = Vec::new();
+    // Every frame kept, and the median reported: the GPU is shared with
+    // whatever else the machine is drawing and changes its clock with its
+    // load, so a mean takes in every frame something else got in the way of.
+    let mut rows: Vec<(&str, Vec<(Host, Timing)>)> = Vec::new();
 
-    let mut host = Host::default();
+    let mut frames = Vec::new();
     for _ in 0..FRAMES {
+        let mut host = Host::default();
         let began = Instant::now();
         compose(&mut r, &on.display, &mut host);
-        host.total += began.elapsed();
+        host.total = began.elapsed();
+        frames.push((host, r.take_timing().expect("measuring")));
     }
-    rows.push(("still", host, r.take_timing().expect("measuring")));
+    rows.push(("still", frames));
 
-    let mut host = Host::default();
+    let mut frames = Vec::new();
     let mut animator = Animator::new();
     animator.present(&on.display, 0.0);
     let mut moving = 0;
     for i in 0..FRAMES {
+        let mut host = Host::default();
         let began = Instant::now();
         let target = if (i / 24) % 2 == 0 { &off.display } else { &on.display };
         let animating = Instant::now();
         let shown = animator.present(target, 1.0 + f64::from(i) / 60.0);
-        host.animate += animating.elapsed();
+        host.animate = animating.elapsed();
         moving += u32::from(animator.moving());
         compose(&mut r, &shown, &mut host);
-        host.total += began.elapsed();
+        host.total = began.elapsed();
+        frames.push((host, r.take_timing().expect("measuring")));
     }
-    rows.push(("moving", host, r.take_timing().expect("measuring")));
+    rows.push(("moving", frames));
 
-    let mut host = Host::default();
+    let mut frames = Vec::new();
     for i in 0..FRAMES {
+        let mut host = Host::default();
         let began = Instant::now();
         doc.model.set("count", Value::num(4.0 + (i % 2) as f32));
         let building = Instant::now();
         let built = doc.scene(f64::from(i) / 60.0, &mut metrics).unwrap_or_else(|e| panic!("{e}"));
-        host.build += building.elapsed();
+        host.build = building.elapsed();
         compose(&mut r, &built.display, &mut host);
-        host.total += began.elapsed();
+        host.total = began.elapsed();
+        frames.push((host, r.take_timing().expect("measuring")));
     }
-    rows.push(("built", host, r.take_timing().expect("measuring")));
+    rows.push(("built", frames));
 
-    let ms = |d: Duration| d.as_secs_f64() * 1000.0 / f64::from(FRAMES);
-    println!("({moving} of the moving frames had something on its way)\n");
+    let median = |frames: &[(Host, Timing)], of: &dyn Fn(&(Host, Timing)) -> Duration| {
+        let mut v: Vec<Duration> = frames.iter().map(of).collect();
+        v.sort_unstable();
+        v[v.len() / 2].as_secs_f64() * 1000.0
+    };
+    println!("({moving} of the moving frames had something on its way; medians, ms)\n");
     // The GPU's own time in each kind of pass, from timestamps, where the
     // adapter has them.
-    if rows.iter().any(|(_, _, g)| !g.passes.is_empty()) {
-        let labels: Vec<&str> = rows[0].2.passes.iter().map(|(l, _)| *l).collect();
-        print!("{:<8}", "gpu ms");
+    let labels: Vec<&str> = rows[0].1[0].1.passes.iter().map(|(l, _)| *l).collect();
+    if !labels.is_empty() {
+        let pass = |t: &Timing, l: &str| t.passes.iter().find(|(p, _)| *p == l).map_or(Duration::ZERO, |(_, d)| *d);
+        print!("{:<8}", "gpu");
         for l in &labels {
             print!(" {l:>8}");
         }
         println!(" {:>8}", "sum");
-        for (name, _, gpu) in &rows {
+        for (name, frames) in &rows {
             print!("{name:<8}");
-            let mut sum = Duration::ZERO;
             for l in &labels {
-                let d = gpu.passes.iter().find(|(p, _)| p == l).map_or(Duration::ZERO, |(_, d)| *d);
-                sum += d;
-                print!(" {:>8.3}", ms(d));
+                print!(" {:>8.3}", median(frames, &|(_, t)| pass(t, l)));
             }
-            println!(" {:>8.3}", ms(sum));
+            println!(" {:>8.3}", median(frames, &|(_, t)| t.passes.iter().map(|(_, d)| *d).sum()));
         }
         println!();
     }
     println!(
         "{:<8} {:>7} {:>7} {:>7} {:>7} {:>9} {:>8} {:>7} {:>7} {:>7} {:>7}",
-        "ms/frame", "build", "animate", "fit", "atlas", "instances", "geometry", "encode", "submit", "gpu", "total"
+        "cpu", "build", "animate", "fit", "atlas", "instances", "geometry", "encode", "submit", "waited", "total"
     );
-    for (name, host, gpu) in &rows {
+    for (name, frames) in &rows {
         println!(
             "{name:<8} {:>7.3} {:>7.3} {:>7.3} {:>7.3} {:>9.3} {:>8.3} {:>7.3} {:>7.3} {:>7.3} {:>7.3}",
-            ms(host.build),
-            ms(host.animate),
-            ms(host.fit),
-            ms(host.atlas),
-            ms(gpu.instances),
-            ms(gpu.geometry),
-            ms(gpu.encode),
-            ms(gpu.submit),
-            ms(gpu.gpu),
-            ms(host.total),
+            median(frames, &|(h, _)| h.build),
+            median(frames, &|(h, _)| h.animate),
+            median(frames, &|(h, _)| h.fit),
+            median(frames, &|(h, _)| h.atlas),
+            median(frames, &|(_, t)| t.instances),
+            median(frames, &|(_, t)| t.geometry),
+            median(frames, &|(_, t)| t.encode),
+            median(frames, &|(_, t)| t.submit),
+            median(frames, &|(_, t)| t.gpu),
+            median(frames, &|(h, _)| h.total),
         );
     }
 }

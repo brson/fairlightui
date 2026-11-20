@@ -4058,7 +4058,10 @@ fn a_seed_picks_another_variant_and_the_preview_knows_which() {
         }
         assert!(worst <= 2, "the seeded rect is off the preview by {worst}");
 
-        // A fill with the same seed is the same picture inside the square.
+        // A fill with the same seed is the same picture inside the square, to
+        // within two levels: the two compute the albedo by different routes,
+        // and the G-buffer keeps it in eight bits, so the two can round to
+        // neighbouring steps, which the lighting turns into as much as two.
         let mut list = one_fill(&square(true), colour);
         for cmd in &mut list.cmds {
             if let Cmd::Path { fill: Some(f), physical, .. } = cmd {
@@ -4070,7 +4073,7 @@ fn a_seed_picks_another_variant_and_the_preview_knows_which() {
         for y in H / 4 + 1..H * 3 / 4 - 1 {
             for x in W / 4 + 1..W * 3 / 4 - 1 {
                 let d = diff(other.pixel(x, y), fill.pixel(x, y));
-                assert!(d <= 1, "({x}, {y}) differs by {d}");
+                assert!(d <= 2, "({x}, {y}) differs by {d}");
             }
         }
     });

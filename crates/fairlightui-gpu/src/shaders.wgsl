@@ -812,6 +812,8 @@ fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
 // The split sum's scale and bias, `n_dot_v` across and roughness down. See
 // `env_brdf`.
 @group(1) @binding(7) var dfg_tex: texture_2d<f32>;
+// The top of the bloom chain, for `output_fs`; a zeroed texel everywhere else.
+@group(1) @binding(9) var bloom_tex: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -1002,10 +1004,33 @@ fn height_around(uv: vec2<f32>, radius: f32) -> f32 {
 }
 
 // The elevation field as the pyramid's first level: the G-buffer's own
-// channel, copied out so it can be halved.
+// channel, copied out so it can be halved -- twice, since R is halved by
+// averaging and G by taking the highest. See `height_down_fs`.
 @fragment
 fn height_fs(in: FsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(textureSample(gbuffer_tex, tex_sampler, in.uv).r, 0.0, 0.0, 1.0);
+    let h = textureSample(gbuffer_tex, tex_sampler, in.uv).r;
+    return vec4<f32>(h, h, 0.0, 1.0);
+}
+
+// One level of the elevation pyramid from the one below: R the average,
+// which is what occlusion and the shadow's march read, and G the highest,
+// which is what lets the march be skipped where nothing could cast.
+//
+// The highest is taken over three by three rather than two by two: an odd
+// level's last row and column belong to no block of two, and the max must
+// never miss a texel, where the average only blurs.
+@fragment
+fn height_down_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let average = textureSample(lit_tex, tex_sampler, in.uv).r;
+    let size = vec2<i32>(textureDimensions(lit_tex));
+    let p = vec2<i32>(in.pos.xy) * 2;
+    var highest = -1e30;
+    for (var y = 0; y < 3; y = y + 1) {
+        for (var x = 0; x < 3; x = x + 1) {
+            highest = max(highest, textureLoad(lit_tex, min(p + vec2<i32>(x, y), size - 1), 0).g);
+        }
+    }
+    return vec4<f32>(average, highest, 0.0, 1.0);
 }
 
 // How much of the sky a point at height `h` sees, 0 to 1, darkened by
@@ -1065,6 +1090,44 @@ fn key_visibility(uv: vec2<f32>, h: f32, dir: vec2<f32>, tan_elevation: f32) -> 
         return 1.0;
     }
     let texel = 1.0 / globals.viewport;
+    // Nothing higher anywhere the march would look: then it would find the
+    // key whole, and it need not be marched.
+    //
+    // Whole means every step clears the cone's half-width, `ray - s >=
+    // spread` with `ray = h + d tan(e)` and `spread = d softness`, and the
+    // nearest step is the hardest, so it holds for all of them when every
+    // height read is at most `h + tan(e) - softness` (and the floor the
+    // march divides by, below, is cleared too). The heights it reads are
+    // averages, and an average is never above the highest it averages, so
+    // the highest is enough to know. It reads around the path, not only on
+    // it: a sample is averaged over as much as a twelfth of the reach and
+    // blended with its neighbours at that level, so the region is the path
+    // widened by a third of the reach and two pixels, and the pyramid level
+    // whose texels are that wide covers it in two texels a side.
+    let clear = h + te - max(globals.key_softness, 0.025);
+    if (te >= globals.key_softness) {
+        let p = uv * globals.viewport;
+        let q = p + dir * reach;
+        let margin = reach / 3.0 + 2.0;
+        let lo = min(p, q) - vec2<f32>(margin);
+        let hi = max(p, q) + vec2<f32>(margin);
+        let extent = max(hi.x - lo.x, hi.y - lo.y);
+        let level = i32(clamp(ceil(log2(max(extent, 1.0))), 0.0, globals.height_levels - 1.0));
+        let size = vec2<i32>(textureDimensions(lit_tex, level));
+        let a = clamp(vec2<i32>(floor(lo / exp2(f32(level)))), vec2<i32>(0), size - 1);
+        let b = clamp(vec2<i32>(floor(hi / exp2(f32(level)))), vec2<i32>(0), size - 1);
+        // Two texels a side when the level is wide enough; at the top of the
+        // pyramid, where it may not be, every texel in between as well.
+        var highest = -1e30;
+        for (var y = a.y; y <= b.y; y = y + 1) {
+            for (var x = a.x; x <= b.x; x = x + 1) {
+                highest = max(highest, textureLoad(lit_tex, vec2<i32>(x, y), level).g);
+            }
+        }
+        if (highest <= clear) {
+            return 1.0;
+        }
+    }
     let n = 24;
     var vis = 1.0;
     for (var i = 1; i <= n; i = i + 1) {
@@ -1392,9 +1455,9 @@ fn hdr_rolloff(c: vec3<f32>, headroom: f32) -> vec3<f32> {
 
 // --- bloom -----------------------------------------------------------------
 //
-// Three passes over `lit`, all at quarter resolution: keep what is brighter
-// than diffuse white, blur it separably, and add it back. Added *before* the
-// output transform rather than screen-blended after it, which is the difference
+// A chain over `lit`, from half resolution down: keep what is brighter than
+// diffuse white, halve it level by level, and tent it back up; `output_fs`
+// adds the top level in. Added *before* the output transform rather than screen-blended after it, which is the difference
 // from the Slint pipeline this replaces: glow is light, so it should be tone
 // mapped with everything else. A panel with headroom then shows it as intensity
 // and one without rolls it off, which is the same rule the rest of the renderer
@@ -1472,17 +1535,17 @@ fn bloom_up_fs(in: FsOut) -> @location(0) vec4<f32> {
     return vec4<f32>((c + edges + corners) / 16.0, 0.0);
 }
 
-/// Added into `lit` with an additive blend, so `output_fs` needs no changes and
-/// no extra binding. Alpha is left alone: it carries coverage, and a glow does
-/// not make an uncovered pixel covered.
-@fragment
-fn bloom_add_fs(in: FsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(textureSample(lit_tex, tex_sampler, in.uv).rgb, 0.0);
-}
-
 @fragment
 fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
-    let c = textureSample(lit_tex, tex_sampler, in.uv);
+    var c = textureSample(lit_tex, tex_sampler, in.uv);
+    // The glow, from the top of the bloom chain, added as `lit` is read: it
+    // used to be a pass of its own blending into `lit`, which wrote the whole
+    // frame once more for a sum this pass can make on the way through. Alpha
+    // is left alone: it carries coverage, and a glow does not make an
+    // uncovered pixel covered.
+    if (globals.bloom_strength > 0.0) {
+        c = vec4<f32>(c.rgb + textureSample(bloom_tex, tex_sampler, in.uv).rgb, c.a);
+    }
     // Scene to display, first: the tone curve's knee and the headroom are both
     // stated in multiples of diffuse white, and 1.0 is a fixed point of any
     // power, so doing this here leaves everything downstream where it was.

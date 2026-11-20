@@ -31,6 +31,20 @@ use fairlightui_core::texture::{self, Pattern, Texture};
 /// transform.
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// The G-buffer's albedo: eight bits a channel, sRGB-encoded so the darks a
+/// palette is mostly made of keep their steps, and blended in linear light as
+/// any sRGB target is. An albedo is at most 0.9, so nothing needs headroom.
+const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// The G-buffer's material terms -- metallic, specular, clearcoat and the
+/// coverage -- each a fraction, so eight bits a channel. Elevation and
+/// emission are not fractions and keep `HDR_FORMAT`.
+///
+/// The G-buffer is written, blended and read back for every layer a pixel is
+/// covered by, so its bytes are most of what the rect and deferred passes
+/// cost; these two take it from 32 a pixel to 24.
+const MATERIAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
 /// What an [`Image`] is read back from.
 const READBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -344,8 +358,8 @@ struct Binds {
     /// The elevation pyramid: the G-buffer into its first level, then each
     /// level into the next.
     height: Vec<wgpu::BindGroup>,
-    /// The bloom chain: cut from `lit`, down the levels, back up them, and
-    /// added into `lit`.
+    /// The bloom chain: cut from `lit`, down the levels, and back up them.
+    /// The output pass adds the top level in as it reads `lit`.
     bloom: Vec<wgpu::BindGroup>,
 }
 
@@ -363,7 +377,7 @@ impl Binds {
     ) -> Binds {
         let grain_src = if layered { &t.aniso } else { &t.grain_stub };
         let layers_src = if layered { &t.layers } else { &t.grain_stub };
-        let bind = |label, slot3: &wgpu::TextureView| {
+        let bind_with = |label, slot3: &wgpu::TextureView, glow: &wgpu::TextureView| {
             let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
@@ -378,9 +392,13 @@ impl Binds {
                     view(6, grain_src),
                     view(7, dfg),
                     view(8, layers_src),
+                    view(9, glow),
                 ],
             })
         };
+        // Only the output pass reads the glow; every other pass has the
+        // zeroed texel there, and the bloom passes must, since they write it.
+        let bind = |label, slot3: &wgpu::TextureView| bind_with(label, slot3, &t.grain_stub);
         let levels = &t.height_levels;
         let mut height = vec![bind("height", &t.albedo)];
         height.extend(levels[..levels.len() - 1].iter().map(|l| bind("height", l)));
@@ -390,14 +408,13 @@ impl Binds {
             bloom.push(bind("bloom", &t.lit));
             bloom.extend(b[..b.len() - 1].iter().map(|l| bind("bloom", l)));
             bloom.extend((0..b.len() - 1).rev().map(|i| bind("bloom", &b[i + 1])));
-            bloom.push(bind("bloom", &b[0]));
         }
         Binds {
             // The deferred pass writes `lit`, so it reads the elevation
             // pyramid in that slot instead; the output pass reads `lit` and
             // writes elsewhere.
             deferred: bind("deferred", &t.height),
-            output: bind("output", &t.lit),
+            output: bind_with("output", &t.lit, t.bloom.first().unwrap_or(&t.grain_stub)),
             height,
             bloom,
         }
@@ -406,7 +423,7 @@ impl Binds {
 
 impl Targets {
     fn build(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Targets {
-        let make = |label: &str, w: u32, h: u32| {
+        let make_as = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -414,13 +431,14 @@ impl Targets {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: HDR_FORMAT,
+                    format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
         };
+        let make = |label: &str, w: u32, h: u32| make_as(label, w, h, HDR_FORMAT);
         let mut bloom = Vec::new();
         let (mut lw, mut lh) = (width, height);
         for _ in 0..bloom_levels(width, height) {
@@ -473,9 +491,9 @@ impl Targets {
             height: pyramid.create_view(&Default::default()),
             height_levels,
             grain_stub: stub.create_view(&Default::default()),
-            albedo: make("albedo", width, height),
+            albedo: make_as("albedo", width, height, ALBEDO_FORMAT),
             gbuffer: make("gbuffer", width, height),
-            material: make("material", width, height),
+            material: make_as("material", width, height, MATERIAL_FORMAT),
             emission: make("emission", width, height),
             aniso: make("aniso", width, height),
             layers: make("layers", width, height),
@@ -1350,8 +1368,10 @@ pub struct Renderer {
     bloom_down_pipeline: wgpu::RenderPipeline,
     /// The elevation field copied out of the G-buffer, to be halved.
     height_pipeline: wgpu::RenderPipeline,
+    /// Each level of the elevation pyramid from the one below: averaged and
+    /// highest. See `height_down_fs`.
+    height_down_pipeline: wgpu::RenderPipeline,
     bloom_up_pipeline: wgpu::RenderPipeline,
-    bloom_add_pipeline: wgpu::RenderPipeline,
     output_pipelines: Vec<(wgpu::TextureFormat, Compose, wgpu::RenderPipeline)>,
     shader: wgpu::ShaderModule,
     /// Pixel mode's pipeline and its 1:1 frame. See [`Renderer::render_magnified`].
@@ -1600,6 +1620,8 @@ impl Renderer {
                 tex_entry(5),
                 tex_entry(6),
                 tex_entry(8),
+                // The bloom chain's top level, for the output pass to add.
+                tex_entry(9),
                 // The split sum's table, read texel by texel: it is `f32`,
                 // which not every adapter can filter, and the preview reads
                 // it with the same arithmetic.
@@ -1727,7 +1749,7 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: ALBEDO_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -1737,7 +1759,7 @@ impl Renderer {
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: MATERIAL_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -1859,6 +1881,32 @@ impl Renderer {
             cache: None,
         });
 
+        let height_down_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("height down"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("height_down_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let bloom_up_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("bloom up"),
             layout: Some(&pipeline_layout),
@@ -1896,43 +1944,7 @@ impl Renderer {
             cache: None,
         });
 
-        let bloom_add_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("bloom add"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("fullscreen_vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("bloom_add_fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: Some(wgpu::BlendState {
-                            color: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::One,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                            // Coverage is not the glow's business.
-                            alpha: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::Zero,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                        }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+
 
         let glyph_attrs: Vec<wgpu::VertexAttribute> = vec4s(std::mem::size_of::<GlyphInst>())
             .map(|i| wgpu::VertexAttribute {
@@ -1969,7 +1981,7 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: ALBEDO_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -1979,7 +1991,7 @@ impl Renderer {
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: MATERIAL_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -2016,7 +2028,7 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: ALBEDO_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -2026,7 +2038,7 @@ impl Renderer {
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: MATERIAL_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -2063,7 +2075,7 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: ALBEDO_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -2073,7 +2085,7 @@ impl Renderer {
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                     Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
+                        format: MATERIAL_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -2201,8 +2213,8 @@ impl Renderer {
             bloom_cut_pipeline,
             bloom_down_pipeline,
             height_pipeline,
+            height_down_pipeline,
             bloom_up_pipeline,
-            bloom_add_pipeline,
             output_pipelines: Vec::new(),
             shader,
             magnify: pixels::Cache::default(),
@@ -2801,7 +2813,7 @@ impl Renderer {
             // slot, which it never samples.
             let mut steps = vec![(&self.height_pipeline, &levels[0])];
             for i in 0..levels.len() - 1 {
-                steps.push((&self.bloom_down_pipeline, &levels[i + 1]));
+                steps.push((&self.height_down_pipeline, &levels[i + 1]));
             }
             for ((pipeline, target), group) in steps.into_iter().zip(&binds.height) {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2863,7 +2875,6 @@ impl Renderer {
             for i in (0..levels.len() - 1).rev() {
                 steps.push((&self.bloom_up_pipeline, &levels[i], true));
             }
-            steps.push((&self.bloom_add_pipeline, lit, true));
 
             for ((pipeline, target, additive), group) in steps.into_iter().zip(&binds.bloom) {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

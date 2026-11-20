@@ -3819,6 +3819,53 @@ off made `stage_cost`'s frame slower.
 The shadow was found by switching it off in a `lighting` block: 2.63 ms of
 deferred became 1.26. Occlusion costs nothing measurable.
 
+## Three GPU passes made cheaper, and one idea that was not
+
+Measured with `motion_cost`, which now reports the median frame rather than
+the mean -- the GPU here also drives the desktop and clocks itself by load,
+and a mean took in every frame something else got in the way of -- and always
+against the previous build, interleaved, since the same build's numbers moved
+by half between sessions.
+
+**The G-buffer is 24 bytes a pixel, not 32.** Albedo is `Rgba8UnormSrgb`
+(at most 0.9, and sRGB keeps the darks a palette is mostly made of) and the
+material terms `Rgba8Unorm`; elevation and emission keep half floats. Every
+layer a pixel is covered by writes and blends all four, so the rect pass is
+11-20% cheaper. One test's tolerance moved from one level to two: a textured
+fill and rect compute the same albedo by different routes, and eight bits can
+round the two to neighbouring steps.
+
+**Bloom no longer adds itself back in a pass of its own.** The output pass
+adds the chain's top level as it reads `lit`, which saves writing the whole
+frame once more: bloom 0.26 -> 0.21 ms at 1x, 1.53 -> 1.17 at 2x, for 0.01 and
+0.07 more in the output pass. Skipping bloom from the CPU when nothing emits
+was the other idea, and is not safe: the cut keeps anything in `lit` past the
+threshold, specular highlights included.
+
+**The key's shadow is not marched where nothing can cast one.** The elevation
+pyramid's G channel is the highest height in each texel, built by
+`height_down_fs` over three by three so an odd level loses no row. Before
+marching, `key_visibility` reads the highest over the region the march could
+reach -- the path widened by what its blurred samples average over -- and if
+that is low enough for every step to clear the cone, the answer is 1 without
+the 24 steps. The bound is exact: `swatches/appear.fui` at 2x renders byte
+for byte the same with the skip as without it. It saves 5-6% of the deferred
+pass on that dense sheet and 15% on `swatches/controls.fui`, a sparse one: a
+march's reach is set by the tallest thing in the frame, so in a dense frame
+nearly every pixel has something taller within it.
+
+All three, `swatches/appear.fui`, GPU ms a moving frame: 1.85 -> 1.68 at 1x,
+8.8 -> 7.7 at 2x.
+
+**Tried and taken out: the shadow at half resolution on dense displays.**
+A pass marched one texel a 2x2 block and the deferred pass upsampled by
+height, marching in full only where the four texels disagreed -- which made it
+match the full march to a level, where plain interpolation had left two-pixel
+stairs on crisp diagonal edges. It was no faster. A texel's march reads
+samples twice as far from its neighbours', so the texture cache serves it far
+worse: about 2.3 ns a texel at half resolution against 0.9 a pixel inline,
+which a quarter of the pixels does not recover, before the edges' full marches.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still
