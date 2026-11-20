@@ -3695,6 +3695,17 @@ The language, once something asks:
   but an unclosed brace or a member that will not read still refuses the whole
   file and the viewer keeps the last good frame. bcts's bracer and
   `split_lines` already recover; `parse.rs` reads neither.
+- **`f64` numbers in the language.** A document's `t` is narrowed to `f32`
+  where it is read, so its step grows with how long the host has been open:
+  ~1 ms at two hours, 7.8 ms at a day (frame-to-frame time uneven by +/-40%),
+  31 ms at three days (motion at 30 fps), 250 ms at a month. Nothing shipped
+  minds -- only demos read `t`, and the animator keeps time in Rust -- but a
+  pulsing lamp or a spinner written as `sin(t)` in an editor left open for days
+  would step. The fix is every `Value::Num` an `f64`, narrowed where it
+  reaches a property (about 76 sites and the property readers), measured
+  against evaluation, which is most of a document frame. Not wrapping `t`
+  before narrowing: that trades the slow decay for a jump at every wrap in
+  anything not periodic over exactly that span.
 - **A `for` key that reaches component state.** `for c in cells key c.id`
   names a repetition's nodes and texture, but an instance inside one keeps its
   state under the `id` written on it, and an id indexes only by number, so
