@@ -174,6 +174,9 @@ pub enum Item {
         index: Option<String>,
         binding: String,
         seq: Expr,
+        /// `for x in xs key x.id` names each repetition by what it is rather
+        /// than where it is in the list, so one that moves keeps its identity.
+        key: Option<Expr>,
         body: Vec<Item>,
         span: Span,
     },

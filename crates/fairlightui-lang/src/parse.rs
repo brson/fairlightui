@@ -102,7 +102,7 @@ enum Member {
     Qualified(String, Span, Element),
     Let(String, Expr),
     If { cond: Expr, then: Vec<Member>, otherwise: Vec<Member>, span: Span },
-    For { index: Option<String>, binding: String, seq: Expr, body: Vec<Member>, span: Span },
+    For { index: Option<String>, binding: String, seq: Expr, key: Option<Expr>, body: Vec<Member>, span: Span },
     Use(crate::ast::Use),
     Children(Span),
 }
@@ -214,7 +214,10 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
 }
 
 fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
-    let bad = || Diag::new(span, "`for` is `for x in xs { … }`, or `for (i, x) in xs { … }`");
+    let bad = || {
+        Diag::new(span, "`for` is `for x in xs { … }`, or `for (i, x) in xs { … }`")
+            .note("`for x in xs key x.id { … }` names each repetition by its key rather than its place")
+    };
     // `for (i, x) in …` binds an index as well.
     let (index, binding) = match s.branch(Sigil::ParenOpen) {
         Some(inner) => {
@@ -237,10 +240,14 @@ fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
         return Err(bad());
     }
     let seq = expr(s)?;
+    let key = match s.eat_word("key") {
+        true => Some(expr(s)?),
+        false => None,
+    };
     let inner = s.branch(Sigil::BraceOpen).ok_or_else(bad)?;
     let body = members_of(s.db, s.text, inner)?;
     s.expect_end("a `for`")?;
-    Ok(Member::For { index, binding, seq, body, span })
+    Ok(Member::For { index, binding, seq, key, body, span })
 }
 
 fn use_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
@@ -308,10 +315,11 @@ fn item(m: Member) -> Result<Item, Diag> {
             then: items(then)?,
             otherwise: items(otherwise)?,
         },
-        Member::For { index, binding, seq, body, span } => Item::For {
+        Member::For { index, binding, seq, key, body, span } => Item::For {
             index,
             binding,
             seq,
+            key,
             body: items(body)?,
             span,
         },
@@ -1112,7 +1120,8 @@ mod tests {
                 Item::If { then, otherwise, .. } => {
                     format!("if[{}][{}]", items(then), items(otherwise))
                 }
-                Item::For { binding, body, .. } => format!("for {binding}[{}]", items(body)),
+                Item::For { binding, key: None, body, .. } => format!("for {binding}[{}]", items(body)),
+                Item::For { binding, key: Some(_), body, .. } => format!("for {binding} key[{}]", items(body)),
                 Item::Children(_) => "children".to_string(),
             })
             .collect::<Vec<_>>()

@@ -189,6 +189,10 @@ value."
      (2 font-lock-variable-name-face)
      (3 font-lock-variable-name-face nil t))
 
+    ;; `for row in rows key row.id'.  Only after a `for', since `key' is an
+    ;; ordinary name everywhere else.
+    ("\\_<for\\_>[^{\n]*\\_<\\(key\\)\\_>" 1 font-lock-keyword-face)
+
     (,(regexp-opt '("if" "else" "for" "in" "and" "or" "not" "let") 'symbols)
      1 font-lock-keyword-face)
 

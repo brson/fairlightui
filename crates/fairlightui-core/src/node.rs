@@ -39,6 +39,41 @@ impl Id {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// Which node this is, by where it is in what built it.
+///
+/// Every node has one, where only a control has an [`Id`]: it is what says a
+/// node in this frame is the same node as one in the last, which is what
+/// anything carried across frames -- an animation, a fade on the way out --
+/// is attached to. An `Id` is chosen by whoever builds the node and means
+/// "this can be pressed"; a key is derived from position and means nothing
+/// but "this one". A document derives it from where the element is written
+/// (see `fairlightui_lang`'s `Path`); a [`Builder`] with nothing better keys a
+/// node from its parent's key and its place among its siblings.
+///
+/// [`Builder`]: crate::build::Builder
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, Default)]
+pub struct Key(pub u64);
+
+impl Key {
+    /// The root of a tree that says nothing more about it.
+    pub const ROOT: Key = Key(0);
+
+    /// The `n`th place under this one: splitmix64's finaliser over the two.
+    ///
+    /// Also what a document steps its paths with, so a texture seed and a key
+    /// derived from one place are the same number until a written `seed`
+    /// moves the seed.
+    pub const fn then(self, n: u64) -> Key {
+        let path = self.0;
+        let mut z = path ^ n.wrapping_add(0x9e37_79b9_7f4a_7c15).wrapping_add(path << 6).wrapping_add(path >> 2);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        Key(z ^ (z >> 31))
+    }
+}
+
 /// How a node arranges its children.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Layout {
@@ -558,6 +593,11 @@ pub struct Node {
     ///
     /// [`Builder`]: crate::build::Builder
     pub seed: Option<u32>,
+    /// Which node this is from frame to frame. `None` until built: the
+    /// [`Builder`] gives every node one that has none of its own.
+    ///
+    /// [`Builder`]: crate::build::Builder
+    pub key: Option<Key>,
 }
 
 impl Node {

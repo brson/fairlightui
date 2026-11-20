@@ -369,7 +369,9 @@ pub struct Node {
     pub paint:     Paint,
     pub relief:    Relief,
     pub semantics: Semantics,
-    pub id:        Option<Id>,
+    pub id:        Option<Id>,        // a control, chosen by its author
+    pub seed:      Option<u32>,       // which variant of a texture it wears
+    pub key:       Option<Key>,       // which node, from frame to frame
 }
 
 pub enum Paint {
@@ -513,13 +515,13 @@ boundary ever needs to advertise that, they split out.
 ```rust
 pub enum Cmd {
     Rect    { rect: Rect, radius: Corners, finish: Finish,
-              border: Option<Border>, physical: Physical, id: Option<Id> },
+              border: Option<Border>, physical: Physical, id: Option<Id>, key: Key },
     Text    { rect: Rect, spec: TextSpec, finish: Finish,
-              physical: Physical, id: Option<Id> },
+              physical: Physical, id: Option<Id>, key: Key },
     Path    { rect: Rect, cmds: Arc<[PathCmd]>, fill: Option<Finish>,
-              stroke: Option<Stroke>, physical: Physical, id: Option<Id> },
+              stroke: Option<Stroke>, physical: Physical, id: Option<Id>, key: Key },
     Columns { rect: Rect, values: Arc<[Column]>, finish: Finish,
-              physical: Physical, id: Option<Id> },
+              physical: Physical, id: Option<Id>, key: Key },
     PushClip(Rect),
     PopClip,
 }
@@ -527,6 +529,19 @@ pub enum Cmd {
 // `Physical` is a `Relief` with the tree already walked: elevation absolute
 // rather than a delta, dim multiplied down.
 ```
+
+**Two identities, for two jobs.** An `Id` is chosen by whoever builds a node
+and means "this is a control": the router hit-tests it and keys interaction
+state by it. A `Key` is on every command and means only "this is the same
+node as last frame", which is what anything carried across frames -- an
+animation, a fade on the way out -- attaches to. A `Builder` keys a node from
+its parent's key and its place among its siblings, or from a scope it is
+given (`Builder::keyed`). A document gives each element a scope from where it
+is written -- its place in its block, its `if` arm, its component instance,
+its `for` repetition or that repetition's `key` -- so a node an `if` adds
+before it does not move it. The same path picks the texture `seed`, and the
+two differ only where a written `seed` restarts the seed: two elements given
+one seed look alike and are still two.
 
 Ordered back-to-front, absolute coordinates, no transforms to resolve. It is
 `Vec<Cmd>` and it is the API that everything downstream consumes.

@@ -185,6 +185,27 @@ impl Value {
     }
 }
 
+impl Value {
+    /// What this names a `for` repetition as: equal for equal values, and
+    /// `None` for a value that is not a number, a string, a boolean or a name.
+    ///
+    /// The kind is part of it, so `1` and `"1"` are different keys. A number's
+    /// unit is not: a list of ids has no business mixing `3px` and `3`.
+    pub fn identity(&self) -> Option<u64> {
+        use fairlightui_core::node::Key;
+        let fnv = |bytes: &[u8]| bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x1000_0000_01b3));
+        let (kind, h) = match self {
+            // Zero is zero, whatever its sign.
+            Value::Num(v, _) => (1, (*v + 0.0).to_bits() as u64),
+            Value::Str(s) => (2, fnv(s.as_str().as_bytes())),
+            Value::Bool(b) => (3, *b as u64),
+            Value::Name(n) => (4, fnv(n.as_bytes())),
+            _ => return None,
+        };
+        Some(Key(kind).then(h).0)
+    }
+}
+
 /// Trim a float to something a legend would show.
 pub fn format_num(v: f32) -> String {
     if v.fract() == 0.0 && v.abs() < 1e9 {

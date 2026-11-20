@@ -640,7 +640,8 @@ Greying out is `dim = 0.4`, never a paler colour.
 wears. Without one, every element is seeded by where it is written in the
 document, so two plates of one hammered metal are hammered differently and
 each stays the same from frame to frame. Give two elements one `seed` to make
-them match; on a component's instance it seeds everything inside it.
+them match; on a component's instance it seeds everything inside it. A seed
+picks a look and nothing else: two elements given one are still two (§3.7).
 
 ### 3.4 An element with two surfaces
 
@@ -1072,6 +1073,7 @@ inside a component instance whose id is `board` the same control is
 for name in list { text { content = name } }
 for (i, name) in list { text { content = name } }   // index and item
 for i in 0 .. 8 { stack { w = 4px } }               // a range is iterable
+for row in model.rows key row.id { … }              // each repetition named
 
 if model.tab == 0 {
   text { content = "MAIN" }
@@ -1087,6 +1089,19 @@ let level = sin(t * 0.6rad) * 0.5 + 0.5
 A `for` takes a list or a range; a range is half-open and counts in whole
 steps, so `0 .. 8` is eight. The index of `for (i, x)` counts from 0. An `if`
 takes a boolean, and anything else is a mistake rather than a truthiness.
+
+Every element is identified by where it is written: its place in its block,
+the `if` arm it is in, the component instance it is inside, and for a
+repetition its place in the list. That identity is what keeps an element's
+texture variant the same from frame to frame (§3.3), and it is the `Key` every
+node the element builds carries into the display list, which is what anything
+carried from one frame to the next attaches to. So a list that reorders moves
+each repetition's identity to whichever row now sits there. `key` names each
+repetition instead, by a number, a string or a name that is its own:
+`for row in model.rows key row.id`. A row that moves then keeps its identity
+and its texture. Two repetitions with one key are reported, and the second is
+named by its place. A key does not reach a component instance's state, which
+is kept under the `id` written on it, and `id = cells[i]` is still an index.
 
 `else` continues the member the `if` began, so it follows the closing brace on
 the same line. A newline there would end the `if` and start something new,

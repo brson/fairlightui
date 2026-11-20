@@ -3168,6 +3168,7 @@ mod tests {
             border: None,
             physical: Physical::default(),
             id: None,
+            key: fairlightui_core::node::Key::ROOT,
         });
         list
     }

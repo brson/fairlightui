@@ -2138,13 +2138,17 @@ fn an_icon_draws_what_the_icon_library_draws() {
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let mut ours = scene(&doc, 0.0).display;
-        // A document seeds what it draws by where it is written, and the
-        // library has no document; the seed is not geometry.
-        for cmd in &mut ours.cmds {
-            if let fairlightui_core::display::Cmd::Path { physical, .. } = cmd {
-                physical.seed = 0;
+        // A document seeds and keys what it draws by where it is written, and
+        // the library has no document; neither is geometry.
+        let unplaced = |list: &mut fairlightui_core::display::DisplayList| {
+            for cmd in &mut list.cmds {
+                if let fairlightui_core::display::Cmd::Path { physical, key, .. } = cmd {
+                    physical.seed = 0;
+                    *key = fairlightui_core::node::Key::ROOT;
+                }
             }
-        }
+        };
+        unplaced(&mut ours);
 
         let mut b = Builder::new();
         b.build(Node::new(Style::stack().fill()), |b| {
@@ -2165,7 +2169,8 @@ fn an_icon_draws_what_the_icon_library_draws() {
         });
         let tree = b.tree();
         let solved = fairlightui_core::layout::solve(tree, fairlightui_core::geom::Size::new(100.0, 100.0), &mut FixedMetrics::default());
-        let theirs = fairlightui_core::display::flatten(tree, &solved);
+        let mut theirs = fairlightui_core::display::flatten(tree, &solved);
+        unplaced(&mut theirs);
         assert_eq!(ours.snapshot(), theirs.snapshot(), "{name}");
         assert_eq!(format!("{:?}", ours.cmds), format!("{:?}", theirs.cmds), "{name}: the geometry differs");
     }
@@ -2263,4 +2268,136 @@ fn a_written_seed_is_the_seed_and_two_instances_differ_without_one() {
     assert_ne!(s[1], s[2], "two instances drew alike");
     assert_eq!(s[3], s[4], "two instances given one seed drew differently");
     assert_ne!(s[1], s[3]);
+}
+
+// -- keys --------------------------------------------------------------------
+
+/// Every rect's key, in drawing order.
+fn keys(doc: &Document) -> Vec<fairlightui_core::node::Key> {
+    scene(doc, 0.0)
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Rect { key, .. } => Some(*key),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_command_in_every_document_has_a_key_of_its_own() {
+    let mut docs: Vec<Document> = SHEETS
+        .iter()
+        .chain(std::iter::once(&SHOWCASE))
+        .map(|p| open(p))
+        .collect();
+    docs.push(open("compressor.fui"));
+    for doc in &docs {
+        let list = scene(doc, 0.0).display;
+        let mut k: Vec<_> = list.cmds.iter().filter_map(|c| c.key()).collect();
+        let n = k.len();
+        k.sort();
+        k.dedup();
+        assert_eq!(k.len(), n, "two commands of one document share a key");
+        let again: Vec<_> = scene(doc, 0.0).display.cmds.iter().filter_map(|c| c.key()).collect();
+        let first: Vec<_> = list.cmds.iter().filter_map(|c| c.key()).collect();
+        assert_eq!(again, first, "a second frame keyed differently");
+    }
+}
+
+#[test]
+fn a_key_survives_what_appears_before_it() {
+    let mut doc = Document::parse(
+        "t.fui",
+        "model { open = false }\n\
+         scene { size = (100px, 40px)\n\
+           row { pin = 0px\n\
+             if model.open { stack { w = 20px; finish = theme.bg_panel } }\n\
+             stack { w = 20px; finish = theme.bg_inset }\n\
+           } }",
+    )
+    .unwrap();
+    let closed = keys(&doc);
+    doc.model.set("open", Value::Bool(true));
+    let open = keys(&doc);
+    assert_eq!(open[1], closed[0]);
+}
+
+#[test]
+fn two_elements_given_one_seed_match_but_are_still_two() {
+    // A written seed restarts the texture's variant and leaves identity alone,
+    // or two plates that are meant to look alike would animate as one.
+    let doc = Document::parse(
+        "t.fui",
+        "use \"../../uilib/panel.fui\" as lib_panel\n\
+         scene { size = (100px, 40px)\n\
+           row { pin = 0px\n\
+             lib_panel { w = 20px; seed = 3 }\n\
+             lib_panel { w = 20px; seed = 3 }\n\
+           } }",
+    )
+    .unwrap();
+    let s = seeds(&doc);
+    let k = keys(&doc);
+    assert_eq!(s[0], s[1]);
+    assert_ne!(k[0], k[1]);
+}
+
+/// A row of plates over `model.rows`, keyed by `id` when `keyed`.
+fn rows(keyed: bool) -> Document {
+    let key = if keyed { " key r.id" } else { "" };
+    Document::parse(
+        "t.fui",
+        &format!(
+            "model {{ rows = [{{ id = \"kick\" }}, {{ id = \"snare\" }}, {{ id = \"hat\" }}] }}\n\
+             scene {{ size = (100px, 40px)\n\
+               row {{ pin = 0px\n\
+                 for r in model.rows{key} {{ stack {{ w = 20px; finish = theme.bg_panel }} }}\n\
+               }} }}"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The same rows as [`rows`] with the first two swapped.
+fn swap(doc: &mut Document) {
+    let row = |id: &'static str| Value::Record(std::sync::Arc::from(vec![("id".to_string(), Value::Str(id.into()))]));
+    doc.model.set("rows", Value::List(vec![row("snare"), row("kick"), row("hat")].into()));
+}
+
+#[test]
+fn a_keyed_repetition_keeps_its_key_and_its_seed_when_the_list_moves() {
+    let mut doc = rows(true);
+    let (k, s) = (keys(&doc), seeds(&doc));
+    swap(&mut doc);
+    let (k2, s2) = (keys(&doc), seeds(&doc));
+    assert_eq!((k2[0], k2[1], k2[2]), (k[1], k[0], k[2]), "the keys did not follow the rows");
+    assert_eq!((s2[0], s2[1], s2[2]), (s[1], s[0], s[2]), "the textures did not follow the rows");
+}
+
+#[test]
+fn an_unkeyed_repetition_is_where_it_is_in_the_list() {
+    let mut doc = rows(false);
+    let k = keys(&doc);
+    swap(&mut doc);
+    assert_eq!(keys(&doc), k);
+}
+
+#[test]
+fn a_key_taken_twice_or_that_is_not_a_key_is_reported() {
+    let w = warnings(
+        "scene { size = (100px, 40px)\n\
+           row { pin = 0px\n\
+             for x in [1, 2, 1] key x { stack { w = 10px; finish = theme.bg_panel } }\n\
+           } }",
+    );
+    assert!(w.contains("two repetitions have the key `1`"), "{w}");
+    let w = warnings(
+        "scene { size = (100px, 40px)\n\
+           row { pin = 0px\n\
+             for x in [[1], [2]] key x { stack { w = 10px; finish = theme.bg_panel } }\n\
+           } }",
+    );
+    assert!(w.contains("a `for` key is a number, a string or a name"), "{w}");
 }

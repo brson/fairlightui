@@ -3588,7 +3588,42 @@ a stray window event no longer rebuilds it by accident.
 Not done: `fairlightui-baseview` still builds on every draw, and the glyph
 atlas is still made per compose even when the fit has not changed.
 
-## What stands between this and a plugin
+## Every node has a key, and a `for` may name its repetitions
+
+Before an animation can carry anything from one frame to the next it needs to
+know that a node in this frame is the one from the last, and only controls
+could say: an `Id` is chosen by its author and means "this can be pressed".
+Every drawing command now carries a `Key` (`fairlightui_core::node::Key`),
+which means only "this one", and scene files are at version 14 for it.
+
+The `Builder` gives every node a key it was not given. Inside
+`Builder::keyed(base, …)` nodes step from `base` in the order they are built;
+outside one, from the parent's key and the child's place among its siblings,
+which is all a tree built in Rust has to go on.
+
+A document already had the better answer, and it was the texture seed: the
+path an element's seed came from is stepped by its place in its block, its
+`if` arm, its component instance and its `for` repetition, which is exactly
+"which element is this". So `Env::path` became a `Path { key, seed }`, stepped
+together, and each element builds inside `keyed(path.key)`. The two halves
+differ only where a written `seed` restarts the seed: two elements given one
+are meant to look alike, which for an identity would make them one. With no
+`seed` written the halves are equal, so the default seed is the number it
+always was and no snapshot moved.
+
+`for row in model.rows key row.id` steps the path by the key's value -- a
+number, a string, a boolean or a name, with the kind part of it -- rather than
+the index, so a row that moves keeps its key and also its texture variant,
+which used to jump to whichever row took its place. A key taken twice, or one
+that is not one of those kinds, is reported and that repetition is named by its
+place. `fairlightui-mode.el` highlights `key` only after a `for`, since it is
+an ordinary name everywhere else.
+
+What a key does not do: reach a component instance's state, which is kept
+under the instance's written `id` (the item under "Post-MVP"). And a `let`
+still counts as a place in its block, so adding one while editing moves the
+key and the seed of every element after it, as it always moved the seed.
+
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still
 depends on Slint, as far as this repo knows; nothing that ships runs on
@@ -3643,8 +3678,11 @@ The language, once something asks:
   but an unclosed brace or a member that will not read still refuses the whole
   file and the viewer keeps the last good frame. bcts's bracer and
   `split_lines` already recover; `parse.rs` reads neither.
-- **Keys for `for`.** Index paths move an instance's state to its neighbour
-  when a list reorders; `for c in cells key c.id` before that bites.
+- **A `for` key that reaches component state.** `for c in cells key c.id`
+  names a repetition's nodes and texture, but an instance inside one keeps its
+  state under the `id` written on it, and an id indexes only by number, so
+  `id = cells[i]` still moves state to its neighbour when the list reorders.
+  An id indexed by the key (`cells[c.id]`) would close it.
 - **One salsa database across reloads**, so editing a component's body does not
   re-check its users unless its interface changed. `parse` builds a fresh
   database per call; parsing the nonogram costs 0.6ms in release against a

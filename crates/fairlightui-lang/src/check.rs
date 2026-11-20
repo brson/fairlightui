@@ -868,7 +868,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 items(scope, then, parent, out);
                 items(scope, otherwise, parent, out);
             }
-            Item::For { index, binding, seq, body, .. } => {
+            Item::For { index, binding, seq, key, body, .. } => {
                 let each = match synth(scope, seq, out) {
                     Ty::List(t) => *t,
                     Ty::Range => Ty::num(Unit::None),
@@ -879,6 +879,9 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                     scope.push(i, Ty::num(Unit::None));
                 }
                 scope.push(binding, each);
+                if let Some(k) = key {
+                    synth(scope, k, out);
+                }
                 items(scope, body, parent, out);
                 scope.truncate(inner);
             }

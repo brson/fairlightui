@@ -5,6 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fairlightui_core::color::Color;
+use fairlightui_core::node::Key;
+use fairlightui_core::texture::SEED_MASK;
 use fairlightui_core::text::Str;
 
 use crate::ast::{Expr, ExprKind};
@@ -82,19 +84,44 @@ pub struct Env<'a> {
     /// scope made from this one, so a host can tell a frame that moves with
     /// the clock from one that will look the same until something changes.
     pub clock_read: Rc<Cell<bool>>,
-    /// Where in the document this is: every item index, `for` repetition,
-    /// `if` arm and component instance on the way here, hashed. An element
-    /// takes its texture seed from it, so the seed is the same every frame
-    /// and two elements are different places.
-    pub path: u64,
+    /// Where in the document this is. See [`Path`].
+    pub path: Path,
 }
 
-/// One more step along a [`Env::path`]: splitmix64's finaliser over the two.
-pub fn step(path: u64, n: u64) -> u64 {
-    let mut z = path ^ n.wrapping_add(0x9e37_79b9_7f4a_7c15).wrapping_add(path << 6).wrapping_add(path >> 2);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
+/// Where in a document an element is: every item index, `for` repetition,
+/// `if` arm and component instance on the way to it, hashed, twice over.
+///
+/// `key` is which element this is, from frame to frame, and becomes the
+/// [`Key`] of every node it builds. `seed` picks its texture's variant. The
+/// two take every step together and are equal until a written `seed`
+/// restarts `seed` alone: two elements given one seed are meant to match,
+/// which for a texture is the point and for an identity would make two
+/// elements one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Path {
+    pub key: Key,
+    pub seed: Key,
+}
+
+/// Where a written `seed` restarts a path's seed from.
+const SEED_ROOT: Key = Key(0x5eed);
+
+impl Path {
+    /// The `n`th place under this one.
+    pub fn then(self, n: u64) -> Path {
+        Path { key: self.key.then(n), seed: self.seed.then(n) }
+    }
+
+    /// The same place, its seed restarted from a written `seed`.
+    pub fn reseeded(self, seed: u64) -> Path {
+        Path { key: self.key, seed: SEED_ROOT.then(seed) }
+    }
+
+    /// The seed as a texture seed.
+    pub fn texture_seed(self) -> u32 {
+        let s = self.seed.0;
+        (s ^ (s >> 32)) as u32 & SEED_MASK
+    }
 }
 
 /// Where a component instance keeps its state and its ids.
@@ -172,7 +199,7 @@ impl<'a> Env<'a> {
             theme: Rc::default(),
             shared: Rc::default(),
             clock_read: Rc::default(),
-            path: 0,
+            path: Path::default(),
         }
     }
 

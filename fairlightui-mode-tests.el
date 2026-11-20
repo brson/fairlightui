@@ -80,6 +80,12 @@
     (dolist (w '("and" "or" "not"))
       (should (eq (fui--face-of src w) 'font-lock-keyword-face)))))
 
+(ert-deftest fui-a-for-key-is-a-keyword-and-a-field-named-key-is-not ()
+  (should (eq (fui--face-of "for row in model.rows key row.id {\n" "key")
+              'font-lock-keyword-face))
+  (should-not (eq (fui--face-of "let r = { key = 1 }\n" "key")
+                  'font-lock-keyword-face)))
+
 (ert-deftest fui-snake-case-materials-are-constants ()
   (let ((src "stack { finish = { material = anodised_aluminium } }\n"))
     (should (eq (fui--face-of src "anodised_aluminium") 'font-lock-constant-face))))

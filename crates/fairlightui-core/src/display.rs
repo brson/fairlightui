@@ -38,7 +38,7 @@ use crate::color::{Brush, Color};
 use crate::finish::Finish;
 use crate::geom::{Corners, Rect, Size};
 use crate::layout::Layout;
-use crate::node::{Border, Column, Id, Node, NodeId, Paint, PathCmd, Stroke, Tree};
+use crate::node::{Border, Column, Id, Key, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
 use crate::relief::{Axis, Profile, Relief};
@@ -114,6 +114,8 @@ pub enum Cmd {
         border: Option<Border>,
         physical: Physical,
         id: Option<Id>,
+        /// Which node drew this; see [`Key`].
+        key: Key,
     },
     Text {
         rect: Rect,
@@ -121,6 +123,8 @@ pub enum Cmd {
         finish: Finish,
         physical: Physical,
         id: Option<Id>,
+        /// Which node drew this; see [`Key`].
+        key: Key,
     },
     Path {
         rect: Rect,
@@ -129,6 +133,8 @@ pub enum Cmd {
         stroke: Option<Stroke>,
         physical: Physical,
         id: Option<Id>,
+        /// Which node drew this; see [`Key`].
+        key: Key,
     },
     /// A column series, still as data.
     ///
@@ -146,6 +152,8 @@ pub enum Cmd {
         finish: Finish,
         physical: Physical,
         id: Option<Id>,
+        /// Which node drew this; see [`Key`].
+        key: Key,
     },
     PushClip(Rect),
     PopClip,
@@ -169,6 +177,17 @@ impl Cmd {
             | Cmd::Text { id, .. }
             | Cmd::Path { id, .. }
             | Cmd::Columns { id, .. } => *id,
+            Cmd::PushClip(_) | Cmd::PopClip => None,
+        }
+    }
+
+    /// Which node drew this, or `None` for clip markers.
+    pub fn key(&self) -> Option<Key> {
+        match self {
+            Cmd::Rect { key, .. }
+            | Cmd::Text { key, .. }
+            | Cmd::Path { key, .. }
+            | Cmd::Columns { key, .. } => Some(*key),
             Cmd::PushClip(_) | Cmd::PopClip => None,
         }
     }
@@ -368,7 +387,7 @@ impl DisplayList {
                 Cmd::PopClip => {
                     let _ = writeln!(s, "{pad}end-clip");
                 }
-                Cmd::Rect { rect, radius, finish, border, physical, id } => {
+                Cmd::Rect { rect, radius, finish, border, physical, id, .. } => {
                     let _ = write!(s, "{pad}rect {} {}", rect_str(rect), finish_str(finish));
                     if !radius.is_zero() {
                         let _ = write!(s, " r={}", corners_str(radius));
@@ -378,7 +397,7 @@ impl DisplayList {
                     }
                     let _ = writeln!(s, "{}{}", phys_str(physical), id_str(id));
                 }
-                Cmd::Text { rect, spec, finish, physical, id } => {
+                Cmd::Text { rect, spec, finish, physical, id, .. } => {
                     let _ = writeln!(
                         s,
                         "{pad}text {} {:?} size={} w={}{} {}{}{}",
@@ -396,7 +415,7 @@ impl DisplayList {
                         id_str(id)
                     );
                 }
-                Cmd::Columns { rect, values, finish, physical, id } => {
+                Cmd::Columns { rect, values, finish, physical, id, .. } => {
                     // The series as data, plus how many it resolves to here.
                     // Printing the expanded rects instead would bury a frame's
                     // real content under 800 near-identical lines.
@@ -411,7 +430,7 @@ impl DisplayList {
                         id_str(id)
                     );
                 }
-                Cmd::Path { rect, cmds, fill, stroke, physical, id } => {
+                Cmd::Path { rect, cmds, fill, stroke, physical, id, .. } => {
                     let _ = write!(s, "{pad}path {} segs={}", rect_str(rect), cmds.len());
                     if let Some(b) = fill {
                         let _ = write!(s, " fill={}", finish_str(b));
@@ -608,6 +627,7 @@ fn emit(
 }
 
 fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList) {
+    let key = node.key.expect("a flattened node was built, and building keys it");
     match &node.paint {
         Paint::None => {}
         Paint::Fill { finish, radius, border } => {
@@ -620,6 +640,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     border: *border,
                     physical,
                     id: node.id,
+                    key,
                 });
             }
         }
@@ -631,6 +652,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     finish: *finish,
                     physical,
                     id: node.id,
+                    key,
                 });
             }
         }
@@ -645,6 +667,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     stroke,
                     physical,
                     id: node.id,
+                    key,
                 });
             }
         }
@@ -656,6 +679,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, out: &mut DisplayList
                     finish: *finish,
                     physical,
                     id: node.id,
+                    key,
                 });
             }
         }

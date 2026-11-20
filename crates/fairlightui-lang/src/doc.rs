@@ -19,7 +19,7 @@ use fairlightui_core::ui::Action;
 use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
-use crate::env::{Env, Instance, Model, Slot, eval, step as path_step};
+use crate::env::{Env, Instance, Model, Slot, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props};
@@ -789,6 +789,22 @@ impl Document {
         Ok(fairlightui_io::Scene::new(list, self.materials.clone(), lighting))
     }
 
+    /// What a `for`'s `key` names one repetition as, refused if an earlier
+    /// repetition of the same `for` (whose keys are `seen`) took it.
+    fn repetition_key(&self, k: &ast::Expr, env: &Env<'_>, seen: &[u64]) -> Result<u64, Diag> {
+        let v = eval(k, env)?;
+        let h = v.identity().ok_or_else(|| {
+            Diag::new(k.span, format!("a `for` key is a number, a string or a name, and this is {}", v.described()))
+                .about("not a key")
+        })?;
+        if seen.contains(&h) {
+            return Err(Diag::new(k.span, format!("two repetitions have the key `{}`", v.display()))
+                .about("a key taken twice")
+                .note("a key says which repetition is which, so each needs its own"));
+        }
+        Ok(h)
+    }
+
     /// Interactivity follows from bindability.
     ///
     /// A registry widget declares its own `Actions` -- the Rust `knob` is
@@ -830,7 +846,7 @@ impl Document {
             // Each item is a step along the path by its place in the block,
             // so an element is identified by where it is written rather than
             // by what was built before it, which a model change can alter.
-            let here = path_step(base, k as u64);
+            let here = base.then(k as u64);
             env.path = here;
             match item {
                 ast::Item::Let(name, e) => match eval(e, env) {
@@ -850,13 +866,13 @@ impl Document {
                         })
                     }) {
                         Ok(taken) => {
-                            env.path = path_step(here, taken as u64);
+                            env.path = here.then(taken as u64);
                             self.items(if taken { then } else { otherwise }, b, env)
                         }
                         Err(d) => self.damaged(d, "drawing neither arm"),
                     }
                 }
-                ast::Item::For { index, binding, seq, body, span } => {
+                ast::Item::For { index, binding, seq, key, body, span } => {
                     let each = eval(seq, env).and_then(|s| match &s {
                         Value::List(xs) => Ok(xs.to_vec()),
                         // A range is iterable, which is what `for i in 0 .. 8`
@@ -872,13 +888,29 @@ impl Document {
                     match each {
                         Err(d) => self.damaged(d, "drawing no repetitions"),
                         Ok(items) => {
+                            let mut seen = Vec::new();
                             for (i, v) in items.into_iter().enumerate() {
                                 let inner = env.mark();
                                 if let Some(ix) = index {
                                     env.push(ix, Value::num(i as f32));
                                 }
                                 env.push(binding, v);
-                                env.path = path_step(here, i as u64);
+                                // A repetition is where it is in the list,
+                                // unless it says what it is.
+                                let step = match key {
+                                    None => i as u64,
+                                    Some(k) => match self.repetition_key(k, env, &seen) {
+                                        Ok(h) => {
+                                            seen.push(h);
+                                            h
+                                        }
+                                        Err(d) => {
+                                            self.damaged(d, "keying it by its place instead");
+                                            i as u64
+                                        }
+                                    },
+                                };
+                                env.path = here.then(step);
                                 self.items(body, b, env);
                                 env.truncate(inner);
                             }
@@ -974,11 +1006,15 @@ impl Document {
         // What is inside it steps on from the same place, so a `seed` gives a
         // whole subtree its variants and two elements given one seed match.
         let (seed, base) = match props.opt_ratio(Prop::Seed) {
-            Some(s) => (s.max(0.0) as u32 & SEED_MASK, path_step(SEED_ROOT, s.max(0.0) as u64)),
-            None => (fold_path(env.path), env.path),
+            Some(s) => (s.max(0.0) as u32 & SEED_MASK, env.path.reseeded(s.max(0.0) as u64)),
+            None => (env.path.texture_seed(), env.path),
         };
         env.path = base;
         let outer = b.set_seed(Some(seed));
+        // And which element it is: every node it builds is keyed from where
+        // it is written, so one an `if` before it adds or removes does not
+        // move it.
+        let key = base.key;
 
         let instance = env.instance.prefix.clone();
         let cell = RefCell::new(env);
@@ -987,7 +1023,7 @@ impl Document {
             self.items(&e.body, b, &mut env);
             Ok(())
         };
-        let out = ctor(b, &props, &bound, &mut kids);
+        let out = b.keyed(key, |b| ctor(b, &props, &bound, &mut kids));
         b.set_seed(outer);
         cell.into_inner().truncate(scope);
 
@@ -1133,16 +1169,16 @@ impl Document {
         }
         // The component's own elements and the caller's body inside it each
         // step on from the instance's place, or from its `seed`, apart.
-        let base = seed.map_or(env.path, |s| path_step(SEED_ROOT, s));
+        let base = seed.map_or(env.path, |s| env.path.reseeded(s));
         let mut caller = env.clone();
-        caller.path = path_step(base, 2);
+        caller.path = base.then(2);
         let mut inner = env.instance(Instance {
             prefix,
             slots: Some(slots),
             module: m,
             children: Some((&e.body, caller)),
         });
-        inner.path = path_step(base, 1);
+        inner.path = base.then(1);
 
         let was = self.current.replace(m);
         let first = b.tree().len();
@@ -2029,14 +2065,6 @@ fn pattern_of(v: &Value, span: Span) -> Result<Pattern, Diag> {
         _ => Err(Diag::new(span, "`texture` is `none`, `noise`, `streaks`, `dimples` or `pebbles`")
             .about("not a pattern")),
     }
-}
-
-/// Where a written `seed` starts a path from, rather than where it is.
-const SEED_ROOT: u64 = 0x5eed;
-
-/// A path as a texture seed.
-fn fold_path(path: u64) -> u32 {
-    (path ^ (path >> 32)) as u32 & SEED_MASK
 }
 
 /// The complaint for a name a material does not have.

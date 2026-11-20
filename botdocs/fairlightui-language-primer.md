@@ -929,6 +929,7 @@ default. The last five are accessibility vocabulary that no component in
 for name in list { text { content = name } }
 for (i, name) in list { text { content = name } }   // index and item
 for i in 0 .. 8 { stack { w = 4px } }               // a range, half-open
+for row in model.rows key row.id { … }              // each repetition named
 
 if model.tab == 0 {
   text { content = "MAIN" }
@@ -943,6 +944,12 @@ let level = sin(t * 0.6rad) * 0.5 + 0.5
 
 `else` continues the member the `if` began, so it follows the closing brace on
 the same line: a newline there would end the `if` and start something new.
+
+A repetition is identified by its place in the list unless `key` names it by
+something of its own -- a number, a string or a name -- so a row that moves
+keeps its texture variant and its identity from frame to frame. Every element
+is otherwise identified by where it is written, which an `if` before it does
+not change.
 
 `let` is not a variable: there is no assignment, and the binding is
 re-evaluated every frame like everything else, which is why `let level`
@@ -1308,9 +1315,10 @@ Rust, computed into the model -- by the host, or by a component's controller
 (§13) -- before the document sees it.
 
 Components are files and only files: there is no way to define a small one
-inside the document that uses it. A `for` has no keys, so an instance's id and
-state follow its index, and a list that reorders moves state between the
-instances it builds. Material names are not namespaced, so two components
+inside the document that uses it. A `for`'s `key` names its repetitions but
+not the state of a component instance inside one, which is kept under its
+`id`: `id = cells[i]` follows the index, so a list that reorders moves state
+between the instances it builds. Material names are not namespaced, so two components
 cannot both define one. What else is not done yet is listed at the end of
 `botdocs/fairlightui-progress.md`.
 

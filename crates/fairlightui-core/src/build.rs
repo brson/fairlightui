@@ -1,6 +1,6 @@
 //! Builds a frame's [`Tree`], reusing its allocation between frames.
 
-use crate::node::{Entry, Node, NodeId, Tree};
+use crate::node::{Entry, Key, Node, NodeId, Tree};
 
 /// Constructs a scene tree depth-first.
 ///
@@ -11,9 +11,14 @@ use crate::node::{Entry, Node, NodeId, Tree};
 pub struct Builder {
     tree: Tree,
     stack: Vec<NodeId>,
+    /// How many children each open node on `stack` has so far.
+    kids: Vec<u64>,
     /// Given to every node built without a seed of its own; see
     /// [`Builder::set_seed`].
     seed: Option<u32>,
+    /// What keys a node built without a key of its own, and how many it has
+    /// keyed so far; see [`Builder::keyed`].
+    scope: Option<(Key, u64)>,
 }
 
 impl Builder {
@@ -25,12 +30,16 @@ impl Builder {
     pub fn build(&mut self, root: Node, f: impl FnOnce(&mut Builder)) -> &Tree {
         self.tree.clear();
         self.stack.clear();
+        self.kids.clear();
+        self.scope = None;
 
-        let id = self.alloc(root);
+        let id = self.alloc(root, Key::ROOT);
         self.tree.root = Some(id);
         self.stack.push(id);
+        self.kids.push(0);
         f(self);
         self.stack.pop();
+        self.kids.pop();
 
         debug_assert!(self.stack.is_empty(), "unbalanced Builder::child calls");
         &self.tree
@@ -43,6 +52,20 @@ impl Builder {
     /// that the nodes do not: a document knows where each element is in it.
     pub fn set_seed(&mut self, seed: Option<u32>) -> Option<u32> {
         std::mem::replace(&mut self.seed, seed)
+    }
+
+    /// Build inside `f` with every node that has no key of its own keyed from
+    /// `base`, in the order they are built, and return what `f` did.
+    ///
+    /// For a builder that knows where a node comes from better than its
+    /// place among its siblings: a document element is where it is written,
+    /// and the `if` before it does not move it. Nested, the inner `base` keys
+    /// what is built inside it and the outer one carries on afterwards.
+    pub fn keyed<R>(&mut self, base: Key, f: impl FnOnce(&mut Builder) -> R) -> R {
+        let outer = self.scope.replace((base, 0));
+        let r = f(self);
+        self.scope = outer;
+        r
     }
 
     /// The tree built by the last call to [`Builder::build`].
@@ -61,18 +84,22 @@ impl Builder {
 
     /// Append a node with no children.
     pub fn leaf(&mut self, node: Node) -> NodeId {
-        let id = self.alloc(node);
+        let key = self.next_key();
+        let id = self.alloc(node, key);
         self.attach(id);
         id
     }
 
     /// Append a node and build its children inside `f`.
     pub fn child(&mut self, node: Node, f: impl FnOnce(&mut Builder)) -> NodeId {
-        let id = self.alloc(node);
+        let key = self.next_key();
+        let id = self.alloc(node, key);
         self.attach(id);
         self.stack.push(id);
+        self.kids.push(0);
         f(self);
         self.stack.pop();
+        self.kids.pop();
         id
     }
 
@@ -84,9 +111,31 @@ impl Builder {
         }
     }
 
-    fn alloc(&mut self, mut node: Node) -> NodeId {
+    /// The key for the next node attached to the open parent, if it brings
+    /// none of its own: the next from the keyed scope, or else the parent's
+    /// key stepped by the child's place.
+    fn next_key(&mut self) -> Key {
+        let n = self.kids.last_mut().expect("Builder::leaf called outside build");
+        let place = *n;
+        *n += 1;
+        match &mut self.scope {
+            Some((base, built)) => {
+                *built += 1;
+                base.then(*built - 1)
+            }
+            None => {
+                let parent = *self.stack.last().expect("Builder::leaf called outside build");
+                self.tree.node(parent).key.expect("every built node is keyed").then(place)
+            }
+        }
+    }
+
+    fn alloc(&mut self, mut node: Node, key: Key) -> NodeId {
         if node.seed.is_none() {
             node.seed = self.seed;
+        }
+        if node.key.is_none() {
+            node.key = Some(key);
         }
         let id = NodeId(self.tree.entries.len() as u32);
         self.tree.entries.push(Entry {
@@ -134,6 +183,73 @@ mod tests {
         assert_eq!(seeds[..3], [0, 9, 4]);
         // With neither, the id's.
         assert_ne!(seeds[3], 0);
+    }
+
+    /// Every node's key, in the order they were built.
+    fn keys(tree: &Tree) -> Vec<Key> {
+        (0..tree.len() as u32).map(|i| tree.node(NodeId(i)).key.expect("built")).collect()
+    }
+
+    #[test]
+    fn every_node_is_keyed_and_no_two_alike() {
+        let mut b = Builder::new();
+        let tree = b.build(n(), |b| {
+            b.child(n(), |b| {
+                b.leaf(n());
+                b.leaf(n());
+            });
+            b.child(n(), |b| {
+                b.leaf(n());
+            });
+        });
+        let k = keys(tree);
+        let mut unique = k.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), k.len(), "{k:?}");
+        assert_eq!(k, keys(b.build(n(), |b| {
+            b.child(n(), |b| {
+                b.leaf(n());
+                b.leaf(n());
+            });
+            b.child(n(), |b| {
+                b.leaf(n());
+            });
+        })), "the same tree again is keyed the same");
+    }
+
+    #[test]
+    fn a_keyed_scope_holds_a_node_still_when_a_sibling_comes_and_goes() {
+        // Keyed by place among siblings, a node moves when one appears before
+        // it; keyed by where it comes from, it does not.
+        let build = |b: &mut Builder, extra: bool| {
+            let tree = b.build(n(), |b| {
+                if extra {
+                    b.keyed(Key(7), |b| b.leaf(n()));
+                }
+                b.keyed(Key(8), |b| {
+                    b.child(n(), |b| {
+                        b.leaf(n());
+                    });
+                });
+            });
+            keys(tree)[1..].to_vec()
+        };
+        let mut b = Builder::new();
+        let without = build(&mut b, false);
+        let with = build(&mut b, true);
+        assert_eq!(without[..], with[1..]);
+        // Inside a scope, nodes step from its base in the order built.
+        assert_eq!(without, vec![Key(8).then(0), Key(8).then(1)]);
+    }
+
+    #[test]
+    fn a_node_keeps_a_key_it_was_given() {
+        let mut b = Builder::new();
+        let tree = b.build(n(), |b| {
+            b.leaf(Node { key: Some(Key(42)), ..n() });
+        });
+        assert_eq!(keys(tree)[1], Key(42));
     }
 
     #[test]
