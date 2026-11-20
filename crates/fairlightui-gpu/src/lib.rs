@@ -1185,10 +1185,28 @@ fn radius_array(c: Corners) -> [f32; 4] {
     [c.tl, c.tr, c.br, c.bl]
 }
 
+/// Where a frame's time went on the way to the GPU, summed over every frame
+/// rendered since it was last taken. See [`Renderer::measure`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Timing {
+    /// Frames rendered, counting a scene and a sidebar drawn over it as two.
+    pub frames: u32,
+    /// Building the rect instances and writing them and the globals.
+    pub instances: std::time::Duration,
+    /// Glyph, stroke, fill and column geometry, built and written.
+    pub geometry: std::time::Duration,
+    /// Recording the passes and submitting them.
+    pub encode: std::time::Duration,
+    /// From submitting to the GPU having finished, waited for.
+    pub gpu: std::time::Duration,
+}
+
 /// A GPU device plus the pipelines, reusable across frames and targets.
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Summed while measuring; see [`Renderer::measure`].
+    timing: Option<Timing>,
     globals: wgpu::Buffer,
     instances: wgpu::Buffer,
     instance_capacity: u64,
@@ -2049,6 +2067,7 @@ impl Renderer {
             std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout);
 
         Renderer {
+            timing: None,
             targets: Vec::new(),
             device,
             queue,
@@ -2365,6 +2384,21 @@ impl Renderer {
         self.render_composed(frame, target, format, width, height, Compose::Over);
     }
 
+    /// Time every frame from now on, or stop.
+    ///
+    /// For finding where a frame goes, not for running: the GPU's share is
+    /// measured by waiting for it after each submit, which stops the CPU from
+    /// recording the next frame while the GPU draws this one. Every backend
+    /// can do that, where timestamp queries are an optional feature.
+    pub fn measure(&mut self, on: bool) {
+        self.timing = on.then(Timing::default);
+    }
+
+    /// What has been measured since the last call, and start again.
+    pub fn take_timing(&mut self) -> Option<Timing> {
+        self.timing.as_mut().map(std::mem::take)
+    }
+
     fn render_composed(
         &mut self,
         frame: &Frame<'_>,
@@ -2374,10 +2408,13 @@ impl Renderer {
         height: u32,
         compose: Compose,
     ) {
+        let began = std::time::Instant::now();
         let mut layers = Layers::new(frame.materials, frame.display.scale);
         let (count, columns) = self.upload(frame, width, height, &mut layers);
+        let instanced = std::time::Instant::now();
         let (glyph_count, stroke_count, fill_count, curve_bind) =
             self.upload_geometry(frame, &columns, &mut layers);
+        let shaped = std::time::Instant::now();
         let rect_curves = curve_bind.as_ref().unwrap_or(&self.curve_stub);
         if !layers.slots.is_empty() {
             self.queue.write_buffer(&self.layers, 0, bytemuck::cast_slice(&layers.slots));
@@ -2769,7 +2806,18 @@ impl Renderer {
             pass.draw(0..3, 0..1);
         }
 
-        self.queue.submit(Some(enc.finish()));
+        let index = self.queue.submit(Some(enc.finish()));
+        if let Some(t) = &mut self.timing {
+            let submitted = std::time::Instant::now();
+            self.device
+                .poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None })
+                .expect("poll");
+            t.frames += 1;
+            t.instances += instanced - began;
+            t.geometry += shaped - instanced;
+            t.encode += submitted - shaped;
+            t.gpu += submitted.elapsed();
+        }
     }
 
     /// Render to an offscreen texture and read it back as 8-bit sRGB.

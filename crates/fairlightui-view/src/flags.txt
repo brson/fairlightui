@@ -27,4 +27,6 @@
                     (default FAIRLIGHTUI_DISPLAY)
   --display list    list the displays and exit ("?" does the same)
   --frames N        exit cleanly after N frames
+  --timing          every two seconds, say where the frames' time went, stage
+                    by stage; waits for the GPU after each frame to measure it
   -h, --help        this message

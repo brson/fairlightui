@@ -32,6 +32,13 @@ fn a_flag_without_its_value_is_refused_rather_than_skipped() {
 }
 
 #[test]
+fn timing_is_a_flag_and_off_unless_asked() {
+    assert!(!args(&["panel.fui"]).timing);
+    assert!(args(&["panel.fui", "--timing"]).timing);
+    assert!(fairlightui_view::FLAGS.contains("--timing"), "and `--help` says so");
+}
+
+#[test]
 fn a_value_that_does_not_read_is_refused_and_one_out_of_range_ignored() {
     let e = try_args(&["--zoom", "big"]).expect_err("a zoom that is not a number");
     assert!(e.contains("`big` is not one"), "{e}");

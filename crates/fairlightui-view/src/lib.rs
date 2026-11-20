@@ -40,7 +40,7 @@ pub mod compressor;
 pub mod document;
 pub mod inspector;
 pub mod sidebar;
-mod text;
+pub mod text;
 
 use crate::inspector::{Inspector, RigFlags};
 use fairlightui_core::color::Color;
@@ -233,6 +233,11 @@ pub struct Args {
     /// `--pixels`: draw the scene at 1:1 and enlarge it, nearest-neighbour,
     /// rather than drawing it again at the zoom. See [`Placement`].
     pub pixels: bool,
+    /// `--timing`: say where the frames' time goes, every two seconds.
+    ///
+    /// Waits for the GPU after every frame to measure it, so the frames it
+    /// times are not the frames it would draw; see `Renderer::measure`.
+    pub timing: bool,
     /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
     ///
     /// With `--layers`, the reason a look dialled in by hand is reproducible:
@@ -271,6 +276,7 @@ impl Default for Args {
             layers: None,
             rig: None,
             pixels: false,
+            timing: false,
             ui_scale: inspector::DEFAULT_UI_SCALE,
             scheme: None,
         }
@@ -327,6 +333,7 @@ impl Args {
                 "--png" => a.png = Some(value(&arg, &mut it)?),
                 "--dump" => a.dump = Some(value(&arg, &mut it)?),
                 "--check" => a.check = true,
+                "--timing" => a.timing = true,
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,
                 "--pixels" => a.pixels = true,
@@ -802,6 +809,9 @@ mod window {
         animator: fairlightui_core::motion::Animator,
         /// The same, for the sidebar, whose switches spring as a scene's do.
         chrome_animator: fairlightui_core::motion::Animator,
+        /// Where the frames' time went since it was last said; see
+        /// `Args::timing`.
+        stages: Stages,
         drawn: u32,
         /// The wait the application last asked for, for a timed wake that
         /// found nothing new and has to be put back.
@@ -837,6 +847,74 @@ mod window {
         /// What the window system last asked for, kept so that choosing
         /// SYSTEM again has something to go back to.
         system: Option<winit::window::Theme>,
+    }
+
+    /// The host's half of where a frame goes, summed; the renderer keeps the
+    /// rest. Every stage is per frame drawn except `build`, which is per
+    /// scene built, since most frames build nothing.
+    struct Stages {
+        since: std::time::Instant,
+        frames: u32,
+        built: u32,
+        build: std::time::Duration,
+        sidebar: std::time::Duration,
+        animate: std::time::Duration,
+        fit: std::time::Duration,
+        atlas: std::time::Duration,
+        /// Waiting for the swapchain to hand over an image, which is where
+        /// vsync shows up.
+        acquire: std::time::Duration,
+    }
+
+    impl Stages {
+        fn new() -> Self {
+            Stages {
+                since: std::time::Instant::now(),
+                frames: 0,
+                built: 0,
+                build: Default::default(),
+                sidebar: Default::default(),
+                animate: Default::default(),
+                fit: Default::default(),
+                atlas: Default::default(),
+                acquire: Default::default(),
+            }
+        }
+
+        /// Whether two seconds of frames are in.
+        fn due(&self) -> bool {
+            self.frames > 0 && self.since.elapsed().as_secs_f64() >= 2.0
+        }
+
+        /// What the frames since the last report cost, stage by stage, and
+        /// start again.
+        fn report(&mut self, gpu: Option<fairlightui_gpu::Timing>) -> String {
+            let secs = self.since.elapsed().as_secs_f64();
+            let ms = |d: std::time::Duration, n: u32| d.as_secs_f64() * 1000.0 / f64::from(n.max(1));
+            let n = self.frames;
+            let mut out = format!(
+                "timing: {n} frames in {secs:.1}s, {} built, ms per frame\n  build     {:7.3}  per scene built\n",
+                self.built,
+                ms(self.build, self.built),
+            );
+            for (name, d) in [
+                ("sidebar", self.sidebar),
+                ("animate", self.animate),
+                ("fit", self.fit),
+                ("atlas", self.atlas),
+            ] {
+                out.push_str(&format!("  {name:<9} {:7.3}\n", ms(d, n)));
+            }
+            if let Some(g) = gpu {
+                for (name, d) in [("instances", g.instances), ("geometry", g.geometry), ("encode", g.encode)] {
+                    out.push_str(&format!("  {name:<9} {:7.3}\n", ms(d, n)));
+                }
+                out.push_str(&format!("  gpu       {:7.3}  waited for, over {} renders\n", ms(g.gpu, n), g.frames));
+            }
+            out.push_str(&format!("  acquire   {:7.3}  waiting for an image to draw into\n", ms(self.acquire, n)));
+            *self = Stages::new();
+            out
+        }
     }
 
     /// The build side of the canvas: the application's last scene, and
@@ -948,12 +1026,13 @@ mod window {
         fn compose(
             &mut self,
             gamma: f32,
-            list: &fairlightui_core::display::DisplayList,
-            materials: &fairlightui_core::material::MaterialTable,
+            (list, materials): (&fairlightui_core::display::DisplayList, &fairlightui_core::material::MaterialTable),
             place: &Placement,
             lighting: fairlightui_core::lighting::Lighting,
             chrome: Option<(&fairlightui_core::display::DisplayList, &Scene, Fit)>,
+            stages: &mut Stages,
         ) -> bool {
+            let acquiring = std::time::Instant::now();
             // Suboptimal still holds a usable texture, and the frame after a
             // resize is routinely suboptimal; drawing it is better than
             // dropping it. Everything else -- timed out, occluded, outdated,
@@ -963,12 +1042,17 @@ mod window {
             else {
                 return false;
             };
+            stages.acquire += acquiring.elapsed();
             let view = surface_tex.texture.create_view(&Default::default());
             // Scale to the window, then build the atlas: glyphs are placed at
             // the size they are drawn, so zooming sharpens text rather than
             // magnifying it.
+            let fitting = std::time::Instant::now();
             let display = list.fitted(place.drawn);
+            let placing = std::time::Instant::now();
+            stages.fit += placing - fitting;
             let atlas = text::atlas_for(&display);
+            stages.atlas += placing.elapsed();
             let frame = Frame {
                 display: &display,
                 materials,
@@ -981,8 +1065,12 @@ mod window {
             self.renderer.render_magnified(&frame, place.size, place.magnify, &view, self.config.format);
             // The sidebar, over the top.
             if let Some((list, chrome, fit)) = chrome {
+                let fitting = std::time::Instant::now();
                 let display = list.fitted(fit);
+                let placing = std::time::Instant::now();
+                stages.fit += placing - fitting;
                 let atlas = text::atlas_for(&display);
+                stages.atlas += placing.elapsed();
                 let frame = Frame {
                     display: &display,
                     materials: &chrome.materials,
@@ -1513,7 +1601,8 @@ mod window {
                 present.transform, present.white_scale
             );
 
-            let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
+            let mut renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
+            renderer.measure(self.args.timing);
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: present.format,
@@ -1724,7 +1813,10 @@ mod window {
                     if self.built.due(pointer) {
                         self.app.pointer(pointer.0, pointer.1);
                         self.built.pointer = pointer;
+                        let building = std::time::Instant::now();
                         self.built.scene = Some(self.app.scene(t, &mut self.metrics));
+                        self.stages.build += building.elapsed();
+                        self.stages.built += 1;
                         self.built.stale = false;
                         let generation = self.app.generation();
                         if generation != self.built.generation {
@@ -1746,6 +1838,7 @@ mod window {
                     // scale, which is the whole of what a fit is -- so a
                     // 248-pixel sidebar is 248 logical pixels on any display
                     // rather than half that on a 2x one.
+                    let sidebar_began = std::time::Instant::now();
                     let chrome = match (self.inspector.as_ref(), self.sidebar.as_mut()) {
                         (Some(insp), Some(sidebar)) => {
                             if let Some(line) = sidebar.refresh() {
@@ -1764,6 +1857,7 @@ mod window {
                         _ => None,
                     };
 
+                    self.stages.sidebar += sidebar_began.elapsed();
                     // Place: where the scene lands is the sidebar's business
                     // when there is one: it holds the zoom and the pan, and
                     // knows how much of the window is canvas. Without one this
@@ -1786,11 +1880,17 @@ mod window {
 
                     // Hit-testing reads the list as built, which is where
                     // things are going; this is only where they are drawn.
+                    let animating = std::time::Instant::now();
                     let shown = self.animator.present(&scene.display, t);
                     let chrome_shown = chrome.map(|(c, fit)| (self.chrome_animator.present(&c.display, t), c, fit));
+                    self.stages.animate += animating.elapsed();
                     let chrome = chrome_shown.as_ref().map(|(list, c, fit)| (&**list, *c, *fit));
-                    if !state.compose(self.args.gamma, &shown, &scene.materials, &place, lighting, chrome) {
+                    if !state.compose(self.args.gamma, (&shown, &scene.materials), &place, lighting, chrome, &mut self.stages) {
                         return;
+                    }
+                    self.stages.frames += 1;
+                    if self.args.timing && self.stages.due() {
+                        print!("{}", self.stages.report(state.renderer.take_timing()));
                     }
                     self.drawn += 1;
                     if self.args.frames.is_some_and(|n| self.drawn >= n) {
@@ -1849,6 +1949,7 @@ mod window {
             built: Built::default(),
             animator: fairlightui_core::motion::Animator::new(),
             chrome_animator: fairlightui_core::motion::Animator::new(),
+            stages: Stages::new(),
             drawn: 0,
             wait: None,
             sidebar: inspector.as_ref().map(|_| {

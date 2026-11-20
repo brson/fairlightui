@@ -71,3 +71,14 @@ differences worth measuring; at 3840x2160 the lighting pass dominates, and
 the median of seven interleaved rounds separates changes of a tenth of a
 millisecond. The timing is wall clock with a GPU sync per frame, so it
 includes submission; there are no timestamp queries yet.
+
+For where a live frame goes rather than a fixed scene, `--timing` on the
+viewer itself prints a stage-by-stage breakdown every two seconds (see the
+progress log's "`--timing`: where a frame goes"). Not under Xvfb, though: it
+has no DRI3, so Mesa presents from llvmpipe and the GPU line is a CPU's. The
+sandbox does have the GPU (`--caps` lists it), only not for a window, so from
+an agent session time the same frames offscreen:
+
+```sh
+cargo run --release -p fairlightui-view --example motion_cost -- swatches/appear.fui [W H]
+```

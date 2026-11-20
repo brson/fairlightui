@@ -3715,6 +3715,48 @@ ghost fades over them -- Framer Motion's "pop layout". A ghost cannot be
 pressed or announced. A `transition`-less element with an `appear` comes and
 goes at once, said in the docs rather than warned about.
 
+## `--timing`: where a frame goes
+
+`--timing` prints, every two seconds, what the frames since cost stage by
+stage: building a scene (per scene built, since most frames build nothing),
+the sidebar, the animators, the fit, the glyph atlas, and from the renderer
+(`Renderer::measure`) the rect instances, the glyph/stroke/column geometry,
+recording and submitting, and the GPU. The GPU is measured by waiting for it
+after each submit, which every backend can do and timestamp queries are not,
+so the frames it times are not quite the frames it would draw. `acquire` is
+the wait for a swapchain image, which is where vsync shows.
+
+A window needs a display, and the sandbox's only one for an agent is Xvfb,
+which has no DRI3: Mesa presents into it from llvmpipe, so `--timing` there
+times a CPU pretending to be a GPU. The machine does have one -- an AMD Radeon
+780M on RADV, through `/dev/dri/renderD128`, which `--caps` lists and a
+surfaceless `Renderer` picks. `examples/motion_cost.rs` uses it: the frames the
+viewer would draw, into an offscreen texture, with no window.
+
+`swatches/appear.fui`, release, Radeon 780M, ms per frame:
+
+| frame | build | animate | fit | atlas | instances | geometry | encode | gpu | total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| still, 660x800 | - | - | 0.007 | 0.34 | 0.04 | 0.11 | 0.74 | 2.37 | 3.60 |
+| moving, 660x800 | - | 0.11 | 0.005 | 0.37 | 0.04 | 0.11 | 0.86 | 2.36 | 3.86 |
+| built, 660x800 | 1.10 | - | 0.006 | 0.35 | 0.05 | 0.11 | 0.84 | 2.49 | 4.95 |
+| still, 1320x1600 | - | - | 0.011 | 0.42 | 0.05 | 0.12 | 0.94 | 7.10 | 8.65 |
+| moving, 1320x1600 | - | 0.14 | 0.010 | 0.50 | 0.06 | 0.19 | 1.16 | 7.46 | 9.54 |
+
+What it says:
+
+- **A transition costs what a frame costs.** Moving is a still frame plus the
+  springs, a tenth of a millisecond. Putting the springs on the GPU would save
+  that tenth and nothing else; it is not worth doing for its own sake.
+- **The GPU is most of a frame, and grows with the pixels**: two thirds at 1x,
+  four fifths at 2x, where 7.5 ms is most of a 120 Hz budget. That is the
+  deferred lighting, which relights the whole frame whatever moved, and
+  `stage_cost` is the tool for which of its passes to cut.
+- **Of the CPU's 1.2-1.9 ms, recording is the most** (0.7-1.2 ms in
+  `encode`, which builds bind groups every frame), then the glyph atlas
+  (0.35-0.5 ms), which `atlas_for` rebuilds from a fresh `Shaper` every
+  compose, so nothing it shaped last frame is remembered.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still
