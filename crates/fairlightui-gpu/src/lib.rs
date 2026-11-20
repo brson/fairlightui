@@ -45,6 +45,13 @@ const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// cost; these two take it from 32 a pixel to 24.
 const MATERIAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// The elevation pyramid's format: R the average height, G the highest.
+///
+/// Two channels rather than the HDR targets' four, because the pyramid is read
+/// by bandwidth: its first halving costs what copying it out of the G-buffer
+/// does, and the shadow's march and the occlusion read it many times a pixel.
+const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+
 /// What an [`Image`] is read back from.
 const READBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -472,7 +479,7 @@ impl Targets {
             mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: HDR_FORMAT,
+            format: HEIGHT_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -556,10 +563,6 @@ fn shader_source() -> String {
     )
 }
 
-/// How many levels the bloom chain gets at this size.
-///
-/// Each level halves, and the chain stops before a level is small enough that
-/// its tent filter reads most of the frame. Six is the cap.
 /// How many levels the elevation pyramid has: down to 1x1 along the shorter
 /// side, and no further than occlusion ever reaches.
 fn height_levels(width: u32, height: u32) -> u32 {
@@ -575,6 +578,10 @@ fn height_max(list: &DisplayList) -> f32 {
         .fold(0.0, |m, p| m.max(p.elevation).max(p.plane))
 }
 
+/// How many levels the bloom chain gets at this size.
+///
+/// Each level halves, and the chain stops before a level is small enough that
+/// its tent filter reads most of the frame. Six is the cap.
 fn bloom_levels(width: u32, height: u32) -> u32 {
     let (mut n, mut w, mut h) = (0, width, height);
     while n < 6 && w > 8 && h > 8 {
@@ -1854,7 +1861,7 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-        // The top of the elevation pyramid; bloom's halving builds the rest.
+        // The top of the elevation pyramid; `height_down_pipeline` builds the rest.
         let height_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("height"),
             layout: Some(&pipeline_layout),
@@ -1869,7 +1876,7 @@ impl Renderer {
                 entry_point: Some("height_fs"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
+                    format: HEIGHT_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1895,7 +1902,7 @@ impl Renderer {
                 entry_point: Some("height_down_fs"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
+                    format: HEIGHT_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],

@@ -3866,6 +3866,39 @@ samples twice as far from its neighbours', so the texture cache serves it far
 worse: about 2.3 ns a texel at half resolution against 0.9 a pixel inline,
 which a quarter of the pixels does not recover, before the edges' full marches.
 
+## Merging the pass chains: measured, and not worth it
+
+The elevation pyramid and the bloom chain are about twenty render passes a
+frame between them, one a level, and the idea was to fold each into one or two
+compute dispatches, as AMD's single-pass downsampler does. Timing every level
+on its own first (the labels made unique for the run, then put back) said what
+there was to win, at 1120x1040 on the 780M:
+
+| | first level | second | each after |
+|---|---|---|---|
+| pyramid | 0.16 ms | 0.12 ms | 3-10 us |
+| bloom, down then up | 0.14 ms | 0.03 ms | 2-35 us |
+
+The tail is small. Running every pass past the third twice, which is
+harmless for the down passes, moved the whole frame by less than the run-to-run
+noise of about a millisecond, so the tail is a tenth or two of a 4-5 ms frame
+at 2x: a compute rewrite would buy a few percent at most. Dropped.
+
+What the table did show is that the pyramid's second level costs nearly what
+the first does, at a quarter of the pixels. Not its 3x3 max window: narrowing
+that to 2x2, widened only on an odd level's last row or column, changed
+nothing, and was reverted. Both passes read a full-size image, the G-buffer
+and the first level, and the chain is bound by memory traffic, not
+arithmetic.
+
+So the fix was the pyramid's format. It was `rgba16float` with two channels
+used; it is `rg16float` now (`HEIGHT_FORMAT`). The pyramid passes dropped from
+0.17 to 0.12 ms at 1x and from 0.48 to 0.31 ms at 2x, steady across
+interleaved runs. The deferred pass, which samples the pyramid for the shadow
+and occlusion, should read half the bytes too, but any change there was within
+the noise. `appear`, `controls` and `motion` render byte-identical at 2x
+before and after.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still
