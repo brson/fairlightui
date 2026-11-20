@@ -198,8 +198,12 @@ since layout asks 3072 times for 101 distinct answers; together that took
 `next_frame` with when it next needs drawing (`NextFrame`, in
 `fairlightui-core::ui`). A plugin editor whose meters rest answers `Idle`,
 and a document that does not read `t` answers a quarter-second wake that
-draws only if a file it came from was saved. Input always draws. What
-remains:
+draws only if a file it came from was saved. A frame that is drawn is not
+always built: the viewer keeps the scene it last built and builds again only
+when something the application can see has changed -- an intent, the hover or
+press, the scheme, or a frame it asked for -- so a pan, a zoom, a resize or a
+relit sidebar is compose-only, and a pointer moving over nothing draws
+nothing. What remains:
 
 1. **Retain taffy's tree and `mark_dirty`.** taffy is built for this; we throw
    its cached measurements away every frame.

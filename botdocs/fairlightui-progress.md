@@ -3544,6 +3544,50 @@ handle has to be stored. That is how the nested test's host stand-in first hung.
 `tests/scheduling.rs` covers an idle editor drawing once until it is woken, and
 `After` holding its pace while another thread wakes the window every 5ms.
 
+## The viewer builds a scene only when it has changed
+
+A frame in the viewer is now two halves. **Build** asks the application for a
+scene (evaluate, lay out, flatten) and the sidebar's document for its own.
+**Compose** (`State::compose`) fits what was built to the window, makes the
+glyph atlas, renders and presents, and evaluates nothing. Until now every
+frame did both, so moving the pointer over a still document evaluated it at
+the pointer's event rate, and so did every step of a pan.
+
+The application's scene is kept in `Built` and built again only when
+something it can see has changed: an intent applied, the hover or press
+(compared against what `App::pointer` was last told), the scheme, or a frame
+it asked for through `next_frame` -- `Now` marks the scene stale, and a timed
+wake that `wake()` says has something new does the same. Pan, zoom, resize,
+pixel mode and the sidebar's rig and layers are all applied after the scene,
+so they are compose-only. That holds because a scene is laid out at its natural
+size and placed by a `Fit` afterwards; a scene whose layout followed the window
+would make resize a build input.
+
+The sidebar keeps its own: `Sidebar::scene` compares a `Shown` -- the
+inspector's fields it writes into the document, the window, the pointer and
+the scheme -- and builds only when it differs. `Sidebar::write` reads only
+from the `Shown`, so a field added to the document cannot be missed by the
+comparison. Hit-testing reads the kept scenes, which are what was drawn, so
+`State::last` and `last_chrome` are gone.
+
+What asks for a frame changed with it. Every window event used to; now a
+list does (press, wheel, key, leaving, resize, move, scale, theme), and a
+pointer move asks only when routing it applied an intent or changed a hover
+or a press. The list rather than "everything but" because X11 sends
+`AxisMotion` alongside every pointer movement, plus `Ime`, `Focused` and
+`Occluded`, and each of those was a frame.
+
+Checked by driving a private Xvfb with XTest over `uilib/button.fui`: 602
+pointer moves built the scene only on entering and leaving the button, a
+middle-drag pan of 20 steps composed 20 frames and built none, and a press
+and release built once each. The contract this puts on an `App` is in its
+doc comment: a model that changes behind the host's back, as the mixer's
+stand-in engine's does, has to ask for its frames through `next_frame`, since
+a stray window event no longer rebuilds it by accident.
+
+Not done: `fairlightui-baseview` still builds on every draw, and the glyph
+atlas is still made per compose even when the fit has not changed.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still

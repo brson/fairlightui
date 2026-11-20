@@ -63,6 +63,13 @@ pub use fairlightui_lang::Scheme;
 /// application's state, and the toolkit has no reactive graph that would let
 /// it be anything else. Mutation happens in [`apply`](App::apply), from the
 /// intents the user's gestures produced, and nowhere else.
+///
+/// Because it is pure, the host builds it only when something it can see has
+/// changed: an intent applied, the pointer's hover or press, the scheme, or a
+/// frame asked for by [`next_frame`](App::next_frame). Every other frame -- a
+/// resize, a pan or a zoom, the sidebar relighting the scene -- draws the
+/// scene already built. State that changes behind the host's back, such as a
+/// model an audio thread writes, has to ask for its frames there.
 pub trait App {
     /// Build the frame for time `t`, in seconds since the host started.
     ///
@@ -79,7 +86,7 @@ pub trait App {
         let _ = action;
     }
 
-    /// Where the pointer is and what it holds down, before each frame.
+    /// Where the pointer is and what it holds down, before each scene built.
     ///
     /// For drawing a control as hovered or pressed, which is the router's
     /// knowledge and not the application's state: nothing writes it, nothing
@@ -104,10 +111,11 @@ pub trait App {
 
     /// When the application next needs a frame that no input will ask for.
     ///
-    /// Asked after every frame drawn, at the time it was drawn for. Input, a
-    /// resize and a window event of any kind are drawn regardless. The
-    /// default is [`NextFrame::Now`], a frame at every refresh, which is
-    /// correct for anything and wasteful for a scene that is standing still.
+    /// Asked after every frame drawn, at the time it was drawn for, and a
+    /// frame asked for here builds the scene again. Input that applies an
+    /// intent or moves the hover is drawn regardless. The default is
+    /// [`NextFrame::Now`], a frame at every refresh, which is correct for
+    /// anything and wasteful for a scene that is standing still.
     fn next_frame(&self, t: f32) -> NextFrame {
         let _ = t;
         NextFrame::Now
@@ -776,6 +784,8 @@ mod window {
         natural: Size,
         start: std::time::Instant,
         state: Option<State>,
+        /// The scene as it was last built, and whether it still stands.
+        built: Built,
         drawn: u32,
         /// The wait the application last asked for, for a timed wake that
         /// found nothing new and has to be put back.
@@ -813,6 +823,35 @@ mod window {
         system: Option<winit::window::Theme>,
     }
 
+    /// The build side of the canvas: the application's last scene, and
+    /// whether it is still what the application would build now.
+    ///
+    /// A scene is built from the application's state, the clock, the
+    /// pointer and the scheme, and from nothing else. Everything after it --
+    /// the fit, the pan and the zoom, the rig the sidebar overrides, the
+    /// window's size -- is the compositor's, and changing any of it draws
+    /// this scene again rather than building another.
+    #[derive(Default)]
+    struct Built {
+        scene: Option<Scene>,
+        /// Something the application can see has changed since `scene` was
+        /// built: an intent applied, a scheme, or the time it asked to be
+        /// drawn at.
+        stale: bool,
+        /// The pointer as the application was last told it.
+        pointer: (Option<Id>, Option<Id>),
+        /// The scheme as the application was last told it.
+        scheme: Option<Scheme>,
+    }
+
+    impl Built {
+        /// Whether the scene has to be built before it is drawn, with the
+        /// pointer now at `pointer`.
+        fn due(&self, pointer: (Option<Id>, Option<Id>)) -> bool {
+            self.scene.is_none() || self.stale || pointer != self.pointer
+        }
+    }
+
     /// **Field order is drop order, and it is the whole fix.** Measured: with
     /// `window` declared first this segfaults on exit 40 runs out of 40; with
     /// `surface` first, 0 out of 20.
@@ -832,11 +871,6 @@ mod window {
     /// libraries with no type connecting them.
     pub struct State {
         surface: wgpu::Surface<'static>,
-        /// What was last drawn. Events hit-test against the list the user was
-        /// actually looking at, not one rebuilt at event time.
-        last: Option<fairlightui_core::display::DisplayList>,
-        /// The same, for the sidebar.
-        last_chrome: Option<fairlightui_core::display::DisplayList>,
         renderer: Renderer,
         window: Arc<Window>,
         config: wgpu::SurfaceConfiguration,
@@ -884,6 +918,65 @@ mod window {
             }
             self.present = next;
             moved
+        }
+
+        /// The compositor's half of a frame: draw scenes already built, where
+        /// the host placed them, and present.
+        ///
+        /// Nothing is evaluated or laid out here, so a frame that only moves,
+        /// zooms or relights the canvas costs this and no more. Returns
+        /// whether a frame was presented, which it is not when the surface
+        /// has no texture to give.
+        fn compose(
+            &mut self,
+            gamma: f32,
+            scene: &Scene,
+            place: &Placement,
+            lighting: fairlightui_core::lighting::Lighting,
+            chrome: Option<(&Scene, Fit)>,
+        ) -> bool {
+            // Suboptimal still holds a usable texture, and the frame after a
+            // resize is routinely suboptimal; drawing it is better than
+            // dropping it. Everything else -- timed out, occluded, outdated,
+            // lost -- has no texture to draw into.
+            use wgpu::CurrentSurfaceTexture::{Success, Suboptimal};
+            let (Success(surface_tex) | Suboptimal(surface_tex)) = self.surface.get_current_texture()
+            else {
+                return false;
+            };
+            let view = surface_tex.texture.create_view(&Default::default());
+            // Scale to the window, then build the atlas: glyphs are placed at
+            // the size they are drawn, so zooming sharpens text rather than
+            // magnifying it.
+            let display = scene.display.fitted(place.drawn);
+            let atlas = text::atlas_for(&display);
+            let frame = Frame {
+                display: &display,
+                materials: &scene.materials,
+                lighting: lighting.scaled(place.drawn.scale),
+                transform: self.present.transform,
+                white_scale: self.present.white_scale,
+                gamma,
+                glyphs: &atlas,
+            };
+            self.renderer.render_magnified(&frame, place.size, place.magnify, &view, self.config.format);
+            // The sidebar, over the top.
+            if let Some((chrome, fit)) = chrome {
+                let display = chrome.display.fitted(fit);
+                let atlas = text::atlas_for(&display);
+                let frame = Frame {
+                    display: &display,
+                    materials: &chrome.materials,
+                    lighting: chrome.lighting.scaled(fit.scale),
+                    transform: self.present.transform,
+                    white_scale: self.present.white_scale,
+                    gamma,
+                    glyphs: &atlas,
+                };
+                self.renderer.render_over(&frame, &view, self.config.format, self.config.width, self.config.height);
+            }
+            self.renderer.queue.present(surface_tex);
+            true
         }
     }
 
@@ -999,6 +1092,21 @@ mod window {
             assert_eq!(route(canvas, Point::new(40.0, 40.0), false, true), Target::Chrome);
             // And the other way: a knob dragged out over the controls.
             assert_eq!(route(canvas, Point::new(900.0, 40.0), true, false), Target::Scene);
+        }
+
+        #[test]
+        fn a_scene_is_built_again_only_for_what_the_application_can_see() {
+            use super::{Built, Id};
+            let mut b = Built::default();
+            assert!(b.due((None, None)), "nothing has been built");
+            b.scene = Some(super::Scene::new(Default::default(), Default::default(), Default::default()));
+            assert!(!b.due((None, None)), "nothing changed");
+            let knob = Some(Id::new("knob"));
+            assert!(b.due((knob, None)), "the pointer moved onto a control");
+            b.pointer = (knob, None);
+            assert!(!b.due((knob, None)));
+            b.stale = true;
+            assert!(b.due((knob, None)), "an intent was applied, or time passed");
         }
 
         #[test]
@@ -1127,7 +1235,11 @@ mod window {
                 Some(winit::window::Theme::Dark) => Scheme::Dark,
                 None => Scheme::default(),
             });
-            self.app.scheme(scheme);
+            if self.built.scheme != Some(scheme) {
+                self.built.scheme = Some(scheme);
+                self.built.stale = true;
+                self.app.scheme(scheme);
+            }
             if let Some(Err(e)) = self.sidebar.as_mut().map(|s| s.scheme(scheme)) {
                 eprintln!("sidebar: will not draw {scheme}\n{e}");
             }
@@ -1142,8 +1254,21 @@ mod window {
         ///
         /// With a sidebar there are two of everything -- two scenes, two
         /// routers -- and the only new decision is which one an event is for.
-        fn input(&mut self, kind: EventKind) {
-            let Some(state) = self.state.as_ref() else { return };
+        ///
+        /// Returns whether it changed anything either scene is built from: an
+        /// intent applied, or what is hovered or held. A pointer that moves
+        /// over a control it was already over changes neither.
+        fn input(&mut self, kind: EventKind) -> bool {
+            let pointers = |h: &Host| (h.ui.hover(), h.ui.pressed(), h.chrome_ui.hover(), h.chrome_ui.pressed());
+            let before = pointers(self);
+            let acted = self.route(kind);
+            acted || pointers(self) != before
+        }
+
+        /// Route one input event, returning whether any intent came of it.
+        fn route(&mut self, kind: EventKind) -> bool {
+            let Some(state) = self.state.as_ref() else { return false };
+            let mut acted = false;
             let ev = Event {
                 kind,
                 pos: self.cursor,
@@ -1170,15 +1295,16 @@ mod window {
                 let leave = Event { kind: EventKind::PointerLeave, ..ev };
                 match self.over {
                     Target::Scene => {
-                        if let Some(list) = state.last.as_ref() {
-                            for action in self.ui.event(leave, list) {
+                        if let Some(scene) = self.built.scene.as_ref() {
+                            for action in self.ui.event(leave, &scene.display) {
                                 self.app.apply(action);
+                                acted = true;
                             }
                         }
                     }
                     Target::Chrome => {
-                        if let Some(list) = state.last_chrome.as_ref() {
-                            self.chrome_ui.event(leave, list);
+                        if let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) {
+                            self.chrome_ui.event(leave, &chrome.display);
                         }
                     }
                 }
@@ -1187,17 +1313,19 @@ mod window {
 
             match to {
                 Target::Scene => {
-                    let Some(list) = state.last.as_ref() else { return };
-                    for action in self.ui.event(ev, list) {
+                    let Some(scene) = self.built.scene.as_ref() else { return acted };
+                    for action in self.ui.event(ev, &scene.display) {
                         self.app.apply(action);
+                        acted = true;
                     }
                 }
                 Target::Chrome => {
-                    let Some(list) = state.last_chrome.as_ref() else { return };
-                    let actions = self.chrome_ui.event(ev, list);
+                    let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) else { return acted };
+                    let actions = self.chrome_ui.event(ev, &chrome.display);
+                    acted |= !actions.is_empty();
                     let (Some(insp), Some(sidebar)) = (self.inspector.as_mut(), self.sidebar.as_ref())
                     else {
-                        return;
+                        return acted;
                     };
                     let canvas = insp.canvas(logical);
                     // The sidebar is a document, and a gesture on it is read
@@ -1211,6 +1339,10 @@ mod window {
                     self.choose_scheme();
                 }
             }
+            if acted {
+                self.built.stale = true;
+            }
+            acted
         }
 
         /// A wheel notch over the canvas with ctrl held: zoom, not nudge.
@@ -1385,8 +1517,6 @@ mod window {
             surface.configure(&renderer.device, &config);
             self.state = Some(State {
                 surface,
-                last: None,
-                last_chrome: None,
                 renderer,
                 window,
                 config,
@@ -1406,16 +1536,32 @@ mod window {
                 (false, Some(wait)) => {
                     event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + wait));
                 }
-                _ => state.window.request_redraw(),
+                _ => {
+                    self.built.stale = true;
+                    state.window.request_redraw();
+                }
             }
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
             let Some(state) = self.state.as_mut() else { return };
-            // Anything that happens to the window may change what it shows:
-            // a hover, a press, a key, a resize. The frame is drawn once
-            // however many of them arrive before it.
-            if !matches!(event, WindowEvent::RedrawRequested) {
+            // What may change what the window shows: a press, a wheel, a key,
+            // a resize, a display or a scheme. The frame is drawn once however
+            // many of them arrive before it. A pointer moving is not here: it
+            // is the commonest event and usually changes nothing, so it asks
+            // for itself below. Nor is the rest -- raw axis motion, focus, IME
+            // -- which X11 sends alongside every movement of the pointer.
+            if matches!(
+                event,
+                WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorLeft { .. }
+                    | WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::Moved(_)
+                    | WindowEvent::ThemeChanged(_)
+            ) {
                 state.window.request_redraw();
             }
             match event {
@@ -1436,9 +1582,14 @@ mod window {
                             let d = Point::new((to.x - was.x) / unit, (to.y - was.y) / unit);
                             insp.pan_by(d, natural, canvas);
                         }
+                        state.window.request_redraw();
                         return;
                     }
-                    self.input(EventKind::PointerMove);
+                    if self.input(EventKind::PointerMove)
+                        && let Some(state) = self.state.as_ref()
+                    {
+                        state.window.request_redraw();
+                    }
                 }
                 WindowEvent::MouseInput { state: btn_state, button, .. } => {
                     let button = match button {
@@ -1489,7 +1640,9 @@ mod window {
                     }
                     self.input(EventKind::Scroll { dx, dy });
                 }
-                WindowEvent::CursorLeft { .. } => self.input(EventKind::PointerLeave),
+                WindowEvent::CursorLeft { .. } => {
+                    self.input(EventKind::PointerLeave);
+                }
                 WindowEvent::ModifiersChanged(m) => {
                     let st = m.state();
                     self.mods = Modifiers {
@@ -1543,54 +1696,59 @@ mod window {
                 WindowEvent::RedrawRequested => {
                     let t = self.start.elapsed().as_secs_f32();
                     let target = Size::new(state.config.width as f32, state.config.height as f32);
-                    self.app.pointer(self.ui.hover(), self.ui.pressed());
-                    let scene = self.app.scene(t, &mut self.metrics);
+                    let unit = state.window.scale_factor() as f32;
+                    let (logical, _) = logical(state);
+
+                    // Build: the application's scene only if something it can
+                    // see has changed, and the sidebar's likewise.
+                    let pointer = (self.ui.hover(), self.ui.pressed());
+                    if self.built.due(pointer) {
+                        self.app.pointer(pointer.0, pointer.1);
+                        self.built.pointer = pointer;
+                        self.built.scene = Some(self.app.scene(t, &mut self.metrics));
+                        self.built.stale = false;
+                    }
+                    let scene = self.built.scene.as_ref().expect("just built");
                     if let Some(insp) = self.inspector.as_mut() {
-                        insp.unit = state.window.scale_factor() as f32;
+                        insp.unit = unit;
                         insp.observe(scene.lighting);
-                        let (logical, _) = logical(state);
-                        let canvas = insp.canvas(logical);
                         // Idempotent, and every frame: a zoom-out or a resize
                         // moves the limit, so clamping only on a drag would
                         // leave a scene flung off an edge it was legal before.
+                        let canvas = insp.canvas(logical);
                         insp.clamp_pan(self.natural, canvas);
                     }
-                    // Suboptimal still holds a usable texture, and the frame
-                    // after a resize is routinely suboptimal; drawing it is
-                    // better than dropping it. Everything else -- timed out,
-                    // occluded, outdated, lost -- has no texture to draw into.
-                    use wgpu::CurrentSurfaceTexture::{Success, Suboptimal};
-                    let (Success(surface_tex) | Suboptimal(surface_tex)) =
-                        state.surface.get_current_texture()
-                    else {
-                        return;
+                    // Laid out in logical pixels and drawn at the display's
+                    // scale, which is the whole of what a fit is -- so a
+                    // 248-pixel sidebar is 248 logical pixels on any display
+                    // rather than half that on a 2x one.
+                    let chrome = match (self.inspector.as_ref(), self.sidebar.as_mut()) {
+                        (Some(insp), Some(sidebar)) => {
+                            if let Some(line) = sidebar.refresh() {
+                                eprint!("{line}");
+                            }
+                            // So a held switch sinks.
+                            sidebar.pointer(self.chrome_ui.hover(), self.chrome_ui.pressed());
+                            let (chrome, place) = sidebar.scene(insp, logical, &mut self.metrics);
+                            // Where the sidebar sits in the window's logical
+                            // pixels, then those drawn at the display's scale.
+                            let fit = Fit { scale: place.scale * unit, dx: place.dx * unit, dy: place.dy * unit };
+                            self.chrome_ui.set_fit(fit);
+                            Some((chrome, fit))
+                        }
+                        _ => None,
                     };
-                    let view = surface_tex.texture.create_view(&Default::default());
-                    // Scale to the window, then build the atlas: glyphs are
-                    // placed at the size they are drawn, so zooming sharpens
-                    // text rather than magnifying it.
-                    //
-                    // Where the scene lands is the sidebar's business when
-                    // there is one: it holds the zoom and the pan, and knows
-                    // how much of the window is canvas. Without one this is
-                    // the fit the viewer always had, window-sized and centred.
-                    let unit = state.window.scale_factor() as f32;
+
+                    // Place: where the scene lands is the sidebar's business
+                    // when there is one: it holds the zoom and the pan, and
+                    // knows how much of the window is canvas. Without one this
+                    // is the fit the viewer always had, window-sized and
+                    // centred.
                     let (fit, area, lighting, pixels) = match self.inspector.as_ref() {
                         Some(insp) => {
-                            let logical = Size::new(target.w / unit, target.h / unit);
                             let canvas = insp.canvas(logical);
-                            let area = Rect::new(
-                                canvas.x * unit,
-                                canvas.y * unit,
-                                canvas.w * unit,
-                                canvas.h * unit,
-                            );
-                            (
-                                insp.fit(self.natural, canvas, unit),
-                                area,
-                                insp.lighting(),
-                                insp.pixels,
-                            )
+                            let area = Rect::new(canvas.x * unit, canvas.y * unit, canvas.w * unit, canvas.h * unit);
+                            (insp.fit(self.natural, canvas, unit), area, insp.lighting(), insp.pixels)
                         }
                         None => {
                             let area = Rect::new(0.0, 0.0, target.w, target.h);
@@ -1600,66 +1758,10 @@ mod window {
                     };
                     let place = Placement::new(self.natural, fit, area, pixels);
                     self.ui.set_fit(place.fit);
-                    state.last = Some(scene.display.clone());
-                    let display = scene.display.fitted(place.drawn);
-                    let atlas = text::atlas_for(&display);
-                    let frame = Frame {
-                        display: &display,
-                        materials: &scene.materials,
-                        lighting: lighting.scaled(place.drawn.scale),
-                        transform: state.present.transform,
-                        white_scale: state.present.white_scale,
-                        gamma: self.args.gamma,
-                        glyphs: &atlas,
-                    };
-                    state.renderer.render_magnified(
-                        &frame,
-                        place.size,
-                        place.magnify,
-                        &view,
-                        state.config.format,
-                    );
-                    // The sidebar, over the top. Laid out in logical pixels
-                    // and drawn at the display's scale, which is the whole of
-                    // what a fit is -- so a 248-pixel sidebar is 248 logical
-                    // pixels on any display rather than half that on a 2x one.
-                    if let (Some(insp), Some(sidebar)) = (self.inspector.as_ref(), self.sidebar.as_mut()) {
-                        if let Some(line) = sidebar.refresh() {
-                            eprint!("{line}");
-                        }
-                        // So a held switch sinks.
-                        sidebar.pointer(self.chrome_ui.hover(), self.chrome_ui.pressed());
-                        let logical = Size::new(target.w / unit, target.h / unit);
-                        let (chrome, place) = sidebar.scene(insp, logical, &mut self.metrics);
-                        // Where the sidebar sits in the window's logical
-                        // pixels, then those drawn at the display's scale.
-                        let chrome_fit = Fit {
-                            scale: place.scale * unit,
-                            dx: place.dx * unit,
-                            dy: place.dy * unit,
-                        };
-                        self.chrome_ui.set_fit(chrome_fit);
-                        state.last_chrome = Some(chrome.display.clone());
-                        let display = chrome.display.fitted(chrome_fit);
-                        let atlas = text::atlas_for(&display);
-                        let frame = Frame {
-                            display: &display,
-                            materials: &chrome.materials,
-                            lighting: chrome.lighting.scaled(chrome_fit.scale),
-                            transform: state.present.transform,
-                            white_scale: state.present.white_scale,
-                            gamma: self.args.gamma,
-                            glyphs: &atlas,
-                        };
-                        state.renderer.render_over(
-                            &frame,
-                            &view,
-                            state.config.format,
-                            state.config.width,
-                            state.config.height,
-                        );
+
+                    if !state.compose(self.args.gamma, scene, &place, lighting, chrome) {
+                        return;
                     }
-                    state.renderer.queue.present(surface_tex);
                     self.drawn += 1;
                     if self.args.frames.is_some_and(|n| self.drawn >= n) {
                         event_loop.exit();
@@ -1673,6 +1775,7 @@ mod window {
                     };
                     match next {
                         NextFrame::Now => {
+                            self.built.stale = true;
                             event_loop.set_control_flow(ControlFlow::Wait);
                             state.window.request_redraw();
                         }
@@ -1708,6 +1811,7 @@ mod window {
             natural,
             start: std::time::Instant::now(),
             state: None,
+            built: Built::default(),
             drawn: 0,
             wait: None,
             sidebar: inspector.as_ref().map(|_| {

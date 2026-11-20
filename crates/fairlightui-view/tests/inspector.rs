@@ -70,8 +70,8 @@ fn chrome(insp: &Inspector, size: Size) -> fairlightui_io::Scene {
 }
 
 /// A sidebar scene and its placement, as they are drawn.
-fn drawn((s, fit): (fairlightui_io::Scene, fairlightui_core::fit::Fit)) -> fairlightui_io::Scene {
-    fairlightui_io::Scene::new(s.display.fitted(fit), s.materials, s.lighting.scaled(fit.scale))
+fn drawn((s, fit): (&fairlightui_io::Scene, fairlightui_core::fit::Fit)) -> fairlightui_io::Scene {
+    fairlightui_io::Scene::new(s.display.fitted(fit), s.materials.clone(), s.lighting.scaled(fit.scale))
 }
 
 /// The window as the host draws it: the compressor, then the sidebar over it.
@@ -434,4 +434,27 @@ fn a_held_sidebar_switch_sinks() {
         line.split_whitespace().find_map(|w| w.strip_prefix("elev=")).map_or(0.0, |v| v.parse().expect("an elevation"))
     };
     assert!(elev(changed[0].1) < elev(changed[0].0), "{changed:?}");
+}
+
+#[test]
+fn the_sidebar_is_built_again_when_what_it_shows_changes() {
+    // It keeps the scene it last built, so whatever it shows has to reach
+    // the comparison, or a frame draws the old readout under the new state.
+    let size = Size::new(1200.0, 700.0);
+    let mut insp = Inspector::default();
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    let mut metrics = bundled::shaper();
+    fn shows(sidebar: &mut Sidebar, insp: &Inspector, metrics: &mut fairlightui_text::Shaper, text: &str) -> bool {
+        let size = Size::new(1200.0, 700.0);
+        drawn(sidebar.scene(insp, size, metrics)).display.snapshot().contains(&format!("\"{text}\""))
+    }
+    assert!(shows(&mut sidebar, &insp, &mut metrics, "100%"));
+    insp.zoom = 2.0;
+    assert!(shows(&mut sidebar, &insp, &mut metrics, "200%"), "the zoom readout stayed at 100%");
+    insp.layers[0] = false;
+    assert!(shows(&mut sidebar, &insp, &mut metrics, "without the directional light"));
+    let before = drawn(sidebar.scene(&insp, size, &mut metrics)).display.snapshot();
+    insp.pan = Point::new(40.0, 0.0);
+    let panned = drawn(sidebar.scene(&insp, size, &mut metrics)).display.snapshot();
+    assert_eq!(before, panned, "the sidebar does not show the pan");
 }

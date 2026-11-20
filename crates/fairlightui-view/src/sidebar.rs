@@ -19,6 +19,8 @@ use fairlightui_core::ui::Action;
 use fairlightui_io::Scene;
 use fairlightui_lang::{Document, Scheme, Value};
 
+use fairlightui_core::lighting::Lighting;
+
 use crate::inspector::{
     self, Inspector, LAYERS, PARAMS, Source, Tab, layer_id, param_id, tab_id,
 };
@@ -56,13 +58,40 @@ pub struct Sidebar {
     /// The last complaint about an edit that would not load, so it is said
     /// once rather than every frame.
     reported: Option<String>,
+    /// What the router has under the pointer and what it holds down.
+    pointer: (Option<Id>, Option<Id>),
+    /// The last scene built, what it was built from, and where it goes.
+    built: Option<(Shown, Scene, Fit)>,
+}
+
+/// Everything the sidebar's scene is built from.
+///
+/// The document reads nothing else -- not the clock, not the scene beside it
+/// -- so two equal ones build the same scene, and a frame that changes none
+/// of this draws the one already built. [`Sidebar::write`] reads only this,
+/// so a field written into the document cannot be left out of the
+/// comparison.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Shown {
+    window: Size,
+    pointer: (Option<Id>, Option<Id>),
+    scheme: Scheme,
+    shown: bool,
+    ui: f32,
+    tab: Tab,
+    source: Source,
+    rig: Lighting,
+    layers: [bool; LAYERS.len()],
+    zoom: f32,
+    pixels: bool,
+    choice: Option<Scheme>,
 }
 
 impl Sidebar {
     pub fn open() -> Result<Sidebar, String> {
         let doc = Document::open(path())?;
         let stamp = doc.stamp();
-        let mut s = Sidebar { doc, stamp, reported: None };
+        let mut s = Sidebar { doc, stamp, reported: None, pointer: (None, None), built: None };
         s.write_params();
         Ok(s)
     }
@@ -114,22 +143,21 @@ impl Sidebar {
         self.doc.model.set("params", Value::List(params.into()));
     }
 
-    /// Write what `insp` shows into the document, for a sidebar `h` logical
-    /// pixels tall.
-    fn write(&mut self, insp: &Inspector, h: f32) {
+    /// Write what the sidebar shows into the document.
+    fn write(&mut self, s: &Shown) {
         let m = &mut self.doc.model;
-        m.set("h", Value::num(h / (SCALE * insp.ui)));
-        let tab = Tab::ALL.iter().position(|t| *t == insp.tab).expect("a tab");
+        m.set("h", Value::num(s.window.h / (SCALE * s.ui)));
+        let tab = Tab::ALL.iter().position(|t| *t == s.tab).expect("a tab");
         m.set("tab", Value::num(tab as f32));
-        m.set("source", Value::num(if insp.source == Source::Viewer { 1.0 } else { 0.0 }));
-        let layers: Vec<Value> = insp.layers.iter().map(|on| Value::Bool(*on)).collect();
+        m.set("source", Value::num(if s.source == Source::Viewer { 1.0 } else { 0.0 }));
+        let layers: Vec<Value> = s.layers.iter().map(|on| Value::Bool(*on)).collect();
         m.set("layers", Value::List(layers.into()));
-        let vals: Vec<Value> = PARAMS.iter().map(|p| Value::num(p.normalized(&insp.rig))).collect();
+        let vals: Vec<Value> = PARAMS.iter().map(|p| Value::num(p.normalized(&s.rig))).collect();
         m.set("vals", Value::List(vals.into()));
-        m.set("caption", Value::Str(Str::from(caption(&insp.layers))));
-        m.set("zoom", Value::Str(Str::from(format!("{:.0}%", insp.zoom * 100.0))));
-        m.set("pixels", Value::Bool(insp.pixels));
-        let scheme = match insp.scheme {
+        m.set("caption", Value::Str(Str::from(caption(&s.layers))));
+        m.set("zoom", Value::Str(Str::from(format!("{:.0}%", s.zoom * 100.0))));
+        m.set("pixels", Value::Bool(s.pixels));
+        let scheme = match s.choice {
             None => 0.0,
             Some(Scheme::Light) => 1.0,
             Some(Scheme::Dark) => 2.0,
@@ -149,21 +177,55 @@ impl Sidebar {
     /// fit.
     ///
     /// Empty when the sidebar is hidden, so the router finds nothing to hold.
-    pub fn scene(&mut self, insp: &Inspector, window: Size, metrics: &mut dyn TextMeasure) -> (Scene, Fit) {
-        if !insp.shown {
-            let empty = fairlightui_core::display::DisplayList { viewport: window, ..Default::default() };
+    ///
+    /// Built again only when something it shows has changed; otherwise this
+    /// is the scene the last call built, which is what lets a frame that only
+    /// pans the canvas leave the sidebar's document unevaluated.
+    pub fn scene(&mut self, insp: &Inspector, window: Size, metrics: &mut dyn TextMeasure) -> (&Scene, Fit) {
+        let shown = Shown {
+            window,
+            pointer: self.pointer,
+            scheme: self.doc.scheme(),
+            shown: insp.shown,
+            ui: insp.ui,
+            tab: insp.tab,
+            source: insp.source,
+            rig: insp.rig,
+            layers: insp.layers,
+            zoom: insp.zoom,
+            pixels: insp.pixels,
+            choice: insp.scheme,
+        };
+        if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
+            let (scene, fit) = self.build(&shown, insp.sidebar_w(), metrics);
+            self.built = Some((shown, scene, fit));
+        }
+        let (_, scene, fit) = self.built.as_ref().expect("just built");
+        (scene, *fit)
+    }
+
+    /// The scene last built, for routing a gesture to the controls that were
+    /// drawn. `None` before the first.
+    pub fn last(&self) -> Option<(&Scene, Fit)> {
+        self.built.as_ref().map(|(_, scene, fit)| (scene, *fit))
+    }
+
+    fn build(&mut self, shown: &Shown, sidebar_w: f32, metrics: &mut dyn TextMeasure) -> (Scene, Fit) {
+        if !shown.shown {
+            let empty = fairlightui_core::display::DisplayList { viewport: shown.window, ..Default::default() };
             return (Scene::new(empty, self.doc.materials().clone(), *self.doc.lighting()), Fit::IDENTITY);
         }
-        self.write(insp, window.h);
+        self.write(shown);
+        self.doc.pointer(shown.pointer.0, shown.pointer.1);
         let s = self.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
-        let fit = Fit { scale: SCALE * insp.ui, dx: window.w - insp.sidebar_w(), dy: 0.0 };
+        let fit = Fit { scale: SCALE * shown.ui, dx: shown.window.w - sidebar_w, dy: 0.0 };
         (s, fit)
     }
 
     /// The control the router has under the pointer and the one it holds
     /// down, so a held switch sinks.
-    pub fn pointer(&self, hover: Option<Id>, pressed: Option<Id>) {
-        self.doc.pointer(hover, pressed);
+    pub fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+        self.pointer = (hover, pressed);
     }
 
     /// What a gesture on the document means to the inspector, if anything.
