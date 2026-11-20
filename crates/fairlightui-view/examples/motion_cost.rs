@@ -156,8 +156,29 @@ fn main() {
     }
     rows.push(("built", host, r.take_timing().expect("measuring")));
 
-    println!("({moving} of the moving frames had something on its way)\n");
     let ms = |d: Duration| d.as_secs_f64() * 1000.0 / f64::from(FRAMES);
+    println!("({moving} of the moving frames had something on its way)\n");
+    // The GPU's own time in each kind of pass, from timestamps, where the
+    // adapter has them.
+    if rows.iter().any(|(_, _, g)| !g.passes.is_empty()) {
+        let labels: Vec<&str> = rows[0].2.passes.iter().map(|(l, _)| *l).collect();
+        print!("{:<8}", "gpu ms");
+        for l in &labels {
+            print!(" {l:>8}");
+        }
+        println!(" {:>8}", "sum");
+        for (name, _, gpu) in &rows {
+            print!("{name:<8}");
+            let mut sum = Duration::ZERO;
+            for l in &labels {
+                let d = gpu.passes.iter().find(|(p, _)| p == l).map_or(Duration::ZERO, |(_, d)| *d);
+                sum += d;
+                print!(" {:>8.3}", ms(d));
+            }
+            println!(" {:>8.3}", ms(sum));
+        }
+        println!();
+    }
     println!(
         "{:<8} {:>7} {:>7} {:>7} {:>7} {:>9} {:>8} {:>7} {:>7} {:>7} {:>7}",
         "ms/frame", "build", "animate", "fit", "atlas", "instances", "geometry", "encode", "submit", "gpu", "total"

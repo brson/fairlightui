@@ -1261,7 +1261,7 @@ fn radius_array(c: Corners) -> [f32; 4] {
 
 /// Where a frame's time went on the way to the GPU, summed over every frame
 /// rendered since it was last taken. See [`Renderer::measure`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Timing {
     /// Frames rendered, counting a scene and a sidebar drawn over it as two.
     pub frames: u32,
@@ -1276,6 +1276,21 @@ pub struct Timing {
     pub submit: std::time::Duration,
     /// From submitting to the GPU having finished, waited for.
     pub gpu: std::time::Duration,
+    /// The GPU's own time in each kind of pass, from timestamps written at
+    /// either end of it, by the pass's label: `height` and `bloom` are a
+    /// chain of passes each, summed. Empty where the adapter has no
+    /// timestamps.
+    pub passes: Vec<(&'static str, std::time::Duration)>,
+}
+
+/// How many timestamps a frame can write: two a pass.
+const STAMPS: u32 = 128;
+
+/// Where measuring writes and reads back each pass's timestamps.
+struct Stamps {
+    set: wgpu::QuerySet,
+    resolved: wgpu::Buffer,
+    readback: wgpu::Buffer,
 }
 
 /// A GPU device plus the pipelines, reusable across frames and targets.
@@ -1284,6 +1299,8 @@ pub struct Renderer {
     pub queue: wgpu::Queue,
     /// Summed while measuring; see [`Renderer::measure`].
     timing: Option<Timing>,
+    /// Made when measuring starts, if the device has timestamps.
+    stamps: Option<Stamps>,
     globals: wgpu::Buffer,
     instances: wgpu::Buffer,
     instance_capacity: u64,
@@ -1481,7 +1498,9 @@ impl Renderer {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("fairlightui"),
-                required_features: wgpu::Features::empty(),
+                // Timestamps where the adapter has them, for `measure` to time
+                // each pass on the GPU; nothing else asks for any feature.
+                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
                 // Downlevel feature limits, but the adapter's real resolution
                 // limits. The downlevel baseline caps textures at 2048, which
                 // is not a feature question but a size one: it would refuse to
@@ -2149,6 +2168,7 @@ impl Renderer {
 
         Renderer {
             timing: None,
+            stamps: None,
             targets: Vec::new(),
             device,
             queue,
@@ -2482,8 +2502,33 @@ impl Renderer {
     /// measured by waiting for it after each submit, which stops the CPU from
     /// recording the next frame while the GPU draws this one. Every backend
     /// can do that, where timestamp queries are an optional feature.
+    ///
+    /// Where the device has timestamps, each pass is timed on the GPU as well,
+    /// into [`Timing::passes`].
     pub fn measure(&mut self, on: bool) {
         self.timing = on.then(Timing::default);
+        self.stamps = (on && self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY)).then(|| {
+            let bytes = u64::from(STAMPS) * 8;
+            Stamps {
+                set: self.device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("pass timestamps"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: STAMPS,
+                }),
+                resolved: self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("resolved timestamps"),
+                    size: bytes,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                readback: self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("timestamps read back"),
+                    size: bytes,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+            }
+        });
     }
 
     /// What has been measured since the last call, and start again.
@@ -2571,6 +2616,22 @@ impl Renderer {
         let bloom = (frame.lighting.bloom_strength > 0.0).then_some(targets.bloom.as_slice());
 
         let mut enc = self.device.create_command_encoder(&Default::default());
+        // Each pass's label, in the order its timestamps were written.
+        let mut stamped: Vec<&'static str> = Vec::new();
+        let stamp_set = self.stamps.as_ref().filter(|_| self.timing.is_some()).map(|s| &s.set);
+        let mut stamp = |label: &'static str| {
+            let set = stamp_set?;
+            let at = stamped.len() as u32 * 2;
+            if at + 2 > STAMPS {
+                return None;
+            }
+            stamped.push(label);
+            Some(wgpu::RenderPassTimestampWrites {
+                query_set: set,
+                beginning_of_pass_write_index: Some(at),
+                end_of_pass_write_index: Some(at + 1),
+            })
+        };
 
         {
             let clear = wgpu::Operations {
@@ -2620,6 +2681,7 @@ impl Renderer {
                         ops: clear,
                     }),
                 ],
+                timestamp_writes: stamp("rects"),
                 ..Default::default()
             });
             if count > 0 {
@@ -2689,6 +2751,7 @@ impl Renderer {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("layers"),
                 color_attachments: &[attach(aniso), attach(layers_view)],
+                timestamp_writes: stamp("layers"),
                 ..Default::default()
             });
             if count > 0 {
@@ -2752,6 +2815,7 @@ impl Renderer {
                             store: wgpu::StoreOp::Store,
                         },
                     })],
+                    timestamp_writes: stamp("height"),
                     ..Default::default()
                 });
                 pass.set_pipeline(pipeline);
@@ -2773,6 +2837,7 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: stamp("deferred"),
                 ..Default::default()
             });
             pass.set_pipeline(&self.deferred_pipeline);
@@ -2816,6 +2881,7 @@ impl Renderer {
                             store: wgpu::StoreOp::Store,
                         },
                     })],
+                    timestamp_writes: stamp("bloom"),
                     ..Default::default()
                 });
                 pass.set_pipeline(pipeline);
@@ -2841,6 +2907,7 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: stamp("output"),
                 ..Default::default()
             });
             // Safe: `output_pipeline` only appends to a Vec, at the top of
@@ -2852,6 +2919,11 @@ impl Renderer {
             pass.draw(0..3, 0..1);
         }
 
+        if let (false, Some(st)) = (stamped.is_empty(), &self.stamps) {
+            let n = stamped.len() as u32 * 2;
+            enc.resolve_query_set(&st.set, 0..n, &st.resolved, 0);
+            enc.copy_buffer_to_buffer(&st.resolved, 0, &st.readback, 0, u64::from(n) * 8);
+        }
         let recorded = std::time::Instant::now();
         let index = self.queue.submit(Some(enc.finish()));
         if let Some(t) = &mut self.timing {
@@ -2865,6 +2937,23 @@ impl Renderer {
             t.encode += recorded - shaped;
             t.submit += submitted - recorded;
             t.gpu += submitted.elapsed();
+            if let (false, Some(st)) = (stamped.is_empty(), &self.stamps) {
+                let n = stamped.len() * 2;
+                let slice = st.readback.slice(..(n as u64 * 8));
+                slice.map_async(wgpu::MapMode::Read, |_| ());
+                self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
+                let ticks: Vec<u64> = bytemuck::cast_slice(&slice.get_mapped_range().expect("mapped")[..]).to_vec();
+                st.readback.unmap();
+                let period = f64::from(self.queue.get_timestamp_period());
+                for (i, label) in stamped.iter().enumerate() {
+                    let ns = ticks[2 * i + 1].saturating_sub(ticks[2 * i]) as f64 * period;
+                    let d = std::time::Duration::from_nanos(ns as u64);
+                    match t.passes.iter_mut().find(|(l, _)| l == label) {
+                        Some((_, sum)) => *sum += d,
+                        None => t.passes.push((label, d)),
+                    }
+                }
+            }
         }
     }
 

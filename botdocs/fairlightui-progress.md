@@ -3795,6 +3795,30 @@ driver's submit, over some twenty-five passes and the frame's writes -- and
 recording itself is 0.05 ms. Fewer passes would be the next thing there, not
 more caching. The GPU, 2.2 ms at 1x and 6 ms at 2x, is still most of a frame.
 
+## Each pass timed on the GPU
+
+`Renderer::measure` now also writes a timestamp at either end of every pass
+where the device has `TIMESTAMP_QUERY` (requested when the adapter offers it,
+and nothing else asks for a feature), and sums them by the pass's label into
+`Timing::passes`. `motion_cost` and `--timing` print them. Wall-clock waits
+after each frame could not attribute anything, and on an integrated GPU whose
+clock follows its load they did not even order correctly: switching occlusion
+off made `stage_cost`'s frame slower.
+
+`swatches/appear.fui`, moving frames, Radeon 780M, GPU ms:
+
+| pass | 1x | 2x |
+| --- | --- | --- |
+| deferred | 0.73 | 2.63 |
+| of which the key's shadow | | 1.38 |
+| rects (the G-buffer) | 0.61 | 1.66 |
+| bloom | 0.26 | 0.68 |
+| height (the pyramid) | 0.17 | 0.48 |
+| output | 0.05 | 0.16 |
+
+The shadow was found by switching it off in a `lighting` block: 2.63 ms of
+deferred became 1.26. Occlusion costs nothing measurable.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still

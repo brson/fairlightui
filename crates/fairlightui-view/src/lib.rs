@@ -910,6 +910,9 @@ mod window {
                     out.push_str(&format!("  {name:<9} {:7.3}\n", ms(d, n)));
                 }
                 out.push_str(&format!("  gpu       {:7.3}  waited for, over {} renders\n", ms(g.gpu, n), g.frames));
+                for (label, d) in &g.passes {
+                    out.push_str(&format!("    {label:<9} {:7.3}  on the GPU, by timestamp\n", ms(*d, n)));
+                }
             }
             out.push_str(&format!("  acquire   {:7.3}  waiting for an image to draw into\n", ms(self.acquire, n)));
             *self = Stages::new();
