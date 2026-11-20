@@ -9,6 +9,8 @@
 // The scene has a slow spring of its own, which everything without one
 // inherits, so a change of scheme -- T in the viewer -- fades rather than
 // cuts.
+//
+// Things coming and going -- `appear` -- are `appear.fui`'s.
 
 use "../uilib/switch.fui" as lib_switch
 

@@ -664,6 +664,20 @@ element seen for the first time is drawn where it is. The document is not
 built again while something moves; the host draws the scene it already has,
 on its way, and a gesture still lands on where things are going.
 
+`appear` says how an element comes and goes: `none`, `fade`, `rise` or `grow`,
+timed by its `transition`, which it needs -- without one it appears and goes
+at once. Every way in fades; `rise` also comes up out of the surface it sits
+on, by its own elevation, and `grow` from half its size about its centre.
+Leaving is the same backwards, drawn after the document has stopped
+describing the element: the host keeps its last picture where it was and
+lets it go. Like `transition` it reaches everything inside, which comes and
+goes with it. So an `if` whose arms both say `appear = fade` crosses over
+from one to the other, and a `for` with a `key` (§3.7) lets new rows in and
+old ones out while the ones that stay make room. What is leaving cannot be
+pressed, and its neighbours close the space it left at once rather than when
+it has gone. Neither the first frame of a document nor the first after it is
+reloaded brings anything in.
+
 ### 3.4 An element with two surfaces
 
 Most elements draw one, and `finish` is it. Two draw a second: a box with

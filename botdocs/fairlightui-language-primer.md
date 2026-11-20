@@ -304,6 +304,7 @@ its own short list.
 | `elevation`, `profile` | a length; a profile | relief (§7) |
 | `dim` | 0..1 | turns a whole subtree down, diffuse and specular and emission together, and multiplies down the tree. Greying out is `dim = 0.4`, never a paler colour |
 | `transition` | `none`, `spring(time)`, `spring(time, bounce)` | moves the element, and everything inside it, from what it was to what it is: position, size, elevation, dim, radii and colour. `spring(120ms)` is a button's press. Bounce is 0 to 0.95. On `scene` it reaches everything |
+| `appear` | `none`, `fade`, `rise`, `grow` | how it comes and goes, by its `transition`: fading, and also rising from the surface or growing from half size. Reaches everything inside. An `if` whose arms both fade crosses over; a keyed `for` lets rows in and out |
 | `role` `label` `id` `bind` `travel` `wheel` `strokable` | | what a control is and how it is driven (§9) |
 
 **A length writes its unit.** `w = 200px`, never `w = 200`; `pct` is a fraction
@@ -1344,7 +1345,7 @@ evaluated, laid out and driven with synthetic gestures by
 `uilib/` holds the prelude and the shared components of §13; each opens in
 the viewer on its own.
 
-`swatches/` at the top of the repository holds five sheets for looking at
+`swatches/` at the top of the repository holds six sheets for looking at
 the library rather than at an example: `library.fui` is every uilib component
 and every material and theme role of the prelude as it stands, with no rig or
 theme of its own, so an edit to the prelude or to a component shows there on
@@ -1353,8 +1354,11 @@ written out in full; `elevation.fui` is one plate raised and sunk by 2 to
 8 pixels; and `cylinders.fui` is the cylinder profile on both axes, with
 every kind of corner, a range of rim angles, and sunk; and `motion.fui` is
 `transition` on everything it moves -- position by bounce and by duration,
-elevation, colour, size and corners, a staggered cascade and `dim` -- flipping
-itself every two seconds while its AUTO switch is on.
+elevation, colour, size and corners, a staggered cascade and `dim` --
+flipping itself every two seconds while its AUTO switch is on; and
+`appear.fui` is `appear` in the places a UI needs it: tabs, a disclosure,
+notifications, a keyed list, a warning badge, a dialog, an empty state
+filling in, and a tooltip.
 
 `crates/fairlightui-view/examples/showcase/showcase.fui` is the elements,
 finishes, relief and the rig on five tabbed pages, including a RIG page that

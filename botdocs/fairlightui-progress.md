@@ -3666,9 +3666,6 @@ a gradient), is drawn as it is; one that vanished is forgotten. Materials snap.
 
 Not done:
 
-- **Enter and exit.** Something appearing just appears, and something
-  removed is gone that frame. An exit needs the animator to keep drawing the
-  last command of a key that vanished; a key makes that possible now.
 - **baseview.** The plugin host neither has the build/compose split nor an
   animator, so a plugin editor's transitions jump.
 - **Reduced motion.** The platform's setting is not read; it would set every
@@ -3678,6 +3675,45 @@ Not done:
 - **`icon`** has no `transition` of its own; it inherits its parent's.
 - **Scheme changes** move every colour when the scene has a transition, but
   the rig is not a command and changes at once.
+
+## Coming and going
+
+`appear = fade | rise | grow | none` on an element, timed by its `transition`
+and reaching everything inside it. The design is §3.2's last paragraph:
+flatten resolves the declaring node's `Appear` into an `Entry` on each command
+(`Rise` by the node's own elevation, `Grow` about its centre), the animator
+springs a new key in from it, and keeps a vanished one as a ghost -- its last
+command, put back after the key that came before it, inside its old clips --
+until it has sprung out. Every way fades, since alpha is coverage and the
+G-buffer blends by it; `a_surface_fades_as_one_paint_light_and_relief_together`
+holds the renderer to that, a glowing raised surface at alpha 0 leaving the
+backdrop within three levels.
+
+The first list an animator sees is drawn as it is, and so is the first after
+`Animator::snap_next`, which the viewer calls when `App::generation` moves --
+`DocumentApp` counts its reloads there, since an edit to a `let` moves every
+key after it -- and when the sidebar reloads.
+
+`swatches/appear.fui` is the scenarios: tab pages crossing over, a
+disclosure's rows rising out of the panel, notifications stacking (a keyed
+list whose newest rises in and oldest sinks out), a channel list gaining and
+losing strips, a CLIP badge, a dialog growing over dimmed content, an empty
+state giving way to a staggered grid, and a hover tooltip. What rises is
+matte: the first try rose a lamp, and a surface lit from within glows the same
+at any height, which hid the relief entirely.
+
+Checked by rendering the flip through the real `Animator` at fixed times,
+offline, since Xvfb's software renderer gives a 450 ms spring two frames:
+pages crossfade, rows come up out of their panel catching the light, ghosts
+shrink and fade where they were. Where the layout closes a ghost's space
+before it has gone -- the oldest notification, a removed channel -- the
+neighbour sliding in passes over it for a few frames.
+
+What it does not do: hold a leaving element's space open. The document has
+laid out without it, so its neighbours start closing the gap at once and the
+ghost fades over them -- Framer Motion's "pop layout". A ghost cannot be
+pressed or announced. A `transition`-less element with an `appear` comes and
+goes at once, said in the docs rather than warned about.
 
 ## What stands between this and a plugin
 

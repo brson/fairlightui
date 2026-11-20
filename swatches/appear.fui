@@ -1,0 +1,349 @@
+// Coming and going: `appear`, in the places a UI needs it.
+//
+// Each cell is one situation where something arrives or leaves and jumping
+// would be worse than moving: a page changing, a panel opening, messages
+// stacking up, a list gaining and losing rows, a warning, a dialog, a grid
+// filling in, a tooltip. With AUTO on, the clock drives every cell, each on
+// a period of its own; turn it off and the controls in each cell do it, and
+// nothing reads the clock. The tooltip is the pointer's alone: hover it.
+//
+// What rises is matte -- panel and knob surfaces, not lamps -- because the
+// point of `rise` is the light: a lit surface would glow the same at every
+// height, and a matte one shows its highlight, shadow and occlusion growing
+// as it comes up.
+
+use "../uilib/button.fui" as lib_button
+use "../uilib/switch.fui" as lib_switch
+
+model {
+  auto = true
+  tab = 0
+  open = false
+  count = 3
+  swapped = false
+  hot = false
+  dialog = false
+  loaded = false
+  pokes = 0
+}
+
+// The drivers, each on its own period so the cells do not move together.
+// An `if` evaluates one arm, so none reads the clock unless AUTO is on.
+let tab = if model.auto { floor(t / 2.2) - floor(t / 6.6) * 3 } else { model.tab }
+let open = if model.auto { sin(t * 1.1rad) .> 0 } else { model.open }
+let count = if model.auto { floor(t / 1.4) + 3 } else { model.count }
+let swapped = if model.auto { sin(t * 0.9rad + 1rad) .> 0 } else { model.swapped }
+let level = if model.auto { 0.5 + 0.48 * sin(t * 1.3rad) } else { if model.hot { 0.95 } else { 0.45 } }
+let dialog = if model.auto { sin(t * 0.8rad + 2rad) .> 0 } else { model.dialog }
+let loaded = if model.auto { sin(t * 0.7rad + 3rad) .> 0 } else { model.loaded }
+
+// The newest three messages, newest first. A message is its number, so the
+// two that stay keep who they are and move down.
+let toasts = [{ n = count }, { n = count - 1 }, { n = count - 2 }]
+
+// Two line-ups of a drum bus: SNARE leaves, CLAP joins between HAT and TOM,
+// RIDE joins at the end, and the rest move to make room.
+let channels = if swapped {
+  [{ name = "KICK" }, { name = "HAT" }, { name = "CLAP" }, { name = "TOM" }, { name = "RIDE" }]
+} else {
+  [{ name = "KICK" }, { name = "SNARE" }, { name = "HAT" }, { name = "TOM" }]
+}
+
+let tabs = ["MIX", "SENDS", "NOTES"]
+let heading = 7px
+let caption = 6px
+let cell = (300px, 168px)
+
+scene {
+  size = (660px, 800px)
+  finish = theme.bg_backdrop
+
+  column {
+    pin = 20px; gap = 12px
+
+    row {
+      gap = 8px; align = center
+      text { content = "APPEAR"; size = 9px; weight = 700; tracking = 1.5px; finish = theme.text_label; grow = 1 }
+      lib_switch { id = auto; slot = model.auto; value = not model.auto; active = model.auto; label = "AUTO" }
+    }
+
+    row {
+      gap = 20px
+
+      // Pages: an `if` with a page in each arm, each fading. Changing page
+      // is one leaving as the next arrives, over the same place.
+      column {
+        size = cell; gap = 6px
+        row {
+          gap = 6px; align = center
+          text { content = "TABS"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
+          for (i, name) in tabs {
+            lib_button { id = page[i]; slot = model.tab; value = i; active = tab == i; label = name; w = 52px; h = 20px }
+          }
+        }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          if tab == 0 {
+            row {
+              pin = 12px; gap = 10px; align = end
+              transition = spring(350ms); appear = fade
+              for i in 0 .. 6 {
+                stack { w = 30px; h = 20px + i * 14px; radius = 3px; finish = theme.knob_surface; elevation = 2px; profile = bevel(1px) }
+              }
+            }
+          } else if tab == 1 {
+            column {
+              pin = 12px; gap = 8px
+              transition = spring(350ms); appear = fade
+              for i in 0 .. 4 {
+                row {
+                  gap = 8px; align = center
+                  text { content = "SEND {i + 1}"; size = 7px; weight = 700; finish = theme.text_label; w = 44px }
+                  stack { h = 10px; w = 60px + i * 35px; radius = 5px; finish = theme.bg_panel; elevation = 1.5px; profile = bevel(1px) }
+                }
+              }
+            }
+          } else {
+            column {
+              pin = 12px; gap = 6px
+              transition = spring(350ms); appear = fade
+              text { content = "SESSION NOTES"; size = 8px; weight = 700; finish = theme.text_label }
+              text { content = "Vocal comp from take 3. Ride the bass in the second chorus, and check the snare bleed on the overheads."; size = 7px; finish = theme.text_label; w = 250px }
+            }
+          }
+        }
+      }
+
+      // A disclosure: what the panel holds rises out of it as it opens, and
+      // sinks back as it closes.
+      column {
+        size = cell; gap = 6px
+        row {
+          gap = 6px; align = center
+          text { content = "DISCLOSURE"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
+          lib_switch { id = open_switch; slot = model.open; value = not model.open; active = open; label = "OPEN" }
+        }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_panel; elevation = 1px; profile = bevel(1px)
+          column {
+            pin = 10px; gap = 6px
+            text { content = "COMPRESSOR, ADVANCED"; size = 7px; weight = 700; tracking = 0.5px; finish = theme.text_label }
+            if open {
+              column {
+                gap = 6px
+                transition = spring(450ms); appear = rise
+                for p in [{ name = "KNEE", v = 0.4 }, { name = "LOOKAHEAD", v = 0.7 }, { name = "HOLD", v = 0.25 }, { name = "MIX", v = 0.9 }] {
+                  row {
+                    gap = 8px; align = center
+                    text { content = p.name; size = 6px; weight = 700; finish = theme.text_label; w = 54px }
+                    stack {
+                      w = 200px; h = 16px; radius = 4px; finish = theme.knob_surface; elevation = 4px; profile = bevel(1.5px)
+                      stack { w = p.v * 190px; h = 6px; at = (5px, 5px); radius = 3px; finish = theme.bg_inset; elevation = -1px }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    row {
+      gap = 20px
+
+      // Messages stacking up: each new one rises in at the top, the others
+      // move down, and the oldest sinks away at the bottom.
+      column {
+        size = cell; gap = 6px
+        row {
+          gap = 6px; align = center
+          text { content = "NOTIFICATIONS"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
+          lib_button { id = notify; slot = model.count; value = model.count + 1; active = false; label = "NOTIFY"; w = 60px; h = 20px }
+        }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          column {
+            pin = 10px; gap = 8px
+            for m in toasts key m.n {
+              row {
+                h = 32px; padding = 8px; gap = 8px; align = center; radius = 5px
+                finish = theme.bg_panel; elevation = 5px; profile = bevel(2px)
+                transition = spring(500ms, 0.15); appear = rise
+                stack { size = (8px, 8px); radius = 4px; finish = theme.accent * 0.1; elevation = 1px; profile = dome }
+                text { content = "Bounce {m.n} finished"; size = 7px; weight = 700; finish = theme.text_label; grow = 1 }
+                text { content = "NOW"; size = 6px; finish = theme.text_label }
+              }
+            }
+          }
+        }
+      }
+
+      // A list gaining and losing rows. Keyed by name, so a row that stays
+      // keeps its place in the story and slides; a new one grows in and a
+      // removed one shrinks out where it was.
+      column {
+        size = cell; gap = 6px
+        row {
+          gap = 6px; align = center
+          text { content = "CHANNELS"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
+          lib_switch { id = swap_switch; slot = model.swapped; value = not model.swapped; active = swapped; label = "SWAP" }
+        }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          row {
+            pin = 10px; gap = 6px
+            for c in channels key c.name {
+              column {
+                w = 48px; padding = 6px; gap = 6px; align = center; radius = 4px
+                finish = theme.bg_panel; elevation = 3px; profile = bevel(1.5px)
+                transition = spring(450ms, 0.2); appear = grow
+                text { content = c.name; size = 6px; weight = 700; finish = theme.text_label }
+                stack { size = (14px, 14px); radius = 7px; finish = theme.knob_surface; elevation = 2px; profile = dome }
+                stack { w = 8px; grow = 1; radius = 4px; finish = theme.bg_inset; elevation = -1px }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    row {
+      gap = 20px
+
+      // A warning that comes when it is true and goes when it is not: a
+      // badge that popped in and out would read as flicker.
+      column {
+        size = cell; gap = 6px
+        row {
+          gap = 6px; align = center
+          text { content = "WARNING"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
+          lib_switch { id = hot; slot = model.hot; value = not model.hot; active = model.hot; label = "HOT" }
+        }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          column {
+            pin = 14px; gap = 12px
+            row {
+              gap = 10px; align = center; h = 26px
+              text { content = "OUTPUT"; size = 7px; weight = 700; finish = theme.text_label; w = 50px }
+              stack {
+                w = 150px; h = 10px; radius = 5px; finish = theme.bg_panel; elevation = -1px
+                stack { w = level * 150px; h = 10px; radius = 5px; finish = theme.accent * 0.12; transition = spring(120ms) }
+              }
+              if level .> 0.85 {
+                stack {
+                  size = (44px, 22px); radius = 4px; finish = { albedo = #ff8a65 * 0.2, emission = #ff8a65 * 0.9, material = lens }
+                  elevation = 2px; profile = bevel(1px)
+                  transition = spring(250ms, 0.3); appear = grow
+                  text { pin = 0px; align = center; valign = center; content = "CLIP"; size = 7px; weight = 700; finish = theme.text_on_lit }
+                }
+              }
+            }
+            text { content = "The badge grows in past -1 dB and shrinks away below it."; size = 6px; finish = theme.text_label }
+          }
+        }
+      }
+
+      // A dialog: what is behind it dims, and the dialog grows out of the
+      // middle of it, raised above everything.
+      column {
+        size = cell; gap = 6px
+        row {
+          gap = 6px; align = center
+          text { content = "DIALOG"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
+          lib_switch { id = ask_switch; slot = model.dialog; value = not model.dialog; active = dialog; label = "ASK" }
+        }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          row {
+            pin = 12px; gap = 8px; align = center
+            dim = if dialog { 0.35 } else { 1 }
+            transition = spring(400ms)
+            for i in 0 .. 6 {
+              stack { size = (32px, 60px); radius = 4px; finish = theme.bg_panel; elevation = 2px; profile = bevel(1px) }
+            }
+          }
+          if dialog {
+            column {
+              size = (170px, 74px); place_x = 0.5; place_y = 0.5; padding = 10px; gap = 8px; radius = 6px
+              finish = theme.bg_panel; elevation = 10px; profile = bevel(2px)
+              transition = spring(400ms, 0.15); appear = grow
+              text { content = "DISCARD CHANGES?"; size = 8px; weight = 700; finish = theme.text_label }
+              row {
+                gap = 6px
+                stack { size = (64px, 20px); radius = 4px; finish = theme.bg_inset; elevation = 2px; profile = bevel(1px)
+                  text { pin = 0px; align = center; valign = center; content = "KEEP"; size = 7px; weight = 700; finish = theme.text_label } }
+                stack { size = (64px, 20px); radius = 4px; finish = theme.accent * 0.35; elevation = 2px; profile = bevel(1px)
+                  text { pin = 0px; align = center; valign = center; content = "DISCARD"; size = 7px; weight = 700; finish = theme.text_on_lit } }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    row {
+      gap = 20px
+
+      // An empty state and what replaces it: the placeholder fades out, and
+      // the tiles grow in a few at a time, each on a slightly longer spring.
+      column {
+        size = cell; gap = 6px
+        row {
+          gap = 6px; align = center
+          text { content = "EMPTY, THEN LOADED"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
+          lib_switch { id = load_switch; slot = model.loaded; value = not model.loaded; active = loaded; label = "LOAD" }
+        }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          if loaded {
+            column {
+              pin = 10px; gap = 6px
+              for r in 0 .. 2 {
+                row {
+                  gap = 6px
+                  for c in 0 .. 7 {
+                    stack {
+                      size = (32px, 32px); radius = 4px; finish = theme.knob_surface; elevation = 3px; profile = bevel(1.5px)
+                      transition = spring(250ms + (r * 7 + c) * 45ms, 0.2); appear = grow
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            text {
+              pin = 0px; align = center; valign = center
+              content = "NO SAMPLES. DROP A FOLDER HERE."; size = 7px; weight = 700; tracking = 0.5px; finish = theme.text_label
+              transition = spring(300ms); appear = fade
+            }
+          }
+        }
+      }
+
+      // A tooltip, which only the pointer can ask for: hover the button.
+      column {
+        size = cell; gap = 6px
+        text { content = "TOOLTIP"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+        stack {
+          grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+          stack {
+            id = poke; bind = model.pokes; value = model.pokes + 1; role = button; label = "Hover me"
+            size = (90px, 28px); place_x = 0.5; place_y = 0.7; radius = 4px; finish = theme.bg_panel; profile = bevel(1.5px)
+            elevation = if pressed { -0.5px } else { 2px }
+            transition = spring(120ms)
+            text { pin = 0px; align = center; valign = center; content = "HOVER ME"; size = 7px; weight = 700; finish = theme.text_label }
+            if hovered {
+              stack {
+                size = (130px, 26px); at = (-20px, -40px); radius = 4px; finish = theme.knob_surface; elevation = 8px; profile = bevel(1px)
+                transition = spring(180ms); appear = grow
+                text { pin = 0px; align = center; valign = center; content = "PRESSED {model.pokes} TIMES"; size = 7px; weight = 700; finish = theme.text_label }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

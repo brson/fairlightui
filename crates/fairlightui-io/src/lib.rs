@@ -78,7 +78,9 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 ///
 /// 15: every drawing command carries its `Motion`, how it moves when it
 /// changes.
-pub const VERSION: u16 = 15;
+///
+/// 16: every drawing command carries its `Entry`, how it comes and goes.
+pub const VERSION: u16 = 16;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -371,6 +373,7 @@ mod tests {
             id: None,
             key: fairlightui_core::node::Key::ROOT,
             motion: fairlightui_core::motion::Motion::Still,
+            entry: fairlightui_core::motion::Entry::None,
         });
         let b = from_bytes(&to_bytes(&s).unwrap()).unwrap();
         match b.display.cmds.last().unwrap() {

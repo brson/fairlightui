@@ -841,6 +841,39 @@ fn an_emissive_surface_is_brighter_than_the_same_colour_unlit() {
 }
 
 #[test]
+fn a_surface_fades_as_one_paint_light_and_relief_together() {
+    // What a fading transition draws: the same raised, glowing surface at
+    // decreasing alpha over a backdrop. Alpha is coverage, so the paint, the
+    // light it makes and the height it stands at all have to go together --
+    // half way out is half way to the backdrop, and all the way out is the
+    // backdrop alone, with no ghost of the glow or of the shadow it cast.
+    gpu_test!(r, {
+        let backdrop = Color::hex(0x202020);
+        let mut at = |a: f32| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), backdrop), |b| {
+                let face = Finish::new(Color::hex(0xc0c0c0).with_alpha(a)).with_emission(Color::WHITE.scale(0.5));
+                b.leaf(Node::fill(Style::inset_fill(8.0), face).relief(Relief::raised(4.0)));
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr).pixel(W / 2, H / 2)
+        };
+        let lum = |p: [u8; 4]| p[0] as i32 + p[1] as i32 + p[2] as i32;
+        let (full, half, gone) = (lum(at(1.0)), lum(at(0.5)), lum(at(0.0)));
+        let bare = {
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), backdrop), |_| {});
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            lum(shot(&mut r, &display::flatten(tree, &l), OutputTransform::Sdr).pixel(W / 2, H / 2))
+        };
+        assert!(full > half && half > gone, "{full} {half} {gone}");
+        assert!((gone - bare).abs() <= 3, "a surface at no alpha left something behind: {gone} against {bare}");
+    });
+}
+
+#[test]
 fn headroom_buys_a_brighter_emitter() {
     // The same scene on two displays. The one with headroom must show more.
     gpu_test!(r, {

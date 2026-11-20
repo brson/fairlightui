@@ -3170,6 +3170,7 @@ mod tests {
             id: None,
             key: fairlightui_core::node::Key::ROOT,
             motion: fairlightui_core::motion::Motion::Still,
+            entry: fairlightui_core::motion::Entry::None,
         });
         list
     }

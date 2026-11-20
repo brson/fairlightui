@@ -601,6 +601,9 @@ pub struct Node {
     /// How this node's values move when they change. `None` moves as its
     /// parent does, which for a root is at once; see [`crate::motion`].
     pub motion: Option<crate::motion::Motion>,
+    /// How this node comes and goes. `None` as its parent does, which for a
+    /// root is not at all; see [`crate::motion`].
+    pub appear: Option<crate::motion::Appear>,
 }
 
 impl Node {
@@ -701,6 +704,13 @@ impl Node {
     /// [`crate::motion`].
     pub fn motion(mut self, motion: crate::motion::Motion) -> Self {
         self.motion = Some(motion);
+        self
+    }
+
+    /// How this node and everything inside it comes and goes; see
+    /// [`crate::motion`].
+    pub fn appear(mut self, appear: crate::motion::Appear) -> Self {
+        self.appear = Some(appear);
         self
     }
 

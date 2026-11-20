@@ -197,7 +197,8 @@ the quickest way to see a control or a look:
 just view crates/fairlightui-lang/examples/compressor.fui   # the compressor front panel
 just view crates/fairlightui-lang/examples/swatches.fui     # the materials and lighting sheet
 just view swatches/library.fui                              # every uilib component, and the prelude
-just view swatches/motion.fui                               # transitions: slide, rise, glow, shape, cascade, dim
+just view swatches/motion.fui                               # transitions: things moving
+just view swatches/appear.fui                               # things coming and going, where a UI needs it
 just view uilib/knob.fui                                    # any one component, alone
 ```
 
@@ -209,8 +210,16 @@ transitions, flipping itself about every two seconds while AUTO is on, or by
 hand with FLIP: the same slide on three bounces and three durations, plates
 of each profile rising and relit as they go, lamps fading up, a square turning
 into a disc beside a bar that pushes its neighbour along, a cascade of
-staggered springs, and a panel dimming. It is the one sheet that has to be
-watched rather than looked at, since `--png` draws the first frame only. And
+staggered springs, and a panel dimming. `swatches/appear.fui` is `appear`
+where a UI needs it, a cell for each: tab pages crossing over, a disclosure
+whose rows rise out of the panel, notifications stacking with the oldest
+sinking away, a keyed channel list gaining and losing strips, a CLIP badge
+growing in past -1 dB, a dialog growing over dimmed content, an empty state
+giving way to a staggered grid, and a tooltip on hover. AUTO drives them all
+from the clock on periods of their own; off, each cell's own control does.
+What rises there is matte, since a lit surface glows the same at any height
+and hides the relief that `rise` is for. Both have to be watched rather than
+looked at, since `--png` draws the first frame only. And
 `crates/fairlightui-lang/examples/tiles.fui` is the tile grid that
 `examples/tiles.rs` times.
 

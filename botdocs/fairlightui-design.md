@@ -561,6 +561,20 @@ list as built, which is where things are going. Being closed-form, a spring is
 as right on a late frame as on time, and is the same arithmetic a shader could
 do, which is where it goes if composing on the CPU is ever the cost.
 
+Coming and going is the same mechanism with a starting point. A node's
+`Appear` is resolved by flatten into an `Entry` on each command -- `Fade`,
+`Rise(depth)` or `Grow(centre)`, the depth and centre the declaring node's, so
+a subtree moves about its root -- and a command the animator has not seen
+springs in from that entry instead of being drawn where it is. One that
+vanishes becomes a ghost: its last command, springing out to the same state,
+put back into the list after the key that preceded it and wrapped in the
+clips it was in, until it settles. Alpha is coverage, and every G-buffer
+attachment is blended by it, so a fade takes a surface's paint, light and
+height down together. A ghost is not in the list as built: the router never
+sees it, and the layout has closed its space already. The first list, and the
+first after an `App::generation` changes (a reload), snaps, since a reload can
+move every key.
+
 Ordered back-to-front, absolute coordinates, no transforms to resolve. It is
 `Vec<Cmd>` and it is the API that everything downstream consumes.
 

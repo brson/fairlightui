@@ -778,6 +778,7 @@ impl Document {
         // On the scene, every element inherits it: one line animates a
         // change of scheme.
         root.motion = root_props.opt_motion(Prop::Transition);
+        root.appear = root_props.opt_appear(Prop::Appear);
         // A scene's bag was never checked, so `albeedo = theme.bg_panel` loaded
         // clean and the backdrop was quietly not what was asked for.
         self.drain(&root_props);

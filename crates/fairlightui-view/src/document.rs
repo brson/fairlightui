@@ -34,6 +34,8 @@ pub struct DocumentApp {
     /// observable behaviour -- which line, and how often -- something a test
     /// can read without a window or a captured stderr.
     notices: RefCell<Vec<String>>,
+    /// How many times the document has been replaced by a reload.
+    generation: std::cell::Cell<u64>,
 }
 
 impl DocumentApp {
@@ -52,6 +54,7 @@ impl DocumentApp {
             title,
             reported: RefCell::new(None),
             notices: RefCell::new(Vec::new()),
+            generation: std::cell::Cell::new(0),
         };
         app.spill();
         app.flush();
@@ -120,6 +123,7 @@ impl DocumentApp {
                 }
                 // A new document's frame errors start from nothing.
                 *self.reported.borrow_mut() = None;
+                self.generation.set(self.generation.get() + 1);
                 self.say(format!("{}: reloaded\n", self.path.display()));
                 self.spill();
             }
@@ -245,6 +249,10 @@ impl App for DocumentApp {
     fn title(&self) -> &str {
         &self.title
     }
+
+    fn generation(&self) -> u64 {
+        self.generation.get()
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +285,19 @@ mod tests {
         let app = DocumentApp::open(&path);
         app.take_notices();
         (path, app)
+    }
+
+    #[test]
+    fn a_reload_is_a_new_generation_and_a_failed_one_is_not() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let (path, app) = open_at(dir.path(), GOOD);
+        assert_eq!(app.generation(), 0);
+        write_at(&path, "scene { size = (20px, 20px); finish = theme.bg_inset }", 2);
+        app.reload_if_changed();
+        assert_eq!(app.generation(), 1);
+        write_at(&path, "scene { size = ", 3);
+        app.reload_if_changed();
+        assert_eq!(app.generation(), 1, "the old document is still the one drawn");
     }
 
     #[test]

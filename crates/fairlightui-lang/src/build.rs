@@ -408,6 +408,7 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     }
     node.relief = relief_of(p)?;
     node.motion = p.opt_motion(Prop::Transition);
+    node.appear = p.opt_appear(Prop::Appear);
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id(Prop::Id) {
         node.id = Some(id);
@@ -473,6 +474,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, finish);
     node.relief = relief_of(p)?;
     node.motion = p.opt_motion(Prop::Transition);
+    node.appear = p.opt_appear(Prop::Appear);
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id(Prop::Id) {
         node.id = Some(id);
@@ -520,6 +522,7 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     node.paint = Paint::Path { cmds, fill, stroke };
     node.relief = relief_of(p)?;
     node.motion = p.opt_motion(Prop::Transition);
+    node.appear = p.opt_appear(Prop::Appear);
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id(Prop::Id) {
         node.id = Some(id);
@@ -636,6 +639,7 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
     let mut node = Node::columns(style_of(p, Layout::Stack)?, values, finish);
     node.relief = relief_of(p)?;
     node.motion = p.opt_motion(Prop::Transition);
+    node.appear = p.opt_appear(Prop::Appear);
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id(Prop::Id) {
         node.id = Some(id);

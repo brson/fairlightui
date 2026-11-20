@@ -19,6 +19,21 @@
 //! child would arrive at once and the parent catch up. Springs are linear, so
 //! a parent and child given the same spring and retargeted on the same frame
 //! move as one.
+//!
+//! # Coming and going
+//!
+//! A node may also say how it [`Appear`]s. A command with one, seen for the
+//! first time, sets off from an [`Entry`] -- transparent, and sunk or shrunk
+//! as well -- instead of being drawn where it is. One that vanishes is kept
+//! as a ghost: its last command, springing towards the same state, drawn back
+//! into the list after whatever came before it and inside the clips it was
+//! in, until it gets there. A ghost is only pixels. The list as built does not
+//! have it, so nothing hit-tests it or announces it, and the layout has
+//! already closed the space it left.
+//!
+//! The first list an animator is given, and any after [`Animator::snap_next`],
+//! is drawn as it is: a document opening, or reloaded with every key moved,
+//! is not a page of things arriving.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -26,7 +41,68 @@ use std::collections::HashMap;
 use crate::color::{Brush, Color};
 use crate::display::{Cmd, DisplayList};
 use crate::finish::Finish;
+use crate::geom::{Point, Rect};
 use crate::node::Key;
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// How a node comes and goes, as written.
+///
+/// Every way in fades; `Rise` also comes up out of the surface the node sits
+/// on, by its own elevation, and `Grow` from half its size about its centre.
+/// Leaving is the same, the other way. Timed by the node's [`Motion`], so a
+/// node that is `Still` appears at once whatever this says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Appear {
+    #[default]
+    None,
+    Fade,
+    Rise,
+    Grow,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// An [`Appear`] resolved for one command: what it is drawn as on its way in,
+/// and on its way out.
+///
+/// Resolved at the node that wrote it and handed down unchanged, so a
+/// subtree rises by its root's elevation and grows about its root's centre
+/// and stays together doing it.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Entry {
+    #[default]
+    None,
+    Fade,
+    /// Sunk by this many logical pixels.
+    Rise(f32),
+    /// Half size, about this point.
+    Grow(Point),
+}
+
+impl Entry {
+    /// `cmd` as it is drawn before it has arrived, or once it has left.
+    fn away(self, cmd: &mut Cmd) {
+        if self == Entry::None {
+            return;
+        }
+        for_each_paint(cmd, &mut |c| c.a = 0.0);
+        match self {
+            Entry::None | Entry::Fade => {}
+            Entry::Rise(depth) => {
+                if let Some(p) = physical_of(cmd) {
+                    p.elevation -= depth;
+                    p.plane -= depth;
+                }
+            }
+            Entry::Grow(c) => {
+                if let Some(r) = rect_of(cmd) {
+                    *r = Rect::new(c.x + (r.x - c.x) * 0.5, c.y + (r.y - c.y) * 0.5, r.w * 0.5, r.h * 0.5);
+                }
+            }
+        }
+    }
+}
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
@@ -132,6 +208,65 @@ struct Track {
     /// new track rather than a mismatched one.
     shape: (u8, usize),
     channels: Vec<Channel>,
+    /// How it leaves, as it was last drawn.
+    entry: Entry,
+    /// What it was last asked to be, kept for drawing it once it has gone.
+    last: Option<Cmd>,
+    /// Where it was in the list: the key drawn before it, the clips it was
+    /// inside, and its place, which orders ghosts among themselves.
+    after: Option<Key>,
+    clips: Vec<Rect>,
+    order: usize,
+    /// Gone from the list, and on its way out.
+    leaving: bool,
+}
+
+impl Track {
+    fn at_rest(spring: Spring, shape: (u8, usize), numbers: &[f32]) -> Self {
+        Track {
+            spring,
+            shape,
+            channels: numbers.iter().map(|x| Channel::at_rest(*x)).collect(),
+            entry: Entry::None,
+            last: None,
+            after: None,
+            clips: Vec::new(),
+            order: 0,
+            leaving: false,
+        }
+    }
+
+    /// Spring every number towards `numbers`, from wherever it has got to.
+    fn retarget(&mut self, numbers: &[f32], now: f64) {
+        for (c, want) in self.channels.iter_mut().zip(numbers) {
+            if c.target != *want {
+                let (u, v) = c.state(self.spring, now);
+                let x = f64::from(c.target) + u;
+                *c = Channel { target: *want, since: now, u0: x - f64::from(*want), v0: v };
+            }
+        }
+    }
+
+    /// Write where each number has got to into `cmd`, and say whether any
+    /// is still on its way.
+    fn draw(&mut self, cmd: &mut Cmd, now: f64) -> bool {
+        let mut i = 0;
+        let mut moving = false;
+        let spring = self.spring;
+        each_number(cmd, &mut |x| {
+            let c = &mut self.channels[i];
+            i += 1;
+            let (u, v) = c.state(spring, now);
+            if Channel::settled(u, v) {
+                *c = Channel::at_rest(c.target);
+                *x = c.target;
+            } else {
+                moving = true;
+                *x = (f64::from(c.target) + u) as f32;
+            }
+        });
+        moving
+    }
 }
 
 /// Draws a display list as it is on its way to being.
@@ -143,6 +278,10 @@ struct Track {
 pub struct Animator {
     tracks: HashMap<Key, Track>,
     moving: bool,
+    /// Whether it has drawn anything yet, and whether the next list is to be
+    /// drawn as it is.
+    started: bool,
+    snap: bool,
     /// Scratch, reused frame to frame.
     seen: Vec<Key>,
     numbers: Vec<f32>,
@@ -159,33 +298,64 @@ impl Animator {
         self.moving
     }
 
+    /// Draw the next list as it is: nothing arrives, nothing leaves, and
+    /// nothing already moving carries on.
+    ///
+    /// For a list that is not a change of the last one but a new start -- a
+    /// document reloaded, where an edit can move every key.
+    pub fn snap_next(&mut self) {
+        self.snap = true;
+    }
+
     /// `list` as it should be drawn at `now`, in seconds on the clock the
     /// host keeps.
     pub fn present<'a>(&mut self, list: &'a DisplayList, now: f64) -> Cow<'a, DisplayList> {
         self.moving = false;
+        let snap = self.snap || !self.started;
+        self.started = true;
+        self.snap = false;
+        if snap {
+            self.tracks.clear();
+        }
         if self.tracks.is_empty() && !list.cmds.iter().any(|c| matches!(c.motion(), Some(Motion::Spring(_)))) {
             return Cow::Borrowed(list);
         }
         let mut out = list.clone();
         self.seen.clear();
-        for cmd in &mut out.cmds {
-            let (Some(key), Some(Motion::Spring(spring))) = (cmd.key(), cmd.motion()) else { continue };
+        let mut after = None;
+        let mut clips: Vec<Rect> = Vec::new();
+        for (order, cmd) in out.cmds.iter_mut().enumerate() {
+            match cmd {
+                Cmd::PushClip(r) => clips.push(*r),
+                Cmd::PopClip => {
+                    clips.pop();
+                }
+                _ => {}
+            }
+            let (Some(key), Some(motion), Some(entry)) = (cmd.key(), cmd.motion(), cmd.entry()) else { continue };
+            let previous = after.replace(key);
+            let Motion::Spring(spring) = motion else { continue };
             self.seen.push(key);
             self.numbers.clear();
             each_number(cmd, &mut |x| self.numbers.push(*x));
             let shape = (kind(cmd), self.numbers.len());
 
-            let track = self.tracks.entry(key).or_insert_with(|| Track {
-                spring,
-                shape,
-                channels: Vec::new(),
-            });
-            if track.shape != shape || track.channels.is_empty() {
-                track.shape = shape;
-                track.spring = spring;
-                track.channels = self.numbers.iter().map(|x| Channel::at_rest(*x)).collect();
-                continue;
+            // New, or a different shape under an old key: from where it comes
+            // in, if it comes in any way, and otherwise where it is.
+            if self.tracks.get(&key).is_none_or(|t| t.shape != shape) {
+                let mut track = Track::at_rest(spring, shape, &self.numbers);
+                if !snap && entry != Entry::None {
+                    let mut from = cmd.clone();
+                    entry.away(&mut from);
+                    let mut start = Vec::with_capacity(self.numbers.len());
+                    each_number(&mut from, &mut |x| start.push(*x));
+                    for (c, (x, want)) in track.channels.iter_mut().zip(start.iter().zip(&self.numbers)) {
+                        *c = Channel { target: *want, since: now, u0: f64::from(*x - *want), v0: 0.0 };
+                    }
+                }
+                self.tracks.insert(key, track);
             }
+            let track = self.tracks.get_mut(&key).expect("just made");
             // A changed spring takes over from where the old one has got to.
             if track.spring != spring {
                 for c in &mut track.channels {
@@ -194,33 +364,131 @@ impl Animator {
                 }
                 track.spring = spring;
             }
-            for (c, want) in track.channels.iter_mut().zip(&self.numbers) {
-                if c.target != *want {
-                    let (u, v) = c.state(spring, now);
-                    let x = f64::from(c.target) + u;
-                    *c = Channel { target: *want, since: now, u0: x - f64::from(*want), v0: v };
-                }
-            }
-            let mut i = 0;
-            let mut moving = false;
-            each_number(cmd, &mut |x| {
-                let c = &mut track.channels[i];
-                i += 1;
-                let (u, v) = c.state(spring, now);
-                if Channel::settled(u, v) {
-                    *c = Channel::at_rest(c.target);
-                } else {
-                    moving = true;
-                    *x = (f64::from(c.target) + u) as f32;
-                }
-            });
-            self.moving |= moving;
+            // Back before it had finished leaving: it turns round.
+            track.leaving = false;
+            track.retarget(&self.numbers, now);
+            track.entry = entry;
+            track.after = previous;
+            track.clips.clone_from(&clips);
+            track.order = order;
+            track.last = (entry != Entry::None).then(|| cmd.clone());
+            self.moving |= track.draw(cmd, now);
         }
-        // What was not drawn this frame is gone, and so is what stopped moving.
+
+        // What was not drawn this frame leaves, if it has a way to, and is
+        // forgotten otherwise.
         self.seen.sort_unstable();
         let seen = &self.seen;
-        self.tracks.retain(|k, _| seen.binary_search(k).is_ok());
+        self.tracks.retain(|k, t| seen.binary_search(k).is_ok() || (t.last.is_some() && t.entry != Entry::None));
+        let mut ghosts: Vec<(usize, Key)> = Vec::new();
+        for (key, track) in &mut self.tracks {
+            if self.seen.binary_search(key).is_ok() {
+                continue;
+            }
+            let last = track.last.as_ref().expect("kept for leaving");
+            if !track.leaving {
+                track.leaving = true;
+                let mut to = last.clone();
+                track.entry.away(&mut to);
+                self.numbers.clear();
+                each_number(&mut to, &mut |x| self.numbers.push(*x));
+                let numbers = std::mem::take(&mut self.numbers);
+                track.retarget(&numbers, now);
+                self.numbers = numbers;
+            }
+            ghosts.push((track.order, *key));
+        }
+        // In the order they were drawn, so a ghost whose anchor is another
+        // ghost finds it already back in the list.
+        ghosts.sort_unstable();
+        let mut gone = Vec::new();
+        for (_, key) in ghosts {
+            let track = self.tracks.get_mut(&key).expect("a ghost has a track");
+            let mut cmd = track.last.clone().expect("kept for leaving");
+            if track.draw(&mut cmd, now) {
+                self.moving = true;
+                insert_ghost(&mut out.cmds, cmd, track.after, &track.clips);
+            } else {
+                gone.push(key);
+            }
+        }
+        for key in gone {
+            self.tracks.remove(&key);
+        }
         Cow::Owned(out)
+    }
+}
+
+/// Put a ghost back into `cmds` after `after`, or first if nothing came before
+/// it or what did is gone too, inside clips of its own: nested in whatever the
+/// place it lands is inside, a clip it was already in changes nothing, and one
+/// that has gone is still honoured.
+fn insert_ghost(cmds: &mut Vec<Cmd>, ghost: Cmd, after: Option<Key>, clips: &[Rect]) {
+    let mut at = after.and_then(|k| cmds.iter().position(|c| c.key() == Some(k))).map_or(0, |i| i + 1);
+    // Not inside a clip that was opened after it and is closing: step out of
+    // any that end right here, which it was not in.
+    while matches!(cmds.get(at), Some(Cmd::PopClip)) && depth_at(cmds, at) > clips.len() {
+        at += 1;
+    }
+    let mut wrapped = Vec::with_capacity(clips.len() * 2 + 1);
+    wrapped.extend(clips.iter().map(|r| Cmd::PushClip(*r)));
+    wrapped.push(ghost);
+    wrapped.extend(clips.iter().map(|_| Cmd::PopClip));
+    cmds.splice(at..at, wrapped);
+}
+
+/// How many clips are open just before `cmds[at]`.
+fn depth_at(cmds: &[Cmd], at: usize) -> usize {
+    cmds[..at].iter().fold(0usize, |d, c| match c {
+        Cmd::PushClip(_) => d + 1,
+        Cmd::PopClip => d.saturating_sub(1),
+        _ => d,
+    })
+}
+
+fn rect_of(cmd: &mut Cmd) -> Option<&mut Rect> {
+    match cmd {
+        Cmd::Rect { rect, .. } | Cmd::Text { rect, .. } | Cmd::Path { rect, .. } | Cmd::Columns { rect, .. } => Some(rect),
+        Cmd::PushClip(_) | Cmd::PopClip => None,
+    }
+}
+
+fn physical_of(cmd: &mut Cmd) -> Option<&mut crate::display::Physical> {
+    match cmd {
+        Cmd::Rect { physical, .. }
+        | Cmd::Text { physical, .. }
+        | Cmd::Path { physical, .. }
+        | Cmd::Columns { physical, .. } => Some(physical),
+        Cmd::PushClip(_) | Cmd::PopClip => None,
+    }
+}
+
+/// Every paint colour `cmd` draws with: what its coverage is.
+fn for_each_paint(cmd: &mut Cmd, f: &mut impl FnMut(&mut Color)) {
+    let mut brush = |b: &mut Brush| match b {
+        Brush::Solid(c) => f(c),
+        Brush::Linear { from, to, .. } => {
+            f(from);
+            f(to);
+        }
+    };
+    match cmd {
+        Cmd::Rect { finish, border, .. } => {
+            brush(&mut finish.albedo);
+            if let Some(b) = border {
+                brush(&mut b.finish.albedo);
+            }
+        }
+        Cmd::Text { finish, .. } | Cmd::Columns { finish, .. } => brush(&mut finish.albedo),
+        Cmd::Path { fill, stroke, .. } => {
+            if let Some(fill) = fill {
+                brush(&mut fill.albedo);
+            }
+            if let Some(s) = stroke {
+                brush(&mut s.finish.albedo);
+            }
+        }
+        Cmd::PushClip(_) | Cmd::PopClip => {}
     }
 }
 
@@ -313,6 +581,10 @@ mod tests {
     const SPRING: Spring = Spring { duration: 0.2, bounce: 0.0 };
 
     fn rect(key: u64, x: f32, motion: Motion) -> Cmd {
+        comes(key, x, motion, Entry::None)
+    }
+
+    fn comes(key: u64, x: f32, motion: Motion, entry: Entry) -> Cmd {
         Cmd::Rect {
             rect: Rect::new(x, 0.0, 10.0, 10.0),
             radius: Corners::ZERO,
@@ -322,7 +594,21 @@ mod tests {
             id: None,
             key: Key(key),
             motion,
+            entry,
         }
+    }
+
+    const FADES: Motion = Motion::Spring(SPRING);
+
+    fn alpha(list: &DisplayList, key: u64) -> Option<f32> {
+        list.cmds.iter().find_map(|c| match c {
+            Cmd::Rect { finish, key: k, .. } if *k == Key(key) => Some(finish.solid().a),
+            _ => None,
+        })
+    }
+
+    fn keys(list: &DisplayList) -> Vec<Option<u64>> {
+        list.cmds.iter().map(|c| c.key().map(|k| k.0)).collect()
     }
 
     fn list(cmds: Vec<Cmd>) -> DisplayList {
@@ -435,5 +721,115 @@ mod tests {
         let Cmd::Rect { finish, .. } = &drawn.cmds[0] else { panic!() };
         let r = finish.solid().r;
         assert!(r > 0.0 && r < 0.8, "{r}");
+    }
+
+    #[test]
+    fn something_arriving_fades_in_and_the_first_frame_does_not() {
+        let mut a = Animator::new();
+        let one = list(vec![comes(1, 0.0, FADES, Entry::Fade)]);
+        assert_eq!(alpha(&a.present(&one, 0.0), 1), Some(1.0), "a document opening is not a page arriving");
+        assert!(!a.moving());
+        let two = list(vec![comes(1, 0.0, FADES, Entry::Fade), comes(2, 20.0, FADES, Entry::Fade)]);
+        assert_eq!(alpha(&a.present(&two, 1.0), 2), Some(0.0));
+        assert!(a.moving());
+        let mid = alpha(&a.present(&two, 1.05), 2).unwrap();
+        assert!(mid > 0.0 && mid < 1.0, "{mid}");
+        assert_eq!(alpha(&a.present(&two, 3.0), 2), Some(1.0));
+        assert!(!a.moving());
+    }
+
+    #[test]
+    fn after_a_snap_nothing_arrives() {
+        let mut a = Animator::new();
+        a.present(&list(vec![comes(1, 0.0, FADES, Entry::Fade)]), 0.0);
+        a.snap_next();
+        let l = list(vec![comes(2, 0.0, FADES, Entry::Fade)]);
+        assert_eq!(alpha(&a.present(&l, 1.0), 2), Some(1.0));
+        assert!(!a.moving(), "and nothing left either");
+    }
+
+    #[test]
+    fn something_gone_fades_out_where_it_was_and_then_is_gone() {
+        let mut a = Animator::new();
+        let all = list(vec![rect(1, 0.0, FADES), comes(2, 10.0, FADES, Entry::Fade), rect(3, 20.0, FADES)]);
+        a.present(&all, 0.0);
+        let without = list(vec![rect(1, 0.0, FADES), rect(3, 20.0, FADES)]);
+        let drawn = a.present(&without, 1.0);
+        assert_eq!(keys(&drawn), vec![Some(1), Some(2), Some(3)], "drawn back where it was");
+        assert_eq!(alpha(&drawn, 2), Some(1.0), "and from where it was");
+        assert!(a.moving());
+        let mid = alpha(&a.present(&without, 1.05), 2).unwrap();
+        assert!(mid > 0.0 && mid < 1.0, "{mid}");
+        let after = a.present(&without, 3.0);
+        assert_eq!(keys(&after), vec![Some(1), Some(3)]);
+        assert!(!a.moving());
+    }
+
+    #[test]
+    fn something_without_a_way_out_is_gone_at_once() {
+        let mut a = Animator::new();
+        a.present(&list(vec![rect(1, 0.0, FADES), rect(2, 10.0, FADES)]), 0.0);
+        let after = list(vec![rect(1, 0.0, FADES)]);
+        let drawn = a.present(&after, 1.0);
+        assert_eq!(keys(&drawn), vec![Some(1)]);
+    }
+
+    #[test]
+    fn a_ghost_keeps_the_clip_it_was_in_after_the_clip_has_gone() {
+        let mut a = Animator::new();
+        let clip = Rect::new(0.0, 0.0, 5.0, 5.0);
+        let before = list(vec![
+            rect(1, 0.0, FADES),
+            Cmd::PushClip(clip),
+            comes(2, 10.0, FADES, Entry::Fade),
+            Cmd::PopClip,
+            rect(3, 20.0, FADES),
+        ]);
+        a.present(&before, 0.0);
+        let after = list(vec![rect(1, 0.0, FADES), rect(3, 20.0, FADES)]);
+        let drawn = a.present(&after, 1.0);
+        assert_eq!(keys(&drawn), vec![Some(1), None, Some(2), None, Some(3)]);
+        assert!(matches!(drawn.cmds[1], Cmd::PushClip(r) if r == clip));
+        assert!(matches!(drawn.cmds[3], Cmd::PopClip));
+    }
+
+    #[test]
+    fn a_subtree_leaves_in_the_order_it_was_drawn() {
+        let mut a = Animator::new();
+        let before = list(vec![
+            rect(1, 0.0, FADES),
+            comes(2, 10.0, FADES, Entry::Fade),
+            comes(3, 12.0, FADES, Entry::Fade),
+            rect(4, 20.0, FADES),
+        ]);
+        a.present(&before, 0.0);
+        let after = list(vec![rect(1, 0.0, FADES), rect(4, 20.0, FADES)]);
+        let drawn = a.present(&after, 1.0);
+        assert_eq!(keys(&drawn), vec![Some(1), Some(2), Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn something_back_before_it_had_gone_turns_round_from_where_it_was() {
+        let mut a = Animator::new();
+        let with = list(vec![comes(1, 0.0, FADES, Entry::Fade)]);
+        a.present(&with, 0.0);
+        let empty = list(vec![]);
+        a.present(&empty, 1.0);
+        let leaving = alpha(&a.present(&empty, 1.05), 1).unwrap();
+        let back = alpha(&a.present(&with, 1.05), 1).unwrap();
+        assert!((back - leaving).abs() < 1e-4, "jumped from {leaving} to {back}");
+        assert_eq!(alpha(&a.present(&with, 3.0), 1), Some(1.0));
+    }
+
+    #[test]
+    fn rising_starts_sunk_and_growing_starts_half_size_about_the_centre() {
+        let mut rising = comes(1, 0.0, FADES, Entry::Rise(4.0));
+        Entry::Rise(4.0).away(&mut rising);
+        let Cmd::Rect { physical, .. } = &rising else { panic!() };
+        assert_eq!((physical.elevation, physical.plane), (-4.0, -4.0));
+
+        let mut growing = comes(1, 0.0, FADES, Entry::Grow(Point::new(5.0, 5.0)));
+        Entry::Grow(Point::new(5.0, 5.0)).away(&mut growing);
+        assert_eq!(growing.rect(), Some(Rect::new(2.5, 2.5, 5.0, 5.0)));
     }
 }

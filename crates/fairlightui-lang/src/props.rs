@@ -15,7 +15,7 @@ use fairlightui_core::lighting::{ALBEDO_CEILING, METAL_BASE_FLOOR, is_plausible_
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
-use fairlightui_core::motion::{Motion, Spring};
+use fairlightui_core::motion::{Appear, Motion, Spring};
 use fairlightui_core::relief::{Axis, Profile};
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
@@ -1171,6 +1171,19 @@ impl Props {
             "bottom" => TextValign::Bottom,
             other => unreachable!("`{other}` passed `Want::OneOf(VALIGNS)`"),
         }
+    }
+
+    /// How an element comes and goes, if it says; `None` is as its parent
+    /// does.
+    pub fn opt_appear(&self, name: Prop) -> Option<Appear> {
+        self.expect(name, |r| match r {
+            Read::Setting("none") => Some(Appear::None),
+            Read::Setting("fade") => Some(Appear::Fade),
+            Read::Setting("rise") => Some(Appear::Rise),
+            Read::Setting("grow") => Some(Appear::Grow),
+            Read::Setting(other) => unreachable!("`{other}` passed `Want::OneOf(APPEARS)`"),
+            _ => None,
+        })
     }
 
     pub fn cap(&self, name: Prop) -> LineCap {

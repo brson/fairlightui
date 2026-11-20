@@ -18,12 +18,13 @@ use fairlightui_lang::{Document, Value};
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
 /// The sheets under `swatches/` at the top of the tree, reached the same way.
-const SHEETS: [&str; 5] = [
+const SHEETS: [&str; 6] = [
     "../../../swatches/controls.fui",
     "../../../swatches/cylinders.fui",
     "../../../swatches/elevation.fui",
     "../../../swatches/library.fui",
     "../../../swatches/motion.fui",
+    "../../../swatches/appear.fui",
 ];
 
 fn open(name: &str) -> Document {
@@ -2458,4 +2459,27 @@ fn a_time_is_written_in_ms_or_s_and_adds_up_as_one() {
     assert_eq!(m.len(), 1);
     let fairlightui_core::motion::Motion::Spring(s) = m[0] else { panic!("{m:?}") };
     assert!((s.duration - 0.15).abs() < 1e-6, "{s:?}");
+}
+
+#[test]
+fn appear_is_written_once_and_reaches_everything_inside() {
+    use fairlightui_core::motion::Entry;
+    let doc = Document::parse(
+        "t.fui",
+        "scene { size = (100px, 40px)\n\
+           stack { size = (40px, 20px); finish = theme.bg_panel; elevation = 2px; transition = spring(150ms); appear = rise\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset }\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset; appear = none }\n\
+           } }",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let entries: Vec<Entry> = scene(&doc, 0.0).display.cmds.iter().filter_map(|c| c.entry()).collect();
+    assert_eq!(entries, vec![Entry::Rise(2.0), Entry::Rise(2.0), Entry::None]);
+}
+
+#[test]
+fn an_appear_that_is_not_one_names_the_ones_there_are() {
+    let w = warnings("scene { size = (10px, 10px); stack { appear = slide } }");
+    assert!(w.contains("`appear` has no setting `slide`"), "{w}");
+    assert!(w.contains("none fade rise grow"), "{w}");
 }

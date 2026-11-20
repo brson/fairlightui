@@ -121,6 +121,17 @@ pub trait App {
         NextFrame::Now
     }
 
+    /// How many times the application has started over, asked after each
+    /// scene is built.
+    ///
+    /// A scene from a new generation is drawn as it is, with nothing
+    /// arriving and nothing leaving: a document reloaded may have moved every
+    /// key, and the frame after a save is not every element appearing at
+    /// once. The default never starts over.
+    fn generation(&self) -> u64 {
+        0
+    }
+
     /// Whether a frame asked for by [`NextFrame::After`] has anything new to
     /// show, asked when its time comes.
     ///
@@ -847,6 +858,8 @@ mod window {
         pointer: (Option<Id>, Option<Id>),
         /// The scheme as the application was last told it.
         scheme: Option<Scheme>,
+        /// The application's generation when `scene` was built.
+        generation: u64,
     }
 
     impl Built {
@@ -1713,6 +1726,11 @@ mod window {
                         self.built.pointer = pointer;
                         self.built.scene = Some(self.app.scene(t, &mut self.metrics));
                         self.built.stale = false;
+                        let generation = self.app.generation();
+                        if generation != self.built.generation {
+                            self.built.generation = generation;
+                            self.animator.snap_next();
+                        }
                     }
                     let scene = self.built.scene.as_ref().expect("just built");
                     if let Some(insp) = self.inspector.as_mut() {
@@ -1732,6 +1750,7 @@ mod window {
                         (Some(insp), Some(sidebar)) => {
                             if let Some(line) = sidebar.refresh() {
                                 eprint!("{line}");
+                                self.chrome_animator.snap_next();
                             }
                             // So a held switch sinks.
                             sidebar.pointer(self.chrome_ui.hover(), self.chrome_ui.pressed());

@@ -38,7 +38,7 @@ use crate::color::{Brush, Color};
 use crate::finish::Finish;
 use crate::geom::{Corners, Rect, Size};
 use crate::layout::Layout;
-use crate::motion::Motion;
+use crate::motion::{Appear, Entry, Motion};
 use crate::node::{Border, Column, Id, Key, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
@@ -119,6 +119,8 @@ pub enum Cmd {
         key: Key,
         /// How it moves when it changes; see [`crate::motion`].
         motion: Motion,
+        /// How it comes and goes; see [`crate::motion`].
+        entry: Entry,
     },
     Text {
         rect: Rect,
@@ -130,6 +132,8 @@ pub enum Cmd {
         key: Key,
         /// How it moves when it changes; see [`crate::motion`].
         motion: Motion,
+        /// How it comes and goes; see [`crate::motion`].
+        entry: Entry,
     },
     Path {
         rect: Rect,
@@ -142,6 +146,8 @@ pub enum Cmd {
         key: Key,
         /// How it moves when it changes; see [`crate::motion`].
         motion: Motion,
+        /// How it comes and goes; see [`crate::motion`].
+        entry: Entry,
     },
     /// A column series, still as data.
     ///
@@ -163,6 +169,8 @@ pub enum Cmd {
         key: Key,
         /// How it moves when it changes; see [`crate::motion`].
         motion: Motion,
+        /// How it comes and goes; see [`crate::motion`].
+        entry: Entry,
     },
     PushClip(Rect),
     PopClip,
@@ -197,6 +205,17 @@ impl Cmd {
             | Cmd::Text { motion, .. }
             | Cmd::Path { motion, .. }
             | Cmd::Columns { motion, .. } => Some(*motion),
+            Cmd::PushClip(_) | Cmd::PopClip => None,
+        }
+    }
+
+    /// How it comes and goes, or `None` for clip markers.
+    pub fn entry(&self) -> Option<Entry> {
+        match self {
+            Cmd::Rect { entry, .. }
+            | Cmd::Text { entry, .. }
+            | Cmd::Path { entry, .. }
+            | Cmd::Columns { entry, .. } => Some(*entry),
             Cmd::PushClip(_) | Cmd::PopClip => None,
         }
     }
@@ -589,7 +608,8 @@ pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
     let mut out = DisplayList { viewport: layout.viewport(), ..Default::default() };
     if let Some(root) = tree.root() {
         let clip = Rect::from_size(layout.viewport());
-        let root_from = From { elevation: Relief::FLAT.elevation, dim: Relief::FLAT.dim, motion: Motion::Still };
+        let root_from =
+            From { elevation: Relief::FLAT.elevation, dim: Relief::FLAT.dim, motion: Motion::Still, entry: Entry::None };
         emit(tree, layout, root, root_from, clip, &mut out);
     }
     out
@@ -601,6 +621,7 @@ struct From {
     elevation: f32,
     dim: f32,
     motion: Motion,
+    entry: Entry,
 }
 
 fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out: &mut DisplayList) {
@@ -625,9 +646,18 @@ fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out:
 
     // Inherited, because what moves is absolute: see `crate::motion`.
     let motion = node.motion.unwrap_or(parent.motion);
+    // Resolved where it is written, so a subtree comes and goes about its
+    // root: rising by the root's own elevation, growing about its centre.
+    let entry = match node.appear {
+        None => parent.entry,
+        Some(Appear::None) => Entry::None,
+        Some(Appear::Fade) => Entry::Fade,
+        Some(Appear::Rise) => Entry::Rise(physical.elevation - physical.plane),
+        Some(Appear::Grow) => Entry::Grow(rect.center()),
+    };
 
     if !clip.intersect(&rect).is_empty() || rect.is_empty() {
-        emit_paint(node, rect, physical, motion, out);
+        emit_paint(node, rect, physical, motion, entry, out);
     }
 
     if node.semantics != Semantics::NONE {
@@ -647,7 +677,7 @@ fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out:
     };
 
     for child in tree.children(id) {
-        let from = From { elevation: physical.elevation, dim: physical.dim, motion };
+        let from = From { elevation: physical.elevation, dim: physical.dim, motion, entry };
         emit(tree, layout, child, from, child_clip, out);
     }
 
@@ -656,7 +686,7 @@ fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out:
     }
 }
 
-fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, out: &mut DisplayList) {
+fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, entry: Entry, out: &mut DisplayList) {
     let key = node.key.expect("a flattened node was built, and building keys it");
     match &node.paint {
         Paint::None => {}
@@ -672,6 +702,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, out: 
                     id: node.id,
                     key,
                     motion,
+                    entry,
                 });
             }
         }
@@ -685,6 +716,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, out: 
                     id: node.id,
                     key,
                     motion,
+                    entry,
                 });
             }
         }
@@ -701,6 +733,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, out: 
                     id: node.id,
                     key,
                     motion,
+                    entry,
                 });
             }
         }
@@ -714,6 +747,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, out: 
                     id: node.id,
                     key,
                     motion,
+                    entry,
                 });
             }
         }
@@ -754,6 +788,31 @@ mod tests {
         );
         let motions: Vec<Motion> = dl.cmds.iter().filter_map(|c| c.motion()).collect();
         assert_eq!(motions, vec![Motion::Still, spring, spring, Motion::Still]);
+    }
+
+    #[test]
+    fn a_subtree_comes_and_goes_about_the_node_that_says_how() {
+        use crate::motion::{Appear, Entry};
+        let dl = run(
+            |b| {
+                b.child(
+                    Node::fill(Style::stack().at(10.0, 10.0).size(20.0, 20.0), Color::WHITE)
+                        .elevation(3.0)
+                        .appear(Appear::Rise),
+                    |b| {
+                        b.leaf(Node::fill(Style::inset_fill(2.0), Color::BLACK).elevation(1.0));
+                    },
+                );
+                b.leaf(Node::fill(Style::stack().at(40.0, 10.0).size(20.0, 20.0), Color::WHITE).appear(Appear::Grow));
+            },
+            Node::fill(Style::new(L::Stack).fill(), Color::BLACK),
+            100.0,
+            50.0,
+        );
+        let entries: Vec<Entry> = dl.cmds.iter().filter_map(|c| c.entry()).collect();
+        // The child rises by its parent's elevation, not its own.
+        assert_eq!(entries[..3], [Entry::None, Entry::Rise(3.0), Entry::Rise(3.0)]);
+        assert_eq!(entries[3], Entry::Grow(crate::geom::Point::new(50.0, 20.0)));
     }
 
     #[test]

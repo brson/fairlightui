@@ -52,6 +52,7 @@ macro_rules! props {
 props! {
     Albedo = "albedo",
     Align = "align",
+    Appear = "appear",
     AltValue = "alt_value",
     Ambient = "ambient",
     Anisotropy = "anisotropy",
@@ -328,6 +329,8 @@ pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
 pub const PATTERNS: &[&str] = &["none", "noise", "streaks", "dimples", "pebbles"];
 pub const FACES: &[&str] = &["sans", "mono", "emoji"];
 pub const CAPS: &[&str] = &["butt", "round", "square"];
+/// How an element comes and goes: see `fairlightui_core::motion::Appear`.
+pub const APPEARS: &[&str] = &["none", "fade", "rise", "grow"];
 /// What a `text` does with what does not fit: cut it at the box, or end the
 /// last line that fits with an ellipsis.
 pub const OVERFLOWS: &[&str] = &["clip", "elide"];
@@ -384,6 +387,8 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)),
     prop(Prop::Seed, Want::Ratio, Default_::None),
     prop(Prop::Transition, Want::Motion, Default_::None),
+    // No default, which is "as its parent does", as `transition`'s is.
+    prop(Prop::Appear, Want::OneOf(APPEARS), Default_::None),
     prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
     prop(Prop::Label, Want::Str, Default_::None),
     prop(Prop::Readout, Want::Str, Default_::None),
