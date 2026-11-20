@@ -423,6 +423,39 @@ fn the_default_gamma_renders_bit_for_bit_what_no_gamma_did() {
 }
 
 #[test]
+fn a_frame_drawn_after_others_is_drawn_as_it_was_before_them() {
+    // Bind groups are kept with the targets and the curve texture is kept and
+    // written over, so a frame drawn after others -- layered and not, with
+    // more text and with less -- must come out byte for byte as it did before
+    // them. The suite's one shared renderer, not a fresh one beside it: two
+    // devices alive at once is what `shared` exists to avoid, and a second
+    // one here segfaulted the run.
+    let Some((long, long_glyphs)) = text_scene("A great deal more text than the frame after it", 18.0) else { return };
+    let Some((short, short_glyphs)) = text_scene("Hi", 30.0) else { return };
+    let mats = materials();
+    let draw = |r: &mut Renderer, list: &DisplayList, glyphs: &fairlightui_gpu::GlyphAtlas| {
+        let frame = Frame {
+            display: list,
+            materials: &mats,
+            lighting: RIG,
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: OOTF_UNITY,
+            glyphs,
+        };
+        r.render_to_image(&frame, W, H)
+    };
+    gpu_test!(r, {
+        let before = draw(&mut r, &short, &short_glyphs);
+        let brushed = one_rect(Finish::new(Color::hex(0xb8b8b8)).with_material(BRUSHED[0]), Relief::FLAT);
+        let _ = draw(&mut r, &brushed, &Default::default());
+        let _ = draw(&mut r, &long, &long_glyphs);
+        let after = draw(&mut r, &short, &short_glyphs);
+        assert!(before.pixels == after.pixels, "a frame drawn after others differs from the same frame drawn before them");
+    });
+}
+
+#[test]
 fn a_pooled_target_carries_nothing_from_the_frame_before() {
     // Attachments are reused between frames of the same size, so anything a
     // pass does not clear is last frame's. The grain buffer is the one that

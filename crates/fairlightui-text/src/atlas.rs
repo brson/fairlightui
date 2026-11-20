@@ -39,7 +39,54 @@ pub struct TextAtlas {
 pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
     let mut outlines = GlyphOutlines::new();
     let mut placements = Vec::new();
+    place(list, shaper, &mut outlines, &mut placements, |spec, width| {
+        std::borrow::Cow::Owned(set(shaper, spec, width))
+    });
+    let curves = outlines
+        .curves
+        .iter()
+        .map(|q| [q.p0[0], q.p0[1], q.p1[0], q.p1[1], q.p2[0], q.p2[1]])
+        .collect();
+    TextAtlas { curves, placements }
+}
 
+/// The text of one command set in its box: wrapped against its width,
+/// elided to it, or clipped by it.
+///
+/// Elision belongs here and not in layout: it needs the box the solver arrived
+/// at, and it changes what is drawn rather than how big anything is.
+/// `layout.rs` does the other half -- letting the box get smaller than the
+/// text in the first place. Wrapped text is laid out against the same box,
+/// which is the width its height was measured at.
+fn set(shaper: &Shaper, spec: &fairlightui_core::text::TextSpec, width: f32) -> ShapedText {
+    if spec.wrap {
+        shaper.lay_out(spec, Available::Definite(width))
+    } else {
+        let run = match spec.overflow {
+            Overflow::Elide => shaper.shape_elided(spec, width),
+            Overflow::Clip => shaper.shape(spec),
+        };
+        ShapedText {
+            width: run.width,
+            line_height: run.height,
+            baseline: run.baseline,
+            font_size: run.font_size,
+            weight: run.weight,
+            lines: vec![Line { glyphs: run.glyphs, width: run.width, range: 0..spec.text.len() }],
+        }
+    }
+}
+
+/// Place every glyph of every text command in `list`, extracting into
+/// `outlines` whatever it does not already hold, and setting each command's
+/// text with `lay`.
+fn place<'a>(
+    list: &DisplayList,
+    shaper: &Shaper,
+    outlines: &mut GlyphOutlines,
+    placements: &mut Vec<Placement>,
+    mut lay: impl FnMut(&fairlightui_core::text::TextSpec, f32) -> std::borrow::Cow<'a, ShapedText>,
+) {
     for (i, cmd) in list.cmds.iter().enumerate() {
         let Cmd::Text { rect, spec, .. } = cmd else { continue };
         if spec.text.is_empty() {
@@ -50,22 +97,8 @@ pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
         // is. `layout.rs` does the other half — letting the box get smaller
         // than the text in the first place. Wrapped text is laid out against
         // the same box, which is the width its height was measured at.
-        let laid = if spec.wrap {
-            shaper.lay_out(spec, Available::Definite(rect.w))
-        } else {
-            let run = match spec.overflow {
-                Overflow::Elide => shaper.shape_elided(spec, rect.w),
-                Overflow::Clip => shaper.shape(spec),
-            };
-            ShapedText {
-                width: run.width,
-                line_height: run.height,
-                baseline: run.baseline,
-                font_size: run.font_size,
-                weight: run.weight,
-                lines: vec![Line { glyphs: run.glyphs, width: run.width, range: 0..spec.text.len() }],
-            }
-        };
+        let laid = lay(spec, rect.w);
+        let laid = &*laid;
 
         // The block is placed by `valign`, and each line within it by
         // `align`, so centred text is centred line by line.
@@ -111,12 +144,125 @@ pub fn build(list: &DisplayList, shaper: &Shaper) -> TextAtlas {
         }
     }
 
-    let curves = outlines
-        .curves
-        .iter()
-        .map(|q| [q.p0[0], q.p0[1], q.p1[0], q.p1[1], q.p2[0], q.p2[1]])
-        .collect();
-    TextAtlas { curves, placements }
+}
+
+/// A display list's glyphs, remembered from one frame to the next.
+///
+/// [`build`] starts from nothing every time: every run shaped again, every
+/// glyph's outline extracted again. A host drawing frame after frame of much
+/// the same text holds one of these instead. Outlines are kept for the life of
+/// the cache, since they are in em space and a font has only so many glyphs;
+/// a run is kept by everything that changes how it is set, and the runs are
+/// dropped wholesale past [`RUNS_KEPT`], since an animated readout makes a new
+/// string every frame.
+pub struct TextCache {
+    shaper: Shaper,
+    outlines: GlyphOutlines,
+    runs: std::collections::HashMap<u64, Run>,
+}
+
+/// How many set runs a [`TextCache`] keeps before it starts again.
+pub const RUNS_KEPT: usize = 1024;
+
+struct Run {
+    text: Box<str>,
+    key: RunKey,
+    set: ShapedText,
+}
+
+/// Everything besides the text that changes how a run is set.
+#[derive(Clone, Copy, PartialEq)]
+struct RunKey {
+    face: fairlightui_core::text::Face,
+    weight: u16,
+    size: u32,
+    spacing: u32,
+    wrap: bool,
+    elide: bool,
+    max_lines: Option<u16>,
+    /// The box's width, where it changes anything: wrapped or elided. A run
+    /// that is only clipped is the same run in any box, and keying it by the
+    /// width would set it again every frame its box moved.
+    width: u32,
+}
+
+impl RunKey {
+    fn of(spec: &fairlightui_core::text::TextSpec, width: f32) -> (u64, RunKey) {
+        let elide = spec.overflow == Overflow::Elide;
+        let key = RunKey {
+            face: spec.font.face,
+            weight: spec.font.weight,
+            size: spec.font.size.to_bits(),
+            spacing: spec.font.letter_spacing.to_bits(),
+            wrap: spec.wrap,
+            elide,
+            max_lines: spec.max_lines,
+            width: if spec.wrap || elide { width.to_bits() } else { 0 },
+        };
+        // FNV-1a, as `Id` and the measure cache use.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut eat = |bytes: &[u8]| {
+            for b in bytes {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x1000_0000_01b3);
+            }
+        };
+        eat(spec.text.as_str().as_bytes());
+        eat(&[key.face as u8, key.wrap as u8, key.elide as u8]);
+        eat(&key.weight.to_le_bytes());
+        eat(&key.size.to_le_bytes());
+        eat(&key.spacing.to_le_bytes());
+        eat(&key.max_lines.map_or(0, |m| u32::from(m) + 1).to_le_bytes());
+        eat(&key.width.to_le_bytes());
+        (h, key)
+    }
+}
+
+impl TextCache {
+    pub fn new(shaper: Shaper) -> Self {
+        TextCache { shaper, outlines: GlyphOutlines::new(), runs: Default::default() }
+    }
+
+    /// Every glyph `list` draws, placed into `placements` (which is cleared),
+    /// with its curves at the ranges given in [`TextCache::curves`].
+    pub fn place(&mut self, list: &DisplayList, placements: &mut Vec<Placement>) {
+        placements.clear();
+        // Set what this frame has not seen before, first, so that placing
+        // borrows the runs only to read them.
+        for cmd in &list.cmds {
+            let Cmd::Text { rect, spec, .. } = cmd else { continue };
+            if spec.text.is_empty() {
+                continue;
+            }
+            let (h, key) = RunKey::of(spec, rect.w);
+            let known = self.runs.get(&h).is_some_and(|r| r.key == key && &*r.text == spec.text.as_str());
+            if !known {
+                if self.runs.len() >= RUNS_KEPT {
+                    self.runs.clear();
+                }
+                let set = set(&self.shaper, spec, rect.w);
+                self.runs.insert(h, Run { text: spec.text.as_str().into(), key, set });
+            }
+        }
+        let runs = &self.runs;
+        let shaper = &self.shaper;
+        place(list, shaper, &mut self.outlines, placements, |spec, width| {
+            let (h, key) = RunKey::of(spec, width);
+            match runs.get(&h) {
+                Some(r) if r.key == key && &*r.text == spec.text.as_str() => std::borrow::Cow::Borrowed(&r.set),
+                // Two runs in one frame whose hashes met: the second took the
+                // slot, so the first is set again rather than drawn as the
+                // other.
+                _ => std::borrow::Cow::Owned(set(shaper, spec, width)),
+            }
+        });
+    }
+
+    /// Every curve extracted so far, in em space. Only ever appended to, so
+    /// a renderer that has the first `n` already needs only the rest.
+    pub fn curves(&self) -> &[crate::outline::Quad] {
+        &self.outlines.curves
+    }
 }
 
 #[cfg(test)]
@@ -149,6 +295,79 @@ mod tests {
         let mut m = FixedMetrics::default();
         let l = layout::solve(tree, Size::new(200.0, 40.0), &mut m);
         display::flatten(tree, &l)
+    }
+
+    /// Each placement's curves, as numbers, so two atlases that number their
+    /// curves differently can still be compared glyph for glyph.
+    fn drawn(placements: &[Placement], curves: &[[f32; 6]]) -> Vec<(Placement, Vec<[f32; 6]>)> {
+        placements
+            .iter()
+            .map(|p| {
+                let r = p.first_curve as usize..(p.first_curve + p.curve_count) as usize;
+                (Placement { first_curve: 0, ..*p }, curves[r].to_vec())
+            })
+            .collect()
+    }
+
+    fn cached(cache: &mut TextCache, list: &DisplayList) -> Vec<(Placement, Vec<[f32; 6]>)> {
+        let mut placements = Vec::new();
+        cache.place(list, &mut placements);
+        let curves: Vec<[f32; 6]> =
+            cache.curves().iter().map(|q| [q.p0[0], q.p0[1], q.p1[0], q.p1[1], q.p2[0], q.p2[1]]).collect();
+        drawn(&placements, &curves)
+    }
+
+    #[test]
+    fn a_cache_draws_what_building_afresh_draws_frame_after_frame() {
+        let mut cache = TextCache::new(shaper());
+        let lists = [
+            list_with("ABC", TextAlign::Left),
+            list_in("mono 0123", TextAlign::Center, Face::Mono),
+            list_with("ABC", TextAlign::Right),
+            list_with("ABC", TextAlign::Left),
+        ];
+        for list in &lists {
+            let fresh = build(list, &shaper());
+            assert_eq!(cached(&mut cache, list), drawn(&fresh.placements, &fresh.curves));
+        }
+    }
+
+    #[test]
+    fn a_glyph_seen_before_is_not_extracted_again() {
+        let mut cache = TextCache::new(shaper());
+        let mut placements = Vec::new();
+        cache.place(&list_with("ABBA", TextAlign::Left), &mut placements);
+        let after_first = cache.curves().len();
+        cache.place(&list_with("BAAB", TextAlign::Center), &mut placements);
+        assert_eq!(cache.curves().len(), after_first);
+    }
+
+    #[test]
+    fn wrapped_text_is_set_again_when_its_box_changes_width() {
+        let wrapped = |w: f32| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                b.leaf(Node::text(
+                    Style::stack().size(w, 200.0),
+                    TextSpec {
+                        text: "one two three four five six".into(),
+                        font: fairlightui_core::text::Font::new(20.0),
+                        wrap: true,
+                        ..Default::default()
+                    },
+                    Color::WHITE,
+                ));
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(400.0, 200.0), &mut m);
+            display::flatten(tree, &l)
+        };
+        let mut cache = TextCache::new(shaper());
+        for w in [400.0, 120.0, 400.0] {
+            let list = wrapped(w);
+            let fresh = build(&list, &shaper());
+            assert_eq!(cached(&mut cache, &list), drawn(&fresh.placements, &fresh.curves), "at {w}");
+        }
     }
 
     #[test]

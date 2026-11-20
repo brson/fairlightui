@@ -906,7 +906,7 @@ mod window {
                 out.push_str(&format!("  {name:<9} {:7.3}\n", ms(d, n)));
             }
             if let Some(g) = gpu {
-                for (name, d) in [("instances", g.instances), ("geometry", g.geometry), ("encode", g.encode)] {
+                for (name, d) in [("instances", g.instances), ("geometry", g.geometry), ("encode", g.encode), ("submit", g.submit)] {
                     out.push_str(&format!("  {name:<9} {:7.3}\n", ms(d, n)));
                 }
                 out.push_str(&format!("  gpu       {:7.3}  waited for, over {} renders\n", ms(g.gpu, n), g.frames));
@@ -968,6 +968,10 @@ mod window {
     pub struct State {
         surface: wgpu::Surface<'static>,
         renderer: Renderer,
+        /// The glyphs of the scene and of the sidebar, kept from frame to
+        /// frame so text drawn again is only placed.
+        glyphs: text::Glyphs,
+        chrome_glyphs: text::Glyphs,
         window: Arc<Window>,
         config: wgpu::SurfaceConfiguration,
         /// Kept to re-ask the display what it can do. Nothing else needs it.
@@ -1051,7 +1055,7 @@ mod window {
             let display = list.fitted(place.drawn);
             let placing = std::time::Instant::now();
             stages.fit += placing - fitting;
-            let atlas = text::atlas_for(&display);
+            let atlas = self.glyphs.update(&display);
             stages.atlas += placing.elapsed();
             let frame = Frame {
                 display: &display,
@@ -1060,7 +1064,7 @@ mod window {
                 transform: self.present.transform,
                 white_scale: self.present.white_scale,
                 gamma,
-                glyphs: &atlas,
+                glyphs: atlas,
             };
             self.renderer.render_magnified(&frame, place.size, place.magnify, &view, self.config.format);
             // The sidebar, over the top.
@@ -1069,7 +1073,7 @@ mod window {
                 let display = list.fitted(fit);
                 let placing = std::time::Instant::now();
                 stages.fit += placing - fitting;
-                let atlas = text::atlas_for(&display);
+                let atlas = self.chrome_glyphs.update(&display);
                 stages.atlas += placing.elapsed();
                 let frame = Frame {
                     display: &display,
@@ -1078,7 +1082,7 @@ mod window {
                     transform: self.present.transform,
                     white_scale: self.present.white_scale,
                     gamma,
-                    glyphs: &atlas,
+                    glyphs: atlas,
                 };
                 self.renderer.render_over(&frame, &view, self.config.format, self.config.width, self.config.height);
             }
@@ -1626,6 +1630,8 @@ mod window {
             self.state = Some(State {
                 surface,
                 renderer,
+                glyphs: text::Glyphs::new(),
+                chrome_glyphs: text::Glyphs::new(),
                 window,
                 config,
                 adapter,

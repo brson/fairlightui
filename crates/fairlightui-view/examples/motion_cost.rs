@@ -28,7 +28,7 @@ use fairlightui_core::motion::Animator;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_gpu::{Frame, Renderer, Timing};
 use fairlightui_lang::{Document, Value};
-use fairlightui_view::text::atlas_for;
+use fairlightui_view::text::Glyphs;
 
 const FRAMES: u32 = 240;
 
@@ -91,11 +91,12 @@ fn main() {
     println!("adapter: {}", adapter.get_info().name);
 
     // One frame as the viewer composes it, the build aside.
-    let compose = |r: &mut Renderer, list: &DisplayList, host: &mut Host| {
+    let mut glyphs = Glyphs::new();
+    let mut compose = |r: &mut Renderer, list: &DisplayList, host: &mut Host| {
         let fitting = Instant::now();
         let display = list.fitted(fit);
         let placing = Instant::now();
-        let atlas = atlas_for(&display);
+        let atlas = glyphs.update(&display);
         let rendering = Instant::now();
         host.fit += placing - fitting;
         host.atlas += rendering - placing;
@@ -106,7 +107,7 @@ fn main() {
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
             gamma: OOTF_UNITY,
-            glyphs: &atlas,
+            glyphs: atlas,
         };
         r.render(&frame, &view, format, w, h);
     };
@@ -157,10 +158,13 @@ fn main() {
 
     println!("({moving} of the moving frames had something on its way)\n");
     let ms = |d: Duration| d.as_secs_f64() * 1000.0 / f64::from(FRAMES);
-    println!("{:<8} {:>7} {:>7} {:>7} {:>7} {:>9} {:>8} {:>7} {:>7} {:>7}", "ms/frame", "build", "animate", "fit", "atlas", "instances", "geometry", "encode", "gpu", "total");
+    println!(
+        "{:<8} {:>7} {:>7} {:>7} {:>7} {:>9} {:>8} {:>7} {:>7} {:>7} {:>7}",
+        "ms/frame", "build", "animate", "fit", "atlas", "instances", "geometry", "encode", "submit", "gpu", "total"
+    );
     for (name, host, gpu) in &rows {
         println!(
-            "{name:<8} {:>7.3} {:>7.3} {:>7.3} {:>7.3} {:>9.3} {:>8.3} {:>7.3} {:>7.3} {:>7.3}",
+            "{name:<8} {:>7.3} {:>7.3} {:>7.3} {:>7.3} {:>9.3} {:>8.3} {:>7.3} {:>7.3} {:>7.3} {:>7.3}",
             ms(host.build),
             ms(host.animate),
             ms(host.fit),
@@ -168,6 +172,7 @@ fn main() {
             ms(gpu.instances),
             ms(gpu.geometry),
             ms(gpu.encode),
+            ms(gpu.submit),
             ms(gpu.gpu),
             ms(host.total),
         );

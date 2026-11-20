@@ -329,6 +329,79 @@ struct Targets {
     /// between frames at the same size, and a chain that came and went would
     /// reintroduce exactly the allocation this exists to avoid.
     bloom: Vec<wgpu::TextureView>,
+    /// The bind groups the full-screen passes read through, by whether the
+    /// frame is layered. They name only these views, the lookup table and
+    /// the sampler, so they last as long as the targets do: building twenty
+    /// of them every frame was most of what recording a frame cost.
+    binds: [Option<Binds>; 2],
+}
+
+/// Every full-screen pass's bind group for one set of [`Targets`], in the
+/// order the passes run.
+struct Binds {
+    deferred: wgpu::BindGroup,
+    output: wgpu::BindGroup,
+    /// The elevation pyramid: the G-buffer into its first level, then each
+    /// level into the next.
+    height: Vec<wgpu::BindGroup>,
+    /// The bloom chain: cut from `lit`, down the levels, back up them, and
+    /// added into `lit`.
+    bloom: Vec<wgpu::BindGroup>,
+}
+
+impl Binds {
+    /// `layered` decides what is bound in the grain and layers slots: the
+    /// full-resolution targets, or the zeroed texel when nothing in the frame
+    /// is brushed, coated or fuzzed.
+    fn build(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        dfg: &wgpu::TextureView,
+        t: &Targets,
+        layered: bool,
+    ) -> Binds {
+        let grain_src = if layered { &t.aniso } else { &t.grain_stub };
+        let layers_src = if layered { &t.layers } else { &t.grain_stub };
+        let bind = |label, slot3: &wgpu::TextureView| {
+            let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &[
+                    view(0, &t.albedo),
+                    view(1, &t.gbuffer),
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+                    view(3, slot3),
+                    view(4, &t.material),
+                    view(5, &t.emission),
+                    view(6, grain_src),
+                    view(7, dfg),
+                    view(8, layers_src),
+                ],
+            })
+        };
+        let levels = &t.height_levels;
+        let mut height = vec![bind("height", &t.albedo)];
+        height.extend(levels[..levels.len() - 1].iter().map(|l| bind("height", l)));
+        let b = &t.bloom;
+        let mut bloom = Vec::with_capacity(b.len() * 2);
+        if !b.is_empty() {
+            bloom.push(bind("bloom", &t.lit));
+            bloom.extend(b[..b.len() - 1].iter().map(|l| bind("bloom", l)));
+            bloom.extend((0..b.len() - 1).rev().map(|i| bind("bloom", &b[i + 1])));
+            bloom.push(bind("bloom", &b[0]));
+        }
+        Binds {
+            // The deferred pass writes `lit`, so it reads the elevation
+            // pyramid in that slot instead; the output pass reads `lit` and
+            // writes elsewhere.
+            deferred: bind("deferred", &t.height),
+            output: bind("output", &t.lit),
+            height,
+            bloom,
+        }
+    }
 }
 
 impl Targets {
@@ -408,6 +481,7 @@ impl Targets {
             layers: make("layers", width, height),
             lit: make("lit", width, height),
             bloom,
+            binds: [None, None],
         }
     }
 }
@@ -1195,8 +1269,11 @@ pub struct Timing {
     pub instances: std::time::Duration,
     /// Glyph, stroke, fill and column geometry, built and written.
     pub geometry: std::time::Duration,
-    /// Recording the passes and submitting them.
+    /// Recording the passes.
     pub encode: std::time::Duration,
+    /// Submitting them, which is also when the frame's buffer and texture
+    /// writes are staged and flushed.
+    pub submit: std::time::Duration,
     /// From submitting to the GPU having finished, waited for.
     pub gpu: std::time::Duration,
 }
@@ -1244,6 +1321,10 @@ pub struct Renderer {
     stroke_instances: wgpu::Buffer,
     stroke_capacity: u64,
     curve_layout: wgpu::BindGroupLayout,
+    /// The curve texture, its height in rows, and the bind group that reads
+    /// it: kept and written into, and made again only when a frame needs more
+    /// rows than it has. See `upload_geometry`.
+    curves: Option<(wgpu::Texture, u32, wgpu::BindGroup)>,
     /// Group 2 for a frame that put nothing in the curve texture.
     curve_stub: wgpu::BindGroup,
     empty_bind: wgpu::BindGroup,
@@ -2094,6 +2175,7 @@ impl Renderer {
             stroke_capacity,
             curve_layout,
             curve_stub,
+            curves: None,
             empty_bind,
             deferred_pipeline,
             bloom_cut_pipeline,
@@ -2284,19 +2366,36 @@ impl Renderer {
             data[a + 2] = seg[2];
             data[a + 3] = seg[3];
         }
-        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("curves"),
-            size: wgpu::Extent3d { width: W, height: rows, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        // Grown by doubling and never shrunk, so a frame with a little more
+        // text than the last does not make a texture and a bind group.
+        if self.curves.as_ref().is_none_or(|(_, have, _)| *have < rows) {
+            let height = rows.next_power_of_two();
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("curves"),
+                size: wgpu::Extent3d { width: W, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("curves"),
+                layout: &self.curve_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())),
+                }],
+            });
+            self.curves = Some((tex, height, bind));
+        }
+        let (tex, _, bind) = self.curves.as_ref().expect("made above");
+        // Only the rows this frame uses: what is past them is last frame's,
+        // and nothing this frame indexes reaches it.
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &tex,
+                texture: tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
@@ -2309,14 +2408,7 @@ impl Renderer {
             },
             wgpu::Extent3d { width: W, height: rows, depth_or_array_layers: 1 },
         );
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("curves"),
-            layout: &self.curve_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())),
-            }],
-        });
+        let bind = bind.clone();
 
         // Fills first, then strokes, in one buffer: the vertex layout is the
         // same for both and only the fragment stage differs, so two draws over
@@ -2409,6 +2501,9 @@ impl Renderer {
         compose: Compose,
     ) {
         let began = std::time::Instant::now();
+        // Looked up before anything of the renderer's is borrowed, since it
+        // may add a pipeline. Safe for the reason given where it is used.
+        let output_pipeline = self.output_pipeline(format, compose) as *const wgpu::RenderPipeline;
         let mut layers = Layers::new(frame.materials, frame.display.scale);
         let (count, columns) = self.upload(frame, width, height, &mut layers);
         let instanced = std::time::Instant::now();
@@ -2432,7 +2527,6 @@ impl Renderer {
                 self.targets.truncate(TARGET_SIZES);
             }
         }
-        let targets = &self.targets[0];
         // Whether anything in this frame is brushed, coated or fuzzed decides
         // two things at once: whether the layers pass runs, and whether the
         // deferred pass reads its full-resolution output or a single zero
@@ -2447,16 +2541,19 @@ impl Renderer {
                 m.anisotropy > 0.0 || m.clearcoat > 0.0 || m.sheen > 0.0
             })
         });
+        if self.targets[0].binds[usize::from(layered)].is_none() {
+            let b = Binds::build(&self.device, &self.tex_layout, &self.sampler, &self.dfg, &self.targets[0], layered);
+            self.targets[0].binds[usize::from(layered)] = Some(b);
+        }
+        let targets = &self.targets[0];
+        let binds = targets.binds[usize::from(layered)].as_ref().expect("built above");
         let albedo = &targets.albedo;
         let gbuffer = &targets.gbuffer;
         let material = &targets.material;
         let emission = &targets.emission;
         let aniso = &targets.aniso;
         let layers_view = &targets.layers;
-        let grain_src = if layered { &targets.aniso } else { &targets.grain_stub };
-        let layers_src = if layered { &targets.layers } else { &targets.grain_stub };
         let lit = &targets.lit;
-        let dfg = &self.dfg;
 
         // Bloom is a mip chain: halve the frame five or so times, then walk
         // back up adding each level into the one above with a tent filter.
@@ -2472,56 +2569,6 @@ impl Renderer {
         // between frames at one size; the chain is allocated either way and
         // this only decides whether the passes run over it.
         let bloom = (frame.lighting.bloom_strength > 0.0).then_some(targets.bloom.as_slice());
-
-        let bind = |label, slot3: &wgpu::TextureView, device: &wgpu::Device, layout, sampler| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(albedo),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(gbuffer),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(slot3),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::TextureView(material),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: wgpu::BindingResource::TextureView(emission),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: wgpu::BindingResource::TextureView(grain_src),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: wgpu::BindingResource::TextureView(dfg),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: wgpu::BindingResource::TextureView(layers_src),
-                    },
-                ],
-            })
-        };
-        // The deferred pass writes `lit`, so it reads the elevation pyramid in
-        // that slot instead; the output pass reads `lit` and writes elsewhere.
-        let deferred_bind =
-            bind("deferred", &targets.height, &self.device, &self.tex_layout, &self.sampler);
-        let output_bind = bind("output", lit, &self.device, &self.tex_layout, &self.sampler);
 
         let mut enc = self.device.create_command_encoder(&Default::default());
 
@@ -2689,12 +2736,11 @@ impl Renderer {
             let levels = &targets.height_levels;
             // The first reads the G-buffer and binds `albedo` in the source
             // slot, which it never samples.
-            let mut steps = vec![(&self.height_pipeline, albedo, &levels[0])];
+            let mut steps = vec![(&self.height_pipeline, &levels[0])];
             for i in 0..levels.len() - 1 {
-                steps.push((&self.bloom_down_pipeline, &levels[i], &levels[i + 1]));
+                steps.push((&self.bloom_down_pipeline, &levels[i + 1]));
             }
-            for (pipeline, source, target) in steps {
-                let group = bind("height", source, &self.device, &self.tex_layout, &self.sampler);
+            for ((pipeline, target), group) in steps.into_iter().zip(&binds.height) {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("height"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2710,7 +2756,7 @@ impl Renderer {
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
-                pass.set_bind_group(1, &group, &[]);
+                pass.set_bind_group(1, group, &[]);
                 pass.draw(0..3, 0..1);
             }
         }
@@ -2731,7 +2777,7 @@ impl Renderer {
             });
             pass.set_pipeline(&self.deferred_pipeline);
             pass.set_bind_group(0, &self.globals_bind, &[]);
-            pass.set_bind_group(1, &deferred_bind, &[]);
+            pass.set_bind_group(1, &binds.deferred, &[]);
             pass.draw(0..3, 0..1);
         }
 
@@ -2741,20 +2787,20 @@ impl Renderer {
             // A pass is always "read one view, write another", so they are
             // built as a list and run identically. Only the last one loads
             // rather than clears, because it adds into what is already there.
-            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, &wgpu::TextureView, bool)> =
+            // What each reads is in `binds.bloom`, built in this same order.
+            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, bool)> =
                 Vec::with_capacity(levels.len() * 2);
-            steps.push((&self.bloom_cut_pipeline, lit, &levels[0], false));
+            steps.push((&self.bloom_cut_pipeline, &levels[0], false));
             for i in 0..levels.len() - 1 {
-                steps.push((&self.bloom_down_pipeline, &levels[i], &levels[i + 1], false));
+                steps.push((&self.bloom_down_pipeline, &levels[i + 1], false));
             }
             // Back up, adding into the larger level each time.
             for i in (0..levels.len() - 1).rev() {
-                steps.push((&self.bloom_up_pipeline, &levels[i + 1], &levels[i], true));
+                steps.push((&self.bloom_up_pipeline, &levels[i], true));
             }
-            steps.push((&self.bloom_add_pipeline, &levels[0], lit, true));
+            steps.push((&self.bloom_add_pipeline, lit, true));
 
-            for (pipeline, source, target, additive) in steps {
-                let group = bind("bloom", source, &self.device, &self.tex_layout, &self.sampler);
+            for ((pipeline, target, additive), group) in steps.into_iter().zip(&binds.bloom) {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2774,14 +2820,13 @@ impl Renderer {
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
-                pass.set_bind_group(1, &group, &[]);
+                pass.set_bind_group(1, group, &[]);
                 pass.draw(0..3, 0..1);
             }
         }
 
         {
-            let pipeline =
-                self.output_pipeline(format, compose) as *const wgpu::RenderPipeline;
+            let pipeline = output_pipeline;
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("output"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2798,14 +2843,16 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            // Safe: `output_pipeline` only appends to a Vec that is not touched
-            // again before the pass ends, and the borrow checker cannot see that.
+            // Safe: `output_pipeline` only appends to a Vec, at the top of
+            // this function, and nothing touches that Vec again before the
+            // pass ends; the borrow checker cannot see that.
             pass.set_pipeline(unsafe { &*pipeline });
             pass.set_bind_group(0, &self.globals_bind, &[]);
-            pass.set_bind_group(1, &output_bind, &[]);
+            pass.set_bind_group(1, &binds.output, &[]);
             pass.draw(0..3, 0..1);
         }
 
+        let recorded = std::time::Instant::now();
         let index = self.queue.submit(Some(enc.finish()));
         if let Some(t) = &mut self.timing {
             let submitted = std::time::Instant::now();
@@ -2815,7 +2862,8 @@ impl Renderer {
             t.frames += 1;
             t.instances += instanced - began;
             t.geometry += shaped - instanced;
-            t.encode += submitted - shaped;
+            t.encode += recorded - shaped;
+            t.submit += submitted - recorded;
             t.gpu += submitted.elapsed();
         }
     }

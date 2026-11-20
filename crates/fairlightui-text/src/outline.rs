@@ -53,7 +53,7 @@ impl GlyphRange {
 pub struct GlyphOutlines {
     pub curves: Vec<Quad>,
     /// By face, the weight it was drawn at, and glyph id.
-    ranges: Vec<((Face, u16, u32), GlyphRange)>,
+    ranges: std::collections::HashMap<(Face, u16, u32), GlyphRange>,
 }
 
 impl GlyphOutlines {
@@ -70,18 +70,18 @@ impl GlyphOutlines {
     pub fn insert(&mut self, font: &Font, face: Face, weight: u16, glyph: GlyphId) -> GlyphRange {
         let instance = font.instance(weight);
         let key = (face, instance.weight, glyph.to_u32());
-        if let Some((_, r)) = self.ranges.iter().find(|(k, _)| *k == key) {
+        if let Some(r) = self.ranges.get(&key) {
             return *r;
         }
         let range = self.extract(font, &instance, glyph);
-        self.ranges.push((key, range));
+        self.ranges.insert(key, range);
         range
     }
 
     /// `weight` is the weight the font drew, after [`Font::weight_for`].
     pub fn get(&self, face: Face, weight: u16, glyph: GlyphId) -> Option<GlyphRange> {
         let key = (face, weight, glyph.to_u32());
-        self.ranges.iter().find(|(k, _)| *k == key).map(|(_, r)| *r)
+        self.ranges.get(&key).copied()
     }
 
     pub fn len(&self) -> usize {

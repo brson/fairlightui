@@ -2351,7 +2351,7 @@ fn rows(keyed: bool) -> Document {
     let key = if keyed { " key r.id" } else { "" };
     Document::parse(
         "t.fui",
-        &format!(
+        format!(
             "model {{ rows = [{{ id = \"kick\" }}, {{ id = \"snare\" }}, {{ id = \"hat\" }}] }}\n\
              scene {{ size = (100px, 40px)\n\
                row {{ pin = 0px\n\

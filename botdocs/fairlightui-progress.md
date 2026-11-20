@@ -3757,6 +3757,44 @@ What it says:
   (0.35-0.5 ms), which `atlas_for` rebuilds from a fresh `Shaper` every
   compose, so nothing it shaped last frame is remembered.
 
+## A frame's text and bind groups are kept
+
+The two CPU costs `motion_cost` found are kept between frames now.
+
+**Text.** `atlas_for` made a fresh `Shaper` every compose, so every run was
+shaped again and every glyph's outline extracted again, with the outlines
+looked up by a linear scan. `fairlightui_text::atlas::TextCache` keeps both:
+outlines for the life of the cache (em space, and a font has only so many
+glyphs), set runs by everything that changes how they are set, dropped
+wholesale past `RUNS_KEPT` as the measure cache is. `GlyphOutlines` indexes
+by hash. The viewer's `text::Glyphs` holds one per scene and copies only new
+curves into the renderer's atlas. `atlas::build` is unchanged for one-off
+pictures, and tests hold the cache to it glyph for glyph, across frames and
+across a wrapping box's widths.
+
+**Bind groups.** The full-screen passes made about twenty bind groups every
+frame, all naming only the pooled targets, the lookup table and the sampler.
+`Targets` keeps them now, per whether the frame is layered, in the order the
+passes run. The curve texture is kept too, grown by doubling, with its bind
+group; only its used rows are written. A GPU test draws a frame, then a
+layered one and a long run of text, then the first again, and holds the two
+byte for byte.
+
+`swatches/appear.fui`, Radeon 780M, ms per frame, before and after:
+
+| | atlas | encode | submit | total |
+| --- | --- | --- | --- | --- |
+| moving 660x800, before | 0.37 | 0.86 (with submit) | | 3.86 |
+| moving 660x800, after | 0.07 | 0.05 | 0.63 | 3.2-3.5 |
+| moving 1320x1600, before | 0.50 | 1.16 (with submit) | | 9.54 |
+| moving 1320x1600, after | 0.08 | 0.69 (with submit) | | 7.1 |
+
+The atlas is a fifth of what it was. Splitting `encode` showed what is left of
+it is `queue.submit` at about 0.6 ms -- wgpu's validation and tracking and the
+driver's submit, over some twenty-five passes and the frame's writes -- and
+recording itself is 0.05 ms. Fewer passes would be the next thing there, not
+more caching. The GPU, 2.2 ms at 1x and 6 ms at 2x, is still most of a frame.
+
 ## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still
