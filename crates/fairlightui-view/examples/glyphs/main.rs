@@ -206,7 +206,7 @@ impl Glyphs {
 }
 
 impl fairlightui_view::App for Glyphs {
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
         self.libraries.show(&mut hosted.doc.model);

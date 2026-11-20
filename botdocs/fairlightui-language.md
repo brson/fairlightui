@@ -392,7 +392,11 @@ a number with at most three decimals and no trailing zeros, so `"{5.0} ms"` is
 **Names the language binds.** `t`, the time in seconds since the host started,
 is in scope everywhere, and a bare `t` is always the clock — `id = t` is a
 number of seconds, and refused as an id — unless a `let` or a `for` named `t`
-shadows it. `pressed` and `hovered` are the other two: §3.6. `model` and
+shadows it. The host keeps it as an `f64`, but a document's numbers are
+`f32`, so the `t` a document reads steps by a millisecond after two hours or
+so and by eight after a day: plenty for `sin(t)` to move a meter, and nothing
+to keep time with, which is Rust's job. `pressed` and `hovered` are the other
+two: §3.6. `model` and
 `theme` are namespaces: `model.x` and `model["x"]` read a slot (§3.5), and
 `theme.accent` reads a role. A `let` or `for` binding named `model` or `theme`
 shadows the namespace.

@@ -13,7 +13,7 @@
 //! struct Mine { gain: f32 }
 //!
 //! impl fairlightui_view::App for Mine {
-//!     fn scene(&self, _t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+//!     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
 //!         # unimplemented!()
 //!         // build, layout::solve, display::flatten, Scene::new
 //!     }
@@ -77,7 +77,7 @@ pub trait App {
     /// computed from font metrics, so measuring with one font and drawing with
     /// another puts the text somewhere other than the box reserved for it.
     /// The host passes the same face it will render with.
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene;
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene;
 
     /// Apply one intent. The toolkit never touches application state itself.
     ///
@@ -116,7 +116,7 @@ pub trait App {
     /// intent or moves the hover is drawn regardless. The default is
     /// [`NextFrame::Now`], a frame at every refresh, which is correct for
     /// anything and wasteful for a scene that is standing still.
-    fn next_frame(&self, t: f32) -> NextFrame {
+    fn next_frame(&self, t: f64) -> NextFrame {
         let _ = t;
         NextFrame::Now
     }
@@ -596,7 +596,7 @@ impl App for SceneFile {
     /// one look whatever is asked.
     fn scheme(&mut self, _scheme: Scheme) {}
 
-    fn scene(&self, _t: f32, _metrics: &mut dyn TextMeasure) -> Scene {
+    fn scene(&self, _t: f64, _metrics: &mut dyn TextMeasure) -> Scene {
         self.stamp.set(modified(&self.path));
         if let Ok(fresh) = fairlightui_io::read(&self.path) {
             *self.last.borrow_mut() = fresh;
@@ -605,7 +605,7 @@ impl App for SceneFile {
     }
 
     /// A scene file has no clock, so it changes only when it is rewritten.
-    fn next_frame(&self, _t: f32) -> NextFrame {
+    fn next_frame(&self, _t: f64) -> NextFrame {
         NextFrame::After(RELOAD_POLL)
     }
 
@@ -1694,7 +1694,7 @@ mod window {
                     }
                 }
                 WindowEvent::RedrawRequested => {
-                    let t = self.start.elapsed().as_secs_f32();
+                    let t = self.start.elapsed().as_secs_f64();
                     let target = Size::new(state.config.width as f32, state.config.height as f32);
                     let unit = state.window.scale_factor() as f32;
                     let (logical, _) = logical(state);

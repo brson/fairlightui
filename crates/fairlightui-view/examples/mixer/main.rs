@@ -38,17 +38,17 @@ struct Engine;
 
 impl Engine {
     /// What channel `i` is sending, before the fader.
-    fn envelope(i: usize, t: f32) -> f32 {
-        let rate = 0.7 + i as f32 * 0.31;
-        let phase = i as f32 * 1.1;
-        let v = (t * rate + phase).sin() * 0.5 + 0.5;
+    fn envelope(i: usize, t: f64) -> f32 {
+        let rate = 0.7 + i as f64 * 0.31;
+        let phase = i as f64 * 1.1;
+        let v = ((t * rate + phase).sin() * 0.5 + 0.5) as f32;
         // Squared, so the meters spend most of their time low and peak
         // briefly, which is what makes a peak readable at all.
         v * v
     }
 
     /// Read the controls from `model` and write the levels into it.
-    fn run(model: &mut Model, t: f32) {
+    fn run(model: &mut Model, t: f64) {
         let gain = nums(model, "gain");
         let pan = nums(model, "pan");
         let muted = bools(model, "muted");
@@ -138,7 +138,7 @@ impl Mixer {
 }
 
 impl fairlightui_view::App for Mixer {
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
         Engine::run(&mut hosted.doc.model, t);
@@ -216,7 +216,7 @@ mod tests {
     }
 
     /// A time at which every channel is sending something.
-    const T: f32 = 1.0;
+    const T: f64 = 1.0;
 
     #[test]
     fn muting_a_channel_silences_its_meters_and_unmute_restores_them() {
@@ -264,7 +264,7 @@ mod tests {
         // Every envelope near its peak at once is rare, so look for a time
         // when the sum runs out of room rather than naming one.
         let clips = (0..2000).any(|i| {
-            m.scene(i as f32 * 0.05, &mut FixedMetrics::default());
+            m.scene(i as f64 * 0.05, &mut FixedMetrics::default());
             model(&m).get("clipping").and_then(Value::as_bool).unwrap()
         });
         assert!(clips);

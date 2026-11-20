@@ -11,7 +11,7 @@
 //! # use fairlightui_core::ui::Action;
 //! struct Editor;
 //! impl fairlightui_baseview::PluginApp for Editor {
-//!     fn scene(&self, _t: f32, _m: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+//!     fn scene(&self, _t: f64, _m: &mut dyn TextMeasure) -> fairlightui_io::Scene {
 //!         # unimplemented!()
 //!     }
 //! }
@@ -97,7 +97,7 @@ pub trait PluginApp: Send + 'static {
     /// Measure with `metrics` rather than a shaper of your own: layout is
     /// computed from font metrics, so measuring with one font and drawing with
     /// another puts the text somewhere other than the box reserved for it.
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene;
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene;
 
     /// Apply one intent. The toolkit never touches application state itself.
     fn apply(&mut self, action: Action) {
@@ -117,7 +117,7 @@ pub trait PluginApp: Send + 'static {
     /// second should answer `After` a tenth of a second while they move and
     /// [`NextFrame::Idle`] once they rest, and leave the GPU to the audio
     /// thread it shares a machine with.
-    fn next_frame(&self, t: f32) -> NextFrame {
+    fn next_frame(&self, t: f64) -> NextFrame {
         let _ = t;
         NextFrame::Now
     }
@@ -655,8 +655,8 @@ struct Host<A: PluginApp> {
 }
 
 impl<A: PluginApp> Host<A> {
-    fn elapsed(&self) -> f32 {
-        self.start.elapsed().as_secs_f32()
+    fn elapsed(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
     }
 
     /// Route one input event, and apply whatever intents it produced.

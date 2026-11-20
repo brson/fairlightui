@@ -202,7 +202,7 @@ impl App for DocumentApp {
     /// Every refresh while the document reads `t`; otherwise only often
     /// enough to notice the file being saved, since nothing else about it
     /// changes without input.
-    fn next_frame(&self, _t: f32) -> NextFrame {
+    fn next_frame(&self, _t: f64) -> NextFrame {
         match self.hosted.borrow().doc.reads_clock() {
             true => NextFrame::Now,
             false => NextFrame::After(crate::RELOAD_POLL),
@@ -213,7 +213,7 @@ impl App for DocumentApp {
         self.hosted.borrow().doc.stamp() != *self.stamp.borrow()
     }
 
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene {
         self.reload_if_changed();
         let scene = {
             let mut hosted = self.hosted.borrow_mut();
@@ -413,7 +413,7 @@ mod tests {
         );
         let mut m = FixedMetrics::default();
 
-        let say = |t: f32| {
+        let say = |t: f64| {
             let mut hosted = app.hosted.borrow_mut();
             let _ = hosted.frame(t, &mut FixedMetrics::default());
             app.report(hosted.error());

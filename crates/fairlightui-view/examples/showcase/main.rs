@@ -40,15 +40,18 @@ const POINTS: usize = 256;
 ///
 /// Two sines under a half-sine envelope, so it has detail at every width and
 /// falls to nothing at both ends.
-fn sample(i: usize, n: usize, t: f32) -> f32 {
+fn sample(i: usize, n: usize, t: f64) -> f32 {
     let x = i as f32 / n as f32;
     let env = (x * std::f32::consts::PI).sin();
-    let a = (x * 220.0 + t).sin() * 0.6 + (x * 37.0 - t * 0.5).sin() * 0.4;
+    // The phases in `f64`, which is what keeps the clock: in `f32` a day's
+    // seconds step by eight milliseconds.
+    let x64 = f64::from(x);
+    let a = ((x64 * 220.0 + t).sin() * 0.6 + (x64 * 37.0 - t * 0.5).sin() * 0.4) as f32;
     0.5 + a * env * 0.45
 }
 
 /// Write the signal at time `t` into the document's model.
-fn signal(model: &mut Model, t: f32) {
+fn signal(model: &mut Model, t: f64) {
     // Each column spans the sample and its mirror about the centre line, so
     // the series reads as an envelope rather than a one-sided trace.
     let series: Arc<[Value]> = (0..SERIES)
@@ -130,7 +133,7 @@ impl Showcase {
 }
 
 impl fairlightui_view::App for Showcase {
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
         signal(&mut hosted.doc.model, t);
@@ -192,7 +195,7 @@ mod tests {
     }
 
     /// The column series and the path, as the first page drew them at `t`.
-    fn waveform(s: &Showcase, t: f32) -> (usize, Vec<String>) {
+    fn waveform(s: &Showcase, t: f64) -> (usize, Vec<String>) {
         let scene = s.scene(t, &mut FixedMetrics::default());
         let columns = scene
             .display

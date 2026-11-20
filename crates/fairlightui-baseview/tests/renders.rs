@@ -32,7 +32,7 @@ fn has_display() -> bool {
 struct Meter;
 
 impl fairlightui_baseview::PluginApp for Meter {
-    fn scene(&self, _t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         common::meter_scene(LEVEL, metrics)
     }
 }

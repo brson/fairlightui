@@ -69,7 +69,8 @@ impl Model {
 #[derive(Clone)]
 pub struct Env<'a> {
     pub model: &'a Model,
-    pub t: f32,
+    /// Seconds since the host started. See [`eval`]'s reading of `t`.
+    pub t: f64,
     locals: Vec<(String, Value)>,
     /// Which component instance this is evaluating, if any.
     pub instance: Rc<Instance<'a>>,
@@ -190,7 +191,7 @@ impl Slot {
 }
 
 impl<'a> Env<'a> {
-    pub fn new(model: &'a Model, t: f32) -> Self {
+    pub fn new(model: &'a Model, t: f64) -> Self {
         Env {
             model,
             t,
@@ -305,7 +306,12 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             }
             if n == "t" {
                 env.clock_read.set(true);
-                return Ok(Value::num(env.t));
+                // A document's numbers are `f32`, so this is where the clock
+                // loses precision: a step of a millisecond after two hours
+                // or so, eight after a day. Enough for `sin(t)` to make a meter
+                // move, which is what `t` is for; anything that has to keep
+                // time is Rust, computed into the model.
+                return Ok(Value::num(env.t as f32));
             }
             // Bound by an element with an `id` for itself and what is inside
             // it, and false anywhere else.

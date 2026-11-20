@@ -36,7 +36,7 @@ fn btn(i: usize) -> Id {
 }
 
 /// A frame of the document at time `t`.
-fn frame(doc: &Document, t: f32) -> fairlightui_io::Scene {
+fn frame(doc: &Document, t: f64) -> fairlightui_io::Scene {
     compressor::scene_with(doc, t, &mut fairlightui_text::bundled::shaper())
 }
 

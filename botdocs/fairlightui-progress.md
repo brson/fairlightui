@@ -3624,6 +3624,23 @@ under the instance's written `id` (the item under "Post-MVP"). And a `let`
 still counts as a place in its block, so adding one while editing moves the
 key and the seed of every element after it, as it always moved the seed.
 
+## The clock is an `f64`
+
+`App::scene`, `App::next_frame`, baseview's `PluginApp` and
+`Document::scene`/`frame` take the time as `f64` seconds, and the hosts read
+it with `as_secs_f64`, as input events already did. In `f32` a host open for a
+day stepped its clock by 7.8 ms, half a frame, so anything timed from it
+stuttered, and a plugin editor is the kind of window left open for days. An
+animator keyed to frame times needs the frame times.
+
+A document's `t` is still an `f32` when an expression reads it, because every
+number in the language is one; the conversion is at that read, in `eval`. It
+steps by a millisecond after two hours or so and by eight after a day, which a
+`sin(t)` meter does not show. The examples that run a stand-in signal in Rust
+(the mixer's engine, the showcase's waveform) now compute their phases in
+`f64` and narrow only the result.
+
+## What stands between this and a plugin
 
 The toolkit's capability is ahead of its deployment. `synth4-effects` still
 depends on Slint, as far as this repo knows; nothing that ships runs on

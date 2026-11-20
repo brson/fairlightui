@@ -30,7 +30,7 @@ use fairlightui_core::text::TextMeasure;
 struct Mine { gain: f32 }
 
 impl fairlightui_view::App for Mine {
-    fn scene(&self, _t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         let size = Size::new(200.0, 200.0);
         let mut b = Builder::new();
         let tree = b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x343434)), |b| {

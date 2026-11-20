@@ -20,10 +20,10 @@ use fairlightui_core::text::TextMeasure;
 struct Meter;
 
 impl fairlightui_baseview::PluginApp for Meter {
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         // Standing in for a reading: something that moves, so a live window
         // and a still frame are distinguishable.
-        common::meter_scene((t * 0.6).sin() * 0.5 + 0.5, metrics)
+        common::meter_scene(((t * 0.6).sin() * 0.5 + 0.5) as f32, metrics)
     }
 }
 

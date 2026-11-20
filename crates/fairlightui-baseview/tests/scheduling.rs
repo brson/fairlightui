@@ -27,12 +27,12 @@ struct Counted {
 }
 
 impl fairlightui_baseview::PluginApp for Counted {
-    fn scene(&self, _t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         self.frames.fetch_add(1, Ordering::SeqCst);
         common::meter_scene(0.5, metrics)
     }
 
-    fn next_frame(&self, _t: f32) -> NextFrame {
+    fn next_frame(&self, _t: f64) -> NextFrame {
         (self.next)()
     }
 }

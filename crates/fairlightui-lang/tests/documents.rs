@@ -30,7 +30,7 @@ fn open(name: &str) -> Document {
     Document::open(&path).unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn scene(doc: &Document, t: f32) -> fairlightui_io::Scene {
+fn scene(doc: &Document, t: f64) -> fairlightui_io::Scene {
     let mut m = FixedMetrics::default();
     doc.scene(t, &mut m).unwrap_or_else(|e| panic!("{e}"))
 }

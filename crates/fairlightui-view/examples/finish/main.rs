@@ -622,7 +622,7 @@ fn seed(doc: &mut Document) {
 }
 
 impl fairlightui_view::App for Editor {
-    fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
         let id = edited(&hosted.doc);
@@ -672,7 +672,7 @@ impl fairlightui_view::App for Editor {
 
     /// Nothing moves on its own, so a frame is wanted only for input, which
     /// the host draws regardless, and for a save of the document.
-    fn next_frame(&self, _t: f32) -> fairlightui_view::NextFrame {
+    fn next_frame(&self, _t: f64) -> fairlightui_view::NextFrame {
         fairlightui_view::NextFrame::After(std::time::Duration::from_millis(250))
     }
 

@@ -19,11 +19,11 @@ fn main() {
     let mut metrics = fairlightui_text::bundled::shaper();
     let n = 2000;
     // Warm up so allocation growth is not in the measurement.
-    for i in 0..50 { std::hint::black_box(compressor::scene_with(&doc, i as f32 * 0.01, &mut metrics)); }
+    for i in 0..50 { std::hint::black_box(compressor::scene_with(&doc, i as f64 * 0.01, &mut metrics)); }
     let t0 = std::time::Instant::now();
     let mut cmds = 0;
     for i in 0..n {
-        let s = compressor::scene_with(&doc, i as f32 * 0.001, &mut metrics);
+        let s = compressor::scene_with(&doc, i as f64 * 0.001, &mut metrics);
         cmds += s.display.len();
         std::hint::black_box(&s);
     }

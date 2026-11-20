@@ -726,7 +726,7 @@ impl Document {
     }
 
     /// Build one frame.
-    pub fn scene(&self, t: f32, metrics: &mut dyn TextMeasure) -> Result<fairlightui_io::Scene, String> {
+    pub fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Result<fairlightui_io::Scene, String> {
         self.current.set(0);
         let scene = self.try_scene(t, metrics).map_err(|d| self.render(0, &d))?;
         // A frame that repaired something did not draw what was written, so
@@ -737,7 +737,7 @@ impl Document {
 
     fn try_scene(
         &self,
-        t: f32,
+        t: f64,
         metrics: &mut dyn TextMeasure,
     ) -> Result<fairlightui_io::Scene, Diag> {
         self.bindings.borrow_mut().clear();
@@ -1821,7 +1821,7 @@ impl Hosted {
         self.error.borrow().clone()
     }
 
-    pub fn frame(&mut self, t: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    pub fn frame(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         // An instance drawn for the first time is drawn again once its
         // controller has written it, so nothing is ever seen at its defaults
         // -- and nothing is said about it either: the first pass complains
