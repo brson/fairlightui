@@ -436,9 +436,9 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 | `20px / 2` | `10px` |
 | `20px / 2px` | `10`, a ratio |
 | `(i + 1) / 4` | a bare number |
-| `10px + 5deg`, `50pct + 10px`, `10deg + 1rad` | refused: not the same quantity |
+| `180deg - 1rad` | about `122.7deg`: one quantity, in the left side's unit |
+| `10px + 5deg`, `50pct + 10px`, `10px + 5` | refused: not the same quantity |
 | `10px * 2px`, `20px / 4deg`, `2 / 10px` | refused: not a quantity |
-| `10px + 5` | `15px`, and warned about |
 | `#4fc3f7 * 6` | a colour six times as bright: how a light is written from a hue |
 | `theme.accent * 0.35` | the finish with its emission scaled, its paint untouched |
 | `"A" + "B"` | `"AB"` |
@@ -1054,6 +1054,7 @@ a slot it writes, is reported at load.
 | its props, its model slots | by name |
 | a body | what `children` stands for inside it |
 | placement: `w` `h` `size` `min_*` `max_*` `aspect` `square` `grow` `shrink` `margin` `at` `pin` `pin_x` `place_x` `place_y` `visible` `dim` | replaces what the component's root says, field by field |
+| `seed` | a whole number: seeds everything inside it, as on an element |
 
 Anything else -- `finish`, `padding`, `radius`, `gap` -- is the component's,
 and an instance given one is told so; a component that wants a caller to vary
@@ -1164,7 +1165,7 @@ mistake on page four is reported when the file is opened rather than when the
 tab is clicked. It catches:
 
 - sums and products of the wrong kinds: `10px + 5deg`, `50pct + 10px`,
-  `10px * 2px`, `20px / 4deg`;
+  `10px + 5`, `10px * 2px`, `20px / 4deg`;
 - a slot, a theme role, a record field, a rig or material field, or a call
   form that does not exist;
 - a property the element does not have, one written twice, a required one
@@ -1221,9 +1222,9 @@ from the command line.
 | a property written twice | the first is read; both are underlined |
 | `stack { text { … } }` in a `row` | a stack with no width; use a `row` or `column` |
 | `text { size = 40px }` meant as a box | `size` on a `text` is the type size; a box is `w` and `h` |
-| `lib_panel { finish = … }` | reported: an instance takes placement and its props, nothing else |
+| `lib_panel { finish = … }` | reported: an instance takes placement, `seed` and its props, nothing else |
 | a misspelt `let` name | reported where it lands, as a wrong kind or a missing material, not where it is written |
-| `10deg + 1rad` | refused: degrees and radians do not mix in a sum |
+| `10px + 5` | refused, and the element is a placeholder: a bare number is not a length; write `5px` |
 | `x < 1` | `<` opens a bracket; write `x .< 1` |
 | content past the scene's `size` | not drawn |
 | `id = t` | `t` is the clock: a number, not a name |

@@ -263,7 +263,12 @@ Warning: `radius` is a length, and this is a bare number
 
 A unit is part of the value and survives arithmetic, and arithmetic is
 checked: a sum is of two of the same thing, and a measurement is scaled by a
-bare number.
+bare number. A bare number is not the same thing as a length, so `10px + 5`
+is refused like `10px + 5deg`. Two units of one quantity -- `deg` and `rad`,
+`ms` and `s` -- convert: the right side is converted to the left side's unit,
+so a sum, a difference or a comparison is in the unit written first, and
+`min`, `max`, `clamp` and `lerp` are in the unit of their first measured
+argument.
 
 | expression | result |
 | --- | --- |
@@ -271,23 +276,28 @@ bare number.
 | `10px + 5px`, `model.x * 300deg` | a length; an angle |
 | `20px / 2px` | a bare number: like over like is a ratio |
 | `20px / 2` | a length |
+| `180deg - 1rad`, `1rad + 90deg` | about `122.7deg`; about `2.57rad`: the left side's unit |
+| `90deg / 1rad` | about `1.57`, a ratio |
 | `10px + 5deg` | refused: a length and an angle |
+| `10px + 5` | refused: a length and a bare number |
 | `50pct + 10px` | refused: a percentage is of a box the expression cannot see |
 | `10px * 2px` | refused: an area is not a quantity this language has |
 | `2 / 20px`, `20px / 4deg` | refused: nor is an inverse length |
 
 The check pass refuses these at load and the evaluator at the frame, in the
-same words, so the refused property costs the property rather than drawing
-fifteen pixels. An angle is held in the unit it was written in wherever it is
-stored that way -- a rig's `30deg` is exactly thirty -- and converted only
-where radians are wanted.
+same words, so the refused expression costs its element, drawn as a
+placeholder, rather than drawing fifteen pixels. An angle is held in the unit
+it was written in wherever it is stored that way -- a rig's `30deg` is
+exactly thirty -- and converted only where radians are wanted.
 
 ### Comparison and logic
 
 `==` and `!=` compare numbers ignoring their units, strings, booleans,
 colours, names, finishes and ranges; lists and tagged values element by
 element; and records field by field by name, so `{ a = 1, b = 2 }` equals
-`{ b = 2, a = 1 }`. The four ordering comparisons take two numbers. `and` and
+`{ b = 2, a = 1 }`. The four ordering comparisons take two numbers. Two units
+of one quantity are converted first, here as in arithmetic, so `1rad .< 30deg`
+is false and `1rad == 1deg` is not true. `and` and
 `or` take booleans and short-circuit; a value `if` evaluates only the arm it
 takes, and its condition must be a boolean -- there is no truthiness.
 
@@ -586,7 +596,7 @@ the complaint about a name it does not have lists the names it does.
 | | `fill` | a finish: the interior | none |
 | | `stroke` | a width and a finish: the line | none |
 | | `cap` | `butt`, `round`, `square` | `butt` |
-| `columns` | `data` | a list of numbers, or of `{ lo, hi }` records | required |
+| `columns` | `data` | a list of numbers, or of `{ lo = …, hi = … }` records | required |
 | `icon` | `name` | a string, a Lucide icon name | required |
 | | `weight` | a bare number in the icon's 24-unit grid, or a `px` length | Lucide's `2` |
 
@@ -1346,7 +1356,11 @@ loop running. It checks:
 - a `stack` with children, in a `row` or `column`, that neither gives itself nor is given a length on an axis -- a box of no size with its contents hanging off its corner; the cross axis only when the parent's `align` is not `stretch`, and nothing when it is placed by `pin`, `pin_x` or `at` or the `align` is computed
 
 Everything it finds is a warning, and the frame's reader of the same mistake
-at the same span is then dropped as a duplicate. **`Ty::Unknown` is
+at the same span is then dropped as a duplicate. So the two word a mistake
+alike and put it at the same span: a reader holds a tagged call's value and
+not its arguments' spans, so a wrong argument -- `bevel(2)` -- is reported at
+the call, in words about the argument ("a profile's width is a length"), with
+the argument underlined beside it. **`Ty::Unknown` is
 load-bearing**: a checker that reports what it is not sure of is worse than
 none, so every rule goes quiet on it, and the checked-in documents load with
 nothing said (`strict_says_nothing_about_the_checked_in_documents`).
