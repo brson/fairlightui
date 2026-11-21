@@ -387,6 +387,15 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     }
 }
 
+/// An operator as a document writes it: the orderings carry a dot.
+fn written(op: &str) -> &str {
+    match op {
+        "<" => ".<",
+        ">" => ".>",
+        _ => op,
+    }
+}
+
 /// An operator, and the unit arithmetic that goes with it.
 fn binary(
     scope: &Scope<'_>,
@@ -399,7 +408,7 @@ fn binary(
     let (x, y) = (synth(scope, a, out), synth(scope, b, out));
 
     match op {
-        "and" | "or" | "==" | "!=" | "<" | "<=" | ">" | ">=" => return Ty::Bool,
+        "and" | "or" | "==" | "!=" => return Ty::Bool,
         // Scaling a finish or a colour turns its light down and is not
         // arithmetic on a number.
         "*" if matches!(x, Ty::Finish) || matches!(y, Ty::Finish) => return Ty::Finish,
@@ -408,10 +417,11 @@ fn binary(
         _ => {}
     }
 
+    let ordering = matches!(op, "<" | "<=" | ">" | ">=");
     let (Ty::Num(ux), Ty::Num(uy)) = (x, y) else {
         // One of them is not a number and this pass cannot say which rule was
         // meant; the evaluator will, at the value.
-        return Ty::Unknown;
+        return if ordering { Ty::Bool } else { Ty::Unknown };
     };
     // One quantity in two units is one quantity, and the right side is
     // converted to the left's, as `env::binary` does: `10deg - 1rad` is in
@@ -422,6 +432,21 @@ fn binary(
     };
 
     match op {
+        // An ordering is between two of the same thing, as a sum is:
+        // `10px .< 5deg` and `10px .< 5` have no answer worth giving.
+        _ if ordering => {
+            if let (UnitOf::Known(p), UnitOf::Known(q)) = (ux, uy)
+                && p != q
+            {
+                out.push(
+                    Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity()))
+                        .about(p.quantity())
+                        .and(b.span, q.quantity())
+                        .note(format!("`{}` needs both sides measured the same way", written(op))),
+                );
+            }
+            Ty::Bool
+        }
         // A sum is of two of the same thing, and a bare number is not the
         // same thing as a length: `10px + 5` is refused, as `10px + 5deg` is.
         "+" | "-" => match (ux, uy) {
@@ -1458,6 +1483,16 @@ mod tests {
         assert!(out.contains("a spring's time is a time, and this is a bare number"), "{out}");
         let out = said_once("scene { size = (10px, 10px)\n  text { content = \"{sin(1)}\" } }\n");
         assert!(out.contains("`sin`'s argument is an angle, and this is a bare number"), "{out}");
+    }
+
+    #[test]
+    fn an_ordering_of_two_quantities_is_refused_once() {
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px .< 5deg } }\n");
+        assert!(out.contains("a length and an angle are not the same quantity"), "{out}");
+        assert!(out.contains("`.<` needs both sides"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px .> 5 } }\n");
+        assert!(out.contains("a length and a bare number"), "{out}");
+        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 1rad .> 30deg } }\n").is_empty());
     }
 
     /// What `min`, `max`, `clamp` and `lerp` compare or blend between is one

@@ -438,6 +438,7 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 | `(i + 1) / 4` | a bare number |
 | `180deg - 1rad` | about `122.7deg`: one quantity, in the left side's unit |
 | `10px + 5deg`, `50pct + 10px`, `10px + 5` | refused: not the same quantity |
+| `10px .< 5deg`, `10px .> 5` | refused: an ordering is of one quantity too |
 | `min(10px, 5deg)`, `max(4px, 1)`, `lerp(0px, 8px, 2px)` | refused: a function compares and blends one quantity, by a bare fraction |
 | `10px * 2px`, `20px / 4deg`, `2 / 10px` | refused: not a quantity |
 | `#4fc3f7 * 6` | a colour six times as bright: how a light is written from a hue |

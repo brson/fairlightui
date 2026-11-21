@@ -262,8 +262,8 @@ Warning: `radius` is a length, and this is a bare number
 ```
 
 A unit is part of the value and survives arithmetic, and arithmetic is
-checked: a sum is of two of the same thing, and a measurement is scaled by a
-bare number. A bare number is not the same thing as a length, so `10px + 5`
+checked: a sum or an ordering is of two of the same thing, and a measurement
+is scaled by a bare number. A bare number is not the same thing as a length, so `10px + 5`
 is refused like `10px + 5deg`. Two units of one quantity -- `deg` and `rad`,
 `ms` and `s` -- convert: the right side is converted to the left side's unit,
 so a sum, a difference or a comparison is in the unit written first. A
@@ -282,6 +282,7 @@ and `max(4px, 1)` are refused as `10px + 5deg` and `10px + 5` are.
 | `90deg / 1rad` | about `1.57`, a ratio |
 | `10px + 5deg` | refused: a length and an angle |
 | `10px + 5` | refused: a length and a bare number |
+| `10px .< 5deg`, `10px .< 5` | refused, as the sums are |
 | `50pct + 10px` | refused: a percentage is of a box the expression cannot see |
 | `10px * 2px` | refused: an area is not a quantity this language has |
 | `2 / 20px`, `20px / 4deg` | refused: nor is an inverse length |
@@ -297,8 +298,9 @@ exactly thirty -- and converted only where radians are wanted.
 `==` and `!=` compare numbers ignoring their units, strings, booleans,
 colours, names, finishes and ranges; lists and tagged values element by
 element; and records field by field by name, so `{ a = 1, b = 2 }` equals
-`{ b = 2, a = 1 }`. The four ordering comparisons take two numbers. Two units
-of one quantity are converted first, here as in arithmetic, so `1rad .< 30deg`
+`{ b = 2, a = 1 }`. The four ordering comparisons take two numbers of one
+quantity, so `10px .< 5deg` and `10px .< 5` are refused as the sums are. Two
+units of one quantity are converted first, here as in arithmetic, so `1rad .< 30deg`
 is false and `1rad == 1deg` is not true. `and` and
 `or` take booleans and short-circuit; a value `if` evaluates only the arm it
 takes, and its condition must be a boolean -- there is no truthiness.

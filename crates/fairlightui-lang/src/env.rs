@@ -589,12 +589,12 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         };
     }
 
-    // A sum is of two of the same thing, and a product scales a measurement by
-    // a bare number. `check::binary` says so at load; this is the same rule at
+    // A sum is of two of the same thing, and so is an ordering, and a product
+    // scales a measurement by a bare number. `check::binary` says so at load; this is the same rule at
     // the value, in the same words, so a document the check pass warned about
     // does not then draw `10px + 5deg` or `10px + 5` as fifteen pixels.
     match op {
-        "+" | "-" if p != q => {
+        "+" | "-" | "<" | "<=" | ">" | ">=" if p != q => {
             return Err(Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity())));
         }
         "*" if p != Unit::None && q != Unit::None => {
@@ -811,6 +811,14 @@ mod tests {
         assert_eq!(err("10px + 5").message, "a length and a bare number are not the same quantity");
         assert_eq!(err("5 - 10px").message, "a bare number and a length are not the same quantity");
         assert!(matches!(ev("10px * 2"), Value::Num(v, Unit::Px) if v == 20.0));
+    }
+
+    #[test]
+    fn an_ordering_is_between_one_quantity() {
+        assert_eq!(err("10px .< 5deg").message, "a length and an angle are not the same quantity");
+        assert_eq!(err("10px >= 5").message, "a length and a bare number are not the same quantity");
+        assert!(matches!(ev("1rad .> 30deg"), Value::Bool(true)));
+        assert!(matches!(ev("4px <= 5px"), Value::Bool(true)));
     }
 
     #[test]
