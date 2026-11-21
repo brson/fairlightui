@@ -408,7 +408,8 @@ fn binary(
     let (x, y) = (synth(scope, a, out), synth(scope, b, out));
 
     match op {
-        "and" | "or" | "==" | "!=" => return Ty::Bool,
+        "and" | "or" => return Ty::Bool,
+        "==" | "!=" if !matches!((&x, &y), (Ty::Num(_), Ty::Num(_))) => return Ty::Bool,
         // Scaling a finish or a colour turns its light down and is not
         // arithmetic on a number.
         "*" if matches!(x, Ty::Finish) || matches!(y, Ty::Finish) => return Ty::Finish,
@@ -417,7 +418,7 @@ fn binary(
         _ => {}
     }
 
-    let ordering = matches!(op, "<" | "<=" | ">" | ">=");
+    let ordering = matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=");
     let (Ty::Num(ux), Ty::Num(uy)) = (x, y) else {
         // One of them is not a number and this pass cannot say which rule was
         // meant; the evaluator will, at the value.
@@ -432,8 +433,8 @@ fn binary(
     };
 
     match op {
-        // An ordering is between two of the same thing, as a sum is:
-        // `10px .< 5deg` and `10px .< 5` have no answer worth giving.
+        // A comparison is between two of the same thing, as a sum is:
+        // `10px .< 5deg` and `10px == 5` have no answer worth giving.
         _ if ordering => {
             if let (UnitOf::Known(p), UnitOf::Known(q)) = (ux, uy)
                 && p != q
@@ -1493,6 +1494,16 @@ mod tests {
         let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px .> 5 } }\n");
         assert!(out.contains("a length and a bare number"), "{out}");
         assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 1rad .> 30deg } }\n").is_empty());
+    }
+
+    #[test]
+    fn equality_of_two_quantities_is_refused_once() {
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px == 10 } }\n");
+        assert!(out.contains("a length and a bare number are not the same quantity"), "{out}");
+        assert!(out.contains("`==` needs both sides"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = [1px] != [1deg] } }\n");
+        assert!(out.contains("a length and an angle"), "{out}");
+        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 0.5s == 500ms } }\n").is_empty());
     }
 
     /// What `min`, `max`, `clamp` and `lerp` compare or blend between is one

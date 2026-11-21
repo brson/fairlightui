@@ -523,11 +523,13 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
     let a = eval(l, env)?;
     let b = eval(r, env)?;
 
-    if op == "==" {
-        return Ok(Value::Bool(a.equals(&b)));
-    }
-    if op == "!=" {
-        return Ok(Value::Bool(!a.equals(&b)));
+    // Whether a length equals an angle has no answer worth giving, and an
+    // answer of false would hide the mistake, so it is refused as a sum is.
+    if op == "==" || op == "!=" {
+        if let Some((p, q)) = a.mismatch(&b) {
+            return Err(Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity())));
+        }
+        return Ok(Value::Bool(a.equals(&b) == (op == "==")));
     }
 
     // Scaling a finish scales its *light* and leaves its paint alone:
@@ -811,6 +813,16 @@ mod tests {
         assert_eq!(err("10px + 5").message, "a length and a bare number are not the same quantity");
         assert_eq!(err("5 - 10px").message, "a bare number and a length are not the same quantity");
         assert!(matches!(ev("10px * 2"), Value::Num(v, Unit::Px) if v == 20.0));
+    }
+
+    #[test]
+    fn equality_is_between_one_quantity() {
+        assert_eq!(err("10px == 10").message, "a length and a bare number are not the same quantity");
+        assert_eq!(err("10px != 10deg").message, "a length and an angle are not the same quantity");
+        assert!(err("[1px, 2px] == [1px, 2]").message.contains("a length and a bare number"));
+        assert!(matches!(ev("0.5s == 500ms"), Value::Bool(true)));
+        assert!(matches!(ev("4px != 5px"), Value::Bool(true)));
+        assert!(matches!(ev("\"a\" == 1"), Value::Bool(false)));
     }
 
     #[test]

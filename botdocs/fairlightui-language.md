@@ -282,7 +282,7 @@ and `max(4px, 1)` are refused as `10px + 5deg` and `10px + 5` are.
 | `90deg / 1rad` | about `1.57`, a ratio |
 | `10px + 5deg` | refused: a length and an angle |
 | `10px + 5` | refused: a length and a bare number |
-| `10px .< 5deg`, `10px .< 5` | refused, as the sums are |
+| `10px .< 5deg`, `10px == 5` | refused, as the sums are |
 | `50pct + 10px` | refused: a percentage is of a box the expression cannot see |
 | `10px * 2px` | refused: an area is not a quantity this language has |
 | `2 / 20px`, `20px / 4deg` | refused: nor is an inverse length |
@@ -295,14 +295,15 @@ exactly thirty -- and converted only where radians are wanted.
 
 ### Comparison and logic
 
-`==` and `!=` compare numbers ignoring their units, strings, booleans,
-colours, names, finishes and ranges; lists and tagged values element by
-element; and records field by field by name, so `{ a = 1, b = 2 }` equals
-`{ b = 2, a = 1 }`. The four ordering comparisons take two numbers of one
-quantity, so `10px .< 5deg` and `10px .< 5` are refused as the sums are. Two
-units of one quantity are converted first, here as in arithmetic, so `1rad .< 30deg`
-is false and `1rad == 1deg` is not true. `and` and
-`or` take booleans and short-circuit; a value `if` evaluates only the arm it
+`==` and `!=` compare numbers, strings, booleans, colours, names, finishes and
+ranges; lists and tagged values element by element; and records field by
+field by name, so `{ a = 1, b = 2 }` equals `{ b = 2, a = 1 }`. Values of two
+kinds are simply unequal, `"a" == 1` is false, but two numbers compared --
+by `==` and `!=`, anywhere inside a list or record, or by the four orderings
+-- must be one quantity, so `10px == 10`, `[1px] == [1deg]` and `10px .< 5deg`
+are refused as the sums are. Two units of one quantity are converted first,
+here as in arithmetic, so `1rad .< 30deg` is false and `0.5s == 500ms` is
+true. `and` and `or` take booleans and short-circuit; a value `if` evaluates only the arm it
 takes, and its condition must be a boolean -- there is no truthiness.
 
 ### Names the language binds

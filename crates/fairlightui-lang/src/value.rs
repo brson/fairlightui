@@ -133,16 +133,16 @@ impl Value {
 
     /// Whether two values are the same, for `==` and for a tab row's
     /// `bind == value` lit test.
+    ///
+    /// Numbers of two quantities are never the same: `200` is not `200px`.
+    /// `==` refuses to ask, by [`Value::mismatch`]; the host's own
+    /// comparisons get the answer.
     pub fn equals(&self, other: &Value) -> bool {
         match (self, other) {
             // An angle in degrees against one in radians is converted, as it
-            // is for `<`; otherwise the unit is not looked at.
-            (Value::Num(a, u), Value::Num(b, v))
-                if u != v && *u != Unit::None && *v != Unit::None && u.same_quantity(*v) =>
-            {
-                *a == v.convert(*b, *u)
-            }
-            (Value::Num(a, _), Value::Num(b, _)) => a == b,
+            // is for `.<`.
+            (Value::Num(a, u), Value::Num(b, v)) if u.same_quantity(*v) => *a == v.convert(*b, *u),
+            (Value::Num(..), Value::Num(..)) => false,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Colour(a), Value::Colour(b)) => a == b,
@@ -164,6 +164,21 @@ impl Value {
                 f == g && a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
             _ => false,
+        }
+    }
+
+    /// The first two numbers, in the same place in each value, that are not
+    /// one quantity, as `(this side's, the other's)`.
+    pub fn mismatch(&self, other: &Value) -> Option<(Unit, Unit)> {
+        let pairs = |a: &[Value], b: &[Value]| a.iter().zip(b).find_map(|(x, y)| x.mismatch(y));
+        match (self, other) {
+            (Value::Num(_, u), Value::Num(_, v)) if !u.same_quantity(*v) => Some((*u, *v)),
+            (Value::List(a), Value::List(b)) => pairs(a, b),
+            (Value::Call(f, a), Value::Call(g, b)) if f == g => pairs(a, b),
+            (Value::Record(a), Value::Record(b)) => a
+                .iter()
+                .find_map(|(k, x)| b.iter().find(|(j, _)| j == k).and_then(|(_, y)| x.mismatch(y))),
+            _ => None,
         }
     }
 
@@ -239,11 +254,23 @@ mod tests {
     }
 
     #[test]
-    fn equality_ignores_the_unit() {
-        // `200` and `200px` are the same length, and a tab row comparing an
-        // index against a model slot must not care how either was written.
-        assert!(Value::Num(200.0, Unit::None).equals(&Value::Num(200.0, Unit::Px)));
+    fn numbers_of_two_quantities_are_not_equal() {
+        assert!(!Value::Num(200.0, Unit::None).equals(&Value::Num(200.0, Unit::Px)));
+        assert!(!Value::Num(1.0, Unit::Px).equals(&Value::Num(1.0, Unit::Deg)));
+        assert!(Value::Num(200.0, Unit::Px).equals(&Value::Num(200.0, Unit::Px)));
         assert!(!Value::num(1.0).equals(&Value::num(2.0)));
+    }
+
+    #[test]
+    fn a_mismatch_is_found_wherever_it_sits() {
+        let px = |v| Value::Num(v, Unit::Px);
+        assert_eq!(px(1.0).mismatch(&Value::num(1.0)), Some((Unit::Px, Unit::None)));
+        assert_eq!(Value::Num(1.0, Unit::Rad).mismatch(&Value::Num(1.0, Unit::Deg)), None);
+        let list = |xs: Vec<Value>| Value::List(xs.into());
+        assert_eq!(list(vec![px(1.0), px(2.0)]).mismatch(&list(vec![px(1.0), Value::num(2.0)])), Some((Unit::Px, Unit::None)));
+        let rec = |v| Value::Record([("a".to_string(), v)].into_iter().collect());
+        assert_eq!(rec(px(1.0)).mismatch(&rec(Value::Num(1.0, Unit::Deg))), Some((Unit::Px, Unit::Deg)));
+        assert_eq!(Value::Str("a".into()).mismatch(&Value::num(1.0)), None);
     }
 
     #[test]
