@@ -1025,7 +1025,7 @@ impl<'db> Stream<'db> {
             None => Unit::None,
             Some(s) => Unit::from_suffix(s).ok_or_else(|| {
                 Diag::new(span, format!("`{s}` is not a unit"))
-                    .note("available: px pct db deg rad")
+                    .note(format!("available: {}", Unit::suffixes()))
             })?,
         };
         let mut text = String::new();
@@ -1195,6 +1195,13 @@ mod tests {
             .starts_with("error: `w = …` ends here"));
         // And a separator with nothing before it separated nothing.
         assert!(sketch("scene { ; size = (1px, 1px) }").contains("nothing before this"));
+    }
+
+    #[test]
+    fn an_unknown_unit_lists_every_unit() {
+        let d = parse_expr("3em").unwrap_err();
+        assert_eq!(d.message, "`em` is not a unit");
+        assert_eq!(d.notes, ["available: px pct db deg rad ms s"]);
     }
 
     #[test]

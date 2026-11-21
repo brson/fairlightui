@@ -420,7 +420,7 @@ impl Props {
                 None => return Ok(None),
             },
             Want::Duration => match self.find(name) {
-                Some(e) => Read::Duration(seconds(name, &e.value, e.span)?),
+                Some(e) => Read::Duration(seconds(&format!("`{name}`"), &e.value, e.span)?),
                 None => return Ok(None),
             },
             Want::Motion => match self.motion_of(name)? {
@@ -968,7 +968,7 @@ impl Props {
         match &e.value {
             Value::Name(n) if &**n == "none" => Ok(Some(Motion::Still)),
             Value::Call(n, args) if &**n == "spring" && !args.is_empty() && args.len() <= 2 => {
-                let duration = seconds(name, &args[0], e.span)?;
+                let duration = seconds("a spring's time", &args[0], e.span)?;
                 if duration <= 0.0 {
                     return Err(Diag::new(e.span, "a spring takes longer than no time at all")
                         .help("`spring(150ms)`, or `none` to change at once"));
@@ -976,13 +976,7 @@ impl Props {
                 let bounce = match args.get(1) {
                     None => 0.0,
                     Some(Value::Num(b, Unit::None)) => *b,
-                    Some(other) => {
-                        return Err(Diag::new(
-                            e.span,
-                            format!("`{name}` is a number with no unit, and this is {}", other.described()),
-                        )
-                        .about(other.described()));
-                    }
+                    Some(other) => return Err(argument(e.span, "a spring's bounce", "a number with no unit", other)),
                 };
                 if !(0.0..=Spring::MAX_BOUNCE).contains(&bounce) {
                     return Err(Diag::new(e.span, format!("a spring's bounce is from 0 to {}", Spring::MAX_BOUNCE))
@@ -1006,7 +1000,7 @@ impl Props {
                 e.span,
                 format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
             )
-            .note("the sign lives on `elevation` a bevel with a negative elevation is a recess")
+            .note("the sign lives on `elevation`: a bevel with a negative elevation is a recess")
         };
         match &e.value {
             Value::Name(n) => match &**n {
@@ -1014,47 +1008,40 @@ impl Props {
                 "dome" => Ok(Some(Profile::Dome(None))),
                 _ => Err(bad()),
             },
+            Value::Call(_, args) if args.is_empty() => Err(bad()),
             // A dome's argument is an angle and everything else's is a length,
             // which is the one place two profiles want different units. The
             // name is read first so each is told about its own.
-            Value::Call(n, args) if &**n == "dome" => match args.first() {
-                Some(v) => Ok(Some(Profile::Dome(Some(rim_angle(e.span, "dome", "dome(25deg)", v)?)))),
-                None => Err(bad()),
-            },
-            Value::Call(n, args) if &**n == "cylinder" => {
-                let axis = match args.first() {
-                    Some(Value::Name(a)) if &**a == "horizontal" => Axis::Horizontal,
-                    Some(Value::Name(a)) if &**a == "vertical" => Axis::Vertical,
-                    _ => {
-                        return Err(Diag::new(e.span, "a cylinder runs horizontal or vertical".to_string())
-                            .help("`cylinder(horizontal)` or `cylinder(vertical, 25deg)`"));
-                    }
-                };
-                let rim = match args.get(1) {
-                    Some(v) => Some(rim_angle(e.span, "cylinder", "cylinder(horizontal, 25deg)", v)?),
-                    None => None,
-                };
-                Ok(Some(Profile::Cylinder(axis, rim)))
-            }
-            Value::Call(n, args) => {
-                // The ramp is a length, so it writes `px` like every other.
-                let w = match args.first() {
-                    Some(Value::Num(v, Unit::Px)) => *v,
-                    Some(Value::Num(_, u)) => {
-                        return Err(Diag::new(
-                            e.span,
-                            format!("a profile's width is a length, and this is {}", written_as(*u)),
-                        )
-                        .help("write the unit: `bevel(2px)`"));
-                    }
-                    _ => return Err(bad()),
-                };
-                match &**n {
-                    "bevel" => Ok(Some(Profile::Bevel(w))),
-                    "groove" => Ok(Some(Profile::Groove(w))),
-                    _ => Err(bad()),
+            Value::Call(n, args) => match &**n {
+                "dome" => Ok(Some(Profile::Dome(Some(rim_angle(e.span, "dome", "dome(25deg)", &args[0])?)))),
+                "cylinder" => {
+                    let axis = match &args[0] {
+                        Value::Name(a) if &**a == "horizontal" => Axis::Horizontal,
+                        Value::Name(a) if &**a == "vertical" => Axis::Vertical,
+                        other => {
+                            return Err(argument(e.span, "a cylinder's axis", "one of horizontal, vertical", other)
+                                .help("`cylinder(horizontal)` or `cylinder(vertical, 25deg)`"));
+                        }
+                    };
+                    let rim = match args.get(1) {
+                        Some(v) => Some(rim_angle(e.span, "cylinder", "cylinder(horizontal, 25deg)", v)?),
+                        None => None,
+                    };
+                    Ok(Some(Profile::Cylinder(axis, rim)))
                 }
-            }
+                // The ramp is a length, so it writes `px` like every other.
+                "bevel" | "groove" => {
+                    let w = match &args[0] {
+                        Value::Num(v, Unit::Px) => *v,
+                        other => {
+                            return Err(argument(e.span, "a profile's width", "a length", other)
+                                .help(format!("a width is written `{n}(2px)`")));
+                        }
+                    };
+                    Ok(Some(if &**n == "bevel" { Profile::Bevel(w) } else { Profile::Groove(w) }))
+                }
+                _ => Err(bad()),
+            },
             _ => Err(bad()),
         }
     }
@@ -1090,14 +1077,11 @@ impl Props {
                 let extent = match args.first() {
                     Some(Value::Name(n)) if &**n == "own" => Extent::Own,
                     Some(Value::Num(v, Unit::Px)) => Extent::Px(*v),
-                    Some(Value::Num(_, u)) => {
-                        return Err(Diag::new(
-                            e.span,
-                            format!("a travel is a length, and this is {}", written_as(*u)),
-                        )
-                        .help("write the unit: `travel = vertical(120px)`"));
+                    Some(other) => {
+                        return Err(argument(e.span, "a travel's distance", "a length", other)
+                            .help("`travel = vertical(120px)`, or `vertical(own)` for the control's own size"));
                     }
-                    _ => return Err(bad()),
+                    None => return Err(bad()),
                 };
                 match &**axis {
                     "vertical" => Travel::Vertical(extent),
@@ -1240,23 +1224,28 @@ fn dim_of(v: &Value) -> Option<Dim> {
 /// Zero is flat and a right angle is the wall the profile with no angle
 /// already is, so the open interval is the whole of what this can mean.
 /// A time in seconds, in the sentence `check::satisfies` uses.
-fn seconds(name: Prop, v: &Value, span: Span) -> Result<f32, Diag> {
+fn seconds(subject: &str, v: &Value, span: Span) -> Result<f32, Diag> {
     match v {
         Value::Num(x, u) if u.is_time() => Ok(u.to_seconds(*x)),
-        other => Err(Diag::new(span, format!("`{name}` is a time, and this is {}", other.described()))
+        other => Err(Diag::new(span, format!("{subject} is a time, and this is {}", other.described()))
             .about(other.described())
             .help("a time is written `150ms` or `0.15s`")),
     }
 }
 
+/// An argument of a tagged value that is not what it should be.
+///
+/// The reader has the call's value and not its arguments' spans, so the
+/// complaint is at the call, in the sentence `check::tagged` uses there: the
+/// two count as one.
+fn argument(span: Span, subject: &str, wanted: &str, v: &Value) -> Diag {
+    Diag::new(span, format!("{subject} is {wanted}, and this is {}", v.described())).about(v.described())
+}
+
 fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Diag> {
     let a = match v {
         Value::Num(v, u) if u.is_angle() => u.to_radians(*v),
-        Value::Num(_, u) => {
-            return Err(Diag::new(span, format!("a {what}'s rim is an angle, and this is {}", written_as(*u)))
-                .help(format!("write the unit: `{example}`")));
-        }
-        _ => return Err(Diag::new(span, format!("a {what}'s rim is an angle")).help(format!("`{example}`"))),
+        other => return Err(argument(span, &format!("a {what}'s rim"), "an angle", other).help(format!("`{example}`"))),
     };
     if a <= 0.0 || a >= std::f32::consts::FRAC_PI_2 {
         return Err(Diag::new(span, format!("a {what}'s rim angle is between 0 and 90 degrees"))

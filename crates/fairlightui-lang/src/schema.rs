@@ -200,7 +200,8 @@ pub enum Want {
     Ident,
     /// A name from a closed set.
     OneOf(&'static [&'static str]),
-    /// `flat`, `dome`, `bevel(len)`, `groove(len)` or `cylinder(horizontal | vertical)`.
+    /// `flat`, `dome`, `dome(angle)`, `bevel(len)`, `groove(len)`,
+    /// `cylinder(horizontal | vertical)` or `cylinder(horizontal | vertical, angle)`.
     Profile,
     /// `vertical(len | own)` or `horizontal(len | own)`.
     Travel,
@@ -721,7 +722,7 @@ mod tests {
     fn literal(p: &PropSpec) -> &'static str {
         match p.name {
             Prop::D => "\"M 0,0 L 1,1\"",
-            Prop::Lines | Prop::Steps => "2",
+            Prop::Lines | Prop::Steps | Prop::Seed => "2",
             Prop::Name => "\"rocket\"",
             _ => sample(p.want),
         }

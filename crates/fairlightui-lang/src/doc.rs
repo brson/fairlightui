@@ -1010,8 +1010,13 @@ impl Document {
         // Its texture seed: the one written, or where it is in the document.
         // What is inside it steps on from the same place, so a `seed` gives a
         // whole subtree its variants and two elements given one seed match.
-        let (seed, base) = match props.opt_ratio(Prop::Seed) {
-            Some(s) => (s.max(0.0) as u32 & SEED_MASK, env.path.reseeded(s.max(0.0) as u64)),
+        let written = props.opt_ratio(Prop::Seed).and_then(|n| {
+            build::seed_of(n, props.span_of(Prop::Seed).unwrap_or(props.span))
+                .inspect_err(|d| self.damaged(d.clone(), "seeding it by where it is"))
+                .ok()
+        });
+        let (seed, base) = match written {
+            Some(s) => (s as u32 & SEED_MASK, env.path.reseeded(s)),
             None => (env.path.texture_seed(), env.path),
         };
         env.path = base;
@@ -1110,11 +1115,16 @@ impl Document {
             } else if schema::places(&p.name) {
                 placed.push(p.clone());
             } else if p.name == "seed" {
+                // In `check::instance`'s words for a seed of the wrong kind,
+                // so the two count as one complaint.
                 match eval(&p.value, env).and_then(|v| match v {
-                    Value::Num(x, Unit::None) => Ok(x),
-                    other => Err(Diag::new(p.value.span, format!("`seed` is a whole number, and this is {}", other.described()))),
+                    Value::Num(x, Unit::None) => build::seed_of(x, p.value.span),
+                    other => Err(Diag::new(
+                        p.value.span,
+                        format!("`seed` is a number with no unit, and this is {}", other.described()),
+                    )),
                 }) {
-                    Ok(x) => seed = Some(x.max(0.0) as u64),
+                    Ok(x) => seed = Some(x),
                     Err(d) => self.damaged(d, "seeding it by where it is"),
                 }
             } else {
@@ -1586,8 +1596,8 @@ pub(crate) fn not_an_argument(e: &ast::Element, comp: &ast::Document, p: &ast::P
         ));
     }
     d.about("not a prop or a model slot")
-        .did_you_mean(&p.name, names.iter().map(String::as_str))
-        .note(format!("available: id {} and placement", names.join(" ")))
+        .did_you_mean(&p.name, names.iter().map(String::as_str).chain(["seed"]))
+        .note(format!("available: id seed {} and placement", names.join(" ")))
 }
 
 /// Parse `src` and every component it uses, depth first, each file once.

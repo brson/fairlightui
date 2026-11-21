@@ -461,15 +461,17 @@ fn number(e: &Expr, env: &Env<'_>) -> Result<f32, Diag> {
     v.as_num().ok_or_else(|| Diag::new(e.span, format!("expected a number, found {}", v.kind())))
 }
 
-/// An angle in radians, however it was written.
+/// The angle `sin` or `cos` was given, in radians, however it was written.
 ///
 /// A bare number is refused: an angle has a unit, and which one it was meant
-/// to be in is the whole question.
-fn angle(e: &Expr, env: &Env<'_>) -> Result<f32, Diag> {
-    match eval(e, env)? {
-        Value::Num(v, u) if u.is_angle() => Ok(u.to_radians(v)),
-        Value::Num(..) => Err(Diag::new(e.span, "this is an angle, so it wants `deg` or `rad`")),
-        other => Err(Diag::new(e.span, format!("expected an angle, found {}", other.kind()))),
+/// to be in is the whole question. The sentence is `check::call`'s, so the
+/// two count as one complaint.
+fn angle(name: &str, v: &Value, span: Span) -> Result<f32, Diag> {
+    match *v {
+        Value::Num(x, u) if u.is_angle() => Ok(u.to_radians(x)),
+        _ => Err(Diag::new(span, format!("`{name}`'s argument is an angle, and this is {}", v.described()))
+            .about(v.described())
+            .help("an angle is written `55deg` or `1.5rad`")),
     }
 }
 
@@ -534,59 +536,48 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         return Ok(Value::Str(Str::from(format!("{x}{y}"))));
     }
 
-    let (x, y) = match (a.as_num(), b.as_num()) {
-        (Some(x), Some(y)) => (x, y),
-        _ => {
-            return Err(Diag::new(
-                span,
-                format!("cannot apply `{op}` to {} and {}", a.kind(), b.kind()),
-            ));
-        }
+    let (&Value::Num(x, p), &Value::Num(y, q)) = (&a, &b) else {
+        return Err(Diag::new(span, format!("cannot apply `{op}` to {} and {}", a.kind(), b.kind())));
     };
-    // A unit survives arithmetic if either side carried one, so
-    // `size * 1.28` stays pixels and `(i + 1) / 4` stays a bare number.
-    let unit = match (&a, &b) {
-        (Value::Num(_, u), _) if *u != Unit::None => *u,
-        (_, Value::Num(_, u)) if *u != Unit::None => *u,
-        _ => Unit::None,
+    // One quantity written in two units is still one quantity: the right
+    // side is converted to the left's, so `10deg - 1rad` is in degrees,
+    // `1rad - 10deg` in radians, and `1rad .< 30deg` compares like with like.
+    let (y, q) = match q {
+        q if q != p && p != Unit::None && q != Unit::None && p.same_quantity(q) => (q.convert(y, p), p),
+        q => (y, q),
     };
     // Division is the one operator whose unit is not one of its operands'.
     // Like over like is a ratio -- `20px / 2px` is ten, not ten pixels -- and
     // a bare number over a measurement is an inverse of it, which is not a
-    // quantity this language has. Taking "whichever unit is there" gave a
-    // length for both.
+    // quantity this language has.
     if op == "/" {
-        let (Value::Num(_, p), Value::Num(_, q)) = (&a, &b) else {
-            return Err(Diag::new(span, "division takes two numbers"));
-        };
         return match (p, q) {
             (p, q) if p == q => Ok(Value::Num(x / y, Unit::None)),
-            (p, Unit::None) => Ok(Value::Num(x / y, *p)),
+            (p, Unit::None) => Ok(Value::Num(x / y, p)),
             (p, q) => Err(Diag::new(
                 span,
-                format!("`{}` divided by `{}` is not a quantity this language has",
-                        written_unit(*p), written_unit(*q)),
+                format!("{} divided by {} is not a quantity this language has", p.quantity(), q.quantity()),
             )),
         };
     }
 
     // A sum is of two of the same thing, and a product scales a measurement by
     // a bare number. `check::binary` says so at load; this is the same rule at
-    // the value, so a document the check pass warned about does not then draw
-    // `10px + 5deg` as fifteen pixels.
-    if let (Value::Num(_, p), Value::Num(_, q)) = (&a, &b)
-        && *p != Unit::None
-        && *q != Unit::None
-    {
-        let (wp, wq) = (written_unit(*p), written_unit(*q));
-        match op {
-            "+" | "-" if p != q => {
-                return Err(Diag::new(span, format!("{wp} and {wq} are not the same quantity")));
-            }
-            "*" => return Err(Diag::new(span, format!("{wp} times {wq} is not a quantity this language has"))),
-            _ => {}
+    // the value, in the same words, so a document the check pass warned about
+    // does not then draw `10px + 5deg` or `10px + 5` as fifteen pixels.
+    match op {
+        "+" | "-" if p != q => {
+            return Err(Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity())));
         }
+        "*" if p != Unit::None && q != Unit::None => {
+            return Err(Diag::new(
+                span,
+                format!("{} times {} is not a quantity this language has", p.quantity(), q.quantity()),
+            ));
+        }
+        _ => {}
     }
+    let unit = if p == Unit::None { q } else { p };
 
     Ok(match op {
         "+" => Value::Num(x + y, unit),
@@ -598,18 +589,6 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         ">=" => Value::Bool(x >= y),
         _ => return Err(Diag::new(span, format!("`{op}` is not an operator"))),
     })
-}
-
-/// A unit as a reader thinks of it, for a message about arithmetic.
-fn written_unit(u: Unit) -> &'static str {
-    match u {
-        Unit::None => "a bare number",
-        Unit::Px => "a length",
-        Unit::Pct => "a percentage",
-        Unit::Db => "a level in dB",
-        Unit::Deg | Unit::Rad => "an angle",
-        Unit::Ms | Unit::S => "a time",
-    }
 }
 
 fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, Diag> {
@@ -679,7 +658,14 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
     }
 
     let vs: Vec<Value> = args.iter().map(|a| eval(a, env)).collect::<Result<_, _>>()?;
-    let n: Vec<f32> = args.iter().map(|a| number(a, env)).collect::<Result<_, _>>()?;
+    // An angle, in whatever unit it was written, and a ratio out.
+    if name == "sin" || name == "cos" {
+        let ([v], [a]) = (&vs[..], args) else {
+            return Err(Diag::new(span, format!("`{name}` takes 1 arguments, given {}", vs.len())));
+        };
+        let r = angle(name, v, a.span)?;
+        return Ok(Value::num(if name == "sin" { r.sin() } else { r.cos() }));
+    }
     // A function that picks or blends between numbers gives back what they
     // were measured in: `lerp(-180deg, 180deg, t)` is an angle, and the rig
     // that reads it says so. The two that are not measurements say so below.
@@ -690,9 +676,20 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             _ => None,
         })
         .unwrap_or(Unit::None);
+    // An argument in another unit of the same quantity is converted to that
+    // one, as an operator's right side is: `min(90deg, 1rad)` is in degrees.
+    let n: Vec<f32> = args
+        .iter()
+        .zip(&vs)
+        .map(|(a, v)| match *v {
+            Value::Num(x, u) if u != unit && u != Unit::None && u.same_quantity(unit) => Ok(u.convert(x, unit)),
+            Value::Num(x, _) => Ok(x),
+            ref other => Err(Diag::new(a.span, format!("expected a number, found {}", other.kind()))),
+        })
+        .collect::<Result<_, _>>()?;
     let unit = match name {
-        // A ratio and a root are not in the units of what went in.
-        "sin" | "cos" | "sqrt" => Unit::None,
+        // A root is not in the units of what went in.
+        "sqrt" => Unit::None,
         _ => unit,
     };
     let want = |k: usize| -> Result<(), Diag> {
@@ -731,17 +728,6 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
         "round" => {
             want(1)?;
             n[0].round()
-        }
-        // An angle, in whatever unit it was written. `deg` is a unit rather
-        // than a tag now, so the conversion belongs to whoever consumes the
-        // number instead of being written out at the call site.
-        "sin" => {
-            want(1)?;
-            angle(&args[0], env)?.sin()
-        }
-        "cos" => {
-            want(1)?;
-            angle(&args[0], env)?.cos()
         }
         "sqrt" => {
             want(1)?;
@@ -783,10 +769,32 @@ mod tests {
     #[test]
     fn arithmetic_refuses_what_the_check_pass_warns_about() {
         assert!(err("10px + 5deg").message.contains("not the same quantity"));
-        assert!(err("10deg - 1rad").message.contains("not the same quantity"));
         assert!(err("2px * 3px").message.contains("not a quantity"));
         assert!(matches!(ev("10px + 5px"), Value::Num(v, Unit::Px) if v == 15.0));
-        assert!(matches!(ev("10px + 5"), Value::Num(v, Unit::Px) if v == 15.0));
+        // A bare number is not a length either: the sum the check pass
+        // warns about is not then drawn as fifteen pixels.
+        assert_eq!(err("10px + 5").message, "a length and a bare number are not the same quantity");
+        assert_eq!(err("5 - 10px").message, "a bare number and a length are not the same quantity");
+        assert!(matches!(ev("10px * 2"), Value::Num(v, Unit::Px) if v == 20.0));
+    }
+
+    #[test]
+    fn degrees_and_radians_are_one_quantity() {
+        let pi = std::f32::consts::PI;
+        // The result is in the left side's unit, the right converted to it.
+        assert!(matches!(ev("180deg - 1rad"), Value::Num(v, Unit::Deg) if (v - (180.0 - 1f32.to_degrees())).abs() < 1e-3));
+        assert!(matches!(ev("1rad + 90deg"), Value::Num(v, Unit::Rad) if (v - (1.0 + pi / 2.0)).abs() < 1e-6));
+        assert!(matches!(ev("90deg / 1rad"), Value::Num(v, Unit::None) if (v - pi / 2.0).abs() < 1e-5));
+        assert!(matches!(ev("1rad .< 30deg"), Value::Bool(false)));
+        assert!(matches!(ev("1s - 250ms"), Value::Num(v, Unit::S) if v == 0.75));
+        assert!(matches!(ev("max(90deg, 2rad)"), Value::Num(v, Unit::Deg) if (v - 2f32.to_degrees()).abs() < 1e-3));
+    }
+
+    #[test]
+    fn sin_says_what_it_was_given() {
+        let d = err("sin(1)");
+        assert_eq!(d.message, "`sin`'s argument is an angle, and this is a bare number");
+        assert_eq!(d.span(), crate::diag::Span::new(4, 5));
     }
 
     #[test]

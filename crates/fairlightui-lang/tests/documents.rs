@@ -1641,10 +1641,10 @@ fn a_cylinder_is_written_with_its_axis() {
     assert!((a - 25f32.to_radians()).abs() < 1e-5, "{a}");
 
     for (written, wanted) in [
-        ("cylinder(sideways)", "no setting `sideways`"),
-        ("cylinder(2px)", "is a name, and this is a number in px"),
+        ("cylinder(sideways)", "a cylinder's axis is one of horizontal, vertical, and this is `sideways`"),
+        ("cylinder(2px)", "a cylinder's axis is a name, and this is a number in px"),
         ("cylinders(vertical)", "cylinder(axis)"),
-        ("cylinder(vertical, 4px)", "is an angle, and this is a number in px"),
+        ("cylinder(vertical, 4px)", "a cylinder's rim is an angle, and this is a number in px"),
         ("cylinder(vertical, 90deg)", "between 0 and 90 degrees"),
         ("cylinder(vertical, 20deg, 2)", "takes at most 2 arguments"),
     ] {
@@ -2461,7 +2461,7 @@ fn a_transition_on_the_scene_reaches_everything() {
 #[test]
 fn a_transition_that_is_not_one_says_what_it_should_be() {
     let w = warnings("scene { size = (10px, 10px); stack { transition = spring(3px) } }");
-    assert!(w.contains("`transition` is a time, and this is a number in px"), "{w}");
+    assert!(w.contains("a spring's time is a time, and this is a number in px"), "{w}");
     let w = warnings("scene { size = (10px, 10px); stack { transition = bouncy } }");
     assert!(w.contains("`transition` is none, spring(time) or spring(time, bounce)"), "{w}");
     let w = warnings("scene { size = (10px, 10px); stack { transition = spring(150ms, 2) } }");

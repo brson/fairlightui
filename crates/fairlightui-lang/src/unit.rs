@@ -29,19 +29,54 @@ pub enum Unit {
 }
 
 impl Unit {
+    /// Every unit a number can be written in, in the order a list of them is
+    /// shown.
+    pub const WRITTEN: [Unit; 7] = [Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Rad, Unit::Ms, Unit::S];
+
     /// The suffix a literal was written with, or `None` for a word that is not
     /// a unit this language knows.
     pub fn from_suffix(s: &str) -> Option<Unit> {
-        Some(match s {
-            "px" => Unit::Px,
-            "pct" => Unit::Pct,
-            "db" => Unit::Db,
-            "deg" => Unit::Deg,
-            "rad" => Unit::Rad,
-            "ms" => Unit::Ms,
-            "s" => Unit::S,
-            _ => return None,
-        })
+        Unit::WRITTEN.into_iter().find(|u| u.as_str() == s)
+    }
+
+    /// Every suffix, space-separated, for a note that lists them.
+    pub fn suffixes() -> String {
+        Unit::WRITTEN.map(Unit::as_str).join(" ")
+    }
+
+    /// What the unit measures, in the words a diagnostic uses for it.
+    ///
+    /// Two units that read the same here are one quantity, and convert:
+    /// `10deg - 1rad` is a difference of angles.
+    pub fn quantity(self) -> &'static str {
+        match self {
+            Unit::None => "a bare number",
+            Unit::Px => "a length",
+            Unit::Pct => "a percentage",
+            Unit::Db => "a level in dB",
+            Unit::Deg | Unit::Rad => "an angle",
+            Unit::Ms | Unit::S => "a time",
+        }
+    }
+
+    /// Whether `self` and `other` measure the same thing.
+    pub fn same_quantity(self, other: Unit) -> bool {
+        self.quantity() == other.quantity()
+    }
+
+    /// `v`, measured in `self`, measured in `to` instead.
+    ///
+    /// The two are one quantity. A unit converted to itself is the number
+    /// written, exactly, which is what keeps a rig's `30deg` thirty.
+    pub fn convert(self, v: f32, to: Unit) -> f32 {
+        match (self, to) {
+            (a, b) if a == b => v,
+            (Unit::Deg, Unit::Rad) => self.to_radians(v),
+            (Unit::Rad, Unit::Deg) => self.to_degrees(v),
+            (Unit::Ms, Unit::S) => v / 1000.0,
+            (Unit::S, Unit::Ms) => v * 1000.0,
+            (a, b) => panic!("{} and {} are not one quantity", a.quantity(), b.quantity()),
+        }
     }
 
     pub fn as_str(self) -> &'static str {
@@ -115,6 +150,23 @@ mod tests {
         assert!((Unit::Deg.to_radians(90.0) - quarter).abs() < 1e-6);
         assert!((Unit::Rad.to_radians(quarter) - quarter).abs() < 1e-6);
         assert!((Unit::Rad.to_degrees(quarter) - 90.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn every_unit_reads_back_from_its_suffix() {
+        for u in Unit::WRITTEN {
+            assert_eq!(Unit::from_suffix(u.as_str()), Some(u));
+        }
+        assert_eq!(Unit::suffixes(), "px pct db deg rad ms s");
+    }
+
+    #[test]
+    fn units_of_one_quantity_convert() {
+        assert!((Unit::Rad.convert(std::f32::consts::PI, Unit::Deg) - 180.0).abs() < 1e-4);
+        assert_eq!(Unit::Deg.convert(30.0, Unit::Deg), 30.0);
+        assert_eq!(Unit::S.convert(1.5, Unit::Ms), 1500.0);
+        assert!(Unit::Deg.same_quantity(Unit::Rad));
+        assert!(!Unit::Px.same_quantity(Unit::Pct));
     }
 
     #[test]

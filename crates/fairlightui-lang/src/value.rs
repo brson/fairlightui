@@ -61,6 +61,9 @@ impl Value {
         match self {
             Value::Num(_, Unit::None) => "a bare number".to_string(),
             Value::Num(_, u) => format!("a number in {}", u.as_str()),
+            Value::Name(n) => format!("`{n}`"),
+            Value::Call(n, _) => format!("`{n}(…)`"),
+            Value::Bool(_) => "true or false".to_string(),
             other => other.kind().to_string(),
         }
     }
@@ -132,6 +135,13 @@ impl Value {
     /// `bind == value` lit test.
     pub fn equals(&self, other: &Value) -> bool {
         match (self, other) {
+            // An angle in degrees against one in radians is converted, as it
+            // is for `<`; otherwise the unit is not looked at.
+            (Value::Num(a, u), Value::Num(b, v))
+                if u != v && *u != Unit::None && *v != Unit::None && u.same_quantity(*v) =>
+            {
+                *a == v.convert(*b, *u)
+            }
             (Value::Num(a, _), Value::Num(b, _)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
@@ -234,6 +244,12 @@ mod tests {
         // index against a model slot must not care how either was written.
         assert!(Value::Num(200.0, Unit::None).equals(&Value::Num(200.0, Unit::Px)));
         assert!(!Value::num(1.0).equals(&Value::num(2.0)));
+    }
+
+    #[test]
+    fn equality_converts_between_units_of_one_quantity() {
+        assert!(Value::Num(0.5, Unit::S).equals(&Value::Num(500.0, Unit::Ms)));
+        assert!(!Value::Num(1.0, Unit::Deg).equals(&Value::Num(1.0, Unit::Rad)));
     }
 
     #[test]

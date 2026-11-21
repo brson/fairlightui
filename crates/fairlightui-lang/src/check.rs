@@ -331,8 +331,10 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
         // An angle in, a ratio out. The argument's want is the reason `sin`
         // and `cos` stopped taking a bare number.
         "sin" | "cos" => {
-            if let Some(a) = args.first() {
-                check(scope, a, &Want::Angle, "this", out);
+            if let (Some(a), Some(ty)) = (args.first(), tys.first())
+                && let Err(d) = satisfies(&Want::Angle, ty, &format!("`{name}`'s argument"), a.span)
+            {
+                out.push(d.help("an angle is written `55deg` or `1.5rad`"));
             }
             Ty::num(Unit::None)
         }
@@ -377,42 +379,49 @@ fn binary(
         _ => {}
     }
 
-    let (Ty::Num(ux), Ty::Num(uy)) = (&x, &y) else {
+    let (Ty::Num(ux), Ty::Num(uy)) = (x, y) else {
         // One of them is not a number and this pass cannot say which rule was
         // meant; the evaluator will, at the value.
         return Ty::Unknown;
     };
+    // One quantity in two units is one quantity, and the right side is
+    // converted to the left's, as `env::binary` does: `10deg - 1rad` is in
+    // degrees.
+    let uy = match (ux, uy) {
+        (UnitOf::Known(p), UnitOf::Known(q)) if p != Unit::None && q != Unit::None && p.same_quantity(q) => ux,
+        _ => uy,
+    };
 
     match op {
-        // A sum is of two of the same thing. Adding an angle to a length gave
-        // a length and threw the angle away, silently, because the rule was
-        // "take whichever unit is there".
+        // A sum is of two of the same thing, and a bare number is not the
+        // same thing as a length: `10px + 5` is refused, as `10px + 5deg` is.
         "+" | "-" => match (ux, uy) {
             (UnitOf::Known(p), UnitOf::Known(q)) if p != q => {
                 out.push(
-                    Diag::new(span, format!("{} and {} are not the same quantity", unit_of(*p), unit_of(*q)))
-                        .about(unit_of(*p))
-                        .and(b.span, unit_of(*q))
+                    Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity()))
+                        .about(p.quantity())
+                        .and(b.span, q.quantity())
                         .note(format!("`{op}` needs both sides measured the same way")),
                 );
                 Ty::Num(UnitOf::Unknown)
             }
-            (UnitOf::Known(p), _) | (_, UnitOf::Known(p)) => Ty::num(*p),
+            (UnitOf::Known(p), _) | (_, UnitOf::Known(p)) => Ty::num(p),
             _ => Ty::Num(UnitOf::Unknown),
         },
         // A quantity times a bare number is that quantity; two quantities
         // multiplied is an area, which nothing here has a use for.
         "*" => match (ux, uy) {
-            (UnitOf::Known(p), UnitOf::Known(q)) if *p != Unit::None && *q != Unit::None => {
+            (UnitOf::Known(p), UnitOf::Known(q)) if p != Unit::None && q != Unit::None => {
                 out.push(
-                    Diag::new(span, format!("{} times {} is not a quantity this language has", unit_of(*p), unit_of(*q)))
-                        .about(unit_of(*p))
-                        .and(b.span, unit_of(*q))
+                    Diag::new(span, format!("{} times {} is not a quantity this language has", p.quantity(), q.quantity()))
+                        .about(p.quantity())
+                        .and(b.span, q.quantity())
                         .note("a measurement is scaled by a bare number"),
                 );
                 Ty::Num(UnitOf::Unknown)
             }
-            (UnitOf::Known(p), UnitOf::Known(q)) => Ty::num(pick(*p, *q)),
+            (UnitOf::Known(Unit::None), UnitOf::Known(q)) => Ty::num(q),
+            (UnitOf::Known(p), UnitOf::Known(_)) => Ty::num(p),
             _ => Ty::Num(UnitOf::Unknown),
         },
         // Like over like is a ratio; a measurement over a bare number is that
@@ -423,12 +432,12 @@ fn binary(
         // that works.
         "/" => match (ux, uy) {
             (UnitOf::Known(p), UnitOf::Known(q)) if p == q => Ty::num(Unit::None),
-            (UnitOf::Known(p), UnitOf::Known(Unit::None)) => Ty::num(*p),
+            (UnitOf::Known(p), UnitOf::Known(Unit::None)) => Ty::num(p),
             (UnitOf::Known(p), UnitOf::Known(q)) => {
                 out.push(
-                    Diag::new(span, format!("{} divided by {} is not a quantity this language has", unit_of(*p), unit_of(*q)))
-                        .about(unit_of(*p))
-                        .and(b.span, unit_of(*q))
+                    Diag::new(span, format!("{} divided by {} is not a quantity this language has", p.quantity(), q.quantity()))
+                        .about(p.quantity())
+                        .and(b.span, q.quantity())
                         .note("like over like is a ratio, and a measurement is scaled by a bare number"),
                 );
                 Ty::Num(UnitOf::Unknown)
@@ -436,24 +445,6 @@ fn binary(
             _ => Ty::Num(UnitOf::Unknown),
         },
         _ => Ty::Unknown,
-    }
-}
-
-fn pick(a: Unit, b: Unit) -> Unit {
-    match a {
-        Unit::None => b,
-        _ => a,
-    }
-}
-
-fn unit_of(u: Unit) -> &'static str {
-    match u {
-        Unit::None => "a bare number",
-        Unit::Px => "a length",
-        Unit::Pct => "a percentage",
-        Unit::Db => "a level in dB",
-        Unit::Deg | Unit::Rad => "an angle",
-        Unit::Ms | Unit::S => "a time",
     }
 }
 
@@ -488,14 +479,16 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // come from the position.
         (ExprKind::Call(tag, args), Want::Profile) if !FUNCTIONS.contains(&tag.as_str()) => {
             tagged(scope, tag, args, e.span, name, &[
-                ("bevel", &[Want::Length]),
-                ("groove", &[Want::Length]),
-                ("dome", &[Want::Angle]),
-                ("cylinder", &[Want::OneOf(&["horizontal", "vertical"]), Want::Angle]),
+                ("bevel", &[(Want::Length, "a profile's width")]),
+                ("groove", &[(Want::Length, "a profile's width")]),
+                ("dome", &[(Want::Angle, "a dome's rim")]),
+                ("cylinder", &[(Want::OneOf(&["horizontal", "vertical"]), "a cylinder's axis"), (Want::Angle, "a cylinder's rim")]),
             ], out);
         }
         (ExprKind::Call(tag, args), Want::Motion) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[("spring", &[Want::Duration, Want::Ratio])], out);
+            tagged(scope, tag, args, e.span, name, &[
+                ("spring", &[(Want::Duration, "a spring's time"), (Want::Ratio, "a spring's bounce")]),
+            ], out);
         }
         (ExprKind::Name(n), Want::Motion) if scope.get(n).is_none() => {
             if n != "none" {
@@ -507,7 +500,10 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             }
         }
         (ExprKind::Call(tag, args), Want::Travel) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[("vertical", &[Want::Length]), ("horizontal", &[Want::Length])], out);
+            tagged(scope, tag, args, e.span, name, &[
+                ("vertical", &[(Want::Length, "a travel's distance")]),
+                ("horizontal", &[(Want::Length, "a travel's distance")]),
+            ], out);
         }
         (ExprKind::Name(n), Want::Profile) if scope.get(n).is_none() => {
             if n != "flat" && n != "dome" {
@@ -579,7 +575,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // Everything else: synthesize, and see whether it fits.
         _ => {
             let ty = synth(scope, e, out);
-            if let Err(d) = satisfies(want, &ty, name, e.span) {
+            if let Err(d) = satisfies(want, &ty, &format!("`{name}`"), e.span) {
                 out.push(d);
             }
         }
@@ -587,7 +583,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 }
 
 /// How a property's call forms read in a message.
-fn forms(name: &str, tags: &[(&str, &[Want])]) -> String {
+fn forms(name: &str, tags: &[(&str, &[(Want, &str)])]) -> String {
     match tags.first().map(|(t, _)| *t) {
         Some("bevel") => format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
         Some("spring") => motion_forms(name),
@@ -607,7 +603,7 @@ fn tagged(
     args: &[Expr],
     span: Span,
     name: &str,
-    tags: &[(&str, &[Want])],
+    tags: &[(&str, &[(Want, &str)])],
     out: &mut Vec<Diag>,
 ) {
     let Some((_, wants)) = tags.iter().find(|(t, _)| *t == tag) else {
@@ -634,27 +630,47 @@ fn tagged(
                 .note(format!("`{name} = {tag}(…)` is a name and one measurement")),
         );
     }
-    for (a, arg_want) in args.iter().zip(wants.iter()) {
+    // The reader has the call's value and not its arguments' spans, so it
+    // complains of an argument at the call. This does too, in its words, so
+    // the two count as one complaint; the argument is pointed at beside it.
+    for (a, (arg_want, subject)) in args.iter().zip(wants.iter()) {
         // `own` is the one length only the layout knows.
         if let ExprKind::Name(n) = &a.kind
             && n == "own"
         {
             continue;
         }
-        check(scope, a, arg_want, name, out);
+        let ty = synth(scope, a, out);
+        if let Err(d) = satisfies(arg_want, &ty, subject, a.span) {
+            let mut d = Diag::new(span, d.message).and(a.span, ty.describe());
+            match arg_want {
+                Want::Length => d = d.help("a length is written `2px`"),
+                Want::Angle => d = d.help("an angle is written `55deg` or `1.5rad`"),
+                Want::Duration => d = d.help("a time is written `150ms` or `0.15s`"),
+                _ => {}
+            }
+            if let Want::OneOf(names) = arg_want
+                && let Ty::Ident(n) = &ty
+            {
+                d = d.did_you_mean(n, names.iter().copied());
+            }
+            out.push(d);
+        }
     }
 }
 
 /// Whether a synthesized type is one the position accepts.
 ///
-/// The counterpart of `props::Props::read`, which asks the same question of a
-/// value. `Ty::Unknown` fits everything, on purpose.
-pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Diag> {
+/// `subject` is what the position is called in the sentence: "`radius`", or
+/// "a profile's width" for an argument of a tagged call. The counterpart of
+/// `props::Props::read`, which asks the same question of a value.
+/// `Ty::Unknown` fits everything, on purpose.
+pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), Diag> {
     if matches!(ty, Ty::Unknown) {
         return Ok(());
     }
     let no = |wanted: &str| {
-        Err(Diag::new(span, format!("`{name}` is {wanted}, and this is {}", ty.describe()))
+        Err(Diag::new(span, format!("{subject} is {wanted}, and this is {}", ty.describe()))
             .about(ty.describe()))
     };
     let number = |ok: &[Unit], wanted: &str| match ty {
@@ -692,7 +708,7 @@ pub fn satisfies(want: &Want, ty: &Ty, name: &str, span: Span) -> Result<(), Dia
             Ty::Finish | Ty::Record(_) => Ok(()),
             Ty::Colour => Err(Diag::new(
                 span,
-                format!("`{name}` takes a finish, and this is a bare colour"),
+                format!("{subject} takes a finish, and this is a bare colour"),
             )
             .about("a colour")
             .note(
@@ -944,6 +960,10 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
             .and_then(|n| schema::element_spec("stack").and_then(|s| s.prop(n)))
         {
             check(scope, &p.value, &declared.want, &p.name, out);
+        } else if p.name == "seed" {
+            // An instance is seeded as an element is, which `doc::instance`
+            // reads alongside placement.
+            check(scope, &p.value, &Want::Ratio, "seed", out);
         } else {
             out.push(crate::doc::not_an_argument(e, comp, p));
         }
@@ -1117,6 +1137,23 @@ mod tests {
         let all = found(src);
         assert_eq!(all.len(), 1, "wanted one complaint, got {}:\n{}", all.len(), all.join("\n"));
         all.into_iter().next().expect("checked by the caller")
+    }
+
+    /// Everything a document says when it is loaded and drawn once, as
+    /// `--check` reports it: this pass and the property readers together.
+    fn said(src: &str) -> Vec<String> {
+        let path = format!("{}/t.fui", env!("CARGO_MANIFEST_DIR"));
+        let doc = crate::Document::parse(path, src).unwrap_or_else(|e| panic!("{e}"));
+        let mut all = doc.take_warnings();
+        let _ = doc.scene(0.0, &mut fairlightui_core::text::FixedMetrics::default());
+        all.extend(doc.take_warnings());
+        all
+    }
+
+    fn said_once(src: &str) -> String {
+        let all = said(src);
+        assert_eq!(all.len(), 1, "wanted one complaint, got {}:\n{}", all.len(), all.join("\n"));
+        all.into_iter().next().expect("checked above")
     }
 
     /// The bar this pass has to clear before it is worth having: the
@@ -1335,5 +1372,62 @@ mod tests {
         ] {
             assert!(found(&ok).is_empty(), "{ok}");
         }
+    }
+
+    /// An instance takes a `seed` as an element does, and the evaluator
+    /// reads one; this pass said the component had no such thing.
+    #[test]
+    fn an_instance_takes_a_seed() {
+        let src = "use \"../../uilib/button.fui\" as lib_button\n\
+                   model { tab = 0 }\n\
+                   scene { size = (60px, 28px)\n  lib_button { id = b; slot = model.tab; seed = 3 } }\n";
+        let all = said(src);
+        assert!(all.is_empty(), "{}", all.join("\n"));
+        let out = said_once(&src.replace("seed = 3", "seed = 3px"));
+        assert!(out.contains("`seed` is a number with no unit, and this is a number in px"), "{out}");
+        let out = said_once(&src.replace("seed = 3", "seed = 2.5"));
+        assert!(out.contains("`seed` picks a texture's variant, and 2.5 is not one"), "{out}");
+    }
+
+    #[test]
+    fn a_seed_is_a_whole_number() {
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; seed = 2.5 } }\n");
+        assert!(out.contains("`seed` picks a texture's variant, and 2.5 is not one"), "{out}");
+    }
+
+    /// Degrees and radians are one quantity, so they convert rather than
+    /// being refused, here as in `env::binary`.
+    #[test]
+    fn degrees_and_radians_mix() {
+        let all = said(
+            "let a = 10deg - 1rad\n\
+             scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; profile = dome(80deg - 1rad) }\n  \
+             text { content = \"{sin(a)} {1rad .< 30deg} {min(1rad, 10deg)}\" } }\n",
+        );
+        assert!(all.is_empty(), "{}", all.join("\n"));
+    }
+
+    /// A length plus a bare number is refused by both layers, in one
+    /// sentence, rather than warned about here and drawn as a length there.
+    #[test]
+    fn a_length_plus_a_bare_number_is_refused_once() {
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 10px + 5; h = 4px } }\n");
+        assert!(out.contains("a length and a bare number are not the same quantity"), "{out}");
+    }
+
+    /// A tagged call's argument and `sin`'s are each complained of once, in
+    /// words about the argument rather than the property.
+    #[test]
+    fn a_wrong_argument_is_said_once() {
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; profile = bevel(2) } }\n");
+        assert!(out.contains("a profile's width is a length, and this is a bare number"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; profile = dome(10) } }\n");
+        assert!(out.contains("a dome's rim is an angle, and this is a bare number"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; profile = cylinder(diagonal) } }\n");
+        assert!(out.contains("a cylinder's axis is one of horizontal, vertical, and this is `diagonal`"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; transition = spring(150) } }\n");
+        assert!(out.contains("a spring's time is a time, and this is a bare number"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  text { content = \"{sin(1)}\" } }\n");
+        assert!(out.contains("`sin`'s argument is an angle, and this is a bare number"), "{out}");
     }
 }

@@ -339,6 +339,18 @@ pub fn steps_of(p: &Props) -> Result<Option<u32>, Diag> {
     }
 }
 
+/// The texture seed a `seed` of `n` restarts from, written at `span`.
+///
+/// Any whole number, 0 or more: it is hashed into a variant rather than
+/// read as an amount, so 2.5 is not between 2 and 3.
+pub fn seed_of(n: f32, span: Span) -> Result<u64, Diag> {
+    if n >= 0.0 && n.fract() == 0.0 {
+        return Ok(n as u64);
+    }
+    Err(Diag::new(span, format!("`seed` picks a texture's variant, and {n} is not one"))
+        .note("a whole number, 0 or more"))
+}
+
 fn corners(p: &Props) -> Result<Corners, Diag> {
     Ok(p.opt_corners(Prop::Radius).unwrap_or(Corners::ZERO))
 }
@@ -604,7 +616,8 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
 
     let mut values = Vec::with_capacity(data.len());
     for v in &data {
-        // A flat list is a baseline series; a list of `{lo hi}` is an envelope.
+        // A flat list is a baseline series; a list of `{ lo = …, hi = … }` is
+        // an envelope.
         //
         // A column is drawn from `lo` to `hi` and a sample either side of the
         // baseline puts them either way round, so they are ordered here. Left
@@ -620,13 +633,16 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
                 let hi = v.field("hi").and_then(|x| x.as_num());
                 match (lo, hi) {
                     (Some(lo), Some(hi)) => values.push(Column::new(lo, hi)),
-                    _ => return Err(Diag::new(span, "an envelope column is `{ lo: .. hi: .. }`")),
+                    _ => {
+                        return Err(Diag::new(span, "an envelope column is a record of two numbers, `lo` and `hi`")
+                            .help("`{ lo = 0.2, hi = 0.8 }`"));
+                    }
                 }
             }
             other => {
                 return Err(Diag::new(
                     span,
-                    format!("`data` is numbers or `{{ lo hi }}` records, found {}", other.kind()),
+                    format!("`data` is numbers or `{{ lo = …, hi = … }}` records, found {}", other.kind()),
                 ));
             }
         }
