@@ -20,7 +20,6 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use fairlightui_core::display::Cmd;
 use fairlightui_core::node::Id;
@@ -33,10 +32,7 @@ const ALIGNS: usize = 3;
 const CAPS: usize = 3;
 
 struct Typography {
-    path: PathBuf,
     hosted: RefCell<Hosted>,
-    /// When each file the document was read from was last saved.
-    stamp: RefCell<Vec<Option<SystemTime>>>,
 }
 
 impl Typography {
@@ -46,35 +42,7 @@ impl Typography {
             std::process::exit(1);
         });
         start_from_env(&mut doc.model);
-        let stamp = RefCell::new(doc.stamp());
-        Typography { path, hosted: RefCell::new(Hosted::new(doc)), stamp }
-    }
-
-    /// Reparse if the document was saved, keeping the settings.
-    fn reload_if_changed(&self) {
-        let now = self.hosted.borrow().doc.stamp();
-        if now == *self.stamp.borrow() {
-            return;
-        }
-        *self.stamp.borrow_mut() = now;
-        match Document::open(&self.path) {
-            Ok(mut doc) => {
-                *self.stamp.borrow_mut() = doc.stamp();
-                let mut hosted = self.hosted.borrow_mut();
-                let old = &hosted.doc.model;
-                for name in old.names() {
-                    // The paragraph is the document's text, not a setting.
-                    if name != "paragraph" && doc.model.get(name).is_some() {
-                        doc.model.set(name, old.get(name).expect("named by the model").clone());
-                    }
-                }
-                match hosted.reload(doc) {
-                    Ok(()) => eprintln!("{}: reloaded", self.path.display()),
-                    Err(e) => eprintln!("{}: changed, and will not draw in this scheme\n{e}", self.path.display()),
-                }
-            }
-            Err(e) => eprintln!("{}: changed, and will not parse\n{e}", self.path.display()),
-        }
+        Typography { hosted: RefCell::new(Hosted::new(doc)) }
     }
 }
 
@@ -140,8 +108,13 @@ impl Measure {
 
 impl fairlightui_view::App for Typography {
     fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
-        self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
+        hosted.reload_if_changed(|old, new| {
+            // The paragraph is the document's text, not a setting.
+            let paragraph = new.model.get("paragraph").expect("`typography.fui` has a paragraph").clone();
+            new.model.carry(&old.model);
+            new.model.set("paragraph", paragraph);
+        });
         let mut scene = hosted.frame(t, metrics);
         // Only the WRAPPING page draws the paragraph.
         let drawn = scene.display.cmds.iter().find_map(|c| match c {
@@ -152,9 +125,6 @@ impl fairlightui_view::App for Typography {
             && Measure::of(&spec, width, metrics).write(&mut hosted.doc.model)
         {
             scene = hosted.frame(t, metrics);
-        }
-        for w in hosted.doc.take_warnings() {
-            eprint!("{w}");
         }
         scene
     }
@@ -168,13 +138,19 @@ impl fairlightui_view::App for Typography {
     }
 
     fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
-            eprintln!("{}: will not draw {scheme}\n{e}", self.path.display());
-        }
+        self.hosted.get_mut().set_scheme(scheme);
     }
 
     fn title(&self) -> &str {
         "fairlightui typography"
+    }
+
+    fn generation(&self) -> u64 {
+        self.hosted.borrow().generation()
+    }
+
+    fn notices(&self) -> Vec<fairlightui_view::Notice> {
+        self.hosted.borrow_mut().take_notices()
     }
 }
 

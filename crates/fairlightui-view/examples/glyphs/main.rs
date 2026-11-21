@@ -17,7 +17,6 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
@@ -159,11 +158,8 @@ fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
 }
 
 struct Glyphs {
-    path: PathBuf,
     libraries: Libraries,
     hosted: RefCell<Hosted>,
-    /// When each file the document was read from was last saved.
-    stamp: RefCell<Vec<Option<SystemTime>>>,
 }
 
 impl Glyphs {
@@ -174,47 +170,16 @@ impl Glyphs {
         });
         let libraries = Libraries::new();
         libraries.start(&mut doc.model, var);
-        let stamp = RefCell::new(doc.stamp());
-        Glyphs { path, libraries, hosted: RefCell::new(Hosted::new(doc)), stamp }
-    }
-
-    /// Reparse if the document was saved, keeping the settings.
-    fn reload_if_changed(&self) {
-        let now = self.hosted.borrow().doc.stamp();
-        if now == *self.stamp.borrow() {
-            return;
-        }
-        *self.stamp.borrow_mut() = now;
-        match Document::open(&self.path) {
-            Ok(mut doc) => {
-                *self.stamp.borrow_mut() = doc.stamp();
-                let mut hosted = self.hosted.borrow_mut();
-                let old = &hosted.doc.model;
-                for name in old.names() {
-                    if doc.model.get(name).is_some() {
-                        doc.model.set(name, old.get(name).expect("named by the model").clone());
-                    }
-                }
-                match hosted.reload(doc) {
-                    Ok(()) => eprintln!("{}: reloaded", self.path.display()),
-                    Err(e) => eprintln!("{}: changed, and will not draw in this scheme\n{e}", self.path.display()),
-                }
-            }
-            Err(e) => eprintln!("{}: changed, and will not parse\n{e}", self.path.display()),
-        }
+        Glyphs { libraries, hosted: RefCell::new(Hosted::new(doc)) }
     }
 }
 
 impl fairlightui_view::App for Glyphs {
     fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
-        self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
+        hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
         self.libraries.show(&mut hosted.doc.model);
-        let scene = hosted.frame(t, metrics);
-        for w in hosted.doc.take_warnings() {
-            eprint!("{w}");
-        }
-        scene
+        hosted.frame(t, metrics)
     }
 
     fn apply(&mut self, action: Action) {
@@ -226,13 +191,19 @@ impl fairlightui_view::App for Glyphs {
     }
 
     fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
-            eprintln!("{}: will not draw {scheme}\n{e}", self.path.display());
-        }
+        self.hosted.get_mut().set_scheme(scheme);
     }
 
     fn title(&self) -> &str {
         "fairlightui glyphs"
+    }
+
+    fn generation(&self) -> u64 {
+        self.hosted.borrow().generation()
+    }
+
+    fn notices(&self) -> Vec<fairlightui_view::Notice> {
+        self.hosted.borrow_mut().take_notices()
     }
 }
 

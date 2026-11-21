@@ -74,6 +74,24 @@ fn check_says_what_is_wrong_with_a_document_and_nothing_about_a_good_one() {
     assert!(!check(&dir.path().join("missing.fui")).is_empty());
 }
 
+/// A host of its own, checked: what it says building a first frame in each
+/// scheme, which a frame that fails and a mistake repaired are faults in.
+#[test]
+fn checking_a_host_fails_on_what_its_frame_said() {
+    use fairlightui_view::document::DocumentApp;
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let mut metrics = fairlightui_core::text::FixedMetrics::default();
+    let good = dir.path().join("good.fui");
+    std::fs::write(&good, "scene { size = (10px, 10px); finish = theme.bg_panel }").unwrap();
+    let said = fairlightui_view::check(&mut DocumentApp::open(&good), &mut metrics);
+    assert!(!said.iter().any(|n| n.is_fault()), "{said:?}");
+
+    let wrong = dir.path().join("wrong.fui");
+    std::fs::write(&wrong, "palette { p = { albedo = #202020 } }\nscene { size = (10px, 10px); stack { size = 4px; finish = p * \"x\" } }").unwrap();
+    let said = fairlightui_view::check(&mut DocumentApp::open(&wrong), &mut metrics);
+    assert!(said.iter().any(|n| n.is_fault()), "a frame that cannot be built passed: {said:?}");
+}
+
 #[test]
 fn a_scene_opens_at_the_size_it_was_designed_for() {
     // Not a default window size, and not scaled to the display: the scene

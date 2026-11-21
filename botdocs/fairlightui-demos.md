@@ -56,6 +56,7 @@ Everything a window, a PNG or a dump needs from an application:
 | `next_frame(&self, t) -> NextFrame` | `Now` | when to build again with no input: `Now`, `After(d)`, `Idle` |
 | `wake(&self) -> bool` | `true` | whether an `After` frame has anything new; `false` waits again |
 | `generation(&self) -> u64` | `0` | bumped on a reload, so the new scene does not animate in |
+| `notices(&self) -> Vec<Notice>` | none | what to say since last asked; the host prints them, and `--check` fails on a fault |
 
 `scheme` has no default on purpose: an app with one look says so with an
 empty body.
@@ -182,13 +183,16 @@ fn main() {
 }
 ```
 
-To write what the document cannot compute, host the `Hosted` yourself. The
-`App` is four delegations and one write before the frame:
+To write what the document cannot compute, host the `Hosted` yourself. It
+carries the edit-look loop `DocumentApp` uses: rereading on save, keeping
+the last good scene when a frame fails, the generation, and what to say
+about all of it. The `App` is a reload and a write before the frame, and
+delegations:
 
 ```rust
 use std::cell::RefCell;
 use fairlightui_core::prelude::*;
-use fairlightui_lang::{Document, Hosted, Value};
+use fairlightui_lang::{Hosted, Notice, Value};
 use fairlightui_view::{App, Scene, Scheme};
 
 struct Host { hosted: RefCell<Hosted> }
@@ -196,15 +200,9 @@ struct Host { hosted: RefCell<Hosted> }
 impl App for Host {
     fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene {
         let mut hosted = self.hosted.borrow_mut();
+        hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
         hosted.doc.model.set("level", Value::num((t.sin() * 0.5 + 0.5) as f32));
-        let scene = hosted.frame(t, metrics);
-        if let Some(e) = hosted.error() {
-            eprint!("{e}");
-        }
-        for w in hosted.doc.take_warnings() {
-            eprint!("{w}");
-        }
-        scene
+        hosted.frame(t, metrics)
     }
 
     fn apply(&mut self, action: Action) {
@@ -216,9 +214,15 @@ impl App for Host {
     }
 
     fn scheme(&mut self, scheme: Scheme) {
-        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
-            eprint!("{e}")
-        }
+        self.hosted.get_mut().set_scheme(scheme)
+    }
+
+    fn generation(&self) -> u64 {
+        self.hosted.borrow().generation()
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        self.hosted.borrow_mut().take_notices()
     }
 }
 ```
@@ -231,20 +235,31 @@ before each frame.
 | --- | --- |
 | `Document::open(path)` | parse, with every component it `use`s; `Err` is the rendered diagnostic |
 | `Document::open_strict(path)` | the same, refusing what it would otherwise repair; for tests |
-| `doc.model.get(name)` / `.set(name, v)` | a slot; `set` adds a slot it does not find, so a misspelt name is silent |
+| `doc.model.get(name)` / `.set(name, v)` | a slot; `set` panics on a slot the document does not declare |
 | `Value::num`, `Value::Bool`, `Value::List`, `Value::Str` | what a slot holds; `as_num`, `as_bool` read it |
 | `Hosted::frame(t, metrics)` | the scene; a failed frame returns the last good one |
 | `Hosted::error()` | why the last frame failed, if it did |
-| `doc.take_warnings()` | what the document repaired, each said once |
-| `doc.stamp()` | modification times of every file read; compare to notice a save |
+| `Hosted::reload_if_changed(prepare)` | reread if a file the document came from was saved; `prepare(old, new)` runs first |
+| `Hosted::set_scheme(scheme)` | draw in `scheme`, or say why not |
+| `Hosted::take_notices()` | reloads, frame failures said once, recoveries, and the document's warnings |
+| `Hosted::generation()` | how many reloads, for `App::generation` |
+| `Hosted::changed()` | whether a file was saved since it was read, for `App::wake` |
+| `Hosted::reload(doc)` | swap in a document yourself, keeping controllers and scheme |
+| `model.carry(&old)` | take every slot two models share, for `prepare` |
 | `doc.reads_clock()` | whether the document reads `t`, for `next_frame` |
-| `Hosted::reload(doc)` | swap in a reparsed document, keeping controllers and scheme |
 
-**Reloading** is the host's. Compare `doc.stamp()` with the last one,
-`Document::open` again, and `hosted.reload(doc)`. A reload starts the model
-over: `DocumentApp` lets it, and the demos copy every slot the old and new
-models share into the new one first, so the faders stay where they were.
-`examples/mixer/main.rs` has the loop in twenty lines.
+**Reloading** starts the model over unless `prepare` says otherwise.
+`DocumentApp` lets it; the demos `carry` every slot the old and new models
+share, so the faders stay where they were, and `finish` then writes its
+table of presets again, since that is the new document's. A controller
+writes its own state into the new model, so `nonogram` passes `|_, _| {}`.
+A save that will not parse, or will not draw in the scheme in force, leaves
+the old document drawing and says so as a fault.
+
+**Notices** are what the host prints, on stderr. A fault is a load, frame
+or scheme that failed, or a warning; a note is a reload or a frame drawing
+again. `--check` on a demo builds a first frame in each scheme and exits 1
+if any notice was a fault, as it does for a `.fui`.
 
 ## 5. Controllers
 
@@ -498,8 +513,8 @@ for `--release`:
 | `fairlightui_view::document::DocumentApp::open(path)` | an `App` that is a `.fui`, reloaded on save |
 | `fairlightui_view::document::check(path)` | what `--check` says about a `.fui`, empty when fine |
 | `fairlightui_view::compressor` | the compressor document: `path`, `app`, `document`, `scene(t)`, `WIDTH`, `HEIGHT` |
-| `fairlightui_view::{Scene, Scheme, NextFrame}` | re-exported from io, lang and core |
-| `fairlightui_lang::{Document, Hosted, Controller, Scope, Value}` | a document, and Rust behind it (§4, §5) |
+| `fairlightui_view::{Scene, Scheme, Notice, NextFrame}` | re-exported from io, lang and core |
+| `fairlightui_lang::{Document, Hosted, Notice, Controller, Scope, Value}` | a document, and Rust behind it (§4, §5) |
 | `fairlightui_test::{Audit, assert_snapshot!}` | checks on a display list (§6) |
 | `fairlightui_baseview::{PluginApp, Options, open}` | a plugin window (§8) |
 
@@ -509,7 +524,7 @@ Every host built on `run` takes these flags:
 | --- | --- |
 | `--png FILE` | render one frame, write a PNG, exit; no display needed |
 | `--dump FILE` | write the scene as a `.flui`, exit |
-| `--check` | build one frame and exit; for a `.fui` in the viewer, says what is wrong and exits non-zero |
+| `--check` | build a first frame in each scheme, say what is wrong, exit non-zero if anything is |
 | `--caps` | report the graphics adapters, exit |
 | `--zoom N` | open at N times the natural size; the starting zoom with the sidebar |
 | `--size WxH` | open at exactly this size |

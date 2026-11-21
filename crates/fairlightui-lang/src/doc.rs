@@ -427,7 +427,7 @@ impl Document {
             self.modules[mi].defaults = defaults;
         }
         for (name, v, _) in self.modules[0].defaults.clone() {
-            self.model.set(&name, v);
+            self.model.store(&name, v);
         }
 
         // The roles are the same in every scheme, which `prelude_values`
@@ -1377,7 +1377,7 @@ impl Document {
     /// an element past the end is a binding that outlived its frame.
     fn write(&mut self, b: &Binding, v: Value) {
         match b.index {
-            None => self.model.set(&b.slot, v),
+            None => self.model.store(&b.slot, v),
             Some(i) => self.model.set_element(&b.slot, i, v),
         }
     }
@@ -1395,7 +1395,7 @@ impl Document {
         // an intent needs to find what it is changing.
         for (k, v) in std::mem::take(self.unwritten.get_mut()) {
             if self.model.get(&k).is_none() {
-                self.model.set(&k, v);
+                self.model.store(&k, v);
             }
         }
         let binding = |id: Id| -> Option<Binding> {
@@ -1770,11 +1770,45 @@ struct Controlled {
 /// hears it and writes what it shows, and whoever reads that hears it.
 const ROUNDS: usize = 32;
 
-/// A document as a `fairlightui_view::App`, so one line hosts it.
+/// Something a host has to say about its document, for the host to print.
 ///
-/// Lives here rather than in the view crate because the view depends on this
-/// one; a broken document draws its last good scene rather than dying, which
-/// is what an edit-look loop needs.
+/// A fault is something wrong: a load, a frame or a scheme that failed, or a
+/// mistake the document repaired. A note is news that is not a mistake, such
+/// as a reload. `--check` fails on a fault and not on a note.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    Fault(String),
+    Note(String),
+}
+
+impl Notice {
+    pub fn is_fault(&self) -> bool {
+        matches!(self, Notice::Fault(_))
+    }
+
+    /// The text, ending in its own newline, since a rendered diagnostic
+    /// already ends how it means to.
+    pub fn text(&self) -> &str {
+        match self {
+            Notice::Fault(s) | Notice::Note(s) => s,
+        }
+    }
+}
+
+impl std::fmt::Display for Notice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
+/// A document, its controllers, and the edit-look loop around it: reloading
+/// when a file it was read from is saved, and keeping the last good scene
+/// when a frame fails.
+///
+/// What it has to say is held as [`Notice`]s for the host to take, rather than
+/// printed, because printing is the host's business and a test can then read
+/// it. `fairlightui_view::document::DocumentApp` is the `App` around one; a
+/// host that writes into the model holds one itself.
 pub struct Hosted {
     pub doc: Document,
     last: RefCell<Option<fairlightui_io::Scene>>,
@@ -1783,16 +1817,30 @@ pub struct Hosted {
     factories: Vec<(PathBuf, Factory)>,
     /// The controllers made so far, in the order they were.
     controllers: Vec<Controlled>,
+    /// When each file the document was read from was last saved, as of the
+    /// last look.
+    stamp: Vec<Option<std::time::SystemTime>>,
+    /// How many times the document has been replaced by a reload.
+    generation: u64,
+    /// The last frame error said, so a broken frame is said once rather than
+    /// sixty times a second.
+    reported: Option<String>,
+    /// What to say, raised where it is decided and drained by `take_notices`.
+    notices: Vec<Notice>,
 }
 
 impl Hosted {
     pub fn new(doc: Document) -> Self {
         Hosted {
+            stamp: doc.stamp(),
             doc,
             last: RefCell::new(None),
             error: RefCell::new(None),
             factories: Vec::new(),
             controllers: Vec::new(),
+            generation: 0,
+            reported: None,
+            notices: Vec::new(),
         }
     }
 
@@ -1827,13 +1875,115 @@ impl Hosted {
     ///
     /// Refused, with the old document kept, when the new one will not draw
     /// in that scheme.
+    ///
+    /// A reload is a new [`generation`](Hosted::generation).
     pub fn reload(&mut self, mut doc: Document) -> Result<(), String> {
         doc.set_scheme(self.doc.scheme())?;
+        self.stamp = doc.stamp();
         self.doc = doc;
         *self.error.borrow_mut() = None;
+        // A new document's frame errors start from nothing.
+        self.reported = None;
+        self.generation += 1;
         let all: Vec<usize> = (0..self.controllers.len()).collect();
         self.step(|h, wrote| h.start(&all, wrote));
         Ok(())
+    }
+
+    /// Whether a file the document was read from has been saved since it
+    /// was read: for a host deciding whether a frame is worth building.
+    pub fn changed(&self) -> bool {
+        self.doc.stamp() != self.stamp
+    }
+
+    /// Reread the document if a file it was read from was saved, saying so.
+    ///
+    /// `prepare` is given the old document and the new one before the new
+    /// one is drawn: a reload starts the model over, and a host that wants
+    /// its settings to survive a save copies them here, with
+    /// [`Model::carry`]. A document that will not parse, or will not draw in
+    /// the scheme in force, leaves the old one drawing.
+    ///
+    /// Polled rather than watched: a host already runs a redraw loop, a
+    /// `stat` is microseconds, and a watcher costs a dependency, a thread and
+    /// the editor-writes-the-file-twice problem.
+    pub fn reload_if_changed(&mut self, prepare: impl FnOnce(&Document, &mut Document)) {
+        if !self.changed() {
+            return;
+        }
+        self.stamp = self.doc.stamp();
+        let path = self.path();
+        // A reload is an event, not a state, so it is said every time, and
+        // not through the frame error's slot: that one compares against the
+        // last thing said, and a file that was fine, was saved and is still
+        // fine compares equal to itself. Nor is a parse failure a frame
+        // failure; the old document keeps drawing perfectly well.
+        let opened = match self.doc.strict {
+            true => Document::open_strict(&path),
+            false => Document::open(&path),
+        };
+        match opened {
+            Ok(mut doc) => {
+                prepare(&self.doc, &mut doc);
+                let scheme = self.doc.scheme();
+                match self.reload(doc) {
+                    Ok(()) => self.notices.push(Notice::Note(format!("{path}: reloaded\n"))),
+                    Err(e) => {
+                        self.notices.push(Notice::Fault(format!("{path}: changed, and will not draw {scheme}\n")));
+                        self.notices.push(Notice::Fault(e));
+                    }
+                }
+            }
+            // A syntax error mid-edit is a normal state, not an exception, and
+            // the save is new even when the complaint is not.
+            Err(e) => {
+                self.notices.push(Notice::Fault(format!("{path}: changed, and will not parse\n")));
+                self.notices.push(Notice::Fault(e));
+            }
+        }
+    }
+
+    /// How many times the document has been replaced by a reload, for
+    /// `App::generation`, so a reloaded scene does not animate in.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Draw in `scheme` from the next frame, or say why it cannot.
+    pub fn set_scheme(&mut self, scheme: Scheme) {
+        if let Err(e) = self.doc.set_scheme(scheme) {
+            let path = self.path();
+            self.notices.push(Notice::Fault(format!("{path}: will not draw {scheme}\n")));
+            self.notices.push(Notice::Fault(e));
+        }
+    }
+
+    /// Everything said since the last call: reloads, frame failures and
+    /// recoveries, and what the document repaired, in that order.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        let mut out = std::mem::take(&mut self.notices);
+        out.extend(self.doc.take_warnings().into_iter().map(Notice::Fault));
+        out
+    }
+
+    /// The document's own file.
+    fn path(&self) -> String {
+        self.doc.files().next().expect("a document is read from a file").to_string()
+    }
+
+    /// Say what the frame said, if it is not what was said last.
+    fn report(&mut self, msg: Option<String>) {
+        if self.reported == msg {
+            return;
+        }
+        match &msg {
+            Some(e) => self.notices.push(Notice::Fault(e.clone())),
+            // The last thing said was a complaint, and now a frame did not
+            // fail. Nothing was reloaded, but a window quietly coming back
+            // with a diagnostic as the latest thing on screen is worth a line.
+            None => self.notices.push(Notice::Note(format!("{}: drawing again\n", self.path()))),
+        }
+        self.reported = msg;
     }
 
     /// The diagnostic from the most recent failed frame, if any.
@@ -1841,6 +1991,8 @@ impl Hosted {
         self.error.borrow().clone()
     }
 
+    /// The scene at `t`, or the last good one when this frame fails, which
+    /// is then [`error`](Hosted::error) and said once in the notices.
     pub fn frame(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         // An instance drawn for the first time is drawn again once its
         // controller has written it, so nothing is ever seen at its defaults
@@ -1853,6 +2005,7 @@ impl Hosted {
             self.doc.warnings.borrow_mut().rollback(mark);
             scene = self.doc.scene(t, metrics);
         }
+        self.report(scene.as_ref().err().cloned());
         match scene {
             Ok(s) => {
                 *self.error.borrow_mut() = None;

@@ -32,10 +32,40 @@ impl Model {
         self.slots.iter().find(|(k, _)| k == name).map(|(_, v)| v)
     }
 
+    /// Write a slot the model has.
+    ///
+    /// Panics on a name it does not have, as `Scope::set` does: a host
+    /// writing a slot the document never declared is a misspelling, and
+    /// adding it would draw nothing and say nothing.
     pub fn set(&mut self, name: &str, v: Value) {
         match self.slots.iter_mut().find(|(k, _)| k == name) {
             Some(slot) => slot.1 = v,
+            None => {
+                let names: Vec<&str> = self.names().collect();
+                panic!("the model has no slot `{name}`; it has {}", names.join(", "))
+            }
+        }
+    }
+
+    /// Write a slot, adding it if the model does not have it yet: a
+    /// document's own declarations, and an instance's slot on its first
+    /// write.
+    pub(crate) fn store(&mut self, name: &str, v: Value) {
+        match self.slots.iter_mut().find(|(k, _)| k == name) {
+            Some(slot) => slot.1 = v,
             None => self.slots.push((name.to_string(), v)),
+        }
+    }
+
+    /// Take the value of every slot `old` has that this model also has.
+    ///
+    /// What a host keeps across a reload, so a save leaves the faders where
+    /// they were; a slot only one of them has is left as it is.
+    pub fn carry(&mut self, old: &Model) {
+        for (k, v) in &old.slots {
+            if let Some(slot) = self.slots.iter_mut().find(|(n, _)| n == k) {
+                slot.1 = v.clone();
+            }
         }
     }
 
@@ -175,7 +205,7 @@ impl Slot {
     /// Write the slot in `model`: the whole stored slot, or its element.
     pub fn write(&self, model: &mut Model, v: Value) {
         match self.index {
-            None => model.set(&self.stored, v),
+            None => model.store(&self.stored, v),
             Some(i) => model.set_element(&self.stored, i, v),
         }
     }
@@ -792,7 +822,7 @@ mod tests {
     #[test]
     fn a_missing_model_slot_names_the_slot_and_points_at_it() {
         let mut m = Model::default();
-        m.set("attack", Value::num(0.1));
+        m.store("attack", Value::num(0.1));
         let src = "model.attak";
         let e = parse_expr(src).unwrap();
         let env = Env::new(&m, 0.0);

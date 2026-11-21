@@ -55,7 +55,7 @@ use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer};
 
 pub use fairlightui_core::ui::NextFrame;
 pub use fairlightui_io::Scene;
-pub use fairlightui_lang::Scheme;
+pub use fairlightui_lang::{Notice, Scheme};
 
 /// An application the viewer can host.
 ///
@@ -141,6 +141,40 @@ pub trait App {
     fn wake(&self) -> bool {
         true
     }
+
+    /// What the application has to say since it was last asked, taken after
+    /// each scene is built and each change of scheme.
+    ///
+    /// The host prints them, and `--check` fails if any is a fault, so a
+    /// document host hands over its [`Hosted::take_notices`] here rather
+    /// than printing them itself. The default has nothing to say.
+    ///
+    /// [`Hosted::take_notices`]: fairlightui_lang::Hosted::take_notices
+    fn notices(&self) -> Vec<Notice> {
+        Vec::new()
+    }
+}
+
+/// Print what `app` has to say, on stderr, because `--png` and `--dump`
+/// report on stdout.
+fn spill(app: &(impl App + ?Sized)) {
+    for n in app.notices() {
+        eprint!("{n}");
+    }
+}
+
+/// What `--check` says about a host's own scene: everything `app` said
+/// building a first frame in each scheme. A host's scene has nothing to load,
+/// so this is the whole of checking it, as building a first frame in each
+/// scheme is for a `.fui`; `--check` fails if any of it is a fault.
+pub fn check(app: &mut (impl App + ?Sized), metrics: &mut dyn TextMeasure) -> Vec<Notice> {
+    let mut said = Vec::new();
+    for scheme in Scheme::ALL {
+        app.scheme(scheme);
+        app.scene(0.0, metrics);
+        said.extend(app.notices());
+    }
+    said
 }
 
 /// How often a host whose scene is standing still looks at the file it came
@@ -500,18 +534,24 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
         eprintln!("{line}");
     }
 
-    // A window asks the system once it has one; nothing else can.
-    app.scheme(args.scheme.unwrap_or_default());
-
-    // A host's own scene has nothing to load, so checking it is building one
-    // frame: whatever is wrong with it, the app says as it does every frame.
     if args.check {
-        app.scene(0.0, &mut metrics);
+        let said = check(&mut app, &mut metrics);
+        for n in &said {
+            eprint!("{n}");
+        }
+        if said.iter().any(Notice::is_fault) {
+            std::process::exit(1);
+        }
+        println!("{}: fine", app.title());
         return;
     }
 
+    // A window asks the system once it has one; nothing else can.
+    app.scheme(args.scheme.unwrap_or_default());
+
     if let Some(path) = &args.dump {
         let scene = app.scene(0.0, &mut metrics);
+        spill(&app);
         fairlightui_io::write(path, &scene).expect("write scene");
         println!(
             "wrote {path}: {} commands, {} materials",
@@ -523,6 +563,7 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
 
     if let Some(path) = &args.png {
         let scene = app.scene(0.0, &mut metrics);
+        spill(&app);
         let natural = scene.display.viewport;
         let (w, h) = args.target(natural);
         // Fit before building the atlas: glyph outlines are placed at the size
@@ -558,6 +599,7 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
     // Build once up front for the natural size, which decides how big the
     // window opens. The loop rebuilds per frame so the scene can animate.
     let natural = app.scene(0.0, &mut metrics).display.viewport;
+    spill(&app);
     // `--zoom` is the opening zoom rather than only an opening size once there
     // is a control for it, and it is both: the window opens big enough to show
     // the scene at the zoom that was asked for.
@@ -1824,6 +1866,7 @@ mod window {
                         self.built.pointer = pointer;
                         let building = std::time::Instant::now();
                         self.built.scene = Some(self.app.scene(t, &mut self.metrics));
+                        spill(self.app.as_ref());
                         self.stages.build += building.elapsed();
                         self.stages.built += 1;
                         self.built.stale = false;

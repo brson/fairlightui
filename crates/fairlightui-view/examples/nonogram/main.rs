@@ -24,7 +24,6 @@ mod wfc;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
@@ -172,10 +171,7 @@ impl Controller for Board {
 
 /// The screen, hosting the board.
 struct Nonogram {
-    path: PathBuf,
     hosted: RefCell<Hosted>,
-    /// When each file the screen was read from was last saved.
-    stamp: RefCell<Vec<Option<SystemTime>>>,
 }
 
 impl Nonogram {
@@ -185,41 +181,19 @@ impl Nonogram {
             std::process::exit(1);
         });
         let board = path.with_file_name("board.fui");
-        let stamp = RefCell::new(doc.stamp());
         let mut hosted = Hosted::new(doc);
         hosted.control(board, move |_| Box::new(Board::new(seed, n, tier, pattern)));
-        Nonogram { path, hosted: RefCell::new(hosted), stamp }
-    }
-
-    /// Reparse if a file was saved, keeping the game where it was.
-    fn reload_if_changed(&self) {
-        let now = self.hosted.borrow().doc.stamp();
-        if now == *self.stamp.borrow() {
-            return;
-        }
-        *self.stamp.borrow_mut() = now;
-        match Document::open(&self.path) {
-            Ok(doc) => {
-                *self.stamp.borrow_mut() = doc.stamp();
-                match self.hosted.borrow_mut().reload(doc) {
-                    Ok(()) => eprintln!("{}: reloaded", self.path.display()),
-                    Err(e) => eprintln!("{}: changed, and will not draw in this scheme\n{e}", self.path.display()),
-                }
-            }
-            Err(e) => eprintln!("{}: changed, and will not parse\n{e}", self.path.display()),
-        }
+        Nonogram { hosted: RefCell::new(hosted) }
     }
 }
 
 impl fairlightui_view::App for Nonogram {
     fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
-        self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
-        let scene = hosted.frame(t, metrics);
-        for w in hosted.doc.take_warnings() {
-            eprint!("{w}");
-        }
-        scene
+        // The game is the board controller's, which writes it into the new
+        // model itself.
+        hosted.reload_if_changed(|_, _| {});
+        hosted.frame(t, metrics)
     }
 
     fn apply(&mut self, action: Action) {
@@ -231,13 +205,19 @@ impl fairlightui_view::App for Nonogram {
     }
 
     fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
-            eprintln!("{}: will not draw {scheme}\n{e}", self.path.display());
-        }
+        self.hosted.get_mut().set_scheme(scheme);
     }
 
     fn title(&self) -> &str {
         "fairlightui - nonogram"
+    }
+
+    fn generation(&self) -> u64 {
+        self.hosted.borrow().generation()
+    }
+
+    fn notices(&self) -> Vec<fairlightui_view::Notice> {
+        self.hosted.borrow_mut().take_notices()
     }
 }
 
@@ -249,7 +229,7 @@ fn main() {
     let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/nonogram/nonogram.fui"));
     let seed = match std::env::var("NONOGRAM_SEED") {
         Ok(s) => s.parse().expect("NONOGRAM_SEED is a number"),
-        Err(_) => SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as u64,
+        Err(_) => std::time::SystemTime::now().duration_since(std::time::SystemTime::UNIX_EPOCH).unwrap().as_nanos() as u64,
     };
     let n = match std::env::var("NONOGRAM_SIZE") {
         Ok(s) => match s.parse() {

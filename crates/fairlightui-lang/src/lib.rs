@@ -17,6 +17,6 @@ pub mod unit;
 pub mod value;
 
 pub use ast::Scheme;
-pub use doc::{Controller, Document, Hosted, Scope};
+pub use doc::{Controller, Document, Hosted, Notice, Scope};
 pub use env::Model;
 pub use value::Value;

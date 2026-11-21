@@ -6,36 +6,21 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_lang::{Document, Hosted, Scheme};
+use fairlightui_lang::{Document, Hosted, Notice, Scheme};
 
 use crate::{App, NextFrame, Scene};
 
 /// A document opened from a file, reloaded when the file changes.
+///
+/// The loop itself is [`Hosted`]'s, which a host writing into the model uses
+/// the same way; this is the `App` around it.
 pub struct DocumentApp {
-    path: PathBuf,
     hosted: RefCell<Hosted>,
-    /// When every file the document was read from was last saved: the
-    /// document itself and every component it uses.
-    stamp: RefCell<Vec<Option<SystemTime>>>,
     title: String,
-    /// The last diagnostic said, so a broken file reports once rather than
-    /// sixty times a second.
-    reported: RefCell<Option<String>>,
-    /// What to print, raised where it is decided and drained by `scene`.
-    ///
-    /// The shape `Document::take_warnings` already uses, for the reason it uses
-    /// it: whether a thing is worth saying is known where it happens, and
-    /// printing is the host's business. It also makes the reload loop's whole
-    /// observable behaviour -- which line, and how often -- something a test
-    /// can read without a window or a captured stderr.
-    notices: RefCell<Vec<String>>,
-    /// How many times the document has been replaced by a reload.
-    generation: std::cell::Cell<u64>,
 }
 
 impl DocumentApp {
@@ -46,132 +31,14 @@ impl DocumentApp {
             eprintln!("{e}");
             std::process::exit(1);
         });
-        let title = format!("fairlightui - {}", path.display());
-        let app = DocumentApp {
-            stamp: RefCell::new(doc.stamp()),
-            hosted: RefCell::new(Hosted::new(doc)),
-            path,
-            title,
-            reported: RefCell::new(None),
-            notices: RefCell::new(Vec::new()),
-            generation: std::cell::Cell::new(0),
-        };
-        app.spill();
-        app.flush();
-        app
+        DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title: format!("fairlightui - {}", path.display()) }
     }
 
-    /// Hold a line to print. Each carries its own newline, because a rendered
-    /// diagnostic already ends how it means to.
-    fn say(&self, line: String) {
-        self.notices.borrow_mut().push(line);
-    }
-
-    /// Everything raised since the last call.
-    fn take_notices(&self) -> Vec<String> {
-        std::mem::take(&mut self.notices.borrow_mut())
-    }
-
-    /// Print what is held. The one place this type touches the terminal.
-    ///
-    /// Stderr rather than stdout, like every other diagnostic here and because
-    /// `--png` and `--dump` report on stdout: a notice landing in a redirected
-    /// scene would be worse than no notice at all.
-    fn flush(&self) {
-        for n in self.take_notices() {
-            eprint!("{n}");
-        }
-    }
-
-    /// Reparse if the file moved.
-    ///
-    /// Polled rather than watched: the host already runs a redraw loop, a
-    /// `stat` is microseconds, and `notify` costs a dependency, a thread and
-    /// the editor-writes-the-file-twice problem.
+    /// Reparse if a file the document was read from moved. A reload starts
+    /// the model over, which is the honest reading of an edited `model`
+    /// block: keeping values would mean guessing which slots are the same.
     fn reload_if_changed(&self) {
-        let now = self.hosted.borrow().doc.stamp();
-        if now == *self.stamp.borrow() {
-            return;
-        }
-        *self.stamp.borrow_mut() = now;
-
-        // **A reload is an event, not a state, so it is said every time** --
-        // and it is said here rather than through `report`, which is what used
-        // to happen and which swallowed exactly the case the line exists for.
-        // `report` compares against the last thing said, because the frame loop
-        // hands it the same error sixty times a second; a file that was fine,
-        // was saved, and was still fine compares equal to itself and said
-        // nothing at all.
-        //
-        // The two must not share the slot for a second reason. A parse failure
-        // is not a *frame* failure: the old document keeps drawing, perfectly
-        // well, so the very next frame reported a recovery and the log read
-        // "will not parse" followed immediately by "drawing again" while the
-        // file was still broken.
-        match Document::open(&self.path) {
-            Ok(doc) => {
-                // A reload starts the model over, which is the honest reading
-                // of an edited `model` block. Preserving values across a
-                // reload would mean guessing which slots are "the same".
-                // What it uses now, which an edit may have changed.
-                *self.stamp.borrow_mut() = doc.stamp();
-                if let Err(e) = self.hosted.borrow_mut().reload(doc) {
-                    let scheme = self.hosted.borrow().doc.scheme();
-                    self.say(format!("{}: changed, and will not draw {scheme}\n", self.path.display()));
-                    self.say(e);
-                    return;
-                }
-                // A new document's frame errors start from nothing.
-                *self.reported.borrow_mut() = None;
-                self.generation.set(self.generation.get() + 1);
-                self.say(format!("{}: reloaded\n", self.path.display()));
-                self.spill();
-            }
-            // A syntax error mid-edit is a normal state, not an exception.
-            // Keep the old document so the window stays live, and say the whole
-            // thing every time: the save is new even when the complaint is not.
-            Err(e) => {
-                self.say(format!(
-                    "{}: changed, and will not parse\n",
-                    self.path.display()
-                ));
-                self.say(e);
-            }
-        }
-    }
-
-    /// Say what the frame said, if it is not what was said last.
-    ///
-    /// The comparison is the whole of it: `scene` calls this every frame with
-    /// whatever that frame failed at, and a document that is broken while it is
-    /// being edited is the normal case rather than the exception.
-    fn report(&self, msg: Option<String>) {
-        let mut last = self.reported.borrow_mut();
-        if *last == msg {
-            return;
-        }
-        match &msg {
-            Some(e) => self.say(e.clone()),
-            // Reaching here means the last thing said was a complaint: a frame
-            // failed, and then one did not. Nothing was reloaded -- that line
-            // belongs to the reloader, and claiming it here was a lie a
-            // document whose failure comes and goes with `t` could tell on its
-            // own -- but a window quietly coming back with a diagnostic as the
-            // most recent thing on screen is worth one line.
-            None => self.say(format!("{}: drawing again\n", self.path.display())),
-        }
-        *last = msg;
-    }
-
-    /// Hold whatever the document repaired for itself.
-    ///
-    /// Unlike an error, a warning does not suppress the frame, so there is
-    /// nothing to hold it against; the document already drops each one after
-    /// handing it over, so this cannot repeat.
-    fn spill(&self) {
-        for w in self.hosted.borrow().doc.take_warnings() {
-            self.say(w);
-        }
+        self.hosted.borrow_mut().reload_if_changed(|_, _| {});
     }
 }
 
@@ -214,20 +81,12 @@ impl App for DocumentApp {
     }
 
     fn wake(&self) -> bool {
-        self.hosted.borrow().doc.stamp() != *self.stamp.borrow()
+        self.hosted.borrow().changed()
     }
 
     fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene {
         self.reload_if_changed();
-        let scene = {
-            let mut hosted = self.hosted.borrow_mut();
-            let scene = hosted.frame(t, metrics);
-            self.report(hosted.error());
-            scene
-        };
-        self.spill();
-        self.flush();
-        scene
+        self.hosted.borrow_mut().frame(t, metrics)
     }
 
     fn apply(&mut self, action: Action) {
@@ -239,11 +98,7 @@ impl App for DocumentApp {
     }
 
     fn scheme(&mut self, scheme: Scheme) {
-        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
-            self.say(format!("{}: will not draw {scheme}\n", self.path.display()));
-            self.say(e);
-        }
-        self.flush();
+        self.hosted.get_mut().set_scheme(scheme);
     }
 
     fn title(&self) -> &str {
@@ -251,7 +106,11 @@ impl App for DocumentApp {
     }
 
     fn generation(&self) -> u64 {
-        self.generation.get()
+        self.hosted.borrow().generation()
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        self.hosted.borrow_mut().take_notices()
     }
 }
 
@@ -260,7 +119,12 @@ mod tests {
     use super::*;
     use fairlightui_core::text::FixedMetrics;
     use std::path::Path;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
+
+    /// What the app has to say, as text.
+    fn heard(app: &DocumentApp) -> Vec<String> {
+        app.notices().into_iter().map(|n| n.text().to_string()).collect()
+    }
 
     /// Write `src`, and stamp the file so its mtime is certainly different.
     ///
@@ -283,7 +147,7 @@ mod tests {
         let path = dir.join("doc.fui");
         write_at(&path, src, 1);
         let app = DocumentApp::open(&path);
-        app.take_notices();
+        heard(&app);
         (path, app)
     }
 
@@ -309,12 +173,12 @@ mod tests {
 
         write_at(&part, "scene { size = (1px, 1px); column { } }", 2);
         app.reload_if_changed();
-        let said = app.take_notices();
+        let said = heard(&app);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
 
         app.reload_if_changed();
-        assert!(app.take_notices().is_empty(), "nothing changed since");
+        assert!(heard(&app).is_empty(), "nothing changed since");
     }
 
     #[test]
@@ -326,7 +190,7 @@ mod tests {
 
         write_at(&path, &GOOD.replace("20px", "21px"), 2);
         app.reload_if_changed();
-        app.take_notices();
+        heard(&app);
         assert_eq!(app.hosted.borrow().doc.scheme(), Scheme::Light, "the reload went back to dark");
     }
 
@@ -361,7 +225,7 @@ mod tests {
         for (tick, size) in [(2u64, "21px"), (3, "22px"), (4, "23px")] {
             write_at(&path, &GOOD.replace("20px", size), tick);
             app.reload_if_changed();
-            let said = app.take_notices();
+            let said = heard(&app);
             assert_eq!(said.len(), 1, "one save, one line: {said:?}");
             assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
             assert!(said[0].contains("doc.fui"), "{:?}", said[0]);
@@ -370,7 +234,7 @@ mod tests {
         // And a frame that changed nothing says nothing, which is the property
         // the deduplication was there for.
         app.reload_if_changed();
-        assert!(app.take_notices().is_empty(), "the file did not move");
+        assert!(heard(&app).is_empty(), "the file did not move");
     }
 
     /// A save that does not parse says the save landed, and says so again if
@@ -385,7 +249,7 @@ mod tests {
             // parse failure rather than something the reader recovers from.
             write_at(&path, "scene { size = (20px, 20px); stack { w = 1px h = 2px } }", tick);
             app.reload_if_changed();
-            let said = app.take_notices();
+            let said = heard(&app);
             assert!(
                 said.iter().any(|s| s.contains("changed, and will not parse")),
                 "{said:?}"
@@ -400,20 +264,16 @@ mod tests {
         let mut m = FixedMetrics::default();
         let scene = App::scene(&app, 0.0, &mut m);
         assert_eq!(scene.display.viewport.w, 20.0, "the last good document");
-        {
-            let mut hosted = app.hosted.borrow_mut();
-            let _ = hosted.frame(0.0, &mut FixedMetrics::default());
-            app.report(hosted.error());
-        }
+        let _ = app.hosted.borrow_mut().frame(0.0, &mut FixedMetrics::default());
         assert!(
-            app.take_notices().is_empty(),
+            heard(&app).is_empty(),
             "a frame of the old document is not a recovery"
         );
 
         // And fixing it says so.
         write_at(&path, GOOD, 4);
         app.reload_if_changed();
-        let said = app.take_notices();
+        let said = heard(&app);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
     }
@@ -435,11 +295,8 @@ mod tests {
         let mut m = FixedMetrics::default();
 
         let say = |t: f64| {
-            let mut hosted = app.hosted.borrow_mut();
-            let _ = hosted.frame(t, &mut FixedMetrics::default());
-            app.report(hosted.error());
-            drop(hosted);
-            app.take_notices()
+            let _ = app.hosted.borrow_mut().frame(t, &mut FixedMetrics::default());
+            heard(&app)
         };
 
         let _ = App::scene(&app, 0.0, &mut m);
@@ -461,14 +318,11 @@ mod tests {
         let mut m = FixedMetrics::default();
 
         let _ = App::scene(&app, 0.0, &mut m);
-        app.take_notices();
+        heard(&app);
         let mut lines = 0;
         for _ in 0..5 {
-            let mut hosted = app.hosted.borrow_mut();
-            let _ = hosted.frame(9.0, &mut FixedMetrics::default());
-            app.report(hosted.error());
-            drop(hosted);
-            lines += app.take_notices().len();
+            let _ = app.hosted.borrow_mut().frame(9.0, &mut FixedMetrics::default());
+            lines += heard(&app).len();
         }
         assert_eq!(lines, 1, "five broken frames, one complaint");
     }

@@ -32,7 +32,6 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::finish::Finish;
@@ -493,13 +492,7 @@ fn edited(doc: &Document) -> MaterialId {
 
 /// The finish document, with the editor behind it.
 struct Editor {
-    path: PathBuf,
     hosted: RefCell<Hosted>,
-    /// When each file the document was read from was last saved.
-    stamp: RefCell<Vec<Option<SystemTime>>>,
-    /// The last frame's error, so a broken edit is said once rather than
-    /// every frame.
-    reported: RefCell<Option<String>>,
 }
 
 impl Editor {
@@ -510,8 +503,7 @@ impl Editor {
         });
         seed(&mut doc);
         Settings::default().write(&mut doc.model);
-        let stamp = RefCell::new(doc.stamp());
-        Editor { path, hosted: RefCell::new(Hosted::new(doc)), stamp, reported: RefCell::new(None) }
+        Editor { hosted: RefCell::new(Hosted::new(doc)) }
     }
 
     /// Open on the page and preset `FINISH_PAGE` and `FINISH_PRESET` name.
@@ -536,35 +528,6 @@ impl Editor {
 
     fn model_mut(&mut self) -> std::cell::RefMut<'_, Model> {
         std::cell::RefMut::map(self.hosted.borrow_mut(), |h| &mut h.doc.model)
-    }
-
-    /// Reparse if the document was saved, keeping the settings.
-    fn reload_if_changed(&self) {
-        let now = self.hosted.borrow().doc.stamp();
-        if now == *self.stamp.borrow() {
-            return;
-        }
-        *self.stamp.borrow_mut() = now;
-        match Document::open(&self.path) {
-            Ok(mut doc) => {
-                *self.stamp.borrow_mut() = doc.stamp();
-                let mut hosted = self.hosted.borrow_mut();
-                let old = &hosted.doc.model;
-                for name in old.names() {
-                    if doc.model.get(name).is_some() {
-                        doc.model.set(name, old.get(name).expect("named by the model").clone());
-                    }
-                }
-                // After the copy, since the table of presets is the new
-                // document's.
-                seed(&mut doc);
-                match hosted.reload(doc) {
-                    Ok(()) => eprintln!("{}: reloaded", self.path.display()),
-                    Err(e) => eprintln!("{}: changed, and will not draw in this scheme\n{e}", self.path.display()),
-                }
-            }
-            Err(e) => eprintln!("{}: changed, and will not parse\n{e}", self.path.display()),
-        }
     }
 
     /// Answer a momentary switch the last intent pressed, if it did.
@@ -623,8 +586,13 @@ fn seed(doc: &mut Document) {
 
 impl fairlightui_view::App for Editor {
     fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
-        self.reload_if_changed();
         let mut hosted = self.hosted.borrow_mut();
+        hosted.reload_if_changed(|old, new| {
+            new.model.carry(&old.model);
+            // After the copy, since the table of presets is the new
+            // document's.
+            seed(new);
+        });
         let id = edited(&hosted.doc);
         let s = Settings::read(&hosted.doc.model);
         let (page, stop) = (num(&hosted.doc.model, "page") as usize, num(&hosted.doc.model, "stop") as usize);
@@ -638,16 +606,6 @@ impl fairlightui_view::App for Editor {
 
         let mut scene = hosted.frame(t, metrics);
         scene.materials.set(id, s.material());
-        for w in hosted.doc.take_warnings() {
-            eprint!("{w}");
-        }
-        let error = hosted.error();
-        if *self.reported.borrow() != error {
-            if let Some(e) = &error {
-                eprint!("{e}");
-            }
-            *self.reported.borrow_mut() = error;
-        }
         scene
     }
 
@@ -661,9 +619,7 @@ impl fairlightui_view::App for Editor {
     }
 
     fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        if let Err(e) = self.hosted.borrow_mut().doc.set_scheme(scheme) {
-            eprintln!("{}: will not draw {scheme}\n{e}", self.path.display());
-        }
+        self.hosted.get_mut().set_scheme(scheme);
     }
 
     fn title(&self) -> &str {
@@ -677,7 +633,15 @@ impl fairlightui_view::App for Editor {
     }
 
     fn wake(&self) -> bool {
-        self.hosted.borrow().doc.stamp() != *self.stamp.borrow()
+        self.hosted.borrow().changed()
+    }
+
+    fn generation(&self) -> u64 {
+        self.hosted.borrow().generation()
+    }
+
+    fn notices(&self) -> Vec<fairlightui_view::Notice> {
+        self.hosted.borrow_mut().take_notices()
     }
 }
 
