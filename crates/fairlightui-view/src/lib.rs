@@ -112,8 +112,10 @@ pub trait App {
     /// When the application next needs a frame that no input will ask for.
     ///
     /// Asked after every frame drawn, at the time it was drawn for, and a
-    /// frame asked for here builds the scene again. Input that applies an
-    /// intent or moves the hover is drawn regardless. The default is
+    /// frame asked for here builds the scene again. An answer never puts off
+    /// an earlier one: a transition drawing every refresh does not keep
+    /// pushing an `After` back. Input that applies an intent or moves the
+    /// hover is drawn regardless. The default is
     /// [`NextFrame::Now`], a frame at every refresh, which is correct for
     /// anything and wasteful for a scene that is standing still.
     fn next_frame(&self, t: f64) -> NextFrame {
@@ -983,6 +985,14 @@ mod window {
         scheme: Option<Scheme>,
         /// The application's generation when `scene` was built.
         generation: u64,
+        /// The earliest time the application asked for a scene to be built
+        /// at, until a scene is built at or after it.
+        ///
+        /// The application is asked after every frame drawn, and a transition,
+        /// a pan or a pointer moving draws frames of their own. Were each
+        /// answer of `After` measured afresh from the frame that asked, those
+        /// frames would put it off for as long as they kept coming.
+        asked: Option<std::time::Instant>,
     }
 
     impl Built {
@@ -990,6 +1000,22 @@ mod window {
         /// pointer now at `pointer`.
         fn due(&self, pointer: (Option<Id>, Option<Id>)) -> bool {
             self.scene.is_none() || self.stale || pointer != self.pointer
+        }
+
+        /// Ask for a scene to be built at `at`, and say when the earliest
+        /// asked for is: a later request never puts off an earlier one.
+        fn ask(&mut self, at: std::time::Instant) -> std::time::Instant {
+            let at = self.asked.map_or(at, |asked| asked.min(at));
+            self.asked = Some(at);
+            at
+        }
+
+        /// A scene was built at `now`, which answers what was asked for by
+        /// then.
+        fn answered(&mut self, now: std::time::Instant) {
+            if self.asked.is_some_and(|asked| asked <= now) {
+                self.asked = None;
+            }
         }
     }
 
@@ -1263,6 +1289,26 @@ mod window {
             assert!(!b.due((knob, None)));
             b.stale = true;
             assert!(b.due((knob, None)), "an intent was applied, or time passed");
+        }
+
+        #[test]
+        fn a_frame_asked_for_is_not_put_off_by_the_frames_before_it() {
+            use std::time::{Duration, Instant};
+            let mut b = super::Built::default();
+            let t0 = Instant::now();
+            let second = Duration::from_secs(1);
+            assert_eq!(b.ask(t0 + second), t0 + second);
+            // A transition's frames, each answered `After` a second again.
+            for ms in [16, 33, 50, 500, 900] {
+                let now = t0 + Duration::from_millis(ms);
+                assert_eq!(b.ask(now + second), t0 + second, "put off by the frame at {ms}ms");
+                b.answered(now);
+                assert_eq!(b.asked, Some(t0 + second), "answered early, at {ms}ms");
+            }
+            // Something sooner is taken.
+            assert_eq!(b.ask(t0 + Duration::from_millis(950)), t0 + Duration::from_millis(950));
+            b.answered(t0 + Duration::from_millis(950));
+            assert_eq!(b.asked, None);
         }
 
         #[test]
@@ -1693,7 +1739,9 @@ mod window {
             let (StartCause::ResumeTimeReached { .. }, Some(state)) = (cause, &self.state) else { return };
             match (self.app.wake(), self.wait) {
                 (false, Some(wait)) => {
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + wait));
+                    let at = std::time::Instant::now() + wait;
+                    self.built.asked = Some(at);
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(at));
                 }
                 _ => {
                     self.built.stale = true;
@@ -1870,6 +1918,7 @@ mod window {
                         self.stages.build += building.elapsed();
                         self.stages.built += 1;
                         self.built.stale = false;
+                        self.built.answered(std::time::Instant::now());
                         let generation = self.app.generation();
                         if generation != self.built.generation {
                             self.built.generation = generation;
@@ -1963,9 +2012,14 @@ mod window {
                         }
                         NextFrame::After(wait) => {
                             self.wait = Some(wait);
-                            event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + wait));
+                            let at = self.built.ask(std::time::Instant::now() + wait);
+                            event_loop.set_control_flow(ControlFlow::WaitUntil(at));
                         }
-                        NextFrame::Idle => event_loop.set_control_flow(ControlFlow::Wait),
+                        // What was asked for before still stands.
+                        NextFrame::Idle => event_loop.set_control_flow(match self.built.asked {
+                            Some(at) => ControlFlow::WaitUntil(at),
+                            None => ControlFlow::Wait,
+                        }),
                     }
                     // A transition on its way draws again without building:
                     // the scene it is moving towards is the one already built.
