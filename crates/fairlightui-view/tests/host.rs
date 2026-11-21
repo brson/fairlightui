@@ -83,12 +83,12 @@ fn checking_a_host_fails_on_what_its_frame_said() {
     let mut metrics = fairlightui_core::text::FixedMetrics::default();
     let good = dir.path().join("good.fui");
     std::fs::write(&good, "scene { size = (10px, 10px); finish = theme.bg_panel }").unwrap();
-    let said = fairlightui_view::check(&mut DocumentApp::open(&good), &mut metrics);
+    let said = fairlightui_view::check(&mut DocumentApp::open(&good).unwrap(), &mut metrics);
     assert!(!said.iter().any(|n| n.is_fault()), "{said:?}");
 
     let wrong = dir.path().join("wrong.fui");
     std::fs::write(&wrong, "palette { p = { albedo = #202020 } }\nscene { size = (10px, 10px); stack { size = 4px; finish = p * \"x\" } }").unwrap();
-    let said = fairlightui_view::check(&mut DocumentApp::open(&wrong), &mut metrics);
+    let said = fairlightui_view::check(&mut DocumentApp::open(&wrong).unwrap(), &mut metrics);
     assert!(said.iter().any(|n| n.is_fault()), "a frame that cannot be built passed: {said:?}");
 }
 

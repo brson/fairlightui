@@ -1780,36 +1780,7 @@ struct Controlled {
 /// hears it and writes what it shows, and whoever reads that hears it.
 const ROUNDS: usize = 32;
 
-/// Something a host has to say about its document, for the host to print.
-///
-/// A fault is something wrong: a load, a frame or a scheme that failed, or a
-/// mistake the document repaired. A note is news that is not a mistake, such
-/// as a reload. `--check` fails on a fault and not on a note.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Notice {
-    Fault(String),
-    Note(String),
-}
-
-impl Notice {
-    pub fn is_fault(&self) -> bool {
-        matches!(self, Notice::Fault(_))
-    }
-
-    /// The text, ending in its own newline, since a rendered diagnostic
-    /// already ends how it means to.
-    pub fn text(&self) -> &str {
-        match self {
-            Notice::Fault(s) | Notice::Note(s) => s,
-        }
-    }
-}
-
-impl std::fmt::Display for Notice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.text())
-    }
-}
+pub use fairlightui_core::ui::Notice;
 
 /// A document, its controllers, and the edit-look loop around it: reloading
 /// when a file it was read from is saved, and keeping the last good scene
@@ -1817,7 +1788,7 @@ impl std::fmt::Display for Notice {
 ///
 /// What it has to say is held as [`Notice`]s for the host to take, rather than
 /// printed, because printing is the host's business and a test can then read
-/// it. `fairlightui_view::document::DocumentApp` is the `App` around one; a
+/// it. `fairlightui_host::document::DocumentApp` is the `App` around one; a
 /// host that writes into the model holds one itself.
 pub struct Hosted {
     pub doc: Document,

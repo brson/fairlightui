@@ -26,7 +26,9 @@ struct Counted {
     next: Box<dyn Fn() -> NextFrame + Send>,
 }
 
-impl fairlightui_baseview::PluginApp for Counted {
+impl fairlightui_baseview::App for Counted {
+    fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
+
     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         self.frames.fetch_add(1, Ordering::SeqCst);
         common::meter_scene(0.5, metrics)
@@ -144,7 +146,9 @@ struct Sliding {
     dirty: Arc<AtomicBool>,
 }
 
-impl fairlightui_baseview::PluginApp for Sliding {
+impl fairlightui_baseview::App for Sliding {
+    fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
+
     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         use fairlightui_core::prelude::*;
         use fairlightui_core::motion::{Motion, Spring};

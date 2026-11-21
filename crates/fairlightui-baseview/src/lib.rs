@@ -1,6 +1,6 @@
 //! fairlightui in a plugin window.
 //!
-//! [`fairlightui-view`](fairlightui_view) hosts an application in a window the
+//! `fairlightui-view` hosts an application in a window the
 //! program owns. A plugin does not own its window: the host hands it one
 //! through CLAP's `gui.set_parent`, and the editor is a child inside it. This
 //! crate is that host -- the same renderer, the same scene, a different owner
@@ -8,12 +8,13 @@
 //!
 //! ```no_run
 //! # use fairlightui_core::text::TextMeasure;
-//! # use fairlightui_core::ui::Action;
 //! struct Editor;
-//! impl fairlightui_baseview::PluginApp for Editor {
+//! impl fairlightui_baseview::App for Editor {
 //!     fn scene(&self, _t: f64, _m: &mut dyn TextMeasure) -> fairlightui_io::Scene {
 //!         # unimplemented!()
 //!     }
+//!     // One look, whatever the host's.
+//!     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
 //! }
 //!
 //! # fn open(parent: &impl raw_window_handle::HasWindowHandle) {
@@ -38,9 +39,11 @@
 //! in place. Here everything mutable is behind a [`RefCell`], which is a
 //! difference in every line that touches state rather than a flag.
 //!
-//! **No winit.** Pulling `fairlightui-view` in for its [`App`] trait would put
-//! winit, its Wayland stack and its X11 stack inside every plugin binary, for
-//! a trait of five methods. [`PluginApp`] is that trait, declared here.
+//! **No winit.** Pulling `fairlightui-view` in would put winit, its Wayland
+//! stack and its X11 stack inside every plugin binary. What the two hosts
+//! share -- the [`App`] trait, and the [`Editor`] that routes input to an app
+//! and builds its scene -- is in `fairlightui-host`, which has no window
+//! library, and this crate is the window around it.
 //!
 //! # Drop order
 //!
@@ -59,16 +62,18 @@
 //! and when the handler asks for a frame; it does not tick. This crate asks for
 //! one when input produced an intent or moved the hover or press, at every
 //! refresh while a transition is on its way, and otherwise when
-//! [`PluginApp::next_frame`] says so.
+//! [`App::next_frame`] says so.
 //!
 //! Drawing is not building. The scene is built again only for an intent, the
 //! pointer, or a frame `next_frame` asked for; an expose, a resize or a
-//! transition's frame draws the scene already built, through an
-//! [`Animator`] as `fairlightui-view` does.
+//! transition's frame draws the scene already built, through the
+//! [`Editor`]'s animator.
 //!
 //! An editor whose state changes somewhere else -- host automation, a preset
 //! load on the host's thread -- wakes the window with [`Window::request_poll`]
 //! or a [`baseview::WindowWaker`] from [`Window::waker`], and is asked again.
+//! [`App::wake`] is not asked: a timed frame comes through the same callback
+//! as an expose, and skipping one would risk skipping the other.
 //!
 //! Neither is safe from the audio thread: waking takes a lock or posts a
 //! platform message. A meter fed by the audio thread is therefore polled, by
@@ -81,92 +86,14 @@ use baseview::{
     Event as BaseviewEvent, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta,
     TimerHandle, Window, WindowContext, WindowHandler, WindowSettings, WindowSize,
 };
-use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
-use fairlightui_core::motion::Animator;
-use fairlightui_core::node::Id;
 use fairlightui_core::output::OutputTransform;
-use fairlightui_core::text::TextMeasure;
-use fairlightui_core::ui::{Action, Ui};
-use fairlightui_gpu::{best_adapter, surface_choice, Frame, GlyphAtlas, GlyphPlacement, Renderer};
-use fairlightui_io::Scene;
-use fairlightui_text::atlas::TextCache;
-use fairlightui_text::bundled;
+use fairlightui_gpu::{best_adapter, surface_choice, Frame, Renderer};
+use fairlightui_host::Editor;
 
-/// An editor this crate can host.
-///
-/// `fairlightui-view`'s `App`, less what a plugin has no say over or no source
-/// for: the window title, which the host owns; the scheme, since neither CLAP
-/// nor baseview reports one, so an editor draws in the one it chooses; and
-/// `wake`, which lets the viewer watch a file for a timestamp's cost, where an
-/// editor is woken by whoever changed its state (see the module note on when
-/// it draws). What the two share means the same in both.
-///
-/// `Send` because baseview builds the handler on the window's own thread,
-/// which on Windows and macOS is not the one that asked for the window.
-pub trait PluginApp: Send + 'static {
-    /// Build the frame for time `t`, in seconds since the editor opened.
-    ///
-    /// Measure with `metrics` rather than a shaper of your own: layout is
-    /// computed from font metrics, so measuring with one font and drawing with
-    /// another puts the text somewhere other than the box reserved for it.
-    ///
-    /// Built only when something the editor can see has changed: an intent
-    /// applied, the pointer's hover or press, or a frame asked for by
-    /// [`next_frame`](Self::next_frame). Every other frame -- an expose, a
-    /// resize, a transition on its way -- draws the scene already built.
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene;
-
-    /// Apply one intent. The toolkit never touches application state itself.
-    fn apply(&mut self, action: Action) {
-        let _ = action;
-    }
-
-    /// What the pointer is over and what it holds down, before each scene
-    /// built.
-    ///
-    /// For drawing a control as hovered or pressed, which is the router's
-    /// knowledge and not the editor's state. `pressed` is the control held
-    /// while the pointer is over it, or the one being dragged wherever the
-    /// pointer is. A document host passes both to `Document::pointer`. The
-    /// default ignores them.
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
-        let _ = (hover, pressed);
-    }
-
-    /// When the editor next needs a scene built that nothing else will ask
-    /// for.
-    ///
-    /// Input that produced an intent or moved the hover, a resize and an
-    /// expose are drawn regardless; this is for everything else, at time `t`.
-    /// Asked after every frame, and whenever the window is woken (see the
-    /// module note on when it draws).
-    ///
-    /// The default is [`NextFrame::Now`], a frame at every display refresh:
-    /// correct for anything and wasteful for most, because an editor that does
-    /// not answer should still draw. An editor whose meters move ten times a
-    /// second should answer `After` a tenth of a second while they move and
-    /// [`NextFrame::Idle`] once they rest, and leave the GPU to the audio
-    /// thread it shares a machine with.
-    fn next_frame(&self, t: f64) -> NextFrame {
-        let _ = t;
-        NextFrame::Now
-    }
-
-    /// How many times the editor has started over, asked after each scene is
-    /// built.
-    ///
-    /// A scene from a new generation is drawn as it is, with nothing arriving
-    /// and nothing leaving: a document reloaded may have moved every key. The
-    /// default never starts over.
-    fn generation(&self) -> u64 {
-        0
-    }
-}
-
-pub use fairlightui_core::ui::NextFrame;
+pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
 
 /// How to open the editor.
 pub struct Options {
@@ -186,6 +113,9 @@ pub struct Options {
     /// to. Defaults to the window size, which means no scaling.
     pub natural: Option<Size>,
     pub title: String,
+    /// The scheme the editor draws in, since neither CLAP nor baseview
+    /// reports one. Dark unless set.
+    pub scheme: Scheme,
     /// What the platform's scale factor is, if the host has said.
     ///
     /// Passed to baseview as its fallback, so that the toolkit and the host
@@ -243,6 +173,7 @@ impl Options {
             height,
             natural: None,
             title: String::from("fairlightui"),
+            scheme: Scheme::default(),
             scale: 1.0,
             log: None,
             frames: None,
@@ -258,6 +189,11 @@ impl Options {
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
+        self
+    }
+
+    pub fn with_scheme(mut self, scheme: Scheme) -> Self {
+        self.scheme = scheme;
         self
     }
 
@@ -300,12 +236,30 @@ impl Options {
 /// not echo back to the host as a resize request. A host confirms a size it
 /// accepted by setting it, so most such calls change nothing; skip those
 /// rather than make the display server resize a window to its own size.
-/// [`Window::request_poll`] asks the editor's [`PluginApp::next_frame`] again,
+/// [`Window::request_poll`] asks the editor's [`App::next_frame`] again,
 /// for state that changed on the host's side.
-pub fn open<A: PluginApp>(
+///
+/// `Send` because the app is moved to the thread baseview builds the window
+/// on, which on Windows and macOS is not the one that asked for it.
+/// [`open_with`] makes an app there instead, for one that cannot move.
+pub fn open<A: App + Send + 'static>(
     parent: Option<&impl raw_window_handle::HasWindowHandle>,
     options: Options,
     app: A,
+) -> Result<Window, baseview::Error> {
+    open_with(parent, options, move || app)
+}
+
+/// Open an editor whose app is made on the window's own thread.
+///
+/// For an app that is not `Send`, such as a
+/// `fairlightui_host::document::DocumentApp`, whose document is not. `make`
+/// is called once, on the thread baseview builds the window on, before the
+/// first frame. Otherwise the same as [`open`].
+pub fn open_with<A: App + 'static>(
+    parent: Option<&impl raw_window_handle::HasWindowHandle>,
+    options: Options,
+    make: impl FnOnce() -> A + Send + 'static,
 ) -> Result<Window, baseview::Error> {
     let natural = options
         .natural
@@ -327,6 +281,7 @@ pub fn open<A: PluginApp>(
     let capture = options.capture.clone();
     let frames = options.frames;
     let log = options.log.clone();
+    let scheme = options.scheme;
 
     let host_scale = options.scale;
 
@@ -362,11 +317,15 @@ pub fn open<A: PluginApp>(
         Ok(Host {
             // First, so it is dropped first. See the module note.
             gpu: RefCell::new(gpu),
-            editor: RefCell::new(Editor::new(app)),
+            editor: RefCell::new({
+                let mut editor = Editor::new(make());
+                editor.scheme(scheme);
+                editor
+            }),
             cursor: Cell::new(Point::new(0.0, 0.0)),
             mods: Cell::new(Modifiers::default()),
             due: Cell::new(None),
-            asked: Cell::new(None),
+            log,
             frames_left: Cell::new(frames),
             capture,
             natural,
@@ -393,7 +352,7 @@ pub fn open<A: PluginApp>(
 ///
 /// The outer window closes when the editor does. Blocking; run it on a thread
 /// of its own if that matters.
-pub fn open_nested_for_test<A: PluginApp>(
+pub fn open_nested_for_test<A: App + Send + 'static>(
     options: Options,
     app: A,
 ) -> Result<Window, baseview::Error> {
@@ -674,21 +633,18 @@ impl Gpu {
 }
 
 /// Everything the window owns while it is open.
-struct Host<A: PluginApp> {
+struct Host<A: App + 'static> {
     /// First, so it is dropped first. See the module note on drop order.
     gpu: RefCell<Gpu>,
     editor: RefCell<Editor<A>>,
     cursor: Cell<Point>,
     mods: Cell<Modifiers>,
     /// When the frame already asked of baseview is due, if one is.
-    due: Cell<Option<Instant>>,
-    /// The earliest time the app asked for a scene to be built at, until a
-    /// frame at or after it builds one.
     ///
-    /// Kept apart from `due` because a transition asks baseview for frames of
-    /// its own: were the app asked afresh after each of those, an `After`
-    /// would be put off by every frame of the transition and never come.
-    asked: Cell<Option<Instant>>,
+    /// Not when the app asked for one, which the editor keeps: a transition
+    /// asks baseview for frames of its own.
+    due: Cell<Option<Instant>>,
+    log: Option<Logger>,
     /// Frames before closing, for tests.
     frames_left: Cell<Option<u64>>,
     capture: Option<Capture>,
@@ -697,7 +653,7 @@ struct Host<A: PluginApp> {
     ctx: WindowContext,
 }
 
-impl<A: PluginApp> Host<A> {
+impl<A: App + 'static> Host<A> {
     fn elapsed(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
@@ -720,17 +676,8 @@ impl<A: PluginApp> Host<A> {
     /// Ask the app when it next wants a scene built, and see that a frame
     /// comes by then.
     fn schedule(&self) {
-        let next = self.editor.borrow().app.next_frame(self.elapsed());
-        let now = Instant::now();
-        let at = match next {
-            NextFrame::Now => Some(now),
-            // Too far off to represent is never.
-            NextFrame::After(wait) => now.checked_add(wait),
-            NextFrame::Idle => None,
-        };
+        let at = self.editor.borrow_mut().schedule(self.elapsed(), Instant::now());
         if let Some(at) = at {
-            let at = self.asked.get().map_or(at, |asked| asked.min(at));
-            self.asked.set(Some(at));
             self.redraw_at(at);
         }
     }
@@ -760,7 +707,7 @@ impl<A: PluginApp> Host<A> {
     }
 }
 
-impl<A: PluginApp> WindowHandler for Host<A> {
+impl<A: App + 'static> WindowHandler for Host<A> {
     /// Draws a frame. baseview calls this only when one is wanted; see the
     /// module note on when it draws.
     fn draw(&self) -> Result<(), HandlerError> {
@@ -768,17 +715,17 @@ impl<A: PluginApp> WindowHandler for Host<A> {
         if self.due.get().is_some_and(|due| due <= now) {
             self.due.set(None);
         }
-        if self.asked.get().is_some_and(|at| at <= now) {
-            self.asked.set(None);
-            self.editor.borrow_mut().built.stale = true;
-        }
 
         let t = self.elapsed();
         let mut gpu = self.gpu.borrow_mut();
         let fit = Fit::contain(self.natural, gpu.size());
         let mut editor = self.editor.borrow_mut();
-        editor.build(t);
-        editor.ui.set_fit(fit);
+        if editor.build(t, now) {
+            for notice in editor.app.notices() {
+                report(self.log.as_ref(), notice.text().trim_end());
+            }
+        }
+        editor.pane.ui.set_fit(fit);
 
         // No texture to draw into, which a surface mid-reconfigure can do.
         // Nothing else will ask for this frame again, so this does.
@@ -788,11 +735,11 @@ impl<A: PluginApp> WindowHandler for Host<A> {
         };
         let view = surface_tex.texture.create_view(&Default::default());
 
-        let Editor { built, animator, glyphs, .. } = &mut *editor;
-        let scene = built.scene.as_ref().expect("built above");
+        let (scene, pane) = editor.drawing();
+        let scene = scene.expect("built above");
         // Hit-testing reads the scene as built, which is where things are
         // going; this is only where they are drawn on the way.
-        let display = animator.present(&scene.display, t).fitted(fit);
+        let display = pane.animator.present(&scene.display, t).fitted(fit);
         let frame = Frame {
             display: &display,
             materials: &scene.materials,
@@ -800,12 +747,12 @@ impl<A: PluginApp> WindowHandler for Host<A> {
             transform: OutputTransform::Sdr,
             white_scale: 1.0,
             gamma: 1.0,
-            glyphs: glyphs.update(&display),
+            glyphs: pane.glyphs.update(&display),
         };
 
         let (format, width, height) = (gpu.config.format, gpu.config.width, gpu.config.height);
         gpu.renderer.render(&frame, &view, format, width, height);
-        let moving = animator.moving();
+        let moving = pane.animator.moving();
         drop(editor);
 
         if let Some(capture) = self.capture.as_ref()
@@ -893,90 +840,6 @@ impl<A: PluginApp> WindowHandler for Host<A> {
     }
 }
 
-/// The editor apart from its window: the app, the router, the scene last
-/// built, and what draws it on its way and with its text.
-///
-/// Everything here is the viewer's too; only the window around it differs.
-/// Held apart from [`Host`] so that tests can drive it without a display.
-struct Editor<A: PluginApp> {
-    app: A,
-    shaper: fairlightui_text::Shaper,
-    ui: Ui,
-    built: Built,
-    animator: Animator,
-    glyphs: Glyphs,
-}
-
-/// The app's last scene, and whether it is still what the app would build.
-///
-/// A scene is built from the app's state, the clock and the pointer, and from
-/// nothing else, so a frame for anything else -- an expose, a resize, a
-/// transition on its way -- draws this one again.
-#[derive(Default)]
-struct Built {
-    scene: Option<Scene>,
-    /// An intent was applied, or the app asked to be built, since `scene`
-    /// was built.
-    stale: bool,
-    /// The pointer as the app was last told it.
-    pointer: (Option<Id>, Option<Id>),
-    /// The app's generation when `scene` was built.
-    generation: u64,
-}
-
-impl<A: PluginApp> Editor<A> {
-    fn new(app: A) -> Self {
-        Editor {
-            app,
-            shaper: bundled::shaper(),
-            ui: Ui::new(),
-            built: Built::default(),
-            animator: Animator::new(),
-            glyphs: Glyphs::new(),
-        }
-    }
-
-    /// Route one input event and apply whatever intents it produced.
-    ///
-    /// Returns whether it changed anything the scene is built from: an
-    /// intent applied, or what is hovered or held. A pointer moving over a
-    /// control it was already over changes neither.
-    fn input(&mut self, event: Event) -> bool {
-        // Nothing has been drawn, so there is nothing to hit. Not an error: a
-        // pointer can be inside the window before the first frame.
-        let Some(scene) = self.built.scene.as_ref() else { return false };
-        let before = (self.ui.hover(), self.ui.pressed());
-        let actions = self.ui.event(event, &scene.display);
-        let acted = !actions.is_empty();
-        for action in actions {
-            self.app.apply(action);
-        }
-        self.built.stale |= acted;
-        acted || (self.ui.hover(), self.ui.pressed()) != before
-    }
-
-    /// Build the scene for `t` if anything it is built from has changed, and
-    /// say whether it did.
-    fn build(&mut self, t: f64) -> bool {
-        let pointer = (self.ui.hover(), self.ui.pressed());
-        if self.built.scene.is_some() && !self.built.stale && pointer == self.built.pointer {
-            return false;
-        }
-        if pointer != self.built.pointer {
-            self.app.pointer(pointer.0, pointer.1);
-            self.built.pointer = pointer;
-        }
-        self.built.scene = Some(self.app.scene(t, &mut self.shaper));
-        self.built.stale = false;
-        let generation = self.app.generation();
-        if generation != self.built.generation {
-            self.built.generation = generation;
-            self.animator.snap_next();
-        }
-        true
-    }
-}
-
 /// Not every button is one the toolkit has.
 fn translate_button(button: MouseButton) -> Option<Button> {
     match button {
@@ -1004,165 +867,21 @@ fn report(log: Option<&Logger>, line: &str) {
     }
 }
 
-/// The glyph atlas for frame after frame of one editor.
-///
-/// Shaping and outline extraction are remembered between frames by
-/// [`TextCache`], so a frame that draws the text it drew last time only places
-/// it, and the renderer's curve texture only grows.
-///
-/// The same as `fairlightui-view`'s `text::Glyphs`, because converting
-/// `fairlightui-text`'s placements to `fairlightui-gpu`'s sits between two
-/// crates that do not depend on each other. Its home is `fairlightui-gpu`
-/// taking the text crate's placements as they are.
-struct Glyphs {
-    cache: TextCache,
-    atlas: GlyphAtlas,
-    placed: Vec<fairlightui_text::atlas::Placement>,
-}
-
-impl Glyphs {
-    fn new() -> Self {
-        Glyphs {
-            cache: TextCache::new(bundled::shaper()),
-            atlas: GlyphAtlas { curves: Vec::new(), placements: Vec::new() },
-            placed: Vec::new(),
-        }
-    }
-
-    /// The atlas for `list`: its glyphs placed, over every curve extracted so
-    /// far.
-    fn update(&mut self, list: &DisplayList) -> &GlyphAtlas {
-        self.cache.place(list, &mut self.placed);
-        // Curves are only ever appended, so only the new ones are copied.
-        let had = self.atlas.curves.len();
-        self.atlas
-            .curves
-            .extend(self.cache.curves()[had..].iter().map(|q| [q.p0[0], q.p0[1], q.p1[0], q.p1[1], q.p2[0], q.p2[1]]));
-        self.atlas.placements.clear();
-        self.atlas.placements.extend(self.placed.iter().map(|p| GlyphPlacement {
-            cmd: p.cmd,
-            origin: p.origin,
-            font_size: p.font_size,
-            bounds: p.bounds,
-            first_curve: p.first_curve,
-            curve_count: p.curve_count,
-            color: p.color,
-        }));
-        &self.atlas
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fairlightui_core::build::Builder;
-    use fairlightui_core::layout;
-    use fairlightui_core::lighting::Lighting;
-    use fairlightui_core::material::MaterialTable;
-    use fairlightui_core::motion::{Motion, Spring};
-    use fairlightui_core::node::{Node, Style};
-    use fairlightui_core::paint_kind::Albedo;
-    use fairlightui_core::semantics::{Actions, Role, Semantics};
 
-    const BUTTON: Id = Id::new("button");
-
-    /// A button that springs to `x`, and a record of what it was told.
-    #[derive(Default)]
-    struct Springy {
-        x: f32,
-        generation: u64,
-        pointers: Vec<(Option<Id>, Option<Id>)>,
-        built: std::cell::Cell<usize>,
-        applied: Vec<Action>,
-    }
-
-    impl PluginApp for Springy {
-        fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> Scene {
-            self.built.set(self.built.get() + 1);
-            let mut b = Builder::new();
-            let tree = b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x343434)), |b| {
-                b.leaf(
-                    Node::rounded(Style::stack().at(self.x, 50.0).size(100.0, 100.0), Albedo::hex(0x424648), 8.0)
-                        .id(BUTTON)
-                        .motion(Motion::Spring(Spring::new(0.3, 0.0)))
-                        .semantics(Semantics::new(Role::Button).label("GO").actions(Actions::ACTIVATE)),
-                );
-            });
-            let layout = layout::solve(tree, Size::new(400.0, 200.0), metrics);
-            Scene::new(fairlightui_core::display::flatten(tree, &layout), MaterialTable::new(), Lighting::STUDIO)
+    /// Compiled, not run: an app that cannot leave its thread still opens,
+    /// made on the window's.
+    #[allow(dead_code)]
+    fn an_app_that_is_not_send_opens(parent: &impl raw_window_handle::HasWindowHandle) {
+        struct Local(std::rc::Rc<()>);
+        impl App for Local {
+            fn scene(&self, _t: f64, _m: &mut dyn fairlightui_core::text::TextMeasure) -> fairlightui_io::Scene {
+                unimplemented!()
+            }
+            fn scheme(&mut self, _scheme: Scheme) {}
         }
-
-        fn apply(&mut self, action: Action) {
-            self.applied.push(action);
-        }
-
-        fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
-            self.pointers.push((hover, pressed));
-        }
-
-        fn generation(&self) -> u64 {
-            self.generation
-        }
-    }
-
-    fn at(kind: EventKind, x: f32, y: f32) -> Event {
-        Event { kind, pos: Point::new(x, y), mods: Modifiers::default(), time: 0.0 }
-    }
-
-    #[test]
-    fn hover_and_press_reach_the_app_before_the_scene_is_built() {
-        let mut ed = Editor::new(Springy::default());
-        assert!(ed.build(0.0));
-
-        assert!(ed.input(at(EventKind::PointerMove, 50.0, 100.0)), "hovering changed nothing");
-        assert!(ed.build(0.1));
-        assert_eq!(ed.app.pointers, [(Some(BUTTON), None)]);
-
-        assert!(ed.input(at(EventKind::PointerDown(Button::Left), 50.0, 100.0)));
-        assert!(ed.build(0.2));
-        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), Some(BUTTON))));
-
-        assert!(ed.input(at(EventKind::PointerUp(Button::Left), 50.0, 100.0)));
-        assert_eq!(ed.app.applied, [Action::Activate { id: BUTTON }]);
-        assert!(ed.build(0.3));
-        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), None)));
-
-        assert!(ed.input(at(EventKind::PointerLeave, 50.0, 100.0)));
-        assert!(ed.build(0.4));
-        assert_eq!(ed.app.pointers.last(), Some(&(None, None)));
-        assert_eq!(ed.app.built.get(), 5);
-    }
-
-    #[test]
-    fn a_pointer_that_changes_nothing_builds_nothing() {
-        let mut ed = Editor::new(Springy::default());
-        ed.build(0.0);
-        ed.input(at(EventKind::PointerMove, 50.0, 100.0));
-        ed.build(0.1);
-        assert!(!ed.input(at(EventKind::PointerMove, 60.0, 105.0)), "moved within the same control");
-        assert!(!ed.build(0.2));
-        assert!(ed.input(at(EventKind::PointerMove, 300.0, 10.0)), "moved off the control");
-        assert!(ed.build(0.3));
-        assert_eq!(ed.app.pointers, [(Some(BUTTON), None), (None, None)]);
-    }
-
-    #[test]
-    fn a_change_springs_and_a_new_generation_snaps() {
-        let mut ed = Editor::new(Springy::default());
-        ed.build(0.0);
-        ed.animator.present(&ed.built.scene.as_ref().unwrap().display, 0.0);
-
-        ed.app.x = 200.0;
-        ed.built.stale = true;
-        ed.build(1.0);
-        ed.animator.present(&ed.built.scene.as_ref().unwrap().display, 1.0);
-        assert!(ed.animator.moving(), "a change of the same generation did not move");
-
-        ed.app.x = 0.0;
-        ed.app.generation = 1;
-        ed.built.stale = true;
-        ed.build(1.05);
-        ed.animator.present(&ed.built.scene.as_ref().unwrap().display, 1.05);
-        assert!(!ed.animator.moving(), "a new generation moved");
+        let _ = open_with(Some(parent), Options::new(1.0, 1.0), || Local(std::rc::Rc::new(())));
     }
 }

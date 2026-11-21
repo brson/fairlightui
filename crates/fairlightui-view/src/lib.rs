@@ -1,7 +1,7 @@
 //! Hosting a fairlightui application: a window, a PNG, or a scene file.
 //!
 //! An application is an [`App`]: state, a function from that state to a
-//! [`Scene`](fairlightui_io::Scene), and a place to apply the [`Action`]s the
+//! [`Scene`], and a place to apply the [`Action`]s the
 //! toolkit emits. [`run`] supplies everything around it -- argument parsing,
 //! the window, the swapchain, the fit, the glyph atlas, the event routing --
 //! so a demo is the two functions that are actually about the UI:
@@ -33,129 +33,25 @@
 //!
 //! This exists as a library because the alternative was copying the window
 //! module. That is 250 lines including a drop-order constraint that segfaults
-//! when it is got wrong (see [`window::State`]), and a copy is a copy of that
+//! when it is got wrong (see `window::State`), and a copy is a copy of that
 //! too.
 
 pub mod compressor;
-pub mod document;
 pub mod inspector;
 pub mod sidebar;
-pub mod text;
+
+pub use fairlightui_host::{check, document, text, App, NextFrame, Notice, Scene, Scheme};
 
 use crate::inspector::{Inspector, RigFlags};
 use fairlightui_core::color::Color;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
-use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::geom::{Point, Rect};
 use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer};
 
-pub use fairlightui_core::ui::NextFrame;
-pub use fairlightui_io::Scene;
-pub use fairlightui_lang::{Notice, Scheme};
-
-/// An application the viewer can host.
-///
-/// [`scene`](App::scene) takes `&self`: a frame is a pure function of the
-/// application's state, and the toolkit has no reactive graph that would let
-/// it be anything else. Mutation happens in [`apply`](App::apply), from the
-/// intents the user's gestures produced, and nowhere else.
-///
-/// Because it is pure, the host builds it only when something it can see has
-/// changed: an intent applied, the pointer's hover or press, the scheme, or a
-/// frame asked for by [`next_frame`](App::next_frame). Every other frame -- a
-/// resize, a pan or a zoom, the sidebar relighting the scene -- draws the
-/// scene already built. State that changes behind the host's back, such as a
-/// model an audio thread writes, has to ask for its frames there.
-pub trait App {
-    /// Build the frame for time `t`, in seconds since the host started.
-    ///
-    /// Measure with `metrics` rather than a shaper of your own: layout is
-    /// computed from font metrics, so measuring with one font and drawing with
-    /// another puts the text somewhere other than the box reserved for it.
-    /// The host passes the same face it will render with.
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene;
-
-    /// Apply one intent. The toolkit never touches application state itself.
-    ///
-    /// The default ignores them, which is what a scene with no controls wants.
-    fn apply(&mut self, action: Action) {
-        let _ = action;
-    }
-
-    /// Where the pointer is and what it holds down, before each scene built.
-    ///
-    /// For drawing a control as hovered or pressed, which is the router's
-    /// knowledge and not the application's state: nothing writes it, nothing
-    /// undoes it. The default ignores it.
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
-        let _ = (hover, pressed);
-    }
-
-    /// Draw in `scheme` from the next frame on: what the window system asked
-    /// for, unless `--scheme` or the sidebar said otherwise.
-    ///
-    /// Told once before the first frame and again whenever it changes. No
-    /// default, because one that ignored it is how six document hosts came to
-    /// stay dark whatever the sidebar said: an application with a single look
-    /// says so.
-    fn scheme(&mut self, scheme: Scheme);
-
-    /// The window title.
-    fn title(&self) -> &str {
-        "fairlightui"
-    }
-
-    /// When the application next needs a frame that no input will ask for.
-    ///
-    /// Asked after every frame drawn, at the time it was drawn for, and a
-    /// frame asked for here builds the scene again. An answer never puts off
-    /// an earlier one: a transition drawing every refresh does not keep
-    /// pushing an `After` back. Input that applies an intent or moves the
-    /// hover is drawn regardless. The default is
-    /// [`NextFrame::Now`], a frame at every refresh, which is correct for
-    /// anything and wasteful for a scene that is standing still.
-    fn next_frame(&self, t: f64) -> NextFrame {
-        let _ = t;
-        NextFrame::Now
-    }
-
-    /// How many times the application has started over, asked after each
-    /// scene is built.
-    ///
-    /// A scene from a new generation is drawn as it is, with nothing
-    /// arriving and nothing leaving: a document reloaded may have moved every
-    /// key, and the frame after a save is not every element appearing at
-    /// once. The default never starts over.
-    fn generation(&self) -> u64 {
-        0
-    }
-
-    /// Whether a frame asked for by [`NextFrame::After`] has anything new to
-    /// show, asked when its time comes.
-    ///
-    /// `false` skips it and asks again after the same wait, which is how a
-    /// host watching a file for edits costs a file's timestamp rather than a
-    /// frame. The default is `true`.
-    fn wake(&self) -> bool {
-        true
-    }
-
-    /// What the application has to say since it was last asked, taken after
-    /// each scene is built and each change of scheme.
-    ///
-    /// The host prints them, and `--check` fails if any is a fault, so a
-    /// document host hands over its [`Hosted::take_notices`] here rather
-    /// than printing them itself. The default has nothing to say.
-    ///
-    /// [`Hosted::take_notices`]: fairlightui_lang::Hosted::take_notices
-    fn notices(&self) -> Vec<Notice> {
-        Vec::new()
-    }
-}
 
 /// Print what `app` has to say, on stderr, because `--png` and `--dump`
 /// report on stdout.
@@ -164,24 +60,6 @@ fn spill(app: &(impl App + ?Sized)) {
         eprint!("{n}");
     }
 }
-
-/// What `--check` says about a host's own scene: everything `app` said
-/// building a first frame in each scheme. A host's scene has nothing to load,
-/// so this is the whole of checking it, as building a first frame in each
-/// scheme is for a `.fui`; `--check` fails if any of it is a fault.
-pub fn check(app: &mut (impl App + ?Sized), metrics: &mut dyn TextMeasure) -> Vec<Notice> {
-    let mut said = Vec::new();
-    for scheme in Scheme::ALL {
-        app.scheme(scheme);
-        app.scene(0.0, metrics);
-        said.extend(app.notices());
-    }
-    said
-}
-
-/// How often a host whose scene is standing still looks at the file it came
-/// from, so an edit is drawn without anything else waking the window.
-pub(crate) const RELOAD_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The flags every host accepts, for a `--help` message.
 pub const FLAGS: &str = include_str!("flags.txt");
@@ -668,7 +546,7 @@ impl App for SceneFile {
 
     /// A scene file has no clock, so it changes only when it is rewritten.
     fn next_frame(&self, _t: f64) -> NextFrame {
-        NextFrame::After(RELOAD_POLL)
+        NextFrame::After(fairlightui_host::RELOAD_POLL)
     }
 
     fn wake(&self) -> bool {
@@ -827,7 +705,7 @@ mod window {
     use super::*;
     use std::sync::Arc;
     use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
-    use fairlightui_core::ui::Ui;
+    use fairlightui_host::{Editor, Pane};
     use fairlightui_text::Shaper;
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
@@ -836,9 +714,9 @@ mod window {
 
     struct Host {
         args: Args,
-        app: Box<dyn App>,
-        metrics: Shaper,
-        ui: Ui,
+        /// The application, its last scene, and what routes input to it and
+        /// draws it. The sidebar's furniture is beside it, not in it.
+        editor: Editor<Box<dyn App>>,
         cursor: Point,
         mods: Modifiers,
         /// The size the scene was designed for. Every fit is relative to it,
@@ -846,20 +724,10 @@ mod window {
         natural: Size,
         start: std::time::Instant,
         state: Option<State>,
-        /// The scene as it was last built, and whether it still stands.
-        built: Built,
-        /// What draws the built scene on its way to being, on the compose
-        /// side: a transition moves without the document being built again.
-        animator: fairlightui_core::motion::Animator,
-        /// The same, for the sidebar, whose switches spring as a scene's do.
-        chrome_animator: fairlightui_core::motion::Animator,
         /// Where the frames' time went since it was last said; see
         /// `Args::timing`.
         stages: Stages,
         drawn: u32,
-        /// The wait the application last asked for, for a timed wake that
-        /// found nothing new and has to be put back.
-        wait: Option<std::time::Duration>,
         /// The control sidebar, when there is one.
         ///
         /// Its absence is the viewer as it was: the whole window is the scene
@@ -868,12 +736,13 @@ mod window {
         /// The document that draws the sidebar, whenever there is an
         /// inspector for it to show.
         sidebar: Option<crate::sidebar::Sidebar>,
-        /// The router for the sidebar's own scene.
+        /// The router, animator and glyphs for the sidebar's own scene.
         ///
-        /// A second `Ui` rather than a second display list through the first,
-        /// because a router's hover and grab belong to one scene and the two
-        /// scenes are genuinely separate.
-        chrome_ui: Ui,
+        /// A second pane rather than a second display list through the
+        /// first, because a router's hover and grab belong to one scene and
+        /// the two scenes are genuinely separate. The sidebar builds its own
+        /// scene, so it is not an editor.
+        chrome: Pane,
         /// Which scene the pointer was last over, so the other can be told
         /// when it crosses.
         over: Target,
@@ -964,61 +833,6 @@ mod window {
         }
     }
 
-    /// The build side of the canvas: the application's last scene, and
-    /// whether it is still what the application would build now.
-    ///
-    /// A scene is built from the application's state, the clock, the
-    /// pointer and the scheme, and from nothing else. Everything after it --
-    /// the fit, the pan and the zoom, the rig the sidebar overrides, the
-    /// window's size -- is the compositor's, and changing any of it draws
-    /// this scene again rather than building another.
-    #[derive(Default)]
-    struct Built {
-        scene: Option<Scene>,
-        /// Something the application can see has changed since `scene` was
-        /// built: an intent applied, a scheme, or the time it asked to be
-        /// drawn at.
-        stale: bool,
-        /// The pointer as the application was last told it.
-        pointer: (Option<Id>, Option<Id>),
-        /// The scheme as the application was last told it.
-        scheme: Option<Scheme>,
-        /// The application's generation when `scene` was built.
-        generation: u64,
-        /// The earliest time the application asked for a scene to be built
-        /// at, until a scene is built at or after it.
-        ///
-        /// The application is asked after every frame drawn, and a transition,
-        /// a pan or a pointer moving draws frames of their own. Were each
-        /// answer of `After` measured afresh from the frame that asked, those
-        /// frames would put it off for as long as they kept coming.
-        asked: Option<std::time::Instant>,
-    }
-
-    impl Built {
-        /// Whether the scene has to be built before it is drawn, with the
-        /// pointer now at `pointer`.
-        fn due(&self, pointer: (Option<Id>, Option<Id>)) -> bool {
-            self.scene.is_none() || self.stale || pointer != self.pointer
-        }
-
-        /// Ask for a scene to be built at `at`, and say when the earliest
-        /// asked for is: a later request never puts off an earlier one.
-        fn ask(&mut self, at: std::time::Instant) -> std::time::Instant {
-            let at = self.asked.map_or(at, |asked| asked.min(at));
-            self.asked = Some(at);
-            at
-        }
-
-        /// A scene was built at `now`, which answers what was asked for by
-        /// then.
-        fn answered(&mut self, now: std::time::Instant) {
-            if self.asked.is_some_and(|asked| asked <= now) {
-                self.asked = None;
-            }
-        }
-    }
-
     /// **Field order is drop order, and it is the whole fix.** Measured: with
     /// `window` declared first this segfaults on exit 40 runs out of 40; with
     /// `surface` first, 0 out of 20.
@@ -1039,10 +853,6 @@ mod window {
     pub struct State {
         surface: wgpu::Surface<'static>,
         renderer: Renderer,
-        /// The glyphs of the scene and of the sidebar, kept from frame to
-        /// frame so text drawn again is only placed.
-        glyphs: text::Glyphs,
-        chrome_glyphs: text::Glyphs,
         window: Arc<Window>,
         config: wgpu::SurfaceConfiguration,
         /// Kept to re-ask the display what it can do. Nothing else needs it.
@@ -1101,10 +911,14 @@ mod window {
         fn compose(
             &mut self,
             gamma: f32,
-            (list, materials): (&fairlightui_core::display::DisplayList, &fairlightui_core::material::MaterialTable),
+            (list, materials, glyphs): (
+                &fairlightui_core::display::DisplayList,
+                &fairlightui_core::material::MaterialTable,
+                &mut text::Glyphs,
+            ),
             place: &Placement,
             lighting: fairlightui_core::lighting::Lighting,
-            chrome: Option<(&fairlightui_core::display::DisplayList, &Scene, Fit)>,
+            chrome: Option<(&fairlightui_core::display::DisplayList, &Scene, Fit, &mut text::Glyphs)>,
             stages: &mut Stages,
         ) -> bool {
             let acquiring = std::time::Instant::now();
@@ -1126,7 +940,7 @@ mod window {
             let display = list.fitted(place.drawn);
             let placing = std::time::Instant::now();
             stages.fit += placing - fitting;
-            let atlas = self.glyphs.update(&display);
+            let atlas = glyphs.update(&display);
             stages.atlas += placing.elapsed();
             let frame = Frame {
                 display: &display,
@@ -1139,12 +953,12 @@ mod window {
             };
             self.renderer.render_magnified(&frame, place.size, place.magnify, &view, self.config.format);
             // The sidebar, over the top.
-            if let Some((list, chrome, fit)) = chrome {
+            if let Some((list, chrome, fit, glyphs)) = chrome {
                 let fitting = std::time::Instant::now();
                 let display = list.fitted(fit);
                 let placing = std::time::Instant::now();
                 stages.fit += placing - fitting;
-                let atlas = self.chrome_glyphs.update(&display);
+                let atlas = glyphs.update(&display);
                 stages.atlas += placing.elapsed();
                 let frame = Frame {
                     display: &display,
@@ -1277,41 +1091,6 @@ mod window {
         }
 
         #[test]
-        fn a_scene_is_built_again_only_for_what_the_application_can_see() {
-            use super::{Built, Id};
-            let mut b = Built::default();
-            assert!(b.due((None, None)), "nothing has been built");
-            b.scene = Some(super::Scene::new(Default::default(), Default::default(), Default::default()));
-            assert!(!b.due((None, None)), "nothing changed");
-            let knob = Some(Id::new("knob"));
-            assert!(b.due((knob, None)), "the pointer moved onto a control");
-            b.pointer = (knob, None);
-            assert!(!b.due((knob, None)));
-            b.stale = true;
-            assert!(b.due((knob, None)), "an intent was applied, or time passed");
-        }
-
-        #[test]
-        fn a_frame_asked_for_is_not_put_off_by_the_frames_before_it() {
-            use std::time::{Duration, Instant};
-            let mut b = super::Built::default();
-            let t0 = Instant::now();
-            let second = Duration::from_secs(1);
-            assert_eq!(b.ask(t0 + second), t0 + second);
-            // A transition's frames, each answered `After` a second again.
-            for ms in [16, 33, 50, 500, 900] {
-                let now = t0 + Duration::from_millis(ms);
-                assert_eq!(b.ask(now + second), t0 + second, "put off by the frame at {ms}ms");
-                b.answered(now);
-                assert_eq!(b.asked, Some(t0 + second), "answered early, at {ms}ms");
-            }
-            // Something sooner is taken.
-            assert_eq!(b.ask(t0 + Duration::from_millis(950)), t0 + Duration::from_millis(950));
-            b.answered(t0 + Duration::from_millis(950));
-            assert_eq!(b.asked, None);
-        }
-
-        #[test]
         fn asking_what_exists_is_not_a_display_name() {
             use super::is_display_query;
             assert!(is_display_query("?"));
@@ -1437,10 +1216,8 @@ mod window {
                 Some(winit::window::Theme::Dark) => Scheme::Dark,
                 None => Scheme::default(),
             });
-            if self.built.scheme != Some(scheme) {
-                self.built.scheme = Some(scheme);
-                self.built.stale = true;
-                self.app.scheme(scheme);
+            if self.editor.scheme(scheme) {
+                spill(&self.editor.app);
             }
             if let Some(Err(e)) = self.sidebar.as_mut().map(|s| s.scheme(scheme)) {
                 eprintln!("sidebar: will not draw {scheme}\n{e}");
@@ -1461,16 +1238,16 @@ mod window {
         /// intent applied, or what is hovered or held. A pointer that moves
         /// over a control it was already over changes neither.
         fn input(&mut self, kind: EventKind) -> bool {
-            let pointers = |h: &Host| (h.ui.hover(), h.ui.pressed(), h.chrome_ui.hover(), h.chrome_ui.pressed());
-            let before = pointers(self);
-            let acted = self.route(kind);
-            acted || pointers(self) != before
+            let before = self.chrome.pointer();
+            let changed = self.route(kind);
+            changed || self.chrome.pointer() != before
         }
 
-        /// Route one input event, returning whether any intent came of it.
+        /// Route one input event, returning whether an intent came of it or
+        /// the scene's hover or press moved.
         fn route(&mut self, kind: EventKind) -> bool {
             let Some(state) = self.state.as_ref() else { return false };
-            let mut acted = false;
+            let mut changed = false;
             let ev = Event {
                 kind,
                 pos: self.cursor,
@@ -1484,8 +1261,8 @@ mod window {
                 Some(insp) => route(
                     insp.canvas(logical),
                     Point::new(ev.pos.x / unit, ev.pos.y / unit),
-                    self.ui.active().is_some(),
-                    self.chrome_ui.active().is_some(),
+                    self.editor.pane.ui.active().is_some(),
+                    self.chrome.ui.active().is_some(),
                 ),
             };
 
@@ -1496,17 +1273,10 @@ mod window {
             if to != self.over {
                 let leave = Event { kind: EventKind::PointerLeave, ..ev };
                 match self.over {
-                    Target::Scene => {
-                        if let Some(scene) = self.built.scene.as_ref() {
-                            for action in self.ui.event(leave, &scene.display) {
-                                self.app.apply(action);
-                                acted = true;
-                            }
-                        }
-                    }
+                    Target::Scene => changed |= self.editor.input(leave),
                     Target::Chrome => {
                         if let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) {
-                            self.chrome_ui.event(leave, &chrome.display);
+                            self.chrome.ui.event(leave, &chrome.display);
                         }
                     }
                 }
@@ -1514,20 +1284,14 @@ mod window {
             }
 
             match to {
-                Target::Scene => {
-                    let Some(scene) = self.built.scene.as_ref() else { return acted };
-                    for action in self.ui.event(ev, &scene.display) {
-                        self.app.apply(action);
-                        acted = true;
-                    }
-                }
+                Target::Scene => changed |= self.editor.input(ev),
                 Target::Chrome => {
-                    let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) else { return acted };
-                    let actions = self.chrome_ui.event(ev, &chrome.display);
-                    acted |= !actions.is_empty();
+                    let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) else { return changed };
+                    let actions = self.chrome.ui.event(ev, &chrome.display);
+                    changed |= !actions.is_empty();
                     let (Some(insp), Some(sidebar)) = (self.inspector.as_mut(), self.sidebar.as_ref())
                     else {
-                        return acted;
+                        return changed;
                     };
                     let canvas = insp.canvas(logical);
                     // The sidebar is a document, and a gesture on it is read
@@ -1541,10 +1305,7 @@ mod window {
                     self.choose_scheme();
                 }
             }
-            if acted {
-                self.built.stale = true;
-            }
-            acted
+            changed
         }
 
         /// A wheel notch over the canvas with ctrl held: zoom, not nudge.
@@ -1620,7 +1381,7 @@ mod window {
                 None => self.args.target(self.natural),
             };
             let mut attrs = Window::default_attributes()
-                .with_title(self.app.title().to_string())
+                .with_title(self.editor.app.title().to_string())
                 .with_inner_size(winit::dpi::LogicalSize::new(w, h));
             if let Some(insp) = self.inspector.as_ref() {
                 // Otherwise the sidebar can be dragged into a shape it was not
@@ -1721,8 +1482,6 @@ mod window {
             self.state = Some(State {
                 surface,
                 renderer,
-                glyphs: text::Glyphs::new(),
-                chrome_glyphs: text::Glyphs::new(),
                 window,
                 config,
                 adapter,
@@ -1737,16 +1496,9 @@ mod window {
         /// will have asked for.
         fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
             let (StartCause::ResumeTimeReached { .. }, Some(state)) = (cause, &self.state) else { return };
-            match (self.app.wake(), self.wait) {
-                (false, Some(wait)) => {
-                    let at = std::time::Instant::now() + wait;
-                    self.built.asked = Some(at);
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(at));
-                }
-                _ => {
-                    self.built.stale = true;
-                    state.window.request_redraw();
-                }
+            match self.editor.woken(std::time::Instant::now()) {
+                Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+                None => state.window.request_redraw(),
             }
         }
 
@@ -1810,7 +1562,7 @@ mod window {
                     // another button is the convention `Ui` implements and the
                     // one a user reaches for to get out of a gesture.
                     if button == Button::Middle && self.inspector.is_some() {
-                        let idle = self.ui.active().is_none() && self.chrome_ui.active().is_none();
+                        let idle = self.editor.pane.ui.active().is_none() && self.chrome.ui.active().is_none();
                         if pressed && idle {
                             let (logical, unit) = logical(state);
                             let at = Point::new(self.cursor.x / unit, self.cursor.y / unit);
@@ -1908,27 +1660,16 @@ mod window {
 
                     // Build: the application's scene only if something it can
                     // see has changed, and the sidebar's likewise.
-                    let pointer = (self.ui.hover(), self.ui.pressed());
-                    if self.built.due(pointer) {
-                        self.app.pointer(pointer.0, pointer.1);
-                        self.built.pointer = pointer;
-                        let building = std::time::Instant::now();
-                        self.built.scene = Some(self.app.scene(t, &mut self.metrics));
-                        spill(self.app.as_ref());
+                    let building = std::time::Instant::now();
+                    if self.editor.build(t, building) {
+                        spill(&self.editor.app);
                         self.stages.build += building.elapsed();
                         self.stages.built += 1;
-                        self.built.stale = false;
-                        self.built.answered(std::time::Instant::now());
-                        let generation = self.app.generation();
-                        if generation != self.built.generation {
-                            self.built.generation = generation;
-                            self.animator.snap_next();
-                        }
                     }
-                    let scene = self.built.scene.as_ref().expect("just built");
+                    let built_lighting = self.editor.scene().expect("just built").lighting;
                     if let Some(insp) = self.inspector.as_mut() {
                         insp.unit = unit;
-                        insp.observe(scene.lighting);
+                        insp.observe(built_lighting);
                         // Idempotent, and every frame: a zoom-out or a resize
                         // moves the limit, so clamping only on a drag would
                         // leave a scene flung off an edge it was legal before.
@@ -1944,15 +1685,16 @@ mod window {
                         (Some(insp), Some(sidebar)) => {
                             if let Some(line) = sidebar.refresh() {
                                 eprint!("{line}");
-                                self.chrome_animator.snap_next();
+                                self.chrome.animator.snap_next();
                             }
                             // So a held switch sinks.
-                            sidebar.pointer(self.chrome_ui.hover(), self.chrome_ui.pressed());
-                            let (chrome, place) = sidebar.scene(insp, logical, &mut self.metrics);
+                            let (hover, pressed) = self.chrome.pointer();
+                            sidebar.pointer(hover, pressed);
+                            let (chrome, place) = sidebar.scene(insp, logical, &mut self.editor.metrics);
                             // Where the sidebar sits in the window's logical
                             // pixels, then those drawn at the display's scale.
                             let fit = Fit { scale: place.scale * unit, dx: place.dx * unit, dy: place.dy * unit };
-                            self.chrome_ui.set_fit(fit);
+                            self.chrome.ui.set_fit(fit);
                             Some((chrome, fit))
                         }
                         _ => None,
@@ -1964,6 +1706,8 @@ mod window {
                     // knows how much of the window is canvas. Without one this
                     // is the fit the viewer always had, window-sized and
                     // centred.
+                    let (scene, pane) = self.editor.drawing();
+                    let scene = scene.expect("just built");
                     let (fit, area, lighting, pixels) = match self.inspector.as_ref() {
                         Some(insp) => {
                             let canvas = insp.canvas(logical);
@@ -1977,16 +1721,18 @@ mod window {
                         }
                     };
                     let place = Placement::new(self.natural, fit, area, pixels);
-                    self.ui.set_fit(place.fit);
+                    pane.ui.set_fit(place.fit);
 
                     // Hit-testing reads the list as built, which is where
                     // things are going; this is only where they are drawn.
                     let animating = std::time::Instant::now();
-                    let shown = self.animator.present(&scene.display, t);
-                    let chrome_shown = chrome.map(|(c, fit)| (self.chrome_animator.present(&c.display, t), c, fit));
+                    let shown = pane.animator.present(&scene.display, t);
+                    let chrome_shown = chrome.map(|(c, fit)| (self.chrome.animator.present(&c.display, t), c, fit));
                     self.stages.animate += animating.elapsed();
-                    let chrome = chrome_shown.as_ref().map(|(list, c, fit)| (&**list, *c, *fit));
-                    if !state.compose(self.args.gamma, (&shown, &scene.materials), &place, lighting, chrome, &mut self.stages) {
+                    let chrome =
+                        chrome_shown.as_ref().map(|(list, c, fit)| (&**list, *c, *fit, &mut self.chrome.glyphs));
+                    let drawn = (&*shown, &scene.materials, &mut pane.glyphs);
+                    if !state.compose(self.args.gamma, drawn, &place, lighting, chrome, &mut self.stages) {
                         return;
                     }
                     self.stages.frames += 1;
@@ -2000,30 +1746,25 @@ mod window {
                     }
                     // `--frames` counts frames, so it draws them back to back
                     // whatever the scene would rather.
+                    let now = std::time::Instant::now();
                     let next = match self.args.frames {
-                        Some(_) => NextFrame::Now,
-                        None => self.app.next_frame(t),
+                        Some(_) => {
+                            self.editor.ask(now);
+                            Some(now)
+                        }
+                        None => self.editor.schedule(t, now),
                     };
                     match next {
-                        NextFrame::Now => {
-                            self.built.stale = true;
+                        Some(at) if at <= now => {
                             event_loop.set_control_flow(ControlFlow::Wait);
                             state.window.request_redraw();
                         }
-                        NextFrame::After(wait) => {
-                            self.wait = Some(wait);
-                            let at = self.built.ask(std::time::Instant::now() + wait);
-                            event_loop.set_control_flow(ControlFlow::WaitUntil(at));
-                        }
-                        // What was asked for before still stands.
-                        NextFrame::Idle => event_loop.set_control_flow(match self.built.asked {
-                            Some(at) => ControlFlow::WaitUntil(at),
-                            None => ControlFlow::Wait,
-                        }),
+                        Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+                        None => event_loop.set_control_flow(ControlFlow::Wait),
                     }
                     // A transition on its way draws again without building:
                     // the scene it is moving towards is the one already built.
-                    if self.animator.moving() || self.chrome_animator.moving() {
+                    if self.editor.pane.animator.moving() || self.chrome.animator.moving() {
                         state.window.request_redraw();
                     }
                 }
@@ -2044,20 +1785,14 @@ mod window {
         event_loop.set_control_flow(ControlFlow::Wait);
         let mut host = Host {
             args,
-            app,
-            metrics,
-            ui: Ui::new(),
+            editor: Editor::with_metrics(app, metrics),
             cursor: Point::new(0.0, 0.0),
             mods: Modifiers::default(),
             natural,
             start: std::time::Instant::now(),
             state: None,
-            built: Built::default(),
-            animator: fairlightui_core::motion::Animator::new(),
-            chrome_animator: fairlightui_core::motion::Animator::new(),
             stages: Stages::new(),
             drawn: 0,
-            wait: None,
             sidebar: inspector.as_ref().map(|_| {
                 crate::sidebar::Sidebar::open().unwrap_or_else(|e| {
                     eprintln!("{e}");
@@ -2065,7 +1800,7 @@ mod window {
                 })
             }),
             inspector,
-            chrome_ui: Ui::new(),
+            chrome: Pane::new(),
             over: Target::default(),
             panning: None,
             rig_flags,

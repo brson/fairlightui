@@ -1266,13 +1266,13 @@ suffix and two tokens' adjacency are read off spans.
 | --- | --- | --- |
 | `Document` | lang | the parsed files; `scene(t, metrics)`, `apply(action)`, `pointer(hover, pressed)`, `set_scheme`, `binding_of(id)`; `model` is public |
 | `Hosted` | lang | a `Document` plus the last good scene and the controllers; `control(file, factory)`, `frame`, `reload` |
-| `DocumentApp` | view | `Hosted` plus the files' mtimes: the reload loop |
+| `DocumentApp` | host | `Hosted` as an `App`, for the viewer and the plugin host |
 
 ```rust
 use fairlightui_view::document::DocumentApp;
 
 fn main() {
-    fairlightui_view::run(DocumentApp::open("compressor.fui"))
+    fairlightui_view::run(DocumentApp::open("compressor.fui").unwrap_or_else(|e| panic!("{e}")))
 }
 ```
 

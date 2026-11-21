@@ -67,42 +67,7 @@ impl Blocks {
     }
 }
 
-/// Light or dark: which of a document's schemed blocks are in force.
-///
-/// The host says which, as it says what time it is. Dark is what every
-/// document was written in before there was a choice, so it is the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Scheme {
-    #[default]
-    Dark,
-    Light,
-}
-
-impl Scheme {
-    pub const ALL: [Scheme; 2] = [Scheme::Dark, Scheme::Light];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Scheme::Dark => "dark",
-            Scheme::Light => "light",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Scheme> {
-        Scheme::ALL.into_iter().find(|s| s.name() == name)
-    }
-
-    /// Its place in `Document::schemes`.
-    pub fn index(self) -> usize {
-        self as usize
-    }
-}
-
-impl std::fmt::Display for Scheme {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
+pub use fairlightui_core::ui::Scheme;
 
 /// `use "../uilib/button.fui" as button`.
 #[derive(Clone, Debug)]

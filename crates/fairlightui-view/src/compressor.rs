@@ -28,7 +28,7 @@ pub fn path() -> PathBuf {
 
 /// The compressor as the viewer hosts a document: reloaded when it is saved.
 pub fn app() -> DocumentApp {
-    DocumentApp::open(path())
+    DocumentApp::open(path()).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The document, refusing anything it would otherwise repair, since a scene a

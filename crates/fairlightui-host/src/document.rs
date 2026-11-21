@@ -1,4 +1,4 @@
-//! Hosting a `.fui` document as an [`App`](crate::App).
+//! Hosting a `.fui` document as an [`App`].
 //!
 //! The document itself lives in `fairlightui-lang`, which knows nothing about
 //! windows. What is here is the reload loop: stat the file, reparse when it
@@ -25,13 +25,13 @@ pub struct DocumentApp {
 
 impl DocumentApp {
     /// Read `path` now, so a bad document fails before a window opens.
-    pub fn open(path: impl Into<PathBuf>) -> DocumentApp {
+    ///
+    /// The error is the diagnostic, rendered. A viewer prints it and exits;
+    /// a plugin cannot exit the host it is loaded into, so it is a `Result`.
+    pub fn open(path: impl Into<PathBuf>) -> Result<DocumentApp, String> {
         let path = path.into();
-        let doc = Document::open(&path).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        });
-        DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title: format!("fairlightui - {}", path.display()) }
+        let doc = Document::open(&path)?;
+        Ok(DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title: format!("fairlightui - {}", path.display()) })
     }
 
     /// Reparse if a file the document was read from moved. A reload starts
@@ -146,7 +146,7 @@ mod tests {
     fn open_at(dir: &Path, src: &str) -> (PathBuf, DocumentApp) {
         let path = dir.join("doc.fui");
         write_at(&path, src, 1);
-        let app = DocumentApp::open(&path);
+        let app = DocumentApp::open(&path).expect("the document opens");
         heard(&app);
         (path, app)
     }

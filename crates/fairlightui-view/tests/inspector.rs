@@ -42,26 +42,6 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
     Some(shared.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn atlas_for(list: &DisplayList) -> GlyphAtlas {
-    let built = fairlightui_text::atlas::build(list, &bundled::shaper());
-    GlyphAtlas {
-        curves: built.curves,
-        placements: built
-            .placements
-            .iter()
-            .map(|p| fairlightui_gpu::GlyphPlacement {
-                cmd: p.cmd,
-                origin: p.origin,
-                font_size: p.font_size,
-                bounds: p.bounds,
-                first_curve: p.first_curve,
-                curve_count: p.curve_count,
-                color: p.color,
-            })
-            .collect(),
-    }
-}
-
 /// The sidebar as the host draws it over a window of `size`, in the window's
 /// pixels, lit for its size.
 fn chrome(insp: &Inspector, size: Size) -> fairlightui_io::Scene {
@@ -86,10 +66,10 @@ fn window(insp: &Inspector, w: u32, h: u32) -> Option<Image> {
 
     let fit = insp.fit(natural, insp.canvas(size), 1.0);
     let scene_list = scene.display.fitted(fit);
-    let scene_atlas = atlas_for(&scene_list);
+    let scene_atlas = fairlightui_view::text::atlas_for(&scene_list);
 
     let chrome = chrome(insp, size);
-    let chrome_atlas = atlas_for(&chrome.display);
+    let chrome_atlas = fairlightui_view::text::atlas_for(&chrome.display);
 
     fn frame<'a>(
         list: &'a DisplayList,

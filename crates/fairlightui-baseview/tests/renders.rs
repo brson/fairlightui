@@ -31,7 +31,9 @@ fn has_display() -> bool {
 
 struct Meter;
 
-impl fairlightui_baseview::PluginApp for Meter {
+impl fairlightui_baseview::App for Meter {
+    fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
+
     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
         common::meter_scene(LEVEL, metrics)
     }
@@ -49,7 +51,7 @@ fn offscreen() -> Image {
         Size::new(w as f32, h as f32),
     );
     let display = scene.display.fitted(fit);
-    let atlas = atlas_for(&display);
+    let atlas = fairlightui_host::text::atlas_for(&display);
     let frame = fairlightui_gpu::Frame {
         display: &display,
         materials: &scene.materials,
@@ -60,26 +62,6 @@ fn offscreen() -> Image {
         glyphs: &atlas,
     };
     renderer.render_to_image(&frame, w, h)
-}
-
-fn atlas_for(list: &fairlightui_core::display::DisplayList) -> fairlightui_gpu::GlyphAtlas {
-    let built = fairlightui_text::atlas::build(list, &fairlightui_text::bundled::shaper());
-    fairlightui_gpu::GlyphAtlas {
-        curves: built.curves,
-        placements: built
-            .placements
-            .iter()
-            .map(|p| fairlightui_gpu::GlyphPlacement {
-                cmd: p.cmd,
-                origin: p.origin,
-                font_size: p.font_size,
-                bounds: p.bounds,
-                first_curve: p.first_curve,
-                curve_count: p.curve_count,
-                color: p.color,
-            })
-            .collect(),
-    }
 }
 
 /// Render the scene through a window, and hand back the last frame.
@@ -167,4 +149,46 @@ impl raw_window_handle::HasWindowHandle for Never {
     ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
         match *self {}
     }
+}
+
+/// A `.fui` editor in a plugin window: made on the window's thread, since a
+/// document cannot leave the thread it was made on, and saying what is wrong
+/// with it to the plugin's log rather than to a stderr it may not have.
+#[test]
+fn a_document_draws_in_a_plugin_window_and_says_what_is_wrong_to_its_log() {
+    use fairlightui_host::document::DocumentApp;
+    use std::sync::{Arc, Mutex};
+    if !has_display() {
+        println!("no DISPLAY: skipped");
+        return;
+    }
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugin-editor.fui");
+    std::fs::write(
+        &path,
+        "palette { p = { albedo = #202020 } }\n\
+         scene { size = (120px, 80px); finish = theme.bg_panel; stack { size = 4px; finish = p * \"x\" } }",
+    )
+    .unwrap();
+    DocumentApp::open(&path).expect("the document opens");
+
+    let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = {
+        let heard = heard.clone();
+        Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_string()))
+    };
+    let capture = fairlightui_baseview::Capture::new();
+    let options = fairlightui_baseview::Options::new(120.0, 80.0)
+        .with_frames(2)
+        .with_log(log)
+        .with_capture(capture.clone());
+    let window = fairlightui_baseview::open_with(None::<&Never>, options, move || {
+        DocumentApp::open(&path).expect("the document opens")
+    })
+    .expect("window");
+    window.run_until_closed().expect("run");
+
+    assert!(capture.take().is_some(), "nothing was drawn");
+    let heard = heard.lock().unwrap();
+    assert!(heard.iter().any(|l| l.contains("plugin-editor.fui")), "the frame's mistake went unsaid: {heard:?}");
 }

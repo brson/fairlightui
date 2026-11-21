@@ -1,0 +1,611 @@
+//! What every fairlightui host shares.
+//!
+//! A host is a window around an [`App`]. `fairlightui-view` owns its window
+//! and runs winit's event loop; `fairlightui-baseview` is handed a window by a
+//! plugin host and is driven by baseview's callbacks. What happens between an
+//! event arriving and a display list being drawn is the same in both, and it
+//! is here:
+//!
+//! - [`App`], the application a host runs.
+//! - [`Editor`], which routes input to the app, applies the intents, and
+//!   builds the app's scene only when something it is built from has changed:
+//!   an intent, the pointer, the scheme, or a frame the app asked for.
+//! - [`Pane`], the router, the animator and the glyphs for one scene drawn
+//!   frame after frame. An editor has one; the viewer's sidebar is another.
+//! - [`text`], the glyph atlas.
+//! - [`document`], with the `document` feature: a `.fui` file as an app.
+//!
+//! What is not here is everything about the window: creating it, turning its
+//! events into [`Event`]s, the swapchain, and when to ask the window system
+//! for a frame.
+
+#[cfg(feature = "document")]
+pub mod document;
+pub mod text;
+
+use std::time::{Duration, Instant};
+
+use fairlightui_core::interact::Event;
+use fairlightui_core::motion::Animator;
+use fairlightui_core::node::Id;
+use fairlightui_core::text::TextMeasure;
+use fairlightui_core::ui::{Action, Ui};
+use fairlightui_text::Shaper;
+
+pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
+pub use fairlightui_io::Scene;
+
+/// An application a host can run.
+///
+/// [`scene`](App::scene) takes `&self`: a frame is a pure function of the
+/// application's state, and the toolkit has no reactive graph that would let
+/// it be anything else. Mutation happens in [`apply`](App::apply), from the
+/// intents the user's gestures produced, and nowhere else.
+///
+/// Because it is pure, a host builds it only when something it can see has
+/// changed: an intent applied, the pointer's hover or press, the scheme, or a
+/// frame asked for by [`next_frame`](App::next_frame). Every other frame -- an
+/// expose, a resize, a transition on its way, the viewer's pan or zoom --
+/// draws the scene already built. State that changes behind the host's back,
+/// such as a model an audio thread writes, has to ask for its frames there.
+pub trait App {
+    /// Build the frame for time `t`, in seconds since the host started.
+    ///
+    /// Measure with `metrics` rather than a shaper of your own: layout is
+    /// computed from font metrics, so measuring with one font and drawing with
+    /// another puts the text somewhere other than the box reserved for it.
+    /// The host passes the same face it will render with.
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene;
+
+    /// Apply one intent. The toolkit never touches application state itself.
+    ///
+    /// The default ignores them, which is what a scene with no controls wants.
+    fn apply(&mut self, action: Action) {
+        let _ = action;
+    }
+
+    /// What the pointer is over and what it holds down, before each scene
+    /// built.
+    ///
+    /// For drawing a control as hovered or pressed, which is the router's
+    /// knowledge and not the application's state: nothing writes it, nothing
+    /// undoes it. `pressed` is the control held while the pointer is over it,
+    /// or the one being dragged wherever the pointer is. The default ignores
+    /// them.
+    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+        let _ = (hover, pressed);
+    }
+
+    /// Draw in `scheme` from the next frame on.
+    ///
+    /// Told once before the first frame and again whenever it changes. The
+    /// viewer passes what the window system asked for, unless `--scheme` or
+    /// the sidebar said otherwise; a plugin host passes what it was opened
+    /// with, since neither CLAP nor baseview reports one. No default, because
+    /// one that ignored it is how six document hosts came to stay dark
+    /// whatever the sidebar said: an application with a single look says so.
+    fn scheme(&mut self, scheme: Scheme);
+
+    /// The window title, where the host owns the window. A plugin's belongs
+    /// to its host, which does not ask.
+    fn title(&self) -> &str {
+        "fairlightui"
+    }
+
+    /// When the application next needs a scene built that nothing else will
+    /// ask for.
+    ///
+    /// Asked after every frame drawn, at the time it was drawn for, and a
+    /// frame asked for here builds the scene again. An answer never puts off
+    /// an earlier one: a transition drawing every refresh does not keep
+    /// pushing an `After` back. Input that applies an intent or moves the
+    /// hover is drawn regardless.
+    ///
+    /// The default is [`NextFrame::Now`], a frame at every refresh, which is
+    /// correct for anything and wasteful for a scene that is standing still.
+    /// A plugin whose meters move ten times a second should answer `After` a
+    /// tenth of a second while they move and [`NextFrame::Idle`] once they
+    /// rest, and leave the GPU to the audio thread it shares a machine with.
+    fn next_frame(&self, t: f64) -> NextFrame {
+        let _ = t;
+        NextFrame::Now
+    }
+
+    /// How many times the application has started over, asked after each
+    /// scene is built.
+    ///
+    /// A scene from a new generation is drawn as it is, with nothing
+    /// arriving and nothing leaving: a document reloaded may have moved every
+    /// key, and the frame after a save is not every element appearing at
+    /// once. The default never starts over.
+    fn generation(&self) -> u64 {
+        0
+    }
+
+    /// Whether a frame asked for by [`NextFrame::After`] has anything new to
+    /// show, asked when its time comes.
+    ///
+    /// `false` skips it and asks again after the same wait, which is how a
+    /// host watching a file for edits costs a file's timestamp rather than a
+    /// frame. The default is `true`.
+    ///
+    /// Only the viewer asks. baseview draws a timed frame and an expose
+    /// through the same callback, so the plugin host cannot skip one without
+    /// risking the other, and builds whenever the time comes.
+    fn wake(&self) -> bool {
+        true
+    }
+
+    /// What the application has to say since it was last asked, taken after
+    /// each scene is built and each change of scheme.
+    ///
+    /// The viewer prints them, and `--check` fails if any is a fault; the
+    /// plugin host sends them to its log. A document host hands over its
+    /// `Hosted::take_notices` here rather than printing them itself. The
+    /// default has nothing to say.
+    fn notices(&self) -> Vec<Notice> {
+        Vec::new()
+    }
+}
+
+/// So a host can hold whichever app it was given as `Box<dyn App>`.
+impl<A: App + ?Sized> App for Box<A> {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene {
+        (**self).scene(t, metrics)
+    }
+
+    fn apply(&mut self, action: Action) {
+        (**self).apply(action)
+    }
+
+    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+        (**self).pointer(hover, pressed)
+    }
+
+    fn scheme(&mut self, scheme: Scheme) {
+        (**self).scheme(scheme)
+    }
+
+    fn title(&self) -> &str {
+        (**self).title()
+    }
+
+    fn next_frame(&self, t: f64) -> NextFrame {
+        (**self).next_frame(t)
+    }
+
+    fn generation(&self) -> u64 {
+        (**self).generation()
+    }
+
+    fn wake(&self) -> bool {
+        (**self).wake()
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        (**self).notices()
+    }
+}
+
+/// What `--check` says about a host's own scene: everything `app` said
+/// building a first frame in each scheme.
+///
+/// A host's scene has nothing to load, so this is the whole of checking it,
+/// as building a first frame in each scheme is for a `.fui`.
+pub fn check(app: &mut (impl App + ?Sized), metrics: &mut dyn TextMeasure) -> Vec<Notice> {
+    let mut said = Vec::new();
+    for scheme in Scheme::ALL {
+        app.scheme(scheme);
+        app.scene(0.0, metrics);
+        said.extend(app.notices());
+    }
+    said
+}
+
+/// How often a host whose scene is standing still looks at the file it came
+/// from, so an edit is drawn without anything else waking the window.
+pub const RELOAD_POLL: Duration = Duration::from_millis(250);
+
+/// The router, the animator and the glyphs for one scene drawn frame after
+/// frame.
+///
+/// Hit-testing reads the scene as built, which is where things are going;
+/// the animator says where they are drawn on the way, and the glyphs are
+/// placed for the list as drawn.
+pub struct Pane {
+    pub ui: Ui,
+    pub animator: Animator,
+    pub glyphs: text::Glyphs,
+}
+
+impl Pane {
+    pub fn new() -> Self {
+        Pane { ui: Ui::new(), animator: Animator::new(), glyphs: text::Glyphs::new() }
+    }
+
+    /// What the router has hovered and held.
+    pub fn pointer(&self) -> (Option<Id>, Option<Id>) {
+        (self.ui.hover(), self.ui.pressed())
+    }
+}
+
+impl Default for Pane {
+    fn default() -> Self {
+        Pane::new()
+    }
+}
+
+/// An app, its last scene, and the [`Pane`] that routes input to it and draws
+/// it.
+///
+/// A host feeds it events with [`input`](Self::input), asks it to
+/// [`build`](Self::build) before each frame, which does nothing unless
+/// something the scene is built from has changed, and asks it when the next
+/// frame is wanted with [`schedule`](Self::schedule). How a host gets that
+/// frame from its window system is its own business.
+pub struct Editor<A: App> {
+    pub app: A,
+    /// The shaper the app measures with. One for the life of the editor: it
+    /// caches measurements, and some of the win is across frames.
+    pub metrics: Shaper,
+    pub pane: Pane,
+    built: Built,
+}
+
+impl<A: App> Editor<A> {
+    pub fn new(app: A) -> Self {
+        Editor::with_metrics(app, fairlightui_text::bundled::shaper())
+    }
+
+    /// The same, measuring with a shaper already warmed by frames built
+    /// before there was a window.
+    pub fn with_metrics(app: A, metrics: Shaper) -> Self {
+        Editor { app, metrics, pane: Pane::new(), built: Built::default() }
+    }
+
+    /// The scene as last built, once there is one.
+    pub fn scene(&self) -> Option<&Scene> {
+        self.built.scene.as_ref()
+    }
+
+    /// The scene as last built and the pane that draws it, apart, so the
+    /// pane can draw the scene.
+    pub fn drawing(&mut self) -> (Option<&Scene>, &mut Pane) {
+        (self.built.scene.as_ref(), &mut self.pane)
+    }
+
+    /// Tell the app which scheme to draw in, if that is not what it was last
+    /// told, and say whether it was.
+    pub fn scheme(&mut self, scheme: Scheme) -> bool {
+        if self.built.scheme == Some(scheme) {
+            return false;
+        }
+        self.built.scheme = Some(scheme);
+        self.built.stale = true;
+        self.app.scheme(scheme);
+        true
+    }
+
+    /// Route one input event and apply whatever intents it produced.
+    ///
+    /// Returns whether it changed anything the scene is built from: an
+    /// intent applied, or what is hovered or held. A pointer moving over a
+    /// control it was already over changes neither.
+    pub fn input(&mut self, event: Event) -> bool {
+        // Nothing has been drawn, so there is nothing to hit. Not an error: a
+        // pointer can be inside the window before the first frame.
+        let Some(scene) = self.built.scene.as_ref() else { return false };
+        let before = self.pane.pointer();
+        let actions = self.pane.ui.event(event, &scene.display);
+        let acted = !actions.is_empty();
+        for action in actions {
+            self.app.apply(action);
+        }
+        self.built.stale |= acted;
+        acted || self.pane.pointer() != before
+    }
+
+    /// Build the scene for `t`, at `now`, if anything it is built from has
+    /// changed, and say whether it did.
+    ///
+    /// A new generation snaps the animator, so the scene is drawn as it is.
+    pub fn build(&mut self, t: f64, now: Instant) -> bool {
+        if self.built.asked.is_some_and(|at| at <= now) {
+            self.built.asked = None;
+            self.built.stale = true;
+        }
+        let pointer = self.pane.pointer();
+        if !self.built.due(pointer) {
+            return false;
+        }
+        if pointer != self.built.pointer {
+            self.app.pointer(pointer.0, pointer.1);
+            self.built.pointer = pointer;
+        }
+        self.built.scene = Some(self.app.scene(t, &mut self.metrics));
+        self.built.stale = false;
+        let generation = self.app.generation();
+        if generation != self.built.generation {
+            self.built.generation = generation;
+            self.pane.animator.snap_next();
+        }
+        true
+    }
+
+    /// Ask the app when it next wants a scene built, as of `t` and `now`, and
+    /// say when the earliest frame asked for and not yet built is due.
+    ///
+    /// Asked after every frame drawn, and whenever something wakes the
+    /// window. A later answer never puts off an earlier one, so a transition
+    /// asking every refresh does not keep pushing an `After` back. A time at
+    /// or before `now` is a frame wanted at once.
+    pub fn schedule(&mut self, t: f64, now: Instant) -> Option<Instant> {
+        let at = match self.app.next_frame(t) {
+            NextFrame::Now => Some(now),
+            NextFrame::After(wait) => {
+                self.built.wait = Some(wait);
+                // Too far off to represent is never.
+                now.checked_add(wait)
+            }
+            NextFrame::Idle => None,
+        };
+        if let Some(at) = at {
+            self.ask(at);
+        }
+        self.built.asked
+    }
+
+    /// Build the scene again for a frame at `at`, as an answer from
+    /// [`App::next_frame`] would, for a host that wants frames of its own.
+    pub fn ask(&mut self, at: Instant) {
+        self.built.asked = Some(self.built.asked.map_or(at, |asked| asked.min(at)));
+    }
+
+    /// The time a scheduled frame was due has come, at `now`: say whether to
+    /// draw it, or when to look again because [`App::wake`] said there is
+    /// nothing new.
+    pub fn woken(&mut self, now: Instant) -> Option<Instant> {
+        if self.app.wake() {
+            return None;
+        }
+        let wait = self.built.wait.expect("a frame asked for by time was asked for with `After`");
+        let at = now + wait;
+        self.built.asked = Some(at);
+        Some(at)
+    }
+}
+
+/// The app's last scene, and whether it is still what the app would build.
+///
+/// A scene is built from the app's state, the clock, the pointer and the
+/// scheme, and from nothing else. Everything after it -- the fit, the
+/// viewer's pan and zoom and rig, the window's size -- is the host's, and
+/// changing any of it draws this scene again rather than building another.
+#[derive(Default)]
+struct Built {
+    scene: Option<Scene>,
+    /// An intent was applied, or the scheme changed, since `scene` was
+    /// built.
+    stale: bool,
+    /// The pointer as the app was last told it.
+    pointer: (Option<Id>, Option<Id>),
+    /// The scheme as the app was last told it.
+    scheme: Option<Scheme>,
+    /// The app's generation when `scene` was built.
+    generation: u64,
+    /// The earliest time the app asked for a scene to be built at, until a
+    /// scene is built at or after it.
+    ///
+    /// The app is asked after every frame drawn, and a transition or a
+    /// pointer moving draws frames of their own. Were each answer of `After`
+    /// measured afresh from the frame that asked, those frames would put it
+    /// off for as long as they kept coming.
+    asked: Option<Instant>,
+    /// The wait the app last asked for, for a timed wake that found nothing
+    /// new and has to be put back.
+    wait: Option<Duration>,
+}
+
+impl Built {
+    /// Whether the scene has to be built before it is drawn, with the
+    /// pointer now at `pointer`.
+    fn due(&self, pointer: (Option<Id>, Option<Id>)) -> bool {
+        self.scene.is_none() || self.stale || pointer != self.pointer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::build::Builder;
+    use fairlightui_core::geom::{Point, Size};
+    use fairlightui_core::interact::{Button, EventKind, Modifiers};
+    use fairlightui_core::layout;
+    use fairlightui_core::lighting::Lighting;
+    use fairlightui_core::material::MaterialTable;
+    use fairlightui_core::motion::{Motion, Spring};
+    use fairlightui_core::node::{Node, Style};
+    use fairlightui_core::paint_kind::Albedo;
+    use fairlightui_core::semantics::{Actions, Role, Semantics};
+    use std::cell::Cell;
+
+    const BUTTON: Id = Id::new("button");
+
+    /// A button that springs to `x`, and a record of what it was told.
+    #[derive(Default)]
+    struct Springy {
+        x: f32,
+        generation: u64,
+        pointers: Vec<(Option<Id>, Option<Id>)>,
+        schemes: Vec<Scheme>,
+        built: Cell<usize>,
+        applied: Vec<Action>,
+        next: Option<NextFrame>,
+        fresh: Cell<bool>,
+    }
+
+    impl App for Springy {
+        fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> Scene {
+            self.built.set(self.built.get() + 1);
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x343434)), |b| {
+                b.leaf(
+                    Node::rounded(Style::stack().at(self.x, 50.0).size(100.0, 100.0), Albedo::hex(0x424648), 8.0)
+                        .id(BUTTON)
+                        .motion(Motion::Spring(Spring::new(0.3, 0.0)))
+                        .semantics(Semantics::new(Role::Button).label("GO").actions(Actions::ACTIVATE)),
+                );
+            });
+            let layout = layout::solve(tree, Size::new(400.0, 200.0), metrics);
+            Scene::new(fairlightui_core::display::flatten(tree, &layout), MaterialTable::new(), Lighting::STUDIO)
+        }
+
+        fn apply(&mut self, action: Action) {
+            self.applied.push(action);
+        }
+
+        fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+            self.pointers.push((hover, pressed));
+        }
+
+        fn scheme(&mut self, scheme: Scheme) {
+            self.schemes.push(scheme);
+        }
+
+        fn next_frame(&self, _t: f64) -> NextFrame {
+            self.next.unwrap_or(NextFrame::Idle)
+        }
+
+        fn generation(&self) -> u64 {
+            self.generation
+        }
+
+        fn wake(&self) -> bool {
+            self.fresh.get()
+        }
+    }
+
+    fn at(kind: EventKind, x: f32, y: f32) -> Event {
+        Event { kind, pos: Point::new(x, y), mods: Modifiers::default(), time: 0.0 }
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn hover_and_press_reach_the_app_before_the_scene_is_built() {
+        let now = Instant::now();
+        let mut ed = Editor::new(Springy::default());
+        assert!(ed.build(0.0, now));
+
+        assert!(ed.input(at(EventKind::PointerMove, 50.0, 100.0)), "hovering changed nothing");
+        assert!(ed.build(0.1, now));
+        assert_eq!(ed.app.pointers, [(Some(BUTTON), None)]);
+
+        assert!(ed.input(at(EventKind::PointerDown(Button::Left), 50.0, 100.0)));
+        assert!(ed.build(0.2, now));
+        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), Some(BUTTON))));
+
+        assert!(ed.input(at(EventKind::PointerUp(Button::Left), 50.0, 100.0)));
+        assert_eq!(ed.app.applied, [Action::Activate { id: BUTTON }]);
+        assert!(ed.build(0.3, now));
+        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), None)));
+
+        assert!(ed.input(at(EventKind::PointerLeave, 50.0, 100.0)));
+        assert!(ed.build(0.4, now));
+        assert_eq!(ed.app.pointers.last(), Some(&(None, None)));
+        assert_eq!(ed.app.built.get(), 5);
+    }
+
+    #[test]
+    fn a_pointer_that_changes_nothing_builds_nothing() {
+        let now = Instant::now();
+        let mut ed = Editor::new(Springy::default());
+        ed.build(0.0, now);
+        ed.input(at(EventKind::PointerMove, 50.0, 100.0));
+        ed.build(0.1, now);
+        assert!(!ed.input(at(EventKind::PointerMove, 60.0, 105.0)), "moved within the same control");
+        assert!(!ed.build(0.2, now));
+        assert!(ed.input(at(EventKind::PointerMove, 300.0, 10.0)), "moved off the control");
+        assert!(ed.build(0.3, now));
+        assert_eq!(ed.app.pointers, [(Some(BUTTON), None), (None, None)]);
+    }
+
+    #[test]
+    fn a_scheme_is_told_once_and_builds_again() {
+        let now = Instant::now();
+        let mut ed = Editor::new(Springy::default());
+        assert!(ed.scheme(Scheme::Dark));
+        ed.build(0.0, now);
+        assert!(!ed.scheme(Scheme::Dark), "the same scheme again");
+        assert!(!ed.build(0.1, now));
+        assert!(ed.scheme(Scheme::Light));
+        assert!(ed.build(0.2, now));
+        assert_eq!(ed.app.schemes, [Scheme::Dark, Scheme::Light]);
+    }
+
+    #[test]
+    fn a_change_springs_and_a_new_generation_snaps() {
+        let now = Instant::now();
+        let mut ed = Editor::new(Springy::default());
+        ed.build(0.0, now);
+        ed.pane.animator.present(&ed.built.scene.as_ref().unwrap().display, 0.0);
+
+        ed.app.x = 200.0;
+        ed.built.stale = true;
+        ed.build(1.0, now);
+        ed.pane.animator.present(&ed.built.scene.as_ref().unwrap().display, 1.0);
+        assert!(ed.pane.animator.moving(), "a change of the same generation did not move");
+
+        ed.app.x = 0.0;
+        ed.app.generation = 1;
+        ed.built.stale = true;
+        ed.build(1.05, now);
+        ed.pane.animator.present(&ed.built.scene.as_ref().unwrap().display, 1.05);
+        assert!(!ed.pane.animator.moving(), "a new generation moved");
+    }
+
+    #[test]
+    fn a_frame_asked_for_is_not_put_off_by_the_frames_before_it() {
+        let t0 = Instant::now();
+        let mut ed = Editor::new(Springy { next: Some(NextFrame::After(ms(1000))), ..Springy::default() });
+        ed.build(0.0, t0);
+        assert_eq!(ed.schedule(0.0, t0), Some(t0 + ms(1000)));
+        // A transition's frames, each answered `After` a second again.
+        for n in [16, 33, 50, 500, 900] {
+            let now = t0 + ms(n);
+            assert!(!ed.build(0.0, now), "built early, at {n}ms");
+            assert_eq!(ed.schedule(0.0, now), Some(t0 + ms(1000)), "put off by the frame at {n}ms");
+        }
+        assert!(ed.build(0.0, t0 + ms(1000)), "the frame asked for built nothing");
+        assert_eq!(ed.app.built.get(), 2);
+    }
+
+    #[test]
+    fn something_sooner_is_taken_and_idle_keeps_what_was_asked() {
+        let t0 = Instant::now();
+        let mut ed = Editor::new(Springy { next: Some(NextFrame::After(ms(1000))), ..Springy::default() });
+        ed.schedule(0.0, t0);
+        ed.app.next = Some(NextFrame::After(ms(100)));
+        assert_eq!(ed.schedule(0.0, t0), Some(t0 + ms(100)));
+        ed.app.next = Some(NextFrame::Idle);
+        assert_eq!(ed.schedule(0.0, t0 + ms(50)), Some(t0 + ms(100)), "idle forgot the frame asked for");
+        ed.build(0.0, t0 + ms(100));
+        assert_eq!(ed.schedule(0.0, t0 + ms(100)), None);
+    }
+
+    #[test]
+    fn a_wake_with_nothing_new_is_put_back_by_the_same_wait() {
+        let t0 = Instant::now();
+        let mut ed = Editor::new(Springy { next: Some(NextFrame::After(ms(250))), ..Springy::default() });
+        ed.build(0.0, t0);
+        ed.schedule(0.0, t0);
+        let woke = t0 + ms(250);
+        assert_eq!(ed.woken(woke), Some(woke + ms(250)));
+        assert!(!ed.build(0.0, woke), "a wake with nothing new built");
+        ed.app.fresh.set(true);
+        assert_eq!(ed.woken(woke + ms(250)), None);
+        assert!(ed.build(0.0, woke + ms(250)));
+    }
+}

@@ -1312,6 +1312,7 @@ dependencies = [
  "baseview",
  "fairlightui-core",
  "fairlightui-gpu",
+ "fairlightui-host",
  "fairlightui-io",
  "fairlightui-lang",
  "fairlightui-text",
@@ -1352,6 +1353,18 @@ dependencies = [
  "fairlightui-text",
  "pollster",
  "wgpu",
+]
+
+[[package]]
+name = "fairlightui-host"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-core",
+ "fairlightui-gpu",
+ "fairlightui-io",
+ "fairlightui-lang",
+ "fairlightui-text",
+ "rustmax 0.0.13",
 ]
 
 [[package]]
@@ -1406,6 +1419,7 @@ version = "0.1.0"
 dependencies = [
  "fairlightui-core",
  "fairlightui-gpu",
+ "fairlightui-host",
  "fairlightui-icons",
  "fairlightui-io",
  "fairlightui-lang",

@@ -54,7 +54,11 @@ fn main() {
         // a document that is evaluated every frame; the other is an already
         // flattened scene.
         Some(path) if path.ends_with(".fui") => {
-            fairlightui_view::run_with(args, DocumentApp::open(&path))
+            let app = DocumentApp::open(&path).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
+            fairlightui_view::run_with(args, app)
         }
         Some(path) => fairlightui_view::run_with(args, SceneFile::open(&path)),
         None => {

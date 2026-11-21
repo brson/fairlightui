@@ -44,7 +44,9 @@ it cannot compute.
 
 ## 2. The `App` trait
 
-Everything a window, a PNG or a dump needs from an application:
+Everything a window, a PNG or a dump needs from an application. The trait is
+`fairlightui_host::App`, and both hosts re-export it, as `fairlightui_view::App`
+and `fairlightui_baseview::App`:
 
 | method | default | what |
 | --- | --- | --- |
@@ -54,9 +56,9 @@ Everything a window, a PNG or a dump needs from an application:
 | `pointer(&mut self, hover, pressed)` | ignores them | what the router has hovered and held, before each build |
 | `title(&self) -> &str` | `"fairlightui"` | the window title |
 | `next_frame(&self, t) -> NextFrame` | `Now` | when to build again with no input: `Now`, `After(d)`, `Idle` |
-| `wake(&self) -> bool` | `true` | whether an `After` frame has anything new; `false` waits again |
+| `wake(&self) -> bool` | `true` | whether an `After` frame has anything new; `false` waits again. The viewer asks; the plugin host does not |
 | `generation(&self) -> u64` | `0` | bumped on a reload, so the new scene does not animate in |
-| `notices(&self) -> Vec<Notice>` | none | what to say since last asked; the host prints them, and `--check` fails on a fault |
+| `notices(&self) -> Vec<Notice>` | none | what to say since last asked; the viewer prints them and `--check` fails on a fault, the plugin host sends them to its log |
 
 `scheme` has no default on purpose: an app with one look says so with an
 empty body.
@@ -179,7 +181,7 @@ reload loop, and is what the viewer opens a `.fui` with:
 use fairlightui_view::document::DocumentApp;
 
 fn main() {
-    fairlightui_view::run(DocumentApp::open("panel.fui"))
+    fairlightui_view::run(DocumentApp::open("panel.fui").unwrap_or_else(|e| panic!("{e}")))
 }
 ```
 
@@ -417,21 +419,24 @@ list as text.
 
 ## 8. Plugin windows
 
-`fairlightui-baseview` hosts the same scenes in a window the program does not
-own: the child a CLAP host hands an editor. It has no winit, so no `App`; its
-trait is `PluginApp`, which is `Send` because baseview builds the handler on
-the window's thread.
+`fairlightui-baseview` hosts the same apps in a window the program does not
+own: the child a CLAP host hands an editor. The two hosts share
+`fairlightui-host`, which has no window library: the `App` trait, the
+`Editor` that routes input to an app and builds its scene only when
+something it is built from changed, the scheduling of frames an app asks
+for, the animator and the glyph atlas. What differs is the window around it:
 
-| | `fairlightui_view::App` | `fairlightui_baseview::PluginApp` |
+| | `fairlightui-view` | `fairlightui-baseview` |
 | --- | --- | --- |
-| `scene`, `apply`, `pointer`, `next_frame`, `generation` | yes | yes, the same |
-| `scheme` | yes | no: neither CLAP nor baseview reports one, so an editor draws in the one it picks |
-| `title` | yes | no: `Options::with_title`, which a parented window does not show |
-| `wake` | yes | no: an editor is woken by whatever changed its state |
-| `notices` | yes | no: `Notice` is `fairlightui-lang`'s, which the plugin host does not depend on |
-| build only on a change, `Animator`, kept glyphs | yes | yes |
-| flags | `run` parses them | `Options` |
-| window | owned, with an event loop | a child of `parent`, or its own |
+| window | owned, with winit's event loop | a child of `parent`, or its own, driven by baseview's callbacks |
+| a frame asked for by time | `ControlFlow::WaitUntil` | `request_redraw_after` |
+| `scheme` | the window system's, or `--scheme`, or the sidebar's | `Options::with_scheme`, dark by default: neither CLAP nor baseview reports one |
+| `title` | the window's | unused: `Options::with_title`, which a parented window does not show |
+| `wake` | asked, so a still document costs a file's timestamp | not asked: a timed frame and an expose arrive through the same callback |
+| `notices` | stderr; `--check` fails on a fault | `Options::with_log`, stderr by default |
+| graphics backends | all of them | the primary one only, since tearing down EGL broke the host's Wayland connection |
+| HDR | queried and followed | SDR always |
+| flags, sidebar, pan and zoom | yes | no |
 
 ```rust
 let window = fairlightui_baseview::open(
@@ -441,16 +446,25 @@ let window = fairlightui_baseview::open(
 )?;
 ```
 
+`open` takes an app that is `Send`, since baseview builds the window on a
+thread of its own. `open_with` takes a closure that makes the app there
+instead, for one that is not, such as a `DocumentApp`:
+
+```rust
+let window = fairlightui_baseview::open_with(Some(parent), options, move || {
+    DocumentApp::open(&path).expect("checked before the window opened")
+})?;
+```
+
 `Options::new` is in physical pixels, as a CLAP host answers
-`gui.get_size`. `with_title`, `with_scale`, `with_frames` and `with_capture`
-are the rest. As in the viewer, a scene is built only when input produced an
-intent or moved the hover or press, or `next_frame` asks; an expose, a
-resize, or a transition on its way, which draws at every refresh until it
-arrives, draws the scene already built. State changed on the host's side
+`gui.get_size`. `with_title`, `with_scheme`, `with_scale`, `with_log`,
+`with_frames` and `with_capture` are the rest. As in the viewer, a scene is
+built only when input produced an intent or moved the hover or press, or
+`next_frame` asks; an expose, a resize, or a transition on its way, which
+draws at every refresh until it arrives, draws the scene already built. State changed on the host's side
 wakes it with `Window::request_poll`. A meter fed by the audio thread answers
 `NextFrame::After` while it moves, since waking from the audio thread is not
-safe. A document's scheme is the editor's to set, with `Hosted::set_scheme`
-or `Document::set_scheme`.
+safe.
 
 `crates/fairlightui-baseview/examples/meter.rs` hosts `meter.fui` this way;
 `just meter` opens it, `just meter --parented` nests it in another window as
@@ -509,7 +523,8 @@ for `--release`:
 
 | item | what |
 | --- | --- |
-| `fairlightui_view::App` | the trait (§2) |
+| `fairlightui_host::App` | the trait (§2), re-exported by both hosts |
+| `fairlightui_host::{Editor, Pane}` | what a host runs an app through: input, building, scheduling, the animator and glyphs |
 | `fairlightui_view::run(app)` | parse this process's arguments and host `app` |
 | `fairlightui_view::run_with(args, app)` | the same, arguments already parsed |
 | `fairlightui_view::Args::parse(prelude)` | parse, printing `prelude` and `FLAGS` on `--help` |
@@ -517,13 +532,13 @@ for `--release`:
 | `fairlightui_view::FLAGS` | the flags' help text |
 | `fairlightui_view::caps()` | what `--caps` prints |
 | `fairlightui_view::SceneFile::open(path)` | an `App` that is a `.flui` |
-| `fairlightui_view::document::DocumentApp::open(path)` | an `App` that is a `.fui`, reloaded on save |
-| `fairlightui_view::document::check(path)` | what `--check` says about a `.fui`, empty when fine |
+| `fairlightui_host::document::DocumentApp::open(path)` | an `App` that is a `.fui`, reloaded on save; the `document` feature, re-exported as `fairlightui_view::document` |
+| `fairlightui_host::document::check(path)` | what `--check` says about a `.fui`, empty when fine |
 | `fairlightui_view::compressor` | the compressor document: `path`, `app`, `document`, `scene(t)`, `WIDTH`, `HEIGHT` |
-| `fairlightui_view::{Scene, Scheme, Notice, NextFrame}` | re-exported from io, lang and core |
+| `fairlightui_view::{Scene, Scheme, Notice, NextFrame}` | re-exported from io and core |
 | `fairlightui_lang::{Document, Hosted, Notice, Controller, Scope, Value}` | a document, and Rust behind it (§4, §5) |
 | `fairlightui_test::{Audit, assert_snapshot!}` | checks on a display list (§6) |
-| `fairlightui_baseview::{PluginApp, Options, open}` | a plugin window (§8) |
+| `fairlightui_baseview::{Options, open, open_with}` | a plugin window (§8) |
 
 Every host built on `run` takes these flags:
 

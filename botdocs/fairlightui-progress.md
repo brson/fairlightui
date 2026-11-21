@@ -76,9 +76,10 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-core` | 11970 | 298 | geometry, colour, `Finish`, `Relief`, materials and texture, `Semantics`, node arena and builder, keys, taffy layout, display list and flatten, `Fit`, hit-testing, interaction FSMs and the router, the `motion` animator, lighting rig, output transforms |
 | `fairlightui-lang` | 10610 | 286 | the `.fui` language: parser over `bcts`, schema, check pass, evaluator, components and controllers, schemes, the prelude's loading, diagnostics, highlighting for the website |
 | `fairlightui-gpu` | 5740 | 122 | the wgpu renderer and its one WGSL file |
-| `fairlightui-view` | 4420 | 164 | the application host (`App`, `DocumentApp`), the viewer binary and its sidebar (`inspector.rs`, `sidebar.rs`, `inspector.fui`), the compressor fixture; examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
+| `fairlightui-view` | 3700 | 156 | the window host, the viewer binary and its sidebar (`inspector.rs`, `sidebar.rs`, `inspector.fui`), the compressor fixture; examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
-| `fairlightui-baseview` | 1170 | 8 | the plugin window: a wgpu surface on a baseview window the host owns |
+| `fairlightui-host` | 1020 | 15 | what both hosts share: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
+| `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-io` | 430 | 12 | the scene file format, version 16 |
 | `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
 | `fairlightui-icons` | 320 | 9 | Lucide icons as stroked paths; the table is data, not source |
@@ -246,24 +247,28 @@ a viewer flag (`--gamma`), unity by default. Background is in
 ### The plugin window
 
 `fairlightui-baseview` puts a wgpu surface on a baseview 0.4.2 window, from
-crates.io, standalone or parented into a host's. It draws only when asked:
-`PluginApp::next_frame` answers `Now`, `After` or `Idle`, input that made an
-intent or moved the hover or press draws, a transition draws until it
-arrives, and host-side state wakes it with `Window::request_poll` or a
-`WindowWaker`. Like the viewer it builds the scene only when something the
-app can see changed, tells the app the hover and press (`PluginApp::pointer`)
-before each build, runs core's `Animator` on the compose side, and keeps a
-`TextCache` and the renderer's bind groups across frames. Four faults found in Bitwig are fixed: the window is mapped,
+crates.io, standalone or parented into a host's. It runs the same `App`
+through the same `Editor` as the viewer, both from `fairlightui-host`: the
+scene is built only when something the app can see changed, the app is told
+the hover and press before each build, a frame `next_frame` asked for is not
+put off by the frames before it, and the animator and the glyph cache live
+across frames. It draws only when asked: `next_frame` answers `Now`, `After`
+or `Idle`, input that made an intent or moved the hover or press draws, a
+transition draws until it arrives, and host-side state wakes it with
+`Window::request_poll` or a `WindowWaker`. A `.fui` editor is a
+`DocumentApp` made on the window's thread with `open_with`, since a document
+is not `Send`, and its notices go to the plugin's log.
+
+Four faults found in Bitwig are fixed: the window is mapped,
 a lost swapchain is reconfigured, a host resize reaches the child, and the
 wgpu instance asks for primary backends only, since a GLES instance's
 `eglTerminate` crashed the host on close. `just meter` opens a meter
 document in it.
 
-What it lacks against the viewer's host: no scheme (nothing reports one,
-so an editor sets its document's own), no `wake`, so no file watching, and no
-document host (`Hosted`) wired in. Its glyph adaptor is a copy of the
-viewer's `text::Glyphs`, since converting `fairlightui-text`'s placements to
-`fairlightui-gpu`'s has no crate that depends on both.
+What it lacks against the viewer's host: the scheme is the one it was
+opened with, since nothing reports one; `wake` is not asked, so a still
+document is rebuilt at its poll rate rather than checked by timestamp; and a
+document's model has no way to be written from the plugin's other threads.
 
 ### The viewer
 
@@ -286,7 +291,7 @@ saves. Flags: `--png`, `--dump`, `--check`, `--caps`, `--timing`, `--rig`,
 The edit-look loop is `Hosted`'s, in `fairlightui-lang`: rereading on save,
 the last good scene over a failed frame, the generation that stops a
 reloaded scene animating in, and notices for the host to print. The viewer's
-`DocumentApp` and every demo use the one loop, so `--check` on a demo builds
+`DocumentApp`, in `fairlightui-host`, and every demo use the one loop, so `--check` on a demo builds
 a first frame in each scheme and exits non-zero on any fault, as it does on
 a `.fui`. `Model::set` panics on a slot the document does not declare, as a
 controller's `Scope::set` does.
@@ -427,8 +432,10 @@ Kept because they still decide things; reasons beyond this are in
 3. **The CLAP adapter.** `Begin`/`End` should map to
    `begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot
    record automation from the UI. Small and specified.
-4. **The plugin host's gaps**: a document host (`Hosted`) wired in, which
-   the viewer has as `DocumentApp`.
+4. **Writing a document's model from the plugin's other threads.** A
+   `.fui` editor runs as a `DocumentApp` on the window's thread, and a
+   document is not `Send`, so parameter values from the host or the audio
+   thread need a channel the app drains before each frame.
 5. **The compressor's CONFIG and FX tabs** are buttons with nothing behind
    them; those views are further grids of sliders, and mechanical.
 

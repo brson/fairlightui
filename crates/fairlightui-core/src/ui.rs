@@ -490,6 +490,74 @@ pub enum NextFrame {
     Idle,
 }
 
+/// Light or dark: which of a document's schemed blocks are in force.
+///
+/// The host says which, as it says what time it is. Dark is what every
+/// document was written in before there was a choice, so it is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Scheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Scheme {
+    pub const ALL: [Scheme; 2] = [Scheme::Dark, Scheme::Light];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scheme::Dark => "dark",
+            Scheme::Light => "light",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Scheme> {
+        Scheme::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Its place in a table indexed by scheme, such as `Document::schemes`.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+impl std::fmt::Display for Scheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Something an application has to say, for its host to print.
+///
+/// A fault is something wrong: for a document, a load, a frame or a scheme
+/// that failed, or a mistake it repaired. A note is news that is not a
+/// mistake, such as a reload. `--check` fails on a fault and not on a note.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    Fault(String),
+    Note(String),
+}
+
+impl Notice {
+    pub fn is_fault(&self) -> bool {
+        matches!(self, Notice::Fault(_))
+    }
+
+    /// The text, ending in its own newline, since a rendered diagnostic
+    /// already ends how it means to.
+    pub fn text(&self) -> &str {
+        match self {
+            Notice::Fault(s) | Notice::Note(s) => s,
+        }
+    }
+}
+
+impl std::fmt::Display for Notice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

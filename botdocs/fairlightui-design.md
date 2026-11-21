@@ -1204,10 +1204,13 @@ crates/
   fairlightui-gpu/       wgpu renderer: instanced geometry, G-buffer, deferred
                          lighting, bloom, output transforms, offscreen
                          readback, pass timing.
-  fairlightui-view/      the application host and the viewer binary on it:
-                         window, PNG output, scene dump, document hosting and
-                         reload, the animator, the sidebar (§3.7); the
-                         examples.
+  fairlightui-host/      what both hosts share, with no window library: the
+                         App trait, the editor between input and a scene,
+                         frame scheduling, the glyph atlas, document hosting
+                         and reload.
+  fairlightui-view/      the window host and the viewer binary on it:
+                         window, PNG output, scene dump, the sidebar (§3.7);
+                         the examples.
   fairlightui-baseview/  the plugin host: a wgpu surface on a baseview window
                          the plugin's host owns.
   fairlightui-test/      snapshot harness, UX audit.
@@ -1232,7 +1235,8 @@ Rules, cheap to keep and expensive to recover:
   light one.
 - **Windowing stays outside the toolkit.** The toolkit consumes events and
   produces a display list; it does not own a window or an event loop. The two
-  hosts, `fairlightui-view` and `fairlightui-baseview`, do.
+  hosts, `fairlightui-view` and `fairlightui-baseview`, do, and share
+  everything but the window through `fairlightui-host`.
 - **`fairlightui-core` has no GPU dependency**, which is what makes snapshot
   testing trivial and keeps the renderer replaceable.
 

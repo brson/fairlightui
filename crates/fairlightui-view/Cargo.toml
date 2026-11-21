@@ -9,6 +9,7 @@ description = "Viewer for fairlightui scenes: a window, or a PNG"
 [dependencies]
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-gpu = { path = "../fairlightui-gpu" }
+fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
 fairlightui-io = { path = "../fairlightui-io" }
 fairlightui-lang = { path = "../fairlightui-lang" }
 fairlightui-text = { path = "../fairlightui-text" }
