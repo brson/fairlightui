@@ -428,6 +428,7 @@ the window's thread.
 | `scheme` | yes | no: neither CLAP nor baseview reports one, so an editor draws in the one it picks |
 | `title` | yes | no: `Options::with_title`, which a parented window does not show |
 | `wake` | yes | no: an editor is woken by whatever changed its state |
+| `notices` | yes | no: `Notice` is `fairlightui-lang`'s, which the plugin host does not depend on |
 | build only on a change, `Animator`, kept glyphs | yes | yes |
 | flags | `run` parses them | `Options` |
 | window | owned, with an event loop | a child of `parent`, or its own |
