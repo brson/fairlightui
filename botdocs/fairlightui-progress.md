@@ -78,7 +78,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-gpu` | 5740 | 122 | the wgpu renderer and its one WGSL file |
 | `fairlightui-view` | 4420 | 164 | the application host (`App`, `DocumentApp`), the viewer binary and its sidebar (`inspector.rs`, `sidebar.rs`, `inspector.fui`), the compressor fixture; examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
-| `fairlightui-baseview` | 905 | 4 | the plugin window: a wgpu surface on a baseview window the host owns |
+| `fairlightui-baseview` | 1170 | 8 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-io` | 430 | 12 | the scene file format, version 16 |
 | `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
 | `fairlightui-icons` | 320 | 9 | Lucide icons as stroked paths; the table is data, not source |
@@ -222,7 +222,7 @@ matches commands by `Key` on the compose side, so a transition costs
 compose-only frames. The uilib button and switch use it. The design is in
 [the design document](fairlightui-design.md).
 
-Not built: animation in the plugin window; reduced motion; animating text
+Not built: reduced motion; animating text
 size or path shape (only their box moves); holding a leaving element's space
 open (neighbours close over the ghost); the rig following a scheme change
 smoothly. Materials snap.
@@ -248,18 +248,22 @@ a viewer flag (`--gamma`), unity by default. Background is in
 `fairlightui-baseview` puts a wgpu surface on a baseview 0.4.2 window, from
 crates.io, standalone or parented into a host's. It draws only when asked:
 `PluginApp::next_frame` answers `Now`, `After` or `Idle`, input that made an
-intent draws, and host-side state wakes it with `Window::request_poll` or a
-`WindowWaker`. Four faults found in Bitwig are fixed: the window is mapped,
+intent or moved the hover or press draws, a transition draws until it
+arrives, and host-side state wakes it with `Window::request_poll` or a
+`WindowWaker`. Like the viewer it builds the scene only when something the
+app can see changed, tells the app the hover and press (`PluginApp::pointer`)
+before each build, runs core's `Animator` on the compose side, and keeps a
+`TextCache` and the renderer's bind groups across frames. Four faults found in Bitwig are fixed: the window is mapped,
 a lost swapchain is reconfigured, a host resize reaches the child, and the
 wgpu instance asks for primary backends only, since a GLES instance's
 `eglTerminate` crashed the host on close. `just meter` opens a meter
 document in it.
 
-What it lacks against the viewer's host: it builds the scene on every draw
-(no build/compose split), makes a fresh glyph atlas each draw, has no
-animator, does not tell the app the hover or press (so a document's
-`hovered` and `pressed` never change), has no scheme, and does not watch
-files.
+What it lacks against the viewer's host: no scheme (nothing reports one,
+so an editor sets its document's own), no `wake`, so no file watching, and no
+document host (`Hosted`) wired in. Its glyph adaptor is a copy of the
+viewer's `text::Glyphs`, since converting `fairlightui-text`'s placements to
+`fairlightui-gpu`'s has no crate that depends on both.
 
 ### The viewer
 
@@ -423,9 +427,8 @@ Kept because they still decide things; reasons beyond this are in
 3. **The CLAP adapter.** `Begin`/`End` should map to
    `begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot
    record automation from the UI. Small and specified.
-4. **The plugin host's gaps**: hover and press for documents, the
-   build/compose split and the animator, and a document host (`Hosted`)
-   wired in, all of which the viewer has.
+4. **The plugin host's gaps**: a document host (`Hosted`) wired in, which
+   the viewer has as `DocumentApp`.
 5. **The compressor's CONFIG and FX tabs** are buttons with nothing behind
    them; those views are further grids of sliders, and mechanical.
 

@@ -3,13 +3,15 @@
 //! Replaces the reflection-based audit that walked Slint's element tree with
 //! `ElementHandle`. Everything it needs is already in the display list: the
 //! semantics entries give roles and rectangles, and the commands give font
-//! sizes. Thresholds come from synth4's `botdocs/ux-design-checklist.md`.
+//! sizes. The thresholds are [`Thresholds::default`]'s: the floors synth4's
+//! Slint editors were audited against, carried over unchanged, with the
+//! source of each where it has one.
 
 use fairlightui_core::display::{Cmd, DisplayList};
 use fairlightui_core::geom::Rect;
 use fairlightui_core::semantics::Role;
 
-/// Thresholds from the design checklist, in logical pixels.
+/// The smallest a control or a label may be, in logical pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Thresholds {
     /// WCAG 2.5.5 and the Apple HIG floor for a clickable target.

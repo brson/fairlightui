@@ -136,6 +136,85 @@ fn after_paces_frames_through_wakes() {
     );
 }
 
+/// A box that springs to wherever `right` says, counting the scenes built.
+struct Sliding {
+    built: Arc<AtomicUsize>,
+    right: Arc<AtomicBool>,
+    /// Set when `right` changes, and taken by the next `next_frame`.
+    dirty: Arc<AtomicBool>,
+}
+
+impl fairlightui_baseview::PluginApp for Sliding {
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+        use fairlightui_core::prelude::*;
+        use fairlightui_core::motion::{Motion, Spring};
+        self.built.fetch_add(1, Ordering::SeqCst);
+        let x = if self.right.load(Ordering::SeqCst) { 120.0 } else { 0.0 };
+        let mut b = Builder::new();
+        let tree = b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x343434)), |b| {
+            b.leaf(
+                Node::rounded(Style::stack().at(x, 40.0).size(80.0, 80.0), Albedo::hex(0x424648), 8.0)
+                    .motion(Motion::Spring(Spring::new(0.5, 0.0))),
+            );
+        });
+        let layout = layout::solve(tree, Size::new(200.0, 160.0), metrics);
+        fairlightui_io::Scene::new(display::flatten(tree, &layout), MaterialTable::new(), Lighting::STUDIO)
+    }
+
+    /// Only when something changed, and otherwise a slow heartbeat, so a host
+    /// that failed to drive the transition shows as a slow test rather than a
+    /// hung one.
+    fn next_frame(&self, _t: f64) -> NextFrame {
+        if self.dirty.swap(false, Ordering::SeqCst) {
+            NextFrame::Now
+        } else {
+            NextFrame::After(Duration::from_secs(2))
+        }
+    }
+}
+
+/// A transition draws at every refresh until it arrives, without building the
+/// scene again: the scene it is moving towards is already built.
+#[test]
+fn a_transition_draws_without_building() {
+    if !has_display() {
+        println!("no DISPLAY: skipped");
+        return;
+    }
+
+    let built = Arc::new(AtomicUsize::new(0));
+    let right = Arc::new(AtomicBool::new(false));
+    let dirty = Arc::new(AtomicBool::new(false));
+    let app = Sliding { built: built.clone(), right: right.clone(), dirty: dirty.clone() };
+    let options = fairlightui_baseview::Options::new(200.0, 160.0).with_frames(12);
+
+    let window = fairlightui_baseview::open(None::<&Never>, options, app).expect("window");
+    let waker = window.waker();
+    let poked = Arc::new(std::sync::Mutex::new(None));
+    let poking = std::thread::spawn({
+        let poked = poked.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(300));
+            right.store(true, Ordering::SeqCst);
+            dirty.store(true, Ordering::SeqCst);
+            *poked.lock().unwrap() = Some(Instant::now());
+            waker.request_poll();
+        }
+    });
+
+    window.run_until_closed().expect("run");
+    let closed = Instant::now();
+    poking.join().expect("poking thread");
+
+    let poked = poked.lock().unwrap().expect("poked before closing");
+    assert_eq!(built.load(Ordering::SeqCst), 2, "scenes built");
+    assert!(
+        closed - poked < Duration::from_millis(1500),
+        "the transition's frames took {:?}; were they drawn at all?",
+        closed - poked
+    );
+}
+
 /// An uninhabited window type, so `None::<&Never>` picks the unparented path.
 enum Never {}
 

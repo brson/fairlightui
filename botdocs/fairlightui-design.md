@@ -1273,9 +1273,8 @@ The display list makes most of this GPU-free.
 - **Nothing ships on it yet.** synth4's plugins still run Slint; the
   compressor is a document the viewer opens. Capability is ahead of
   deployment, and the risk of more capability is finding late that something
-  structural fails inside a host. The plugin host does not yet run an
-  `Animator`, documents are read from the source tree, and the CLAP adapter is
-  unwritten; [fairlightui-progress.md](fairlightui-progress.md) keeps the
+  structural fails inside a host. Documents are read from the source tree,
+  and the CLAP adapter is unwritten; [fairlightui-progress.md](fairlightui-progress.md) keeps the
   list.
 - **The evaluator is the wall.** A document frame is mostly evaluation, and
   the cliff is ~500 sliders. Build-only-when-changed hides it for most frames;

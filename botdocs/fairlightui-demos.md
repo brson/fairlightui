@@ -424,8 +424,11 @@ the window's thread.
 
 | | `fairlightui_view::App` | `fairlightui_baseview::PluginApp` |
 | --- | --- | --- |
-| `scene`, `apply`, `next_frame` | yes | yes |
-| `scheme`, `pointer`, `title`, `wake`, `generation` | yes | no |
+| `scene`, `apply`, `pointer`, `next_frame`, `generation` | yes | yes, the same |
+| `scheme` | yes | no: neither CLAP nor baseview reports one, so an editor draws in the one it picks |
+| `title` | yes | no: `Options::with_title`, which a parented window does not show |
+| `wake` | yes | no: an editor is woken by whatever changed its state |
+| build only on a change, `Animator`, kept glyphs | yes | yes |
 | flags | `run` parses them | `Options` |
 | window | owned, with an event loop | a child of `parent`, or its own |
 
@@ -439,11 +442,14 @@ let window = fairlightui_baseview::open(
 
 `Options::new` is in physical pixels, as a CLAP host answers
 `gui.get_size`. `with_title`, `with_scale`, `with_frames` and `with_capture`
-are the rest. The editor draws only when input produced an intent or
-`next_frame` asks; state changed on the host's side wakes it with
-`Window::request_poll`. A meter fed by the audio thread answers
+are the rest. As in the viewer, a scene is built only when input produced an
+intent or moved the hover or press, or `next_frame` asks; an expose, a
+resize, or a transition on its way, which draws at every refresh until it
+arrives, draws the scene already built. State changed on the host's side
+wakes it with `Window::request_poll`. A meter fed by the audio thread answers
 `NextFrame::After` while it moves, since waking from the audio thread is not
-safe.
+safe. A document's scheme is the editor's to set, with `Hosted::set_scheme`
+or `Document::set_scheme`.
 
 `crates/fairlightui-baseview/examples/meter.rs` hosts `meter.fui` this way;
 `just meter` opens it, `just meter --parented` nests it in another window as
