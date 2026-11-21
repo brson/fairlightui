@@ -22,7 +22,8 @@ use fairlightui_lang::{Document, Scheme, Value};
 use fairlightui_core::lighting::Lighting;
 
 use crate::inspector::{
-    self, Inspector, LAYERS, PARAMS, Source, Tab, layer_id, param_id, tab_id,
+    self, Inspector, LAYERS, PARAMS, Source, TINT, Tab, key_color_shown, layer_id, param_id, tab_id,
+    tint_id, tint_normalized,
 };
 
 /// How much larger than its own units the document is drawn at a UI scale of
@@ -81,6 +82,7 @@ struct Shown {
     tab: Tab,
     source: Source,
     rig: Lighting,
+    hue: f32,
     layers: [bool; LAYERS.len()],
     zoom: f32,
     pixels: bool,
@@ -125,20 +127,23 @@ impl Sidebar {
         self.doc.set_scheme(scheme)
     }
 
-    /// The table of rig fields, which does not change.
+    /// The table of rig sliders, which does not change: [`PARAMS`], then
+    /// [`TINT`], so a slider's index past the first is the second's.
     fn write_params(&mut self) {
+        let slider = |label: &'static str, unit: &'static str, lo: f32, hi: f32, tab: Tab| {
+            let tab = Tab::ALL.iter().position(|t| *t == tab).expect("a tab");
+            record(&[
+                ("label", Value::Str(Str::from(label))),
+                ("unit", Value::Str(Str::from(unit))),
+                ("lo", Value::num(lo)),
+                ("hi", Value::num(hi)),
+                ("tab", Value::num(tab as f32)),
+            ])
+        };
         let params: Vec<Value> = PARAMS
             .iter()
-            .map(|p| {
-                let tab = Tab::ALL.iter().position(|t| *t == p.tab).expect("a tab");
-                record(&[
-                    ("label", Value::Str(Str::from(p.label))),
-                    ("unit", Value::Str(Str::from(p.unit))),
-                    ("lo", Value::num(p.min)),
-                    ("hi", Value::num(p.max)),
-                    ("tab", Value::num(tab as f32)),
-                ])
-            })
+            .map(|p| slider(p.label, p.unit, p.min, p.max, p.tab))
+            .chain(TINT.iter().map(|(label, unit, hi)| slider(label, unit, 0.0, *hi, Tab::KeyColour)))
             .collect();
         self.doc.model.set("params", Value::List(params.into()));
     }
@@ -152,8 +157,16 @@ impl Sidebar {
         m.set("source", Value::num(if s.source == Source::Viewer { 1.0 } else { 0.0 }));
         let layers: Vec<Value> = s.layers.iter().map(|on| Value::Bool(*on)).collect();
         m.set("layers", Value::List(layers.into()));
-        let vals: Vec<Value> = PARAMS.iter().map(|p| Value::num(p.normalized(&s.rig))).collect();
+        let vals: Vec<Value> = PARAMS
+            .iter()
+            .map(|p| Value::num(p.normalized(&s.rig)))
+            .chain((0..TINT.len()).map(|i| Value::num(tint_normalized(i, &s.rig, s.hue))))
+            .collect();
         m.set("vals", Value::List(vals.into()));
+        let key = key_color_shown(&s.rig);
+        let [r, g, b, _] = key.to_srgb8();
+        m.set("key_color", Value::Colour(key));
+        m.set("key_hex", Value::Str(Str::from(format!("#{r:02x}{g:02x}{b:02x}"))));
         m.set("caption", Value::Str(Str::from(caption(&s.layers))));
         m.set("zoom", Value::Str(Str::from(format!("{:.0}%", s.zoom * 100.0))));
         m.set("pixels", Value::Bool(s.pixels));
@@ -191,6 +204,7 @@ impl Sidebar {
             tab: insp.tab,
             source: insp.source,
             rig: insp.rig,
+            hue: insp.hue,
             layers: insp.layers,
             zoom: insp.zoom,
             pixels: insp.pixels,
@@ -240,7 +254,8 @@ impl Sidebar {
         let b = self.doc.binding_of(id)?;
         if let Action::SetValue { normalized, .. } = action {
             return match (b.slot.as_str(), b.index) {
-                ("vals", Some(i)) => Some(Action::SetValue { id: param_id(i), normalized }),
+                ("vals", Some(i)) if i < PARAMS.len() => Some(Action::SetValue { id: param_id(i), normalized }),
+                ("vals", Some(i)) => Some(Action::SetValue { id: tint_id(i - PARAMS.len()), normalized }),
                 _ => None,
             };
         }

@@ -1266,6 +1266,26 @@ fn a_dark_metal_is_reported_and_a_bright_one_is_not() {
 }
 
 #[test]
+fn the_key_takes_a_colour() {
+    let rig = |src: &str| {
+        Document::parse("t.fui", format!("lighting {{ {src} }}\nscene {{ size = (10px, 10px) }}"))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert_eq!(rig("").lighting().key_color, Color::WHITE, "the prelude's key is white");
+    assert_eq!(rig("key_color = #ffc890").lighting().key_color, Color::hex(0xffc890));
+
+    // Black is no colour of light; it is reported and the key stays white,
+    // rather than going out or failing the frame.
+    let black = rig("key_color = #000000");
+    assert_eq!(black.lighting().key_color, Color::WHITE);
+    assert!(black.take_warnings().iter().any(|w| w.contains("the colour of a light")));
+
+    let number = rig("key_color = 0.5");
+    assert_eq!(number.lighting().key_color, Color::WHITE);
+    assert!(number.take_warnings().iter().any(|w| w.contains("`key_color` is a colour")));
+}
+
+#[test]
 fn normalize_rebalances_the_key_against_the_ambient() {
     // It used to be a no-op that confirmed the default, which was harmless
     // while a rig was fixed. A rig that reads the model is not fixed, and then

@@ -121,7 +121,20 @@ pub struct Lighting {
     /// `h / tan(elevation)` long. See [`Lighting::shadow_strength`].
     pub key_elevation_deg: f32,
     /// Irradiance from the key at a surface facing it squarely.
+    ///
+    /// The luminance of it, when the key has a [`Lighting::key_color`].
     pub key_intensity: f32,
+    /// The key's colour, in linear light. White for a neutral key.
+    ///
+    /// Only its chromaticity is read: the renderer takes it at unit luminance
+    /// ([`Lighting::key_tint`]), so a tint changes the colour of the light
+    /// and never how much of it there is, [`Lighting::key_intensity`] stays
+    /// the brightness, and a normalized rig still returns a grey surface's
+    /// albedo. Alpha is ignored.
+    ///
+    /// The ambient and the studio stay neutral, so a warm key gives warm
+    /// lit faces and highlights over cooler shadows.
+    pub key_color: Color,
     /// How large the key is, as the angle it subtends seen from the scene, in
     /// degrees.
     ///
@@ -260,6 +273,7 @@ impl Lighting {
         key_azimuth_deg: -15.0,
         key_elevation_deg: 55.0,
         key_intensity: 1.0498662,
+        key_color: Color::WHITE,
         key_softness_deg: 30.0,
         shadow_strength: 0.4,
         ambient: 0.14,
@@ -279,10 +293,27 @@ impl Lighting {
 
     /// Irradiance reaching a flat surface in the UI plane.
     ///
-    /// The key contributes by the sine of its elevation, since a surface in
+    /// Its luminance, for a tinted key, since [`Lighting::key_tint`] has a
+    /// luminance of one. The key contributes by the sine of its elevation, since a surface in
     /// the plane faces the viewer and the key is tilted away from that.
     pub fn flat_irradiance(&self) -> f32 {
         self.key_intensity * self.key_elevation_deg.to_radians().sin() + self.ambient
+    }
+
+    /// The key's colour at unit luminance, linear RGB.
+    ///
+    /// What the key's irradiance is multiplied by, channel by channel.
+    ///
+    /// Panics if [`Lighting::key_color`] has no luminance or a negative
+    /// channel, which is not a colour of light.
+    pub fn key_tint(&self) -> [f32; 3] {
+        let c = self.key_color;
+        let y = c.luminance();
+        assert!(
+            y > 0.0 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0,
+            "the key's colour is not a light: {c:?}"
+        );
+        [c.r / y, c.g / y, c.b / y]
     }
 
     /// Unit vector toward the key, in UI coordinates where x is right, y is
@@ -366,6 +397,21 @@ pub fn is_plausible_pairing(base: Color, material: &Material) -> bool {
 /// reflected term rather than replacing it, so a dark window with a lamp
 /// behind it is one surface rather than two.
 pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &Lighting) -> Color {
+    // Every term is linear in the key's intensity, and the tint scales only
+    // the key, so each channel is the surface under a white key of that
+    // channel's strength.
+    let tint = light.key_tint();
+    let emission = [emission.r, emission.g, emission.b];
+    let channel = |i: usize| {
+        let light = Lighting { key_intensity: light.key_intensity * tint[i], ..*light };
+        shade_flat_channel(i, albedo, material, emission[i], &light)
+    };
+    Color { r: channel(0), g: channel(1), b: channel(2), a: albedo.a }
+}
+
+/// Channel `i` of [`shade_flat`], under a white key.
+fn shade_flat_channel(i: usize, albedo: Color, material: &Material, light_made: f32, light: &Lighting) -> f32 {
+    let c = [albedo.r, albedo.g, albedo.b][i];
     let rough = material.roughness.clamp(0.02, 1.0);
     let metal = material.metallic;
     let key = flat_key(material, light);
@@ -380,35 +426,29 @@ pub fn shade_flat(albedo: Color, material: &Material, emission: Color, light: &L
     let under = 1.0 - CLEARCOAT_F0 * coat;
     let coated = coat * flat_coat(material.clearcoat_roughness, light);
     // The sheen sits over everything, coat included, as OpenPBR's fuzz does:
-    // the fibres are the outermost thing light meets.
+    // the fibres are the outermost thing light meets. Its tint is the whole
+    // albedo's, since the fibres' colour is the surface's and not the
+    // channel's.
     let sheen = material.sheen.clamp(0.0, 1.0);
     let sheen_rough = material.sheen_roughness;
-    let tint = sheen_tint(albedo);
+    let tints = sheen_tint(albedo);
+    let tint = tints[i];
     let sheen_e = sheen_albedo(sheen_rough, 1.0);
-    let fuzz_under = 1.0 - sheen * tint[0].max(tint[1]).max(tint[2]) * sheen_e;
+    let fuzz_under = 1.0 - sheen * tints[0].max(tints[1]).max(tints[2]) * sheen_e;
     let fuzz = sheen * flat_sheen(sheen_rough, light);
-    let e = light.exposure;
-    // Per channel, because a metal's reflectance is its colour, and the
+    // Blended between dielectric and metal rather than chosen, as the
+    // renderer blends it: a metal's reflectance is its colour, and the
     // Fresnel, the studio's split sum and the energy compensation all take
-    // the reflectance rather than a scale on it. Blended between dielectric
-    // and metal rather than chosen, as the renderer blends it.
-    let channel = |c: f32, light_made: f32, tint: f32| {
-        let f0 = material.f0() * (1.0 - metal) + c * metal;
-        let comp = energy_compensation(f0, rough, 1.0);
-        let spec = key.lobe * (f0 + (1.0 - f0) * key.weight) * comp;
-        let env = (f0 * scale + bias) * seen * comp;
-        // The rendering equation's two terms, added rather than chosen
-        // between. Emission is not scaled by the material or the rig -- a
-        // lamp in a crease is still a lamp -- but it does take the exposure,
-        // because that is the camera rather than the scene.
-        (((c * gain + spec + env) * under + coated) * fuzz_under + fuzz * tint + light_made) * e
-    };
-    Color {
-        r: channel(albedo.r, emission.r, tint[0]),
-        g: channel(albedo.g, emission.g, tint[1]),
-        b: channel(albedo.b, emission.b, tint[2]),
-        a: albedo.a,
-    }
+    // the reflectance rather than a scale on it.
+    let f0 = material.f0() * (1.0 - metal) + c * metal;
+    let comp = energy_compensation(f0, rough, 1.0);
+    let spec = key.lobe * (f0 + (1.0 - f0) * key.weight) * comp;
+    let env = (f0 * scale + bias) * seen * comp;
+    // The rendering equation's two terms, added rather than chosen between.
+    // Emission is not scaled by the material or the rig -- a lamp in a crease
+    // is still a lamp -- but it does take the exposure, because that is the
+    // camera rather than the scene.
+    (((c * gain + spec + env) * under + coated) * fuzz_under + fuzz * tint + light_made) * light.exposure
 }
 
 /// What the studio returns along the reflected direction `r`, in multiples of
@@ -972,6 +1012,42 @@ mod tests {
         let n = l.normalized();
         assert!(close(n.flat_irradiance(), 1.0));
         assert!(close(l.key_intensity / l.ambient, n.key_intensity / n.ambient));
+    }
+
+    #[test]
+    fn a_tinted_key_changes_the_colour_of_the_light_and_not_its_amount() {
+        let warm = Lighting { key_color: Color::hex(0xffc890), ..Lighting::STUDIO };
+        let t = warm.key_tint();
+        assert!(close(0.2126 * t[0] + 0.7152 * t[1] + 0.0722 * t[2], 1.0), "{t:?}");
+        // Brightness is the intensity's alone, so any scale of a colour is
+        // the same key.
+        let doubled = Lighting { key_color: Color::hex(0xffc890).scale(2.0), ..Lighting::STUDIO };
+        assert_eq!(doubled.key_tint().map(|c| (c * 1e4).round()), t.map(|c| (c * 1e4).round()));
+
+        let grey = Color::linear(0.35, 0.35, 0.35, 1.0);
+        let m = Material::default();
+        let white = shade_flat(grey, &m, Color::BLACK, &Lighting::STUDIO);
+        let lit = shade_flat(grey, &m, Color::BLACK, &warm);
+        assert!(lit.r > white.r && lit.b < white.b, "a warm key did not warm a grey: {lit:?}");
+        // The ambient is neutral and the key is at unit luminance, so a grey
+        // surface keeps its luminance.
+        assert!((lit.luminance() - white.luminance()).abs() < 1e-3, "{lit:?} against {white:?}");
+    }
+
+    #[test]
+    fn a_tint_reaches_only_the_key() {
+        // With the key out, its colour has nothing to colour.
+        let dark = Lighting { key_intensity: 0.0, ..Lighting::STUDIO };
+        let tinted = Lighting { key_color: Color::hex(0x4080ff), ..dark };
+        let a = Color::linear(0.4, 0.3, 0.2, 1.0);
+        let m = Material { clearcoat: 1.0, sheen: 0.5, ..Material::default() };
+        assert_eq!(shade_flat(a, &m, Color::BLACK, &dark), shade_flat(a, &m, Color::BLACK, &tinted));
+    }
+
+    #[test]
+    #[should_panic(expected = "not a light")]
+    fn a_black_key_has_no_tint() {
+        Lighting { key_color: Color::BLACK, ..Lighting::STUDIO }.key_tint();
     }
 
     #[test]

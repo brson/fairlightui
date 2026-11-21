@@ -36,6 +36,8 @@ pub enum Tab {
     #[default]
     Shading,
     Key,
+    /// The key's hue and saturation: [`TINT`].
+    KeyColour,
     FillTone,
     Occlusion,
     /// What every surface reflects besides the key.
@@ -43,12 +45,14 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Shading, Tab::Key, Tab::FillTone, Tab::Occlusion, Tab::Studio];
+    pub const ALL: [Tab; 6] =
+        [Tab::Shading, Tab::Key, Tab::KeyColour, Tab::FillTone, Tab::Occlusion, Tab::Studio];
 
     pub fn name(self) -> &'static str {
         match self {
             Tab::Shading => "SHADING",
             Tab::Key => "KEY",
+            Tab::KeyColour => "KEY COLOUR",
             Tab::FillTone => "FILL & TONE",
             Tab::Occlusion => "OCCLUSION & BLOOM",
             Tab::Studio => "STUDIO",
@@ -324,6 +328,80 @@ impl Param {
     }
 }
 
+/// The sliders on the key's colour, which is one field of the rig and two
+/// controls: its hue in degrees and its saturation, 0 to 1, on a page of
+/// their own with a swatch of the light they make.
+///
+/// Hue and saturation rather than a temperature, because a temperature
+/// cannot say every colour a document can, and a slider that rewrote a
+/// scene's key to the nearest one it could would lose it.
+pub const TINT: [(&str, &str, f32); 2] = [("HUE", "deg", 360.0), ("SAT", "", 1.0)];
+
+/// The hue the sidebar starts from: what a white key turns as its saturation
+/// is raised, before any hue has been dialled. Warm, as a key usually is.
+pub const DEFAULT_HUE: f32 = 30.0;
+
+/// A colour's hue in degrees, or `None` if it is grey, and its saturation.
+///
+/// HSV at full value, taken in linear light so that [`from_hue_sat`] is its
+/// exact inverse. The brightness is dropped, which the renderer does too.
+pub fn hue_sat(c: Color) -> (Option<f32>, f32) {
+    let max = c.r.max(c.g).max(c.b);
+    let min = c.r.min(c.g).min(c.b);
+    let sat = if max > 0.0 { 1.0 - min / max } else { 0.0 };
+    if sat < 1e-4 {
+        return (None, sat);
+    }
+    let d = max - min;
+    let h = if max == c.r {
+        ((c.g - c.b) / d).rem_euclid(6.0)
+    } else if max == c.g {
+        (c.b - c.r) / d + 2.0
+    } else {
+        (c.r - c.g) / d + 4.0
+    };
+    (Some(h * 60.0), sat)
+}
+
+/// The colour at `hue` degrees and saturation `sat`, at full value.
+pub fn from_hue_sat(hue: f32, sat: f32) -> Color {
+    let h = hue.rem_euclid(360.0) / 60.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    let sat = sat.clamp(0.0, 1.0);
+    let ch = |p: f32| 1.0 - sat * (1.0 - p);
+    Color::linear(ch(r), ch(g), ch(b), 1.0)
+}
+
+/// The key's hue as the HUE slider shows it: the colour's own, or for a grey
+/// key, which has none, `remembered`.
+pub fn key_hue(rig: &Lighting, remembered: f32) -> f32 {
+    hue_sat(rig.key_color).0.unwrap_or(remembered)
+}
+
+/// Where [`TINT`]'s slider `i` sits, 0 to 1.
+pub fn tint_normalized(i: usize, rig: &Lighting, remembered: f32) -> f32 {
+    match i {
+        0 => key_hue(rig, remembered) / TINT[0].2,
+        1 => hue_sat(rig.key_color).1,
+        _ => unreachable!("there are two tint sliders"),
+    }
+}
+
+/// The key's colour at its brightest channel's full scale, which is the same
+/// light, since only its hue is read, and always fits in a hex literal.
+pub fn key_color_shown(rig: &Lighting) -> Color {
+    let c = rig.key_color;
+    c.scale(1.0 / c.r.max(c.g).max(c.b))
+}
+
 /// `rig` with the layers marked off in `layers` zeroed.
 ///
 /// Zero rather than a flag beside it, because every one of these is already a
@@ -359,6 +437,9 @@ pub struct RigFlags {
     /// An index into [`PARAMS`] and the value asked for, in order given, so a
     /// field named twice takes the last spelling as a shell would.
     fields: Vec<(usize, f32)>,
+    /// The key's colour, which is not one of [`PARAMS`] because it is not a
+    /// number.
+    key_color: Option<Color>,
 }
 
 impl RigFlags {
@@ -393,6 +474,15 @@ impl RigFlags {
                 continue;
             };
             let name = name.trim();
+            if name == "key_color" {
+                let hex = value.trim().strip_prefix('#').filter(|h| h.len() == 6);
+                match hex.and_then(|h| u32::from_str_radix(h, 16).ok()) {
+                    Some(0) => say.push("--rig: key_color #000000 is no light; ignoring it".to_string()),
+                    Some(v) => out.key_color = Some(Color::hex(v)),
+                    None => say.push(format!("--rig: key_color wants #rrggbb; got {:?}", value.trim())),
+                }
+                continue;
+            }
             let Some(i) = PARAMS.iter().position(|p| p.name == name) else {
                 say.push(format!("--rig: no rig field named {name:?}"));
                 continue;
@@ -420,12 +510,15 @@ impl RigFlags {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.layers.is_none() && self.fields.is_empty()
+        self.layers.is_none() && self.fields.is_empty() && self.key_color.is_none()
     }
 
     /// `rig` with the named fields written and the switched layers zeroed.
     pub fn applied(&self, rig: Lighting) -> Lighting {
         let mut out = rig;
+        if let Some(c) = self.key_color {
+            out.key_color = c;
+        }
         for (i, v) in &self.fields {
             (PARAMS[*i].set)(&mut out, *v);
         }
@@ -471,6 +564,10 @@ pub fn param_id(i: usize) -> Id {
     Id::new("fl.param").indexed(i)
 }
 
+pub fn tint_id(i: usize) -> Id {
+    Id::new("fl.tint").indexed(i)
+}
+
 pub const SOURCE_SCENE: Id = Id::new("fl.source.scene");
 pub const SOURCE_VIEWER: Id = Id::new("fl.source.viewer");
 pub const ALL_ON: Id = Id::new("fl.layers.on");
@@ -500,6 +597,9 @@ pub struct Inspector {
     pub rig: Lighting,
     /// One flag per entry in [`LAYERS`].
     pub layers: [bool; LAYERS.len()],
+    /// The last hue dialled, which is what HUE shows and SAT turns while the
+    /// key is grey and has none of its own. See [`key_hue`].
+    pub hue: f32,
     /// Scene pixels per logical pixel. Not a fit: the window no longer
     /// decides this.
     pub zoom: f32,
@@ -536,6 +636,7 @@ impl Default for Inspector {
             source: Source::default(),
             rig: Lighting::STUDIO,
             layers: [true; LAYERS.len()],
+            hue: DEFAULT_HUE,
             zoom: 1.0,
             pan: Point::new(0.0, 0.0),
             pixels: false,
@@ -650,10 +751,29 @@ impl Inspector {
                     self.source = Source::Viewer;
                     PARAMS[i].apply(&mut self.rig, normalized);
                 }
+                if let Some(i) = (0..TINT.len()).find(|i| tint_id(*i) == id) {
+                    self.source = Source::Viewer;
+                    self.set_tint(i, normalized);
+                }
             }
             _ => {}
         }
         None
+    }
+
+    /// Write [`TINT`]'s slider `i` at a normalized position.
+    ///
+    /// The hue is remembered either way, so taking the saturation to zero and
+    /// back finds the colour it left.
+    fn set_tint(&mut self, i: usize, normalized: f32) {
+        let normalized = normalized.clamp(0.0, 1.0);
+        let (hue, sat) = match i {
+            0 => (normalized * TINT[0].2, hue_sat(self.rig.key_color).1),
+            1 => (key_hue(&self.rig, self.hue), normalized),
+            _ => unreachable!("there are two tint sliders"),
+        };
+        self.hue = hue;
+        self.rig.key_color = from_hue_sat(hue, sat);
     }
 
     fn activate(&mut self, id: Id, natural: Size, canvas: Rect) -> Option<String> {
@@ -760,6 +880,9 @@ impl Inspector {
             };
             s.push_str(&format!("    {} = {}{}\n", p.name, round(v), unit));
         }
+        // Two sliders rather than one, so written after the table.
+        let [r, g, b, _] = key_color_shown(&self.rig).to_srgb8();
+        s.push_str(&format!("    key_color = #{r:02x}{g:02x}{b:02x}\n"));
         s.push_str("}\n");
         s
     }
@@ -789,6 +912,8 @@ mod tests {
             .map(|p| p.name.name())
             // Not a field of the rig: a one-shot rebalance, and a button.
             .filter(|n| *n != "normalize")
+            // Not a number, so not one slider: it is `TINT`'s two.
+            .filter(|n| *n != "key_color")
             .collect();
         assert_eq!(ours, theirs);
     }
@@ -800,6 +925,8 @@ mod tests {
             match tab {
                 // The switches live there instead.
                 Tab::Shading => assert_eq!(n, 0),
+                // `TINT`'s sliders do.
+                Tab::KeyColour => assert_eq!(n, 0),
                 _ => assert!(n > 0, "{} has no controls", tab.name()),
             }
         }
@@ -961,6 +1088,48 @@ mod tests {
         assert!(text.contains("key_azimuth = -15deg"), "{text}");
         assert!(text.contains("bloom_radius = 4px"), "{text}");
         assert!(text.contains("exposure = 1\n"), "{text}");
+        assert!(text.contains("key_color = #ffffff\n"), "{text}");
+    }
+
+    #[test]
+    fn hue_and_saturation_are_a_colours_exact_inverse() {
+        for (h, sat) in [(0.0, 1.0), (30.0, 0.25), (130.0, 0.6), (210.0, 0.05), (300.0, 0.9), (359.0, 0.5)] {
+            let (back_h, back_sat) = hue_sat(from_hue_sat(h, sat));
+            assert!((back_h.expect("a hue") - h).abs() < 1e-3, "{h} came back as {back_h:?}");
+            assert!((back_sat - sat).abs() < 1e-5, "{sat} came back as {back_sat}");
+        }
+        assert_eq!(hue_sat(Color::WHITE), (None, 0.0));
+        // The brightness is not a coordinate.
+        let c = from_hue_sat(200.0, 0.4);
+        assert_eq!(hue_sat(c.scale(3.0)).1, hue_sat(c).1);
+    }
+
+    #[test]
+    fn saturating_a_white_key_warms_it_and_the_hue_survives_going_grey() {
+        let mut i = Inspector::default();
+        let set = |i: &mut Inspector, k: usize, v: f32| {
+            let _ = i.apply(Action::SetValue { id: tint_id(k), normalized: v }, Size::new(1.0, 1.0), Rect::new(0.0, 0.0, 1.0, 1.0));
+        };
+        set(&mut i, 1, 0.3);
+        assert_eq!(i.source, Source::Viewer, "a tint slider adopts the rig as any slider does");
+        let c = i.rig.key_color;
+        assert!(c.r > c.g && c.g > c.b, "a white key saturated was not warm: {c:?}");
+
+        set(&mut i, 0, 200.0 / 360.0);
+        set(&mut i, 1, 0.0);
+        assert_eq!(i.rig.key_color, Color::WHITE);
+        assert!((tint_normalized(0, &i.rig, i.hue) - 200.0 / 360.0).abs() < 1e-5, "HUE snapped back on a grey key");
+        set(&mut i, 1, 0.5);
+        let (h, _) = hue_sat(i.rig.key_color);
+        assert!((h.expect("a hue") - 200.0).abs() < 1e-2, "{h:?}");
+    }
+
+    #[test]
+    fn a_printed_key_colour_is_the_same_light() {
+        let mut i = Inspector::default();
+        let warm = Color::hex(0xffc890);
+        i.observe(Lighting { key_color: warm.scale(3.0), ..Lighting::STUDIO });
+        assert!(i.print().contains("key_color = #ffc890\n"), "{}", i.print());
     }
 
     /// The canvas the demo opens with, for the controls that need one.
@@ -1032,7 +1201,7 @@ mod tests {
     #[test]
     fn the_buttons_do_what_they_say() {
         let mut i = Inspector::default();
-        press(&mut i, tab_id(2));
+        press(&mut i, tab_id(Tab::ALL.iter().position(|t| *t == Tab::FillTone).expect("a tab")));
         assert_eq!(i.tab, Tab::FillTone);
         press(&mut i, layer_id(0));
         assert!(!i.layers[0]);
@@ -1183,7 +1352,12 @@ mod tests {
         // The other direction, and the reason the two share `PARAMS`: a block
         // pasted into `--rig` as name=value pairs is the same rig.
         let i = Inspector {
-            rig: Lighting { key_elevation_deg: 12.0, bloom_strength: 0.4, ..Lighting::STUDIO },
+            rig: Lighting {
+                key_elevation_deg: 12.0,
+                bloom_strength: 0.4,
+                key_color: Color::hex(0xffc890),
+                ..Lighting::STUDIO
+            },
             ..Inspector::default()
         };
         let pairs: Vec<String> = i
@@ -1198,6 +1372,7 @@ mod tests {
             let (want, got) = ((p.get)(&i.rig), (p.get)(&back));
             assert!((want - got).abs() < 1e-3, "{} came back as {got}", p.name);
         }
+        assert_eq!(back.key_color, i.rig.key_color);
     }
 
     #[test]

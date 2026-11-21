@@ -13,6 +13,7 @@
 //! the schema can no longer disagree about a name without failing to compile.
 
 use crate::unit::Unit;
+use fairlightui_core::color::Color;
 
 /// Every property name the language has, as one closed set.
 ///
@@ -86,6 +87,7 @@ props! {
     Id = "id",
     Justify = "justify",
     KeyAzimuth = "key_azimuth",
+    KeyColor = "key_color",
     KeyElevation = "key_elevation",
     KeyIntensity = "key_intensity",
     KeySoftness = "key_softness",
@@ -252,6 +254,7 @@ pub enum Default_ {
     /// degrees and its arithmetic is radians.
     Angle(f32, Unit),
     Bool(bool),
+    Colour(Color),
     Str(&'static str),
     /// A name from the property's own set.
     Name(&'static str),
@@ -515,6 +518,7 @@ pub const LIGHTING: &[PropSpec] = &[
     prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-15.0, Unit::Deg)),
     prop(Prop::KeyElevation, Want::Angle, Default_::Angle(55.0, Unit::Deg)),
     prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0498662)),
+    prop(Prop::KeyColor, Want::Colour, Default_::Colour(Color::WHITE)),
     prop(Prop::KeySoftness, Want::Angle, Default_::Angle(30.0, Unit::Deg)),
     prop(Prop::ShadowStrength, Want::Ratio, Default_::Ratio(0.4)),
     prop(Prop::Ambient, Want::Ratio, Default_::Ratio(0.14)),
@@ -946,7 +950,7 @@ mod tests {
     #[test]
     fn the_rig_and_a_material_declare_their_fields() {
         let rig: Vec<&str> = LIGHTING.iter().map(|p| p.name.name()).collect();
-        assert_eq!(rig.len(), 19);
+        assert_eq!(rig.len(), 20);
         assert_eq!(rig[0], "key_azimuth");
         assert_eq!(rig[rig.len() - 1], "normalize");
 
@@ -1123,6 +1127,8 @@ mod tests {
         assert_eq!(of("key_azimuth"), studio.key_azimuth_deg);
         assert_eq!(of("key_elevation"), studio.key_elevation_deg);
         assert_eq!(of("key_intensity"), studio.key_intensity);
+        let colour = LIGHTING.iter().find(|p| p.name == Prop::KeyColor).map(|p| p.default);
+        assert_eq!(colour, Some(Default_::Colour(studio.key_color)));
         assert_eq!(of("key_softness"), studio.key_softness_deg);
         assert_eq!(of("shadow_strength"), studio.shadow_strength);
         assert_eq!(of("ambient"), studio.ambient);

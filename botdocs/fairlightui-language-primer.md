@@ -723,6 +723,7 @@ line were not there.
 | `key_azimuth` | `-15deg` | clockwise from the top; 0 lights from above, 90 from the right |
 | `key_elevation` | `55deg` | 90 is head-on and flattens every bevel; low angles rake |
 | `key_intensity` | `1.0498662` | irradiance from the key at a surface facing it squarely |
+| `key_color` | `#ffffff` | the key's colour; only its hue is read, at unit luminance, so `key_intensity` stays the brightness and a grey surface keeps its luminance; the ambient and studio stay neutral, so a warm key gives warm lit faces over neutral shadows |
 | `key_softness` | `30deg` | the angle the key subtends; a shadow's edge blurs in proportion to its distance from what casts it, and a glossy surface shows the key as a disc this wide, dimmer the larger it is; 0 is a hard-edged shadow and a key the size of the sun |
 | `shadow_strength` | `0.4` | how dark the key's shadows are, 0 to 1; 0 turns them off and 1 leaves a shadow only the ambient |
 | `ambient` | `0.14` | uniform from every direction, so a surface facing away is not black; also the brightness of the studio every surface reflects, a sweep on the key's side, a floor opposite and a card behind the camera |

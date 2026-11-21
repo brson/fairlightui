@@ -24,6 +24,7 @@ const RIG: Lighting = Lighting {
     key_azimuth_deg: -25.0,
     key_elevation_deg: 55.0,
     key_intensity: 1.0509038,
+    key_color: Color::WHITE,
     key_softness_deg: 4.0,
     shadow_strength: 0.7,
     ambient: 0.14,
@@ -398,6 +399,49 @@ fn the_cpu_preview_predicts_the_gpu() {
                 cpu[2],
                 img.hex(W / 2, H / 2)
             );
+        }
+    });
+}
+
+#[test]
+fn the_cpu_preview_predicts_the_gpu_under_a_tinted_key() {
+    // The key's colour multiplies its share of every term, diffuse,
+    // specular, coat and sheen, and none of the ambient's. A metal takes it
+    // through its specular alone, and a coat through its own lobe.
+    gpu_test!(r, {
+        let mats = materials();
+        let mut sheened = mats.clone();
+        let velvet = sheened.push(Material { name: "velvet".into(), sheen: 1.0, sheen_roughness: 0.4, ..Default::default() });
+        for key in [0xffc890u32, 0x80b0ff] {
+            let rig = Lighting { key_color: Color::hex(key), bloom_strength: 0.0, ..RIG };
+            for (id, table) in [(MaterialId::DEFAULT, &mats), (SATIN, &mats), (COATED_PAINT, &mats), (velvet, &sheened)] {
+                let a = Color::hex(0x8a7a6a);
+                let cpu = OutputTransform::Sdr.apply(shade_flat(a, table.get(id), Color::BLACK, &rig)).to_srgb8();
+                let empty = Default::default();
+                let img = r.render_to_image(
+                    &Frame {
+                        display: &one_rect(Finish::new(a).with_material(id), Relief::FLAT),
+                        materials: table,
+                        lighting: rig,
+                        transform: OutputTransform::Sdr,
+                        white_scale: 1.0,
+                        gamma: 1.0,
+                        glyphs: &empty,
+                    },
+                    W,
+                    H,
+                );
+                let gpu = img.pixel(W / 2, H / 2);
+                assert!(
+                    diff(cpu, gpu) <= 1,
+                    "key #{key:06x}, {id:?}: preview says {cpu:?}, renderer says {gpu:?}"
+                );
+            }
+            let plain = OutputTransform::Sdr
+                .apply(shade_flat(Color::hex(0x8a7a6a), mats.get(MaterialId::DEFAULT), Color::BLACK, &RIG))
+                .to_srgb8();
+            let tinted = shot_lit(&mut r, &one_rect(Color::hex(0x8a7a6a), Relief::FLAT), rig).pixel(W / 2, H / 2);
+            assert!(diff(plain, tinted) > 4, "key #{key:06x} changed nothing: {plain:?} {tinted:?}");
         }
     });
 }

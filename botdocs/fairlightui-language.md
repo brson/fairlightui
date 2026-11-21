@@ -725,6 +725,7 @@ lighting {
 | `key_azimuth` | an angle | `-15deg` |
 | `key_elevation` | an angle | `55deg` |
 | `key_intensity` | a bare number | `1.0498662` |
+| `key_color` | a colour with some light in it | `#ffffff` |
 | `key_softness` | an angle | `30deg` |
 | `shadow_strength` | a bare number | `0.4` |
 | `ambient` | a bare number | `0.14` |
@@ -741,6 +742,13 @@ lighting {
 | `studio_card` | a bare number | `1` |
 | `studio_horizon` | an angle | `12deg` |
 | `normalize` | a flag | absent |
+
+`key_color` tints the key and nothing else. Only its hue is read: the
+renderer takes it at unit luminance, so `#ffc890` and `#ffc890 * 3` are the
+same key, its brightness is `key_intensity`'s, and a normalized rig still
+returns a grey surface's albedo as its luminance. The ambient and the studio
+stay neutral. Black, or a negative channel, is no light, and is reported and
+left at the default.
 
 The four `studio_` fields are what every surface reflects besides the key: a
 bright sweep on the key's side, a floor on the other across a horizon tilted

@@ -25,15 +25,19 @@ model {
   // The window's height, in this file's units. The sidebar is never shorter
   // than its contents, so a short window clips the page instead.
   h = 0
-  // Which page: 0 shading, 1 key, 2 fill and tone, 3 occlusion and bloom,
-  // 4 the studio.
+  // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
+  // 4 occlusion and bloom, 5 the studio.
   tab = 0
   // 0 while the rig follows the scene's, 1 once the sliders have adopted it.
   source = 0
   layers = [true, true, true, true, true, true]
-  // Every rig field: its slider, by index into `params`, at 0 to 1.
+  // Every rig slider, by index into `params`, at 0 to 1: one per numeric
+  // field, then the key colour's hue and saturation.
   params = [{ label = "AZIMUTH", unit = "deg", lo = -180, hi = 180, tab = 1 }]
   vals = [0.5]
+  // The key's colour at full brightness, and as a hex literal.
+  key_color = #ffffff
+  key_hex = "#ffffff"
   // What the shading page says is missing.
   caption = "switch a layer off to see what it was doing"
   zoom = "100%"
@@ -53,9 +57,9 @@ let row = 18.2px
 let label = 7px
 let tabs_h = 3 * row + 4 * tight
 let slider_h = 23px
-let tabs = ["SHADING", "KEY", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
-// The pages, two to a row and the last alone.
-let tab_rows = [[0, 1], [2, 3], [4]]
+let tabs = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
+// The pages, two to a row.
+let tab_rows = [[0, 1], [2, 3], [4, 5]]
 let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
 
 // The shortest the contents fit in: the occlusion page is the tallest, at
@@ -149,7 +153,29 @@ scene {
                 }
               }
             }
+            // The light the hue and saturation make, since the sidebar is
+            // lit by its own rig and cannot show it any other way. Emissive,
+            // because it is a light rather than a paint.
             if model.tab == 2 {
+              row {
+                h = row; gap = tight; align = stretch
+
+                text {
+                  content = "COLOUR"; size = label; weight = 700; tracking = 0.8px; valign = center
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                stack { grow = 1 }
+                text {
+                  content = model.key_hex; size = label; valign = center
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                stack {
+                  w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
+                  finish = { albedo = #000000, emission = model.key_color }
+                }
+              }
+            }
+            if model.tab == 3 {
               row {
                 h = row; gap = tight; align = stretch
 

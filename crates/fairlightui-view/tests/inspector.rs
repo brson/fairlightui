@@ -378,6 +378,48 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
 }
 
 #[test]
+fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
+    let size = Size::new(W as f32, H as f32);
+    let mut insp = Inspector { tab: Tab::KeyColour, ..Inspector::default() };
+    let at = centre_of(&insp, "SAT", size);
+    let mut ui = Ui::new();
+    let canvas = insp.canvas(size);
+    let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    let swatch = |sidebar: &mut Sidebar, insp: &Inspector| {
+        let (chrome, _) = sidebar.scene(insp, size, &mut bundled::shaper());
+        let hex = chrome
+            .display
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                fairlightui_core::display::Cmd::Text { spec, .. } => Some(spec.text.to_string()),
+                _ => None,
+            })
+            .find(|t| t.starts_with('#'));
+        hex.expect("the key page shows its colour")
+    };
+    assert_eq!(swatch(&mut sidebar, &insp), "#ffffff");
+    for ev in [
+        Event::down(at, 0.0),
+        Event::moved(Point::new(at.x + 40.0, at.y), 0.1),
+        Event::up(Point::new(at.x + 40.0, at.y), 0.2),
+    ] {
+        let (chrome, fit) = sidebar.scene(&insp, size, &mut bundled::shaper());
+        ui.set_fit(fit);
+        for action in ui.event(ev, &chrome.display) {
+            if let Some(action) = sidebar.intent(action) {
+                assert!(insp.apply(action, natural, canvas).is_none());
+            }
+        }
+    }
+    let c = insp.rig.key_color;
+    assert_eq!(insp.source, Source::Viewer);
+    assert!(c.r > c.b, "dragging SAT right should warm a white key, got {c:?}");
+    assert_ne!(swatch(&mut sidebar, &insp), "#ffffff", "the swatch did not follow");
+}
+
+#[test]
 fn print_reaches_the_host_through_the_click_that_asked_for_it() {
     let size = Size::new(W as f32, H as f32);
     let mut insp = Inspector::default();

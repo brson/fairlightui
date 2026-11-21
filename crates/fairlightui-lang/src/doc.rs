@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::path::{Path, PathBuf};
 
 use fairlightui_core::build::Builder;
+use fairlightui_core::color::Color;
 use fairlightui_core::display;
 use fairlightui_core::geom::Size;
 use fairlightui_core::layout;
@@ -584,7 +585,7 @@ impl Document {
 
     /// The fields module `module`'s `lighting` block sets, and whether it
     /// asks to normalize.
-    fn rig_fields(&self, module: usize, env: &Env<'_>) -> (Vec<(Prop, f32)>, bool) {
+    fn rig_fields(&self, module: usize, env: &Env<'_>) -> (Vec<(Prop, RigValue)>, bool) {
         let mut fields = Vec::new();
         let mut normalize = false;
         for p in &self.view(module).lighting {
@@ -619,7 +620,7 @@ impl Document {
                 }
                 continue;
             }
-            match rig_number(spec.want, &v, spec.name, p.value.span) {
+            match rig_value(spec.want, &v, spec.name, p.value.span) {
                 Ok(x) => fields.push((spec.name, x)),
                 Err(d) => self.damaged(d, "leaving this field at its default"),
             }
@@ -1467,8 +1468,23 @@ pub(crate) fn unknown_theme_entry(p: &ast::Prop, names: &[String]) -> Diag {
         .note(format!("a theme block replaces the prelude's entries; available: {}", names.join(" ")))
 }
 
+/// A rig field's value, read.
+#[derive(Clone, Copy)]
+enum RigValue {
+    Num(f32),
+    Colour(Color),
+}
+
 /// Write one field of the rig, by the name a `lighting` block gives it.
-fn set_rig_field(rig: &mut Lighting, prop: Prop, x: f32) {
+fn set_rig_field(rig: &mut Lighting, prop: Prop, v: RigValue) {
+    let x = match (prop, v) {
+        (Prop::KeyColor, RigValue::Colour(c)) => {
+            rig.key_color = c;
+            return;
+        }
+        (_, RigValue::Num(x)) => x,
+        (prop, RigValue::Colour(_)) => unreachable!("`{prop}` was read as a colour"),
+    };
     match prop {
         Prop::KeyAzimuth => rig.key_azimuth_deg = x,
         Prop::KeyElevation => rig.key_elevation_deg = x,
@@ -2013,22 +2029,39 @@ fn action_id(action: Action) -> Id {
 /// holds; the sentences are `props`'s and `check::satisfies`'s, so that the
 /// same mistake written in a `lighting` block and in an element reads the same
 /// and is counted once.
-fn rig_number(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<f32, Diag> {
+fn rig_value(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<RigValue, Diag> {
     let described = v.described();
     let no = |wanted: &str| {
         Err(Diag::new(span, format!("`{name}` is {wanted}, and this is {described}"))
             .about(described.clone()))
     };
     match (want, v) {
-        (schema::Want::Ratio, Value::Num(x, Unit::None)) => Ok(*x),
+        (schema::Want::Ratio, Value::Num(x, Unit::None)) => Ok(RigValue::Num(*x)),
         (schema::Want::Ratio, _) => no("a number with no unit"),
         (schema::Want::Angle, Value::Num(x, u)) if u.is_angle() => {
-            Ok(u.to_degrees(*x))
+            Ok(RigValue::Num(u.to_degrees(*x)))
         }
         (schema::Want::Angle, _) => no("an angle"),
-        (schema::Want::Length, Value::Num(x, Unit::Px)) => Ok(*x),
+        (schema::Want::Length, Value::Num(x, Unit::Px)) => Ok(RigValue::Num(*x)),
         (schema::Want::Length, _) => no("a length"),
+        // The key's colour is read for its chromaticity alone, which black
+        // and negative light do not have.
+        (schema::Want::Colour, Value::Colour(c)) => match c.luminance() > 0.0 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0 {
+            true => Ok(RigValue::Colour(*c)),
+            false => Err(Diag::new(span, format!("`{name}` is the colour of a light, and this has none"))
+                .about("no light")
+                .note("only the hue is read; the brightness is `key_intensity`")),
+        },
+        (schema::Want::Colour, _) => no("a colour"),
         (other, _) => unreachable!("a rig field wants {other:?}"),
+    }
+}
+
+/// [`rig_value`] for a field that is a number, as every material field is.
+fn rig_number(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<f32, Diag> {
+    match rig_value(want, v, name, span)? {
+        RigValue::Num(x) => Ok(x),
+        RigValue::Colour(_) => unreachable!("`{name}` wants a number and read a colour"),
     }
 }
 

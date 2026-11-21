@@ -157,6 +157,10 @@ globals! {
     /// Unit vector toward the key light; z points out of the screen.
     key_dir: [f32; 3] => "vec3<f32>",
     key_intensity: f32 => "f32",
+    /// The key's colour at unit luminance, which its intensity multiplies.
+    /// Lands on sixteen bytes after `key_dir` and `key_intensity`, so it
+    /// needs no pad.
+    key_color: [f32; 3] => "vec3<f32>",
     ambient: f32 => "f32",
     exposure: f32 => "f32",
     /// 0 = SDR (PBR Neutral without its toe), 1 = HDR, 2 = linear passthrough.
@@ -197,10 +201,6 @@ globals! {
     /// The sine of the horizon's tilt toward the key, which is the reflected
     /// ray's component along the key's bearing where the sweep begins.
     studio_horizon: f32 => "f32",
-    /// Rounds the Rust side up to the multiple of sixteen bytes that WGSL
-    /// rounds its own struct up to. Without it wgpu is handed a binding
-    /// smaller than the shader's idea of the type.
-    _pad1: [f32; 3],
 }
 
 // The rule the pads exist to satisfy, checked where it is cheapest: a uniform
@@ -2300,6 +2300,7 @@ impl Renderer {
             _pad0: [0.0; 2],
             key_dir: frame.lighting.key_direction(),
             key_intensity: frame.lighting.key_intensity,
+            key_color: frame.lighting.key_tint(),
             ambient: frame.lighting.ambient,
             exposure: frame.lighting.exposure,
             output_mode: match frame.transform {
@@ -2310,7 +2311,6 @@ impl Renderer {
             headroom: frame.transform.headroom(),
             white_scale: frame.white_scale,
             ootf_gamma: frame.gamma,
-            _pad1: [0.0; 3],
             ao_strength: frame.lighting.ao_strength,
             ao_radius: frame.lighting.ao_radius,
             key_softness: (frame.lighting.key_softness_deg.to_radians() / 2.0).tan(),

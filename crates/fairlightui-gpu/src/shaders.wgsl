@@ -1313,7 +1313,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // other; this puts it back, on the key's highlight and the studio's alike.
     let ab = env_brdf(roughness, n_dot_v);
     let compensation = energy_compensation(f0, ab);
-    let key_light = globals.key_intensity * n_dot_k * key_vis * globals.specular;
+    let key_light = globals.key_intensity * globals.key_color * (n_dot_k * key_vis * globals.specular);
     let spec = ndf * vis * key_fresnel * key_light * energy * compensation;
     // The diffuse split is the key's own direction's, as it always was.
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
@@ -1321,7 +1321,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // Energy conservation: light that reflects specularly is not also
     // available to scatter diffusely, and a metal has no diffuse path at all.
     let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
-    let irradiance = globals.key_intensity * n_dot_l * key_vis + globals.ambient * amb_vis;
+    let irradiance = globals.key_intensity * globals.key_color * (n_dot_l * key_vis) + globals.ambient * amb_vis;
     let diffuse = base * kd * irradiance;
 
     // The studio, reflected. A smooth surface shows its sweep and horizon and
@@ -1371,7 +1371,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
         let coat_env = (CLEARCOAT_F0 * coat_ab.x + coat_ab.y) * coat_seen;
         let coat_view = CLEARCOAT_F0 + (1.0 - CLEARCOAT_F0) * pow(1.0 - n_dot_v, 5.0);
         under = 1.0 - coat_view * clearcoat;
-        coat = vec3<f32>((coat_key + coat_env) * clearcoat);
+        coat = (coat_key + coat_env) * clearcoat;
     }
 
     // The sheen: fibres over everything, coat included, as OpenPBR's fuzz
@@ -1386,7 +1386,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
         let e = sheen_albedo(sheen_roughness, n_dot_v);
         let fuzz_key = d_charlie(max(dot(n, h), 0.0), sheen_roughness)
             * v_charlie(n_dot_v, n_dot_l, sheen_roughness)
-            * globals.key_intensity * n_dot_l * key_vis;
+            * globals.key_intensity * globals.key_color * (n_dot_l * key_vis);
         let fuzz_env = e * globals.ambient * amb_vis;
         fuzz_under = 1.0 - sheen * max(tint.r, max(tint.g, tint.b)) * e;
         fuzz = (fuzz_key + fuzz_env) * globals.specular * sheen * tint;
