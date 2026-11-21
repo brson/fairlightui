@@ -1,72 +1,96 @@
-# fairlightui — a declarative UI language
+# fairlightui — the `.fui` language
 
-`.fui`: a text format that describes a fairlightui interface, loaded and
-reloaded by the viewer without a Rust compile.
+`.fui` is a text format that describes a fairlightui interface, loaded and
+reloaded by the viewer without a Rust compile. This document is the reference:
+what the language is and why it is small, its grammar, every element,
+property, block and function in full, the interpreter, and what is left out on
+purpose. To learn it, read the [primer](fairlightui-language-primer.md); for
+colour, material, relief and the rig, the [authoring guide](fairlightui-authoring.md);
+for a Rust host, [demos](fairlightui-demos.md).
 
-The language is `crates/fairlightui-lang`. Both worked examples in this
-document are checked in at `crates/fairlightui-lang/examples/` — byte for
-byte, bar a header comment — and with
-`fairlightui-view/examples/showcase/showcase.fui` (§5.1) all three are
-exercised end to end by `tests/documents.rs`: parsed, evaluated, laid out, and
-driven with synthetic gestures, and the check pass is held silent against them
-(§8.3). Components (§3.8) are exercised by `tests/components.rs`, the library
-in `uilib/` by `tests/uilib.rs`, and the nonogram in
-`crates/fairlightui-view/examples/nonogram/` is five documents and a Rust
-controller. The viewer's own sidebar is a document too,
-`crates/fairlightui-view/src/inspector.fui`. `fairlightui-view` opens a `.fui`
-path directly.
-
-The documents are indented by two columns, which is what `fairlightui-mode.el`
-produces; the examples below are written the same way.
+The language is `crates/fairlightui-lang`. Where a list here is closed --
+elements, properties, settings, functions, units, blocks, rig and material
+fields, theme roles -- it is the whole list, and `src/schema.rs` is where it is
+declared.
 
 ```sh
-fairlightui-view compressor.fui
-fairlightui-view compressor.fui --check            # say what is wrong, exit
-fairlightui-view compressor.fui --png out.png      # no display needed
-fairlightui-view compressor.fui --dump out.flui
+fairlightui-view doc.fui                    # open it, and reload on save
+fairlightui-view doc.fui --check            # say what is wrong, exit non-zero if anything is
+fairlightui-view doc.fui --png out.png      # render one frame off-screen
+fairlightui-view doc.fui --dump out.flui    # write the scene as a .flui
 ```
 
-What is not built is host and API rather than language, and each is marked
-where it is described: there is no error overlay and a diagnostic goes to
-stderr instead (§9), an application cannot add a Rust element (§8.2; a
-component, §3.8, is how a new element is added), and the window does not
-resize when a scene's `size` is edited (§9).
+From an agent session, run these under `env -u WAYLAND_DISPLAY -u DISPLAY`;
+see [running the viewer](running-the-viewer.md).
+
+**Contents**
+
+- [What it is, and why it can be small](#user-content-what-it-is-and-why-it-can-be-small)
+- [Syntax](#user-content-syntax)
+  - [Grammar](#user-content-grammar)
+  - [Members and separators](#user-content-members-and-separators)
+  - [Lexical](#user-content-lexical)
+- [Values](#user-content-values)
+  - [Kinds](#user-content-kinds)
+  - [Units, and checked arithmetic](#user-content-units-and-checked-arithmetic)
+  - [Comparison and logic](#user-content-comparison-and-logic)
+  - [Names the language binds](#user-content-names-the-language-binds)
+  - [Functions](#user-content-functions)
+  - [Finishes](#user-content-finishes)
+- [Elements](#user-content-elements)
+  - [The seven built-ins](#user-content-the-seven-built-ins)
+  - [Common properties](#user-content-common-properties)
+  - [What each element reads](#user-content-what-each-element-reads)
+- [Top-level blocks](#user-content-top-level-blocks)
+  - [`lighting`](#user-content-lighting)
+  - [`materials`](#user-content-materials)
+  - [`palette`](#user-content-palette)
+  - [`theme`](#user-content-theme)
+  - [Schemes](#user-content-schemes)
+  - [The prelude](#user-content-the-prelude)
+  - [`model`](#user-content-model)
+  - [`scene`](#user-content-scene)
+- [Binding](#user-content-binding)
+- [`for`, `if` and `let`](#user-content-for-if-and-let)
+- [Components](#user-content-components)
+- [A complete document: the compressor](#user-content-a-complete-document-the-compressor)
+- [The interpreter](#user-content-the-interpreter)
+  - [Where it sits](#user-content-where-it-sits)
+  - [The element table](#user-content-the-element-table)
+  - [The check pass](#user-content-the-check-pass)
+  - [What a mistake costs](#user-content-what-a-mistake-costs)
+  - [The shape of a diagnostic](#user-content-the-shape-of-a-diagnostic)
+- [Hotloading](#user-content-hotloading)
+- [What a document gets for free](#user-content-what-a-document-gets-for-free)
+- [What is deliberately not in the language](#user-content-what-is-deliberately-not-in-the-language)
+- [Open questions](#user-content-open-questions)
 
 ---
 
-## 1. What it is, and why it can be small
+## What it is, and why it can be small
 
-`.fui` describes a UI. It is not `.flui`, which is the binary transport for an
-already-rendered scene. One is what you write; the other is what the renderer
-eats.
+`.fui` is what you write. `.flui` is the binary transport for an
+already-rendered scene, which is what the renderer eats.
 
 ```text
-compressor.fui --parse--> AST --eval(model, t)--> Tree
-                                                   |
-                                          layout::solve
-                                                   v
-                                          display::flatten
-                                                   v
-                                               Scene ----> renderer
-                                                    \----> .flui   (--dump)
-                                                    \----> .png    (--png)
+doc.fui --parse--> AST --eval(model, t)--> Tree --layout::solve--> display::flatten --> Scene
+                                                                                         |--> renderer
+                                                                                         |--> .flui (--dump)
+                                                                                         `--> .png  (--png)
 ```
 
 Three properties the toolkit already has make this a small language rather than
 a compiler:
 
-**No callbacks.** A control declares an `id`; the router turns gestures into
-`Action` values; the application decides what they mean. Nothing in a document
-ever holds a closure, which is the same property that keeps a display list
-serializable. Slint needs callback declarations, argument types and generated
-Rust traits; there is nothing here for those to be.
+| property | what it removes |
+| --- | --- |
+| **No callbacks.** A control declares an `id`; the router turns gestures into `Action`s; the application decides what they mean. | callback declarations, argument types, generated traits. Nothing in a document holds a closure, which is also what keeps a display list serializable. |
+| **No reactivity.** `App::scene` takes `&self`, and the host calls it whenever anything might have changed -- an intent, a hover or press, the scheme, or a frame the app asked for, as a document reading `t` does every refresh -- and the whole document is evaluated again. Pan, zoom, resize and relighting only recompose the scene it has. | a dependency graph, change tracking, invalidation. |
+| **No two-way binding.** The model is written by one mechanism in a document: an `Action` from a gesture on a bound control. | everything else that looks like data flow is a read. |
 
-**No reactivity.** `App::scene` takes `&self` and is called every frame, so a
-document is simply re-evaluated every frame. There is no property dependency
-graph, no change tracking and no invalidation, because there is nothing to
-invalidate. This is affordable, and it is measured rather than assumed —
-`cargo run --release -p fairlightui-view --example stages`, which builds a
-grid of slider-shaped trees directly:
+Re-evaluating the whole document is affordable, and measured rather than assumed by
+`cargo run --release -p fairlightui-view --example stages`, which builds a grid
+of slider-shaped trees directly:
 
 ```text
  sliders   build us  layout us flatten us       cmds
@@ -75,272 +99,270 @@ grid of slider-shaped trees directly:
      512        233       3012        126       2049
 ```
 
-At 129 commands, already busier than the compressor front panel, building the
-tree is 13 of 182 microseconds of frame CPU. An interpreter ten times slower
-than building it directly takes a frame from 182us to about 300us, which is
-2% of a 60 Hz budget. Layout dominates, and layout is the same whoever built
-the tree.
-
-**No two-way binding.** The model is written by exactly one mechanism in a
-document: an `Action` produced by a gesture. Everything in a document that
-looks like data flow is a read.
+At 129 commands, busier than the compressor front panel, building the tree is
+13 of 182 microseconds. An interpreter ten times slower than building it
+directly costs about 2% of a 60 Hz frame. Layout dominates, and layout is the
+same whoever built the tree.
 
 What is left is a tree, some expressions, and a table of elements.
 
 ---
 
-## 2. The smallest complete document
+## Syntax
 
-This is a whole program. There is no Rust.
-
-```
-// mine.fui, beside uilib/
-
-use "uilib/knob.fui" as lib_knob
-
-model { gain = 0.5 }
-
-scene {
-  size = (200px, 200px)
-  finish = theme.bg_panel
-
-  column {
-    pin = 0px; justify = center; align = center
-
-    lib_knob {
-      id = gain; slot = model.gain; label = "GAIN"
-      accent = theme.accent; diameter = 100px; range = -36db .. 36db
-    }
-  }
-}
-```
-
-```sh
-fairlightui-view mine.fui
-fairlightui-view mine.fui --zoom 3
-fairlightui-view mine.fui --png mine.png     # no display needed
-fairlightui-view mine.fui --dump mine.flui
-```
-
-The knob drags, the readout follows, and the value survives in `model.gain`.
-Compare the Rust equivalent, which is the example in
-`botdocs/fairlightui-demos.md` §1: a struct, an `impl App` with a `scene` that
-builds, solves and flattens, an `apply` that matches on `Action`, and a `main`.
-
----
-
-## 3. Surface syntax
-
-### 3.1 Grammar
+### Grammar
 
 ```text
-document   := ((use | element | schemed | let) sep)*
-schemed    := ('lighting' | 'palette' | 'theme') ('light' | 'dark') '{' (member sep)* '}' 
-member     := prop | element | flag | let | for | if | children
-sep        := NEWLINE | ';' | ','
+document  := (top sep)*
+top       := use | let | block | schemed
+block     := ('lighting' | 'materials' | 'palette' | 'theme' | 'model' | 'props') '{' (prop sep)* '}'
+           | 'scene' '{' (member sep)* '}'
+schemed   := ('lighting' | 'palette' | 'theme') ('light' | 'dark') '{' (prop sep)* '}'
+sep       := NEWLINE | ';' | ','
 
-use        := 'use' STRING 'as' IDENT
-prop       := ('in' | 'out')? IDENT '=' expr     // a mark only in `model`
-element    := IDENT '{' (member sep)* '}'
-flag       := IDENT
-let        := 'let' IDENT '=' expr
-for        := 'for' pattern 'in' expr '{' (member sep)* '}'
-if         := 'if' expr '{' (member sep)* '}' ('else' ('{' (member sep)* '}' | if))?
-children   := 'children'                         // in a component's scene
-pattern    := IDENT | '(' IDENT ',' IDENT ')'
+use       := 'use' STRING 'as' IDENT
+let       := 'let' IDENT '=' expr
+member    := prop | flag | element | let | for | if | 'children'
+prop      := ('in' | 'out')? IDENT '=' expr     // `in` and `out` only inside `model`
+flag      := IDENT                              // the same as `IDENT = true`
+element   := IDENT '{' (member sep)* '}'
+for       := 'for' pattern 'in' expr ('key' expr)? '{' (member sep)* '}'
+if        := 'if' expr '{' (member sep)* '}' ('else' ('{' (member sep)* '}' | if))?
+pattern   := IDENT | '(' IDENT ',' IDENT ')'
 
-expr       := literal | path | call | list | record | range
-            | unary | binary | cond | '(' expr ')'
-path       := IDENT ('.' IDENT | '[' expr ']')*
-call       := IDENT '(' (expr sep)* expr? ')'
-list       := '[' (expr sep)* expr? ']' | '(' expr (',' expr)+ ')'
-record     := '{' (IDENT '=' expr sep)* '}'
-range      := expr '..' expr
-cond       := 'if' expr '{' expr '}' 'else' '{' expr '}'
-unary      := ('-' | 'not') expr
-binary     := expr op expr
-op         := 'or' | 'and' | '==' | '!=' | '.<' | '<=' | '.>' | '>='
-            | '+' | '-' | '*' | '/'
-literal    := number | string | bool | colour
-number     := DIGITS ('.' DIGITS)? EXPONENT? ('px' | 'pct' | 'db' | 'deg' | 'rad')?
-colour     := '#' hex6
+expr      := range
+range     := binary ('..' binary)?
+binary    := unary (op unary)*                  // precedence below
+unary     := ('-' | 'not') unary | postfix
+postfix   := primary ('.' IDENT | '[' expr ']')*
+primary   := number | string | 'true' | 'false' | colour | IDENT | call
+           | '(' expr ')' | tuple | list | record | cond
+call      := IDENT '(' (expr sep)* ')'          // a function, or a tagged value
+tuple     := '(' expr (',' expr)+ ')'           // a list
+list      := '[' (expr sep)* ']'
+record    := '{' (IDENT '=' expr sep)* '}'
+cond      := 'if' expr '{' expr '}' 'else' '{' expr '}'
+number    := DIGITS ('.' DIGITS)? EXPONENT? unit?
+unit      := 'px' | 'pct' | 'db' | 'deg' | 'rad' | 'ms' | 's'
+colour    := '#' HEX HEX HEX HEX HEX HEX
 ```
 
-Binding, loosest first: `..`, then `or`, `and`, the six comparisons, `+` and
-`-`, `*` and `/`, then the prefix `-` and `not`, then `.field` and `[index]`.
-Binary operators associate to the left. A value-position `if` has exactly two
-arms, each holding one value, and no `else if`. A call's parenthesis and an
-index's bracket are written against what precedes them: `f(x)` is a call and
-`f (x)` is a name followed by a value, and a name that is not one of the
-functions of §3.2 is a *tagged value* — `bevel(2px)`, `vertical(own)` — whose
-meaning is the receiving property's. A parenthesis holding one value groups
-it; holding more it is a list, so `(40px, 40px)` and `[40px, 40px]` are the
-same value.
+| binding, loosest first | operators |
+| --- | --- |
+| range | `..` |
+| or | `or` |
+| and | `and` |
+| comparison | `==` `!=` `.<` `<=` `.>` `>=` |
+| additive | `+` `-` |
+| multiplicative | `*` `/` |
+| prefix | `-` `not` |
+| postfix | `.field` `[index]` |
+
+Binary operators associate to the left. `.<` and `.>` are the ordering
+comparisons: a bare `<` opens a bracket to the brace matcher and would swallow
+the rest of the file.
+
+A call's parenthesis and an index's bracket are written against what precedes
+them: `f(x)` is a call, `f (x)` a name followed by a value. A call to a name
+that is not one of the functions is a **tagged value** -- `bevel(2px)`,
+`vertical(own)`, `spring(150ms)` -- whose meaning is the receiving property's.
+A parenthesis holding one value groups it and holding more is a list, so
+`(40px, 40px)` and `[40px, 40px]` are the same value.
+
+A value-position `if` has exactly two arms of one value each, and no
+`else if`. A member `if` takes `else if` chains, and its `else` follows the
+closing brace on the same line: a newline there ends the `if`.
+
+### Members and separators
 
 **A member starts with a name, always**, and what follows the name says which
-it is. There are no positional members: a `text`'s string is `content = "…"`
-like any other property, and a scene's size is `size = (840px, 340px)`. That
-is what lets a bare name be a flag anywhere, with no closed list of them, and
-it is what lets a line end a member.
+kind it is: `= value` a property, `{` an element, nothing a flag. There are no
+positional members -- a `text`'s string is `content = "…"`, a scene's size is
+`size = (840px, 340px)` -- which is what lets a bare name be a flag anywhere
+with no closed list of flags.
 
-The seven top-level names -- `lighting`, `materials`, `palette`, `theme`,
-`model`, `props` and `scene` -- are blocks whose contents the document knows
-how to read, and all but `scene` hold only `name = value` properties. A `let`
-and a `use` are the other two members a document may hold; a `for`, an `if`, a
-`children` or a property at the top level is refused, as is any other element,
-and so is a second `scene`. A repeated block of any other kind merges into the
-first. `lighting`, `palette` and `theme` may also be given for one scheme,
-`theme light { … }`, which no other block may and which only the top level
-has (§3.5). A `use` goes only at the top level, `in` and `out` mark a slot only
-inside `model`, and `children` means something only inside a component's
-scene (§3.8). Inside the scene and its elements, `let`, `for` and `if` may
-appear anywhere a child element may.
-
-`.<` and `.>` are the comparisons. A bare `<` opens a bracket to the brace
-matcher and would swallow the rest of the file, so the dot is the escape and
-`<=` and `>=` need none.
-
-The front end is `bcts`, which lexes, matches braces and splits a brace's
-contents into lines, and has no opinion above that. Everything from a member's
-shape upward is `crates/fairlightui-lang/src/parse.rs`, and every node carries
-a span, because the whole point of a grammar of one's own rather than KDL or
-RON is that an error in an expression points at a character in the file the
-author just typed rather than at an offset in a re-parsed string.
-
-Braces are matched once, before the parser runs, by a matcher that recovers:
-an unclosed `{` still yields its subtree and a stray `}` is dropped, both with
-a span. Nothing above reads that partial tree: an unbalanced brace is an error
-for the whole file (§9).
-
-Comments are `//` to end of line and `/* */`. A string interpolates `{expr}`
-holes, each parsed as an expression with its own spans. In a string, `\`
-escapes the character after it, with `\n` and `\t` the two that mean something
-else and `\{` a literal brace, and `\u{301}` is a character by its code point,
-one to six hex digits.
-
-### 3.2 Values
-
-| kind | written | notes |
-| --- | --- | --- |
-| number | `4`, `0.85`, `-1`, `1e3` | a quantity with no unit: a share, a ratio, a weight |
-| length | `200px`, `50pct` | `pct` is a fraction of the parent's inner box |
-| decibels | `-36db` | for ranges that are labelled in dB |
-| angle | `55deg`, `1.5rad` | lighting, grain, gradients, a dome's rim, and `sin`/`cos` |
-| time | `150ms`, `0.15s` | how long a `transition` takes |
-| string | `"ATK"`, `"{db} dB"` | `{}` interpolates an expression; `+` joins two strings |
-| bool | `true`, `false` | |
-| colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
-| finish | `{ albedo = #3f3f3f, material = matte_plastic }` | one surface: what it reflects, what it is made of, what light it makes |
-| range | `0.01 .. 200`, `-36db .. 36db` | a value, so it can sit in a table; `.lo` and `.hi` read its ends |
-| list | `[1, 2, 3]`, `(40px, 40px)` | brackets or parentheses; the comma separates |
-| record | `{ label = "ATK", unit = "ms" }` | fields by name |
-| name | `dome`, `center`, `input`, `cfg[i]` | a bare identifier no binding claims; the property decides what it means |
-
-A bare name that is not bound is not an error where it is written: it is a
-`name` value, and a property that wants a setting (`align = center`), a
-material (`material = lens`), a profile (`profile = dome`) or an identity
-(`id = input`) reads it as one. A name subscripted, `cfg[i]`, is only ever an
-id. Where a name is wrong, the property that receives it says so.
-
-**A number that has a unit writes it.** `w = 200px`, never `w = 200`, and
-`grow = 1`, never `grow = 1px`. Bare pixels would be a rule a reader has to
-carry rather than something the line tells them, and would make `grow = 1` and
-`gap = 1` look alike. A length position refuses a bare number and a
-bare-number position refuses a unit, each by name:
+Members are separated by a newline, a `;` or a `,`, the same three at every
+level and inside every kind of brace; so are a list's elements, a record's
+fields and a call's arguments. Nothing is separated by adjacency, because
+juxtaposition and infix operators cannot both separate: `[0.02 -0.05]` is one
+subtraction, and `[0.02, -0.05]` is two samples. A parser that guessed once
+turned 128 samples into sixty-odd and drew the waveform as noise. The same rule
+catches two members run together:
 
 ```text
-Warning: `radius` is a length, and this is a bare number
-   ,-[panel.fui:4:35]
+Error: `gap = …` ends here
+   ,-[sep.fui:3:21]
    |
- 4 |     size = (30px, 30px); radius = 15
-   |                                   ^|
-   |                                    `-- a bare number
+ 3 |   stack { gap = 8px radius = 4px }
+   |                     ^^^|^^
+   |                        `----
+   |
+   | Note: a newline, a `;` or a `,` separates one member from the next
 ---'
 ```
 
-It is a warning rather than an error because the property is drawn at its
-default and the rest of the element is whole (§8.4).
-
-A unit is a value rather than a tag, so it survives arithmetic: `100px * 1.28`
-is `128px`, `-240deg + model.pos * 300deg` is an angle, and `sin(t * 0.6rad)`
-needs no conversion written on it. `sin` and `cos` take an angle and refuse a
-bare number, which is what makes `cos(-240deg + model.pos * 300deg)` mean what
-it reads as. An angle written in degrees is held in degrees wherever it is
-stored in degrees — a rig's `30deg` is exactly thirty — and converted only
-where something wants radians.
-
-**And arithmetic is checked, not merely propagated.** A sum is of two of the
-same thing, and a measurement is scaled by a bare number:
+### Lexical
 
 | | |
 | --- | --- |
-| `10px * 1.28`, `(i + 1) / 4` | a length, and a bare number |
-| `10px + 5px`, `model.x * 300deg` | a length, and an angle |
-| `20px / 2px`, `20px / 2` | a bare number, and a length |
+| comments | `// to end of line` and `/* … */` |
+| strings | `"…"`; `{expr}` interpolates; `\` escapes the next character, with `\n`, `\t`, `\{` a literal brace, and `\u{301}` a code point of one to six hex digits |
+| colours | `#` and six hex digits, written against each other |
+| numbers | `4`, `0.85`, `1e3`, with an optional unit suffix written against the digits |
+| indentation | two columns, which is what `fairlightui-mode.el` produces; not significant |
+
+The front end is `bcts`, which lexes, matches braces and splits a brace's
+contents into lines. Braces are matched once, by a matcher that recovers, but
+an unbalanced brace is still an error for the whole file. Everything from a
+member's shape up is `src/parse.rs`, and every node carries a span.
+
+---
+
+## Values
+
+### Kinds
+
+| kind | written | notes |
+| --- | --- | --- |
+| number | `4`, `0.85`, `-1`, `1e3` | no unit: a share, a ratio, a weight |
+| length | `200px`, `50pct` | `pct` is a fraction of the parent's inner box |
+| decibels | `-36db` | for ranges labelled in dB |
+| angle | `55deg`, `1.5rad` | the rig, grain, gradients, rim angles, `sin` and `cos` |
+| time | `150ms`, `0.15s` | how long a `transition` takes |
+| string | `"ATK"`, `"{db} dB"` | `+` joins two strings |
+| bool | `true`, `false` | |
+| colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
+| finish | `{ albedo = #3f3f3f, material = matte_plastic }` | one surface; see below |
+| range | `0.01 .. 200` | a value, so it can sit in a table; `.lo` and `.hi` read its ends |
+| list | `[1, 2, 3]`, `(40px, 40px)` | |
+| record | `{ label = "ATK", unit = "ms" }` | fields by name |
+| name | `dome`, `center`, `input`, `cfg[i]` | a bare identifier no binding claims |
+
+A bare name that is not bound is not an error where it is written: it is a
+`name`, and the property that receives it reads it as a setting
+(`align = center`), a material (`material = lens`), a profile
+(`profile = dome`) or an identity (`id = input`). A subscripted name,
+`cfg[i]`, is only ever an id. Where a name is wrong, the property says so.
+
+### Units, and checked arithmetic
+
+**A number that has a unit writes it**: `w = 200px`, never `w = 200`, and
+`grow = 1`, never `grow = 1px`. A length position refuses a bare number and a
+bare-number position refuses a unit, each by name, as a warning that draws the
+property at its default:
+
+```text
+Warning: `radius` is a length, and this is a bare number
+   ,-[panel.fui:4:43]
+   |
+ 4 |     stack { size = (30px, 30px); radius = 15 }
+   |                                           ^|
+   |                                            `-- a bare number
+---'
+```
+
+A unit is part of the value and survives arithmetic, and arithmetic is
+checked: a sum is of two of the same thing, and a measurement is scaled by a
+bare number.
+
+| expression | result |
+| --- | --- |
+| `10px * 1.28`, `(i + 1) / 4` | a length; a bare number |
+| `10px + 5px`, `model.x * 300deg` | a length; an angle |
+| `20px / 2px` | a bare number: like over like is a ratio |
+| `20px / 2` | a length |
 | `10px + 5deg` | refused: a length and an angle |
 | `50pct + 10px` | refused: a percentage is of a box the expression cannot see |
 | `10px * 2px` | refused: an area is not a quantity this language has |
-| `2 / 20px`, `20px / 4deg` | refused: an inverse length is not one either |
+| `2 / 20px`, `20px / 4deg` | refused: nor is an inverse length |
 
-**Division is the operator whose unit is neither of its operands'.** Like over
-like is a ratio, so `20px / 2px` is ten rather than ten pixels; a measurement
-over a bare number keeps its unit; and the other two cases have no answer to
-give. The evaluator refuses those at the frame and the check pass at load, in
-the same words, because a pass that typed `20px / 2px` as a ratio while the
-evaluator made it a length would report a document that works. The sums and
-products in the table are refused the same way: the check pass reports them at
-load (§8.3), and the evaluator refuses the value, so `10px + 5deg` costs the
-property rather than drawing fifteen pixels.
+The check pass refuses these at load and the evaluator at the frame, in the
+same words, so the refused property costs the property rather than drawing
+fifteen pixels. An angle is held in the unit it was written in wherever it is
+stored that way -- a rig's `30deg` is exactly thirty -- and converted only
+where radians are wanted.
+
+### Comparison and logic
 
 `==` and `!=` compare numbers ignoring their units, strings, booleans,
-colours, names, finishes and ranges; lists and calls element by element; and
-records field by field, by name, so `{ a = 1, b = 2 }` equals
+colours, names, finishes and ranges; lists and tagged values element by
+element; and records field by field by name, so `{ a = 1, b = 2 }` equals
 `{ b = 2, a = 1 }`. The four ordering comparisons take two numbers. `and` and
-`or` take booleans and do not evaluate their right side when the left decides,
-and a value `if` evaluates only the arm it takes.
+`or` take booleans and short-circuit; a value `if` evaluates only the arm it
+takes, and its condition must be a boolean -- there is no truthiness.
 
-**A colour cannot paint.** `#3f3f3f` says nothing about what it is for, and a
-hex is as good a lamp as it is a paint, so nothing that draws will take one.
-What draws takes a **finish**: the paint, material and light of one surface.
-Its shape -- `elevation`, `profile` -- is the element's, not the finish's.
+### Names the language binds
+
+| name | is | |
+| --- | --- | --- |
+| `t` | seconds since the host started | in scope everywhere; `id = t` is a number and refused as an id |
+| `pressed` | the pointer holds this control down | bound by any built-in element with an `id`, for it and everything inside; `false` elsewhere |
+| `hovered` | the pointer is over this control | as `pressed` |
+| `model` | the document's state | `model.x`, or by computed name `model[p.slot]` |
+| `theme` | the roles | `theme.accent` |
+
+A `let`, `for` or prop of the same name shadows any of them. The host keeps
+the clock as an `f64`, but a document's numbers are `f32`, so the `t` a
+document reads steps by about a millisecond after two hours and 7.8 ms after a
+day: enough for `sin(t)` to move a meter, and nothing to keep time with.
+`pressed` and `hovered` are not model state: the host's router hands them over
+before the scene is built, through `App::pointer`, and no controller hears of them.
+
+### Functions
+
+The list is closed, and every function but `format` is arity-checked.
+
+| function | gives |
+| --- | --- |
+| `lerp(a, b, t)` | `a + (b - a) * t` |
+| `clamp(v, lo, hi)` | `v` held between the bounds, given in either order |
+| `min(a, b)`, `max(a, b)` | |
+| `abs(v)`, `floor(v)`, `round(v)` | |
+| `sin(angle)`, `cos(angle)` | a bare number; the argument must be an angle |
+| `sqrt(v)` | a bare number |
+| `format(a, b, …)` | every argument as interpolation writes it, joined |
+| `fixed(v, places)`, `fixed(v, places, width)` | `v` with exactly `places` decimals, zero-padded to `width`, without its unit |
+| `signed(v, places)`, `signed(v, places, width)` | the same, always signed: `signed(12.34, 1, 6)` is `+012.3` |
+| `fill(value, count)` | a list of `count` copies: `cells = fill(0, 100)` |
+
+The numeric functions bar `sin`, `cos` and `sqrt` return the unit of the first
+argument that has one, so `lerp(-180deg, 180deg, model.az)` is an angle.
+Places and widths are whole numbers up to 32, and a `fill` count is whole.
+Interpolation and `format` write a number with at most three decimals and no
+trailing zeros, so `"{5.0} ms"` is `5 ms`; `fixed` is for a readout that
+should keep its width.
+
+### Finishes
+
+**A colour cannot paint.** `#3f3f3f` says nothing about what it is for, so
+nothing that draws takes one; every paint position takes a **finish**, the
+paint, material and light of one surface. Its shape -- `elevation`, `profile`
+-- is the element's.
+
+| field | takes | is |
+| --- | --- | --- |
+| `albedo` | a colour, or `linear(angle, from, to)` | reflectance: what the surface returns of the light on it, at most 0.9 |
+| `emission` | a colour | light the surface makes, with no ceiling |
+| `material` | a material name, or a string spelling one | what it is made of; `default` if absent |
 
 ```text
-{ albedo = #3f3f3f }                          paint, and nothing else
-{ albedo = #0a0a0a, emission = #4fc3f7 * 6 }  a dark window, a lamp behind it
-{ albedo = #424648, material = anodised_aluminium }  a colour and what it is made of
+{ albedo = #3f3f3f }                                   paint
+{ albedo = #424648, material = anodised_aluminium }    a colour and what it is made of
 { albedo = #4fc3f7 * 0.15, emission = #4fc3f7 * 6, material = lens }
-                                              an indicator: the window, the lens and the lamp
+                                                       an indicator: window, lens and lamp
 ```
 
-Each field names one term of the light the surface returns, `albedo *
-irradiance + emission`, and that is what decides how a colour written in it is
-read. `albedo` is reflectance and is held to the physical
-bound; `emission` is the light itself and has none. Both, either or neither: a
-dark window with a bright lamp behind it is one surface and not two. A finish
-that names no `material` is in `default`, and one that names a material the
-table does not have is shaded as though it named none, with a warning.
+A surface returns `albedo * irradiance + emission`. A colour times a bare
+number is that colour scaled, which is how a light is written from a hue:
+`* 6` is six times diffuse white. A `linear` gradient runs across the box of
+whatever wears it and is paint only.
 
-`albedo` also takes a gradient, `linear(angle, from, to)`: two colours, each
-held to the bound as one alone is, running from `from` to `to` in the
-direction the angle gives, across the box of whatever wears it: a node's box
-for a face and its border alike, a label's box, a path's. Any surface takes
-one. A gradient is paint only; a light is one colour.
-
-The bound is one-sided. Nothing returns more light than fell on it, so 0.9 is a
-real ceiling, and there is nothing below — `{ albedo = #000000 }` is piano black,
-not an error. A lamp has no ceiling at all, which is what `* 6` is doing above:
-six times the light a diffuse white surface returns. A colour times a bare
-number is that colour scaled, which is how a light is written from a hue.
-
-The ceiling is not negotiable, because a document that quietly took `#ff8a65`
-as paint would fork the model. But a document is edited live, and refusing the
-frame over one colour costs the author the picture. So the literal is pulled to
-the nearest reflectance that exists, and the difference is reported as a
-warning naming the hex that would not have needed one:
+An albedo above 0.9 -- nothing returns more light than fell on it -- is pulled
+to the nearest reflectance at the same hue and reported once, at the line that
+wrote it, naming the hex that would not have needed it:
 
 ```text
-Warning: #ff8a65 returns 1.0000 of the light that hits it, which is more than
-         fell on it: no surface reflects above 0.9, about fresh snow
+Warning: #ff8a65 returns 1.0000 of the light that hits it, which is more than fell on it: no surface reflects above 0.9, about fresh snow
    ,-[palette.fui:2:13]
    |
  2 |   warning = { albedo = #ff8a65 }
@@ -353,65 +375,36 @@ drawing it as #f38360 so the rest of the scene still shows
 ---'
 ```
 
-(The first line is wrapped here; the terminal prints it as one. The last two
-notes do print unprefixed and against the margin, which is the renderer's.)
+A finish answers to two of its fields: `.albedo` is its colour (a gradient's
+first) and `.emission` its light, which is how one colour is worn by several
+materials. `.material` does not read. **Scaling a finish scales its light and
+leaves its paint**, so `theme.accent * 0.35` is the same lamp turned down
+behind the same window. A finish naming a material the table does not have is
+shaded as though it named none, with a warning.
 
-The span is the finish the colour was written in, which is the thing the author
-edits. The clamp preserves hue, so the substitute is the author's own colour at
-the nearest possible brightness rather than a stand-in. Each distinct warning
-is printed once, not once per frame.
+The physics -- what albedo, emission and the materials mean -- is the
+[authoring guide](fairlightui-authoring.md)'s.
 
-A finish answers to two of its fields: `theme.knob_surface.albedo` is the
-colour without the metal (the first colour of a gradient), and `.emission` is
-its light. That is the only way to take a colour out of a finish, and it is how
-one colour is worn by several materials. `material` is not readable off one.
+---
 
-**Functions**, and this list is closed: `lerp`, `clamp`, `min`, `max`, `abs`,
-`floor`, `round`, `sin`, `cos`, `sqrt`, `format`, `fixed`, `signed`, `fill`.
-Every one is arity-checked bar `format`, which is variadic.
+## Elements
 
-| | |
-| --- | --- |
-| `lerp(a, b, t)` | `a + (b - a) * t` |
-| `clamp(v, lo, hi)`, `min(a, b)`, `max(a, b)` | the usual; `clamp` takes its bounds in either order |
-| `abs(v)`, `floor(v)`, `round(v)` | the usual |
-| `sin(angle)`, `cos(angle)` | an angle in, a bare number out |
-| `sqrt(v)` | a bare number out |
-| `format(a, b, …)` | every argument as interpolation would write it, joined |
-| `fixed(v, places)`, `fixed(v, places, width)` | `v` with exactly `places` decimals, zero-padded to `width` |
-| `signed(v, places)`, `signed(v, places, width)` | the same, always with its sign: `signed(12.34, 1, 6)` is `+012.3` |
-| `fill(value, count)` | a list of `count` copies of `value`; `count` is a whole number |
+### The seven built-ins
 
-The numeric functions but `sin`, `cos` and `sqrt` return the unit of the first
-argument that has one, so `lerp(-180deg, 180deg, model.az)` is an angle.
-`fixed` and `signed` take whole counts of places and widths up to 32, and
-write the number without its unit. `fill` is how a grid's worth of state is
-declared as one slot: `cells = fill(0, 100)`. Interpolation and `format` write
-a number with at most three decimals and no trailing zeros, so `"{5.0} ms"` is
-`5 ms`; `fixed` is for a readout that should keep its width as it changes.
+There are seven built-in elements and no controls among them. The controls
+are components in `uilib/` (see [Components](#user-content-components)).
 
-**Names the language binds.** `t`, the time in seconds since the host started,
-is in scope everywhere, and a bare `t` is always the clock — `id = t` is a
-number of seconds, and refused as an id — unless a `let` or a `for` named `t`
-shadows it. The host keeps it as an `f64`, but a document's numbers are
-`f32`, so the `t` a document reads steps by a millisecond after two hours or
-so and by eight after a day: plenty for `sin(t)` to move a meter, and nothing
-to keep time with, which is Rust's job. `pressed` and `hovered` are the other
-two: §3.6. `model` and
-`theme` are namespaces: `model.x` and `model["x"]` read a slot (§3.5), and
-`theme.accent` reads a role. A `let` or `for` binding named `model` or `theme`
-shadows the namespace.
+| element | what | adds |
+| --- | --- | --- |
+| `row` | lays children left to right; sized by them | `value`, `alt_value` |
+| `column` | lays children top to bottom; sized by them | `value`, `alt_value` |
+| `stack` | lays children over its own box, each placed by its own `pin`, `at` or alignment; takes no size from them | `value`, `alt_value` |
+| `text` | one string, in a bundled face | `content` (required), `weight`, `tracking`, `face`, `lines`, `overflow`, `valign` |
+| `path` | an SVG-style path in a 0-to-1 box | `d` (required), `fill`, `stroke`, `cap` |
+| `columns` | a min/max series | `data` (required) |
+| `icon` | a Lucide outline | `name` (required), `weight` |
 
-### 3.3 Elements and properties
-
-Seven built-in elements, and no controls among them. Three are the layout
-modes:
-
-```text
-row       column       stack
-```
-
-Any of them can paint, so a "panel" and a "layout box" are the same thing:
+Any layout box can paint, so a panel and a layout box are the same thing:
 
 ```fui
 stack {
@@ -422,80 +415,10 @@ stack {
 }
 ```
 
-`row` and `column` lay their children along an axis and are sized by them;
-`stack` lays its children over its own box, each placed by its own `pin`, `at`
-or alignment, and takes no size from them. The `scene` block is a `stack`
-filling the viewport (§3.5).
+### Common properties
 
-Four leaves cover the rest of the paint vocabulary:
-
-```fui
-text { content = "RESPONSE"; size = 9px; weight = 700; tracking = 1px
-       finish = theme.text_label }
-path { d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
-       stroke = (1.5px, { albedo = #aaaaaa }); cap = round }
-columns { data = model.waveform; finish = theme.text_label }
-icon { name = "rocket"; size = 16px }
-```
-
-`text` is set in one of the faces that ship with the toolkit: `face = sans`
-(Roboto, the default, proportional) or `face = mono` (Roboto Mono,
-fixed-width, for readouts and anything that should line up in columns).
-Either falls back to the bundled colour emoji face (Twemoji) for any character
-it lacks, so an emoji typed into `content` draws the picture with no markup.
-`face = emoji` asks for the emoji form of the characters that have both, such
-as digits and `©`. There is no family name to give, because layout is
-computed from font metrics and a face resolved from the machine's installed
-fonts would lay out differently on every machine.
-
-Both text faces are variable in weight, so `weight` is any number on the
-axis rather than a choice of files: 100 to 900 for `sans`, 100 to 700 for
-`mono`, and the end of the axis past either end. `weight = 550` is as good as
-`weight = 500`. Emoji have one weight and ignore it.
-
-A `text` is one line unless it says `wrap = true`, the same flag a `row` uses
-to wrap its children. Wrapped, it breaks where Unicode allows -- after spaces
-and hyphens, never at a no-break space, always at a newline -- and a word
-wider than the line breaks between letters. It takes the width its parent
-gives it and is as tall as its lines; in a row, the narrowest it will go is
-its widest word. `lines = 3` keeps at most three lines, and wraps the text
-without needing `wrap`. What does not fit is cut at the box, `overflow =
-clip`, or ends the last line that fits in an ellipsis, `overflow = elide`;
-unsaid, a text with `lines` elides, so the cut shows, and one without clips.
-`align` places each line on its own (`left`, `center`, `right`), so centred
-text is centred line by line, and `valign` places the block of lines in the
-box (`top`, `center`, `bottom`).
-
-```fui
-column { w = 220px
-  text { content = "A paragraph that wraps to the column."; wrap = true }
-  text { content = model.description; lines = 2; align = center }
-}
-```
-
-`icon` draws one of the Lucide outlines, `size` square, 24px unless said.
-Its `weight` is the line: a bare number is units of the icon's 24-unit grid,
-so the line grows with the icon (Lucide's own is 2), and a length is pixels
-whatever the size. An icon is placed by its parent and reads only its `name`,
-`size`, `weight`, `finish`, `elevation`, `profile` and `dim`; a misspelled
-`name` suggests the nearest icon.
-
-A document adds element names of its own with `use`, each one a component in
-another file (§3.8), and a `use` may not take a name a built-in already has.
-The controls — `button`, `switch`, `knob`, `slider`, `stacked_slider`,
-`response_slider`, `meter`, `stereo_meter`, and the furniture `panel`,
-`heading`, `cell` and `bar` — are components in `uilib/`, written in the
-language and used like any other.
-
-The property vocabulary maps one-to-one onto `Style`, `Paint` and `Relief`,
-which is what keeps the language from inventing a second model of anything. A
-property that paints takes a `Finish` -- `albedo`, `emission` and `material`
-are its *fields*, not properties of an element -- and `elevation`, `profile`
-and `dim` describe the box and land on the node's `Relief`. See §3.4.
-
-The whole vocabulary, with what each accepts and what its absence means, is
-`crates/fairlightui-lang/src/schema.rs`. Every built-in element reads the
-common properties below except where noted:
+Every built-in reads these except where the per-element table says otherwise.
+Absent means the default in the last column.
 
 **Layout**
 
@@ -506,226 +429,257 @@ common properties below except where noted:
 | `min_w`, `min_h`, `max_w`, `max_h` | a length, `px` or `pct` | unbounded |
 | `at` | one or two lengths, `(x, y)`: placed by its top left, out of the flow | in the flow |
 | `pin` | one, two or four `px` insets from the parent's edges, out of the flow | in the flow |
-| `pin_x` | one or two lengths, `(left, right)`: inset from the parent's left and right, out of the flow, with no top given | in the flow |
+| `pin_x` | one or two lengths, `(left, right)`, inset from the parent's sides, out of the flow | in the flow |
 | `margin`, `padding` | one, two or four `px` lengths | none |
 | `gap` | a `px` length between children | `0px` |
-| `align` | `stretch`, `start`, `center` or `end`, across the axis | `stretch` |
-| `justify` | `start`, `center`, `end` or `space_between`, along it | `start` |
+| `align` | `stretch`, `start`, `center`, `end`: across the axis | `stretch` |
+| `justify` | `start`, `center`, `end`, `space_between`: along it | `start` |
 | `grow`, `shrink` | a bare number, a share of the room left over or lacking | `0` |
-| `wrap` | a flag: children that do not fit start a new line | `false` |
+| `wrap` | flag: children that do not fit start a new line | `false` |
 | `aspect` | a bare number, width over height | free |
-| `square` | a flag, `aspect = 1` | `false` |
-| `place_x`, `place_y` | a bare number 0 to 1: where in the parent's box the centre goes, once sized | where the layout put it |
-| `clip` | a flag: children are cut at the box | `false` |
-| `visible` | a flag: takes no room and draws nothing when false | `true` |
+| `square` | flag: `aspect = 1` | `false` |
+| `place_x`, `place_y` | a bare number 0 to 1: where in the parent the centre goes, once sized | where the layout put it |
+| `clip` | flag: children are cut at the box | `false` |
+| `visible` | bool: when false, takes no room and draws nothing | `true` |
 
 Two lengths in an edge quantity are `(horizontal, vertical)`; four are
-`(left, top, right, bottom)`, so `pin = (6px, 6px, 6px, 0px)` sits flush on
-the bottom. `pin` wins over `at` when both are written, which no document
-should do.
+`(left, top, right, bottom)`. `pin` wins over `at` when both are written.
 
-**Paint** — `finish`, a finish; `radius`, one `px` length or four in the
-order top left, top right, bottom right, bottom left, `0px` unless said;
-`border`, a width and a finish, `(1px, theme.bg_inset)`. A box with neither
-`finish` nor `border` paints nothing. A `path` has `fill`, `stroke` and `cap`
-instead (§6). A `text`, `columns` or `icon` with no `finish` is drawn in the
-theme's `text_label`, whatever the document's `theme` block made it.
+**Paint and relief**
 
-**Relief** — `elevation`, a `px` length, positive raised and negative sunk,
-`0px` unless said; `profile`, `flat` unless said; `dim`, a bare number,
-`1` unless said.
+| property | takes | absent |
+| --- | --- | --- |
+| `finish` | a finish | nothing painted (a `text`, `columns` or `icon` is drawn in `theme.text_label`) |
+| `radius` | one `px` length, or four: top left, top right, bottom right, bottom left | `0px` |
+| `border` | a width and a finish, `(1px, theme.bg_inset)` | none |
+| `elevation` | a `px` length, positive raised, negative sunk | `0px` |
+| `profile` | `flat`, `dome`, `dome(angle)`, `bevel(w)`, `groove(w)`, `cylinder(axis)`, `cylinder(axis, angle)` | `flat` |
+| `dim` | a bare number, multiplying down the tree | `1` |
+| `seed` | a whole number: which variant of a textured material | where the element is written |
 
-**Semantics** — `role` `label` `readout` `steps` `travel` `wheel`
-`strokable`, for a control assembled by hand, which is every control, plus
-`id` and `bind`, which are §3.6's. `label` is what the control is called and
-`readout` is what it announces as its value, where the bare position would
-say too little. `steps` is how many positions it stops at: a whole number,
-2 or more, and a gesture writes only `k / (steps - 1)`, so the thumb snaps
-and the wheel moves one step a notch; `0` or absent is continuous.
-`strokable` is a flag for a button that a drag repeats (§3.6). A `row`,
-`column` or `stack` also takes `value` and `alt_value`, which make it a button
-assembled by hand (§3.6).
+A box with neither `finish` nor `border` paints nothing. Sign lives on
+`elevation`, not on the profile: a bevel with a negative elevation is a
+recess. A profile's width is a `px` length; a rim angle is between 0 and 90
+degrees exclusive; a cylinder's axis is `horizontal` or `vertical`. `dim`
+turns a subtree down, diffuse, specular and emission together: greying out is
+`dim = 0.4`, never a paler colour. Two elements given one `seed` match;
+without one, every element is seeded by where it is written, so two plates of
+one textured metal differ and each stays the same from frame to frame.
 
-**`text`** adds `content` (a string, required), `weight` (a bare number,
-`400`), `tracking` (a `px` length of letter spacing, `0px`), `face`, `lines`,
-`overflow` and `valign`, and reads `size` as the type size (a `px` length,
-`12px`) and `align` as where its glyphs sit (`left`). **`path`** adds `d`
-(required), `fill`, `stroke` and `cap` (`butt`, `round` or `square`, `butt`).
-**`columns`** adds `data` (required). **`icon`** adds `name` (required) and
-`weight`, and reads `size` as its side (`24px`).
+**Motion**
 
-Not every element reads all of it, and which it reads is declared rather than
-discovered: `text`, `path` and `columns` are not rounded rectangles, so
-`radius` and `border` are not theirs, and `icon` reads a short list of its
-own. The element says what it has, so the complaint about a name it does not
-have can list the names it does without contradicting itself.
+| property | takes | absent |
+| --- | --- | --- |
+| `transition` | `none`, `spring(time)`, `spring(time, bounce)` | as its parent |
+| `appear` | `none`, `fade`, `rise`, `grow` | as its parent |
 
-A property with no value is `true`, so `clip`, `square` and `wrap` read as
-flags.
+`transition` says how an element moves when what it is changes. The time is
+how long the move takes to look finished and must be more than zero; the
+bounce runs from 0, which arrives without passing its target, to 0.95, which
+rings. What moves is what is drawn: position and size, elevation, dim, radii,
+line widths, and the colour and light of every surface. A material changes at
+once, as does anything whose shape changed (a border appearing, a solid
+becoming a gradient). An element seen for the first time is drawn where it is.
+While something moves the host draws the scene it has rather than building the
+document again, and a gesture lands on where things are going.
 
-Members are separated by a newline, a `;` or a `,` — the same three at every
-level, inside every kind of brace — so an element's properties may run down the
-page or along a line, and the choice is only ever about reading:
+`appear` says how an element comes and goes, timed by its `transition`;
+without one it comes and goes at once. Every way in fades; `rise` also comes
+up out of its surface by its own elevation, and `grow` from half its size
+about its centre. Leaving is the same backwards: the host keeps the element's
+last picture where it was after the document stops describing it. What is
+leaving cannot be pressed, and its neighbours close the gap at once. Neither
+the first frame of a document nor the first after a reload brings anything in.
+
+Both reach everything inside the element unless it says otherwise, so a label
+rides on a button that sinks, and on `scene` one line animates a change of
+scheme. An `if` whose arms both say `appear = fade` crosses over; a keyed `for`
+lets rows in and out while the rest make room:
 
 ```fui
-column {
-  pin = 8px; gap = 6px; align = center
-  text { content = "GAIN"; size = 7px }
+model { rows = [{ id = 3, n = "a" }, { id = 7, n = "b" }]; open = true }
+
+scene {
+  size = (200px, 100px)
+  transition = spring(200ms)
+  column {
+    gap = 4px
+    for row in model.rows key row.id {
+      text { content = row.n; transition = spring(350ms, 0.15); appear = rise }
+    }
+    if model.open {
+      text { content = "OPEN"; appear = fade }
+    } else {
+      text { content = "SHUT"; appear = fade }
+    }
+  }
 }
 ```
 
-`role` is the `Role` enum spelled in snake case — `none`, `group`, `label`,
-`button`, `knob`, `slider`, `meter`, `checkbox`, `text_field`,
-`scroll_area`, `list`, `list_item`. It is the accessibility vocabulary and
-nothing more: what a screen reader would announce, deciding nothing about how
-the control behaves. Nothing yet announces it to a screen reader, but the
-audit harness reads it to pick a minimum size.
+**Semantics**
 
-`travel` and `wheel` are what do, and together they are the `Control` a node
-declares. `travel` takes an axis and a distance, in the same call form
-`profile` uses:
+| property | takes | absent |
+| --- | --- | --- |
+| `id` | a name, or a name indexed by a whole number, `cfg[i]` | none: not a control |
+| `bind` | a model slot, or an element of a list slot | unbound |
+| `role` | one of the roles below | `none` |
+| `label` | a string: what the control is called | none |
+| `readout` | a string: what it announces as its value | the bare position |
+| `steps` | a whole number, 2 or more: positions it stops at | `0`, continuous |
+| `travel` | `vertical(d)` or `horizontal(d)`, `d` a `px` length or `own` | not draggable |
+| `wheel` | a bare number: one notch, as a fraction of the range | `0`, ignores the wheel |
+| `strokable` | flag: a drag from it repeats it along its row or column | `false` |
+| `value` | (`row`, `column`, `stack`) what an activation writes to `bind` | not a button |
+| `alt_value` | (`row`, `column`, `stack`) what a right click writes | ignores the right click |
 
-```fui
-travel = vertical(200px)   // value rises as the pointer moves up, over 200px
-travel = horizontal(own)   // ... moves right, over this node's own width
-wheel = 0.05               // one notch, as a fraction of the range
-```
-
-Vertical rises upward and horizontal rises rightward; there is no inverted
-form, because nothing has wanted one and a control that reads backwards is
-more likely a mistake than a request.
-
-`own` is the case a document cannot compute: the travel is this node's resolved
-length along that axis, which only the layout knows. It is what makes a track's
-thumb follow the pointer, and it is why the property is a rule rather than a
-number.
-
-`role` and `travel` are independent, so a control's feel is declared rather
-than inferred from what it announces itself as. This is a rotary control that
-announces itself correctly and sweeps over 120 px because it said so:
+`role` is the `Role` enum in snake case: `none`, `group`, `label`, `button`,
+`knob`, `slider`, `meter`, `checkbox`, `text_field`, `scroll_area`, `list`,
+`list_item`. It is what a screen reader would announce and decides nothing
+about behaviour; nothing announces it yet, but the audit harness reads it to
+pick a minimum size. `travel` and `wheel` are the behaviour, declared rather
+than inferred from the role. Vertical rises upward and horizontal rightward;
+there is no inverted form. `own` is this node's resolved length along the
+axis, which only the layout knows, and is what makes a track's thumb follow
+the pointer. With `steps`, a gesture writes only `k / (steps - 1)` and a wheel
+notch moves one step.
 
 ```fui
-stack {
-  size = (40px, 40px); radius = 20px
-  elevation = 4px; profile = dome
-  finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
-  id = cutoff; bind = model.cutoff
-  role = knob; travel = vertical(120px); wheel = 0.02
+model { cutoff = 0.5 }
+
+scene {
+  size = (100px, 100px)
+  stack {
+    size = (40px, 40px); radius = 20px
+    elevation = 4px; profile = dome
+    finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
+    id = cutoff; bind = model.cutoff
+    role = knob; travel = vertical(120px); wheel = 0.02
+  }
 }
 ```
 
-Omitting `travel` is meaningful rather than an oversight: the value is still
-readable, still settable by a host and still announced, but the pointer will not
-drag it. That is what a numeric readout is.
+### What each element reads
 
-`profile` is `flat`, `dome`, `dome(25deg)`, `bevel(2px)` or `groove(1px)`. A
-dome's argument is the angle its rim meets the plane at, between 0 and 90
-degrees exclusive, and it is the one profile argument that is an angle rather
-than a width. Sign lives on `elevation`, not on the profile: a bevel with a
-negative elevation is a recess.
+Not every element reads all of the common set; which it reads is declared, so
+the complaint about a name it does not have lists the names it does.
 
-Scaling a finish scales its **light** and leaves its paint alone, because
-that is what driving an indicator from a signal does — a lens is as dark as it
-is whatever sits behind it:
+| element | reads | reads differently |
+| --- | --- | --- |
+| `row`, `column`, `stack` | everything | |
+| `text` | all but `radius`, `border` | `size` is the type size, a `px` length, `12px`; `align` places each line, `left`, `center` or `right`, `left` |
+| `path` | all but `radius`, `border`; `finish` is refused | |
+| `columns` | all but `radius`, `border` | |
+| `icon` | only `size`, `finish`, `elevation`, `profile`, `dim`, `seed` | `size` is its side, `24px` |
+| `scene` | `padding`, `gap`, `align`, `justify`, `wrap`, `clip`, `finish`, `elevation`, `profile`, `dim`, `transition`, `appear` | `size` is required: the viewport, in `px` |
 
-```fui
-finish = theme.accent            // the accent, lit
-finish = theme.accent * 0.35     // the same lamp, turned down
-finish = { emission = #4fc3f7 * 6 }    // six times diffuse white
-```
+| element | property | takes | absent |
+| --- | --- | --- | --- |
+| `text` | `content` | a string | required |
+| | `weight` | a bare number on the weight axis: 100 to 900 for `sans`, 100 to 700 for `mono` | `400` |
+| | `tracking` | a `px` length of letter spacing | `0px` |
+| | `face` | `sans` (Roboto), `mono` (Roboto Mono), `emoji` (the emoji form of characters that have both) | `sans` |
+| | `wrap` | flag: break into lines at the width the parent gives | `false` |
+| | `lines` | a whole number: at most this many lines, wrapping | unlimited |
+| | `overflow` | `clip` or `elide` | `elide` with `lines`, else `clip` |
+| | `valign` | `top`, `center`, `bottom`: the block of lines in the box | `top` |
+| `path` | `d` | a string: `M`, `L`, `Q`, `C`, `Z` | required |
+| | `fill` | a finish: the interior | none |
+| | `stroke` | a width and a finish: the line | none |
+| | `cap` | `butt`, `round`, `square` | `butt` |
+| `columns` | `data` | a list of numbers, or of `{ lo, hi }` records | required |
+| `icon` | `name` | a string, a Lucide icon name | required |
+| | `weight` | a bare number in the icon's 24-unit grid, or a `px` length | Lucide's `2` |
 
-There is no shorthand for an indicator: the prelude's accent is written out,
-and a document wanting one of its own writes the record.
-
-`dim` turns a whole subtree down — diffuse, specular and emission together — so
-that a muted channel's indicator goes out with it. It multiplies down the tree.
-Greying out is `dim = 0.4`, never a paler colour.
-
-`seed`, a whole number, picks which variant of a textured material an element
-wears. Without one, every element is seeded by where it is written in the
-document, so two plates of one hammered metal are hammered differently and
-each stays the same from frame to frame. Give two elements one `seed` to make
-them match; on a component's instance it seeds everything inside it. A seed
-picks a look and nothing else: two elements given one are still two (§3.7).
-
-`transition` says how an element moves when what it is changes: `none`, or
-`spring(time)`, or `spring(time, bounce)`. The time is how long the move takes
-to look finished, `120ms` or `0.12s`; the bounce runs from 0, which arrives as
-fast as it can without passing where it is going, up to 0.95, which rings.
-Everything inside the element moves with it unless it says otherwise, which is
-what keeps a label riding on a button that sinks rather than arriving first. On
-`scene` it reaches every element, so one line animates a change of scheme.
-
-What moves is what is drawn: position and size, elevation, dim, corner radii,
-line widths, and the colour and light of every surface. A material is a
-choice rather than a quantity and changes at once, and so does anything whose
-shape changed -- a border that appears, a solid that becomes a gradient. An
-element seen for the first time is drawn where it is. The document is not
-built again while something moves; the host draws the scene it already has,
-on its way, and a gesture still lands on where things are going.
-
-`appear` says how an element comes and goes: `none`, `fade`, `rise` or `grow`,
-timed by its `transition`, which it needs -- without one it appears and goes
-at once. Every way in fades; `rise` also comes up out of the surface it sits
-on, by its own elevation, and `grow` from half its size about its centre.
-Leaving is the same backwards, drawn after the document has stopped
-describing the element: the host keeps its last picture where it was and
-lets it go. Like `transition` it reaches everything inside, which comes and
-goes with it. So an `if` whose arms both say `appear = fade` crosses over
-from one to the other, and a `for` with a `key` (§3.7) lets new rows in and
-old ones out while the ones that stay make room. What is leaving cannot be
-pressed, and its neighbours close the space it left at once rather than when
-it has gone. Neither the first frame of a document nor the first after it is
-reloaded brings anything in.
-
-### 3.4 An element with two surfaces
-
-Most elements draw one, and `finish` is it. Two draw a second: a box with
-a `border`, and a `path`, whose `fill` and `stroke` are its interior and its
-line. Every one of those slots takes a finish, so a second surface is described
-exactly as the first is:
+There is no font family to name: layout is computed from font metrics, and a
+face from the machine's fonts would lay out differently on every machine. Both
+text faces fall back to the bundled colour emoji face (Twemoji). Wrapped text
+breaks where Unicode allows -- never at a no-break space, always at a newline
+-- and a word wider than the line breaks between letters; in a row, the
+narrowest a wrapped text goes is its widest word.
 
 ```fui
-stack { finish = { albedo = #202020 }; border = (1px, theme.accent) }
-path {
-  d = "M 0,0.5 L 1,0.5"
-  fill = { albedo = #202020 }
-  stroke = (6px, { albedo = #aaaaaa, emission = #4fc3f7 * 6,
-                   material = anodised_aluminium })
+scene {
+  size = (240px, 120px)
+  column {
+    w = 220px; gap = 4px
+    text { content = "A paragraph that wraps to the column."; wrap = true }
+    text { content = "At most two lines, and an ellipsis if there is more to say than that."; lines = 2; align = center }
+    icon { name = "rocket"; size = 16px; weight = 1.5px }
+  }
 }
 ```
 
-That is a lit ring around an unlit panel, and a brushed line that glows over an
-interior that does not. Nothing is inherited and nothing is shared: two
-surfaces, two finishes, each saying what it is. A lamp that is lit all over says
-so twice, or names the same finish twice.
-
-A `border` and a `stroke` are a width and a finish, because the width is the
-one thing about a band that is not a property of its surface.
-
-### 3.5 The top-level blocks
-
-**`lighting`** is the rig, and it is evaluated per frame like everything else.
-It starts from the prelude's rig, the studio rig, and each field it names
-replaces that one.
+**`path`** coordinates are absolute in a 0-to-1 box, 0 at the top, mapped
+onto the node's rect; a lower-case letter reads as its upper case, numbers are
+separated by spaces or commas, and `d` may be interpolated. A path needs a
+`fill`, a `stroke` or both, each a whole surface of its own, and `finish` is
+refused rather than ignored, since a finish with nowhere to go looks like one
+that worked. A box's `finish` and `border` are likewise two surfaces:
 
 ```fui
-lighting {
-  key_azimuth = -15deg     // 0 lights from above, 90 from the right
-  key_elevation = 30deg    // 90 is head-on and flattens every bevel
-  key_intensity = 0.8
-  ambient = 0.3
-  exposure = 1.0
-  normalize                // keep flat irradiance at exactly 1.0
+scene {
+  size = (120px, 60px)
+  row {
+    gap = 8px
+    stack { w = 40px; h = 40px; finish = { albedo = #202020 }; border = (1px, theme.accent) }
+    path {
+      w = 60px; h = 40px
+      d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
+      stroke = (2px, { albedo = #aaaaaa, emission = #4fc3f7 * 6, material = anodised_aluminium })
+      cap = round
+    }
+  }
 }
 ```
+
+**`columns`** draws a series whose cost is flat in sample count: the engine
+draws as many columns as the width it ends up with. A number is a sample from
+-1 to 1 about the centre line; a `{ lo = …, hi = … }` record is one column of
+an envelope, its edges as fractions of the height from the top. The same data
+as a stroked path is linear in points, and 4096 samples cost most of a frame,
+so **a waveform is a column series, not a path**.
+
+Relief applies to every element, text, paths, series and icons included: a
+stroke sits on the plane its path sits on.
+
+---
+
+## Top-level blocks
+
+| at the top level | holds | |
+| --- | --- | --- |
+| `use "path.fui" as name` | | a component, as a new element name |
+| `let name = expr` | | a document binding |
+| `lighting` | rig fields | with every scene; may be per scheme |
+| `materials` | `name = { … }` records | once, at load |
+| `palette` | `name = finish` | with every scene; may be per scheme |
+| `theme` | `role = finish` | replaces prelude roles; may be per scheme |
+| `model` | `slot = initial`, optionally `in` or `out` | the state the document owns |
+| `props` | `name = default` | what a caller may pass a component |
+| `scene` | the picture | required to draw, and one only |
+
+Every block but `scene` holds only `name = value` members. A second block of
+the same kind adds to the first, and a name given twice takes the last. A
+property, `for`, `if`, `children` or other element at the top level is
+refused. `lighting`, `palette` and `theme` may be given for one scheme,
+`theme light { … }`; nothing else may. A `use` goes only at the top level,
+`in` and `out` only inside `model`, and `children` means something only in a
+component's scene. Inside the scene, `let`, `for` and `if` go anywhere a child
+element may.
+
+### `lighting`
+
+The rig. It starts from the prelude's, the studio rig, and each field named
+replaces that one. It is evaluated with every scene and may read the model, so a
+switch or a slider can drive any field; a field that will not read, or arrives
+bad when a slot moves, costs that field and not the frame.
 
 | field | takes | studio rig |
 | --- | --- | --- |
-| `key_azimuth` | an angle | `-15deg` |
-| `key_elevation` | an angle | `55deg` |
+| `key_azimuth` | an angle; 0 lights from above, 90 from the right | `-15deg` |
+| `key_elevation` | an angle; 90 is head-on | `55deg` |
 | `key_intensity` | a bare number | `1.0498662` |
-| `key_color` | a colour with some light in it | `#ffffff` |
+| `key_color` | a colour with some light in it; only its hue is read | `#ffffff` |
 | `key_softness` | an angle | `30deg` |
 | `shadow_strength` | a bare number | `0.4` |
 | `ambient` | a bare number | `0.14` |
@@ -737,188 +691,98 @@ lighting {
 | `bloom_strength` | a bare number | `0.05` |
 | `bloom_threshold` | a bare number | `1` |
 | `bloom_radius` | a `px` length | `4px` |
-| `studio_sweep` | a bare number | `3` |
-| `studio_floor` | a bare number | `0.2` |
-| `studio_card` | a bare number | `1` |
+| `studio_sweep` | a bare number, in multiples of `ambient` | `3` |
+| `studio_floor` | a bare number, in multiples of `ambient` | `0.2` |
+| `studio_card` | a bare number, in multiples of `ambient` | `1` |
 | `studio_horizon` | an angle | `12deg` |
-| `normalize` | a flag | absent |
-
-`key_color` tints the key and nothing else. Only its hue is read: the
-renderer takes it at unit luminance, so `#ffc890` and `#ffc890 * 3` are the
-same key, its brightness is `key_intensity`'s, and a normalized rig still
-returns a grey surface's albedo as its luminance. The ambient and the studio
-stay neutral. Black, or a negative channel, is no light, and is reported and
-left at the default.
-
-The four `studio_` fields are what every surface reflects besides the key: a
-bright sweep on the key's side, a floor on the other across a horizon tilted
-`studio_horizon` toward the key, and a card behind the camera, which is what
-a flat face seen head on reflects. Each brightness is in multiples of
-`ambient`. A smooth surface shows the studio and a rough one its average; a
-metal shows nothing else away from the key's highlight. `studio_card = 0` is
-a black flag, and a polished flat face goes black under it.
-
-The studio rig is normalized as written: its key is whatever brings a flat
-surface to 1 under its ambient, `(1 - 0.14) / sin(55deg)`, so it needs no
-`normalize`. A document's `lighting` block is the document's alone: a
-component's is for opening it on its own and is ignored when it is used.
-
-A field the rig does not have, or one whose value will not read, costs that
-field and not the frame: it is lit as though the line were not there, and the
-complaint arrives at load like any other. §8.4.
-
-**A rig field may read the model**, which is what makes the shading chain
-something a document drives rather than something a host wires up:
+| `normalize` | flag: rebalance the key so a flat surface returns its albedo | absent |
 
 ```fui
-lighting {
-  key_intensity = if model.key { 1.0499 } else { 0 }
-  ambient = if model.amb { 0.14 } else { 0 }
-}
-```
-
-Every one of those is a magnitude already, so switching a layer off is zeroing
-it and there is nothing to add to the renderer. It is also a *read*: §3.6's
-rule that a document writes the model only through a `bind` is untouched.
-`showcase.fui`'s SHADING row is six switches and this block.
-
-**Every field is drivable this way**, which is what `showcase.fui`'s RIG page
-is: every numeric field of the rig on a slider bound to a slot, with the
-ranges spelled out in the rig rather than carried into the model. Nothing
-about a slider knows it is moving a light:
-
-```fui
-model { az = 0.4306; elev = 0.5625 }
+model { az = 0.4306; key = true }
 
 lighting {
   key_azimuth = lerp(-180deg, 180deg, model.az)
-  key_elevation = lerp(10deg, 90deg, model.elev)
+  key_intensity = if model.key { 1.0499 } else { 0 }
 }
 
-lib_slider { id = az; slot = model.az;   label = "AZ"; unit = "deg"; range = -180 .. 180 }
-lib_slider { id = elev; slot = model.elev; label = "EL"; unit = "deg"; range = 10 .. 90 }
+scene { size = (100px, 100px); finish = theme.bg_panel }
 ```
 
-The rig's angles are angles, so the ends of the sweep are written `-180deg`
-and `180deg` and `lerp` hands back an angle. The slider's own `range` is what
-its readout is labelled with and is a plain pair of numbers.
+The slot holds 0 to 1, as every control's does, and the rig does the mapping.
+A rig that is to show what a layer contributes leaves out `normalize`, which
+would otherwise rescale the key to hold the exposure. `Document::lighting()` is
+the rig at `t = 0` with the initial model; the rig a frame was drawn with is on
+that frame's `Scene`. A component's `lighting` is for opening it alone and is
+ignored when it is used. What the fields mean is the
+[authoring guide](fairlightui-authoring.md)'s.
 
-A rig field is a number and the property decides what it means, so the slot
-holds 0..1 like every other control's and the document does the mapping. A
-switch composes with a level rather than replacing it —
-`if model.key { lerp(0, 2, model.key_i) } else { 0 }` is a layer that can be
-taken out and put back without losing where its slider was.
+### `materials`
 
-Note what moving the elevation does to the exposure: a flat surface receives the
-key by the sine of its elevation, so unless the rig is normalized the frame gets
-brighter as the key rises. That is the physics, and why the studio rig is
-normalized at the elevation it is written at, 55 degrees.
-
-Three things follow from the rig moving per frame:
-
-- **`normalize` decides what switching a layer does.** It rebalances the key
-  against the ambient so a flat surface returns its albedo whatever the two
-  are, which is what a fixed rig wants and exactly what a switchable one must
-  not do: switch the key off under a normalized rig and the ambient is scaled
-  up to take over the exposure, so the frame holds its brightness and the
-  demonstration says nothing. A document that wants to *show* what a layer
-  contributes leaves it out.
-- **A bad value can arrive late.** A misspelled *field* is caught at load,
-  because the block is checked there -- but `key_intensity = model.x * -1` is
-  fine until a slider crosses zero. Either way it costs the field and not the
-  frame: the rig is lit as though the line were not there, and the complaint
-  says which line that was. The rig is the one block where every field has a
-  default worth falling back to -- the prelude's, which must give every one --
-  and that is what makes this the right answer rather than a merciful one.
-- **`Document::lighting()` is the seed, not the answer.** It is the rig at
-  `t = 0` with the initial model, which is what the document opens on and what
-  a scene that never evaluated is lit by. The rig a frame was drawn with is on
-  that frame's `Scene`.
-
-`t` is in scope here as everywhere, so a moving key light is expressible. That
-is not an invitation; §7's line about animation applies to the rig too.
-
-**`materials`** adds to the prelude's table. Each entry is a record of up to
-seventeen fields:
+Adds to the one material table the whole document shares, components
+included. An entry is a record:
 
 | field | takes | absent |
 | --- | --- | --- |
-| `roughness` | a bare number, 0 to 1 | `0.5` |
-| `metallic` | a bare number, 0 to 1 | `0` |
+| `roughness` | 0 to 1 | `0.5` |
+| `metallic` | 0 to 1 | `0` |
 | `specular` | a bare number | `0.5` |
-| `anisotropy` | a bare number, 0 to 1 | `0` |
-| `grain` | `radial`, or `linear(angle)`, the direction it runs | none |
-| `clearcoat` | a bare number, 0 to 1, a gloss lacquer over it | `0` |
-| `clearcoat_roughness` | a bare number, 0 to 1, the coat's own roughness | `0.08` |
-| `sheen` | a bare number, 0 to 1, fibres over it, brightest at grazing | `0` |
-| `sheen_roughness` | a bare number, 0 to 1, from a thin rim to a haze | `0.5` |
-| `texture` | `none`, `noise`, `streaks` (drawn out along the `grain`), `dimples` or `pebbles` | `none` |
-| `texture_scale` | a length, the largest features' size | `4px` |
-| `texture_relief` | a length, how far the surface rises and falls | `0px` |
-| `texture_tone` | a bare number, how much the albedo varies, as a fraction | `0` |
-| `texture_gloss` | a bare number, how much the roughness varies | `0` |
-| `texture_stretch` | a bare number, a streak's length over its width | `24` |
-| `texture_detail` | a bare number, 0 to 1, each finer octave's share | `0.5` |
-| `texture_seed` | a whole number, which variant | `0` |
+| `anisotropy` | 0 to 1 | `0` |
+| `grain` | `radial`, or `linear(angle)` | none |
+| `clearcoat` | 0 to 1, a gloss lacquer over it | `0` |
+| `clearcoat_roughness` | 0 to 1 | `0.08` |
+| `sheen` | 0 to 1, fibres, brightest at grazing | `0` |
+| `sheen_roughness` | 0 to 1 | `0.5` |
+| `texture` | `none`, `noise`, `streaks`, `dimples`, `pebbles` | `none` |
+| `texture_scale` | a `px` length, the largest features | `4px` |
+| `texture_relief` | a `px` length, how far it rises and falls | `0px` |
+| `texture_tone` | a bare number, albedo variation | `0` |
+| `texture_gloss` | a bare number, roughness variation | `0` |
+| `texture_stretch` | a bare number, a streak's length over width | `24` |
+| `texture_detail` | 0 to 1, each finer octave's share | `0.5` |
+| `texture_seed` | a whole number | `0` |
 
 ```fui
 materials {
   machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
-  soft_touch = { roughness = 0.88, specular = 0.4 }
-  piano_black = { roughness = 0.5, clearcoat = 1 }
-  satin_coat = { roughness = 0.7, clearcoat = 1, clearcoat_roughness = 0.35 }
-  velvet = { roughness = 0.9, sheen = 1, sheen_roughness = 0.4 }
   brushed = {
     roughness = 0.35, metallic = 1, anisotropy = 0.7, grain = linear(0deg)
     texture = streaks, texture_scale = 3px, texture_tone = 0.08, texture_stretch = 40
   }
-  cast = { roughness = 0.45, metallic = 1, texture = noise, texture_scale = 8px, texture_relief = 0.6px }
 }
+
+scene { size = (100px, 60px); finish = { albedo = #bcbcbc, material = brushed } }
 ```
 
-A material is a record, written the way a palette entry is, because that is
-what it is: a named value in a table. The standard table is the prelude's
-four: `default`, which a finish naming no material gets, `matte_plastic`,
-`anodised_aluminium` and `lens`. A name already in the table is replaced where
-it stands, keeping its id, so a document's `matte_plastic` is what every
-finish naming `matte_plastic` gets -- the theme's included. There is one table
-for the whole scene, so every file of a document adds to it, components
-included, and two files both defining a name is refused, the prelude excepted.
+The prelude's four are `default`, `matte_plastic`, `anodised_aluminium` and
+`lens`. A name already in the table is replaced where it stands, so every
+finish naming it gets the new one, the theme's included; two files both
+defining a name is refused, the prelude excepted. The table is resolved once
+and cannot read the model: a material id is baked into the display list.
 
-Unlike the rig, the table is resolved once and cannot read the model. A
-material id is baked into the display list, so the table is identity rather
-than value, and there is nothing sensible for a frame to vary.
+### `palette`
 
-**`palette`** names finishes, so a document does not repeat itself. A palette
-is a table of *surfaces* rather than of colours, which is what a design system
-actually is: the panel colour and the plastic it is made of are one decision,
-and an indicator is a window and a lamp:
+Named finishes, private to their file; an entry is a bare name there,
+`finish = chassis`. It is evaluated with every scene, after the theme, and in order,
+so an entry may read the theme, the model and the entries above it. The
+prelude's palette, if it has one, is beneath every file's; the standard
+prelude has none.
 
 ```fui
 palette {
   chassis = { albedo = #343434, material = matte_plastic }
-  recess = { albedo = #2b2b31 }
+  edge = { albedo = chassis.albedo * 1.4 }
   warning = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
 }
+
+scene { size = (100px, 60px); stack { pin = 8px; finish = chassis; border = (1px, edge) } }
 ```
 
-An entry is a bare name in its file: `finish = chassis`. It is evaluated per
-frame with the rig, and for the same reason: a palette that could only see the
-model's initial values while `lighting` saw the current ones would be a
-difference nobody could predict from the syntax. An entry may read the theme
-and the entries above it. A colour outside the physical range is reported
-once, at the line that wrote it, rather than at each use. `chassis.albedo` is
-the colour without the plastic.
+### `theme`
 
-A prelude's palette is beneath every file's, and a file's own entry of the
-same name shadows one. The standard prelude declares none, since no component
-uses one; a prelude given by `FAIRLIGHTUI_PRELUDE` may.
-
-**`theme`** replaces entries of the prelude's theme, and is what a palette is
-not: shared. A palette is its own file's, and nothing outside the file sees it;
-a document's `theme` block reaches every component the document uses, so a
-component asks for `theme.bg_inset` as a role and the document it is used in
-says what that role looks like. The roles are the prelude's eight:
+Replaces roles of the prelude's theme, and reaches every component the
+document uses: a component asks for `theme.bg_inset` and the document says what
+that looks like. It replaces and does not add -- a component that asked for
+`theme.danger` would depend on whoever used it having said what that is.
 
 | role | what asks for it |
 | --- | --- |
@@ -929,30 +793,27 @@ says what that role looks like. The roles are the prelude's eight:
 | `knob_pointer` | the line on a knob's cap |
 | `text_label` | a label, and any `text`, `columns` or `icon` given no finish |
 | `text_on_lit` | text on a lit accent |
-| `accent` | an indicator: a dark window, the lens, and a lamp at six times diffuse white |
+| `accent` | an indicator: a dark window, a lens, and a lamp at six times diffuse white |
 
 ```fui
 theme {
-  bg_inset = { albedo = #303a48, material = matte_plastic }
   accent = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
 }
+
+scene { size = (100px, 60px); finish = theme.accent }
 ```
 
-It replaces and does not add: a name the prelude's theme does not declare is
-refused, because a component that asked for `theme.danger` would depend on
-whoever used it having said what that is. It binds before the palette, so a
-palette entry reading `theme.bg_inset` sees the replacement, and in order, so
-an entry may read one above it. A component's own `theme` block is for opening
-it alone and is ignored when it is used, as its `lighting` is. What each role
-looks like through the prelude's rig is
-`crates/fairlightui-lang/tests/snapshots/swatches.txt`, regenerated by
-`tests/swatches.rs`; primer §5.
+A component's own `theme` is for opening it alone and is ignored when it is
+used. What each role arrives as through the studio rig is
+`crates/fairlightui-lang/tests/snapshots/swatches.txt` and
+`swatches_light.txt`, regenerated by `tests/swatches.rs`.
 
-**Schemes.** A document is drawn light or dark, and the host says which, as
-it says what time it is: what the window system asked for, or what its user
-picked. It is `Document::set_scheme`, and dark is the default, since every
-document was written dark before there was a choice. A `lighting`, `palette`
-or `theme` block may be given for one scheme, and counts only in it:
+### Schemes
+
+A document is drawn light or dark, and the host says which -- what the window
+system asked for, or what its user picked -- through `Document::set_scheme`.
+Dark is the default. A `lighting`, `palette` or `theme` block given for one
+scheme counts only in it:
 
 ```fui
 palette {
@@ -962,212 +823,181 @@ palette {
 palette light { face = { albedo = #c8c8cc, material = matte_plastic } }
 theme light { bg_panel = { albedo = #d0d0d4, material = matte_plastic } }
 lighting light { bloom_threshold = 2.0 }
+
+scene { size = (100px, 60px); stack { pin = 8px; finish = face; border = (1px, edge) } }
 ```
 
-What a scheme sees is the shared blocks with its own written over them. A
-palette or theme entry it gives is put where the shared one of that name
-stands, so `edge`, below `face` and reading it, follows the light `face`
-rather than having been worked out from the dark one first. A name the shared
-blocks do not have follows them, and a palette name only one scheme gives is
-reported, since a file reading it works until the host switches: give it in
-both, or shared. A rig field a scheme gives replaces the shared one. Both
-schemes are evaluated at load, so a misspelt field in the block not in force
-is found when the file opens rather than when the host switches.
+What a scheme sees is the shared blocks with its own written over them. An
+entry it gives is put where the shared one of that name stands, so `edge`,
+below `face`, follows the light `face`. A palette name only one scheme gives
+is reported, since a file reading it works until the host switches. Both
+schemes are evaluated at load, so a mistake in the block not in force is found
+when the file opens. A component's `palette` follows the scheme of the document
+using it. A scheme is not a model slot: a control that switches it is the
+host's to wire.
 
-A component's `palette` follows the scheme of the document it is used in. Its
-`theme` and `lighting` are ignored when it is used, whatever scheme they are
-for. A scheme is not a model slot and a document does not choose it; a
-control that switches it is the host's to wire, as a window's is.
+### The prelude
 
-Light is paint and not exposure: dimming a light panel keeps it
-dark-on-light, so the polarity is in the albedos, and the prelude gives every
-role in each scheme. Its light theme is lit by the same studio rig as the dark,
-which holds up -- no surface blooms and the bevels read -- but an emitter does
-not read the same way. SDR has nothing above white, so a lamp cannot be far
-brighter than a light panel, and the cyan accent arrives darker than the panel
-it sits on. On light hardware a lamp reads against its own dark window and by
-its hue, which is what `tests/swatches.rs` holds the light accent to; text
-written in an emitter, a knob's readout in `accent * 0.5`, is the place it
-shows. The two sheets, `swatches.txt` and `swatches_light.txt`, are what each
-role arrives as.
+`uilib/prelude.fui` is what every document is written over: its `materials`
+are the table, its `theme` declares the roles, its `palette` is in every
+file's scope, and its `lighting` is the rig a document's block overrides, so it
+must give every field. Each may be per scheme, and then every scheme must give
+every role and every rig field. It holds those four blocks and nothing else,
+is evaluated once per scheme at load against an empty model at `t = 0`, and is
+a file of the document like any other, so editing it reloads what is open. It
+is found at `FAIRLIGHTUI_PRELUDE`, or in the source tree the language was
+built from.
 
-**The prelude**, `uilib/prelude.fui`, is what every document is written over:
-its `materials` are the table, its `theme` declares the roles, its `palette` is
-in every file's scope, and its `lighting` is the rig a document's block
-overrides, which must give every field. Each may be given per scheme, and
-then every scheme must have the same theme roles and every field of the rig.
-It holds those four blocks and nothing else, is evaluated once per scheme when
-a document is opened against an empty model at
-`t = 0`, and is a file of the document like any other, so editing it reloads
-what is open. It is found at `FAIRLIGHTUI_PRELUDE`, or in the source tree the
-language was built from.
+### `model`
 
-**`props`** declares what a caller may pass a document used as a component,
-and is §3.8's.
-
-**`model`** declares the state the document owns and its initial values. The
-type comes from the value. Initial values are evaluated once, before anything
-else is in scope, so they are literals or arithmetic on them -- `fill(0, 100)`
--- rather than reads of the palette or a `let`.
+The state the document owns, with its initial values; each slot's type comes
+from its value. Initial values are evaluated once, before anything else is in
+scope, so they are literals or arithmetic on them -- `fill(0, 100)` -- never a
+read of the palette or a `let`.
 
 ```fui
 model {
   input = 0.5
-  attack = 0.12
   tab = 0
   bypass = false
+  cells = fill(0, 100)
 }
+
+scene { size = (100px, 60px) }
 ```
 
-The model is dynamic: a flat table of slot name to value, typed by what each
-slot is declared with. That keeps the loop fast and needs no codegen, and the
-check pass gets what it needs from the declaration (§8.3).
+A document with a `model` is self-contained: the viewer loads it and gestures
+work with no Rust. One without is a picture, still laid out and hit-tested.
+A slot is read as `model.x`, or by a computed name as `model[p.slot]`; a slot
+the model does not have is an error with a suggestion. Used as a component,
+the model is the interface, and `in` and `out` mark which way a slot carries
+state.
 
-A document with a `model` block is self-contained: the viewer loads it and
-gestures work with no Rust. A document without one is a picture — still laid
-out, still hit-tested, but nothing to write to. A slot is read as `model.x`,
-or by a computed name as `model[p.slot]`; a name the model does not have is an
-error with a suggestion.
+### `scene`
 
-Used as a component, the `model` block is the interface: each slot is one a
-caller may pass a place for, and a slot may be marked `in fresh = 0` or
-`out solved = false` to say which way it carries state (§3.8).
+What is drawn: a `stack` filling the viewport, whose `size`, in pixels, is
+required and is the size the host opens at. It reads only what a root can use
+(see [What each element reads](#user-content-what-each-element-reads)); the
+rest is reported, since it has no siblings and is never routed to.
 
-**`scene`** is what is drawn: a `stack` filling the viewport, with a `size`
-that is required and in pixels, being the size the host opens at. It holds
-the elements, `let`s, `for`s and `if`s of the picture, and reads only what a
-root can use: how it lays them out (`padding`, `gap`, `align`, `justify`,
-`wrap`, `clip`), its `finish`, `elevation`, `profile` and `dim`. Anything that
-would size or place it among siblings, `visible`, `radius`, `border`, and the
-semantic and gesture properties are reported, since it fills the viewport, has
-no siblings, and is never routed to.
+---
 
-### 3.6 Binding: the one rule about data
+## Binding
 
 > **`bind` names the model slot a control reads for its display and writes when
 > the user acts. Nothing else in a document writes anything.**
 
-That is the whole data model. Three consequences worth stating:
-
 ```fui
-stack { id = input; bind = model.input; role = knob; travel = vertical(200px) }  // reads and writes model.input
-stack { id = cfg[i]; bind = model[p.slot]; role = slider; travel = horizontal(own) }  // the slot can be computed
-stack { id = btn[i]; bind = model.tab; value = i; role = button }   // activation writes `i`
-stack { id = byp; bind = model.bypass; value = not model.bypass; role = button }   // a toggle
-stack { id = c[i]; bind = model.cells[i]; value = 1; role = button } // one element
-```
+model { input = 0.5; tab = 0; bypass = false; cells = fill(0, 4) }
 
-Every control is a box like these, the uilib components included, which a
-caller binds by passing a place to its `slot`: `lib_slider { id = cfg[i]; slot
-= model[p.slot] }`. A box with a `bind` must have an `id`, which is what a
-gesture holds onto; one without is a placeholder and a warning.
+let p = { slot = "input" }
 
-A dragged control's slot holds a position from 0 to 1, whatever it is a
-control of: a knob's dB, a slider's milliseconds and a rig's angle are each
-labelled or mapped by the document, `range` on a uilib control, and never
-stored. That is what lets one rule cover every control.
-
-**A button needs `value` as well**, because "activate" does not carry one. This
-is what makes a tab row work: three buttons bound to the same slot, each writing
-its own index, and each lighting when the slot equals it. Radio groups and
-toggles both fall out, and neither needs a callback.
-
-**Interactivity follows from bindability.** A control with no `bind` declares
-no `Actions::SET_VALUE` in its semantics, so the router will not grab it. A
-read-only knob showing a computed value is not a special widget; it is a knob
-that was not bound.
-
-A control needs both halves — `bind` for what it writes, `travel` for how a
-gesture reaches it — and they are genuinely separate questions. A bound node
-with no travel is settable by the host and by the keyboard but not by
-dragging, which is the right description of a numeric field. A bound box that
-writes `value` is activated rather than dragged, and `value` is its payload: a
-button assembled by hand. On either, `alt_value` is what a right click writes,
-and a control without one ignores the right click. A `strokable` box acts on
-the press, and a drag from it writes the same payload to each box along its
-row or column that held what the first did. A gesture that is cancelled puts
-back the value it started from.
-
-**A list's element is a place too.** `bind = model.cells[i]` reads element `i`
-of the slot `cells` and writes that element alone, which is how a nonogram's
-board is one slot declared `cells = fill(0, 100)` rather than a hundred. The
-element is numbered from 0 and checked against the list where the control is
-built: one past the end is a mistake said there, and the control binds
-nothing.
-
-**`pressed` and `hovered`** are true inside a control while the pointer holds
-it down or is over it. Any built-in element with an `id` binds them, for its
-own properties and everything inside it, and they are `false` anywhere else, so
-a box assembled by hand can sink when pressed as `uilib/button.fui` does:
-`elevation = if pressed { -0.5px } else { 1px }`. They are not model state:
-no gesture writes them and no controller hears of them. The host's router
-hands them over before each frame through `App::pointer`, so a document under a
-host that does not say is never pressed.
-
-**`id` is identity, `bind` is storage,** and they are separate on purpose. The
-id is what a gesture holds onto across frames, hashed FNV-1a by `Id::new`; the
-slot is where the value lives. `cfg[i]` is `Id::new("cfg").indexed(i)`, and
-inside a component instance whose id is `board` the same control is
-`Id::new("board/cfg").indexed(i)` (§3.8).
-
-### 3.7 `for`, `if` and `let`
-
-```fui
-for name in list { text { content = name } }
-for (i, name) in list { text { content = name } }   // index and item
-for i in 0 .. 8 { stack { w = 4px } }               // a range is iterable
-for row in model.rows key row.id { … }              // each repetition named
-
-if model.tab == 0 {
-  text { content = "MAIN" }
-} else if model.tab == 1 {
-  text { content = "CONFIG" }
-} else {
-  text { content = "FX" }
+scene {
+  size = (200px, 40px)
+  row {
+    gap = 4px
+    stack { id = input; bind = model.input; role = knob; travel = vertical(200px); w = 20px; h = 20px }
+    stack { id = cfg[0]; bind = model[p.slot]; role = slider; travel = horizontal(own); w = 40px; h = 20px }
+    for i in 0 .. 3 {
+      stack { id = btn[i]; bind = model.tab; value = i; role = button; w = 20px; h = 20px }
+    }
+    stack { id = byp; bind = model.bypass; value = not model.bypass; role = button; w = 20px; h = 20px }
+    stack {
+      id = c[1]; bind = model.cells[1]; value = 1; alt_value = 0; role = button; w = 20px; h = 20px
+      elevation = if pressed { -0.5px } else { 1px }
+    }
+  }
 }
-
-let level = sin(t * 0.6rad) * 0.5 + 0.5
 ```
 
-A `for` takes a list or a range; a range is half-open and counts in whole
-steps, so `0 .. 8` is eight. The index of `for (i, x)` counts from 0. An `if`
-takes a boolean, and anything else is a mistake rather than a truthiness.
+| what is written | what it makes |
+| --- | --- |
+| `bind` and `travel` | a dragged control; the slot holds a position, 0 to 1 |
+| `bind` and no `travel` | settable by the host and the keyboard, not by dragging: a numeric field |
+| `bind` and `value` | a button: activation writes `value`; lit when the slot equals it |
+| several boxes, one slot, a `value` each | a tab row or radio group |
+| `value = not model.x` | a toggle |
+| `alt_value` | what a right click writes |
+| `strokable` | acts on the press, and a drag writes the same payload to each box along its row or column that held what the first did |
+| `bind = model.cells[i]` | reads and writes element `i` of a list slot alone; out of range is reported and binds nothing |
+| no `bind` | not interactive: no `SET_VALUE` is declared, so the router will not grab it |
 
-Every element is identified by where it is written: its place in its block,
-the `if` arm it is in, the component instance it is inside, and for a
-repetition its place in the list. That identity is what keeps an element's
-texture variant the same from frame to frame (§3.3), and it is the `Key` every
-node the element builds carries into the display list, which is what anything
-carried from one frame to the next attaches to. So a list that reorders moves
-each repetition's identity to whichever row now sits there. `key` names each
-repetition instead, by a number, a string or a name that is its own:
-`for row in model.rows key row.id`. A row that moves then keeps its identity
-and its texture. Two repetitions with one key are reported, and the second is
-named by its place. A key does not reach a component instance's state, which
-is kept under the `id` written on it, and `id = cells[i]` is still an index.
+A dragged slot holds 0 to 1 whatever it controls; a knob's dB or a slider's
+milliseconds are labels or mappings in the document (`range` on a uilib
+control), never stored. A box with a `bind` must have an `id`, and one without
+is a placeholder. A cancelled gesture puts back the value it started from.
 
-`else` continues the member the `if` began, so it follows the closing brace on
-the same line. A newline there would end the `if` and start something new,
-which is the same rule every other member is under and the only place it is
-worth saying out loud.
+**`id` is identity, `bind` is storage.** The id is what a gesture holds onto
+across frames, `Id::new` hashed FNV-1a; `cfg[i]` is
+`Id::new("cfg").indexed(i)`, and inside a component instance with `id = board`
+the same control is `Id::new("board/cfg").indexed(i)`.
 
-`let` binds a name to an expression at document or block scope, for the rest
-of that block. It is not a variable: there is no assignment, and the binding
-is re-evaluated every frame like everything else, which is why `let level`
-above animates. Document `let`s bind in order after the palette and the
-props, so a later one may read an earlier one and a palette entry, and not
-the other way round.
+A host and a component's controller write the model too; the rule is about the
+document. Which slots a controller may write is what `in` and `out` say.
 
-Lists of records are how a document carries a table, and a table plus a `for` is
-much of what components would otherwise be needed for (§7). Where that is not
-enough -- the same subtree in two unrelated places -- the subtree is a
-component, which is §3.8.
+---
 
-### 3.8 Components
+## `for`, `if` and `let`
 
-A component is a document that another document uses as an element. Nothing
-marks a file as one: `uilib/button.fui` opens in the viewer on its own, and is
-also what this does:
+| form | |
+| --- | --- |
+| `for x in xs { … }` | once per element of a list |
+| `for (i, x) in xs { … }` | with the index, from 0 |
+| `for i in 0 .. 8 { … }` | over a range: half-open, whole steps, so eight times |
+| `for x in xs key x.id { … }` | each repetition named by its key rather than its place |
+| `if c { … }` | `c` must be a boolean |
+| `if c { … } else if d { … } else { … }` | `else` on the closing brace's line |
+| `let name = expr` | bound for the rest of the enclosing block |
+
+```fui
+model { tab = 1 }
+
+let names = ["MAIN", "CONFIG", "FX"]
+let level = sin(t * 0.6rad) * 0.5 + 0.5
+
+scene {
+  size = (200px, 60px)
+  column {
+    row { for (i, name) in names { text { content = "{i}:{name} " } } }
+    if model.tab == 0 {
+      text { content = "MAIN" }
+    } else if model.tab == 1 {
+      text { content = "CONFIG {fixed(level, 2)}" }
+    } else {
+      text { content = "FX" }
+    }
+  }
+}
+```
+
+A `let` is not a variable: there is no assignment, and it is re-evaluated
+with every scene, which is why `level` above animates. Document `let`s bind in
+order after the theme, the palette and the props, so a later one may read an
+earlier one and not the other way round.
+
+**Identity.** Every element is identified by where it is written: its place in
+its block, the `if` arm, the component instance it is inside, and for a
+repetition its place in the list. That identity is the `Key` every node it
+builds carries into the display list, which is what anything carried from one
+frame to the next -- a transition, an appearance, a texture variant -- attaches
+to. So by default a list that reorders moves each identity to whichever row
+now sits there. `key` names each repetition instead, by a number, a string, a
+boolean or a name, so a row that moves keeps its motion and its texture. Two
+repetitions with one key are reported and the second is keyed by its place. A
+key does not reach a component instance's state, which is kept under the `id`
+written on it: `id = cells[i]` still follows the index.
+
+A list of records plus a `for` is how a document carries a table, and covers
+much of what a component would otherwise be for. The same subtree in two
+unrelated places is a component.
+
+---
+
+## Components
+
+A component is a document another document uses as an element. Nothing marks
+a file as one: `uilib/button.fui` opens in the viewer on its own, and is also
+what this uses:
 
 ```fui
 use "../uilib/button.fui" as lib_button
@@ -1180,65 +1010,65 @@ scene {
 }
 ```
 
-The path is relative to the file that says it and is written out, with
-nothing interpolated. Each file is loaded once however many use it, a file
-that ends up using itself is refused with the chain that does it, and a file
-with no `scene` cannot be used, a scene being what a component draws. The
-alias may not be a built-in element's name or one already used in the file.
+The `use` path is relative to the file that says it and written out, with
+nothing interpolated. Each file is loaded once however many use it; a file
+that ends up using itself is refused with the chain; a file with no `scene`
+cannot be used. The alias may not be a built-in's name or one already used in
+the file.
 
-**The interface is the component's `props` and `model` blocks.** A prop is a
-`let` the caller may override, a bare name inside the component, and its
-default may read the palette, the model and the props above it -- `active =
-model.slot == value` is `uilib/button.fui`'s. A prop may not take a
-placement name. A model slot is a place: passed one, as `slot = model.fresh`,
-`slot = model[p.slot]` or one element of a list, `slot = model.muted[i]`, the
-instance reads and writes the caller's slot or that element of it; not passed
-one, the slot is the instance's own, starting at its default. A model slot is
+**The interface is `props` and `model`.** A prop is a `let` the caller may
+override, a bare name inside the component, whose default may read the
+palette, the model and the props above it (`active = model.slot == value` is
+`uilib/button.fui`'s); a prop may not take a placement name. A model slot is a
+place: passed one -- `slot = model.fresh`, `slot = model[p.slot]`,
+`slot = model.muted[i]` -- the instance reads and writes the caller's; not
+passed one, it is the instance's own, starting at its default. A model slot is
 never passed a plain value.
 
-An instance takes `id`, the props, the model slots and placement -- `w`, `h`,
-`size`, the minimums and maximums, `aspect`, `square`, `grow`, `shrink`,
-`margin`, `at`, `pin`, `pin_x`, `place_x`, `place_y`, `visible` and `dim` --
-which replaces what the component's root says field by field, and so needs
-the component to build one box at its top. How the root lays out its own
-children and what it looks like stay the component's: any other property on
-an instance is refused, with a note to declare a prop if callers should vary
-it. See the primer's §13.
+| an instance takes | |
+| --- | --- |
+| `id` | scopes the ids and state inside it |
+| each prop | a value |
+| each model slot | a place |
+| placement: `w`, `h`, `size`, `min_w`, `min_h`, `max_w`, `max_h`, `aspect`, `square`, `grow`, `shrink`, `margin`, `at`, `pin`, `pin_x`, `place_x`, `place_y`, `visible`, `dim` | replaces what the component's root says, field by field |
+| `seed` | seeds everything inside it |
+| a body | built where the component writes `children`, in the caller's scope |
 
-**Ids and state are scoped by the instance's `id`.** Inside an instance with
-`id = fresh`, a control written `id = hit` is `fresh/hit`, paths nest, and the
-instance's own slots live in the one model under the same path, `fresh/slot`.
-An instance with state of its own must have an id, since that is where the
-state is kept, and one without is a placeholder; an instance whose every slot
-is passed, or that has none, needs none. An instance that an `if` stops
-drawing keeps that state, and its controller (§8.1) still hears the slots it
-was passed change, so it is as it was when it comes back.
+Anything else on an instance -- `finish`, `padding`, `transition` -- is
+refused, with a note to declare a prop if callers should vary it: how the root
+lays out its children and what it looks like are the component's.
 
-**`in` and `out`** mark which way a model slot carries state. An `in` slot is
-the caller's to write: a control inside the component bound to one, or an
-inner instance passed one for a slot it writes, is a mistake said at load, and
-a controller writing one panics. An `out` slot is the component's to write, and
-its controller is not told when it changes, being what changes it. Unmarked is
-both.
+**Ids and state are scoped by the instance's `id`.** Inside `id = fresh`, a
+control written `id = hit` is `fresh/hit`, and the instance's own slots live in
+the one model under the same path, `fresh/slot`. An instance with state of its
+own must have an id; one whose every slot is passed, or that has none, needs
+none. An instance an `if` stops drawing keeps its state.
 
-**What travels.** The component's palette, props and `let`s go with it, and
-nothing of the caller's reaches in except through an argument, bar the theme
-(§3.5), the prelude's palette and `t`. Its materials join the document's one
-table (§3.5). Its `lighting`, its `theme` and its scene's `size` and `finish`
-are for opening it alone. **`children`**, in a component's scene, is where the
-caller's body goes, built in the caller's scope; in a document opened on its
-own it builds nothing. A mistake in a component is reported against the
-component's file, and a host watching a document watches every file it uses.
+| slot marked | the caller writes | the component writes | its controller hears a change |
+| --- | --- | --- | --- |
+| `in fresh = 0` | yes | no: a control bound to it is reported at load | yes |
+| `out solved = false` | no | yes | no, being what changes it |
+| `slot = 0` | yes | yes | yes |
 
-The primer's §13 is the reference for writing one.
+**What travels.** The component's palette, props and `let`s go with it;
+nothing of the caller's reaches in except through an argument, bar the theme,
+the prelude's palette and `t`. Its materials join the document's one table.
+Its `lighting`, its `theme` and its scene's `size` and `finish` are for opening
+it alone. A mistake in a component is reported against the component's file,
+and a host watching a document watches every file it uses.
+
+The library's controls -- `button`, `switch`, `knob`, `slider`,
+`stacked_slider`, `response_slider`, `meter`, `stereo_meter`, and the
+furniture `panel`, `heading`, `cell` and `bar` -- are tabled, props and slots,
+in the [primer](fairlightui-language-primer.md).
 
 ---
 
-## 4. A complete document: the compressor
+## A complete document: the compressor
 
-The whole front panel of a compressor, and everything in it is live; its
-controls are the library's, from `uilib/`. It is
-`crates/fairlightui-lang/examples/compressor.fui`.
+The front panel of a compressor, everything live, controls from `uilib/`. It is
+`crates/fairlightui-lang/examples/compressor.fui`, byte for byte bar its header
+comment.
 
 ```fui
 // compressor.fui
@@ -1382,324 +1212,46 @@ scene {
 }
 ```
 
-Note what is absent: no `callback`, no `<=>`, no property declarations, no
-component signature, and no `apply` anywhere. `slot = model.tab` with
-`value = i` is the entire mechanism by which a tab row switches tabs and looks
-pressed.
+There is no callback, no property declaration, no component signature and no
+`apply`: `slot = model.tab` with `value = i` is the whole mechanism by which
+the tab row switches and looks pressed. The CONFIG and FX views would be an
+`if model.tab == 1 { … }` around another column.
 
-The CONFIG and FX views are not written; they would be
-`if model.tab == 1 { ... }` around another column of sliders, which is the
-case `if` exists for.
+The other checked-in documents:
 
----
+| document | what it shows |
+| --- | --- |
+| `crates/fairlightui-lang/examples/swatches.fui` | materials, profiles and emitters with no model and no controls: the file to copy when tuning a look |
+| `crates/fairlightui-lang/examples/tiles.fui` | a 1920x1080 scene on a 30px module, placed by arithmetic on `at` and `size` |
+| `crates/fairlightui-view/examples/showcase/showcase.fui` | every capability on five pages -- one `if` chain on `model.page`, five `lib_button` tabs, every table a `for` over records -- with a RIG page of sliders and a SHADING row of switches driving the rig; its `main.rs` only writes a waveform into the model |
+| `crates/fairlightui-view/examples/nonogram/` | five documents and a Rust controller behind a component |
+| `crates/fairlightui-view/src/inspector.fui` | the viewer's own sidebar, driven by the host |
+| `swatches/*.fui` | sheets for looking at the library, controls, cylinders, elevation, motion and appearance; `library.fui` is every uilib component and prelude role, with no rig or theme of its own |
 
-## 5. A complete document: materials and lighting
-
-The other thing a document is for, and the one that pays for itself soonest.
-Palette and relief work is an edit-look loop, and a document is that loop with
-no Rust rebuild in it. This one has no model, no controls and no bindings, and
-it is enough to tune a theme. It is
-`crates/fairlightui-lang/examples/swatches.fui`.
-
-```fui
-// swatches.fui
-
-lighting {
-  key_azimuth = -25deg
-  key_elevation = 55deg
-  key_intensity = 1.05
-  ambient = 0.14
-  exposure = 1.0
-  normalize
-}
-
-materials {
-  machined = { roughness = 0.35, metallic = 1.0, anisotropy = 0.6, grain = radial }
-  rubbery = { roughness = 0.92, specular = 0.35 }
-  gloss_lacquer = { roughness = 0.08, specular = 0.85 }
-}
-
-// The grey the material chips share: light enough to be a metal's, since a
-// metal's colour is what it reflects and none reflects less than half.
-palette {
-  chip = { albedo = #bcbcbc }
-}
-
-let materials = [
-  "default", "matte_plastic", "anodised_aluminium"
-  "gloss_lacquer", "machined", "rubbery"
-]
-
-let profiles = [
-  { name = "flat",   p = flat }
-  { name = "dome",   p = dome }
-  { name = "bevel",  p = bevel(3px) }
-  { name = "groove", p = groove(2px) }
-]
-
-scene {
-  size = (560px, 300px)
-  finish = theme.bg_backdrop
-
-  column {
-    pin = 16px; gap = 14px
-
-    text { content = "FINISH"; size = 7px; weight = 700; tracking = 1px
-           finish = theme.text_label }
-    row {
-      gap = 8px
-      for m in materials {
-        column {
-          gap = 4px; align = center
-
-          // One colour worn by six substances. `.albedo` reads that
-          // term off the palette's finish, which is the only way to
-          // take a colour out of one: a finish is the unit, and a
-          // colour on its own has no meaning until a field gives it
-          // one.
-          stack {
-            size = (40px, 40px); radius = 20px
-            finish = { albedo = chip.albedo, material = m }
-            elevation = 4px; profile = dome
-          }
-          text { content = m; size = 6px; finish = theme.text_label }
-        }
-      }
-    }
-
-    text { content = "RELIEF"; size = 7px; weight = 700; tracking = 1px
-           finish = theme.text_label }
-    row {
-      gap = 8px
-      for r in profiles {
-        column {
-          gap = 4px; align = center
-
-          stack {
-            size = (40px, 40px); radius = 6px
-            finish = theme.bg_panel
-            elevation = 3px; profile = r.p
-          }
-          text { content = r.name; size = 6px; finish = theme.text_label }
-        }
-      }
-    }
-
-    // Multiples of diffuse white, straddling what SDR can pay for.
-    text { content = "EMISSION 0.25x - 2x"; size = 7px; weight = 700
-           tracking = 1px; finish = theme.text_label }
-    row {
-      gap = 3px
-      for i in 0 .. 8 {
-        // Scaling a finish turns its lamp down and leaves its window
-        // alone, which is what driving an indicator from a signal is.
-        stack {
-          size = (22px, 22px); radius = 4px
-          finish = theme.accent * ((i + 1) / 4)
-          elevation = 1px; profile = bevel(2px)
-        }
-      }
-    }
-
-    // The same row, dimmed, which is what greying out is.
-    row {
-      gap = 3px; dim = 0.4
-      for i in 0 .. 8 {
-        stack {
-          size = (22px, 22px); radius = 4px
-          finish = theme.accent * ((i + 1) / 4)
-          elevation = 1px; profile = bevel(2px)
-        }
-      }
-    }
-  }
-}
-```
-
-A material name given as a string, `material = m` with `m` a string from the
-list, is read as the name it spells. Save the file; the window updates. A
-material name that is not in the table, or an albedo outside the physical
-range, is a warning on stderr and the rest of the scene still draws.
-
-`swatches/library.fui` is the same idea for the whole library: every
-component in `uilib/` and every material and theme role in the prelude, with
-no `lighting`, `materials` or `theme` of its own, so an edit to the prelude or
-a component shows up there on save.
-
-### 5.1 The reference sheet
-
-`fairlightui-view/examples/showcase/showcase.fui` is every capability the
-toolkit has on five tabbed pages: SHAPES, SURFACE, LAYOUT, CONTROLS and RIG.
-It is the widest use the language has, and the honest measure of it: the five
-pages are one `if` chain on one model slot, `model.page`, the tabs are five
-`lib_button`s bound to that slot, and every table on every page is a `for`
-over a list of records. The Rust beside it, `main.rs`, is only the signal: it
-writes 2048 columns of a stand-in waveform into the model slot `series` and
-256 points of it into `wave` before each frame, and the document draws
-whatever is there. `cargo run -p fairlightui-view --example showcase`.
-
-Its SHADING row is six `lib_switch`es, one per layer of the shading chain,
-each bound to a slot the `lighting` block reads, writing `not` that slot and
-told `active = model[l.slot]` -- a toggle's payload is never what its slot
-holds, so the component cannot work out for itself which way round it looks.
-The RIG page is every numeric field of the rig on a `lib_slider`, with a
-strip of specimens — relief, metal, emitters, steps — to watch while they
-move. Neither took vocabulary of its own, which is the point of them, and both
-are why the rig is evaluated per frame: switching a layer off is zeroing a
-magnitude the rig already had. With all six off the frame goes dark rather
-than flat -- with no key and no ambient there is no light to return, and only
-the things that make their own are left. The row goes dark with it and still
-routes, which is what "hit-testing reads the semantics plane" means, and
-`the_shading_row_switches_the_rig_the_showcase_declares` drives exactly that.
-Its `lighting` block leaves out `normalize`, for §3.5's reason.
-
-Every page of it is held to the size the scene declares, as every checked-in
-document is, by `every_page_of_the_showcase_fits_the_size_it_declares` and
-`the_checked_in_documents_fit_the_size_they_declare`: a declared viewport is
-the size the host opens at, so content past the edge is simply lost.
-
-#### The separator, and why juxtaposition is not one
-
-Juxtaposition and infix operators cannot both separate. `[0.02 -0.05]` is
-either two samples or one subtraction, and every reading of it is a guess.
-A parser that took the comma as optional turned a hundred and twenty-eight
-samples into sixty-odd and rendered the waveform as noise with nothing to
-point at.
-
-The language settles it by having nothing be separated by adjacency at all.
-A member ends at a newline, a `;` or a `,`, and inside a list an element ends
-the same way, so `[0.02 -0.05]` is one element and `[0.02, -0.05]` is two --
-but the file says which, rather than the reader inferring it. The same rule
-reaches members: `gap = 8px radius = 4px` is two members run together and
-says so.
-
-```text
-Error: `gap = …` ends here
-   ,-[panel.fui:3:21]
-   |
- 3 |   stack { gap = 8px radius = 4px }
-   |                     ^^^|^^
-   |                        `----
-   |
-   | Note: a newline, a `;` or a `,` separates one member from the next
----'
-```
-
-A call's arguments are separated the same way, so `clamp(0.5 + 0.42 *
-sin(t * 1rad), 0, 1)` stays readable, and every function is arity-checked --
-"`clamp` takes 3 arguments, given 2".
+`tests/documents.rs` parses, evaluates, lays out and drives the first three
+with synthetic gestures, holds every page to the size it declares, and holds
+the check pass silent against them. `tests/components.rs` exercises
+components and `tests/uilib.rs` snapshots the library.
 
 ---
 
-## 6. Paths, series and the rest of the drawing vocabulary
+## The interpreter
 
-Two leaves need more than a property list.
+### Where it sits
 
-**`path`** takes an SVG-ish `d` in a normalized 0-to-1 viewbox, 0 at the top,
-which is the convention `PathCmd` uses and which is mapped onto the node's
-resolved rect. Fill and stroke are independent, as in SVG:
+`fairlightui-lang` depends on `fairlightui-core`, `fairlightui-icons` and
+`fairlightui-io` (for `Scene`); `fairlightui-view` depends on it. It carries no
+document-format dependency: expressions are the core of the language, and
+every general-purpose format -- KDL, RON -- makes them second-class strings
+whose error offsets must be mapped back through the host format. What it uses
+is `bcts`, a token and brace toolkit, so brace matching recovers and a unit
+suffix and two tokens' adjacency are read off spans.
 
-```fui
-path {
-  d = "M 0,1 C 0.3,1 0.35,0.1 0.6,0.1 L 1,0.1"
-  stroke = (1.5px, theme.accent); cap = round
-  h = 80px
-}
-
-path {
-  d = "M 0,1 L 0.5,0 L 1,1 Z"
-  fill = theme.text_label; stroke = (1px, { albedo = #aaaaaa })
-  size = (10px, 10px)
-}
-```
-
-Supported commands are `M`, `L`, `Q`, `C` and `Z`, matching `PathCmd`, with
-their numbers separated by spaces or commas and the letter allowed against
-the first of them, `M0,1`. Every coordinate is absolute: a lower-case letter
-is read as its upper case. `d` is a string, so it may be built with
-interpolation from the model, as `showcase.fui`'s `wave` is.
-
-The interior and the line are two surfaces, and each takes a whole finish of
-its own — §3.4. A path has no `finish` for either to fall back to: writing one
-is refused rather than ignored, because a finish with nowhere to go looks
-exactly like one that worked, and a path needs a `fill`, a `stroke` or both.
-That is how a waveform's line glows over a body that does not.
-
-**`columns`** is a min/max series, and it is the one place where the obvious
-choice is the expensive one:
-
-```fui
-columns { data = model.waveform; finish = theme.text_label; h = 80px; elevation = 1px }
-```
-
-`data` is either a flat list of numbers or a list of `{ lo = …, hi = … }`
-records. A flat list is a series about the baseline: each sample is -1 to 1,
-and a positive one draws up from the centre line and a negative one down. A
-record is one column of an envelope, its two edges given as fractions of the
-box's height from the top. The engine decides how many columns to draw from
-the width it ends up with, so the cost is flat in sample count. The same data
-as a stroked path is linear in points and a 4096-sample frame costs most of a
-60 Hz budget. **A waveform is a column series, not a path**; paths are for
-curves that are genuinely curves.
-
-Relief applies to both, and to text and icons. A filled path can be engraved
-and a waveform can sit proud of its inset, which is easy to forget for
-anything that is not a rectangle. Relief is the node's, unlike paint and
-light: a stroke sits on the plane its path sits on.
-
----
-
-## 7. What is deliberately not in the language
-
-**Components defined inside a document.** A component is a file, used by
-another through `use "button.fui" as lib_button`, because the same subtree in
-two unrelated places is the case that needed one, and a file is also what
-opens on its own in the viewer. A small component local to the file that uses
-it is not in the language.
-
-**User-defined functions, loops other than `for`, and mutation.** This is where
-a UI description becomes a programming language if it is not watched. Anything
-wanting more belongs in Rust, computed into the model before the document sees
-it.
-
-**Logic.** The `Model` type and `apply` for real applications, DSP, parameter
-mapping, unit formatting beyond `fixed` and `signed`, and any control that
-needs more than a component can draw. A document is a *view*, and it should be
-hard to put anything else in it. Components did not change that: a
-component's behaviour, where it has any, is a Rust controller behind it
-(§8.1), and the nonogram's generator, solver and verdict are Rust for exactly
-this reason.
-
-**Animation beyond `t` and `transition`.** `sin` and `cos` over the clock are
-there so a meter can move and a demo can look alive, and `transition` (§3.3)
-moves an element from what it was to what it is. Neither is a timeline:
-keyframes, sequences and state machines are not in the language, and if they
-are ever wanted they are a property of the model. A transition is not one
-either -- where something is going is still the document's to say, every
-frame, and the transition is only how it gets there.
-
----
-
-## 8. The interpreter
-
-### 8.1 Where it sits
-
-`fairlightui-lang` depends on `fairlightui-core`, `fairlightui-icons` (for
-`icon`) and `fairlightui-io` (for `Scene`); `fairlightui-view` depends on it.
-No cycles.
-
-It carries **no document-format dependency**. Expressions are the core of this
-language and every general-purpose format — KDL, RON — makes them second-class
-strings with error offsets that must be mapped back through the host format,
-so the grammar is this repository's.
-
-What it does depend on is `bcts`, which is a *token and brace* toolkit rather
-than a format: it lexes, matches braces and splits a brace's contents into
-lines, and stops there. What it buys is that brace matching is done once, by
-something that recovers from the unmatched ones, and that a number's unit
-suffix and two tokens' adjacency are read off spans rather than reconstructed.
-
-Hosting is one line, and a document is an `App` like any other:
+| type | crate | does |
+| --- | --- | --- |
+| `Document` | lang | the parsed files; `scene(t, metrics)`, `apply(action)`, `pointer(hover, pressed)`, `set_scheme`, `binding_of(id)`; `model` is public |
+| `Hosted` | lang | a `Document` plus the last good scene and the controllers; `control(file, factory)`, `frame`, `reload` |
+| `DocumentApp` | view | `Hosted` plus the files' mtimes: the reload loop |
 
 ```rust
 use fairlightui_view::document::DocumentApp;
@@ -1709,386 +1261,249 @@ fn main() {
 }
 ```
 
-`DocumentApp` is the reload loop and lives in the view crate, because it stats
-files -- the document and every component it uses; `lang::Hosted` is the half
-that does not, and is what keeps the last good picture when a frame fails and
-what holds the controllers below. A `Document` on its own is
-`scene(t, metrics)`, `apply(action)` and `pointer(hover, pressed)`, which is
-`App` bar the file.
+**A host that owns state the document shows** writes it into
+`Document::model` before the scene is built, and reads a click back through
+`Document::binding_of`, which maps an id to the slot and payload its `bind`
+declared. That is how the showcase's waveform arrives and how the viewer
+drives `inspector.fui`. Opened alone, the same file draws its defaults.
 
-**An application that owns state the document shows** writes it into
-`Document::model`, which is public, before the frame reads it. That is how
-the showcase's waveform arrives and how the viewer's sidebar,
-`inspector.fui`, is driven: the viewer writes the rig and the zoom into the
-sidebar's model every frame, and reads a click back as which control it was
-through `Document::binding_of`, which maps an id to the slot and payload its
-`bind` declared. The document is the same file whether a host does this or
-not; opened alone it draws its model's defaults.
-
-**Rust behind a component** keeps the document unchanged in the same sense:
-the component opens and draws on its own at its model's defaults, and the
-same file with Rust behind it is driven. A host puts a controller behind every
-instance of a component file:
+**Rust behind a component** is a `Controller` on every instance of a component
+file:
 
 ```rust
 let mut hosted = Hosted::new(Document::open("nonogram.fui")?);
 hosted.control("board.fui", |path| Box::new(Board::new(/* ... */)));
 ```
 
-`Controller` has three methods. `start` writes what the instance shows, before
-its first frame is drawn and again after a reload, which starts the model over;
-`apply` hears every intent on a control inside the instance, after the
-document has applied the control's binding; and `changed` hears a slot the
-instance reads -- anything not `out` -- that something other than this
-controller wrote. Each is handed a `Scope`, which reads and writes the
-instance's slots by the component's short names (`get`, `set`), names its
-controls (`id("cells").indexed(i)`), and knows its path. A name the component
-does not declare, or a write to an `in` slot, panics: the file says everything
-its controller touches.
+| method | called |
+| --- | --- |
+| `start` | before the instance's first frame, and after a reload, which starts the model over: write what it shows |
+| `apply` | on every intent on a control inside the instance, after the document has applied the binding |
+| `changed` | when a slot the instance reads (not `out`) was written by something other than this controller |
 
-`changed` is how instances talk, through the slots they are passed: the
-nonogram header's NEW button writes `model.fresh`, the board is passed it as
-its `in fresh`, and the board's controller hears `changed("fresh")` and deals a
-new puzzle. What a controller writes in answer is delivered in turn, round by
-round, and controllers still answering each other after 32 rounds panic,
-naming the slots. A controller is made when its instance is first drawn and
-lives as long as the `Hosted`, across the instance going away and across a
-reload. See primer §13.
+Each gets a `Scope`, which reads and writes the instance's slots by the
+component's short names (`get`, `set`), names its controls
+(`id("cells").indexed(i)`), and knows its path. A name the component does not
+declare, or a write to an `in` slot, panics: the file says everything its
+controller touches. Instances talk through the slots they are passed -- the
+nonogram's NEW button writes `model.fresh`, the board is passed it as its
+`in fresh`, and its controller hears `changed("fresh")`. What a controller
+writes in answer is delivered in rounds, and controllers still answering each
+other after 32 rounds panic, naming the slots. A controller is made when its
+instance is first drawn and lives as long as the `Hosted`, across the instance
+going away and across reloads. The Rust side is [demos](fairlightui-demos.md)'s.
 
-A host and a controller write the model, which §3.6's rule does not forbid:
-the rule is about the document, and nothing in a document writes anything but
-a `bind`. Which slots a controller may write is what `in` and `out` say
-(§3.8).
+### The element table
 
-### 8.2 The element table
-
-The seven built-in names resolve through `build::lookup`, a `match` on the
-name returning a constructor:
+`build::lookup` matches the seven names to constructors:
 
 ```rust
 pub type Ctor = fn(&mut Builder, &Props, &Bound, Kids<'_>) -> Result<NodeId, Diag>;
 ```
 
-`Props` is the property bag, `Bound` is what `bind` resolved to -- the slot,
-the payloads, whether the control is lit and whether it is pressed -- and
-`Kids` builds the element's children in the evaluator's scope. A name that is
-not built in and not a `use` alias is a placeholder and a suggestion.
+`Props` is the property bag, `Bound` what `bind` resolved to (slot, payloads,
+lit, pressed), and `Kids` builds the children in the evaluator's scope.
+`schema::ELEMENTS` says which properties each name has, held by test to
+`build::ELEMENTS`' order. The `Props` readers take a `schema::Prop`, so a
+reader asking for a name the schema does not have fails to compile, and each
+falls back to the schema's default with a diagnostic naming the property.
+There is no table an application can add a Rust element to: a new element is
+a component, with a controller where it needs behaviour.
 
-`schema::ELEMENTS` is what says which properties each name has, and a test
-holds it to the same order as `build::ELEMENTS`. `Props` is typed extraction
-with a span on every failure — `props.opt_f32(Prop::Steps)`,
-`props.opt_finish(Prop::Finish)`, `props.opt_id(Prop::Id)`,
-`props.control()` — each reporting a diagnostic that names the property and
-points at it, and each falling back to what `schema.rs` declares the default
-to be. The readers take a `schema::Prop` rather than a string, so a reader
-asking for a name the schema does not have fails to compile.
+### The check pass
 
-There is no table an application can add a Rust element to. What an
-application adds is a component (§3.8), which is a new element name written in
-`.fui` rather than in Rust, with a controller behind it where it needs
-behaviour.
+`check.rs` walks the whole tree once at load and types the *expressions*,
+where everything else reads a *value* when a property asks for one. So it sees
+a branch nobody took, a loop over an empty list, and the units on both sides
+of an operator.
 
-### 8.3 What is checked before anything is drawn
-
-`check.rs` walks the whole tree once at load and types the *expressions*, where
-everything else in the crate reads a *value* at the moment a property asks for
-one. The difference is what it can see: a branch nobody took, a loop body over
-an empty list, and the units on both sides of an operator.
-
-It is bidirectional. `synth` infers a type from an expression; `check` verifies
-an expression against the `Want` its position declares and falls back to
-synthesis for anything it has no rule of its own for. It has to be, because
-four of this language's constructs have no type until a property receives them
--- a bare name, a tagged call, a record in a paint position, and an empty list
--- and because pushing a want into both arms of an `if` refuses the wrong one
-*at* the arm:
+It is bidirectional: `synth` infers a type, and `check` verifies an
+expression against the `Want` its position declares. It has to be, because
+four constructs have no type until a property receives them -- a bare name, a
+tagged call, a record in a paint position, an empty list -- and because pushing
+a want into both arms of an `if` refuses the wrong arm *at* the arm:
 
 ```text
-finish = if model.on { theme.accent } else { #202020 }
+Warning: `finish` takes a finish, and this is a bare colour
+   ,-[arm.fui:5:78]
+   |
+ 5 |     stack { w = 20px; h = 20px; finish = if model.on { theme.accent } else { #202020 } }
+   |                                                                              ^^^|^^^
+   |                                                                                 `----- a colour
 ```
 
-is one diagnostic on `#202020` at load, rather than one on the whole
-conditional the first time the slot goes false. (Tagged `text` rather than
-`fui`, being a mistake rather than an example.)
+What it knows comes from the document: a slot is typed by its initial value,
+`theme` is a closed table, `let`s are inferred in order, and a `for` over a
+literal table of records types its binding, so `p.rnage` is caught without the
+loop running. It checks:
 
-What it knows comes from the document. A `model` slot is typed by the value
-it is declared with, `theme` is a closed table, a `let` is inferred in order,
-and a `for` over a literal table of records gives its binding a record type --
-so `for (i, p) in params { lib_slider { range = p.rnage } }` is caught without
-the loop running once. It checks the rig's and every material's fields, every
-element's properties against the schema, a required property left out, a
-property written twice, and an element name that is neither built in nor
-used. It reads the components a document uses the same way: an argument a
-component does not take, a model slot passed a plain value, and a control or
-an inner instance writing an `in` slot are all said at load.
+- every element's properties against the schema; a required one missing; one written twice
+- an element name neither built in nor used
+- rig and material fields, and the theme's roles
+- units in arithmetic, and the wants of tagged values
+- component arguments: one the component does not take, a slot passed a plain value, a write to an `in` slot
+- a palette name only one scheme gives
+- a `stack` with children, in a `row` or `column`, that neither gives itself nor is given a length on an axis -- a box of no size with its contents hanging off its corner; the cross axis only when the parent's `align` is not `stretch`, and nothing when it is placed by `pin`, `pin_x` or `at` or the `align` is computed
 
-One rule is about layout rather than types. A `stack` lays its children over
-its own box and takes no size from them, so one with children inside a `row` or
-`column` that gives it no length on an axis, and that gives itself none, is a
-box of no width or no height with its contents hanging off its corner:
+Everything it finds is a warning, and the frame's reader of the same mistake
+at the same span is then dropped as a duplicate. **`Ty::Unknown` is
+load-bearing**: a checker that reports what it is not sure of is worse than
+none, so every rule goes quiet on it, and the checked-in documents load with
+nothing said (`strict_says_nothing_about_the_checked_in_documents`).
 
-```text
-this `stack` has no width: it takes none from what is in it, and the `row`
-around it gives it none unless it grows
-```
+### What a mistake costs
 
-The other axis is complained of only when the parent says an `align` other
-than `stretch`, and a stack placed by `pin`, `pin_x` or `at`, or in a box whose
-`align` is computed, is left alone: the rule says only what the source makes
-certain.
-
-Everything it finds is a warning, reported at load, and the frame's own reader
-of the same mistake is then dropped as the same complaint at the same span.
-
-**`Ty::Unknown` is the load-bearing case.** A checker that reports something it
-is not sure of is worse than no checker, because the first false positive on a
-document that draws correctly is the end of anyone reading its output. Every
-rule goes quiet on it, and the checked-in documents load with nothing said:
-`strict_says_nothing_about_the_checked_in_documents`.
-
-### 8.4 What a mistake costs
-
-A diagnostic has a **scope**: what it damaged, and therefore what is still
-drawn.
+A diagnostic has a **scope**: what it damaged, and so what is still drawn.
 
 | damage | scope | what is drawn |
 | --- | --- | --- |
-| a colour out of range, a name matching no material | value | the repaired value; the element is whole |
-| a field the rig or a material does not have, or one that will not read | field | the rest of the block; the frame is lit as though the line were not there |
-| a property whose value will not read, or a name no element has | property | the element without it, **at the schema's default** |
-| an element with no `content`, a `path` with no `d`, an unknown element, a property whose *expression* will not evaluate, a bound box with no `id`, a component instance with state of its own and no `id` | element | a placeholder in the element's own box — see below |
-| a `let`, an `if` or a `for` that will not evaluate | item | its siblings: no binding, neither arm, or no repetitions |
-| there is no `scene`, the scene's own `size` will not evaluate, a palette entry or `let` that will not evaluate | frame | the last good picture |
-| the file or a component will not parse, a `use` that cannot be read or is a cycle, a model slot's initial value will not evaluate | load | the document does not open, or a reload keeps the old one |
+| a colour out of range, a name matching no material | value | the repaired value; the element whole |
+| a rig or material field that does not exist or will not read | field | the rest of the block, as though the line were not there |
+| a property whose value will not read, or a name the element does not have | property | the element without it, at the schema's default |
+| a missing required property, an unknown element, a property whose expression will not evaluate, a bound box with no `id`, an instance with state and no `id` | element | a placeholder in the element's own box |
+| a `let`, `if` or `for` that will not evaluate, a duplicate `key` | item | its siblings: no binding, neither arm, no repetitions; a duplicate is keyed by place |
+| no `scene`, a scene `size` that will not evaluate, a palette entry or document `let` that will not evaluate | frame | the last good picture |
+| a file or component that will not parse, a `use` that cannot be read or is a cycle, a model initial value that will not evaluate | load | the document does not open, or a reload keeps the old one |
 
-A document under edit is worth more than a strict refusal, and a frame missing
-a property is a better answer than a frame from thirty seconds ago. The
-default is not invented: it is the one the schema declares, which is the value
-the element would have had if nobody had written the property at all.
+A frame missing a property is a better answer than a frame from thirty seconds
+ago, and the default is not invented: it is what the element would have had if
+nobody had written the property. **An element-scope placeholder is marked**,
+because an element that could not be built is not there and nothing else on
+screen says so: a recess in `#3a2020`, built from the properties that did read,
+so a row of three with a broken middle has the same three rects. It carries no
+`id` and no `role`, so no gesture lands on it.
 
-```text
-Warning: `radius` is a length, and this is a bare number
-   ,-[panel.fui:4:35]
-   |
- 4 |     size = (30px, 30px); radius = 15
-   |                                   ^|
-   |                                    `-- a bare number
-   |
-   | Help: write the unit: `radius = 15px`
-   |
-   | Note: drawing this `stack` without it, which is the default
-```
+**Strict loading** -- `Document::parse_strict` and `open_strict` -- turns
+every scope back into a refusal and reports all of them. The tests use it; the
+viewer does not. **`--check`** loads the document, builds one frame at
+`t = 0`, prints every warning and error and exits non-zero if there was any,
+or prints `fine`. It needs no window and no GPU.
 
-That is the property reader's report. A mistake the check pass can also see,
-which this one is, is reported first at load, and the reader's report is then
-dropped as the same complaint at the same span -- so what is printed is §3.2's
-form, without the help or the note.
+### The shape of a diagnostic
 
-**Element scope is a placeholder, and it is marked.** Nothing fails after
-attaching a node, and every item in a block recovers on its own, so a failed
-element is simply a different node to attach, built from the properties that
-*did* read — a half-typed `text` still has its `w`, its `pin` and its place in
-a column — so the hole stands exactly where the element would have and a row
-of three with a broken middle has the same three rects as a row of three that
-is whole.
-
-It is *marked*, unlike every repair above it in the table, because a box that
-lost its `radius` is still a box while an element that could not be built is
-*not there* and nothing else on screen says so: a recess, `#3a2020`, a red
-dark enough to be a surface that could exist. The reporter is subject to the
-rules it reports on. It carries no `id` and no `role`, because a hole is not a
-control and a gesture that landed on one would route to something nobody
-wrote.
-
-**Strict loading turns every scope back into a refusal**, and reports all of
-them rather than the first -- a pass that runs before anything is drawn has no
-reason to stop early. `Document::parse_strict` and `open_strict`; the document
-tests use them, and the viewer does not. Without it, making local mistakes into
-warnings would cost the test suite its teeth.
-
-**`fairlightui-view FILE --check`** is the same question asked from a
-terminal: it loads the document, builds one frame at `t = 0`, prints every
-warning and error and exits non-zero if there was any, or prints `fine` and
-exits zero. It needs no window and no GPU.
-
-### 8.5 The shape a diagnostic has
-
-`bct::render`, which is ariadne: the frame, the underlines, the connectors and
-the colour on a terminal are all its work. What is this crate's is `Diag`,
-which is the same shape without a database -- a complaint is raised deep in a
-property reader that has a span and a string and no salsa handle.
-
-A diagnostic carries a primary span and any number of secondary ones, each with
-its own message, which is what a unit mismatch needs and one span cannot say:
-
-```text
-Warning: a length and an angle are not the same quantity
-   ,-[panel.fui:5:17]
-   |
- 5 |     stack { w = 10px + 5deg; h = 5px }
-   |                 ^^^^^|^^^|^
-   |                      `------- a length
-   |                          |
-   |                          `--- an angle
-   |
-   | Note: `+` needs both sides measured the same way
-```
-
-Two spans are also what a duplicate needs, and it is the one complaint where
-neither of them is wrong on its own:
+`Diag` is this crate's: a primary span and any number of secondary spans, each
+with its message, plus notes (what else is true) and helps (what to do), as
+rustc splits them. It is raised deep in a property reader that has a span and
+no database handle. `bct::render`, which is ariadne, draws it on a terminal; an
+editor integration reads the `Diag`. Two spans are what a unit mismatch and a
+duplicate need:
 
 ```text
 Warning: `radius` is written twice
-   ,-[panel.fui:12:41]
+   ,-[panel.fui:6:37]
    |
-12 |         stack { w = 20px; radius = 2px; radius = 4px }
-   |                           ^^^|^^        ^^^|^^
-   |                              `------------------ the one that is read
-   |                                            |
-   |                                            `---- this one is discarded
+ 6 |     stack { w = 20px; radius = 2px; radius = 4px }
+   |                       ^^^|^^        ^^^|^^
+   |                          `------------------ the one that is read
+   |                                        |
+   |                                        `---- this one is discarded
    |
    | Note: a property is read once, and the first is the one that counts
+---'
 ```
-
-A property bag is a list of names by the time a reader sees it, and `find` takes
-the first — so this is the check pass's to report, being the only thing that
-sees the properties as they were written.
-
-Notes say what else is true and helps say what to do about it, which is rustc's
-split. An editor integration reads the `Diag` rather than this text: the spans
-and the messages are the interface, and the drawing is for a person at a
-terminal.
 
 ---
 
-## 9. Hotloading
+## Hotloading
 
-### The retained thing is the AST
+The retained thing is the AST. `Document` holds, for itself, each component
+and the prelude, the AST and its source, and once for all of them the material
+table, the seed rig, the model and the last frame's bindings. It never stats a
+file. `DocumentApp::scene` stats every file the document was read from and,
+when an mtime moved, hands a fresh `Document::open` to `Hosted::reload`, which
+keeps the controllers and the scheme and has each controller `start` again.
 
-It is retained in three pieces, split by what each of them knows about:
+| decision | why |
+| --- | --- |
+| **A reload is a fresh `open`**, and the model starts over | a document broken at startup should fail before a window opens, by the same path; the diagnostic is stable across frames |
+| **Poll mtimes; no watcher** | a document that reads `t` is drawn every refresh and checks then; one that does not is woken every 250 ms. A `stat` is microseconds, and `notify` costs a dependency, a thread and the editor-writes-twice problem |
+| **A file that will not parse keeps the previous document and scene** | the UI stays live and hit-tested; in an edit-look loop a syntax error is not an exception |
+| **A frame that fails draws the last good scene** | said once on stderr, and `drawing again` when a frame next succeeds |
 
-```rust
-// fairlightui-view: the part that touches a file.
-pub struct DocumentApp {
-    path: PathBuf,
-    hosted: RefCell<Hosted>,
-    /// When every file the document was read from was last saved.
-    stamp: RefCell<Vec<Option<SystemTime>>>,
-    title: String,
-    /// The last diagnostic said, so a broken file reports once.
-    reported: RefCell<Option<String>>,
-    /// What to print, raised where it is decided and drained by `scene`.
-    notices: RefCell<Vec<String>>,
-}
-
-// fairlightui-lang: the part that does not.
-pub struct Hosted {
-    pub doc: Document,
-    last: RefCell<Option<Scene>>,
-    error: RefCell<Option<String>>,
-    /// What makes a controller, by the component file it is for.
-    factories: Vec<(PathBuf, Factory)>,
-    /// The controllers made so far, in the order they were.
-    controllers: Vec<Controlled>,
-}
-```
-
-`Document` holds, for itself, for each component it uses and for the prelude,
-the AST and the source it was parsed from, and once for all of them the
-material table, the seed rig, the model and the bindings the last frame
-recorded. It never stats anything: `scene()` evaluates, and
-`DocumentApp::scene` stats every file the document was read from first and,
-when any of their mtimes moved, hands a freshly opened `Document` to
-`Hosted::reload`, which keeps the controllers and has each write its
-instance's state into the new model. Reparsing is therefore a *reload* rather
-than a patch, which is what makes the model start over — see the primer §1 —
-and it is why the diagnostic is stable across frames rather than recomputed.
 Each reload is said on stderr, `reloaded` or `changed, and will not parse`.
+`SceneFile` does the same for a torn `.flui` read.
 
-**A reload is a fresh `Document::open`.** Parsing a few kilobytes per frame would
-not actually hurt, but a document that is broken at startup should fail before a
-window opens, and that is the same code path.
+**There is no error overlay.** A diagnostic goes to stderr, and the window
+holds the last good picture, so a mistake made with the terminal out of sight
+looks like a scene that stopped following the file. The primitives exist:
+`DisplayList` is `{ cmds, semantics, viewport }` with public fields, so an
+overlay is a small flattened panel and `text`s appended to the last good
+list's `cmds`, with `semantics` left alone so the controls underneath still
+route.
 
-**Poll the mtime; do not add a watcher.** A document that reads `t` is drawn
-every refresh and checks its files then. One that does not is woken every
-quarter second to compare their timestamps, and drawn only if one moved. A
-`stat` is microseconds, and `notify` costs a dependency, a thread and the
-editor-writes-the-file-twice problem.
-
-### A broken file is a normal state
-
-Most mistakes are not failures at all, which §8.4 is about: a property that
-will not read costs the property, and an element that will not build costs the
-element. What is left here is the file.
-
-- **It will not parse.** Keep the previous document and the previous scene,
-  report the diagnostic, and keep hit-testing the previous display list so the
-  UI stays live while the file is broken. In an edit-look loop a syntax error
-  is not an exception, and a viewer that dies on a typo is unusable.
-- **It was caught half-written.** The same, and `SceneFile` does it for
-  `.flui`: a torn read shows the last good scene for one frame rather than a
-  flicker.
-- **A frame fails.** `Hosted` draws the last good scene, says the error once,
-  and says `drawing again` when a frame next succeeds.
-
-**There is no error overlay.** A diagnostic goes to stderr, printed once
-rather than once a frame, and the window holds the last good picture with
-nothing written on it — so a mistake made with the terminal out of sight looks
-like a scene that stopped responding to the file. The primitives for one
-exist: `DisplayList` is `{ cmds, semantics, viewport }` with public fields and
-`cmds` in painter's order, so an overlay is a small flattened tree of one
-panel plus a `text` per line, appended to the last good list's `cmds` with
-`semantics` left alone so the controls underneath still route. Its panel
-would obey the language's rules, as §8.4's placeholder does.
-
-### The window does not follow the scene's size
-
-`run_with` reads the scene's viewport **once**, from a frame built before the
-window opens, and the host keeps it as the scene's natural size for the
-process lifetime (`crates/fairlightui-view/src/lib.rs`). Edit a scene's `size`
-to another one and the window will not resize: the new viewport is fitted as
-though it were the old one, so without the inspector sidebar it is
-letterboxed into the old size and everything silently shrinks, and with the
-sidebar it keeps its zoom but is placed on the canvas as though it were still
-the old size. The host needs to re-read `scene.display.viewport` each frame
-and update its natural size when it changes; whether growing a scene's `size`
-should also grow the window is a judgement nobody has had to make.
+**The window does not follow the scene's size.** `run_with` reads the
+viewport once, from a frame built before the window opens, and keeps it as the
+natural size (`crates/fairlightui-view/src/lib.rs`). Edit `size` and the new
+viewport is fitted as though it were the old one: letterboxed and shrunk
+without the sidebar, misplaced on the canvas with it. The host should re-read
+`scene.display.viewport` whenever it builds a scene.
 
 ---
 
-## 10. What a document gets for free
+## What a document gets for free
 
-Everything downstream of `Scene` already exists and already has a harness, so a
-document inherits all of it the moment it can produce one:
+Everything downstream of `Scene` already has a harness:
 
 | | |
 | --- | --- |
 | `--check` | a document checked in CI, no display server and no GPU |
-| `--png` | golden images in CI, no display server |
-| `--dump` | a document compiles to `.flui` |
+| `--png` | golden images, no display server |
+| `--dump` | a document compiled to `.flui` |
 | `--zoom`, `--size`, `--frames` | the flags every fairlightui host answers |
-| `display.snapshot()` | layout regression tests over a document, in microseconds |
-| `fairlightui_test::Audit` | touch targets and legend sizes checked on a UI nobody compiled |
-| `Ui::event` over a `Vec<Event>` | gestures against a document, headless |
+| `display.snapshot()` | layout regression tests in microseconds |
+| `fairlightui_test::Audit` | touch targets and legend sizes, on a UI nobody compiled |
+| `Ui::event` over `Event`s | gestures against a document, headless |
 
-The last two are the interesting ones: the UX-audit harness and the interaction
-tests become usable by someone who does not build the toolkit. The viewer's
-full set of flags is `crates/fairlightui-view/src/flags.txt`; an unknown flag
-or a flag missing its value is an error.
+The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 
 ---
 
-## 11. Open questions
+## What is deliberately not in the language
 
-- **How does a document reach a real signal?** §4's meters run off `t`. A
-  host can write slots before each frame (§8.1), and a controller behind a
-  component writes them through a `Scope` with `in` and `out` declaring which
-  side writes what, so the model's other writers are declared in the file
-  rather than quiet. What is open is the audio-thread case: no plugin hosts a
-  document yet, and how its meter values cross from the audio thread into the
-  model each frame is unbuilt.
-- **A palette shared between two documents that do not use one another** is
-  not expressible: a palette is its own file's, and what is shared is the
-  `theme` (§3.5). Nothing has asked for it.
-- **A typed binding to a Rust struct** could come later as a derive, checked
-  at load rather than at compile time. Nothing has asked for it.
+| left out | because |
+| --- | --- |
+| **Components defined inside a document** | the case that needed components is the same subtree in two unrelated places, and a file is also what opens on its own in the viewer |
+| **User-defined functions, loops other than `for`, assignment** | this is where a UI description becomes a programming language; anything wanting more is Rust, computed into the model |
+| **Logic** -- the model type and `apply` of a real application, DSP, parameter mapping, formatting beyond `fixed` and `signed` | a document is a *view*. A component's behaviour, where it has any, is a Rust controller behind it, which is why the nonogram's generator and solver are Rust |
+| **Timelines** -- keyframes, sequences, state machines | `t` with `sin` and `cos` is enough for a meter to move; `transition` and `appear` say how an element gets to where the document says it is, which the document still says each time it is evaluated. A timeline, if wanted, is a property of the model |
+| **A gradient on a light** | a gradient is paint; a light is one colour |
+| **A bare colour as paint** | a colour says nothing about what it is for; a finish does |
+| **Bare pixels** | `grow = 1` and `gap = 1` would look alike, and the reader would carry a rule the line does not say |
+| **An inverted `travel`** | nothing has wanted one, and a control that reads backwards is more likely a mistake |
+| **A font family** | layout is computed from metrics, and the machine's fonts would lay out differently everywhere |
+
+---
+
+## Open questions
+
+- **How a document reaches a real signal.** The compressor's meters run off
+  `t`. A host can write slots before each scene and a controller writes them
+  through a `Scope`, with `in` and `out` declaring which side writes what. How
+  meter values cross from a plugin's audio thread into the model is
+  unbuilt.
+- **`f64` numbers.** `t` narrows to `f32` where it is read, so its step grows
+  with uptime: about 1 ms at two hours, 7.8 ms at a day, 250 ms at a month. A
+  `sin(t)` spinner in an editor left open for days would step. The fix is every
+  `Value::Num` an `f64`, narrowed where it reaches a property. Wrapping `t` is
+  not: that trades the slow decay for a jump at every wrap.
+- **A `for` key that reaches component state.** An instance inside a keyed
+  `for` keeps its state under its `id`, and an id indexes only by number, so
+  `id = cells[i]` moves state to its neighbour when the list reorders. An id
+  indexed by the key, `cells[c.id]`, would close it.
+- **Drawing a document that will not parse.** An unclosed brace or a member
+  that will not read still refuses the whole file; bcts's brace matcher and
+  line splitter already recover, and `parse.rs` reads neither.
+- **Components local to a file**, on the same machinery, for the small ones.
+- **Namespaced materials**, so two libraries can both say `plastic`.
+- **A one-control component's control taking the instance's id**, so its
+  press target is `fresh` rather than `fresh/hit`.
+- **A palette shared between documents** that do not use one another; what
+  is shared now is the `theme`.
+- **The window following the scene's size**, and whether growing `size`
+  should grow the window.
+- **Small ones from the check pass:** whether `theme.x.material` should read
+  as `.albedo` and `.emission` do; whether a bare `0` may take its position's
+  unit (leaning no); how much to say about a table whose rows have different
+  fields.
+- **A typed binding to a Rust struct**, as a derive checked at load. Nothing
+  has asked for it.

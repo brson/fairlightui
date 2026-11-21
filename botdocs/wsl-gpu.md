@@ -1,7 +1,11 @@
-# Running on WSL: why it renders in software, and what fixes it
+# The GPU on WSL
 
-Diagnosed 2026-09-03 on WSL2 (Ubuntu, Mesa 26.0.8, NVIDIA + AMD integrated).
-The symptom was a viewer that opened, drew correctly, and ran at a crawl:
+On WSL2 the toolkit reaches the GPU through Mesa's D3D12 gallium driver, over
+OpenGL. Left to itself, Mesa does not find that driver and falls back to
+llvmpipe, which works — slowly, and silently. This note is why, what the code
+does about it, and what is still manual.
+
+The symptom, from a stock environment:
 
 ```
 libEGL warning: failed to get driver name for fd -1
@@ -10,23 +14,20 @@ libEGL warning: egl: failed to create dri2 screen
 adapter: llvmpipe (LLVM 21.1.8, 256 bits)
 ```
 
-## What is actually wrong
+## Why
 
 Nothing is missing. WSL puts the GPU behind `/dev/dxg`, not a DRM node, and
 Mesa's loader looks for a DRM node. It gets `fd -1`, tries zink, finds no
-Vulkan device either, and settles on llvmpipe -- which is a fully working
-adapter, so nothing fails and nothing is reported.
+Vulkan device either, and settles on llvmpipe — a fully working adapter, so
+nothing fails.
 
 The pieces are all present on a stock WSL install:
 
-- `/dev/dxg` -- the kernel side, from dxgkrnl.
-- `/usr/lib/wsl/lib` -- `libd3d12.so`, `libd3d12core.so`, `libdxcore.so`,
-  mounted from the Windows driver. WSL adds this to the loader path itself via
-  a generated `/etc/ld.so.conf.d/ld.wsl.conf`.
-- `/usr/lib/x86_64-linux-gnu/dri/d3d12_dri.so` -- Mesa's D3D12 gallium driver.
-  On Ubuntu this is a symlink into the megadriver, which does contain the
-  driver: `strings libgallium-*.so` finds `libd3d12.so`, `libdxcore.so` and
-  `MESA_D3D12_DEFAULT_ADAPTER_NAME`.
+| piece | where |
+| --- | --- |
+| kernel side, dxgkrnl | `/dev/dxg` |
+| `libd3d12.so`, `libd3d12core.so`, `libdxcore.so`, from the Windows driver | `/usr/lib/wsl/lib`, on the loader path via `/etc/ld.so.conf.d/ld.wsl.conf` |
+| Mesa's D3D12 driver | `d3d12_dri.so`, a link into Ubuntu's gallium megadriver |
 
 So the fix is selection, not installation:
 
@@ -34,93 +35,86 @@ So the fix is selection, not installation:
 GALLIUM_DRIVER=d3d12 glxinfo -B
     Device: D3D12 (AMD Radeon(TM) Graphics)
     Accelerated: yes
-    Max core profile version: 4.6
 ```
 
-## What the code does about it
+## What the code does
 
-Two changes, because deprioritising llvmpipe alone achieves nothing -- until
-the variable is set, the hardware adapter is not enumerated at all and there is
-nothing better to choose.
+**`prefer_hardware_driver`** in `fairlightui-view` sets `GALLIUM_DRIVER=d3d12`
+when `/dev/dxg` exists and the variable is unset. `/dev/dxg` exists on WSL2 and
+nowhere else, so it needs no other guard. It runs first in `run_with` and in
+`caps`, because Mesa reads the variable as it loads, and because
+`std::env::set_var` is only sound while the program is single-threaded. That is
+why it lives in the host and not in `fairlightui-gpu`, which tests call from a
+threaded harness.
 
-`prefer_hardware_driver` in `fairlightui-view` sets `GALLIUM_DRIVER=d3d12` when
-`/dev/dxg` exists and the variable is unset. `/dev/dxg` exists on WSL2 with GPU
-support and nowhere else, so it needs no other guard. It runs first in
-`run_with` because Mesa reads the variable as it loads, and because
-`std::env::set_var` is unsafe in edition 2024: sound only while the program is
-single-threaded. That is why it lives in the host and not in
-`fairlightui-gpu`, which the test suite calls from a threaded harness.
+**`fairlightui_gpu::best_adapter`** enumerates every adapter and takes the best
+by `adapter_rank`, three keys in order:
 
-`fairlightui_gpu::best_adapter` ranks the enumerated adapters and takes the
-best, replacing `request_adapter`. It needs no driver names: llvmpipe and
-lavapipe both report `DeviceType::Cpu`, wgpu-hal's GLES backend having mapped
-the `llvmpipe`/`softpipe`/`swiftshader` renderer strings to it. When the pick
-is `Cpu` it says so on stderr, which is the part that was missing -- software
-rendering used to be silent.
+| key | best to worst |
+| --- | --- |
+| software | hardware, then `DeviceType::Cpu` |
+| API | Vulkan, Metal, DX12, WebGPU; then GL; then Noop |
+| device class | discrete, `Other`, integrated, virtual, CPU |
 
-The ranking has three keys, in order: software last, then the API (Vulkan,
-Metal and DX12 ahead of GL), then the device class, where `Other` ranks second,
-above `IntegratedGpu`. That class order is wgpu's own high-performance order,
-and it matters here: the D3D12 adapter arrives through the GL backend, where
-wgpu infers a device type from a renderer string reading `D3D12 (NVIDIA ...)`
-with vendor `Microsoft Corporation`, and lands on `Other`. On WSL it is the only
-hardware adapter there is, so it wins whatever the API key says.
+Software is recognised by device type alone: llvmpipe and lavapipe both report
+`Cpu`, wgpu's GL backend mapping `llvmpipe` and `swiftshader` renderer strings
+to it. When the pick is `Cpu` it says so on stderr.
 
-The API key came later, and the class cannot be the first key: on a native
-Linux desktop Mesa offers one Radeon through RADV, which reports
-`IntegratedGpu`, and through radeonsi's GL, which reports `Other`, so ranking
-by class alone sent the toolkit down the GL path there -- the compatibility
-backend, and on that machine the unstable one. `adapter_rank` in
-`fairlightui-gpu` has the whole of it.
+On WSL the D3D12 adapter arrives through GL with vendor `Microsoft
+Corporation`, which wgpu cannot classify, so it is `Other`. It is the only
+hardware adapter there is, so it wins. The API key has to come before the class
+for native Linux: Mesa offers one Radeon through RADV (`IntegratedGpu`) and
+through radeonsi's GL (`Other`), and class alone sent the toolkit down GL —
+the compatibility backend, and on that machine an unstable one.
 
-Only `fairlightui-view` sets the variable. The plugin window,
-`fairlightui-baseview`, uses `best_adapter` but not `prefer_hardware_driver`,
-and setting it there would not be sound anyway: a plugin shares its process
-with a host that already has threads. A plugin on WSL renders in software
-unless the host was started with `GALLIUM_DRIVER=d3d12`.
+`WGPU_BACKEND=gl` is not needed.
 
-With both in place `WGPU_BACKEND=gl` is no longer needed. It was only ever a
-way to stop wgpu preferring Vulkan-on-lavapipe when no hardware Vulkan existed.
+## Where it does not apply
 
-## What is still manual
+| context | GPU on WSL |
+| --- | --- |
+| `fairlightui-view`, and hosts on `run_with` | hardware, automatically |
+| `fairlightui-baseview` plugin window | software, unless the plugin host was started with `GALLIUM_DRIVER=d3d12` |
+| `just test` from a WSL shell | software, unless exported |
+| a sandbox container on a WSL host | hardware: the launcher passes `/dev/dxg`, mounts `/usr/lib/wsl`, and presets `LD_LIBRARY_PATH` and `GALLIUM_DRIVER=d3d12` |
 
-**Which GPU.** Mesa's d3d12 driver exposes exactly one adapter per process,
-chosen before load by `MESA_D3D12_DEFAULT_ADAPTER_NAME` (a substring match on
-the adapter description). On the machine above, `dxcore` enumerated the AMD
-integrated part first, so that is what was used. wgpu cannot rank between them
-because it only ever sees one. To get the discrete card:
-
-```
-MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA cargo run -p fairlightui-view
-```
-
-Hardcoding a vendor would be wrong on other machines, so this stays a user
-override. `--caps` prints the adapter that was chosen, which is the handle on
-it.
-
-**Tests.** `just test` still runs on llvmpipe: the environment variable cannot
-be set soundly from a threaded harness. Export it in the shell to test on
-hardware.
+The plugin window uses `best_adapter` but cannot set the variable soundly: a
+plugin shares its process with a host that already has threads. Tests are the
+same problem, so from a WSL shell:
 
 ```
 GALLIUM_DRIVER=d3d12 cargo test --all
 ```
 
-## Vulkan
+## Which GPU
 
-Unavailable on this machine, and not a packaging oversight to be fixed later:
+Mesa's d3d12 driver exposes exactly one adapter per process, chosen before load
+by `MESA_D3D12_DEFAULT_ADAPTER_NAME`, a substring of the adapter description.
+`dxcore` may list an integrated part first, and wgpu cannot rank between them
+because it only ever sees one. To get the discrete card:
 
-- NVIDIA ships no Vulkan ICD in `/usr/lib/wsl/lib`. What is there is the
-  compute, D3D12 and encode set -- CUDA, NVENC, OptiX, `libnvwgf2umx.so`.
-- Mesa's `dzn` (Dozen, Vulkan-on-D3D12, built for exactly this case) is not in
-  Debian or Ubuntu's `mesa-vulkan-drivers`. The shipped ICDs are asahi,
-  gfxstream, intel, hasvk, lvp, nouveau, radeon, virtio.
+```
+MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA just view doc.fui
+```
 
-So `/usr/share/vulkan/icd.d` offers only `lvp` (lavapipe, software), and GL via
-d3d12 is the hardware path on WSL. Building dzn from source is the only route
-to Vulkan, and it is experimental enough that a deferred renderer is unlikely
-to survive it unmodified.
+Hardcoding a vendor would be wrong on other machines, so this stays a user
+override. `--caps` prints the adapters and which one was chosen.
 
-One consequence worth remembering: d3d12 caps GLES at 3.1, where llvmpipe
-offered 3.2. Above wgpu's 3.0 floor and MRT is core in 3.0, so the G-buffer is
-fine, but a downlevel-flags failure that appears only on WSL points here.
+## No Vulkan
+
+There is no hardware Vulkan on WSL, and not by oversight:
+
+- NVIDIA ships no Vulkan ICD in `/usr/lib/wsl/lib` — only compute, D3D12 and
+  encode (CUDA, NVENC, OptiX, `libnvwgf2umx.so`).
+- Mesa's `dzn` (Vulkan on D3D12) is not in Debian or Ubuntu's
+  `mesa-vulkan-drivers`, still gated behind upstream's `microsoft-experimental`
+  build option. The ICDs shipped are asahi, gfxstream, intel, hasvk, lvp,
+  nouveau, radeon and virtio — `lvp`, lavapipe, being the only one that runs
+  here, in software.
+
+So GL through d3d12 is the hardware path, and it rules out HDR on WSL: wgpu's
+GL backend offers sRGB only (`botdocs/hdr-primer.md` §6).
+
+d3d12 caps GLES at 3.1 where llvmpipe offers 3.2. That is above wgpu's 3.0
+floor, and MRT is core in 3.0 so the G-buffer is fine, but a downlevel-flags
+failure that appears only on WSL points here.

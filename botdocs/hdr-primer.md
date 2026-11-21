@@ -1,15 +1,36 @@
 # HDR, tone mapping, and the three operating systems
 
-Written 2026-09-03, for someone who writes software but has not spent years in
-colour. It explains the vocabulary, then the part that actually bites: every
-platform hands you a number called "white" and they do not agree on what it
-means. Revised 2026-09-04: the Linux section is now grounded in measurements
-from the native machine rather than in what WSL could not do.
+For someone who writes software but has not spent years in colour. It explains
+the vocabulary, then the part that actually bites: every platform hands you a
+number called "white" and they do not agree on what it means. The last
+sections say where fairlightui sits.
 
 Companion documents: `botdocs/windows-cross.md` for building and running on
-Windows, `botdocs/wsl-gpu.md` for why WSL renders in software,
-`botdocs/fairlightui-authoring.md` for how colour and material are authored in
-the toolkit.
+Windows, `botdocs/wsl-gpu.md` for the GPU on WSL,
+`botdocs/fairlightui-authoring.md` for how colour and material are authored.
+
+**Contents**
+
+- [1. HDR is not "brighter"](#user-content-1-hdr-is-not-brighter)
+- [2. Nits, and why the numbers feel arbitrary](#user-content-2-nits-and-why-the-numbers-feel-arbitrary)
+- [3. Tone mapping, and the fact that you are already doing it](#user-content-3-tone-mapping-and-the-fact-that-you-are-already-doing-it)
+- [4. The two ways to encode HDR](#user-content-4-the-two-ways-to-encode-hdr)
+  - [scRGB — relative, linear, floating point](#user-content-scrgb--relative-linear-floating-point)
+  - [PQ / HDR10 / BT.2100 — absolute, non-linear, 10-bit integer](#user-content-pq--hdr10--bt2100--absolute-non-linear-10-bit-integer)
+  - [Which one](#user-content-which-one)
+- [5. The anchor problem](#user-content-5-the-anchor-problem)
+- [6. What each OS gives you](#user-content-6-what-each-os-gives-you)
+  - [Windows](#user-content-windows)
+  - [macOS](#user-content-macos)
+  - [Linux](#user-content-linux)
+- [7. What is specific about a UI](#user-content-7-what-is-specific-about-a-ui)
+- [8. Where fairlightui sits](#user-content-8-where-fairlightui-sits)
+  - [What the display reports](#user-content-what-the-display-reports)
+  - [The transform](#user-content-the-transform)
+  - [The surface](#user-content-the-surface)
+  - [Still open](#user-content-still-open)
+- [9. Glossary](#user-content-9-glossary)
+- [Sources](#user-content-sources)
 
 ## 1. HDR is not "brighter"
 
@@ -18,29 +39,27 @@ bad decisions. HDR means there is room *above white*.
 
 On an SDR display, the brightest thing you can draw is 1.0, and that is white.
 A sheet of paper is white. The sun reflecting off a chrome knob is also white.
-The display has one value for both, so the highlight and the paper are the same
-brightness, and the only way to suggest "this is glowing" is to make everything
-around it darker.
+The display has one value for both, so the only way to suggest "this is
+glowing" is to make everything around it darker.
 
 An HDR display shows white at the same comfortable brightness as before, and
-then has *more range on top*. Paper still sits where paper sits. The highlight
-goes above it. That extra range is called **headroom**, and it is the entire
-point. Turning HDR on and making your whole UI brighter is the failure mode,
-not the goal — it is why so much HDR content looks washed out or fatiguing.
+then has *more range on top*. Paper still sits where paper sits; the highlight
+goes above it. That extra range is **headroom**, and it is the entire point.
+Turning HDR on and making the whole UI brighter is the failure mode, not the
+goal — it is why so much HDR content looks washed out or fatiguing.
 
 Three terms for the rest of this document:
 
 - **Diffuse white** (also *paper white*, *reference white*, *graphics white*):
-  the brightness of an ordinary white surface. Where your background panels,
-  your text, and most of a UI live.
+  the brightness of an ordinary white surface. Where background panels, text,
+  and most of a UI live.
 - **Peak**: the brightest the display can physically go.
-- **Headroom**: peak divided by diffuse white. A multiplier. 1.0 means no
-  headroom at all — an SDR display. 4.0 means highlights can go four times
-  brighter than paper.
+- **Headroom**: peak divided by diffuse white. A multiplier. 1.0 means none —
+  an SDR display. 4.0 means highlights can go four times brighter than paper.
 
-Headroom is the number a renderer actually needs. Absolute brightness in nits
-matters much less than the ratio, because human vision adapts to the overall
-light level but reads *relative* brightness as "this thing is emitting".
+Headroom is the number a renderer actually needs. Absolute brightness matters
+much less than the ratio, because vision adapts to the overall light level but
+reads *relative* brightness as "this thing is emitting".
 
 ## 2. Nits, and why the numbers feel arbitrary
 
@@ -56,32 +75,32 @@ screen. Rough anchors:
 | Decent HDR monitor peak | 600–1000 |
 | High-end HDR peak | 1500–4000 |
 
-Two of these are worth remembering because they cause specific bugs. **80 nits**
-is the number Windows bakes into scRGB, and **203 nits** is the number the
-broadcast world standardised on for diffuse white in HDR, including explicitly
-for graphics and UI overlaid on video. They are not the same and neither is
-what your display is actually doing.
+Two are worth remembering because they cause specific bugs. **80 nits** is the
+number Windows bakes into scRGB, and **203 nits** is what the broadcast world
+standardised on for diffuse white in HDR, explicitly including graphics
+overlaid on video. They are not the same, and neither is what your display is
+actually doing.
 
 ## 3. Tone mapping, and the fact that you are already doing it
 
-The renderer composites in **unbounded linear light**: a value of 6.0 means six
-times diffuse white, and nothing clamps it. That is the right way to compute —
+The renderer composites in **unbounded linear light**: 6.0 means six times
+diffuse white, and nothing clamps it. That is the right way to compute —
 lighting maths is only correct in linear light with no ceiling — but a display
-has a ceiling. **Tone mapping** is the function that squashes the unbounded
-range into what the display can show.
+has a ceiling. **Tone mapping** squashes the unbounded range into what the
+display can show.
 
-This is not an HDR feature. `fairlightui` already tone maps: `OutputTransform::Sdr`
-is Khronos PBR Neutral with the black toe removed, chosen (per the comment in
-`output.rs`) because ACES and AgX desaturate, and with sRGB-authored theme
-colours that means bright yellows and blues arrive as the wrong colour.
+This is not an HDR feature. fairlightui tone maps on every display:
+`OutputTransform::Sdr` is Khronos PBR Neutral with its black toe removed (the
+toe crushed the dark themes), chosen because ACES and AgX desaturate, and with
+sRGB-authored theme colours that makes bright yellows and blues arrive as the
+wrong colour. Below its knee it is the identity, so a theme colour renders as
+itself; diffuse white lands at 0.88, leaving room above it for a glow.
 
-The choice of curve matters because the currency of tone mapping is
-**saturation**. An emitter asking for 6× diffuse white on an SDR panel has to
-come back under 1.0. The only way to signal "this is brighter than white" when
-you cannot go brighter is to desaturate towards white — so `#4fc3f7` at 6× drive
-arrives as a pale blue-white. That is a real loss of design intent, and it is
-exactly what headroom buys back. `SDR_EMISSION_ALLOWANCE = 0.3` in `output.rs`
-is the acknowledgement that a little of this is affordable and a lot is not.
+The currency of tone mapping is **saturation**. An emitter asking for 6×
+diffuse white on an SDR panel has to come back under 1.0, and the only way to
+say "brighter than white" without going brighter is to desaturate towards
+white — `#4fc3f7` at 6× arrives as a pale blue-white. That is a real loss of
+design intent, and it is exactly what headroom buys back.
 
 So HDR is not a new capability bolted on. It is the same tone-mapping stage with
 a larger output range, which means it throws away less.
@@ -91,217 +110,190 @@ a larger output range, which means it throws away less.
 ### scRGB — relative, linear, floating point
 
 Values are linear light, 1.0 anchored to a reference white, and **values above
-1.0 are legal**. Needs 16-bit float per channel (64 bits per pixel, double the
-bandwidth of 8-bit). Negative values are legal too and encode colours outside
-sRGB's gamut.
+1.0 are legal**. Needs 16-bit float per channel, double the bandwidth of 8-bit.
+Negative values are legal too and encode colours outside sRGB's gamut.
 
-This is the natural fit for a renderer that already composites in linear fp16,
-because the surface is then very nearly a passthrough of what you already have.
+The natural fit for a renderer that already composites in linear fp16: the
+surface is then very nearly a passthrough of what you already have.
 
 ### PQ / HDR10 / BT.2100 — absolute, non-linear, 10-bit integer
 
 Values are encoded through the **PQ** transfer function (SMPTE ST.2084), where a
-code value means an absolute luminance in nits — 0.58 in PQ *is* 203 nits, on
-every display, forever. Fits in 10 bits per channel, so it costs the same
-bandwidth as ordinary 8-bit SDR.
+code value means an absolute luminance — 0.58 in PQ *is* 203 nits, on every
+display. Fits in 10 bits per channel, the bandwidth of ordinary 8-bit SDR.
 
-The catch is that "absolute" means *you* decide what nit value everything gets,
-which means you must know the display's real capability and tone map to it
-yourself, and you must implement the PQ encoder.
+The catch is that "absolute" means *you* decide what nit value everything gets:
+you must know the display's real capability, tone map to it yourself, and
+implement the PQ encoder.
 
 **HLG** is a third encoding, relative like scRGB but log-shaped, designed for
 broadcast so one signal serves SDR and HDR TVs. Not relevant to a desktop UI.
 
 ### Which one
 
-For a desktop application: scRGB, essentially always. It works on both SDR and
-HDR displays without a branch, it composites correctly with the rest of the
-desktop, and it lets the OS do the final mapping to the panel. Microsoft's own
-guidance says to use it for general-purpose apps and treats 10-bit HDR10 as a
-bandwidth optimisation for fullscreen video players and games.
+For a desktop application, scRGB, essentially always. It works on SDR and HDR
+displays without a branch, composites correctly with the rest of the desktop,
+and leaves the final mapping to the panel to the OS. Microsoft's guidance says
+to use it for general-purpose apps and treats HDR10 as a bandwidth optimisation
+for fullscreen video and games.
 
-The exception is a platform that does not offer it, and on Linux that turns out
-to be a per-compositor answer rather than a property of Linux — see §6.
+The exception is a platform that does not offer it, and on Linux that is a
+per-compositor answer rather than a property of Linux — see §6.
 
 ## 5. The anchor problem
 
-Here is the part that causes real bugs. Every platform gives you a surface where
-you write floating-point linear values. **They disagree about what 1.0 means.**
+Every platform gives you a surface where you write floating-point linear
+values. **They disagree about what 1.0 means.**
 
 | Platform / mode | What `1.0` means |
 | --- | --- |
 | Windows, display in **HDR** mode | Exactly **80 nits**, always, regardless of user settings |
 | Windows, display in **SDR** or WCG mode | The display's white, whatever that is |
 | macOS EDR | SDR white — whatever the display is currently showing as white |
-| Wayland | Whatever you say it is — the image description you attach to the surface carries a `reference_lum` in nits |
+| Wayland | Whatever you say — the image description attached to the surface carries a `reference_lum` in nits |
 
-Windows is the odd one, and the consequence is specific. In HDR mode, if you
-write 1.0 for your UI background, it renders at 80 nits — noticeably dimmer than
-the user's desktop, which sits at their chosen SDR brightness of maybe 200 nits.
-Your app looks murky next to every other window. The fix is documented and
-mandatory:
+Windows is the odd one. In HDR mode, 1.0 for a UI background renders at 80
+nits — noticeably dimmer than the rest of the desktop, which sits at the user's
+chosen SDR brightness of maybe 200. The fix is documented and mandatory:
 
 ```
 scale = sdr_white_level_nits / 80.0
 ```
 
-Multiply your linear values by that before presenting. Microsoft names 80 as a
-constant for it (`D2D1_SCENE_REFERRED_SDR_WHITE_LEVEL`). The value to read is
+Multiply linear values by that before presenting. Microsoft names the 80
+(`D2D1_SCENE_REFERRED_SDR_WHITE_LEVEL`). The value to read is
 `DISPLAYCONFIG_SDR_WHITE_LEVEL` via `QueryDisplayConfig` — the "SDR content
 brightness" slider in Settings — and it moves while your app is running.
 
-And the asymmetry is the trap: in SDR mode, applying that same scale
-**double-corrects**, because there the OS already interprets 1.0 as display
-white. The scale is conditional on the display being in HDR mode.
+The trap is the asymmetry: in SDR mode the same scale **double-corrects**,
+because there the OS already reads 1.0 as display white. The scale is
+conditional on the display being in HDR mode.
 
-macOS has no equivalent step. EDR is defined relative to current SDR white, so
-1.0 is already paper white by construction. This is why the two platforms cannot
-share a code path, only a concept.
+macOS has no equivalent step: EDR is defined relative to current SDR white, so
+1.0 is already paper white. This is why the platforms can share a concept but
+not a code path, and why fairlightui's `DisplayInfo` has one variant per
+platform rather than one struct of numbers every platform fills in somehow
+(§8).
 
 ## 6. What each OS gives you
 
+| | Windows | macOS | Linux (Wayland) |
+| --- | --- | --- | --- |
+| Reports | absolute nits | relative multipliers | per output, over the protocol |
+| Headroom | computed: peak / SDR white | given, potential and current | computed from `luminances` |
+| Anchor of 1.0 | 80 nits in HDR mode | current SDR white | declared by the client |
+| Through wgpu 30 | yes, via DXGI | yes, via `NSScreen` | nothing |
+
 ### Windows
 
-The mature one, and the only one where you get absolute numbers.
+The mature one, and the only one with absolute numbers.
 
 - `IDXGIOutput6::GetDesc1` gives ST.2086 static metadata: `MaxLuminance` (peak
   on a small patch), `MaxFullFrameLuminance` (sustained, whole screen),
   `MinLuminance`, and the panel's primaries. These describe the *panel*.
 - `DISPLAYCONFIG_SDR_WHITE_LEVEL` gives the user's paper white. This describes
   the *user's preference* and moves with a slider.
-- `DXGI_OUTPUT_DESC1::ColorSpace` says whether the display is currently in SDR
-  or HDR mode. Note it cannot distinguish plain SDR from Advanced-Colour SDR.
-- Headroom is not given. You compute it: `max_nits / sdr_white_nits`.
-- Windows composites in fp16 scRGB (it calls this CCCS) whenever Advanced Colour
-  is on, so an fp16 scRGB surface is exactly what the compositor wants.
-- There is no event for capability changes in a Win32 app. The documented
-  approach is to poll `IDXGIFactory1::IsCurrent` per frame and re-query when it
-  goes false, and to handle window-move messages.
+- `DXGI_OUTPUT_DESC1::ColorSpace` says whether the display is in SDR or HDR
+  mode right now. It cannot distinguish plain SDR from Advanced-Colour SDR.
+- Headroom is not given; it is `max_nits / sdr_white_nits`, and it moves with
+  the slider.
+- Windows composites in fp16 scRGB (CCCS) whenever Advanced Colour is on, so an
+  fp16 scRGB surface is exactly what the compositor wants.
+- There is no capability-change event for a Win32 app. The documented approach
+  is to poll `IDXGIFactory1::IsCurrent` per frame and re-query when it goes
+  false, and to handle window moves.
 
-Two ceilings, not one. `MaxLuminance` is a small-patch peak; `MaxFullFrameLuminance`
-is what the panel sustains when most of the screen is lit, and power and thermal
-limits can put it far below the peak. For a UI — which is mostly large lit panels
-rather than sparse specular highlights — the full-frame number is the honest one
-to tone map against. Microsoft's docs say not to derive one from the other.
+Two ceilings, not one. Power and thermal limits can put `MaxFullFrameLuminance`
+far below `MaxLuminance`. For a UI — mostly large lit panels rather than sparse
+highlights — the full-frame number is the honest one to tone map against.
+Microsoft's docs say not to derive one from the other.
 
 ### macOS
 
-Relative multipliers, no absolute nits at all.
+Relative multipliers, no absolute nits.
 
 - `maximumPotentialExtendedDynamicRangeColorComponentValue` — capability. Use it
   to decide *whether* to go HDR. 1.0 means the display cannot.
 - `maximumExtendedDynamicRangeColorComponentValue` — headroom right now. Use it
   for tone mapping.
-- The two differ for a reason peculiar to macOS: the current value only rises
-  once EDR content is actually on screen. Gate on the current value and you
-  never ask, so you never get any. The documented pattern is to fall back to the
-  potential value when current is still 1.0.
-- Headroom also moves with display brightness — *lowering* screen brightness
-  increases headroom, because headroom is peak over current white.
-- Requires opting the layer in: `wantsExtendedDynamicRangeContent`, an extended
-  colour space, and a float pixel format. Miss the colour space and values above
-  1.0 are silently clipped.
+- They differ for a reason peculiar to macOS: the current value only rises once
+  EDR content is on screen. Gate on it and you never ask, so you never get any.
+  The documented pattern is to fall back to the potential value while current
+  is still 1.0.
+- Headroom moves with display brightness — *lowering* brightness increases
+  it, because headroom is peak over current white.
+- The layer has to opt in: `wantsExtendedDynamicRangeContent`, an extended
+  colour space, and a float format. Miss the colour space and values above 1.0
+  are silently clipped. wgpu 30 does this when the surface is configured
+  `ExtendedSrgbLinear`.
 - Changes arrive via `NSApplicationDidChangeScreenParametersNotification`.
 
 ### Linux
 
 Better than its reputation, and worse than it sounds.
 
-The Wayland colour-management protocol is upstream (in wayland-protocols 1.41;
-the interfaces are at version 3 in the copy vendored by `wayland-protocols`
-0.32.13). Mesa's Vulkan WSI wired it up in 25.1, which lights up
+The Wayland colour-management protocol is in wayland-protocols' staging set
+(`wp_color_manager_v1`, version 3 in the copy `wayland-protocols` 0.32.13
+vendors). Mesa's Vulkan WSI implements it from 25.1, which lights up
 `VK_EXT_swapchain_colorspace` and `VK_EXT_hdr_metadata`. KWin, GNOME, Hyprland
-and Niri have support. X11 has none and never will.
+and Niri support it. X11 has none and never will.
 
 Two caveats hold on every Linux configuration:
 
-1. It is a **Vulkan** path. wgpu's GL backend reports `SurfaceColorSpaces::SRGB`
-   and nothing else — verified in `wgpu-hal-30.0.1/src/gles/adapter.rs`. No GL
-   path anywhere reaches HDR.
-2. wgpu reports *nothing* about the display on Linux. `DisplayHdrInfo` is filled
-   from `hdr_source`, which is an `Option<DxgiHdrSource>` constructed from an
-   `hwnd` — see `wgpu-hal-30.0.1/src/vulkan/swapchain/native.rs`. Off Windows it
-   is `None`, so every field comes back `None`: not only `luminance` but
-   `headroom`, `chromaticity`, `coarse` and `bits_per_color` as well. You can
-   request a colour space; you cannot ask what the display can do. The
-   information exists on the wire — the colour-management protocol reports it
-   per output — but wgpu does not plumb it through, so reading it means talking
-   to Wayland directly.
+1. It is a **Vulkan** path. wgpu's GL backend reports
+   `SurfaceColorSpaces::SRGB` and nothing else (`wgpu-hal` 30.0.1,
+   `gles/adapter.rs`). No GL path reaches HDR — which rules out WSL, where the
+   GPU is reached through GL (`botdocs/wsl-gpu.md`), as well as WSLg's
+   compositor, which implements none of the protocol.
+2. wgpu reports *nothing* about the display. `DisplayHdrInfo` comes from an
+   `Option<DxgiHdrSource>` built from an `hwnd`
+   (`vulkan/swapchain/native.rs`); off Windows it is `None`, so every field —
+   `luminance`, `headroom`, `coarse` and the rest — is `None`. You can request a
+   colour space; you cannot ask what the display can do. The protocol reports
+   it per output, so reading it means talking to Wayland directly.
 
-#### The two Linux machines
+#### What a GNOME machine actually offers
 
-Development happens on both a native Linux desktop and WSL2, so this is not a
-choice between them. They fail differently, and neither can currently produce an
-HDR frame.
-
-**WSL2** — ruled out twice over. It composites through Weston and RDP, and we
-reach the GPU through Mesa's d3d12 driver on the *GL* path (see
-`botdocs/wsl-gpu.md`). Either fact alone is enough.
-
-**Native — Fedora 42, GNOME/Mutter, AMD Radeon 780M (RADV), Mesa 25.2.8.**
-Measured 2026-09-04. This machine has everything the general description
-promises, and still cannot do it. Three findings, in increasing order of how
-much they matter:
+Measured 2026-09-04 on the native development machine: Fedora 42, GNOME/Mutter,
+AMD Radeon 780M (RADV), Mesa 25.2.8.
 
 *The extensions are all there.* `VK_EXT_swapchain_colorspace`,
-`VK_KHR_wayland_surface`, `VK_KHR_get_surface_capabilities2` and
-`VK_EXT_surface_maintenance1` on the instance; `VK_EXT_hdr_metadata`,
-`VK_EXT_swapchain_maintenance1`, `VK_KHR_present_id` and `VK_KHR_present_wait`
-on the RADV device. wgpu-hal 30 pushes `VK_EXT_swapchain_colorspace`
-unconditionally at instance creation, so nothing needs enabling on our side.
+`VK_KHR_get_surface_capabilities2` and `VK_EXT_surface_maintenance1` on the
+instance; `VK_EXT_hdr_metadata`, `VK_EXT_swapchain_maintenance1`,
+`VK_KHR_present_id` and `VK_KHR_present_wait` on the device. wgpu-hal 30
+enables `VK_EXT_swapchain_colorspace` unconditionally.
 
-*The compositor support is real but thin.* Mutter advertises
-`wp_color_manager_v1` at **version 1**, against a protocol that has since
-reached version 3. It negotiates the `perceptual` intent only, and the features
-`parametric`, `set_primaries`, `set_tf_power` and `set_luminances`. It does
-*not* offer `set_mastering_display_primaries` or `extended_target_volume` — the
-latter being the one that permits a target colour volume larger than the primary
-volume, which is the HDR case. Named transfer functions include `ext_linear` and
-`st2084_pq`; named primaries include `bt2020`.
+*The compositor support is thin.* Mutter advertised `wp_color_manager_v1` at
+version 1, the `perceptual` intent only, and the features `parametric`,
+`set_primaries`, `set_tf_power` and `set_luminances` — not
+`set_mastering_display_primaries`, and not `extended_target_volume`, the one
+that permits a target volume larger than the primary volume, which is the HDR
+case.
 
-*The display is SDR, and says so.* The built-in `eDP-1` panel's image
-description comes back as sRGB primaries, sRGB transfer function, and
-`luminances { min 0.2, max 80, reference 80 }` nits — **headroom exactly 1.0**.
-The EDID is a bare 128 bytes with no CTA-861 extension block at all, so there is
-no HDR static metadata block and the panel never advertises PQ or HLG. This is
-an ordinary SDR laptop display, and no amount of protocol support changes that.
+*The panel is SDR.* The built-in `eDP-1` reports sRGB primaries, sRGB transfer,
+and `luminances { min 0.2, max 80, reference 80 }` — headroom exactly 1.0. Its
+EDID has no CTA-861 block, so no HDR metadata at all.
 
-#### scRGB is missing here, and it is Mutter's doing
+#### scRGB is missing on GNOME, and it is Mutter's doing
 
-The Vulkan surface on the native machine offers `SRGB_NONLINEAR`,
-`PASS_THROUGH_EXT`, `BT709_LINEAR_EXT`, `BT709_NONLINEAR_EXT`,
-`BT2020_LINEAR_EXT` and `HDR10_ST2084_EXT`. There is no
-`EXTENDED_SRGB_LINEAR_EXT`. Through wgpu 30 the picture is starker still: every
-surface format including `Rgba16Float` reports
-`SurfaceColorSpaces(SRGB | BT2100_PQ)` and nothing else, because
-`map_vk_color_space` in `wgpu-hal-30.0.1/src/vulkan/conv.rs` has no wgpu variant
-for the BT.709/BT.2020 linear spaces or for passthrough. So
-`SurfaceColorSpace::ExtendedSrgbLinear` is unreachable and the only non-sRGB
-space wgpu can reach is `Bt2100Pq`.
+The Vulkan surface there offers `SRGB_NONLINEAR`, `PASS_THROUGH_EXT`,
+`BT709_LINEAR_EXT`, `BT709_NONLINEAR_EXT`, `BT2020_LINEAR_EXT` and
+`HDR10_ST2084_EXT` — no `EXTENDED_SRGB_LINEAR_EXT`. Through wgpu it is starker:
+`map_vk_color_space` (`vulkan/conv.rs`) has no variant for the BT.709/BT.2020
+linear spaces or passthrough, so every format, `Rgba16Float` included, reports
+`SRGB | BT2100_PQ`. The only non-sRGB space reachable is `Bt2100Pq`.
 
-The tempting conclusion — Linux does not do scRGB — is wrong, and worth getting
-right, because it changes what the Linux arm of this work costs. Mesa's Wayland
-WSI has the mapping. `colorspace_mapping[]` in
-`src/vulkan/wsi/wsi_common_wayland.c` lists `EXTENDED_SRGB_LINEAR_EXT` as sRGB
-primaries plus the `ext_linear` transfer function, flagged
-`needs_extended_range = true`. `wsi_wl_display_determine_colorspaces` then walks
-that table against what the compositor advertised and skips exactly the
-extended-range entries:
+That is not "Linux does not do scRGB". Mesa's Wayland WSI
+(`src/vulkan/wsi/wsi_common_wayland.c`) maps `EXTENDED_SRGB_LINEAR_EXT` to sRGB
+primaries plus `ext_linear`, flagged `needs_extended_range`, and
+`wsi_wl_display_determine_colorspaces` skips exactly those entries when the
+compositor did not advertise the feature:
 
 ```c
 if (!display->color_features.extended_target_volume &&
     colorspace_mapping[i].needs_extended_range)
    continue;
 ```
-
-`extended_target_volume` is the feature Mutter does not send. That one line is
-the whole reason scRGB is absent on this machine, and the rest of my measured
-colour-space list falls out of the same table: `HDR10_ST2084` appears because
-Mutter advertises `bt2020` and `st2084_pq` and PQ needs no extended range;
-`DISPLAY_P3_NONLINEAR` and `ADOBERGB_LINEAR` are missing because Mutter (in the
-version installed here) advertises neither primary.
-
-Reading the compositors:
 
 | Compositor | `extended_target_volume` | `windows_scrgb` |
 | --- | --- | --- |
@@ -310,82 +302,54 @@ Reading the compositors:
 | Hyprland | yes | yes |
 | wlroots | compositor's choice | compositor's choice |
 
-KWin and Hyprland both send the feature unconditionally at bind time — not
-gated on HDR being enabled — so Mesa would hand them `ExtendedSrgbLinear`.
-wlroots parameterises it and leaves the decision to the compositor built on it.
-Mutter's list is a hardcoded sequence of `send_supported_feature` calls in
-`color_manager_send_supported_events`, with no code path that ever sends
-`extended_target_volume`; this is a known gap tracked as GNOME/mutter issue
-#4083, not a design position. Note that the installed Mutter is older than
-current `main`, which has since added `icc_v2_v4` and more named primaries —
-but `main` still does not send `extended_target_volume`.
+KWin and Hyprland send it unconditionally at bind time, so Mesa would hand them
+`ExtendedSrgbLinear`. Mutter never sends it — a known gap, GNOME/mutter #4083,
+not a design position.
 
-Two limits that *are* structural, for completeness. X11 never gets any of this:
-`wsi_common_x11.c` hardcodes `SRGB_NONLINEAR` at both sites that set a colour
-space. And the direct-to-KMS path (`VK_KHR_display`, no compositor) advertises
-only `SRGB_NONLINEAR` and `HDR10_ST2084` in its `available_surface_formats[]`,
-so it is PQ-only too. Whether NVIDIA's proprietary driver — which ships its own
-WSI rather than Mesa's — exposes `EXTENDED_SRGB_LINEAR_EXT` on Wayland is not
-something I could establish from source; it would have to be measured.
+Structural limits, for completeness: Mesa's X11 WSI hardcodes
+`SRGB_NONLINEAR`, and direct-to-KMS (`VK_KHR_display`) offers only sRGB and
+`HDR10_ST2084`. Whether NVIDIA's proprietary WSI exposes
+`EXTENDED_SRGB_LINEAR_EXT` on Wayland would have to be measured.
 
-So the honest statement is narrower than "Linux is PQ-only". On this GNOME
-machine we get PQ or nothing, and going scRGB would mean either a different
-compositor or waiting on Mutter. A KDE session is the cheap way to test the
-scRGB path on Linux if we want one. There is also an escape hatch worth
-recording: `PASS_THROUGH_EXT` is advertised here unconditionally, and the Vulkan
-spec sanctions it precisely so an application can opt out of WSI colour
-management and drive `wp_color_management_surface_v1` itself — at the cost of
-doing by hand everything wgpu would otherwise do, and of leaving wgpu's surface
-abstraction behind.
-
-So "Linux has no HDR" is out of date as a general statement, and the native
-machine gets far closer than WSL does. But neither Linux machine can put an HDR
-frame on screen today — WSL for structural reasons, the native one because
-Mutter withholds the feature and the panel is SDR regardless — which is why
-Windows is where this gets developed and tested first.
+So on GNOME it is PQ or nothing; on KDE or Hyprland the Windows shape mostly
+carries over, which makes a KDE session the cheap way to try scRGB on Linux.
+`PASS_THROUGH_EXT` is an escape hatch: the Vulkan spec sanctions it so an
+application can drive `wp_color_management_surface_v1` itself — at the cost of
+leaving wgpu's surface abstraction behind.
 
 ## 7. What is specific about a UI
 
-Most HDR writing is about film and games. A control surface is a different
-problem in three ways.
+Most HDR writing is about film and games. A control surface differs in three
+ways.
 
 **Almost all of it is diffuse white or below.** Panels, text, borders, knob
 bodies. These must sit at paper white and must not creep up when HDR turns on.
-BT.2408 makes the same point for broadcast graphics: map them to graphics white,
-not toward peak, or they overpower everything and make the rest look dull.
+BT.2408 says the same for broadcast graphics: map them to graphics white, not
+toward peak.
 
-**The emitters are the whole reason to bother.** A lit meter segment, a channel
-that is armed, an indicator at 6× drive. On SDR these desaturate towards white
-and lose their identity as a colour. With headroom they stay saturated *and*
-read as emitting. That is the actual, visible payoff, and it is a small
-fraction of the pixels.
+**The emitters are the whole reason to bother.** A lit meter segment, an armed
+channel, an indicator at 6× drive. On SDR they desaturate towards white and
+lose their identity as a colour. With headroom they stay saturated *and* read as
+emitting. That is the visible payoff, and it is a small fraction of the pixels.
 
 **It is a large-area image, not a sparse-highlight one.** A bright theme fills
-the screen. This is where `MaxFullFrameLuminance` beats `MaxLuminance`, and
-where a curve tuned on film highlights will misbehave.
+the screen, which is where `MaxFullFrameLuminance` beats `MaxLuminance`, and
+where a curve tuned on film highlights misbehaves.
 
-There is also a plain ergonomic point: this is a tool someone stares at for
-eight hours. Broadcast picked 203 nits for diffuse white after a lot of
-argument about viewing comfort. Whatever we choose, "the user's existing SDR
-brightness preference" is a better default than any number we invent, which is
-another argument for reading the OS value rather than inventing one.
+And it is a tool someone stares at for eight hours. The user's existing SDR
+brightness preference is a better diffuse white than any number we could
+invent, which is another argument for reading the OS value.
 
-## 8. Where fairlightui sits today
+## 8. Where fairlightui sits
 
-The pipeline is already in the right shape. It composites in `Rgba16Float`
-linear light, `OutputTransform` is a CPU-side decision under test with the
-shader as a transliteration, and `DisplayInfo` is denominated in multiples of
-diffuse white — which is exactly the unit headroom is measured in.
+The decision and the curves live in `fairlightui_core::output`, on the CPU and
+under test; `output_fs` in `fairlightui-gpu`'s `shaders.wgsl` is their
+transliteration. The pipeline composites in `Rgba16Float` linear light, so the
+only HDR-specific work is at the very end.
 
-`OutputTransform::select` implements a two-value rule: decide *whether* to go
-HDR from the potential headroom, then tone map to the current one clamped into
-`[1.0, potential]`. That rule was written from the macOS ramp behaviour, and it
-turns out to say something true on Windows too.
+### What the display reports
 
-### What was built, 2026-09-05
-
-`DisplayInfo` is an enum with one variant per platform, each holding what that
-platform reports and nothing else:
+`DisplayInfo` holds what each platform reports and nothing else:
 
 ```rust
 pub enum DisplayInfo {
@@ -396,85 +360,111 @@ pub enum DisplayInfo {
 }
 ```
 
-The alternative — one struct of headroom numbers every platform fills in
-somehow — was rejected because it forces a meaning onto fields the platform has
-no concept of, and because there is nowhere in it for the scRGB anchor, which is
-a real quantity on exactly one platform.
+`display_info` in `fairlightui-view` fills it from `Surface::display_hdr_info`:
+`Edr` from wgpu's `headroom`, `Windows` from its `luminance`, and `Sdr` for
+everything else — every Linux and WSL configuration included, which is not the
+statement "this display is SDR" but leads to the same place. On Windows wgpu
+makes the `GetDesc1` and `QueryDisplayConfig` calls itself, so the toolkit
+needs no `windows` crate. `hdr_active` is wgpu's `coarse.high_dynamic_range`,
+which on Windows is derived from the output's current colour space: the live
+mode, not mere capability.
 
-`headrooms()` is the common currency, a `(potential, current)` pair in multiples
-of diffuse white. On Windows the pair is *peak against sustained*:
-`max_nits / sdr_white_nits` decides whether HDR is worth having, and
-`max_full_frame_nits / sdr_white_nits` is what the curve aims at, because a UI
-is a large lit area rather than a scattering of highlights. In SDR mode the pair
-is `(1.0, 1.0)` whatever the panel claims — the peak is real and none of it is
-reachable.
+`headrooms()` is the common currency, a `(potential, current)` pair in
+multiples of diffuse white:
 
-`scrgb_white_scale()` is the anchor, and it is 1.0 everywhere but Windows in HDR
-mode. **It applies only on an extended-linear surface**: on an `*Srgb` one the
-OS already treats 1.0 as display white and lifts SDR content itself, so applying
-it there would correct twice. The view therefore decides the surface and the
-anchor together, in `Present::query`.
+| `DisplayInfo` | potential | current |
+| --- | --- | --- |
+| `Sdr` | 1.0 | 1.0 |
+| `Edr` | `potential` | `current` |
+| `Windows`, HDR mode | `max_nits / sdr_white_nits` | `max_full_frame_nits / sdr_white_nits` |
+| `Windows`, SDR mode, or a non-finite or non-positive white | 1.0 | 1.0 |
 
-In the renderer it is `Frame::white_scale`, a uniform multiplied in `output_fs`
-*after* the tone curve. That ordering is the point: the curve and the headroom
-both work in multiples of diffuse white on every platform, and the anchor is the
-one step that knows what the surface calls white. A test pins the ratio and
-checks alpha does not move with it, which is what would break if the multiply
-ever drifted ahead of the curve.
+So `DisplayInfo` itself is in nits on Windows; only the pair is in multiples of
+white. On Windows the pair is *peak against sustained*: peak decides whether HDR is
+worth having, sustained is what the curve aims at, because a UI is a large lit
+area.
 
-Surface selection is `fairlightui_gpu::surface_choice`, which prefers
-`Rgba16Float` in `ExtendedSrgbLinear` and falls back to the `*Srgb` path. It
-takes the headroom as an argument: sixteen bits per channel is twice the
-bandwidth and buys nothing on a display that cannot exceed its own white, so an
-SDR panel and `--sdr` both keep the cheaper surface. HDR10 is never chosen —
-see §4.
+### The transform
 
-The display is re-queried on resize, on move, and on a scale-factor change, and
-the surface is reconfigured if the answer changed the format or colour space.
-Turning HDR on in Settings while the window is open is a new swapchain, not a
-new uniform. Microsoft's advice for a Win32 program is to poll
-`IDXGIFactory1::IsCurrent` every frame, which wgpu does not expose; the gap that
-leaves is the brightness slider moving with the window stationary.
+`OutputTransform::select` takes the pair. Below `MIN_USEFUL_HEADROOM` (1.2) of
+potential it is `Sdr`; otherwise the headroom is the current value clamped into
+`[1.0, potential]`, and if that is still under 1.2 it is `Sdr` too, else
+`Hdr { headroom }`. `Hdr` leaves everything at or below diffuse white alone and
+rolls off what is above it with a Reinhard-style shoulder asymptotic to the
+headroom (`hdr_rolloff`), so nothing hard-clips.
 
-`--sdr` forces the SDR path whatever the display offers. It exists because
-comparing the two transforms on one panel in one sitting is otherwise
-impossible, and because it separates "the colour is wrong" from "the surface is
-wrong" in one run.
+Emitters are granted drive before any of that. `grant_emission` gives an
+emitter as much over-white as the headroom allows plus `SDR_EMISSION_ALLOWANCE`
+(0.3), decided on the peak channel so the hue survives; on SDR every request
+above 1.3× arrives as 1.3×. What the display refused is not lost: the bloom
+pass spends it as area, so a 6× indicator and a 12× alarm still differ on a
+panel with no headroom. Bloom is added before the output transform, so glow is
+tone mapped like any other light.
 
-### What wgpu turned out to give us
+`output_fs` then runs, in order:
 
-More than expected, and it removed the need for a `windows` crate dependency
-entirely. `Surface::display_hdr_info` on Windows fills `luminance` from
-`IDXGIOutput6::GetDesc1` *and* `sdr_white_nits` from
-`DISPLAYCONFIG_SDR_WHITE_LEVEL` — wgpu makes the `QueryDisplayConfig` call
-itself. `coarse.high_dynamic_range` is derived from
-`DXGI_OUTPUT_DESC1::ColorSpace`, so despite the conservative wording on the
-field it is the *live* HDR mode on Windows and not merely capability, which is
-exactly the bit the anchor branches on.
+1. the OOTF, `--gamma` (default 1.0, the identity) — a viewing-condition
+   control, set by the viewer and never by a document;
+2. the curve: `pbr_neutral` for `Sdr`, `hdr_rolloff` for `Hdr`, nothing for
+   `Linear` (tests and snapshots);
+3. `white_scale`, the anchor.
 
-Off Windows and off Apple it reports nothing: on Linux `DisplayHdrInfo` is built
-from an `Option<DxgiHdrSource>` that is `None`, so every field including
-`headroom` and `coarse` comes back `None`. That maps to `DisplayInfo::Sdr`,
-which is not the same statement as "this display is SDR" but leads to the same
-place, and is the honest answer while nothing plumbs the Wayland protocol
-through.
+The anchor goes last so the curve and the headroom work in multiples of diffuse
+white on every platform; `white_scale` is the one step that knows what the
+surface calls white. `the_white_anchor_scales_the_output_and_leaves_the_curve_alone`
+in `fairlightui-gpu`'s render tests pins that ordering.
+
+### The surface
+
+`fairlightui_gpu::surface_choice` prefers `Rgba16Float` in
+`ExtendedSrgbLinear`, where the output pass's linear values are a passthrough,
+and otherwise an `*Srgb` format in `Srgb`, where the hardware encodes on write.
+HDR10 is never chosen (§4): it needs an encoder we have not written and a
+ceiling Linux does not report. The extended surface is only asked for when
+`is_hdr_capable()` — potential above 1.0 — since sixteen bits a channel is
+twice the bandwidth and buys nothing on a display that cannot exceed its white.
+
+`Present::query` in `fairlightui-view` decides the surface, the transform and
+the anchor together. `white_scale` is `scrgb_white_scale()` on an
+extended-linear surface and 1.0 on an `*Srgb` one, where the OS already lifts
+SDR content and applying it would correct twice. `scrgb_white_scale()` is
+`sdr_white_nits / 80` on Windows in HDR mode and 1.0 everywhere else.
+
+The display is re-queried on resize, move and scale-factor change, and the
+swapchain is reconfigured if the format or colour space changed — turning HDR
+on in Settings is a new swapchain, not a new uniform. The brightness slider
+moving while the window is still goes unnoticed: Microsoft's answer is
+polling `IDXGIFactory1::IsCurrent`, which wgpu does not expose.
+
+`--sdr` forces `DisplayInfo::Sdr`, which separates "the colour is wrong" from
+"the surface is wrong" in one run.
+
+| Host | Display query | Surface |
+| --- | --- | --- |
+| `fairlightui-view` window | yes | as above |
+| `fairlightui-baseview` plugin window | no | `*Srgb`, `Sdr` transform |
+| `--png` | no | `Rgba8UnormSrgb` image, `Sdr` transform, `white_scale` 1.0 |
+
+The plugin window stays SDR because it is a child of a host's window, and what
+that host's compositing does with a wide-gamut child is unanswered. `--caps`
+lists adapters but has no surface, so it reports no display.
 
 ### Still open
 
-The HDR path has been seen on a Windows HDR display -- by dragging the window
-onto it, which is what `--display` was added to avoid -- but not judged. The
-numbers, the branch and the multiply are all under test; whether the result
-*looks* right — whether
-`MIN_USEFUL_HEADROOM` is set sensibly, whether the rolloff shoulder suits a
-control surface, whether emitters read as emitting rather than merely bright —
-is not something a test can answer.
-
-Linux remains a third shape. wgpu hands us nothing, so the numbers would have to
-come from the colour-management protocol directly, and the anchor there is not
-read but *declared*, in the `reference_lum` of the image description. On KWin or
-Hyprland the scRGB surface exists and the Windows shape mostly carries over; on
-Mutter the only reachable encoding is PQ, which needs an encoder we have not
-written.
+- **Nobody has judged it.** The HDR path has been seen on a Windows HDR panel,
+  not evaluated: whether 1.2 is the right threshold, whether the shoulder suits
+  a control surface, whether emitters read as emitting rather than merely
+  bright. macOS has not been run at all.
+- **The macOS ramp.** `select` clamps current headroom up to 1.0 rather than
+  falling back to potential, so a capable Mac reporting current 1.0 gets the
+  extended surface but the `Sdr` transform, and is only re-queried on a
+  resize or move.
+- **Linux.** wgpu hands us nothing, so numbers would come from the protocol
+  directly, and the anchor there is not read but *declared* in the image
+  description's `reference_lum`. On KWin or Hyprland the scRGB surface exists;
+  on Mutter only PQ is reachable.
+- **Metadata.** wgpu writes no HDR metadata (`SetHDRMetaData`,
+  `vkSetHdrMetadataEXT`).
 
 ## 9. Glossary
 
@@ -492,6 +482,8 @@ written.
 - **MaxCLL** — maximum content light level. The brightest pixel in the content,
   as opposed to what the display can do.
 - **Nit** — cd/m². Unit of luminance.
+- **OOTF** — scene light to display light, the composition of encoding and
+  decoding. Unity for sRGB graphics, about 1.2 for broadcast.
 - **PQ / ST.2084** — the absolute HDR transfer function. Code value means nits.
 - **scRGB** — linear extended-range sRGB. Values may exceed 1.0 and go negative.
 - **ST.2086** — the static metadata standard describing a display's or content's
@@ -502,8 +494,6 @@ written.
 
 ## Sources
 
-Consulted 2026-09-03.
-
 - [Use DirectX with Advanced Color on high/standard dynamic range displays](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range) — Microsoft. The 80-nit anchor, the SDR/HDR interpretation table, the scale factor, swap chain setup, tone mapping guidance.
 - [White level adjustment effect](https://learn.microsoft.com/en-us/windows/win32/direct2d/white-level-adjustment-effect) — Microsoft. `D2D1_SCENE_REFERRED_SDR_WHITE_LEVEL`.
 - [Explore HDR rendering with EDR, WWDC21](https://developer.apple.com/videos/play/wwdc2021/10161/) — Apple. The potential/current distinction and the ramp behaviour.
@@ -511,30 +501,27 @@ Consulted 2026-09-03.
 - [Report ITU-R BT.2408-8 (11/2024)](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-BT.2408-8-2024-PDF-E.pdf) — 203 nits, and the guidance to map graphics to graphics white.
 - [Mesa's Vulkan WSI Now Supports Wayland Color Management](https://www.phoronix.com/news/Mesa-Vulkan-WSI-HDR-CM) — Phoronix. Mesa 25.1 timing.
 - [HDR monitor support](https://wiki.archlinux.org/title/HDR_monitor_support) — ArchWiki. Compositor and driver status.
-- [wgpu 30 surface colour spaces and HDR output](https://docs.rs/wgpu/30.0.1/wgpu/index.html) — the API we are targeting.
-- wgpu-hal 30.0.1 source, read locally: `gles/adapter.rs` (sRGB only),
-  `vulkan/conv.rs` (colour space map, and what it omits), `dx12/mod.rs`
-  (`SetColorSpace1`), `vulkan/swapchain/native.rs` (`hdr_source` is DXGI-only).
+- [wgpu 30](https://docs.rs/wgpu/30.0.1/wgpu/index.html) — `SurfaceConfiguration::color_space`, `SurfaceCapabilities::format_capabilities`, `Surface::display_hdr_info`.
+- wgpu-hal 30.0.1 source: `gles/adapter.rs` (sRGB only), `vulkan/conv.rs`
+  (the colour-space map and what it omits), `dx12/mod.rs` (`SetColorSpace1`),
+  `vulkan/swapchain/native.rs` (`hdr_source` is DXGI-only),
+  `auxil/dxgi/hdr.rs` (the luminances, SDR white and HDR mode),
+  `metal/surface.rs` (EDR).
 - `color-management-v1.xml` as vendored by `wayland-protocols` 0.32.13 — feature
-  and transfer-function enums, the units of the `luminances` event, and the
-  `create_windows_scrgb` request.
+  and transfer-function enums, the units of `luminances`, `create_windows_scrgb`.
 - Mesa `main`, read 2026-09-04: `src/vulkan/wsi/wsi_common_wayland.c`
-  (`colorspace_mapping[]` and `wsi_wl_display_determine_colorspaces`, where the
-  `extended_target_volume` gate lives), `wsi_common_x11.c` (sRGB hardcoded),
-  `wsi_common_display.c` (`available_surface_formats[]`, sRGB and PQ only).
-- Compositor sources, read 2026-09-04, all in their advertise-features function:
+  (`colorspace_mapping[]`, `wsi_wl_display_determine_colorspaces`),
+  `wsi_common_x11.c`, `wsi_common_display.c`.
+- Compositor sources, read 2026-09-04, in their advertise-features functions:
   Mutter `src/wayland/meta-wayland-color-management.c`, KWin
   `src/wayland/colormanagement_v1.cpp`, Hyprland
   `src/protocols/ColorManagement.cpp`, wlroots `types/wlr_color_management_v1.c`.
-- [GNOME/mutter issue #4083, "color management: support scRGB"](https://gitlab.gnome.org/GNOME/mutter/-/work_items/4083) — the tracking issue for the gap above.
-- [GNOME 48 Mutter merges wp_color_management_v1 support](https://www.phoronix.com/news/GNOME-wp_color_management_v1) — Phoronix, for when the protocol landed in Mutter.
-- [Color management on the Vulkan Wayland platform](https://github.com/KhronosGroup/Vulkan-Docs/issues/2307) — Khronos, on `PASS_THROUGH_EXT` as the documented opt-out from WSI colour management.
+- [GNOME/mutter issue #4083, "color management: support scRGB"](https://gitlab.gnome.org/GNOME/mutter/-/work_items/4083).
+- [GNOME 48 Mutter merges wp_color_management_v1 support](https://www.phoronix.com/news/GNOME-wp_color_management_v1) — Phoronix.
+- [Color management on the Vulkan Wayland platform](https://github.com/KhronosGroup/Vulkan-Docs/issues/2307) — Khronos, on `PASS_THROUGH_EXT` as the opt-out from WSI colour management.
 
-The Linux section's measurements were taken 2026-09-04 on the native machine
-(Fedora 42, GNOME/Mutter, AMD Radeon 780M, Mesa 25.2.8) with three throwaway
-probes: a Wayland client that binds `wp_color_manager_v1` and dumps the
-negotiated features plus each output's image description, an `ash` program that
-lists instance and device extensions and the surface's `VkColorSpaceKHR` set,
-and a wgpu 30 program that reports `SurfaceCapabilities::format_capabilities`
-and `Surface::display_hdr_info`. None are checked in; they are a few dozen lines
-each and easier to rewrite than to maintain.
+The GNOME measurements came from three throwaway probes — a Wayland client
+dumping `wp_color_manager_v1` features and output image descriptions, an `ash`
+program listing extensions and the surface's `VkColorSpaceKHR` set, and a
+wgpu 30 program reporting `format_capabilities` and `display_hdr_info`. None
+are checked in.

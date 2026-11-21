@@ -1,6 +1,7 @@
 # The website
 
-`just doc` builds the site into `target/www`, with
+`just doc` builds the site into `target/www` (`--out DIR` elsewhere; the
+directory is cleared first) with
 [megaspace-pipeliner](https://github.com/brson/megaspace-one/tree/master/crates/megaspace-pipeliner),
 as datalove's is. The generator is `fairlightui docs`, in
 `crates/fairlightui-cli/src/docs.rs`.
@@ -11,7 +12,7 @@ as datalove's is. The generator is `fairlightui docs`, in
 |---|---|---|
 | `mandocs/` | `/` | hand-written docs, the posts, `style.css` |
 | `botdocs/` | `/bot/` | docs maintained by Claude sessions |
-| `target/www-staging/` | `/assets/` | fonts and licences, staged by the build |
+| `target/www-staging/` | `/assets/` | fonts and the font and icon licences, staged by the build |
 
 Each of `mandocs/` and `botdocs/` has a `template.html` and a `nav.md`, the
 sidebar; `mandocs/` also has `posts-template.html` and `post-template.html`.
@@ -19,13 +20,20 @@ sidebar; `mandocs/` also has `posts-template.html` and `post-template.html`.
 directory's `index.html`.
 
 Links in the markdown are written as they read on GitHub, against the source
-files, and pipeliner rewrites them to the published pages. Every link is
+files, and pipeliner rewrites them to the published pages. The templates' link
+variables (`stylesheet`, `home_link`, the licence URLs) are source paths too,
+set per doc set in `docs.rs`. Every link is
 checked, and a broken one fails the build. Published paths must be
 lowercase.
 
+Heading ids carry GitHub's `user-content-` prefix, so a link to a heading is
+written `#user-content-<slug>`, as the long botdocs' contents lists are; a
+bare `#<slug>` works on GitHub but fails the build here. The checker catches a
+contents entry whose heading was renamed, but not a heading missing from one.
+
 ## Posts
 
-Posts are `mandocs/posts/YYYYMMDDx-{slug}.md`, where `x` is a lowercase
+There are none yet. Posts are `mandocs/posts/YYYYMMDDx-{slug}.md`, where `x` is a lowercase
 letter ordering same-day posts, with frontmatter:
 
 ```text
@@ -48,7 +56,7 @@ Hooking this site up is a `Source` in megaspace-one's syndication config,
 pointing at `{BASE_URL}/posts.json`. `BASE_URL` is in `docs.rs` and gives the
 feeds their absolute URLs; it has to be the domain the site is deployed at.
 
-This site syndicates nothing in. To, set `PostsConfig::syndication` and run
+This site syndicates nothing in. To do so, set `PostsConfig::syndication` and run
 pipeliner's `sync` to snapshot the sources before building.
 
 ## Fonts and icons

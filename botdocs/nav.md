@@ -2,10 +2,10 @@
 
 ---
 
+- [Primer](fairlightui-language-primer.md)
+- [Authoring](fairlightui-authoring.md)
+- [Writing an app](fairlightui-demos.md)
+- [Language reference](fairlightui-language.md)
 - [Design](fairlightui-design.md)
 - [Progress](fairlightui-progress.md)
-- [Language](fairlightui-language.md)
-- [Language primer](fairlightui-language-primer.md)
-- [Authoring](fairlightui-authoring.md)
-- [Demos](fairlightui-demos.md)
 - [Website](website.md)

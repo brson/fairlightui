@@ -1,5 +1,6 @@
-//! The two complete documents from `botdocs/fairlightui-language.md`, end to
-//! end: parse, evaluate, lay out, and drive with gestures.
+//! The complete documents in `examples/`, which
+//! `botdocs/fairlightui-language.md` describes, end to end: parse, evaluate,
+//! lay out, and drive with gestures.
 //!
 //! They are checked in as `examples/*.fui` rather than inlined so the viewer
 //! can open the same files.
@@ -220,8 +221,8 @@ fn a_computed_slot_name_routes_the_write() {
 
 #[test]
 fn a_tab_row_is_three_buttons_one_slot_and_an_index_each() {
-    // §3.5's claim: `bind = model.tab` and `value = i` is the entire mechanism, with no
-    // callback anywhere.
+    // The language doc's claim: `bind = model.tab` and `value = i` is the
+    // entire mechanism, with no callback anywhere.
     let mut doc = open("compressor.fui");
     let mut ui = Ui::new();
     assert_eq!(slot(&doc, "tab"), 0.0);
@@ -306,8 +307,8 @@ scene {
 fn a_document_survives_the_audit_it_would_be_held_to() {
     let doc = open("compressor.fui");
     let s = scene(&doc, 0.0);
-    // §10's claim is that a document inherits the harness the moment it can
-    // produce a scene. What that requires is that the audit can read roles and
+    // The language doc claims a document inherits the harness the moment it
+    // can produce a scene. What that requires is that the audit can read roles and
     // labels a document declared -- so the check is that it names the
     // document's own controls, not that the findings are few. They are the
     // same findings the Rust demo has, since it is the same widget set.
@@ -866,8 +867,8 @@ fn a_palette_colour_that_is_not_paint_is_corrected_where_it_is_written() {
 
 #[test]
 fn size_on_text_is_the_type_not_the_box() {
-    // `size` is genuinely overloaded: §3.3 lists it under Layout and then uses
-    // it for type in every `text` example. Reading it as a box gave every
+    // `size` is genuinely overloaded: a box's size elsewhere, the type's on a
+    // `text`. Reading it as a box gave every
     // label a square the size of its font, so they all overflowed and the
     // swatch sheet's finish names ran into each other.
     let doc = Document::parse(

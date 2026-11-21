@@ -144,9 +144,8 @@ pub fn style_of(p: &Props, layout: Layout) -> Result<Style, Diag> {
 /// The same, for an element where `size` means the font rather than the box.
 ///
 /// `text "RESPONSE" size:9px` is nine-point type, not a nine-pixel box. The
-/// property is genuinely overloaded -- §3.3 lists `size` under Layout and then
-/// uses it for type in every example -- and this is where the two readings are
-/// separated. A `text` that wants a box says `w` and `h`.
+/// property is genuinely overloaded -- a box's size on every other element,
+/// the type's on a `text` -- and this is where the two readings are separated. A `text` that wants a box says `w` and `h`.
 ///
 /// `align` is overloaded the same way and settled the same way. On a container
 /// it is how the children sit across the axis; on a `text` it is how the

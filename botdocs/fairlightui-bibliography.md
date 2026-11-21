@@ -1,13 +1,26 @@
 # fairlightui — Bibliography
 
-Curated reading on UI framework design: rendering, layout, reactivity,
-performance, GPU-renderability, interaction models, and accessibility.
-Assembled 2026-08-16 as background for `botdocs/fairlightui-design.md`.
+Reading on UI framework design: rendering, layout, reactivity, performance,
+interaction models and accessibility, assembled as background for
+[fairlightui-design.md](fairlightui-design.md).
 
-The PDFs were held in `tmp-papers/` and have been removed from the repo.
-This file preserves the citations and stable identifiers so anything here can
-be refetched. Entries marked **[design]** directly informed a decision in the
-design document; the reasoning is recorded there in §2.
+The papers themselves were never committed; the citations and identifiers
+here are enough to refetch any of them. **[design]** marks an entry that
+informed a decision recorded in the design document, and **[report]** one read
+against the code in a report.
+
+**Contents**
+
+- [GPU rendering / rasterization](#user-content-gpu-rendering--rasterization)
+- [Text rendering](#user-content-text-rendering)
+- [Layout: incrementality, parallelism, constraints, verification](#user-content-layout-incrementality-parallelism-constraints-verification)
+- [Reactive / declarative architecture](#user-content-reactive--declarative-architecture)
+- [Toolkit / framework architecture](#user-content-toolkit--framework-architecture)
+- [Browser engines](#user-content-browser-engines)
+- [Performance, energy, latency](#user-content-performance-energy-latency)
+- [Accessibility](#user-content-accessibility)
+- [GUI semantics / automation / testing](#user-content-gui-semantics--automation--testing)
+- [Known gaps](#user-content-known-gaps)
 
 ---
 
@@ -19,15 +32,15 @@ design document; the reasoning is recorded there in §2.
 | Kilgard & Bolz, *GPU-accelerated Path Rendering*, ACM TOG 31(6), 2012 | "Stencil, then Cover" — the `NV_path_rendering` model. |
 | Ganacim, Lima, de Figueiredo & Nehab, *Massively-Parallel Vector Graphics*, SIGGRAPH Asia 2014 | Shortcut-tree acceleration structure with parallel construction. |
 | Li, Hou & Zhou, *Efficient GPU Path Rendering Using Scanline Rasterization*, SIGGRAPH Asia 2016 | Work-efficient scanline rasterization on GPU. |
-| Levien & Uguray, *GPU-friendly Stroke Expansion*, arXiv:2405.00127 | The Vello/piet-gpu stroking algorithm; Euler-spiral parallel curves, output as line or arc segments for a nonzero-winding fill. Read in full and **not adopted**: its parallel form solves expansion, which at our scale is free, and a banded distance-based stroke never needs the stroke-to-fill conversion it exists to perform. **[report — read, measured, not adopted; `report-gpu-stroking.md`]** |
-| Kilgard, *Polar Stroking: New Theory and Methods for Stroking Paths*, arXiv:2007.00308 | Stroke as a quad tessellation with a non-recursive facet-angle bound. Read in full and **not adopted**: the quads bow-tie, and the paper's own remedy is proper quad rasterization via geometry shaders, which WebGPU does not have. **[report — read, not adopted; `report-gpu-stroking.md`]** |
-| Wörister, Steinlechner, Maierhofer & Tobler, *Lazy Incremental Computation for Efficient Scene Graph Rendering* (draft), VRVis Research Center, Vienna, 2013 | Dependency graph synthesized from a scene graph enables in-place incremental render-cache updates. Documents that WPF and Open Inventor must rebuild a whole cache on any change. **[design]** |
+| Levien & Uguray, *GPU-friendly Stroke Expansion*, arXiv:2405.00127 | The Vello/piet-gpu stroking algorithm; Euler-spiral parallel curves, output as line or arc segments for a nonzero-winding fill. Its parallel form solves expansion, which at our scale is free, and a banded distance stroke never needs a stroke-to-fill conversion. **[report — not adopted; [report-gpu-stroking.md](report-gpu-stroking.md)]** |
+| Kilgard, *Polar Stroking: New Theory and Methods for Stroking Paths*, arXiv:2007.00308 | Stroke as a quad tessellation with a non-recursive facet-angle bound. The quads bow-tie, and the paper's remedy needs geometry shaders, which WebGPU lacks. **[report — not adopted; [report-gpu-stroking.md](report-gpu-stroking.md)]** |
+| Wörister, Steinlechner, Maierhofer & Tobler, *Lazy Incremental Computation for Efficient Scene Graph Rendering* (draft), VRVis Research Center, Vienna, 2013 | Dependency graph synthesized from a scene graph enables in-place incremental render-cache updates. Documents that WPF and Open Inventor must rebuild a whole cache on any change. Validates the display list as the cache unit; per-subtree caches are a later optimisation. **[design — deferred]** |
 
 ## Text rendering
 
 | Citation | Notes |
 |---|---|
-| Lengyel, *GPU-Centered Font Rendering Directly from Glyph Outlines*, JCGT 6(2), 31–47, 2017 — <http://jcgt.org/published/0006/02/02/> (CC BY-ND 3.0) | The Slug algorithm. Atlas-free, resolution-independent antialiased glyph rendering from Bézier outlines. Adopted for text, and its winding test later reused for **filled paths** — the line-segment case, where the eight-class table collapses to a straddle test and what survives is the fractional coverage. **[design — adopted; see §2.1 and Appendix A]** |
+| Lengyel, *GPU-Centered Font Rendering Directly from Glyph Outlines*, JCGT 6(2), 31–47, 2017 — <http://jcgt.org/published/0006/02/02/> (CC BY-ND 3.0) | The Slug algorithm. Atlas-free, resolution-independent antialiased glyph rendering from Bézier outlines. Adopted for text, and its winding test reused for filled paths, where the eight-class table collapses to a straddle test and what survives is the fractional coverage. **[design — adopted]** |
 | Lengyel, I3D 2018 presentation slides for the above | |
 | Lengyel, *GPU Font Rendering: Current State of the Art* — <https://terathon.com/font_rendering_sota_lengyel.pdf> | Survey; useful comparison of atlas / SDF / MSDF / direct-outline approaches. |
 
@@ -41,9 +54,9 @@ effective 2026-03-17](https://terathon.com/blog/decade-slug.html) ·
 
 | Citation | Notes |
 |---|---|
-| Kirisame, Wang & Panchekha, *Spineless Traversal for Layout Invalidation*, PACMPL 9(PLDI), Article 219, June 2025 — doi:10.1145/3729322, arXiv:2411.10659 | Dirty-node priority queue with order maintenance, avoiding the auxiliary-node traversal of Double Dirty Bit. Source of the Chrome/YouTube measurement in §2.2. **[design]** |
+| Kirisame, Wang & Panchekha, *Spineless Traversal for Layout Invalidation*, PACMPL 9(PLDI), Article 219, June 2025 — doi:10.1145/3729322, arXiv:2411.10659 | Dirty-node priority queue with order maintenance, avoiding the auxiliary-node traversal of Double Dirty Bit. Source of the Chrome/YouTube measurement behind rebuild-per-frame, and the technique to reach for if that is ever wrong. **[design]** |
 | Badros, Borning & Stuckey, *The Cassowary Linear Arithmetic Constraint Solving Algorithm*, ACM TOCHI 8(4), 2001 | Incremental dual-simplex; basis of Auto Layout. **[design — considered, rejected]** |
-| Meyerovich & Bodik, *Fast and Parallel Webpage Layout*, WWW 2010 (extended draft also collected) | CSS as attribute grammar; up to 80× on 16 threads. |
+| Meyerovich & Bodik, *Fast and Parallel Webpage Layout*, WWW 2010 | CSS as attribute grammar; up to 80× on 16 threads. Cited in the parallelism outlook, which judges parallel layout the wrong next lever. **[design]** |
 | Meyerovich, Torok, Atkinson & Bodik, *Parallel Schedule Synthesis for Attribute Grammars*, PPoPP 2013 | Synthesizes the traversal schedule; targets GPU and multicore. |
 | Meyerovich, Mytkowicz & Schulte, *Data Parallel Programming for Irregular Tree Computations*, HotPar 2011 | |
 | Meyerovich et al., *Superconductor: A Language for Big Data Visualization*, LASH-C 2013 | Layout **and** render both on GPU, no round-trip. |
@@ -60,7 +73,7 @@ effective 2026-03-17](https://terathon.com/blog/decade-slug.html) ·
 
 | Citation | Notes |
 |---|---|
-| Czaplicki & Chong, *Asynchronous Functional Reactive Programming for GUIs*, PLDI 2013 | The Elm paper. Discrete signals, skip-recomputation, async cut-points, purely functional composable layout. **[design — layout model adopted, FRP graph rejected]** |
+| Czaplicki & Chong, *Asynchronous Functional Reactive Programming for GUIs*, PLDI 2013 | The Elm paper. Discrete signals, skip-recomputation, async cut-points, purely functional composable layout. **[design — pure view and rectangular composition adopted, FRP graph rejected]** |
 | Graulund, Szamozvancev & Krishnaswami, *Adjoint Reactive GUI Programming*, FoSSaCS 2021, arXiv:2010.12338 | Linear/Cartesian adjoint decomposition for push-based FRP. |
 | Meyerovich et al., *Flapjax: A Programming Language for Ajax Applications*, OOPSLA 2009 | |
 | *Smoothly Navigating between Functional Reactive Programming and Actors*, arXiv:2008.12592 | |
@@ -71,7 +84,7 @@ effective 2026-03-17](https://terathon.com/blog/decade-slug.html) ·
 
 | Citation | Notes |
 |---|---|
-| Blouin & Jézéquel, *Interacto: A Modern User Interaction Processing Model*, arXiv:2105.13428 | User interactions reified as first-class FSM objects, separate from undoable commands, joined by bindings. Evaluated on LaTeXDraw and a 44-student controlled experiment. **[design — adopted]** |
+| Blouin & Jézéquel, *Interacto: A Modern User Interaction Processing Model*, arXiv:2105.13428 | User interactions reified as first-class FSM objects, separate from undoable commands, joined by bindings. Evaluated on LaTeXDraw and a 44-student controlled experiment. **[design — adopted: the router's `Drag`, `Click` and `Scroll`]** |
 | *Functional Shell and Reusable Components for Easy GUIs*, arXiv:2308.16024 | Argues OO toolkits tangle state management with rendering. |
 | *A Unified, Cross-Platform Framework for Automatic GUI and Plugin Generation*, arXiv:2602.16047 | |
 | *Bridging Design and Development with Automated Declarative UI Code Generation*, arXiv:2409.11667 | |
@@ -100,7 +113,7 @@ effective 2026-03-17](https://terathon.com/blog/decade-slug.html) ·
 
 | Citation | Notes |
 |---|---|
-| Qiu, Sun, Xia, Zheng & Peng, *CI4A: Semantic Component Interfaces for Agents Empowering Web Automation*, arXiv:2601.14790 | Critiques raw a11y/DOM trees; instruments a component library with declared semantic tool primitives instead. Implemented across 23 Ant Design component categories. **[design — adopted as the `Semantics` plane]** |
+| Qiu, Sun, Xia, Zheng & Peng, *CI4A: Semantic Component Interfaces for Agents Empowering Web Automation*, arXiv:2601.14790 | Critiques raw a11y/DOM trees; instruments a component library with declared semantic tool primitives instead. Implemented across 23 Ant Design component categories. **[design — adopted as the `Semantics` plane; no AccessKit backend yet]** |
 | Zhang et al. (Apple), *Screen Recognition: Creating Accessibility Metadata for Mobile Applications from Pixels*, arXiv:2101.04893 | The inverse case: what it costs when a framework declares nothing. **[design]** |
 | *Screen2AX: Vision-Based Approach for Automatic macOS Accessibility Generation*, arXiv:2507.16704 | |
 | *LUMOS: A Semantic Operating-System Layer for Accessibility-Grounded AI Agents*, arXiv:2606.30697 | Treats the a11y tree as a second interface plane. |

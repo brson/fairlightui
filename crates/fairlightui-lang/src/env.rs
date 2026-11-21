@@ -375,7 +375,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 .ok_or_else(|| Diag::new(idx.span, format!("expected an index, found {}", i.kind())))?;
             // Subscripting a bare name is an id rather than a lookup: a name
             // has no elements, and `cfg[i]` is how a repeated control is
-            // addressed. See §3.5.
+            // addressed. See `botdocs/fairlightui-language.md`.
             if let Value::Name(text) = &b {
                 return Ok(Value::Indexed(text.clone(), n.max(0.0) as usize));
             }

@@ -1,4 +1,4 @@
-// The compressor front panel, from fairlightui-language.md §4.
+// The compressor front panel, from fairlightui-language.md.
 //
 // It was `crates/fairlightui-view/src/demo.rs`, 350 lines of Rust, until this
 // document said all of it. Everything in it is live: no callbacks, no property

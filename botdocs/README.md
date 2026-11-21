@@ -4,18 +4,20 @@ Documentation maintained by Claude sessions,
 published under `bot/` on the website.
 The hand-written docs are in [mandocs](../mandocs/README.md).
 
-## The toolkit
+## Learning the toolkit
 
-- [Design and MVP](fairlightui-design.md)
-- [Progress](fairlightui-progress.md)
+Read in this order:
+
+1. [A `.fui` primer](fairlightui-language-primer.md) -- the language, from a first document to components
+2. [Authoring guide](fairlightui-authoring.md) -- colour, materials, relief, the lighting rig and motion
+3. [Writing an app](fairlightui-demos.md) -- the Rust side: hosting a document, controllers, tests, plugin windows
+
+## Reference
+
+- [The `.fui` language](fairlightui-language.md) -- the reference, and why the language is shaped as it is
+- [Design](fairlightui-design.md) -- the toolkit's architecture and the reasoning behind it
+- [Progress](fairlightui-progress.md) -- what works, what does not, and what is next
 - [Bibliography](fairlightui-bibliography.md)
-
-## The `.fui` language
-
-- [A declarative UI language](fairlightui-language.md)
-- [A `.fui` primer](fairlightui-language-primer.md)
-- [Authoring guide](fairlightui-authoring.md)
-- [Writing a demo app](fairlightui-demos.md)
 
 ## Running and building
 
