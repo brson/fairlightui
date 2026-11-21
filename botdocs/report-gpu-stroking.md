@@ -23,9 +23,24 @@ needs that. What the code does, all in `fairlightui-gpu` unless named:
 - Pass order is rects, fills, glyphs, strokes: a shape is filled, labelled,
   then stroked.
 
-The min-distance stroke gives round joins and caps for free and never
-double-blends where segments meet (`a_join_does_not_darken_where_segments_meet`
-pins it). Any replacement has to answer the join question some other way.
+The min-distance stroke gives round joins for free and never double-blends
+where segments meet (`a_join_does_not_darken_where_segments_meet` pins it).
+Any replacement has to answer the join question some other way.
+
+It gives round caps too. Butt and square caps are cuts: `path::stroke_segments`
+gives each open end a line square to the path (a square cap first extends the
+end by half the width), and hands it to every segment with a join within half
+the width of that end, since on a curve flattened finer than the stroke is wide
+the joins a piece or two back would otherwise round the end off. The shader
+takes `max(distance, half_width + distance past the cut)` near the segment's
+facing end only, so a segment just before a sharp turn is not sliced, and the
+same pixel ramp antialiases the cut. The cuts ride in the segment's second
+texel, which was unused; a band reads them only if it holds a cut segment
+(`range.w`), so the rest of a long path still pays one fetch a segment. A cut
+only removes coverage, so the band cull stays exact.
+`each_cap_ends_a_line_its_own_way` and
+`a_butt_cap_holds_where_the_last_pieces_are_shorter_than_the_stroke_is_wide`
+pin it.
 
 **Contents**
 
@@ -161,18 +176,16 @@ profile — in every column.
   holding each tile's row and column would be ~100 segments a tile for a
   4096-point waveform against 4095. Fills today are thumbnails of tens of
   segments, where unbanded is fine.
-- **Line caps.** `Stroke::cap` and the language's `cap` property (default
-  `butt`) are carried to the renderer and ignored: every cap is round.
-  Butt and square caps need the distance clamped differently at path ends.
 - **Band construction cost** runs per frame and allocates small vectors per
   path; not isolated, and not visible against the noise.
 - **`BAND_TARGET`** is 32 on weak evidence: 8 was within noise either way.
 - **Stroke expansion** stays the answer if something needs a real
   stroke-to-fill conversion — dashing along a curve, or a translucent stroke
   where the min-distance guarantees stop mattering — and then on the CPU.
-- `path.rs`'s module doc still names an analytic stroke as its upgrade. That
-  replaces N segments with M curves in the same loop, a constant factor; it
-  does not touch `area × segments`, which banding did.
+- **Joins** are round, always. Miter and bevel would be cuts at every
+  vertex rather than at two ends, and nothing has asked for them.
+- **An analytic stroke** replaces N segments with M curves in the same loop,
+  a constant factor; it does not touch `area × segments`, which banding did.
 
 ## Sources
 

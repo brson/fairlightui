@@ -1527,16 +1527,16 @@ fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
 // Stroked paths
 // ---------------------------------------------------------------------------
 
-/// A scene with one stroked path filling the viewport's viewbox.
+/// A scene with one round-capped stroked path filling the viewport's viewbox.
 fn one_path(cmds: &[PathCmd], width: f32, color: Color) -> DisplayList {
+    one_path_capped(cmds, width, color, LineCap::Round)
+}
+
+fn one_path_capped(cmds: &[PathCmd], width: f32, color: Color, cap: LineCap) -> DisplayList {
     let owned: std::sync::Arc<[PathCmd]> = std::sync::Arc::from(cmds);
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
-        b.leaf(Node::path(
-            Style::inset_fill(0.0),
-            owned.clone(),
-            Stroke::new(color, width).cap(LineCap::Round),
-        ));
+        b.leaf(Node::path(Style::inset_fill(0.0), owned.clone(), Stroke::new(color, width).cap(cap)));
     });
     let mut m = FixedMetrics::default();
     let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
@@ -1627,6 +1627,68 @@ fn a_join_does_not_darken_where_segments_meet() {
         let lo = mid.iter().map(|p| p[0]).min().unwrap();
         let hi = mid.iter().map(|p| p[0]).max().unwrap();
         assert!(hi - lo <= 2, "the stroke varies from {lo} to {hi} across the join");
+    });
+}
+
+/// The alpha just past the right end of a horizontal 8 px line ending at
+/// x = 51.2, on its centre line and at its corner.
+fn past_the_end(r: &mut Renderer, cmds: &[PathCmd], cap: LineCap) -> (u8, u8, u8) {
+    let img = shot(r, &one_path_capped(cmds, 8.0, Color::WHITE, cap), OutputTransform::Sdr);
+    (pixel(&img, 50, 32)[3], pixel(&img, 53, 32)[3], pixel(&img, 54, 35)[3])
+}
+
+#[test]
+fn each_cap_ends_a_line_its_own_way() {
+    let line = [PathCmd::MoveTo(0.2, 0.5), PathCmd::LineTo(0.8, 0.5)];
+    gpu_test!(r, {
+        let (inside, centre, corner) = past_the_end(&mut r, &line, LineCap::Butt);
+        assert!(inside > 240, "a butt cap ate into the line: {inside}");
+        assert_eq!((centre, corner), (0, 0), "a butt cap drew past the end");
+
+        let (_, centre, corner) = past_the_end(&mut r, &line, LineCap::Round);
+        assert!(centre > 240, "a round cap stopped at the end: {centre}");
+        assert!(corner < 30, "a round cap filled its corner: {corner}");
+
+        let (_, centre, corner) = past_the_end(&mut r, &line, LineCap::Square);
+        assert!(centre > 240 && corner > 240, "a square cap is short: {centre}, {corner}");
+    });
+}
+
+#[test]
+fn a_butt_cap_holds_where_the_last_pieces_are_shorter_than_the_stroke_is_wide() {
+    // What a curve flattened finer than its width looks like at its end. The
+    // joins a piece or two back are within the half width of the end, and
+    // would round it off if the cut reached only the last piece.
+    let cmds = [
+        PathCmd::MoveTo(0.2, 0.5),
+        PathCmd::LineTo(0.75, 0.5),
+        PathCmd::LineTo(0.77, 0.5),
+        PathCmd::LineTo(0.8, 0.5),
+    ];
+    gpu_test!(r, {
+        let (inside, centre, corner) = past_the_end(&mut r, &cmds, LineCap::Butt);
+        assert!(inside > 240, "the line stopped short: {inside}");
+        assert_eq!((centre, corner), (0, 0), "a join showed past the butt end");
+    });
+}
+
+#[test]
+fn a_cap_leaves_the_joins_alone() {
+    // The same join `a_join_does_not_darken_where_segments_meet` measures, with
+    // butt caps: only the open ends are cut.
+    gpu_test!(r, {
+        let img = shot(
+            &mut r,
+            &one_path_capped(
+                &[PathCmd::MoveTo(0.2, 0.2), PathCmd::LineTo(0.5, 0.5), PathCmd::LineTo(0.8, 0.2)],
+                6.0,
+                Color::WHITE,
+                LineCap::Butt,
+            ),
+            OutputTransform::Sdr,
+        );
+        // Below the vertex at (32, 32), where only the round join reaches.
+        assert!(pixel(&img, 32, 34)[3] > 240, "the join lost its rounding");
     });
 }
 

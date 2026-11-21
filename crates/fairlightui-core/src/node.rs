@@ -426,7 +426,12 @@ impl Style {
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// How a stroked path joins its ends.
+/// How a stroked path ends where it is open.
+///
+/// `Butt` stops square at the end point, `Round` adds a half disc about it,
+/// and `Square` runs on half the width past it and stops square there. A
+/// closed path has no ends, and joins between segments are round whatever the
+/// cap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum LineCap {
     #[default]

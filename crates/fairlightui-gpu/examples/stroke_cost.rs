@@ -1,20 +1,21 @@
-//! What a many-segment path costs today, and what the alternatives cost.
+//! What a many-segment path costs, and what the alternatives cost.
 //!
 //!     cargo run --release -p fairlightui-gpu --example stroke_cost
 //!
-//! `botdocs/report-gpu-stroking.md` predicts that the current stroke shader
-//! costs `area x segments`, because `stroke_vs` emits one quad over the node's
-//! whole rect and `stroke_fs` loops over every segment for every fragment
-//! inside it. That prediction is arithmetic. This measures it, and measures the
-//! two candidate replacements against it:
+//! Written to test `botdocs/report-gpu-stroking.md`'s prediction that a stroke
+//! drawn as one quad over its path, every fragment looping every segment,
+//! costs `area x segments`. It confirmed it, and strokes are banded now
+//! (`band_stroke`), so the path column measures the banded stroke. Beside it:
 //!
-//! - **columns**: a waveform reduced to min/max per column is a column chart,
-//!   which the existing rect pipeline draws with correct antialiasing and no
-//!   new machinery. If this is fast enough it settles the highest-volume case
-//!   without any stroking work at all.
-//! - **banding**: the segments-per-band count a Slug-style banded fill would
-//!   see, which is the term that decides whether expansion-plus-fill actually
-//!   helps. Reported on the CPU, since it is a property of the geometry.
+//! - **fill**: the same waveform closed and filled, which is not banded,
+//!   because a winding ray runs to infinity.
+//! - **columns**: the waveform as a `Paint::Columns` series, one rect instance
+//!   with its columns in the curve texture, the form waveform data takes.
+//! - **CPU**: build, layout and flatten for a path, for a column per node (the
+//!   false start the report records) and for a series.
+//! - **band occupancy**: the segments a band would hold along each axis, from
+//!   the geometry alone. A stroke is priced by the better axis, a banded fill
+//!   would be priced by the worse.
 
 use std::sync::Arc;
 

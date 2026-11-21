@@ -1,18 +1,30 @@
 //! wgpu renderer: G-buffer, deferred lighting, output transform.
 //!
-//! Three passes, and the split is the architecture rather than an
-//! optimisation. The rect pass knows shapes and nothing about light. The
-//! deferred pass knows light and nothing about shapes. The output pass knows
-//! the display and nothing about either — which is why a scene file carries no
-//! display capability, and why the same scene can be shown on an SDR panel and
-//! one with headroom without being re-authored.
+//! The split is the architecture rather than an optimisation. The passes that
+//! draw shapes know nothing about light, the lighting pass knows nothing about
+//! shapes, and the output pass knows the display and nothing about either --
+//! which is why a scene file carries no display capability, and why the same
+//! scene can be shown on an SDR panel and one with headroom without being
+//! re-authored. In order:
+//!
+//! - **G-buffer** (`rects`): every primitive writes albedo, surface, material
+//!   and emission.
+//! - **Layers**: the same primitives again, writing grain direction, the
+//!   coat's roughness and the sheen; skipped when nothing in the frame has
+//!   them.
+//! - **Pyramid** (`height`): the elevation, halved level by level, which the
+//!   shadow and the occlusion read; skipped when neither is on.
+//! - **Lighting** (`deferred`): the G-buffer lit by the rig.
+//! - **Bloom**: a threshold, then down and back up a mip chain; skipped when
+//!   the rig has none.
+//! - **Output**: adds the bloom and applies the output transform.
 //!
 //! Everything composites in `Rgba16Float` linear light. Encoding happens once,
 //! at the very end.
 //!
-//! Rects (a column series expands into them), path strokes, path fills and
-//! glyphs each write the G-buffer with a pipeline of their own; everything
-//! after that is shared.
+//! Rects, path strokes, path fills and glyphs each write the G-buffer with a
+//! pipeline of their own; everything after that is shared. A column series is
+//! one rect instance over its box, its columns in the curve texture.
 
 use bytemuck::{Pod, Zeroable};
 use fairlightui_core::color::{Brush, Color};
@@ -233,7 +245,9 @@ struct GlyphInst {
     grad: [f32; 4],
 }
 
-/// One stroked path. `range` is (first segment, segment count, half width, _).
+/// One stroked path, or one band of it. `range` is the first segment, the
+/// segment count, the half width, and 1 where a segment in the range carries a
+/// cap's [`path::Cut`], 0 where none does.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 struct StrokeInst {
@@ -1050,10 +1064,10 @@ fn build_strokes(
     list: &DisplayList,
     seg_base: usize,
     layers: &mut Layers,
-) -> (Vec<StrokeInst>, Vec<StrokeInst>, Vec<[f32; 4]>) {
+) -> (Vec<StrokeInst>, Vec<StrokeInst>, Vec<Seg>) {
     let mut out = Vec::new();
     let mut fills = Vec::new();
-    let mut segs: Vec<[f32; 4]> = Vec::new();
+    let mut segs: Vec<Seg> = Vec::new();
     let mut bands: Vec<Band> = Vec::new();
     let mut clip: Vec<Rect> = Vec::new();
     let unbounded = Rect::new(f32::MIN / 4.0, f32::MIN / 4.0, f32::MAX / 2.0, f32::MAX / 2.0);
@@ -1101,16 +1115,19 @@ fn build_strokes(
                     {
                         let range = [(seg_base + segs.len()) as f32, closed.len() as f32, 0.0, 0.0];
                         fills.push(shading(fin, quad, range));
-                        segs.extend(closed);
+                        segs.extend(closed.iter().map(|s| seg(*s, None, None)));
                     }
                 }
 
                 let Some(stroke) = stroke else { continue };
-                let these = path::segments(&polys);
+                let half = (stroke.width * 0.5).max(0.5);
+                let these: Vec<Seg> = path::stroke_segments(&polys, stroke.cap, half)
+                    .into_iter()
+                    .map(|s| seg(s.line, s.start, s.end))
+                    .collect();
                 if these.is_empty() {
                     continue;
                 }
-                let half = (stroke.width * 0.5).max(0.5);
                 let pad = half + 1.0;
                 let Some(quad) = segment_bounds(&these, pad) else { continue };
                 if region.intersect(&quad).is_empty() {
@@ -1121,7 +1138,8 @@ fn build_strokes(
                     if region.intersect(&band).is_empty() {
                         continue;
                     }
-                    let range = [(seg_base + first) as f32, count as f32, half, 0.0];
+                    let cut = segs[first..first + count].iter().any(cuts);
+                    let range = [(seg_base + first) as f32, count as f32, half, if cut { 1.0 } else { 0.0 }];
                     out.push(shading(&stroke.finish, band, range));
                 }
             }
@@ -1131,12 +1149,33 @@ fn build_strokes(
     (out, fills, segs)
 }
 
+/// A segment as the shader reads it: the line, then the cap cuts at the
+/// run's start and end, each as the angle of its outward normal and its
+/// offset along that normal. Two texels in the curve texture.
+type Seg = [f32; 8];
+
+/// A cut that never cuts: a line at infinity.
+const NO_CUT: [f32; 2] = [0.0, 1e30];
+
+fn seg(line: [f32; 4], start: Option<path::Cut>, end: Option<path::Cut>) -> Seg {
+    let cut = |c: Option<path::Cut>| {
+        c.map_or(NO_CUT, |c| [c.out.y.atan2(c.out.x), c.at.x * c.out.x + c.at.y * c.out.y])
+    };
+    let (s, e) = (cut(start), cut(end));
+    [line[0], line[1], line[2], line[3], s[0], s[1], e[0], e[1]]
+}
+
+/// Whether a segment carries either of its run's cuts.
+fn cuts(s: &Seg) -> bool {
+    s[5] != NO_CUT[1] || s[7] != NO_CUT[1]
+}
+
 /// The box a set of segments occupies, grown by `pad` for the antialiasing
 /// falloff. `None` when there are no segments to bound.
 ///
 /// Taken from the segments rather than the node's rect because a path need not
 /// fill its viewbox, and a fat stroke can spill past it.
-fn segment_bounds(these: &[[f32; 4]], pad: f32) -> Option<Rect> {
+fn segment_bounds<const N: usize>(these: &[[f32; N]], pad: f32) -> Option<Rect> {
     if these.is_empty() {
         return None;
     }
@@ -1154,22 +1193,26 @@ fn segment_bounds(these: &[[f32; 4]], pad: f32) -> Option<Rect> {
 
 /// Segments a band aims to hold.
 ///
-/// From the occupancy measured in `botdocs/report-gpu-stroking.md`: past
-/// roughly this the per-fragment loop stops dominating, and finer bands start
-/// duplicating boundary segments faster than they remove interior ones.
+/// Chosen on weak evidence: with banding, `stroke_cost` measures a stroke as
+/// flat in segment count from 128 to 4096, and 8 was within noise of 32
+/// either way. Finer bands duplicate every segment near a boundary into both
+/// neighbours, and `band_stroke` never makes a band narrower than four pads.
 const BAND_TARGET: usize = 32;
 
-/// Below this a path is one band. A knob pointer is two segments, and the
+/// Below this a path is one band. A knob pointer is one segment, and the
 /// bookkeeping would cost more than the loop it saves.
 const BAND_MIN_SEGMENTS: usize = 64;
 
 const MAX_BANDS: usize = 256;
 
+/// A band: the quad to draw, and the slice of the segment buffer it loops.
+type Band = (Rect, usize, usize);
+
 /// Split a stroke into bands, each drawn as its own quad over its own segments.
 ///
-/// `stroke_fs` is unchanged by this: it still loops the range it is given. What
-/// changes is that the range is a slice of the path rather than all of it, and
-/// the quad is a slice of the bounding box rather than all of it. So the win is
+/// `stroke_fs` knows nothing of bands: it loops the range it is given, which is
+/// a slice of the path rather than all of it, over a quad that is a slice of
+/// the bounding box rather than all of it. So the win is
 /// on both terms of `area x segments` at once, and there is no band lookup in
 /// the shader and no divergence — every fragment in a quad loops the same list.
 ///
@@ -1182,14 +1225,13 @@ const MAX_BANDS: usize = 256;
 /// Bands tile the quad exactly, so no fragment is shaded twice and the
 /// no-double-blend property that `a_join_does_not_darken_where_segments_meet`
 /// pins is untouched.
-/// A band: the quad to draw, and the slice of the segment buffer it loops.
-type Band = (Rect, usize, usize);
-
-fn band_stroke(
-    these: &[[f32; 4]],
+///
+/// A segment's first four lanes are its line; the rest travel with it.
+fn band_stroke<const N: usize>(
+    these: &[[f32; N]],
     quad: Rect,
     pad: f32,
-    segs: &mut Vec<[f32; 4]>,
+    segs: &mut Vec<[f32; N]>,
     out: &mut Vec<Band>,
 ) {
     out.clear();
@@ -1219,7 +1261,7 @@ fn band_stroke(
     let band_of = |v: f32| {
         (((v - origin) / span * n as f32).floor().max(0.0) as usize).min(n - 1)
     };
-    let range_of = |s: &[f32; 4]| {
+    let range_of = |s: &[f32; N]| {
         let (a, b) = (s[axis], s[axis + 2]);
         (band_of(a.min(b) - pad), band_of(a.max(b) + pad))
     };
@@ -1242,7 +1284,7 @@ fn band_stroke(
         offset += c;
     }
     starts.push(offset);
-    segs.resize(offset, [0.0; 4]);
+    segs.resize(offset, [0.0; N]);
 
     // Cross-axis extent per band, so a band's quad is only as tall as the part
     // of the stroke it holds. For a curve that is a function of x this is most
@@ -2381,7 +2423,7 @@ impl Renderer {
 
         // Two RGBA32F texels per entry: a curve is (p0, p1) then (p2, unused);
         // a column is (left, top, right, bottom) then unused; a segment is
-        // (p0, p1) then unused.
+        // (p0, p1) then its cuts, which only a stroke reads. See [`Seg`].
         const W: u32 = 1024;
         let entries = glyph_curves + columns.len() + segments.len();
         let texels = entries * 2;
@@ -2398,12 +2440,13 @@ impl Renderer {
                 data[a + 5] = c[5];
             }
         }
-        for (i, seg) in columns.iter().chain(&segments).enumerate() {
+        for (i, col) in columns.iter().enumerate() {
             let a = (glyph_curves + i) * 8;
-            data[a] = seg[0];
-            data[a + 1] = seg[1];
-            data[a + 2] = seg[2];
-            data[a + 3] = seg[3];
+            data[a..a + 4].copy_from_slice(col);
+        }
+        for (i, seg) in segments.iter().enumerate() {
+            let a = (glyph_curves + columns.len() + i) * 8;
+            data[a..a + 8].copy_from_slice(seg);
         }
         // Grown by doubling and never shrunk, so a frame with a little more
         // text than the last does not make a texture and a bind group.

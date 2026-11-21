@@ -140,7 +140,7 @@ targets and bind groups are pooled by size. Details are in
 
 Not built: dither (an 8-bit target can band a dark gradient), local
 illumination (an emitter lights nothing near it), vignette, film grain,
-fresnel rim, damage tracking, `LineCap` other than round, an image
+fresnel rim, damage tracking, joins other than round, an image
 primitive. Diffuse takes a flat ambient rather than the studio's irradiance,
 and the studio is lit from the key's bearing only.
 
@@ -279,6 +279,14 @@ saves. Flags: `--png`, `--dump`, `--check`, `--caps`, `--timing`, `--rig`,
 `--no-inspector`. How to run it from a sandbox is in
 [running the viewer](running-the-viewer.md).
 
+The edit-look loop is `Hosted`'s, in `fairlightui-lang`: rereading on save,
+the last good scene over a failed frame, the generation that stops a
+reloaded scene animating in, and notices for the host to print. The viewer's
+`DocumentApp` and every demo use the one loop, so `--check` on a demo builds
+a first frame in each scheme and exits non-zero on any fault, as it does on
+a `.fui`. `Model::set` panics on a slot the document does not declare, as a
+controller's `Scope::set` does.
+
 Not built: the G-buffer channel inspector, hover feedback on the canvas,
 material editing in the sidebar (`examples/finish` is the finish editor), a
 PNG with the sidebar in it.
@@ -332,9 +340,6 @@ the lever there. Evaluation is the first cost to watch as documents grow.
   added between `key_intensity` and `key_softness` and is serialized, but
   `fairlightui-io::VERSION` stayed at 16, so a version-16 `.flui` written
   before it decodes misaligned instead of being refused.
-- **A bad argument inside a profile call is reported twice**, once by the
-  check pass at the argument and once by the reader at the call, because the
-  two spans differ (last seen with `bevel(2deg)`; not rechecked).
 - **`groove` is an undercut, not a channel**: a bevel sunk so its rim is
   twice as deep as its floor, which reads half raised. `bevel` with a
   negative elevation is what looks inset. Changing it moves the compressor's
@@ -444,6 +449,6 @@ Roughly in order of what each unblocks:
   id; the last defaults out of Rust (an omitted `materials` field's values in
   `doc.rs`, and `schema::LIGHTING`'s copy of the prelude's rig, held equal
   by test).
-- **Rendering**: dither, banded fills (a 2D tile grid), `LineCap`, periodic
-  textures (knurling, ribs, grilles), crackle, local illumination from
-  emitters, reduced motion.
+- **Rendering**: dither, banded fills (a 2D tile grid), miter and bevel
+  joins, periodic textures (knurling, ribs, grilles), crackle, local
+  illumination from emitters, reduced motion.

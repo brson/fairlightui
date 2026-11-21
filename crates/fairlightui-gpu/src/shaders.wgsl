@@ -960,8 +960,7 @@ fn v_smith(n_dot_v: f32, n_dot_l: f32, a: f32) -> f32 {
 
 // The clearcoat: a clear lacquer of an index of about 1.5, and its roughness
 // unless the material says otherwise. Must match `CLEARCOAT_ROUGHNESS` and
-// `CLEARCOAT_F0` in
-// `fairlightui-core::lighting`.
+// `CLEARCOAT_F0` in `fairlightui-core::lighting`.
 const CLEARCOAT_F0: f32 = 0.04;
 
 // How much of an emitter's requested drive this display can actually give.
@@ -971,6 +970,15 @@ const CLEARCOAT_F0: f32 = 0.04;
 // 1.3 arrives as 1.3, so a 6x indicator and a 12x alarm become the same pixel
 // and nothing downstream can tell them apart again. Mirrors
 // `OutputTransform::grant_emission`.
+fn grant_emission(strength: f32) -> f32 {
+    let over = strength - 1.0;
+    if (over <= 0.0) {
+        return strength;
+    }
+    let budget = (globals.headroom - 1.0) + SDR_EMISSION_ALLOWANCE;
+    return 1.0 + min(over, budget);
+}
+
 // The same grant, decided on the peak channel so a hue survives being turned
 // down. Per channel would grant the dim ones fully and the bright one partly,
 // which is a desaturation -- the thing the grant exists to avoid.
@@ -980,15 +988,6 @@ fn grant_emission3(c: vec3<f32>) -> vec3<f32> {
         return c;
     }
     return c * (grant_emission(peak) / peak);
-}
-
-fn grant_emission(strength: f32) -> f32 {
-    let over = strength - 1.0;
-    if (over <= 0.0) {
-        return strength;
-    }
-    let budget = (globals.headroom - 1.0) + SDR_EMISSION_ALLOWANCE;
-    return 1.0 + min(over, budget);
 }
 
 // The elevation field averaged over a disc about `radius` target pixels
@@ -1457,9 +1456,9 @@ fn hdr_rolloff(c: vec3<f32>, headroom: f32) -> vec3<f32> {
 //
 // A chain over `lit`, from half resolution down: keep what is brighter than
 // diffuse white, halve it level by level, and tent it back up; `output_fs`
-// adds the top level in. Added *before* the output transform rather than screen-blended after it, which is the difference
-// from the Slint pipeline this replaces: glow is light, so it should be tone
-// mapped with everything else. A panel with headroom then shows it as intensity
+// adds the top level in. Added *before* the output transform rather than
+// screen-blended after it, which is the difference from the Slint pipeline this
+// replaces: glow is light, so it should be tone mapped with everything else. A panel with headroom then shows it as intensity
 // and one without rolls it off, which is the same rule the rest of the renderer
 // follows.
 
@@ -1777,14 +1776,15 @@ fn glyph_fs(in: GlyphOut) -> RectTargets {
 // flattening happens after the fit, so zooming subdivides further rather than
 // magnifying a polygon.
 //
-// Taking the minimum distance over every segment gives round joins and round
-// caps for free, and -- unlike drawing each segment as its own quad -- never
-// double-blends where segments meet.
+// Taking the minimum distance over every segment gives round joins for free,
+// and -- unlike drawing each segment as its own quad -- never double-blends
+// where segments meet. It gives round caps too; a butt or square cap is a cut
+// across the open end, carried by the segments near it. See `capped_distance`.
 // ---------------------------------------------------------------------------
 
 struct StrokeInstance {
     @location(0) rect: vec4<f32>,    // screen quad: x, y, w, h
-    @location(1) range: vec4<f32>,   // first segment, segment count, half width, _
+    @location(1) range: vec4<f32>,   // first segment, segment count, half width, any cuts
     @location(2) color: vec4<f32>,
     @location(3) surface: vec4<f32>, // elevation, roughness, dim, anchor x
     @location(4) clip: vec4<f32>,
@@ -1839,12 +1839,53 @@ fn stroke_brush(in: StrokeOut) -> vec4<f32> {
     return brush_at(in.color, in.color_b, in.grad.xy, p, in.grad.zw);
 }
 
-// Segments share the curve texture: texel 0 holds (p0, p1), texel 1 is unused.
+// Segments share the curve texture: texel 0 holds (p0, p1), texel 1 the cuts.
 // One resource and one upload path rather than two that would drift apart.
 fn fetch_segment(i: u32) -> vec4<f32> {
     let w = u32(textureDimensions(curve_tex).x);
     let a = i * 2u;
     return textureLoad(curve_tex, vec2<i32>(i32(a % w), i32(a / w)), 0);
+}
+
+// The cuts at the start and the end of a segment's run: each the angle of its
+// outward normal and its offset along it. A cut that does not apply sits at
+// infinity. See `Seg` in lib.rs.
+fn fetch_cuts(i: u32) -> vec4<f32> {
+    let w = u32(textureDimensions(curve_tex).x);
+    let a = i * 2u + 1u;
+    return textureLoad(curve_tex, vec2<i32>(i32(a % w), i32(a / w)), 0);
+}
+
+// How far `p` is past a cut, negative on the stroke's side.
+fn past_cut(p: vec2<f32>, cut: vec2<f32>) -> f32 {
+    return dot(p, vec2<f32>(cos(cut.x), sin(cut.x))) - cut.y;
+}
+
+// `dist_to_segment`, cut off by a butt cap.
+//
+// Coverage is `half_width` minus the result, so a cut enters as `half_width`
+// plus the distance past it: on the cut line that is the stroke's edge, and the
+// same pixel-wide falloff antialiases it. Past the cut everything is outside.
+//
+// A cut applies only within `half_width` of the end of the segment that faces
+// it, which is where its round join could reach past the cut. The rest of the
+// segment is left alone, so a piece just before a sharp turn at the end is not
+// sliced by a cut square to the piece after it.
+fn capped_distance(p: vec2<f32>, s: vec4<f32>, cuts: vec4<f32>, half_width: f32) -> f32 {
+    var d = dist_to_segment(p, s.xy, s.zw);
+    let v = s.zw - s.xy;
+    let len = length(v);
+    var along = 0.0;
+    if (len > 0.0) {
+        along = dot(p - s.xy, v) / len;
+    }
+    if (along < half_width) {
+        d = max(d, half_width + past_cut(p, cuts.xy));
+    }
+    if (along > len - half_width) {
+        d = max(d, half_width + past_cut(p, cuts.zw));
+    }
+    return d;
 }
 
 fn dist_to_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -1963,10 +2004,19 @@ fn stroke_alpha(in: StrokeOut) -> f32 {
     let count = u32(in.range.y + 0.5);
     let half_width = in.range.z;
 
+    // Only a band holding a path's open end reads the cuts, so the rest of a
+    // long path pays one fetch a segment, as a round-capped one does.
     var d = 1e30;
-    for (var k = 0u; k < count; k = k + 1u) {
-        let s = fetch_segment(first + k);
-        d = min(d, dist_to_segment(in.screen, s.xy, s.zw));
+    if (in.range.w > 0.5) {
+        for (var k = 0u; k < count; k = k + 1u) {
+            let s = fetch_segment(first + k);
+            d = min(d, capped_distance(in.screen, s, fetch_cuts(first + k), half_width));
+        }
+    } else {
+        for (var k = 0u; k < count; k = k + 1u) {
+            let s = fetch_segment(first + k);
+            d = min(d, dist_to_segment(in.screen, s.xy, s.zw));
+        }
     }
 
     // A pixel-wide falloff either side of the edge. The geometry is already in

@@ -19,11 +19,15 @@
 //! the same curve is simply flattened into more segments. It is resolution
 //! independent in the way that matters, without a cubic solver in the shader.
 //!
-//! If a UI ever wants thousands of curves per frame, the analytic stroke is
-//! the upgrade, and this module is what it would replace.
+//! Nor is the segment count the cost to fear. A stroke drawn as one quad over
+//! its path, every fragment looping every segment, costs `area x segments`,
+//! and an analytic stroke would only swap N segments for M curves in that same
+//! loop: a constant factor. What fixed it was banding the stroke so each
+//! fragment loops only the segments near it (`band_stroke` in
+//! `fairlightui-gpu`); see `botdocs/report-gpu-stroking.md`.
 
 use crate::geom::{Point, Rect};
-use crate::node::PathCmd;
+use crate::node::{LineCap, PathCmd};
 
 /// A run of connected points, in absolute coordinates.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -115,7 +119,6 @@ pub fn flatten(cmds: &[PathCmd], rect: Rect, tolerance: f32) -> Vec<Polyline> {
     out
 }
 
-/// Every segment of every polyline, as `[x0, y0, x1, y1]`.
 /// Segments for *filling*, which closes every subpath whether it said so or not.
 ///
 /// A fill has no notion of an open contour: SVG closes one implicitly, and so
@@ -139,18 +142,128 @@ pub fn fill_segments(polylines: &[Polyline]) -> Vec<[f32; 4]> {
     out
 }
 
-pub fn segments(polylines: &[Polyline]) -> Vec<[f32; 4]> {
+/// Where a butt or square cap ends a stroke.
+///
+/// A line through `at` with `out` its unit normal, pointing away from the
+/// stroke. Nothing of the stroke lies past it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Cut {
+    pub at: Point,
+    pub out: Point,
+}
+
+/// One straight piece of a stroke, and the cuts it must respect.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Segment {
+    /// `[x0, y0, x1, y1]`, in the direction of the path.
+    pub line: [f32; 4],
+    /// The cut at the start of its run, if the piece is close enough to it
+    /// for its round end to cross it.
+    pub start: Option<Cut>,
+    /// The same at the run's end.
+    pub end: Option<Cut>,
+}
+
+/// The pieces a stroke of `half_width` is drawn from, with its caps.
+///
+/// A renderer takes the distance to the nearest piece, rounding the ends of
+/// each, which is what joins them; a round cap is that rounding at an open
+/// end. A butt cap cuts the rounding off square with the end, and a square cap
+/// is a butt cap on a run extended by `half_width` at each end. Closed runs
+/// have no ends and so no caps.
+///
+/// The cut reaches back past the end piece to every piece with a join within
+/// `half_width` of the end along the path, because on a curve flattened finer
+/// than the stroke is wide, the round join a few pieces back would otherwise
+/// show past the end. A renderer applies a cut only near the piece's end that
+/// faces it, so the body of a piece that turns sharply away is untouched.
+///
+/// Zero-length pieces are dropped: they add nothing their neighbours do not
+/// cover, and have no direction to cut along. A run with nothing else is a
+/// dot, which a round cap draws as a disc, a square cap as a square on the
+/// axes, and a butt cap not at all.
+pub fn stroke_segments(polylines: &[Polyline], cap: LineCap, half_width: f32) -> Vec<Segment> {
     let mut out = Vec::new();
     for p in polylines {
+        let first = out.len();
+        let mut push = |a: Point, b: Point| {
+            if a != b {
+                out.push(Segment { line: [a.x, a.y, b.x, b.y], start: None, end: None });
+            }
+        };
         for w in p.points.windows(2) {
-            out.push([w[0].x, w[0].y, w[1].x, w[1].y]);
+            push(w[0], w[1]);
         }
-        if p.closed && p.points.len() >= 2 {
-            let (a, b) = (p.points[p.points.len() - 1], p.points[0]);
-            out.push([a.x, a.y, b.x, b.y]);
+        if p.closed {
+            push(p.points[p.points.len() - 1], p.points[0]);
+        }
+        let run = first..out.len();
+
+        if run.is_empty() {
+            let c = p.points[0];
+            match cap {
+                LineCap::Butt => {}
+                LineCap::Round => {
+                    out.push(Segment { line: [c.x, c.y, c.x, c.y], start: None, end: None });
+                }
+                LineCap::Square => {
+                    let (a, b) = (Point::new(c.x - half_width, c.y), Point::new(c.x + half_width, c.y));
+                    out.push(Segment {
+                        line: [a.x, a.y, b.x, b.y],
+                        start: Some(Cut { at: a, out: Point::new(-1.0, 0.0) }),
+                        end: Some(Cut { at: b, out: Point::new(1.0, 0.0) }),
+                    });
+                }
+            }
+            continue;
+        }
+        if p.closed || cap == LineCap::Round {
+            continue;
+        }
+
+        let run = &mut out[run];
+        let extend = if cap == LineCap::Square { half_width } else { 0.0 };
+        let (start, end) = {
+            let s = &mut run[0].line;
+            let d = direction(s);
+            s[0] -= d.x * extend;
+            s[1] -= d.y * extend;
+            let at = Point::new(s[0], s[1]);
+            let start = Cut { at, out: Point::new(-d.x, -d.y) };
+            let e = &mut run[run.len() - 1].line;
+            let d = direction(e);
+            e[2] += d.x * extend;
+            e[3] += d.y * extend;
+            (start, Cut { at: Point::new(e[2], e[3]), out: d })
+        };
+
+        let mut walked = 0.0;
+        for s in run.iter_mut() {
+            if walked >= half_width {
+                break;
+            }
+            s.start = Some(start);
+            walked += length(&s.line);
+        }
+        let mut walked = 0.0;
+        for s in run.iter_mut().rev() {
+            if walked >= half_width {
+                break;
+            }
+            s.end = Some(end);
+            walked += length(&s.line);
         }
     }
     out
+}
+
+fn length(s: &[f32; 4]) -> f32 {
+    (s[2] - s[0]).hypot(s[3] - s[1])
+}
+
+fn direction(s: &[f32; 4]) -> Point {
+    let l = length(s);
+    Point::new((s[2] - s[0]) / l, (s[3] - s[1]) / l)
 }
 
 fn quad_at(p0: Point, p1: Point, p2: Point, t: f32) -> Point {
@@ -213,7 +326,7 @@ mod tests {
         );
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].points, vec![Point::new(0.0, 0.0), Point::new(100.0, 100.0)]);
-        assert_eq!(segments(&p).len(), 1);
+        assert_eq!(round(&p).len(), 1);
     }
 
     #[test]
@@ -240,7 +353,7 @@ mod tests {
             TOLERANCE,
         );
         assert_eq!(p.len(), 2, "the two runs must not be joined by a stray segment");
-        assert_eq!(segments(&p).len(), 2);
+        assert_eq!(round(&p).len(), 2);
     }
 
     #[test]
@@ -263,7 +376,7 @@ mod tests {
         );
         assert!(p[0].closed);
         assert_eq!(p[0].points.len(), 3);
-        assert_eq!(segments(&p).len(), 3, "the closing segment is missing");
+        assert_eq!(round(&p).len(), 3, "the closing segment is missing");
     }
 
     #[test]
@@ -276,13 +389,13 @@ mod tests {
             unit(),
             TOLERANCE,
         );
-        let segs = segments(&poly);
+        let segs = round(&poly);
         for i in 0..=200 {
             let t = i as f32 / 200.0;
             let want = quad_at(p0, c, p2, t);
             let d = segs
                 .iter()
-                .map(|s| dist_to_seg(want, Point::new(s[0], s[1]), Point::new(s[2], s[3])))
+                .map(|s| dist_to_seg(want, Point::new(s.line[0], s.line[1]), Point::new(s.line[2], s.line[3])))
                 .fold(f32::MAX, f32::min);
             assert!(d < TOLERANCE * 2.0, "off by {d} at t={t}");
         }
@@ -291,8 +404,8 @@ mod tests {
     #[test]
     fn a_tighter_tolerance_produces_more_segments() {
         let cmds = [PathCmd::MoveTo(0.0, 1.0), PathCmd::QuadTo(0.5, -1.0, 1.0, 1.0)];
-        let coarse = segments(&flatten(&cmds, unit(), 2.0)).len();
-        let fine = segments(&flatten(&cmds, unit(), 0.02)).len();
+        let coarse = round(&flatten(&cmds, unit(), 2.0)).len();
+        let fine = round(&flatten(&cmds, unit(), 0.02)).len();
         assert!(fine > coarse * 2, "coarse {coarse} fine {fine}");
     }
 
@@ -301,8 +414,8 @@ mod tests {
         // The reason flattening is not a resolution compromise: the tolerance
         // is in device pixels, so a bigger rect is subdivided further.
         let cmds = [PathCmd::MoveTo(0.0, 1.0), PathCmd::QuadTo(0.5, -1.0, 1.0, 1.0)];
-        let small = segments(&flatten(&cmds, Rect::new(0.0, 0.0, 50.0, 50.0), TOLERANCE)).len();
-        let big = segments(&flatten(&cmds, Rect::new(0.0, 0.0, 400.0, 400.0), TOLERANCE)).len();
+        let small = round(&flatten(&cmds, Rect::new(0.0, 0.0, 50.0, 50.0), TOLERANCE)).len();
+        let big = round(&flatten(&cmds, Rect::new(0.0, 0.0, 400.0, 400.0), TOLERANCE)).len();
         assert!(big > small, "small {small} big {big}");
     }
 
@@ -313,7 +426,7 @@ mod tests {
             unit(),
             TOLERANCE,
         );
-        assert!(segments(&p).len() > 4);
+        assert!(round(&p).len() > 4);
     }
 
     #[test]
@@ -323,7 +436,7 @@ mod tests {
             unit(),
             TOLERANCE,
         );
-        assert!(segments(&p).len() <= 256);
+        assert!(round(&p).len() <= 256);
     }
 
     #[test]
@@ -335,7 +448,81 @@ mod tests {
             PathCmd::MoveTo(0.5 + a.cos() * 0.21, 0.5 + a.sin() * 0.21),
             PathCmd::LineTo(0.5 + a.cos() * 0.42, 0.5 + a.sin() * 0.42),
         ];
-        assert_eq!(segments(&flatten(&cmds, Rect::new(0.0, 0.0, 100.0, 100.0), TOLERANCE)).len(), 1);
+        assert_eq!(round(&flatten(&cmds, Rect::new(0.0, 0.0, 100.0, 100.0), TOLERANCE)).len(), 1);
+    }
+
+    fn round(p: &[Polyline]) -> Vec<Segment> {
+        stroke_segments(p, LineCap::Round, 1.0)
+    }
+
+    fn line(cap: LineCap, half: f32) -> Vec<Segment> {
+        let p = flatten(&[PathCmd::MoveTo(0.2, 0.5), PathCmd::LineTo(0.8, 0.5)], unit(), TOLERANCE);
+        stroke_segments(&p, cap, half)
+    }
+
+    #[test]
+    fn a_round_cap_cuts_nothing() {
+        let s = line(LineCap::Round, 3.0);
+        assert_eq!(s.len(), 1);
+        assert_eq!((s[0].start, s[0].end), (None, None));
+    }
+
+    #[test]
+    fn a_butt_cap_cuts_square_with_the_end() {
+        let s = line(LineCap::Butt, 3.0);
+        assert_eq!(s[0].line, [20.0, 50.0, 80.0, 50.0]);
+        assert_eq!(s[0].start, Some(Cut { at: Point::new(20.0, 50.0), out: Point::new(-1.0, 0.0) }));
+        assert_eq!(s[0].end, Some(Cut { at: Point::new(80.0, 50.0), out: Point::new(1.0, 0.0) }));
+    }
+
+    #[test]
+    fn a_square_cap_is_a_butt_cap_half_a_width_further_out() {
+        let s = line(LineCap::Square, 3.0);
+        assert_eq!(s[0].line, [17.0, 50.0, 83.0, 50.0]);
+        assert_eq!(s[0].start.map(|c| c.at), Some(Point::new(17.0, 50.0)));
+        assert_eq!(s[0].end.map(|c| c.at), Some(Point::new(83.0, 50.0)));
+    }
+
+    #[test]
+    fn a_closed_path_has_no_caps() {
+        let p = flatten(
+            &[PathCmd::MoveTo(0.0, 0.0), PathCmd::LineTo(1.0, 0.0), PathCmd::LineTo(1.0, 1.0), PathCmd::Close],
+            unit(),
+            TOLERANCE,
+        );
+        for s in stroke_segments(&p, LineCap::Butt, 3.0) {
+            assert_eq!((s.start, s.end), (None, None));
+        }
+    }
+
+    #[test]
+    fn a_cut_reaches_only_the_pieces_near_its_end() {
+        // Pieces of 10, 2 and 2 at a half width of 3. The first ends 4 from the
+        // end, so its join cannot reach past it; the second's join, 2 from the
+        // start, sits 10 from the start.
+        let p = flatten(
+            &[
+                PathCmd::MoveTo(0.0, 0.5),
+                PathCmd::LineTo(0.10, 0.5),
+                PathCmd::LineTo(0.12, 0.5),
+                PathCmd::LineTo(0.14, 0.5),
+            ],
+            unit(),
+            TOLERANCE,
+        );
+        let s = stroke_segments(&p, LineCap::Butt, 3.0);
+        let ends: Vec<bool> = s.iter().map(|s| s.end.is_some()).collect();
+        let starts: Vec<bool> = s.iter().map(|s| s.start.is_some()).collect();
+        assert_eq!(ends, [false, true, true]);
+        assert_eq!(starts, [true, false, false]);
+    }
+
+    #[test]
+    fn a_dot_is_drawn_by_its_cap() {
+        let p = flatten(&[PathCmd::MoveTo(0.5, 0.5), PathCmd::LineTo(0.5, 0.5)], unit(), TOLERANCE);
+        assert!(stroke_segments(&p, LineCap::Butt, 3.0).is_empty());
+        assert_eq!(stroke_segments(&p, LineCap::Round, 3.0)[0].line, [50.0, 50.0, 50.0, 50.0]);
+        assert_eq!(stroke_segments(&p, LineCap::Square, 3.0)[0].line, [47.0, 50.0, 53.0, 50.0]);
     }
 
     fn dist_to_seg(p: Point, a: Point, b: Point) -> f32 {

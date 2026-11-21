@@ -21,7 +21,8 @@ upstream's own description.
   the command's box.
 - **Paths** (`Paint::Path`) take `M L Q C Z` in a 0-to-1 viewbox, filled by
   winding and/or stroked, each with its own finish. The stroke is the distance
-  to the nearest flattened segment, so **every join and cap is round**.
+  to the nearest flattened segment, so **every join is round**; caps are
+  butt, round or square, and icons ask for round.
 - **No images**: no raster path and no atlas for pictures.
 
 So outlines and round-jointed strokes cost nothing new; bitmaps cost an atlas,
