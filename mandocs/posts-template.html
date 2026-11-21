@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Posts - Fairlight UI</title>
+    <meta name="description" content="News and updates from Fairlight UI.">
+    <link rel="stylesheet" href="{{ stylesheet }}">
+    <link rel="alternate" type="application/rss+xml" title="Fairlight UI posts" href="{{ path_prefix }}posts.xml">
+</head>
+<body>
+    <header class="site-header">
+        <a class="site-title" href="{{ home_link }}">{{ icon_home | safe }}<span>Fairlight UI</span></a>
+        <nav class="site-nav">
+            <a href="{{ home_link }}">{{ icon_book | safe }}<span>Docs</span></a>
+            <a href="{{ botdocs_link }}">{{ icon_bot | safe }}<span>Bot docs</span></a>
+            <a href="{{ posts_link }}">{{ icon_posts | safe }}<span>Posts</span></a>
+            <a href="{{ path_prefix }}posts.xml">{{ icon_rss | safe }}<span>RSS</span></a>
+        </nav>
+    </header>
+    <div class="site-body">
+        {% if nav_html %}
+        <aside class="site-sidebar">
+            {{ nav_html | safe }}
+        </aside>
+        {% endif %}
+        <main>
+            <h1>Posts</h1>
+            <p class="post-links"><a href="posts.xml">{{ icon_rss | safe }} RSS</a></p>
+            <section class="feed-list">
+                {% for post in posts %}
+                <article class="post" id="{{ post.slug }}">
+                    <header class="post-header">
+                        <h2 class="post-title"><a href="{{ post.url }}">{{ post.title }}</a></h2>
+                        <div class="post-meta">
+                            <span class="post-date">{{ post.date }}</span>
+                            <span class="post-category category-{{ post.category }}">{{ post.category }}</span>
+                            {% if post.site %}<span class="post-site">from {{ post.site.name }}</span>{% endif %}
+                        </div>
+                    </header>
+                    <div class="post-content">
+                        {{ post.excerpt_html | safe }}
+                    </div>
+                    {% if post.truncated %}
+                    <p class="post-more"><a href="{{ post.url }}">Read more</a></p>
+                    {% endif %}
+                </article>
+                {% else %}
+                <p>No posts yet.</p>
+                {% endfor %}
+            </section>
+        </main>
+    </div>
+    <footer class="site-footer">
+        Set in <a href="{{ fonts_license_url }}">Roboto</a>
+        and icons by <a href="{{ icons_license_url }}">Lucide</a>,
+        as the toolkit is.
+    </footer>
+</body>
+</html>

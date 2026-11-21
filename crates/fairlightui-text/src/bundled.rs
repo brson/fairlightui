@@ -28,6 +28,12 @@ pub const MONO_BYTES: &[u8] = include_bytes!("../fonts/RobotoMono[wght].ttf");
 /// `fonts/README.md`.
 pub const EMOJI_BYTES: &[u8] = include_bytes!("../fonts/Twemoji.Mozilla.ttf");
 
+/// The licence [`SANS_BYTES`] is distributed under, which must travel with it.
+pub const SANS_LICENSE: &str = include_str!("../fonts/Roboto-OFL.txt");
+
+/// The licence [`MONO_BYTES`] is distributed under, which must travel with it.
+pub const MONO_LICENSE: &str = include_str!("../fonts/RobotoMono-OFL.txt");
+
 /// The bundled proportional face.
 ///
 /// Parsed once and shared; [`Font`] is cheap to clone. Infallible by

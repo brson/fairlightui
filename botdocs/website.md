@@ -1,0 +1,75 @@
+# The website
+
+`just doc` builds the site into `target/www`, with
+[megaspace-pipeliner](https://github.com/brson/megaspace-one/tree/master/crates/megaspace-pipeliner),
+as datalove's is. The generator is `fairlightui docs`, in
+`crates/fairlightui-cli/src/docs.rs`.
+
+## Layout
+
+| source | published at | what |
+|---|---|---|
+| `mandocs/` | `/` | hand-written docs, the posts, `style.css` |
+| `botdocs/` | `/bot/` | docs maintained by Claude sessions |
+| `target/www-staging/` | `/assets/` | fonts and licences, staged by the build |
+
+Each of `mandocs/` and `botdocs/` has a `template.html` and a `nav.md`, the
+sidebar; `mandocs/` also has `posts-template.html` and `post-template.html`.
+`botdocs/` uses `mandocs/style.css`. A `README.md` is published as the
+directory's `index.html`.
+
+Links in the markdown are written as they read on GitHub, against the source
+files, and pipeliner rewrites them to the published pages. Every link is
+checked, and a broken one fails the build. Published paths must be
+lowercase.
+
+## Posts
+
+Posts are `mandocs/posts/YYYYMMDDx-{slug}.md`, where `x` is a lowercase
+letter ordering same-day posts, with frontmatter:
+
+```text
+---
+title: A title
+summary: One line, shown in feeds
+category: devlog
+---
+```
+
+The categories are `design`, `devlog` and `milestone`, set in `docs.rs`.
+Each post gets a page under `posts/`, an excerpt on `posts.html`, and an
+entry in `posts.xml`, the RSS feed, and `posts.json`.
+
+## Syndication
+
+`posts.json` is a JSON Feed with pipeliner's `_megaspace` extension, which
+megaspace.dev reads to republish every post, linking back here as canonical.
+Hooking this site up is a `Source` in megaspace-one's syndication config,
+pointing at `{BASE_URL}/posts.json`. `BASE_URL` is in `docs.rs` and gives the
+feeds their absolute URLs; it has to be the domain the site is deployed at.
+
+This site syndicates nothing in. To, set `PostsConfig::syndication` and run
+pipeliner's `sync` to snapshot the sources before building.
+
+## Fonts and icons
+
+The site is set in the toolkit's own faces, Roboto and Roboto Mono, taken from
+`fairlightui_text::bundled` as bytes with their licences, and staged under
+`assets/`. They are the full variable fonts, about 1 MB together, not a web
+subset.
+
+Icons are Lucide, from `fairlightui-icons`' table, drawn as inline SVG in
+`currentColor`. The templates get them as `icon_*` variables; `ICONS` in
+`docs.rs` lists them, by Lucide name.
+
+## Highlighting
+
+`fui` code blocks are highlighted by `fairlightui_lang::highlight`, which lexes
+with bcts as the parser does and classifies words by their neighbours, much as
+`fairlightui-mode.el` does. Each run becomes a `hl-<class>` span, coloured in
+`style.css`.
+
+Pipeliner has no hook for highlighting, so the built pages are rewritten after
+the build: every `<pre><code class="language-fui">` comrak wrote is replaced.
+The feeds, and so megaspace.dev's copies, carry the code plain. Other
+languages are not highlighted.

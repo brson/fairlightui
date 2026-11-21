@@ -50,3 +50,7 @@ cross:
 view-win *args:
     cargo build -p fairlightui-view --target {{win}}
     ./target/{{win}}/debug/fairlightui-view.exe {{args}}
+
+# The website, from mandocs and botdocs, into target/www. See botdocs/website.md.
+doc:
+    cargo run -p fairlightui-cli -- docs

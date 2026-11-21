@@ -1327,6 +1327,11 @@ name = "fairlightui-cli"
 version = "0.1.0"
 dependencies = [
  "fairlightui",
+ "fairlightui-core",
+ "fairlightui-icons",
+ "fairlightui-lang",
+ "fairlightui-text",
+ "megaspace-pipeliner",
  "rustmax 0.0.13",
 ]
 
@@ -2455,6 +2460,23 @@ name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
+
+[[package]]
+name = "megaspace-pipeliner"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5ab536e6b92bd42db84e578378a887a7d0e5d7373f76b3f7329f587ff8e90e"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "comrak 0.54.0",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tera",
+ "walkdir",
+]
 
 [[package]]
 name = "memchr"

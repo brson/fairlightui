@@ -1,0 +1,297 @@
+/* The site's one stylesheet, for both mandocs and botdocs. */
+
+/* The toolkit's own faces, staged from fairlightui-text by `just doc`. */
+@font-face {
+    font-family: "Roboto";
+    src: url(assets/roboto.ttf) format("truetype");
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Roboto Mono";
+    src: url(assets/roboto-mono.ttf) format("truetype");
+    font-weight: 100 700;
+    font-display: swap;
+}
+
+:root {
+    --backdrop: #16181b;
+    --panel: #1e2125;
+    --panel-edge: #2c3036;
+    --text: #d9dce1;
+    --text-dim: #8c929b;
+    --accent: #e8b44c;
+    --link: #8cc4ff;
+    --code-bg: #121417;
+
+    --hl-comment: #6f7781;
+    --hl-string: #a8d08d;
+    --hl-interp: #e8b44c;
+    --hl-number: #f0a070;
+    --hl-unit: #d08c5e;
+    --hl-keyword: #c792ea;
+    --hl-element: #82aaff;
+    --hl-property: #9fd6e8;
+    --hl-function: #ffcb6b;
+    --hl-builtin: #f07178;
+    --hl-constant: #f78c6c;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    background: var(--backdrop);
+    color: var(--text);
+    font-family: "Roboto", sans-serif;
+    font-size: 17px;
+    line-height: 1.6;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+a {
+    color: var(--link);
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+.icon {
+    width: 1.1em;
+    height: 1.1em;
+    vertical-align: -0.2em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.icon .filled {
+    fill: currentColor;
+}
+
+/* Header. */
+
+.site-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    padding: 0.8rem 1.5rem;
+    background: linear-gradient(to bottom, #262a30, var(--panel));
+    border-bottom: 1px solid var(--panel-edge);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.site-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 1.15rem;
+    letter-spacing: 0.04em;
+}
+
+.site-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.2rem;
+}
+
+.site-nav a {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--text-dim);
+    font-weight: 500;
+}
+
+.site-nav a:hover {
+    color: var(--text);
+    text-decoration: none;
+}
+
+/* Body. */
+
+.site-body {
+    flex: 1;
+    display: flex;
+    gap: 2rem;
+    width: 100%;
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 1.5rem;
+}
+
+.site-sidebar {
+    flex: 0 0 14rem;
+    font-size: 0.9rem;
+}
+
+.site-sidebar ul {
+    list-style: none;
+    padding: 0;
+}
+
+.site-sidebar li {
+    margin: 0.3rem 0;
+}
+
+.site-sidebar hr {
+    border: none;
+    border-top: 1px solid var(--panel-edge);
+}
+
+main {
+    flex: 1;
+    min-width: 0;
+    max-width: 48rem;
+}
+
+h1, h2, h3, h4 {
+    line-height: 1.25;
+    font-weight: 600;
+}
+
+h1 {
+    font-size: 2rem;
+    font-weight: 300;
+}
+
+h2 {
+    border-bottom: 1px solid var(--panel-edge);
+    padding-bottom: 0.25rem;
+}
+
+hr {
+    border: none;
+    border-top: 1px solid var(--panel-edge);
+}
+
+blockquote {
+    margin-left: 0;
+    padding-left: 1rem;
+    border-left: 3px solid var(--panel-edge);
+    color: var(--text-dim);
+}
+
+table {
+    border-collapse: collapse;
+    display: block;
+    overflow-x: auto;
+}
+
+th, td {
+    border: 1px solid var(--panel-edge);
+    padding: 0.3rem 0.6rem;
+}
+
+th {
+    background: var(--panel);
+}
+
+img {
+    max-width: 100%;
+}
+
+/* Code. */
+
+code, pre {
+    font-family: "Roboto Mono", monospace;
+    font-size: 0.85em;
+}
+
+:not(pre) > code {
+    background: var(--panel);
+    border: 1px solid var(--panel-edge);
+    border-radius: 3px;
+    padding: 0.05em 0.3em;
+}
+
+pre {
+    background: var(--code-bg);
+    border: 1px solid var(--panel-edge);
+    border-radius: 6px;
+    padding: 0.8rem 1rem;
+    overflow-x: auto;
+    line-height: 1.45;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5) inset;
+}
+
+pre code {
+    font-size: 1em;
+}
+
+.hl-comment { color: var(--hl-comment); font-style: italic; }
+.hl-string { color: var(--hl-string); }
+.hl-interp { color: var(--hl-interp); }
+.hl-number { color: var(--hl-number); }
+.hl-unit { color: var(--hl-unit); font-weight: 600; }
+.hl-color { color: var(--hl-constant); }
+.hl-constant { color: var(--hl-constant); }
+.hl-keyword { color: var(--hl-keyword); }
+.hl-element { color: var(--hl-element); font-weight: 600; }
+.hl-property { color: var(--hl-property); }
+.hl-function { color: var(--hl-function); }
+.hl-builtin { color: var(--hl-builtin); }
+
+/* Posts. */
+
+.post {
+    margin-bottom: 2.5rem;
+}
+
+.post-title {
+    margin-bottom: 0.3rem;
+}
+
+.post-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    color: var(--text-dim);
+    font-size: 0.85rem;
+}
+
+.post-category {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+}
+
+.post-links {
+    color: var(--text-dim);
+}
+
+/* Footer. */
+
+.site-footer {
+    padding: 1rem 1.5rem;
+    border-top: 1px solid var(--panel-edge);
+    color: var(--text-dim);
+    font-size: 0.8rem;
+    text-align: center;
+}
+
+@media (max-width: 50rem) {
+    .site-body {
+        flex-direction: column;
+    }
+
+    .site-sidebar {
+        flex: none;
+    }
+}

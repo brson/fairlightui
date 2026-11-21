@@ -8,6 +8,7 @@ pub mod build;
 pub mod diag;
 pub mod doc;
 pub mod env;
+pub mod highlight;
 pub mod parse;
 pub mod check;
 pub mod props;
