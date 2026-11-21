@@ -266,9 +266,11 @@ checked: a sum is of two of the same thing, and a measurement is scaled by a
 bare number. A bare number is not the same thing as a length, so `10px + 5`
 is refused like `10px + 5deg`. Two units of one quantity -- `deg` and `rad`,
 `ms` and `s` -- convert: the right side is converted to the left side's unit,
-so a sum, a difference or a comparison is in the unit written first, and
-`min`, `max`, `clamp` and `lerp` are in the unit of their first measured
-argument.
+so a sum, a difference or a comparison is in the unit written first. A
+function is held to the same rule: what `min`, `max` and `clamp` compare, and
+the two ends `lerp` blends between, are one quantity, in the first
+argument's unit, and `lerp`'s fraction is a bare number. `min(10px, 5deg)`
+and `max(4px, 1)` are refused as `10px + 5deg` and `10px + 5` are.
 
 | expression | result |
 | --- | --- |
@@ -324,9 +326,9 @@ The list is closed, and every function but `format` is arity-checked.
 
 | function | gives |
 | --- | --- |
-| `lerp(a, b, t)` | `a + (b - a) * t` |
-| `clamp(v, lo, hi)` | `v` held between the bounds, given in either order |
-| `min(a, b)`, `max(a, b)` | |
+| `lerp(a, b, t)` | `a + (b - a) * t`; `a` and `b` one quantity, `t` a bare number |
+| `clamp(v, lo, hi)` | `v` held between the bounds, given in either order; all three one quantity |
+| `min(a, b)`, `max(a, b)` | both one quantity |
 | `abs(v)`, `floor(v)`, `round(v)` | |
 | `sin(angle)`, `cos(angle)` | a bare number; the argument must be an angle |
 | `sqrt(v)` | a bare number |

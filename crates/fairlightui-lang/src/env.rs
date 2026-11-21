@@ -315,6 +315,34 @@ pub const FUNCTIONS: &[&str] = &[
     "fill", "fixed", "signed",
 ];
 
+/// How many leading arguments of a function must be one quantity, and which
+/// argument, if any, is a bare fraction.
+///
+/// `min`, `max` and `clamp` compare what they are given, and `lerp` blends
+/// between its first two by its third, so `min(10px, 5deg)` is refused as
+/// `10px + 5deg` is. `check::call` and `call` both read this.
+pub fn measured_args(name: &str) -> (usize, Option<usize>) {
+    match name {
+        "min" | "max" | "clamp" => (usize::MAX, None),
+        "lerp" => (2, Some(2)),
+        _ => (0, None),
+    }
+}
+
+/// What a function says when two of its measured arguments disagree.
+pub fn mixed_args(name: &str, first: Unit, other: Unit) -> String {
+    format!(
+        "`{name}`'s arguments are {} and {}, which are not the same quantity",
+        first.quantity(),
+        other.quantity()
+    )
+}
+
+/// What `lerp` says when its fraction is not a bare number.
+pub fn measured_fraction(name: &str, unit: Unit) -> String {
+    format!("`{name}`'s fraction is a bare number, and this is {}", unit.quantity())
+}
+
 pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
     match &e.kind {
         ExprKind::Num(v, u) => Ok(Value::Num(*v, *u)),
@@ -668,14 +696,21 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
     }
     // A function that picks or blends between numbers gives back what they
     // were measured in: `lerp(-180deg, 180deg, t)` is an angle, and the rig
-    // that reads it says so. The two that are not measurements say so below.
-    let unit = vs
-        .iter()
-        .find_map(|v| match v {
-            Value::Num(_, u) if *u != Unit::None => Some(*u),
-            _ => None,
-        })
-        .unwrap_or(Unit::None);
+    // that reads it says so. The one that is not a measurement says so below.
+    let unit = match vs.first() {
+        Some(Value::Num(_, u)) => *u,
+        _ => Unit::None,
+    };
+    let (measured, fraction) = measured_args(name);
+    for (i, (a, v)) in args.iter().zip(&vs).enumerate() {
+        let Value::Num(_, u) = *v else { continue };
+        if i < measured && i > 0 && u != unit && !(u != Unit::None && unit != Unit::None && u.same_quantity(unit)) {
+            return Err(Diag::new(a.span, mixed_args(name, unit, u)));
+        }
+        if fraction == Some(i) && u != Unit::None {
+            return Err(Diag::new(a.span, measured_fraction(name, u)));
+        }
+    }
     // An argument in another unit of the same quantity is converted to that
     // one, as an operator's right side is: `min(90deg, 1rad)` is in degrees.
     let n: Vec<f32> = args
@@ -776,6 +811,18 @@ mod tests {
         assert_eq!(err("10px + 5").message, "a length and a bare number are not the same quantity");
         assert_eq!(err("5 - 10px").message, "a bare number and a length are not the same quantity");
         assert!(matches!(ev("10px * 2"), Value::Num(v, Unit::Px) if v == 20.0));
+    }
+
+    #[test]
+    fn a_function_compares_one_quantity_as_an_operator_does() {
+        assert_eq!(err("min(10px, 5deg)").message, "`min`'s arguments are a length and an angle, which are not the same quantity");
+        assert_eq!(err("max(4px, 1)").message, "`max`'s arguments are a length and a bare number, which are not the same quantity");
+        assert!(err("clamp(3px, 0px, 1rad)").message.contains("a length and an angle"));
+        assert!(err("lerp(0, 8px, 0.5)").message.contains("a bare number and a length"));
+        assert_eq!(err("lerp(0px, 8px, 2px)").message, "`lerp`'s fraction is a bare number, and this is a length");
+        assert!(matches!(ev("min(90deg, 1rad)"), Value::Num(v, Unit::Deg) if (v - 57.29578).abs() < 1e-3));
+        assert!(matches!(ev("lerp(0px, 8px, 0.5)"), Value::Num(v, Unit::Px) if v == 4.0));
+        assert!(matches!(ev("clamp(2, 0, 1)"), Value::Num(v, Unit::None) if v == 1.0));
     }
 
     #[test]

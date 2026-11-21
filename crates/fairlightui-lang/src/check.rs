@@ -37,7 +37,7 @@
 
 use crate::ast::{self, Expr, ExprKind, Item};
 use crate::diag::{Diag, Span};
-use crate::env::FUNCTIONS;
+use crate::env::{FUNCTIONS, measured_args, measured_fraction, mixed_args};
 use crate::schema::{self, PropSpec, Want};
 use crate::unit::Unit;
 
@@ -342,18 +342,47 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
         // The rest hand back what went in, measured the same way, which is
         // what `lerp(-180deg, 180deg, t)` being an angle depends on.
         _ => {
+            let (measured, fraction) = measured_args(name);
+            let first = match tys.first() {
+                Some(Ty::Num(UnitOf::Known(u))) => Some(*u),
+                _ => None,
+            };
+            let mut mixed = false;
+            for (i, (a, t)) in args.iter().zip(&tys).enumerate() {
+                let Ty::Num(UnitOf::Known(u)) = *t else { continue };
+                if i > 0
+                    && i < measured
+                    && let Some(p) = first
+                    && u != p
+                    && !(u != Unit::None && p != Unit::None && u.same_quantity(p))
+                {
+                    out.push(
+                        Diag::new(a.span, mixed_args(name, p, u))
+                            .about(u.quantity())
+                            .and(args[0].span, p.quantity())
+                            .note(format!("`{name}` needs what it compares measured the same way")),
+                    );
+                    mixed = true;
+                }
+                if fraction == Some(i) && u != Unit::None {
+                    out.push(
+                        Diag::new(a.span, measured_fraction(name, u))
+                            .about(u.quantity())
+                            .note("a fraction is 0 at the first end and 1 at the second"),
+                    );
+                    mixed = true;
+                }
+            }
             // An argument that is not a number leaves the result's unit
             // undecidable: asserting "bare number" there is the one place this
             // pass would report something it does not know, and it did.
-            if tys.iter().any(|t| !matches!(t, Ty::Num(_))) {
+            if mixed || tys.iter().any(|t| !matches!(t, Ty::Num(_))) {
                 return Ty::Num(UnitOf::Unknown);
             }
-            let unit = tys.iter().find_map(|t| match t {
-                Ty::Num(UnitOf::Known(u)) if *u != Unit::None => Some(UnitOf::Known(*u)),
-                Ty::Num(UnitOf::Unknown) => Some(UnitOf::Unknown),
-                _ => None,
-            });
-            Ty::Num(unit.unwrap_or(UnitOf::Known(Unit::None)))
+            match tys.first() {
+                Some(Ty::Num(u)) => Ty::Num(*u),
+                _ => Ty::Num(UnitOf::Unknown),
+            }
         }
     }
 }
@@ -1429,5 +1458,18 @@ mod tests {
         assert!(out.contains("a spring's time is a time, and this is a bare number"), "{out}");
         let out = said_once("scene { size = (10px, 10px)\n  text { content = \"{sin(1)}\" } }\n");
         assert!(out.contains("`sin`'s argument is an angle, and this is a bare number"), "{out}");
+    }
+
+    /// What `min`, `max`, `clamp` and `lerp` compare or blend between is one
+    /// quantity, as a sum's two sides are, and is complained of once.
+    #[test]
+    fn a_function_of_two_quantities_is_refused_once() {
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = min(10px, 5deg); h = 4px } }\n");
+        assert!(out.contains("`min`'s arguments are a length and an angle, which are not the same quantity"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = max(4px, 1); h = 4px } }\n");
+        assert!(out.contains("a length and a bare number"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = lerp(0px, 8px, 2px); h = 4px } }\n");
+        assert!(out.contains("`lerp`'s fraction is a bare number, and this is a length"), "{out}");
+        assert!(said("scene { size = (10px, 10px)\n  stack { w = lerp(0px, 8px, 0.5); h = clamp(4px, 0px, 1px) } }\n").is_empty());
     }
 }

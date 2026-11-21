@@ -438,6 +438,7 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 | `(i + 1) / 4` | a bare number |
 | `180deg - 1rad` | about `122.7deg`: one quantity, in the left side's unit |
 | `10px + 5deg`, `50pct + 10px`, `10px + 5` | refused: not the same quantity |
+| `min(10px, 5deg)`, `max(4px, 1)`, `lerp(0px, 8px, 2px)` | refused: a function compares and blends one quantity, by a bare fraction |
 | `10px * 2px`, `20px / 4deg`, `2 / 10px` | refused: not a quantity |
 | `#4fc3f7 * 6` | a colour six times as bright: how a light is written from a hue |
 | `theme.accent * 0.35` | the finish with its emission scaled, its paint untouched |
@@ -465,9 +466,9 @@ The list is closed, and every call is arity-checked:
 
 | function | gives |
 | --- | --- |
-| `lerp(a, b, f)` | `a + (b - a) * f`, in `a`'s unit |
-| `clamp(v, lo, hi)` | `v` held between the two |
-| `min(a, b)`, `max(a, b)` | |
+| `lerp(a, b, f)` | `a + (b - a) * f`, in `a`'s unit; `f` is a bare number |
+| `clamp(v, lo, hi)` | `v` held between the two, all three one quantity |
+| `min(a, b)`, `max(a, b)` | both one quantity |
 | `abs(x)`, `floor(x)`, `round(x)` | in `x`'s unit |
 | `sqrt(x)` | a bare number |
 | `sin(a)`, `cos(a)` | a bare number; `a` must be an angle, so `sin(t * 0.6rad)` |
