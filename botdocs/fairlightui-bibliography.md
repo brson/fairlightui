@@ -11,16 +11,16 @@ against the code in a report.
 
 **Contents**
 
-- [GPU rendering / rasterization](#user-content-gpu-rendering--rasterization)
-- [Text rendering](#user-content-text-rendering)
-- [Layout: incrementality, parallelism, constraints, verification](#user-content-layout-incrementality-parallelism-constraints-verification)
-- [Reactive / declarative architecture](#user-content-reactive--declarative-architecture)
-- [Toolkit / framework architecture](#user-content-toolkit--framework-architecture)
-- [Browser engines](#user-content-browser-engines)
-- [Performance, energy, latency](#user-content-performance-energy-latency)
-- [Accessibility](#user-content-accessibility)
-- [GUI semantics / automation / testing](#user-content-gui-semantics--automation--testing)
-- [Known gaps](#user-content-known-gaps)
+- [GPU rendering / rasterization](#gpu-rendering--rasterization)
+- [Text rendering](#text-rendering)
+- [Layout: incrementality, parallelism, constraints, verification](#layout-incrementality-parallelism-constraints-verification)
+- [Reactive / declarative architecture](#reactive--declarative-architecture)
+- [Toolkit / framework architecture](#toolkit--framework-architecture)
+- [Browser engines](#browser-engines)
+- [Performance, energy, latency](#performance-energy-latency)
+- [Accessibility](#accessibility)
+- [GUI semantics / automation / testing](#gui-semantics--automation--testing)
+- [Known gaps](#known-gaps)
 
 ---
 

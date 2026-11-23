@@ -26,16 +26,16 @@ accessibility. Scrolling exists only as an interaction on a control.
 
 **Contents**
 
-- [1. The ownership case](#user-content-1-the-ownership-case)
-  - [Licensing](#user-content-licensing)
-  - [API policy](#user-content-api-policy)
-- [2. The surface we'd have to own, measured](#user-content-2-the-surface-wed-have-to-own-measured)
-- [3. Architecture](#user-content-3-architecture)
-  - [Reactivity: none](#user-content-reactivity-none)
-- [4. Dependencies](#user-content-4-dependencies)
-- [5. The authoring win](#user-content-5-the-authoring-win)
-- [6. Risks that ownership does not remove](#user-content-6-risks-that-ownership-does-not-remove)
-- [Sources](#user-content-sources)
+- [1. The ownership case](#1-the-ownership-case)
+  - [Licensing](#licensing)
+  - [API policy](#api-policy)
+- [2. The surface we'd have to own, measured](#2-the-surface-wed-have-to-own-measured)
+- [3. Architecture](#3-architecture)
+  - [Reactivity: none](#reactivity-none)
+- [4. Dependencies](#4-dependencies)
+- [5. The authoring win](#5-the-authoring-win)
+- [6. Risks that ownership does not remove](#6-risks-that-ownership-does-not-remove)
+- [Sources](#sources)
 
 ## 1. The ownership case
 

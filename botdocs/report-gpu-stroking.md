@@ -44,12 +44,12 @@ pin it.
 
 **Contents**
 
-- [The failure mode, measured](#user-content-the-failure-mode-measured)
-- [What the papers do, and why neither fits](#user-content-what-the-papers-do-and-why-neither-fits)
-  - [Why a distance query bands better than a winding query](#user-content-why-a-distance-query-bands-better-than-a-winding-query)
-- [Columns, not paths, for waveform data](#user-content-columns-not-paths-for-waveform-data)
-- [What is still open](#user-content-what-is-still-open)
-- [Sources](#user-content-sources)
+- [The failure mode, measured](#the-failure-mode-measured)
+- [What the papers do, and why neither fits](#what-the-papers-do-and-why-neither-fits)
+  - [Why a distance query bands better than a winding query](#why-a-distance-query-bands-better-than-a-winding-query)
+- [Columns, not paths, for waveform data](#columns-not-paths-for-waveform-data)
+- [What is still open](#what-is-still-open)
+- [Sources](#sources)
 
 ## The failure mode, measured
 

@@ -119,7 +119,7 @@ the other way up.
 ## On the website
 
 A `fui-demo` block in the site's markdown is a live demo; see
-[the website](website.md#user-content-live-demos). The page's demos are
+[the website](website.md#live-demos). The page's demos are
 opened by `embed.js`, from `crates/fairlightui-web/demo/`, which `just web`
 copies next to the module: every `canvas[data-fui-demo]`, from the bundle its
 attribute names, in the scheme `data-fui-scheme` names.

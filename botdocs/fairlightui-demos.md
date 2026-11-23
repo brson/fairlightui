@@ -10,16 +10,16 @@ is the [primer](fairlightui-language-primer.md) and the
 
 **Contents**
 
-- [1. Five shapes of app](#user-content-1-five-shapes-of-app)
-- [2. The `App` trait](#user-content-2-the-app-trait)
-- [3. What the host does](#user-content-3-what-the-host-does)
-- [4. Hosting a document](#user-content-4-hosting-a-document)
-- [5. Controllers](#user-content-5-controllers)
-- [6. Testing without a window](#user-content-6-testing-without-a-window)
-- [7. Scene files](#user-content-7-scene-files)
-- [8. Plugin windows and web pages](#user-content-8-plugin-windows-and-web-pages)
-- [9. The examples in the tree](#user-content-9-the-examples-in-the-tree)
-- [10. Reference](#user-content-10-reference)
+- [1. Five shapes of app](#1-five-shapes-of-app)
+- [2. The `App` trait](#2-the-app-trait)
+- [3. What the host does](#3-what-the-host-does)
+- [4. Hosting a document](#4-hosting-a-document)
+- [5. Controllers](#5-controllers)
+- [6. Testing without a window](#6-testing-without-a-window)
+- [7. Scene files](#7-scene-files)
+- [8. Plugin windows and web pages](#8-plugin-windows-and-web-pages)
+- [9. The examples in the tree](#9-the-examples-in-the-tree)
+- [10. Reference](#10-reference)
 
 ---
 
@@ -130,7 +130,7 @@ takes arguments already parsed, for a binary that looks at them first, as
 `fairlightui-view` looks at `Args::scene`. Call either before starting a
 thread of your own: on WSL it sets an environment variable to reach the GPU.
 
-**It gives you:** every flag in the [reference](#user-content-10-reference);
+**It gives you:** every flag in the [reference](#10-reference);
 a window at the scene's natural size times `--zoom`; scaling and letterboxing
 on resize, or with `--inspector` the sidebar and a zoom that is a control;
 hit-testing that undoes the fit before routing; glyphs placed at the size

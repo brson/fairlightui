@@ -26,10 +26,12 @@ set per doc set in `docs.rs`. Every link is
 checked, and a broken one fails the build. Published paths must be
 lowercase.
 
-Heading ids carry GitHub's `user-content-` prefix, so a link to a heading is
-written `#user-content-<slug>`, as the long botdocs' contents lists are; a
-bare `#<slug>` works on GitHub but fails the build here. The checker catches a
-contents entry whose heading was renamed, but not a heading missing from one.
+Heading ids are bare slugs, so a link to a heading is written `#<slug>`, as
+the long botdocs' contents lists are. GitHub prefixes its ids with
+`user-content-` but resolves bare fragments with script, so the same link
+works on both; a `#user-content-<slug>` link fails the build here. The checker
+catches a contents entry whose heading was renamed, but not a heading missing
+from one.
 
 ## Posts
 

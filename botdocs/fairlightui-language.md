@@ -25,45 +25,45 @@ see [running the viewer](running-the-viewer.md).
 
 **Contents**
 
-- [What it is, and why it can be small](#user-content-what-it-is-and-why-it-can-be-small)
-- [Syntax](#user-content-syntax)
-  - [Grammar](#user-content-grammar)
-  - [Members and separators](#user-content-members-and-separators)
-  - [Lexical](#user-content-lexical)
-- [Values](#user-content-values)
-  - [Kinds](#user-content-kinds)
-  - [Units, and checked arithmetic](#user-content-units-and-checked-arithmetic)
-  - [Comparison and logic](#user-content-comparison-and-logic)
-  - [Names the language binds](#user-content-names-the-language-binds)
-  - [Functions](#user-content-functions)
-  - [Finishes](#user-content-finishes)
-- [Elements](#user-content-elements)
-  - [The seven built-ins](#user-content-the-seven-built-ins)
-  - [Common properties](#user-content-common-properties)
-  - [What each element reads](#user-content-what-each-element-reads)
-- [Top-level blocks](#user-content-top-level-blocks)
-  - [`lighting`](#user-content-lighting)
-  - [`materials`](#user-content-materials)
-  - [`palette`](#user-content-palette)
-  - [`theme`](#user-content-theme)
-  - [Schemes](#user-content-schemes)
-  - [The prelude](#user-content-the-prelude)
-  - [`model`](#user-content-model)
-  - [`scene`](#user-content-scene)
-- [Binding](#user-content-binding)
-- [`for`, `if` and `let`](#user-content-for-if-and-let)
-- [Components](#user-content-components)
-- [A complete document: the compressor](#user-content-a-complete-document-the-compressor)
-- [The interpreter](#user-content-the-interpreter)
-  - [Where it sits](#user-content-where-it-sits)
-  - [The element table](#user-content-the-element-table)
-  - [The check pass](#user-content-the-check-pass)
-  - [What a mistake costs](#user-content-what-a-mistake-costs)
-  - [The shape of a diagnostic](#user-content-the-shape-of-a-diagnostic)
-- [Hotloading](#user-content-hotloading)
-- [What a document gets for free](#user-content-what-a-document-gets-for-free)
-- [What is deliberately not in the language](#user-content-what-is-deliberately-not-in-the-language)
-- [Open questions](#user-content-open-questions)
+- [What it is, and why it can be small](#what-it-is-and-why-it-can-be-small)
+- [Syntax](#syntax)
+  - [Grammar](#grammar)
+  - [Members and separators](#members-and-separators)
+  - [Lexical](#lexical)
+- [Values](#values)
+  - [Kinds](#kinds)
+  - [Units, and checked arithmetic](#units-and-checked-arithmetic)
+  - [Comparison and logic](#comparison-and-logic)
+  - [Names the language binds](#names-the-language-binds)
+  - [Functions](#functions)
+  - [Finishes](#finishes)
+- [Elements](#elements)
+  - [The seven built-ins](#the-seven-built-ins)
+  - [Common properties](#common-properties)
+  - [What each element reads](#what-each-element-reads)
+- [Top-level blocks](#top-level-blocks)
+  - [`lighting`](#lighting)
+  - [`materials`](#materials)
+  - [`palette`](#palette)
+  - [`theme`](#theme)
+  - [Schemes](#schemes)
+  - [The prelude](#the-prelude)
+  - [`model`](#model)
+  - [`scene`](#scene)
+- [Binding](#binding)
+- [`for`, `if` and `let`](#for-if-and-let)
+- [Components](#components)
+- [A complete document: the compressor](#a-complete-document-the-compressor)
+- [The interpreter](#the-interpreter)
+  - [Where it sits](#where-it-sits)
+  - [The element table](#the-element-table)
+  - [The check pass](#the-check-pass)
+  - [What a mistake costs](#what-a-mistake-costs)
+  - [The shape of a diagnostic](#the-shape-of-a-diagnostic)
+- [Hotloading](#hotloading)
+- [What a document gets for free](#what-a-document-gets-for-free)
+- [What is deliberately not in the language](#what-is-deliberately-not-in-the-language)
+- [Open questions](#open-questions)
 
 ---
 
@@ -407,7 +407,7 @@ The physics -- what albedo, emission and the materials mean -- is the
 ### The seven built-ins
 
 There are seven built-in elements and no controls among them. The controls
-are components in `uilib/` (see [Components](#user-content-components)).
+are components in `uilib/` (see [Components](#components)).
 
 | element | what | adds |
 | --- | --- | --- |
@@ -894,7 +894,7 @@ state.
 
 What is drawn: a `stack` filling the viewport, whose `size`, in pixels, is
 required and is the size the host opens at. It reads only what a root can use
-(see [What each element reads](#user-content-what-each-element-reads)); the
+(see [What each element reads](#what-each-element-reads)); the
 rest is reported, since it has no siblings and is never routed to.
 
 ---
