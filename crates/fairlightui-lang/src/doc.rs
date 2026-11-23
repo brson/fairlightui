@@ -210,6 +210,12 @@ impl Document {
         Ok(doc)
     }
 
+    /// Whether a file this document was read from can change, which is
+    /// whether a host has any reason to watch [`files`](Self::files).
+    pub fn can_change(&self) -> bool {
+        self.source.can_change()
+    }
+
     /// Every file this document was read from, itself first, which is what a
     /// host watching for edits watches.
     pub fn files(&self) -> impl Iterator<Item = &str> {

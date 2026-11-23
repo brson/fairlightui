@@ -32,6 +32,10 @@ pub trait Files {
     /// itself, so a file that never says is never reloaded.
     fn modified(&self, path: &Path) -> Option<SystemTime>;
 
+    /// Whether a file can change after it is read, which is whether a host
+    /// has any reason to look.
+    fn can_change(&self) -> bool;
+
     /// Where the prelude is in these files.
     fn prelude(&self) -> PathBuf;
 }
@@ -50,6 +54,10 @@ impl Files for Disk {
 
     fn modified(&self, path: &Path) -> Option<SystemTime> {
         std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    }
+
+    fn can_change(&self) -> bool {
+        true
     }
 
     fn prelude(&self) -> PathBuf {
@@ -120,6 +128,10 @@ impl Files for Bundle {
 
     fn modified(&self, _path: &Path) -> Option<SystemTime> {
         None
+    }
+
+    fn can_change(&self) -> bool {
+        false
     }
 
     fn prelude(&self) -> PathBuf {

@@ -29,9 +29,14 @@ impl DocumentApp {
     /// The error is the diagnostic, rendered. A viewer prints it and exits;
     /// a plugin cannot exit the host it is loaded into, so it is a `Result`.
     pub fn open(path: impl Into<PathBuf>) -> Result<DocumentApp, String> {
-        let path = path.into();
-        let doc = Document::open(&path)?;
-        Ok(DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title: format!("fairlightui - {}", path.display()) })
+        Ok(DocumentApp::new(Document::open(path.into())?))
+    }
+
+    /// A document already read, from wherever it was read: a host with no
+    /// file system reads it from a [`Bundle`](fairlightui_lang::Bundle).
+    pub fn new(doc: Document) -> DocumentApp {
+        let title = format!("fairlightui - {}", doc.files().next().expect("a document is read from a file"));
+        DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title }
     }
 
     /// Reparse if a file the document was read from moved. A reload starts
@@ -72,11 +77,13 @@ pub fn check(path: &std::path::Path) -> Vec<String> {
 impl App for DocumentApp {
     /// Every refresh while the document reads `t`; otherwise only often
     /// enough to notice the file being saved, since nothing else about it
-    /// changes without input.
+    /// changes without input; and never, for files that cannot be saved.
     fn next_frame(&self, _t: f64) -> NextFrame {
-        match self.hosted.borrow().doc.reads_clock() {
-            true => NextFrame::Now,
-            false => NextFrame::After(crate::RELOAD_POLL),
+        let hosted = self.hosted.borrow();
+        match (hosted.doc.reads_clock(), hosted.doc.can_change()) {
+            (true, _) => NextFrame::Now,
+            (false, true) => NextFrame::After(crate::RELOAD_POLL),
+            (false, false) => NextFrame::Idle,
         }
     }
 
@@ -124,6 +131,24 @@ mod tests {
     /// What the app has to say, as text.
     fn heard(app: &DocumentApp) -> Vec<String> {
         app.notices().into_iter().map(|n| n.text().to_string()).collect()
+    }
+
+    /// A document from a bundle has nothing to watch, so it asks for no
+    /// frames until it reads the clock.
+    #[test]
+    fn a_bundled_document_waits_for_input() {
+        use fairlightui_lang::Bundle;
+        use std::rc::Rc;
+        let still = Document::parse_in(Rc::new(Bundle::new()), "still.fui", GOOD).unwrap();
+        let app = DocumentApp::new(still);
+        assert_eq!(app.title(), "fairlightui - still.fui");
+        assert_eq!(app.next_frame(0.0), NextFrame::Idle);
+
+        let ticking = "scene { size = (10px, 10px); stack { w = 4px + sin(t) * 1px } }";
+        let ticking = Document::parse_in(Rc::new(Bundle::new()), "ticking.fui", ticking).unwrap();
+        let app = DocumentApp::new(ticking);
+        app.scene(0.0, &mut FixedMetrics::default());
+        assert_eq!(app.next_frame(0.0), NextFrame::Now);
     }
 
     /// Write `src`, and stamp the file so its mtime is certainly different.
