@@ -20,6 +20,7 @@ use web_sys::{
 use web_time::Instant;
 
 use crate::input;
+use crate::schedule::{self, Ask};
 
 /// An app drawing into a canvas, until this is dropped.
 ///
@@ -235,36 +236,28 @@ impl<A: App + 'static> Host<A> {
     }
 
     /// See that a frame is drawn at `at`, unless one is already coming
-    /// sooner.
-    ///
-    /// One request is kept outstanding. An animation frame is the soonest
-    /// there is, so while one is coming nothing else is asked for: the frame
-    /// asks the app again when it is drawn, and the app's editor remembers the
-    /// earliest frame it asked for until one is built.
+    /// sooner; [`schedule::ask`] decides.
     fn redraw_at(&self, at: Instant) {
-        if self.raf.get().is_some() {
-            return;
-        }
         let now = Instant::now();
-        match at.checked_duration_since(now) {
-            Some(wait) if !wait.is_zero() => {
-                if self.timer.get().is_some_and(|(_, due)| due <= at) {
-                    return;
-                }
+        let timer = self.timer.get().map(|(_, due)| due);
+        match schedule::ask(at, now, self.raf.get().is_some(), timer) {
+            Ask::Nothing => {}
+            Ask::Frame => {
+                self.clear_timer();
+                let id = self.window.request_animation_frame(self.on_frame.as_ref().unchecked_ref()).expect("requestAnimationFrame");
+                self.raf.set(Some(id));
+            }
+            Ask::Timer => {
                 self.clear_timer();
                 // Rounded up, so it does not wake just before the frame is due
                 // and find nothing to build.
+                let wait = at.duration_since(now);
                 let ms = (wait.as_secs_f64() * 1000.0).ceil().min(f64::from(i32::MAX)) as i32;
                 let id = self
                     .window
                     .set_timeout_with_callback_and_timeout_and_arguments_0(self.on_timer.as_ref().unchecked_ref(), ms)
                     .expect("setTimeout");
                 self.timer.set(Some((id, at)));
-            }
-            _ => {
-                self.clear_timer();
-                let id = self.window.request_animation_frame(self.on_frame.as_ref().unchecked_ref()).expect("requestAnimationFrame");
-                self.raf.set(Some(id));
             }
         }
     }

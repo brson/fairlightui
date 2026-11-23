@@ -43,6 +43,7 @@
 //! readback behind `render_to_image` both do, and are not for the web.
 
 pub mod input;
+pub mod schedule;
 
 #[cfg(target_arch = "wasm32")]
 mod canvas;
