@@ -56,12 +56,17 @@ impl Drop for Running {
 /// letterboxed. Its `touch-action` is set to `none`, or a finger dragging a
 /// knob would scroll the page instead.
 ///
-/// The app is told the page's `prefers-color-scheme`, and told again when it
-/// changes.
+/// The app draws in `scheme`, or with `None` in the page's
+/// `prefers-color-scheme`, and is told again when that changes. A page whose
+/// own colours do not follow the reader's setting says which it is.
 ///
 /// Fails where the browser has no WebGPU, which is the error to show in place
 /// of the canvas.
-pub async fn start<A: App + 'static>(canvas: HtmlCanvasElement, app: A) -> Result<Running, String> {
+pub async fn start<A: App + 'static>(
+    canvas: HtmlCanvasElement,
+    app: A,
+    scheme: Option<Scheme>,
+) -> Result<Running, String> {
     static HOOK: Once = Once::new();
     HOOK.call_once(|| {
         std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&info.to_string().into())));
@@ -80,7 +85,7 @@ pub async fn start<A: App + 'static>(canvas: HtmlCanvasElement, app: A) -> Resul
     style.set_property("user-select", "none").map_err(|e| format!("style: {e:?}"))?;
 
     let mut editor = Editor::new(app);
-    editor.scheme(scheme_of(&dark));
+    editor.scheme(scheme.unwrap_or_else(|| scheme_of(&dark)));
 
     let host = Rc::new_cyclic(|me: &Weak<Host<A>>| Host {
         gpu: RefCell::new(gpu),
@@ -129,12 +134,14 @@ pub async fn start<A: App + 'static>(canvas: HtmlCanvasElement, app: A) -> Resul
             h.wheel(e.unchecked_ref());
         }
     })?);
-    let me = Rc::downgrade(&host);
-    listeners.push(Listener::new(dark.as_ref(), "change", false, move |e| {
-        if let Some(h) = me.upgrade() {
-            h.scheme(scheme_of(e.unchecked_ref()));
-        }
-    })?);
+    if scheme.is_none() {
+        let me = Rc::downgrade(&host);
+        listeners.push(Listener::new(dark.as_ref(), "change", false, move |e| {
+            if let Some(h) = me.upgrade() {
+                h.scheme(scheme_of(e.unchecked_ref()));
+            }
+        })?);
+    }
 
     let me = Rc::downgrade(&host);
     let on_resize = Closure::<dyn FnMut()>::new(move || {

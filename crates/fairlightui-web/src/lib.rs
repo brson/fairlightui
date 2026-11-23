@@ -17,6 +17,8 @@
 //!   "uilib/button.fui": "...",
 //!   "uilib/switch.fui": "...",
 //! }, "swatches/controls.fui");
+//! // Or always dark, on a page that is:
+//! // await openDocument(canvas, files, path, "dark");
 //! // ... and, to stop it:
 //! view.free();
 //! ```
@@ -59,7 +61,7 @@ mod js {
     use wasm_bindgen::prelude::*;
     use web_sys::HtmlCanvasElement;
 
-    use crate::Running;
+    use crate::{Running, Scheme};
 
     /// A document drawing into a canvas, until it is freed.
     #[wasm_bindgen]
@@ -68,7 +70,9 @@ mod js {
     }
 
     /// Open the document at `path` in `files`, an object from each file's
-    /// path to its text, and draw it into `canvas`.
+    /// path to its text, and draw it into `canvas`, in `scheme`, `"dark"` or
+    /// `"light"`, or when it is not given in the page's
+    /// `prefers-color-scheme`.
     ///
     /// Rejects with the diagnostic, rendered, when the document does not
     /// load, and with why when the browser cannot draw it.
@@ -77,7 +81,14 @@ mod js {
         canvas: HtmlCanvasElement,
         files: js_sys::Object,
         path: String,
+        scheme: Option<String>,
     ) -> Result<DocumentView, JsError> {
+        let scheme = match scheme.as_deref() {
+            None => None,
+            Some("dark") => Some(Scheme::Dark),
+            Some("light") => Some(Scheme::Light),
+            Some(other) => return Err(JsError::new(&format!("`{other}` is not a scheme: \"dark\" or \"light\""))),
+        };
         let mut bundle = Bundle::new();
         for entry in js_sys::Object::entries(&files).iter() {
             let entry: js_sys::Array = entry.unchecked_into();
@@ -86,7 +97,7 @@ mod js {
             bundle.insert(path, text);
         }
         let doc = Document::open_in(Rc::new(bundle), &path).map_err(|e| JsError::new(&e))?;
-        let running = crate::start(canvas, DocumentApp::new(doc)).await.map_err(|e| JsError::new(&e))?;
+        let running = crate::start(canvas, DocumentApp::new(doc), scheme).await.map_err(|e| JsError::new(&e))?;
         Ok(DocumentView { _running: running })
     }
 }
