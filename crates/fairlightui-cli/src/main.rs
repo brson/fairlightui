@@ -46,6 +46,9 @@ struct DocsCommand {
     /// Where to write the site, which is cleared first.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Where `just web` put the web module. Defaults to `target/web`.
+    #[arg(long)]
+    web: Option<PathBuf>,
 }
 
 impl Cli {
@@ -69,7 +72,8 @@ impl DocsCommand {
     fn run(&self) -> AnyResult<()> {
         let root = docs::repo_root()?;
         let out = self.out.clone().unwrap_or_else(|| root.join("target/www"));
-        docs::build(&root, &out)?;
+        let web = self.web.clone().unwrap_or_else(|| root.join("target/web"));
+        docs::build(&root, &out, &web)?;
         println!("site built in {}", out.display());
         Ok(())
     }

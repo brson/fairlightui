@@ -1,7 +1,7 @@
 # The website
 
 `just doc` builds the site into `target/www` (`--out DIR` elsewhere; the
-directory is cleared first) with
+directory is cleared first), and the web module its demos run on, with
 [megaspace-pipeliner](https://github.com/brson/megaspace-one/tree/master/crates/megaspace-pipeliner),
 as datalove's is. The generator is `fairlightui docs`, in
 `crates/fairlightui-cli/src/docs.rs`.
@@ -58,6 +58,39 @@ feeds their absolute URLs; it has to be the domain the site is deployed at.
 
 This site syndicates nothing in. To do so, set `PostsConfig::syndication` and run
 pipeliner's `sync` to snapshot the sources before building.
+
+## Live demos
+
+A fenced block of language `fui-demo` holding a document's path, from the
+repository root, is a live demo:
+
+````text
+```fui-demo
+swatches/library.fui
+```
+````
+
+After pipeliner has built the pages, the block becomes a canvas the
+[web host](web.md) draws the document into, and the page loads
+`web/embed.js`, once, which opens every canvas on it. Like highlighting, this
+is a rewrite of the built pages, so the feeds carry the block as written.
+[Live demos](live.md) is the page of them.
+
+Each demo's document is opened from disk while the site is built, and one
+that will not load fails the build. Its bundle -- every file it reads but the
+prelude, by path from the root -- is written to `web/demos/`, named for the
+document's path. A demo can show only a document that runs by itself: one
+whose controllers are Rust has none here.
+
+The module comes from `just web`'s output, `target/web` unless
+`fairlightui docs --web DIR` says otherwise, and is copied into `web/`; a
+build without it fails. The demos draw dark, `DEMO_SCHEME` in `docs.rs`,
+since the stylesheet is.
+
+The demos need the site served over HTTP, as `just doc-serve` does: a page
+opened as a file cannot load a module. A server that does not send `.wasm`
+as `application/wasm` still works, more slowly: the loader falls back from
+streaming compilation.
 
 ## Fonts and icons
 

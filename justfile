@@ -59,13 +59,19 @@ web:
     cargo build -p fairlightui-web --target wasm32-unknown-unknown --profile web
     rm -rf target/web
     wasm-bindgen --target web --no-typescript --out-dir target/web target/wasm32-unknown-unknown/web/fairlightui_web.wasm
-    cp crates/fairlightui-web/demo/index.html target/web/
+    cp crates/fairlightui-web/demo/index.html crates/fairlightui-web/demo/embed.js target/web/
     for f in uilib/*.fui swatches/*.fui; do jq -n --arg p "$f" --rawfile s "$f" '{($p): $s}'; done | jq -s add > target/web/files.json
 
 # `just web`, served at http://localhost:8000.
 web-serve: web
     python3 -m http.server -d target/web 8000
 
-# The website, from mandocs and botdocs, into target/www. See botdocs/website.md.
-doc:
-    cargo run -p fairlightui-cli -- docs
+# The website, from mandocs and botdocs, into target/www, with the web module
+# its live demos run on. See botdocs/website.md.
+doc: web
+    cargo run -p fairlightui-cli -- docs --web target/web
+
+# `just doc`, served at http://localhost:8000, which the demos need: a page
+# opened as a file cannot load a module.
+doc-serve: doc
+    python3 -m http.server -d target/www 8000

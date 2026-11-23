@@ -44,9 +44,12 @@ A canvas keeps the WebGPU context it was first configured with, so to show
 another document, replace the canvas rather than reopening into it; the demo
 page does.
 
-The scheme follows `prefers-color-scheme`, live. The wheel over a control
-that takes it is the control's, and the page does not scroll; anywhere else
-the page scrolls as usual.
+The scheme follows `prefers-color-scheme`, live. It can be fixed instead:
+`openDocument`'s fourth argument is `"dark"` or `"light"`, and `start`'s is
+`Some(scheme)`. The website's demos are dark, as the site is.
+
+The wheel over a control that takes it is the control's, and the page does
+not scroll; anywhere else the page scrolls as usual.
 
 A document from a bundle cannot change, so one that is standing still and
 does not read `t` asks for no frames at all.
@@ -78,13 +81,21 @@ and Tint refuses, and with it every pipeline. Native tests cannot catch that.
 Run this way, the swatches draw pixel for pixel what `fairlightui-view --png`
 draws on the same machine.
 
+## On the website
+
+A `fui-demo` block in the site's markdown is a live demo; see
+[the website](website.md#user-content-live-demos). The page's demos are
+opened by `embed.js`, from `crates/fairlightui-web/demo/`, which `just web`
+copies next to the module: every `canvas[data-fui-demo]`, from the bundle its
+attribute names, in the scheme `data-fui-scheme` names.
+
 ## Not done
 
-- **The website.** Nothing builds the module or a document's files into
-  `target/www`, and no page embeds one.
-- **Making a bundle from a document.** `files.json` is every swatch and
-  `uilib/` file, by glob. A page showing one document wants only what it
-  uses, which `Document::files` lists once it is opened from disk.
+- **The dev page's files.** `just web`'s `files.json` is every swatch and
+  `uilib/` file, by glob, where the website's bundles are each one
+  document's.
+- **Loading lazily.** A page with a demo downloads the module as it loads,
+  rather than when a demo scrolls into view.
 - **HDR.** A float canvas's extended range is gamma-encoded, not the linear
   light the renderer writes, so the web is SDR.
 - **Size.** No `wasm-opt`, and the fonts are compiled in rather than fetched.

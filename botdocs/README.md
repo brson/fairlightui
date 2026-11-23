@@ -6,6 +6,8 @@ The hand-written docs are in [mandocs](../mandocs/README.md).
 
 ## Learning the toolkit
 
+[Live demos](live.md): the toolkit drawing in your browser.
+
 Read in this order:
 
 1. [A `.fui` primer](fairlightui-language-primer.md) -- the language, from a first document to components

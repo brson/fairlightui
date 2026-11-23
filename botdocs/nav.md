@@ -10,3 +10,4 @@
 - [Progress](fairlightui-progress.md)
 - [Website](website.md)
 - [Web host](web.md)
+- [Live demos](live.md)

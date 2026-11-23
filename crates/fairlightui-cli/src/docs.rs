@@ -13,14 +13,21 @@
 //! - `fui` code blocks are highlighted after the build, by
 //!   [`fairlightui_lang::highlight`], since pipeliner has no hook for it.
 //!   Only the pages are; the feeds carry the code plain.
+//! - `fui-demo` code blocks become live demos after the build: a canvas the
+//!   web host draws the named document into, from a bundle of the files it
+//!   reads. The module is `just web`'s, copied in.
 
 use rmx::prelude::*;
 use rmx::regex::{Captures, Regex};
 use rmx::walkdir::WalkDir;
+use rmx::serde_json;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fairlightui_core::node::PathCmd;
+use fairlightui_lang::Document;
+use fairlightui_lang::files::prelude_path;
 use fairlightui_lang::highlight::highlight;
 use megaspace_pipeliner::{DocSet, PostsConfig, Site};
 
@@ -52,8 +59,18 @@ fn assets() -> Vec<(&'static str, &'static [u8])> {
     ]
 }
 
-/// Build the site from the repository at `root` into `output_dir`.
-pub fn build(root: &Path, output_dir: &Path) -> AnyResult<()> {
+/// The scheme the demos draw in. The stylesheet is dark whatever the
+/// reader's setting, so the demos are too, rather than light panels on a dark
+/// page.
+const DEMO_SCHEME: &str = "dark";
+
+/// What the site publishes of `just web`'s output, under `web/`: the module,
+/// its JavaScript, and the script that opens a page's demos.
+const WEB_MODULE: &[&str] = &["fairlightui_web.js", "fairlightui_web_bg.wasm", "embed.js"];
+
+/// Build the site from the repository at `root` into `output_dir`, with the
+/// web module from `web_dir`.
+pub fn build(root: &Path, output_dir: &Path, web_dir: &Path) -> AnyResult<()> {
     let mandocs_dir = root.join("mandocs");
     let botdocs_dir = root.join("botdocs");
     // Under `target/` so that it is ignored, and apart from the output, which
@@ -127,8 +144,98 @@ pub fn build(root: &Path, output_dir: &Path) -> AnyResult<()> {
     Site { output_dir, doc_sets: &doc_sets, deployed_with: &[] }.build()?;
 
     highlight_site(output_dir)?;
+    demo_site(root, output_dir, web_dir)?;
 
     Ok(())
+}
+
+/// Copy in the web module, and make every page's `fui-demo` blocks live.
+fn demo_site(root: &Path, out: &Path, web_dir: &Path) -> AnyResult<()> {
+    let web = out.join("web");
+    fs::create_dir_all(web.join("demos"))?;
+    for name in WEB_MODULE {
+        fs::copy(web_dir.join(name), web.join(name))
+            .with_context(|| format!("{}: no web module; `just web` builds it", web_dir.join(name).display()))?;
+    }
+
+    let mut bundled = Vec::new();
+    for entry in WalkDir::new(out) {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type().is_file() || path.extension().is_none_or(|e| e != "html") {
+            continue;
+        }
+        let depth = path.strip_prefix(out)?.components().count() - 1;
+        let html = fs::read_to_string(path)?;
+        let (live, demos) = demo_html(&html, &"../".repeat(depth));
+        if demos.is_empty() {
+            continue;
+        }
+        fs::write(path, live)?;
+        for doc in demos {
+            if !bundled.contains(&doc) {
+                let bundle = demo_bundle(root, &doc).with_context(|| format!("the demo of {doc}"))?;
+                fs::write(web.join("demos").join(demo_name(&doc)), bundle)?;
+                bundled.push(doc);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Replace a page's `fui-demo` blocks with canvases, and say which documents
+/// they show.
+///
+/// A block holds one path, from the repository root. `prefix` is the way
+/// from the page back up to the site's root. A page with a demo loads
+/// `embed.js`, once, which opens them.
+pub fn demo_html(html: &str, prefix: &str) -> (String, Vec<String>) {
+    static BLOCK: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"(?s)<pre><code class="language-fui-demo">(.*?)</code></pre>"#).expect("valid regex")
+    });
+    let mut demos = Vec::new();
+    let live = BLOCK.replace_all(html, |caps: &Captures| {
+        let doc = unescape_html(caps[1].trim());
+        let canvas = format!(
+            "<canvas class=\"fui-demo\" data-fui-demo=\"{prefix}web/demos/{}\" data-fui-scheme=\"{DEMO_SCHEME}\" \
+             style=\"display: block; width: 100%\"></canvas>",
+            escape_html(&demo_name(&doc)),
+        );
+        demos.push(doc);
+        canvas
+    });
+    if demos.is_empty() {
+        return (html.to_string(), demos);
+    }
+    let script = format!("<script type=\"module\" src=\"{prefix}web/embed.js\"></script>\n</body>");
+    (live.replacen("</body>", &script, 1), demos)
+}
+
+/// The bundle a demo's document is opened from: `{ path, files }`, every
+/// file it reads but the prelude, which the module has, by its path from the
+/// repository root.
+///
+/// Opened here, from disk, so a demo that will not load fails the build
+/// rather than the page.
+fn demo_bundle(root: &Path, doc: &str) -> AnyResult<String> {
+    let opened = Document::open(root.join(doc)).map_err(|e| A!("{e}"))?;
+    let prelude = fs::canonicalize(prelude_path())?;
+    let mut files = BTreeMap::new();
+    for file in opened.files() {
+        let file = fs::canonicalize(file)?;
+        if file == prelude {
+            continue;
+        }
+        let rel = file.strip_prefix(root).with_context(|| format!("{} is outside the repository", file.display()))?;
+        let rel = rel.to_str().context("a path that is not UTF-8")?.replace('\\', "/");
+        files.insert(rel, fs::read_to_string(&file)?);
+    }
+    Ok(serde_json::to_string(&serde_json::json!({ "path": doc, "files": files }))?)
+}
+
+/// The bundle's file name: the document's path, flattened.
+fn demo_name(doc: &str) -> String {
+    format!("{}.json", doc.trim_end_matches(".fui").replace('/', "-"))
 }
 
 /// Highlight the `fui` code blocks of every page under `dir`.
@@ -248,13 +355,50 @@ mod tests {
         assert!(svg.contains("d=\"M"), "{svg}");
     }
 
+    #[test]
+    fn a_demo_block_becomes_a_canvas_and_its_page_loads_the_module() {
+        let html = "<body><pre><code class=\"language-fui-demo\">swatches/library.fui\n</code></pre>\
+                    <pre><code class=\"language-fui\">scene {}</code></pre></body>";
+        let (live, demos) = demo_html(html, "../");
+        assert_eq!(demos, ["swatches/library.fui"]);
+        assert_eq!(
+            live,
+            "<body><canvas class=\"fui-demo\" data-fui-demo=\"../web/demos/swatches-library.json\" \
+             data-fui-scheme=\"dark\" style=\"display: block; width: 100%\"></canvas>\
+             <pre><code class=\"language-fui\">scene {}</code></pre>\
+             <script type=\"module\" src=\"../web/embed.js\"></script>\n</body>",
+        );
+        assert_eq!(demo_html("<body></body>", ""), ("<body></body>".to_string(), vec![]));
+    }
+
     /// The whole site builds, its links resolve, and its fonts are where the
     /// stylesheet looks for them.
     #[test]
     fn builds() {
         let root = repo_root().unwrap();
         let out = root.join("target/www-test");
-        build(&root, &out).unwrap();
+        // A stand-in for `just web`'s output, which a test does not build.
+        let web = root.join("target/www-test-web");
+        fs::create_dir_all(&web).unwrap();
+        for name in WEB_MODULE {
+            fs::write(web.join(name), name).unwrap();
+        }
+        build(&root, &out, &web).unwrap();
+        for name in WEB_MODULE {
+            assert!(out.join("web").join(name).exists(), "{name} is missing");
+        }
+
+        // The live demos page, its canvases, and their bundles: the document,
+        // and the components it uses, by their paths from the root.
+        let live = fs::read_to_string(out.join("bot/live.html")).unwrap();
+        assert!(live.contains("data-fui-demo=\"../web/demos/swatches-library.json\""), "{live}");
+        assert!(live.contains("src=\"../web/embed.js\""));
+        let bundle: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(out.join("web/demos/swatches-library.json")).unwrap()).unwrap();
+        assert_eq!(bundle["path"], "swatches/library.fui");
+        assert!(bundle["files"]["swatches/library.fui"].is_string());
+        assert!(bundle["files"]["uilib/knob.fui"].is_string());
+        assert!(bundle["files"].as_object().unwrap().keys().all(|k| !k.ends_with("prelude.fui")));
 
         assert!(out.join("index.html").exists());
         assert!(out.join("bot/index.html").exists());
