@@ -50,7 +50,7 @@ use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::geom::{Point, Rect};
-use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer};
+use fairlightui_gpu::{best_adapter, drawn_format, surface_choice, surface_view_formats, Frame, Magnify, Renderer};
 
 
 /// Print what `app` has to say, on stderr, because `--png` and `--dump`
@@ -887,6 +887,7 @@ mod window {
                 || next.color_space != self.config.color_space;
             if moved {
                 self.config.format = next.format;
+                self.config.view_formats = surface_view_formats(next.format);
                 self.config.color_space = next.color_space;
                 println!("surface: {:?} in {:?}", next.format, next.color_space);
             }
@@ -932,7 +933,10 @@ mod window {
                 return false;
             };
             stages.acquire += acquiring.elapsed();
-            let view = surface_tex.texture.create_view(&Default::default());
+            let format = drawn_format(self.config.format);
+            let view = surface_tex
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
             // Scale to the window, then build the atlas: glyphs are placed at
             // the size they are drawn, so zooming sharpens text rather than
             // magnifying it.
@@ -951,7 +955,7 @@ mod window {
                 gamma,
                 glyphs: atlas,
             };
-            self.renderer.render_magnified(&frame, place.size, place.magnify, &view, self.config.format);
+            self.renderer.render_magnified(&frame, place.size, place.magnify, &view, format);
             // The sidebar, over the top.
             if let Some((list, chrome, fit, glyphs)) = chrome {
                 let fitting = web_time::Instant::now();
@@ -969,7 +973,7 @@ mod window {
                     gamma,
                     glyphs: atlas,
                 };
-                self.renderer.render_over(&frame, &view, self.config.format, self.config.width, self.config.height);
+                self.renderer.render_over(&frame, &view, format, self.config.width, self.config.height);
             }
             self.renderer.queue.present(surface_tex);
             true
@@ -1476,7 +1480,7 @@ mod window {
                     .copied()
                     .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
                     .unwrap_or(caps.alpha_modes[0]),
-                view_formats: vec![],
+                view_formats: surface_view_formats(present.format),
             };
             surface.configure(&renderer.device, &config);
             self.state = Some(State {

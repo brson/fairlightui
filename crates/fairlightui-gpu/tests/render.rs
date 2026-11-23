@@ -349,6 +349,89 @@ fn a_float_surface_carries_the_same_picture_as_an_srgb_one() {
     });
 }
 
+/// A canvas is drawn through an `*Srgb` view of an 8-bit format, and shows
+/// the same picture as an `*Srgb` surface.
+///
+/// A browser offers no `*Srgb` canvas, so the web draws into `Bgra8Unorm` or
+/// `Rgba8Unorm` through a view that encodes on write. If the encode were lost
+/// on the way -- the view's format ignored, or the plain format drawn into --
+/// the picture would come out linear and visibly dark.
+#[test]
+fn a_canvas_drawn_through_an_srgb_view_matches_an_srgb_surface() {
+    gpu_test!(r, {
+        for hex in [0x4fc3f7u32, 0x101014, 0xc0c0c0] {
+            let scene = one_rect(Color::hex(hex), Relief::FLAT);
+            let srgb = shot(&mut r, &scene, OutputTransform::Sdr).pixel(W / 2, H / 2);
+            let canvas = centre_through_view(&mut r, &scene, wgpu::TextureFormat::Bgra8Unorm);
+            let canvas = [canvas[2], canvas[1], canvas[0], canvas[3]];
+            assert!(diff(srgb, canvas) <= 1, "{hex:#08x}: srgb surface {srgb:?}, canvas {canvas:?}");
+        }
+    });
+}
+
+/// The centre pixel's bytes, drawn into `format` as a surface would be: through
+/// `fairlightui_gpu::drawn_format`, listed in the texture's view formats.
+fn centre_through_view(r: &mut Renderer, list: &DisplayList, format: wgpu::TextureFormat) -> [u8; 4] {
+    let mats = materials();
+    let empty = Default::default();
+    let frame = Frame {
+        display: list,
+        materials: &mats,
+        lighting: RIG,
+        transform: OutputTransform::Sdr,
+        white_scale: 1.0,
+        gamma: OOTF_UNITY,
+        glyphs: &empty,
+    };
+    let drawn = fairlightui_gpu::drawn_format(format);
+    let view_formats = fairlightui_gpu::surface_view_formats(format);
+    let texture = r.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("canvas stand-in"),
+        size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &view_formats,
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor { format: Some(drawn), ..Default::default() });
+    r.render(&frame, &view, drawn, W, H);
+
+    let padded = (W * 4).div_ceil(256) * 256;
+    let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("canvas readback"),
+        size: u64::from(padded * H),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = r.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(H) },
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    r.queue.submit(Some(enc.finish()));
+
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |v| {
+        let _ = tx.send(v);
+    });
+    r.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
+    rx.recv().expect("map").expect("map");
+
+    let data = slice.get_mapped_range().expect("mapped range");
+    let at = (H / 2 * padded + W / 2 * 4) as usize;
+    let out = [data[at], data[at + 1], data[at + 2], data[at + 3]];
+    drop(data);
+    buffer.unmap();
+    out
+}
+
 /// The anchor is a plain multiply on the way out, and nothing else moves.
 ///
 /// This is what lifts diffuse white to the user's paper white on Windows,

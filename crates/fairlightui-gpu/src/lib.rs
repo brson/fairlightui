@@ -1538,6 +1538,11 @@ pub async fn best_adapter(
 /// the bandwidth of eight, and buys nothing on a display that cannot exceed its
 /// own white — so an SDR panel, or one whose owner passed `--sdr`, keeps the
 /// cheaper surface and the path this program has always taken.
+///
+/// A browser's canvas offers no `*Srgb` format at all, only the plain 8-bit
+/// ones, which can be drawn through an `*Srgb` view of themselves. So where no
+/// `*Srgb` format is offered, an 8-bit one with an `*Srgb` twin is chosen
+/// instead, and whatever is chosen is drawn into through [`drawn_format`].
 pub fn surface_choice(
     offered: &[wgpu::SurfaceFormatCapabilities],
     wide: bool,
@@ -1549,10 +1554,30 @@ pub fn surface_choice(
     if let Some(c) = extended.filter(|_| wide) {
         return Some((c.format, wgpu::SurfaceColorSpace::ExtendedSrgbLinear));
     }
+    let srgb = |c: &&wgpu::SurfaceFormatCapabilities| c.color_spaces.contains(wgpu::SurfaceColorSpaces::SRGB);
     offered
         .iter()
-        .find(|c| c.format.is_srgb() && c.color_spaces.contains(wgpu::SurfaceColorSpaces::SRGB))
+        .filter(srgb)
+        .find(|c| c.format.is_srgb())
+        .or_else(|| offered.iter().filter(srgb).find(|c| c.format.add_srgb_suffix().is_srgb()))
         .map(|c| (c.format, wgpu::SurfaceColorSpace::Srgb))
+}
+
+/// The format to draw into a surface configured with `format`.
+///
+/// The `*Srgb` twin where there is one, which is every format
+/// [`surface_choice`] returns in the sRGB colour space; otherwise `format`
+/// itself. A surface whose format differs from this has to list it in its
+/// `view_formats`, and its texture is viewed in it.
+pub fn drawn_format(format: wgpu::TextureFormat) -> wgpu::TextureFormat {
+    format.add_srgb_suffix()
+}
+
+/// The `view_formats` a surface configured with `format` needs to be drawn
+/// through [`drawn_format`].
+pub fn surface_view_formats(format: wgpu::TextureFormat) -> Vec<wgpu::TextureFormat> {
+    let drawn = drawn_format(format);
+    if drawn == format { vec![] } else { vec![drawn] }
 }
 
 impl Renderer {
@@ -3262,10 +3287,52 @@ mod tests {
     }
 
     /// Nothing presentable is a caller's problem, not a silently wrong gamma.
+    /// A float surface in sRGB would show linear values unencoded, and has no
+    /// `*Srgb` view to encode them through.
     #[test]
-    fn a_surface_with_no_srgb_format_chooses_nothing() {
-        let offered = [offer(wgpu::TextureFormat::Bgra8Unorm, wgpu::SurfaceColorSpaces::SRGB)];
+    fn a_surface_with_no_srgb_view_chooses_nothing() {
+        let offered = [
+            offer(wgpu::TextureFormat::Rgba16Float, wgpu::SurfaceColorSpaces::SRGB),
+            offer(wgpu::TextureFormat::Rgb10a2Unorm, wgpu::SurfaceColorSpaces::SRGB),
+        ];
         assert_eq!(surface_choice(&offered, true), None);
+    }
+
+    /// What wgpu's WebGPU backend advertises for a canvas, the preferred
+    /// format first: no `*Srgb` format, and on a float canvas the *encoded*
+    /// extended space, which is not the linear one this renderer writes.
+    #[test]
+    fn a_canvas_is_drawn_through_an_srgb_view() {
+        let canvas = wgpu::SurfaceColorSpaces::SRGB | wgpu::SurfaceColorSpaces::DISPLAY_P3;
+        let offered = [
+            offer(wgpu::TextureFormat::Bgra8Unorm, canvas),
+            offer(wgpu::TextureFormat::Rgba8Unorm, canvas),
+            offer(wgpu::TextureFormat::Rgba16Float, canvas | wgpu::SurfaceColorSpaces::EXTENDED_SRGB),
+        ];
+        for wide in [false, true] {
+            assert_eq!(
+                surface_choice(&offered, wide),
+                Some((wgpu::TextureFormat::Bgra8Unorm, wgpu::SurfaceColorSpace::Srgb))
+            );
+        }
+        assert_eq!(drawn_format(wgpu::TextureFormat::Bgra8Unorm), wgpu::TextureFormat::Bgra8UnormSrgb);
+        assert_eq!(surface_view_formats(wgpu::TextureFormat::Bgra8Unorm), [wgpu::TextureFormat::Bgra8UnormSrgb]);
+    }
+
+    /// Where an `*Srgb` format is offered it is taken as it always was, and
+    /// needs no second view format.
+    #[test]
+    fn an_srgb_format_is_preferred_to_its_view() {
+        let offered = [
+            offer(wgpu::TextureFormat::Bgra8Unorm, wgpu::SurfaceColorSpaces::SRGB),
+            offer(wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpaces::SRGB),
+        ];
+        assert_eq!(
+            surface_choice(&offered, false),
+            Some((wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::SurfaceColorSpace::Srgb))
+        );
+        assert!(surface_view_formats(wgpu::TextureFormat::Bgra8UnormSrgb).is_empty());
+        assert_eq!(drawn_format(wgpu::TextureFormat::Rgba16Float), wgpu::TextureFormat::Rgba16Float);
     }
 
     /// A display with no headroom, or `--sdr`, keeps the cheaper surface even

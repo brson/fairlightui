@@ -90,7 +90,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
 use fairlightui_core::output::OutputTransform;
-use fairlightui_gpu::{best_adapter, surface_choice, Frame, Renderer};
+use fairlightui_gpu::{best_adapter, drawn_format, surface_choice, surface_view_formats, Frame, Renderer};
 use fairlightui_host::Editor;
 
 pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
@@ -506,7 +506,7 @@ impl Gpu {
                     .copied()
                     .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
                     .unwrap_or(caps.alpha_modes[0]),
-                view_formats: vec![],
+                view_formats: surface_view_formats(format),
             };
             surface.configure(&renderer.device, &config);
 
@@ -733,7 +733,10 @@ impl<A: App + 'static> WindowHandler for Host<A> {
             self.redraw_at(Instant::now());
             return Ok(());
         };
-        let view = surface_tex.texture.create_view(&Default::default());
+        let format = drawn_format(gpu.config.format);
+        let view = surface_tex
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
 
         let (scene, pane) = editor.drawing();
         let scene = scene.expect("built above");
@@ -750,7 +753,7 @@ impl<A: App + 'static> WindowHandler for Host<A> {
             glyphs: pane.glyphs.update(&display),
         };
 
-        let (format, width, height) = (gpu.config.format, gpu.config.width, gpu.config.height);
+        let (width, height) = (gpu.config.width, gpu.config.height);
         gpu.renderer.render(&frame, &view, format, width, height);
         let moving = pane.animator.moving();
         drop(editor);
