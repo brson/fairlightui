@@ -20,7 +20,7 @@
 //! // Or always dark, on a page that is:
 //! // await openDocument(canvas, files, path, "dark");
 //! // ... and, to stop it:
-//! view.free();
+//! view.stop();
 //! ```
 //!
 //! The files are a [`Bundle`]: paths are relative to each other, and the
@@ -63,10 +63,33 @@ mod js {
 
     use crate::{Running, Scheme};
 
-    /// A document drawing into a canvas, until it is freed.
+    /// A document drawing into a canvas, until it is stopped.
+    ///
+    /// Not until it is freed: wasm-bindgen frees a handle the page no longer
+    /// holds whenever the collector gets to it, and a demo that stopped then
+    /// would stop at a moment no one chose. Firefox collected the website's
+    /// handles about ten seconds in, and every demo on the page froze.
     #[wasm_bindgen]
     pub struct DocumentView {
-        _running: Running,
+        running: Option<Running>,
+    }
+
+    #[wasm_bindgen]
+    impl DocumentView {
+        /// Stop drawing and listening. The canvas keeps the last frame.
+        pub fn stop(&mut self) {
+            self.running = None;
+        }
+    }
+
+    /// Freed or collected without being stopped, the document keeps
+    /// drawing, for the rest of the page's life.
+    impl Drop for DocumentView {
+        fn drop(&mut self) {
+            if let Some(running) = self.running.take() {
+                running.forget();
+            }
+        }
     }
 
     /// Open the document at `path` in `files`, an object from each file's
@@ -98,6 +121,6 @@ mod js {
         }
         let doc = Document::open_in(Rc::new(bundle), &path).map_err(|e| JsError::new(&e))?;
         let running = crate::start(canvas, DocumentApp::new(doc), scheme).await.map_err(|e| JsError::new(&e))?;
-        Ok(DocumentView { _running: running })
+        Ok(DocumentView { running: Some(running) })
     }
 }

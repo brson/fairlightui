@@ -9,9 +9,6 @@ import init, { openDocument } from "./fairlightui_web.js";
 
 const canvases = [...document.querySelectorAll("canvas[data-fui-demo]")];
 
-// Kept for the page's life: a view that is collected is freed, and stops.
-const views = [];
-
 function fail(canvas, text) {
   const note = document.createElement("pre");
   note.className = "fui-demo-error";
@@ -26,7 +23,9 @@ if (canvases.length > 0) {
   for (const canvas of canvases) {
     try {
       const bundle = await (await fetch(canvas.dataset.fuiDemo)).json();
-      views.push(await openDocument(canvas, bundle.files, bundle.path, canvas.dataset.fuiScheme));
+      // The view is not kept: a demo runs until it is stopped, and these
+      // never are.
+      await openDocument(canvas, bundle.files, bundle.path, canvas.dataset.fuiScheme);
     } catch (e) {
       fail(canvas, e.message ?? String(e));
     }

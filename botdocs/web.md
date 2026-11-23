@@ -34,8 +34,12 @@ const view = await openDocument(canvas, files, "swatches/controls.fui");
 it `use`s, by paths relative to each other; the prelude is built into the
 module. It rejects with the rendered diagnostic when the document does not
 load, and with a sentence when the browser has neither WebGPU nor WebGL2.
-`view.free()`
-stops it.
+`view.stop()` stops it.
+
+Only `stop` does. A view that is freed or collected keeps drawing: when it
+did not, Firefox collected the website's handles about ten seconds after the
+page loaded and every demo on it froze, where Chromium happened to keep
+them.
 
 The page sizes the canvas in CSS and the host draws it at that size times
 `devicePixelRatio`. The host sets the canvas's `aspect-ratio` to the scene's,
@@ -74,6 +78,13 @@ const browser = await chromium.launch({
 pages on `http://localhost`: `navigator.gpu` is only there in a secure
 context, which `about:blank` is not. Forward the page's console, since that
 is where WebGPU's validation errors go.
+
+Firefox is a different engine in every part that matters here -- its own
+JavaScript collector, its own WebGL, and WebGPU off on Linux -- and has found
+a bug Chromium did not. `npx playwright-core install firefox` fetches one
+into the same cache, and `firefox.launch({ headless: true })` from
+`playwright-core` runs it, drawing on WebGL2. Run a demo there for longer
+than a glance: what it found happened ten seconds in.
 
 This is worth doing for any shader change. Chromium compiles WGSL with Tint,
 which is stricter than naga, the compiler every native test uses: the first

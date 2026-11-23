@@ -28,7 +28,7 @@
 
   let view = null;
   async function open() {
-    view?.free();
+    view?.stop();
     view = null;
     // A canvas keeps the context it was first configured with, so each
     // document gets a fresh one.
