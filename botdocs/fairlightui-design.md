@@ -1088,6 +1088,12 @@ raw-window-handle 0.6, whose handle goes to wgpu's `create_surface` with no
 translation, and the toolkit owns its surface rather than drawing into
 someone else's framebuffer.
 
+The web host, `fairlightui-web`, is SDR on every browser. A canvas offers no
+`*Srgb` format, so it is drawn through an `*Srgb` view of an 8-bit one
+(`drawn_format`); and a float canvas's extended range is `ExtendedSrgb`,
+encoded, not the linear `ExtendedSrgbLinear` the output pass writes, so
+taking it would need an encode step this renderer does not have.
+
 ### 3A.4 Working space and encoding
 
 - **Colours are unbounded linear.** `Color` stores linear light; `Color::hex`
@@ -1204,7 +1210,7 @@ crates/
   fairlightui-gpu/       wgpu renderer: instanced geometry, G-buffer, deferred
                          lighting, bloom, output transforms, offscreen
                          readback, pass timing.
-  fairlightui-host/      what both hosts share, with no window library: the
+  fairlightui-host/      what every host shares, with no window library: the
                          App trait, the editor between input and a scene,
                          frame scheduling, the glyph atlas, document hosting
                          and reload.
@@ -1213,6 +1219,8 @@ crates/
                          the examples.
   fairlightui-baseview/  the plugin host: a wgpu surface on a baseview window
                          the plugin's host owns.
+  fairlightui-web/       the web host: WebGPU, or WebGL2, in a page's canvas;
+                         `openDocument` for the website's demos.
   fairlightui-test/      snapshot harness, UX audit.
   fairlightui-cli/       the `fairlightui` binary; `fairlightui docs` builds
                          the website.
@@ -1234,9 +1242,9 @@ Rules, cheap to keep and expensive to recover:
   reusable toolkit wants a modest footprint, and `rmx` is one crate but not a
   light one.
 - **Windowing stays outside the toolkit.** The toolkit consumes events and
-  produces a display list; it does not own a window or an event loop. The two
-  hosts, `fairlightui-view` and `fairlightui-baseview`, do, and share
-  everything but the window through `fairlightui-host`.
+  produces a display list; it does not own a window or an event loop. The
+  hosts, `fairlightui-view`, `fairlightui-baseview` and `fairlightui-web`, do,
+  and share everything but the window through `fairlightui-host`.
 - **`fairlightui-core` has no GPU dependency**, which is what makes snapshot
   testing trivial and keeps the renderer replaceable.
 

@@ -2,9 +2,10 @@
 //!
 //! A host is a window around an [`App`]. `fairlightui-view` owns its window
 //! and runs winit's event loop; `fairlightui-baseview` is handed a window by a
-//! plugin host and is driven by baseview's callbacks. What happens between an
-//! event arriving and a display list being drawn is the same in both, and it
-//! is here:
+//! plugin host and is driven by baseview's callbacks; `fairlightui-web` draws
+//! into a page's canvas and is driven by the browser's animation frames. What
+//! happens between an event arriving and a display list being drawn is the
+//! same in all three, and it is here:
 //!
 //! - [`App`], the application a host runs.
 //! - [`Editor`], which routes input to the app, applies the intents, and
@@ -131,9 +132,9 @@ pub trait App {
     /// host watching a file for edits costs a file's timestamp rather than a
     /// frame. The default is `true`.
     ///
-    /// Only the viewer asks. baseview draws a timed frame and an expose
-    /// through the same callback, so the plugin host cannot skip one without
-    /// risking the other, and builds whenever the time comes.
+    /// The viewer and the web host ask. baseview draws a timed frame and an
+    /// expose through the same callback, so the plugin host cannot skip one
+    /// without risking the other, and builds whenever the time comes.
     fn wake(&self) -> bool {
         true
     }

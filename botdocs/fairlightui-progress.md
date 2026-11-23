@@ -78,7 +78,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-gpu` | 5740 | 122 | the wgpu renderer and its one WGSL file |
 | `fairlightui-view` | 3700 | 156 | the window host, the viewer binary and its sidebar (`inspector.rs`, `sidebar.rs`, `inspector.fui`), the compressor fixture; examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
-| `fairlightui-host` | 1020 | 15 | what both hosts share: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
+| `fairlightui-host` | 1020 | 15 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-web` | 660 | 3 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
 | `fairlightui-io` | 430 | 12 | the scene file format, version 16 |
@@ -244,6 +244,7 @@ a viewer flag (`--gamma`), unity by default. Background is in
 | Windows | scRGB extended-linear surface when DXGI reports HDR active, anchored at SDR white | the viewer once, dragged onto an HDR display; nothing since the language took over the controls (see [cross-compiling to Windows](windows-cross.md)) |
 | macOS | EDR, from the potential and current headroom wgpu reports | never run |
 | Plugin window | SDR on every platform; asks the display nothing | Linux, in Bitwig |
+| Web page | SDR on every browser; WebGPU, or WebGL2 | Linux, in Chromium and Firefox |
 
 ### The plugin window
 
@@ -259,6 +260,14 @@ transition draws until it arrives, and host-side state wakes it with
 `Window::request_poll` or a `WindowWaker`. A `.fui` editor is a
 `DocumentApp` made on the window's thread with `open_with`, since a document
 is not `Send`, and its notices go to the plugin's log.
+
+### The web page
+
+`fairlightui-web` runs the same `App` through the same `Editor` in a page's
+canvas, with WebGPU where the browser can give an adapter and WebGL2 where it
+cannot, and the website's live demos are documents in it. It is SDR, has no
+keyboard (the toolkit has none yet), and builds a ~12 MB module, 3.6 MB
+gzipped, most of it fonts. See [the web host](web.md).
 
 Four faults found in Bitwig are fixed: the window is mapped,
 a lost swapchain is reconfigured, a host resize reaches the child, and the

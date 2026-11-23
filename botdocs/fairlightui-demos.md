@@ -17,7 +17,7 @@ is the [primer](fairlightui-language-primer.md) and the
 - [5. Controllers](#user-content-5-controllers)
 - [6. Testing without a window](#user-content-6-testing-without-a-window)
 - [7. Scene files](#user-content-7-scene-files)
-- [8. Plugin windows](#user-content-8-plugin-windows)
+- [8. Plugin windows and web pages](#user-content-8-plugin-windows-and-web-pages)
 - [9. The examples in the tree](#user-content-9-the-examples-in-the-tree)
 - [10. Reference](#user-content-10-reference)
 
@@ -45,8 +45,8 @@ it cannot compute.
 ## 2. The `App` trait
 
 Everything a window, a PNG or a dump needs from an application. The trait is
-`fairlightui_host::App`, and both hosts re-export it, as `fairlightui_view::App`
-and `fairlightui_baseview::App`:
+`fairlightui_host::App`, and every host re-exports it, as `fairlightui_view::App`,
+`fairlightui_baseview::App` and `fairlightui_web::App`:
 
 | method | default | what |
 | --- | --- | --- |
@@ -417,26 +417,27 @@ something that is not a Rust binary, or to inspect a dump.
 `cargo run -p fairlightui-io --example show scene.flui` prints its display
 list as text.
 
-## 8. Plugin windows
+## 8. Plugin windows and web pages
 
 `fairlightui-baseview` hosts the same apps in a window the program does not
-own: the child a CLAP host hands an editor. The two hosts share
-`fairlightui-host`, which has no window library: the `App` trait, the
-`Editor` that routes input to an app and builds its scene only when
-something it is built from changed, the scheduling of frames an app asks
-for, the animator and the glyph atlas. What differs is the window around it:
+own: the child a CLAP host hands an editor. `fairlightui-web` hosts them in
+a page's `<canvas>`. Every host shares `fairlightui-host`, which has no
+window library: the `App` trait, the `Editor` that routes input to an app
+and builds its scene only when something it is built from changed, the
+scheduling of frames an app asks for, the animator and the glyph atlas.
+What differs is the window around it:
 
-| | `fairlightui-view` | `fairlightui-baseview` |
-| --- | --- | --- |
-| window | owned, with winit's event loop | a child of `parent`, or its own, driven by baseview's callbacks |
-| a frame asked for by time | `ControlFlow::WaitUntil` | `request_redraw_after` |
-| `scheme` | the window system's, or `--scheme`, or the sidebar's | `Options::with_scheme`, dark by default: neither CLAP nor baseview reports one |
-| `title` | the window's | unused: `Options::with_title`, which a parented window does not show |
-| `wake` | asked, so a still document costs a file's timestamp | not asked: a timed frame and an expose arrive through the same callback |
-| `notices` | stderr; `--check` fails on a fault | `Options::with_log`, stderr by default |
-| graphics backends | all of them | the primary one only, since tearing down EGL broke the host's Wayland connection |
-| HDR | queried and followed | SDR always |
-| flags, sidebar, pan and zoom | yes | no |
+| | `fairlightui-view` | `fairlightui-baseview` | `fairlightui-web` |
+| --- | --- | --- | --- |
+| window | owned, with winit's event loop | a child of `parent`, or its own, driven by baseview's callbacks | a canvas the page owns, driven by animation frames |
+| a frame asked for by time | `ControlFlow::WaitUntil` | `request_redraw_after` | a timer, then an animation frame |
+| `scheme` | the window system's, or `--scheme`, or the sidebar's | `Options::with_scheme`, dark by default: neither CLAP nor baseview reports one | the page's `prefers-color-scheme`, or what the page fixes |
+| `title` | the window's | unused: `Options::with_title`, which a parented window does not show | unused |
+| `wake` | asked, so a still document costs a file's timestamp | not asked: a timed frame and an expose arrive through the same callback | asked |
+| `notices` | stderr; `--check` fails on a fault | `Options::with_log`, stderr by default | the browser's console |
+| graphics backends | all of them | the primary one only, since tearing down EGL broke the host's Wayland connection | WebGPU, or WebGL2 where there is none |
+| HDR | queried and followed | SDR always | SDR always |
+| flags, sidebar, pan and zoom | yes | no | no |
 
 ```rust
 let window = fairlightui_baseview::open(
@@ -470,6 +471,22 @@ safe.
 `just meter` opens it, `just meter --parented` nests it in another window as
 a DAW does, and `cargo run -p fairlightui-baseview --example png -- meter.png`
 renders it with no display.
+
+In a page, an app of your own is a module of your own, built for
+`wasm32-unknown-unknown`, that calls `start`:
+
+```rust
+let running = fairlightui_web::start(canvas, Editor, None).await?;
+running.forget();
+```
+
+`start` is async, since a browser hands out a GPU only through promises.
+The last argument fixes the scheme, or with `None` follows the page. The
+`Running` it returns stops the app when dropped; `forget` keeps it for the
+page's life. A document alone needs no Rust: `fairlightui-web`'s own module
+has `openDocument`, which is what the website's demos are. A document
+reaches a page as a `Bundle` of its files rather than a path, since a page
+has no file system to read its `use`s from. See [the web host](web.md).
 
 ## 9. The examples in the tree
 
@@ -523,7 +540,7 @@ for `--release`:
 
 | item | what |
 | --- | --- |
-| `fairlightui_host::App` | the trait (§2), re-exported by both hosts |
+| `fairlightui_host::App` | the trait (§2), re-exported by every host |
 | `fairlightui_host::{Editor, Pane}` | what a host runs an app through: input, building, scheduling, the animator and glyphs |
 | `fairlightui_view::run(app)` | parse this process's arguments and host `app` |
 | `fairlightui_view::run_with(args, app)` | the same, arguments already parsed |
@@ -533,6 +550,9 @@ for `--release`:
 | `fairlightui_view::caps()` | what `--caps` prints |
 | `fairlightui_view::SceneFile::open(path)` | an `App` that is a `.flui` |
 | `fairlightui_host::document::DocumentApp::open(path)` | an `App` that is a `.fui`, reloaded on save; the `document` feature, re-exported as `fairlightui_view::document` |
+| `fairlightui_host::document::DocumentApp::new(doc)` | the same, for a `Document` already read, from a `Bundle` or anywhere |
+| `fairlightui_web::start(canvas, app, scheme)` | host `app` in a canvas (§8) |
+| `fairlightui_lang::{Bundle, Disk, Files}` | where a document's files are read from |
 | `fairlightui_host::document::check(path)` | what `--check` says about a `.fui`, empty when fine |
 | `fairlightui_view::compressor` | the compressor document: `path`, `app`, `document`, `scene(t)`, `WIDTH`, `HEIGHT` |
 | `fairlightui_view::{Scene, Scheme, Notice, NextFrame}` | re-exported from io and core |

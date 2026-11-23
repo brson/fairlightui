@@ -40,7 +40,7 @@
 //! difference in every line that touches state rather than a flag.
 //!
 //! **No winit.** Pulling `fairlightui-view` in would put winit, its Wayland
-//! stack and its X11 stack inside every plugin binary. What the two hosts
+//! stack and its X11 stack inside every plugin binary. What the hosts
 //! share -- the [`App`] trait, and the [`Editor`] that routes input to an app
 //! and builds its scene -- is in `fairlightui-host`, which has no window
 //! library, and this crate is the window around it.
