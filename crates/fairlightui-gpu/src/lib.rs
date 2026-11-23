@@ -1595,14 +1595,17 @@ impl Renderer {
                 // Timestamps where the adapter has them, for `measure` to time
                 // each pass on the GPU; nothing else asks for any feature.
                 required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
-                // Downlevel feature limits, but the adapter's real resolution
-                // limits. The downlevel baseline caps textures at 2048, which
-                // is not a feature question but a size one: it would refuse to
-                // render a window merely for being wider than 2048 px, and a
-                // maximised window on any modern display is. `using_resolution`
-                // raises exactly the dimension limits and leaves the rest
-                // downlevel.
-                required_limits: wgpu::Limits::downlevel_defaults()
+                // WebGL2's limits, the lowest wgpu has, but the adapter's real
+                // resolution limits. Asked of every device and not only a
+                // browser's, so that a pipeline or pass that would not fit in
+                // WebGL2 fails the native tests rather than a web page.
+                //
+                // The baseline caps textures at 2048, which is not a feature
+                // question but a size one: it would refuse to render a window
+                // merely for being wider than 2048 px, and a maximised window
+                // on any modern display is. `using_resolution` raises exactly
+                // the dimension limits and leaves the rest at WebGL2's.
+                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
                     .using_resolution(adapter.limits()),
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: wgpu::MemoryHints::default(),
