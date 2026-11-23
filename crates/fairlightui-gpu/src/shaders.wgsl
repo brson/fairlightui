@@ -311,7 +311,6 @@ struct RectOut {
 
 // Unit quad, two triangles, expanded from the vertex index.
 fn quad_corner(i: u32) -> vec2<f32> {
-    let x = f32((i & 1u) ^ ((i >> 1u) & 1u) * 0u);
     switch i {
         case 0u: { return vec2<f32>(0.0, 0.0); }
         case 1u: { return vec2<f32>(1.0, 0.0); }
