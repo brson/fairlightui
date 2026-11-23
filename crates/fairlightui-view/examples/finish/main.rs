@@ -585,7 +585,7 @@ fn seed(doc: &mut Document) {
 }
 
 impl fairlightui_view::App for Editor {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         let mut hosted = self.hosted.borrow_mut();
         hosted.reload_if_changed(|old, new| {
             new.model.carry(&old.model);
@@ -681,7 +681,7 @@ mod tests {
     /// switches `presets` lists.
     const PRESETS_PAGE: usize = 5;
 
-    fn frame(e: &Editor) -> fairlightui_io::Scene {
+    fn frame(e: &Editor) -> fairlightui_core::scene::Scene {
         e.scene(0.0, &mut FixedMetrics::default())
     }
 
@@ -702,7 +702,7 @@ mod tests {
     }
 
     /// Every finish the frame draws with, borders and strokes included.
-    fn finishes(scene: &fairlightui_io::Scene) -> Vec<Finish> {
+    fn finishes(scene: &fairlightui_core::scene::Scene) -> Vec<Finish> {
         let mut out = Vec::new();
         for c in scene.display.cmds.iter() {
             match c {

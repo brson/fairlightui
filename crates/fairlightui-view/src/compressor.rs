@@ -39,7 +39,7 @@ pub fn document() -> Document {
 
 /// A frame of the compressor at time `t`, measured with `metrics`, which must
 /// be the font that renders it.
-pub fn scene_with(doc: &Document, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+pub fn scene_with(doc: &Document, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
     doc.scene(t, metrics).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -47,7 +47,7 @@ pub fn scene_with(doc: &Document, t: f64, metrics: &mut dyn TextMeasure) -> fair
 ///
 /// No fallback: the font is compiled in, so this lays out the same way on
 /// every machine and there is no branch where it does not.
-pub fn scene(t: f64) -> fairlightui_io::Scene {
+pub fn scene(t: f64) -> fairlightui_core::scene::Scene {
     scene_with(&document(), t, &mut fairlightui_text::bundled::shaper())
 }
 

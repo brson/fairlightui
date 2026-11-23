@@ -11,7 +11,6 @@ description = "What every fairlightui host shares: the App trait, and the editor
 [dependencies]
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-gpu = { path = "../fairlightui-gpu" }
-fairlightui-io = { path = "../fairlightui-io" }
 fairlightui-text = { path = "../fairlightui-text" }
 web-time = "1.1"
 # Optional so that an editor drawn in Rust does not carry a parser.

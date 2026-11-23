@@ -21,7 +21,7 @@ fn check(path: &str) -> i32 {
     let said = if path.ends_with(".fui") {
         fairlightui_view::document::check(std::path::Path::new(path))
     } else {
-        fairlightui_io::read(path).err().map(|e| format!("{path}: {e}\n")).into_iter().collect()
+        fairlightui_view::scenefile::read(path).err().map(|e| format!("{path}: {e}\n")).into_iter().collect()
     };
     for s in &said {
         eprint!("{s}");

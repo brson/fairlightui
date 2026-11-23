@@ -26,8 +26,8 @@ fn renderer() -> Option<Renderer> {
 #[test]
 fn a_dumped_scene_renders_identically_to_the_original() {
     let original = compressor::scene(0.0);
-    let bytes = fairlightui_io::to_bytes(&original).expect("encode");
-    let decoded = fairlightui_io::from_bytes(&bytes).expect("decode");
+    let bytes = fairlightui_view::scenefile::to_bytes(&original).expect("encode");
+    let decoded = fairlightui_view::scenefile::from_bytes(&bytes).expect("decode");
 
     assert_eq!(original.display.len(), decoded.display.len(), "the file lost commands");
     assert_eq!(
@@ -40,7 +40,7 @@ fn a_dumped_scene_renders_identically_to_the_original() {
         eprintln!("no graphics adapter; comparing the scenes only");
         return;
     };
-    let mut shoot = |s: &fairlightui_io::Scene| {
+    let mut shoot = |s: &fairlightui_core::scene::Scene| {
         r.render_to_image(
             &Frame {
                 display: &s.display,

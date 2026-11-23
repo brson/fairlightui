@@ -1256,8 +1256,8 @@ components and `tests/uilib.rs` snapshots the library.
 
 ### Where it sits
 
-`fairlightui-lang` depends on `fairlightui-core`, `fairlightui-icons` and
-`fairlightui-io` (for `Scene`); `fairlightui-view` depends on it. It carries no
+`fairlightui-lang` depends on `fairlightui-core` and `fairlightui-icons`;
+the hosts depend on it. It carries no
 document-format dependency: expressions are the core of the language, and
 every general-purpose format -- KDL, RON -- makes them second-class strings
 whose error offsets must be mapped back through the host format. What it uses

@@ -10,7 +10,6 @@ description = "fairlightui in a plugin window: a wgpu surface on baseview"
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-gpu = { path = "../fairlightui-gpu" }
 fairlightui-host = { path = "../fairlightui-host" }
-fairlightui-io = { path = "../fairlightui-io" }
 png = "0.18"
 # Deliberately without the `opengl` feature: wgpu has the window.
 baseview = "0.4.2"
@@ -25,5 +24,4 @@ wgpu = "30"
 fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
 fairlightui-text = { path = "../fairlightui-text" }
 fairlightui-lang = { path = "../fairlightui-lang" }
-fairlightui-io = { path = "../fairlightui-io" }
 png = "0.18"

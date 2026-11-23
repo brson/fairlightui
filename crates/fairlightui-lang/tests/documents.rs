@@ -33,7 +33,7 @@ fn open(name: &str) -> Document {
     Document::open(&path).unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn scene(doc: &Document, t: f64) -> fairlightui_io::Scene {
+fn scene(doc: &Document, t: f64) -> fairlightui_core::scene::Scene {
     let mut m = FixedMetrics::default();
     doc.scene(t, &mut m).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -126,7 +126,7 @@ fn the_meters_animate_while_the_controls_hold_still() {
     let b = scene(&doc, 1.0);
     assert_ne!(a.display.snapshot(), b.display.snapshot(), "nothing animates");
 
-    let knob_of = |s: &fairlightui_io::Scene| {
+    let knob_of = |s: &fairlightui_core::scene::Scene| {
         s.display
             .semantics
             .iter()
@@ -941,7 +941,7 @@ fn emoji_in_content_reach_the_display_list_whole() {
 }
 
 /// The one text command in a scene: its spec and its box.
-fn the_text(s: &fairlightui_io::Scene) -> (fairlightui_core::text::TextSpec, fairlightui_core::geom::Rect) {
+fn the_text(s: &fairlightui_core::scene::Scene) -> (fairlightui_core::text::TextSpec, fairlightui_core::geom::Rect) {
     s.display
         .cmds
         .iter()
@@ -1103,7 +1103,7 @@ fn a_column_of_swatches_is_as_wide_as_its_widest_label() {
 /// The backdrop is skipped, since it is the viewport by construction, and each
 /// rect is measured through the clips in force over it: a block deliberately
 /// larger than the box it is clipped to has not overflowed anything.
-fn reach(s: &fairlightui_io::Scene) -> (f32, f32) {
+fn reach(s: &fairlightui_core::scene::Scene) -> (f32, f32) {
     use fairlightui_core::display::Cmd;
     let mut clips: Vec<fairlightui_core::geom::Rect> = Vec::new();
     let mut out = (0.0f32, 0.0f32);
@@ -1357,7 +1357,7 @@ fn the_shading_row_switches_the_rig_the_showcase_declares() {
 }
 
 /// Whether the frame draws this exact string anywhere.
-fn said(s: &fairlightui_io::Scene, text: &str) -> bool {
+fn said(s: &fairlightui_core::scene::Scene, text: &str) -> bool {
     s.display.cmds.iter().any(|c| match c {
         fairlightui_core::display::Cmd::Text { spec, .. } => spec.text.as_str() == text,
         _ => false,

@@ -1313,7 +1313,6 @@ dependencies = [
  "fairlightui-core",
  "fairlightui-gpu",
  "fairlightui-host",
- "fairlightui-io",
  "fairlightui-lang",
  "fairlightui-text",
  "keyboard-types",
@@ -1362,7 +1361,6 @@ version = "0.1.0"
 dependencies = [
  "fairlightui-core",
  "fairlightui-gpu",
- "fairlightui-io",
  "fairlightui-lang",
  "fairlightui-text",
  "rustmax 0.0.13",
@@ -1377,22 +1375,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fairlightui-io"
-version = "0.1.0"
-dependencies = [
- "fairlightui-core",
- "postcard",
- "rustmax 0.0.13",
-]
-
-[[package]]
 name = "fairlightui-lang"
 version = "0.1.0"
 dependencies = [
  "bcts",
  "fairlightui-core",
  "fairlightui-icons",
- "fairlightui-io",
  "fairlightui-test",
  "rustmax 0.0.13",
  "salsa",
@@ -1423,11 +1411,11 @@ dependencies = [
  "fairlightui-gpu",
  "fairlightui-host",
  "fairlightui-icons",
- "fairlightui-io",
  "fairlightui-lang",
  "fairlightui-text",
  "png",
  "pollster",
+ "postcard",
  "rustmax 0.0.13",
  "web-time",
  "wgpu",

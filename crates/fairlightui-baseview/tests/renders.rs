@@ -34,7 +34,7 @@ struct Meter;
 impl fairlightui_baseview::App for Meter {
     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
 
-    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         common::meter_scene(LEVEL, metrics)
     }
 }

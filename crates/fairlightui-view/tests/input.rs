@@ -36,7 +36,7 @@ fn btn(i: usize) -> Id {
 }
 
 /// A frame of the document at time `t`.
-fn frame(doc: &Document, t: f64) -> fairlightui_io::Scene {
+fn frame(doc: &Document, t: f64) -> fairlightui_core::scene::Scene {
     compressor::scene_with(doc, t, &mut fairlightui_text::bundled::shaper())
 }
 
@@ -278,7 +278,7 @@ fn the_meters_still_animate_while_the_controls_hold_still() {
     let b = frame(&m, 1.0);
     assert_ne!(a.display.snapshot(), b.display.snapshot(), "nothing animates");
 
-    let knob_of = |s: &fairlightui_io::Scene| {
+    let knob_of = |s: &fairlightui_core::scene::Scene| {
         s.display
             .semantics
             .iter()

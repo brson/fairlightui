@@ -49,6 +49,7 @@ pub mod node;
 pub mod path;
 pub mod output;
 pub mod relief;
+pub mod scene;
 pub mod paint_kind;
 pub mod semantics;
 pub mod ui;
@@ -78,6 +79,7 @@ pub mod prelude {
     };
     pub use crate::material::{Material, MaterialId, MaterialTable};
     pub use crate::relief::{Axis, Profile, Relief};
+    pub use crate::scene::Scene;
     pub use crate::text::{
         Available, Face, FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign,
     };

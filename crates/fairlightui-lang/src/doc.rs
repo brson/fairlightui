@@ -742,7 +742,7 @@ impl Document {
     }
 
     /// Build one frame.
-    pub fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Result<fairlightui_io::Scene, String> {
+    pub fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Result<fairlightui_core::scene::Scene, String> {
         self.current.set(0);
         let scene = self.try_scene(t, metrics).map_err(|d| self.render(0, &d))?;
         // A frame that repaired something did not draw what was written, so
@@ -755,7 +755,7 @@ impl Document {
         &self,
         t: f64,
         metrics: &mut dyn TextMeasure,
-    ) -> Result<fairlightui_io::Scene, Diag> {
+    ) -> Result<fairlightui_core::scene::Scene, Diag> {
         self.bindings.borrow_mut().clear();
         self.instances.borrow_mut().clear();
 
@@ -806,7 +806,7 @@ impl Document {
         let solved = layout::solve(tree, Size::new(w, h), metrics);
         let list = display::flatten(tree, &solved);
         self.clock_read.set(env.clock_read.get());
-        Ok(fairlightui_io::Scene::new(list, self.materials.clone(), lighting))
+        Ok(fairlightui_core::scene::Scene::new(list, self.materials.clone(), lighting))
     }
 
     /// What a `for`'s `key` names one repetition as, refused if an earlier
@@ -1809,7 +1809,7 @@ pub use fairlightui_core::ui::Notice;
 /// host that writes into the model holds one itself.
 pub struct Hosted {
     pub doc: Document,
-    last: RefCell<Option<fairlightui_io::Scene>>,
+    last: RefCell<Option<fairlightui_core::scene::Scene>>,
     error: RefCell<Option<String>>,
     /// What makes a controller, by the component file it is for.
     factories: Vec<(PathBuf, Factory)>,
@@ -1991,7 +1991,7 @@ impl Hosted {
 
     /// The scene at `t`, or the last good one when this frame fails, which
     /// is then [`error`](Hosted::error) and said once in the notices.
-    pub fn frame(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    pub fn frame(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         // An instance drawn for the first time is drawn again once its
         // controller has written it, so nothing is ever seen at its defaults
         // -- and nothing is said about it either: the first pass complains
@@ -2015,7 +2015,7 @@ impl Hosted {
             Err(msg) => {
                 *self.error.borrow_mut() = Some(msg);
                 self.last.borrow().clone().unwrap_or_else(|| {
-                    fairlightui_io::Scene::new(
+                    fairlightui_core::scene::Scene::new(
                         Default::default(),
                         self.doc.materials().clone(),
                         *self.doc.lighting(),
@@ -2273,7 +2273,7 @@ mod tests {
         Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{src}\n{e}"))
     }
 
-    fn drawn(d: &Document) -> fairlightui_io::Scene {
+    fn drawn(d: &Document) -> fairlightui_core::scene::Scene {
         let mut m = FixedMetrics::default();
         d.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"))
     }

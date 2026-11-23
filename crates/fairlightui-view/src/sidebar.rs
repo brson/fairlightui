@@ -16,7 +16,7 @@ use fairlightui_core::geom::Size;
 use fairlightui_core::node::Id;
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
-use fairlightui_io::Scene;
+use fairlightui_core::scene::Scene;
 use fairlightui_lang::{Document, Scheme, Value};
 
 use fairlightui_core::lighting::Lighting;

@@ -13,7 +13,7 @@
 //! struct Mine { gain: f32 }
 //!
 //! impl fairlightui_view::App for Mine {
-//!     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+//!     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
 //!         # unimplemented!()
 //!         // build, layout::solve, display::flatten, Scene::new
 //!     }
@@ -37,6 +37,7 @@
 //! too.
 
 pub mod compressor;
+pub mod scenefile;
 pub mod inspector;
 pub mod sidebar;
 
@@ -432,7 +433,7 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
     if let Some(path) = &args.dump {
         let scene = app.scene(0.0, &mut metrics);
         spill(&app);
-        fairlightui_io::write(path, &scene).expect("write scene");
+        crate::scenefile::write(path, &scene).expect("write scene");
         println!(
             "wrote {path}: {} commands, {} materials",
             scene.display.len(),
@@ -519,7 +520,7 @@ impl SceneFile {
     /// Read `path` now, so a bad path fails before a window opens.
     pub fn open(path: impl AsRef<std::path::Path>) -> SceneFile {
         let path = path.as_ref().to_path_buf();
-        let scene = fairlightui_io::read(&path).unwrap_or_else(|e| {
+        let scene = crate::scenefile::read(&path).unwrap_or_else(|e| {
             eprintln!("{}: {e}", path.display());
             std::process::exit(1);
         });
@@ -540,7 +541,7 @@ impl App for SceneFile {
 
     fn scene(&self, _t: f64, _metrics: &mut dyn TextMeasure) -> Scene {
         self.stamp.set(modified(&self.path));
-        if let Ok(fresh) = fairlightui_io::read(&self.path) {
+        if let Ok(fresh) = crate::scenefile::read(&self.path) {
             *self.last.borrow_mut() = fresh;
         }
         self.last.borrow().clone()

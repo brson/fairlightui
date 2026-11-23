@@ -353,7 +353,7 @@ impl<A: App + 'static> Host<A> {
                 say(&notice);
             }
         }
-        let viewport = editor.scene().expect("built above").viewport;
+        let viewport = editor.scene().expect("built above").viewport();
         if viewport != self.viewport.get() {
             self.viewport.set(viewport);
             self.canvas

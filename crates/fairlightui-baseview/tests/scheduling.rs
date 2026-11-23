@@ -29,7 +29,7 @@ struct Counted {
 impl fairlightui_baseview::App for Counted {
     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
 
-    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         self.frames.fetch_add(1, Ordering::SeqCst);
         common::meter_scene(0.5, metrics)
     }
@@ -149,7 +149,7 @@ struct Sliding {
 impl fairlightui_baseview::App for Sliding {
     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
 
-    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         use fairlightui_core::prelude::*;
         use fairlightui_core::motion::{Motion, Spring};
         self.built.fetch_add(1, Ordering::SeqCst);
@@ -162,7 +162,7 @@ impl fairlightui_baseview::App for Sliding {
             );
         });
         let layout = layout::solve(tree, Size::new(200.0, 160.0), metrics);
-        fairlightui_io::Scene::new(display::flatten(tree, &layout), MaterialTable::new(), Lighting::STUDIO)
+        fairlightui_core::scene::Scene::new(display::flatten(tree, &layout), MaterialTable::new(), Lighting::STUDIO)
     }
 
     /// Only when something changed, and otherwise a slow heartbeat, so a host

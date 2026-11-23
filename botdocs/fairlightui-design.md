@@ -541,8 +541,8 @@ Consequences worth naming:
   rects is the damage region. Slint spends 33k lines
   (`partial_renderer.rs`) achieving this against a live property graph.
 - **Snapshot tests are trivial and GPU-free** (§6).
-- **A scene is a file.** `fairlightui-io` serializes a list with its
-  materials and rig (`.flui`), so producing a scene and rendering one are
+- **A scene is a file.** The viewer serializes a `Scene` -- a list with its
+  materials and rig -- as a `.flui`, so producing a scene and rendering one are
   separate programs, and the router can hit-test a file with no app code.
 
 ### 3.3 GPU passes
@@ -1167,7 +1167,7 @@ Small, single-purpose, permissive. No integrated vendor stack.
 | GPU | **wgpu** 30 | MIT/Apache-2.0 | §3A.3. |
 | Windowing | **winit** 0.30, **baseview** 0.4.2 | Apache-2.0/MIT | winit for the viewer, baseview for a plugin's editor; neither is the toolkit's (§5). |
 | Document | **bcts**, **salsa** | Apache-2.0/MIT | The `.fui` parser and its incremental database, in `fairlightui-lang`. |
-| Scene file | **postcard** | MIT/Apache-2.0 | `.flui`, in `fairlightui-io`. |
+| Scene file | **postcard** | MIT/Apache-2.0 | `.flui`, in `fairlightui-view`. |
 | Everything else | **rmx** (rustmax) | MIT/Apache-2.0 | serde, clap and the rest, through its re-exports (§5). |
 
 **Deferred: parley**, for bidi and `parley::editing`. Needed for text input,
@@ -1196,14 +1196,13 @@ per-primitive material metadata short of a fork.
 
 ```
 crates/
-  fairlightui-core/      Node, Finish, Relief, Semantics, build, taffy layout,
+  fairlightui-core/      Scene, Node, Finish, Relief, Semantics, build, taffy layout,
                          display list, fit, hit-test, interactions and Ui,
                          motion, lighting, output transforms, textures.
                          No GPU, no windowing, no font.
   fairlightui-text/      HarfRust shaping, line breaking, skrifa outlines for
                          Slug, the text cache, and the bundled faces (Roboto,
                          Roboto Mono, Twemoji).
-  fairlightui-io/        the scene file: display list, materials, rig.
   fairlightui-icons/     the Lucide icon set, as stroked paths.
   fairlightui-lang/      the .fui language: parser over bcts, schema, check
                          pass, evaluator, components, schemes, highlighter.
@@ -1215,7 +1214,7 @@ crates/
                          frame scheduling, the glyph atlas, document hosting
                          and reload.
   fairlightui-view/      the window host and the viewer binary on it:
-                         window, PNG output, scene dump, the sidebar (§3.7);
+                         window, PNG output, the .flui scene file, the sidebar (§3.7);
                          the examples.
   fairlightui-baseview/  the plugin host: a wgpu surface on a baseview window
                          the plugin's host owns.

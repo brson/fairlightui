@@ -39,7 +39,7 @@ use fairlightui_gpu::{Frame, Renderer, Target};
 use fairlightui_text::Shaper;
 
 pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
-pub use fairlightui_io::Scene;
+pub use fairlightui_core::scene::Scene;
 
 /// An application a host can run.
 ///

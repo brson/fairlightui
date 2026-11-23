@@ -10,7 +10,7 @@
 //! # use fairlightui_core::text::TextMeasure;
 //! struct Editor;
 //! impl fairlightui_baseview::App for Editor {
-//!     fn scene(&self, _t: f64, _m: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+//!     fn scene(&self, _t: f64, _m: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
 //!         # unimplemented!()
 //!     }
 //!     // One look, whatever the host's.
@@ -813,7 +813,7 @@ mod tests {
     fn an_app_that_is_not_send_opens(parent: &impl raw_window_handle::HasWindowHandle) {
         struct Local(std::rc::Rc<()>);
         impl App for Local {
-            fn scene(&self, _t: f64, _m: &mut dyn fairlightui_core::text::TextMeasure) -> fairlightui_io::Scene {
+            fn scene(&self, _t: f64, _m: &mut dyn fairlightui_core::text::TextMeasure) -> fairlightui_core::scene::Scene {
                 unimplemented!()
             }
             fn scheme(&mut self, _scheme: Scheme) {}

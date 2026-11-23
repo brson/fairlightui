@@ -107,7 +107,7 @@ impl Measure {
 }
 
 impl fairlightui_view::App for Typography {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         let mut hosted = self.hosted.borrow_mut();
         hosted.reload_if_changed(|old, new| {
             // The paragraph is the document's text, not a setting.

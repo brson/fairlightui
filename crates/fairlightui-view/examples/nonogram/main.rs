@@ -188,7 +188,7 @@ impl Nonogram {
 }
 
 impl fairlightui_view::App for Nonogram {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         let mut hosted = self.hosted.borrow_mut();
         // The game is the board controller's, which writes it into the new
         // model itself.

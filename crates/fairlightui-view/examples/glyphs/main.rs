@@ -175,7 +175,7 @@ impl Glyphs {
 }
 
 impl fairlightui_view::App for Glyphs {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         let mut hosted = self.hosted.borrow_mut();
         hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
         self.libraries.show(&mut hosted.doc.model);
@@ -227,7 +227,7 @@ mod tests {
         Glyphs::new(path(), |_| None)
     }
 
-    fn frame(g: &Glyphs) -> fairlightui_io::Scene {
+    fn frame(g: &Glyphs) -> fairlightui_core::scene::Scene {
         g.scene(0.0, &mut fairlightui_text::bundled::shaper())
     }
 

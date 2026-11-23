@@ -102,7 +102,7 @@ impl Showcase {
 }
 
 impl fairlightui_view::App for Showcase {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         let mut hosted = self.hosted.borrow_mut();
         hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
         signal(&mut hosted.doc.model, t);

@@ -76,12 +76,11 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-core` | 11970 | 298 | geometry, colour, `Finish`, `Relief`, materials and texture, `Semantics`, node arena and builder, keys, taffy layout, display list and flatten, `Fit`, hit-testing, interaction FSMs and the router, the `motion` animator, lighting rig, output transforms |
 | `fairlightui-lang` | 10610 | 286 | the `.fui` language: parser over `bcts`, schema, check pass, evaluator, components and controllers, schemes, the prelude's loading, diagnostics, highlighting for the website |
 | `fairlightui-gpu` | 5740 | 122 | the wgpu renderer and its one WGSL file |
-| `fairlightui-view` | 3700 | 156 | the window host, the viewer binary and its sidebar (`inspector.rs`, `sidebar.rs`, `inspector.fui`), the compressor fixture; examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
+| `fairlightui-view` | 3700 | 156 | the window host, the viewer binary and its sidebar (`inspector.rs`, `sidebar.rs`, `inspector.fui`), the compressor fixture, the `.flui` scene file (version 17); examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
 | `fairlightui-host` | 1020 | 15 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-web` | 660 | 3 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
-| `fairlightui-io` | 430 | 12 | the scene file format, version 16 |
 | `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
 | `fairlightui-icons` | 320 | 9 | Lucide icons as stroked paths; the table is data, not source |
 | `fairlightui-cli` | 350 | 3 | `fairlightui docs`, the website generator (see [the website](website.md)) |
@@ -90,7 +89,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 Lines are everything under `src`, the shader included, and not tests or
 examples. Tests are `#[test]` functions anywhere in the crate, about 990 in
 all, none ignored. `fairlightui-core`'s default dependency tree is taffy and
-taffy's slotmap; `serde` is a feature, used by `fairlightui-io`.
+taffy's slotmap; `serde` is a feature, used by the viewer's scene file.
 
 Outside the crates: `uilib/` holds the prelude (materials, theme roles per
 scheme, the rig) and twelve controls as components; `swatches/` holds
@@ -355,10 +354,6 @@ the lever there. Evaluation is the first cost to watch as documents grow.
 
 ## Known gaps and bugs
 
-- **Scene format not bumped for `key_color`.** `Lighting::key_color` was
-  added between `key_intensity` and `key_softness` and is serialized, but
-  `fairlightui-io::VERSION` stayed at 16, so a version-16 `.flui` written
-  before it decodes misaligned instead of being refused.
 - **`groove` is an undercut, not a channel**: a bevel sunk so its rim is
   twice as deep as its floor, which reads half raised. `bevel` with a
   negative elevation is what looks inset. Changing it moves the compressor's

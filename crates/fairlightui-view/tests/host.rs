@@ -170,13 +170,13 @@ fn a_positional_argument_is_a_scene_path() {
 }
 
 /// A scene with one identifiable rectangle, so two of them can be told apart.
-fn scene_of(width: f32) -> fairlightui_io::Scene {
+fn scene_of(width: f32) -> fairlightui_core::scene::Scene {
     let mut b = Builder::new();
     let tree = b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x3f3f3f)), |b| {
         b.leaf(Node::fill(Style::stack().at(0.0, 0.0).size(width, 10.0), Albedo::hex(0x9898a8)));
     });
     let layout = layout::solve(tree, Size::new(100.0, 100.0), &mut FixedMetrics::default());
-    fairlightui_io::Scene::new(
+    fairlightui_core::scene::Scene::new(
         display::flatten(tree, &layout),
         fairlightui_core::material::MaterialTable::new(),
         Lighting::STUDIO,
@@ -188,12 +188,12 @@ fn a_scene_file_is_re_read_every_frame() {
     // This is the hot-reload loop: leave the viewer open, rewrite the file.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scene.flui");
-    fairlightui_io::write(&path, &scene_of(20.0)).unwrap();
+    fairlightui_view::scenefile::write(&path, &scene_of(20.0)).unwrap();
 
     let app = fairlightui_view::SceneFile::open(&path);
     let first = app.scene(0.0, &mut FixedMetrics::default()).display.snapshot();
 
-    fairlightui_io::write(&path, &scene_of(60.0)).unwrap();
+    fairlightui_view::scenefile::write(&path, &scene_of(60.0)).unwrap();
     let second = app.scene(0.0, &mut FixedMetrics::default()).display.snapshot();
     assert_ne!(first, second, "the file changed and the scene did not follow");
 }
@@ -207,7 +207,7 @@ fn a_half_written_file_shows_the_last_good_scene() {
     // else entirely.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scene.flui");
-    fairlightui_io::write(&path, &scene_of(20.0)).unwrap();
+    fairlightui_view::scenefile::write(&path, &scene_of(20.0)).unwrap();
 
     let app = fairlightui_view::SceneFile::open(&path);
     let good = app.scene(0.0, &mut FixedMetrics::default()).display.snapshot();

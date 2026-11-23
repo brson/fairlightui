@@ -44,14 +44,14 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
 
 /// The sidebar as the host draws it over a window of `size`, in the window's
 /// pixels, lit for its size.
-fn chrome(insp: &Inspector, size: Size) -> fairlightui_io::Scene {
+fn chrome(insp: &Inspector, size: Size) -> fairlightui_core::scene::Scene {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     drawn(sidebar.scene(insp, size, &mut bundled::shaper()))
 }
 
 /// A sidebar scene and its placement, as they are drawn.
-fn drawn((s, fit): (&fairlightui_io::Scene, fairlightui_core::fit::Fit)) -> fairlightui_io::Scene {
-    fairlightui_io::Scene::new(s.display.fitted(fit), s.materials.clone(), s.lighting.scaled(fit.scale))
+fn drawn((s, fit): (&fairlightui_core::scene::Scene, fairlightui_core::fit::Fit)) -> fairlightui_core::scene::Scene {
+    fairlightui_core::scene::Scene::new(s.display.fitted(fit), s.materials.clone(), s.lighting.scaled(fit.scale))
 }
 
 /// The window as the host draws it: the compressor, then the sidebar over it.

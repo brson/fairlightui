@@ -23,7 +23,7 @@ thread_local! {
 }
 
 /// A stereo loudness meter, `examples/meter.fui`, with its bars at `level`.
-pub fn meter_scene(level: f32, metrics: &mut dyn TextMeasure) -> fairlightui_io::Scene {
+pub fn meter_scene(level: f32, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
     METER.with_borrow_mut(|doc| {
         doc.model.set("level", Value::num(level));
         doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"))

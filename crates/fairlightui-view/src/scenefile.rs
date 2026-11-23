@@ -1,18 +1,9 @@
-//! The fairlightui scene file format.
+//! The `.flui` file: a [`Scene`] written to disk.
 //!
-//! A [`Scene`] is everything a renderer needs and nothing it does not: the
-//! display list, the material table it indexes, the lighting rig, and the
-//! viewport. Producing one and rendering one are separate programs, which is
-//! what lets the viewer exist, what lets the renderer be developed without a
-//! UI in front of it, and what makes hot reload a file watch rather than a
-//! plugin system.
-//!
-//! # What is deliberately not in here
-//!
-//! No display capability and no output transform. Those are properties of the
-//! machine showing the scene, not of the scene, and baking them in would mean
-//! a file recorded on an HDR laptop looked wrong on an SDR desktop. The
-//! renderer picks them from the surface it is drawing to.
+//! What lets a scene made in one program be drawn in another: `--dump` writes
+//! one, and the viewer opens one, re-reading it when it changes. That is how
+//! the renderer is developed without a UI in front of it, and how a frame is
+//! kept to look at later.
 //!
 //! # Stability
 //!
@@ -21,11 +12,7 @@
 //! error rather than a migration, because a silently misread scene is worse
 //! than a refusal.
 
-use fairlightui_core::display::DisplayList;
-use fairlightui_core::geom::Size;
-use fairlightui_core::lighting::Lighting;
-use fairlightui_core::material::MaterialTable;
-use rmx::serde::{Deserialize, Serialize};
+use fairlightui_core::scene::Scene;
 
 /// File magic: "FLUI" and a byte that is not valid UTF-8 continuation, so a
 /// scene file is never mistaken for text.
@@ -80,23 +67,9 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// changes.
 ///
 /// 16: every drawing command carries its `Entry`, how it comes and goes.
-pub const VERSION: u16 = 16;
-
-/// Everything needed to render one frame.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(crate = "rmx::serde")]
-pub struct Scene {
-    pub viewport: Size,
-    pub lighting: Lighting,
-    pub materials: MaterialTable,
-    pub display: DisplayList,
-}
-
-impl Scene {
-    pub fn new(display: DisplayList, materials: MaterialTable, lighting: Lighting) -> Self {
-        Scene { viewport: display.viewport, lighting, materials, display }
-    }
-}
+///
+/// 17: a scene no longer carries its viewport beside its display list's.
+pub const VERSION: u16 = 17;
 
 /// Why a scene could not be read or written.
 #[derive(Debug)]
@@ -245,7 +218,7 @@ mod tests {
         assert_eq!(a.display.cmds.len(), b.display.cmds.len());
         assert_eq!(a.display.cmds, b.display.cmds);
         assert_eq!(a.display.semantics, b.display.semantics);
-        assert_eq!(a.viewport, b.viewport);
+        assert_eq!(a.viewport(), b.viewport());
         assert_eq!(a.lighting, b.lighting);
         assert_eq!(a.materials.len(), b.materials.len());
     }
@@ -415,7 +388,7 @@ mod tests {
 
     #[test]
     fn a_file_round_trips() {
-        let dir = std::env::temp_dir().join("fairlightui-io-test");
+        let dir = std::env::temp_dir().join("fairlightui-scenefile-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.flui");
         let a = sample();
