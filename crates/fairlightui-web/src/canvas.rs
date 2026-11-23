@@ -9,7 +9,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Event, EventKind, Modifiers};
 use fairlightui_core::output::OutputTransform;
-use fairlightui_gpu::{Frame, Renderer, drawn_format, surface_choice, surface_view_formats};
+use fairlightui_gpu::{Frame, Renderer, Swapchain, surface_choice};
 use fairlightui_host::{App, Editor, Notice, Scheme};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -372,14 +372,11 @@ impl<A: App + 'static> Host<A> {
         let fit = Fit::contain(viewport, gpu.size());
         editor.pane.ui.set_fit(fit);
 
-        let Some(surface_tex) = gpu.acquire() else {
+        let Some(target) = gpu.swapchain.acquire() else {
             drop((editor, gpu));
             self.redraw_at(now);
             return;
         };
-        let format = drawn_format(gpu.config.format);
-        let view =
-            surface_tex.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
 
         let (scene, pane) = editor.drawing();
         let scene = scene.expect("built above");
@@ -393,10 +390,10 @@ impl<A: App + 'static> Host<A> {
             gamma: 1.0,
             glyphs: pane.glyphs.update(&display),
         };
-        let (width, height) = (gpu.config.width, gpu.config.height);
-        gpu.renderer.render(&frame, &view, format, width, height);
+        let (width, height) = gpu.swapchain.size();
+        gpu.renderer.render(&frame, &target.view, target.format, width, height);
         let moving = pane.animator.moving();
-        gpu.renderer.queue.present(surface_tex);
+        target.present(&gpu.renderer.queue);
         drop((editor, gpu));
 
         self.schedule();
@@ -418,9 +415,8 @@ fn say(notice: &Notice) {
 /// The surface on the canvas, and the renderer that draws into it.
 struct Gpu {
     /// Declared first so it is dropped first.
-    surface: wgpu::Surface<'static>,
+    swapchain: Swapchain,
     renderer: Renderer,
-    config: wgpu::SurfaceConfiguration,
 }
 
 impl Gpu {
@@ -467,26 +463,15 @@ impl Gpu {
         let caps = surface.get_capabilities(&adapter);
         let (format, color_space) = surface_choice(&caps.format_capabilities, false)
             .ok_or_else(|| format!("the canvas offers no format this can draw: {:?}", caps.format_capabilities))?;
-        let max = renderer.device.limits().max_texture_dimension_2d;
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            color_space,
-            width: width.min(max),
-            height: height.min(max),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
-            // Opaque, so the page does not show through the letterbox.
-            alpha_mode: caps
-                .alpha_modes
-                .iter()
-                .copied()
-                .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
-                .unwrap_or(caps.alpha_modes[0]),
-            view_formats: surface_view_formats(format),
-        };
-        surface.configure(&renderer.device, &config);
-        Ok(Gpu { surface, renderer, config })
+        let swapchain = Swapchain::new(
+            surface,
+            &adapter,
+            &renderer.device,
+            (format, color_space),
+            (width, height),
+            wgpu::TextureUsages::empty(),
+        );
+        Ok(Gpu { swapchain, renderer })
     }
 
     /// Size the canvas's drawing buffer to its size on the page, and the
@@ -496,33 +481,13 @@ impl Gpu {
     /// changes with the browser's zoom, which no `ResizeObserver` reports
     /// when the CSS size stays the same.
     fn fit_canvas(&mut self, canvas: &HtmlCanvasElement, dpr: f64) {
-        let max = self.renderer.device.limits().max_texture_dimension_2d;
         let (width, height) = physical(canvas, dpr);
-        let (width, height) = (width.min(max), height.min(max));
-        if (width, height) == (self.config.width, self.config.height) {
-            return;
-        }
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.renderer.device, &self.config);
+        self.swapchain.resize(width, height);
     }
 
     fn size(&self) -> Size {
-        Size::new(self.config.width as f32, self.config.height as f32)
-    }
-
-    /// The next frame's texture, reconfiguring once if the surface has none
-    /// to give, as the plugin host does.
-    fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
-        use wgpu::CurrentSurfaceTexture::{Suboptimal, Success};
-        if let Success(tex) | Suboptimal(tex) = self.surface.get_current_texture() {
-            return Some(tex);
-        }
-        self.surface.configure(&self.renderer.device, &self.config);
-        match self.surface.get_current_texture() {
-            Success(tex) | Suboptimal(tex) => Some(tex),
-            _ => None,
-        }
+        let (w, h) = self.swapchain.size();
+        Size::new(w as f32, h as f32)
     }
 }
 

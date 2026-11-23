@@ -69,6 +69,8 @@ const READBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb
 
 mod pixels;
 pub use pixels::Magnify;
+mod swapchain;
+pub use swapchain::{Swapchain, Target};
 
 /// Glyph outlines the renderer can draw, uploaded once and indexed per glyph.
 ///

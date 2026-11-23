@@ -50,7 +50,7 @@ use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::geom::{Point, Rect};
-use fairlightui_gpu::{best_adapter, drawn_format, surface_choice, surface_view_formats, Frame, Magnify, Renderer};
+use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer, Swapchain};
 
 
 /// Print what `app` has to say, on stderr, because `--png` and `--dump`
@@ -833,7 +833,8 @@ mod window {
 
     /// **Field order is drop order, and it is the whole fix.** Measured: with
     /// `window` declared first this segfaults on exit 40 runs out of 40; with
-    /// `surface` first, 0 out of 20.
+    /// the surface first, 0 out of 20. The surface is the swapchain's, which
+    /// declares it first too.
     ///
     /// The surface holds its own `Arc<Window>`, so declaring `window` first
     /// drops only our handle - and then the *surface* teardown drops the last
@@ -849,10 +850,9 @@ mod window {
     /// Neither Rust nor wgpu can express the constraint: it runs through two C
     /// libraries with no type connecting them.
     pub struct State {
-        surface: wgpu::Surface<'static>,
+        swapchain: Swapchain,
         renderer: Renderer,
         window: Arc<Window>,
-        config: wgpu::SurfaceConfiguration,
         /// Kept to re-ask the display what it can do. Nothing else needs it.
         adapter: wgpu::Adapter,
         present: Present,
@@ -874,19 +874,16 @@ mod window {
     impl State {
         /// Re-ask the display and adopt the answer.
         ///
-        /// Returns whether the surface itself changed, which is the caller's
-        /// cue to reconfigure. Turning HDR on in Settings while the window is
+        /// Returns whether the surface itself changed, which it has then
+        /// been reconfigured for. Turning HDR on in Settings while the window is
         /// open moves us from an eight-bit surface to a float one, and that is
         /// a new swapchain rather than a new uniform.
         fn refresh_display(&mut self, force_sdr: bool) -> bool {
-            let caps = self.surface.get_capabilities(&self.adapter);
-            let next = Present::query(&self.surface, &self.adapter, &caps, force_sdr);
-            let moved = next.format != self.config.format
-                || next.color_space != self.config.color_space;
+            let surface = self.swapchain.surface();
+            let caps = surface.get_capabilities(&self.adapter);
+            let next = Present::query(surface, &self.adapter, &caps, force_sdr);
+            let moved = self.swapchain.present_in(next.format, next.color_space);
             if moved {
-                self.config.format = next.format;
-                self.config.view_formats = surface_view_formats(next.format);
-                self.config.color_space = next.color_space;
                 println!("surface: {:?} in {:?}", next.format, next.color_space);
             }
             if next.transform != self.present.transform || next.white_scale != self.present.white_scale
@@ -925,16 +922,8 @@ mod window {
             // resize is routinely suboptimal; drawing it is better than
             // dropping it. Everything else -- timed out, occluded, outdated,
             // lost -- has no texture to draw into.
-            use wgpu::CurrentSurfaceTexture::{Success, Suboptimal};
-            let (Success(surface_tex) | Suboptimal(surface_tex)) = self.surface.get_current_texture()
-            else {
-                return false;
-            };
+            let Some(target) = self.swapchain.acquire() else { return false };
             stages.acquire += acquiring.elapsed();
-            let format = drawn_format(self.config.format);
-            let view = surface_tex
-                .texture
-                .create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
             // Scale to the window, then build the atlas: glyphs are placed at
             // the size they are drawn, so zooming sharpens text rather than
             // magnifying it.
@@ -953,7 +942,7 @@ mod window {
                 gamma,
                 glyphs: atlas,
             };
-            self.renderer.render_magnified(&frame, place.size, place.magnify, &view, format);
+            self.renderer.render_magnified(&frame, place.size, place.magnify, &target.view, target.format);
             // The sidebar, over the top.
             if let Some((list, chrome, fit, glyphs)) = chrome {
                 let fitting = web_time::Instant::now();
@@ -971,9 +960,10 @@ mod window {
                     gamma,
                     glyphs: atlas,
                 };
-                self.renderer.render_over(&frame, &view, format, self.config.width, self.config.height);
+                let (width, height) = self.swapchain.size();
+                self.renderer.render_over(&frame, &target.view, target.format, width, height);
             }
-            self.renderer.queue.present(surface_tex);
+            target.present(&self.renderer.queue);
             true
         }
     }
@@ -1187,7 +1177,7 @@ mod window {
     fn logical(state: &State) -> (Size, f32) {
         let unit = state.window.scale_factor() as f32;
         (
-            Size::new(state.config.width as f32 / unit, state.config.height as f32 / unit),
+            Size::new(state.swapchain.size().0 as f32 / unit, state.swapchain.size().1 as f32 / unit),
             unit,
         )
     }
@@ -1462,34 +1452,15 @@ mod window {
 
             let mut renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
             renderer.measure(self.args.timing);
-            let config = wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format: present.format,
-                color_space: present.color_space,
-                width: size.width.max(1),
-                height: size.height.max(1),
-                present_mode: wgpu::PresentMode::AutoVsync,
-                desired_maximum_frame_latency: 2,
-                // Opaque where offered. The renderer leaves alpha at zero on
-                // uncovered pixels, so a compositing alpha mode would let the
-                // desktop show through the letterbox instead of a border.
-                alpha_mode: caps
-                    .alpha_modes
-                    .iter()
-                    .copied()
-                    .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
-                    .unwrap_or(caps.alpha_modes[0]),
-                view_formats: surface_view_formats(present.format),
-            };
-            surface.configure(&renderer.device, &config);
-            self.state = Some(State {
+            let swapchain = Swapchain::new(
                 surface,
-                renderer,
-                window,
-                config,
-                adapter,
-                present,
-            });
+                &adapter,
+                &renderer.device,
+                (present.format, present.color_space),
+                (size.width, size.height),
+                wgpu::TextureUsages::empty(),
+            );
+            self.state = Some(State { swapchain, renderer, window, adapter, present });
             if let Some(state) = &self.state {
                 state.window.request_redraw();
             }
@@ -1638,10 +1609,8 @@ mod window {
                     }
                 }
                 WindowEvent::Resized(size) => {
-                    state.config.width = size.width.max(1);
-                    state.config.height = size.height.max(1);
+                    state.swapchain.resize(size.width, size.height);
                     state.refresh_display(self.args.sdr);
-                    state.surface.configure(&state.renderer.device, &state.config);
                 }
                 // Moving is how the window reaches a different display, and on
                 // Windows it is also the only notice a Win32 program gets that
@@ -1651,13 +1620,11 @@ mod window {
                 // does not expose. The slider moves rarely; the window moving
                 // between a laptop panel and an external monitor does not.
                 WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                    if state.refresh_display(self.args.sdr) {
-                        state.surface.configure(&state.renderer.device, &state.config);
-                    }
+                    state.refresh_display(self.args.sdr);
                 }
                 WindowEvent::RedrawRequested => {
                     let t = self.start.elapsed().as_secs_f64();
-                    let target = Size::new(state.config.width as f32, state.config.height as f32);
+                    let target = Size::new(state.swapchain.size().0 as f32, state.swapchain.size().1 as f32);
                     let unit = state.window.scale_factor() as f32;
                     let (logical, _) = logical(state);
 

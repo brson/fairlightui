@@ -90,7 +90,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
 use fairlightui_core::output::OutputTransform;
-use fairlightui_gpu::{best_adapter, drawn_format, surface_choice, surface_view_formats, Frame, Renderer};
+use fairlightui_gpu::{best_adapter, surface_choice, Frame, Renderer, Swapchain};
 use fairlightui_host::Editor;
 
 pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
@@ -415,9 +415,8 @@ impl WindowHandler for NestHost {
 /// The swapchain, and the renderer that draws into it.
 struct Gpu {
     /// Declared first so it is dropped first.
-    surface: wgpu::Surface<'static>,
+    swapchain: Swapchain,
     renderer: Renderer,
-    config: wgpu::SurfaceConfiguration,
 }
 
 impl Gpu {
@@ -483,30 +482,12 @@ impl Gpu {
             let (format, color_space) = surface_choice(&caps.format_capabilities, false)
                 .ok_or_else(|| String::from("surface offers no sRGB format"))?;
 
-            let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-            if readable && caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
-                usage |= wgpu::TextureUsages::COPY_SRC;
-            }
-            let config = wgpu::SurfaceConfiguration {
-                usage,
-                format,
-                color_space,
-                width: width.max(1),
-                height: height.max(1),
-                present_mode: wgpu::PresentMode::AutoVsync,
-                desired_maximum_frame_latency: 2,
-                // Opaque where offered: the renderer leaves alpha at zero on
-                // uncovered pixels, and a compositing alpha mode would let the
-                // host's window show through the letterbox.
-                alpha_mode: caps
-                    .alpha_modes
-                    .iter()
-                    .copied()
-                    .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
-                    .unwrap_or(caps.alpha_modes[0]),
-                view_formats: surface_view_formats(format),
+            let usage = match readable {
+                true => wgpu::TextureUsages::COPY_SRC,
+                false => wgpu::TextureUsages::empty(),
             };
-            surface.configure(&renderer.device, &config);
+            let swapchain =
+                Swapchain::new(surface, &adapter, &renderer.device, (format, color_space), (width, height), usage);
 
             // Once per editor. A plugin runs inside somebody else's process
             // with no console of its own, and when a window comes up black the
@@ -523,40 +504,13 @@ impl Gpu {
                 ),
             );
 
-            Ok(Gpu { surface, renderer, config })
+            Ok(Gpu { swapchain, renderer })
         })
     }
 
-    fn resize(&mut self, width: u32, height: u32) {
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
-        self.surface.configure(&self.renderer.device, &self.config);
-    }
-
     fn size(&self) -> Size {
-        Size::new(self.config.width as f32, self.config.height as f32)
-    }
-
-    /// The next frame, reconfiguring once if the swapchain has gone stale.
-    ///
-    /// **A surface that hands back no texture has to be reconfigured**, and an
-    /// earlier version of this simply skipped the frame. That is a black
-    /// window that never recovers: a host mapping or moving the window it
-    /// parented leaves the swapchain outdated, nothing here notices, and every
-    /// subsequent frame is skipped for the same reason. Reconfiguring costs a
-    /// swapchain rebuild on a frame that was not going to draw anyway.
-    fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
-        use wgpu::CurrentSurfaceTexture::{Suboptimal, Success};
-        // Suboptimal still holds a usable texture, and the frame after a
-        // resize is routinely suboptimal; drawing it beats dropping it.
-        if let Success(tex) | Suboptimal(tex) = self.surface.get_current_texture() {
-            return Some(tex);
-        }
-        self.surface.configure(&self.renderer.device, &self.config);
-        match self.surface.get_current_texture() {
-            Success(tex) | Suboptimal(tex) => Some(tex),
-            _ => None,
-        }
+        let (w, h) = self.swapchain.size();
+        Size::new(w as f32, h as f32)
     }
 
     /// Copy the swapchain image out, so a test can look at what was drawn.
@@ -565,7 +519,7 @@ impl Gpu {
     /// `Bgra8UnormSrgb`; the channels are swapped here so an `Image` always
     /// reads RGBA whatever the swapchain holds.
     fn read_back(&self, texture: &wgpu::Texture) -> Result<fairlightui_gpu::Image, String> {
-        let (width, height) = (self.config.width, self.config.height);
+        let (width, height) = self.swapchain.size();
         // 256-byte row alignment is a wgpu copy requirement.
         let row = (width * 4).div_ceil(256) * 256;
         let buffer = self.renderer.device.create_buffer(&wgpu::BufferDescriptor {
@@ -605,8 +559,8 @@ impl Gpu {
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|e| format!("poll: {e}"))?;
 
-        let bgra = self.config.format == wgpu::TextureFormat::Bgra8UnormSrgb
-            || self.config.format == wgpu::TextureFormat::Bgra8Unorm;
+        let format = self.swapchain.config().format;
+        let bgra = format == wgpu::TextureFormat::Bgra8UnormSrgb || format == wgpu::TextureFormat::Bgra8Unorm;
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);
         {
             let data = slice
@@ -729,14 +683,10 @@ impl<A: App + 'static> WindowHandler for Host<A> {
 
         // No texture to draw into, which a surface mid-reconfigure can do.
         // Nothing else will ask for this frame again, so this does.
-        let Some(surface_tex) = gpu.acquire() else {
+        let Some(target) = gpu.swapchain.acquire() else {
             self.redraw_at(Instant::now());
             return Ok(());
         };
-        let format = drawn_format(gpu.config.format);
-        let view = surface_tex
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
 
         let (scene, pane) = editor.drawing();
         let scene = scene.expect("built above");
@@ -753,21 +703,21 @@ impl<A: App + 'static> WindowHandler for Host<A> {
             glyphs: pane.glyphs.update(&display),
         };
 
-        let (width, height) = (gpu.config.width, gpu.config.height);
-        gpu.renderer.render(&frame, &view, format, width, height);
+        let (width, height) = gpu.swapchain.size();
+        gpu.renderer.render(&frame, &target.view, target.format, width, height);
         let moving = pane.animator.moving();
         drop(editor);
 
         if let Some(capture) = self.capture.as_ref()
-            && gpu.config.usage.contains(wgpu::TextureUsages::COPY_SRC)
+            && gpu.swapchain.config().usage.contains(wgpu::TextureUsages::COPY_SRC)
         {
-            match gpu.read_back(&surface_tex.texture) {
+            match gpu.read_back(&target.frame.texture) {
                 Ok(image) => capture.put(image),
                 Err(e) => return Err(HandlerError::from_boxed(e.into())),
             }
         }
 
-        gpu.renderer.queue.present(surface_tex);
+        target.present(&gpu.renderer.queue);
 
         if let Some(left) = self.frames_left.get() {
             let left = left.saturating_sub(1);
@@ -796,7 +746,7 @@ impl<A: App + 'static> WindowHandler for Host<A> {
     /// baseview draws after a resize of its own accord.
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
         let physical: baseview::dpi::PhysicalSize<u32> = new_size.into();
-        self.gpu.borrow_mut().resize(physical.width, physical.height);
+        self.gpu.borrow_mut().swapchain.resize(physical.width, physical.height);
         Ok(())
     }
 
