@@ -41,9 +41,13 @@ impl fairlightui_baseview::App for Meter {
 
 /// Render the scene without a window, the way `--png` does.
 fn offscreen() -> Image {
+    offscreen_at(common::WIDTH as u32, common::HEIGHT as u32)
+}
+
+/// The same, fitted to `w` by `h`.
+fn offscreen_at(w: u32, h: u32) -> Image {
     let mut shaper = fairlightui_text::bundled::shaper();
     let scene = common::meter_scene(LEVEL, &mut shaper);
-    let (w, h) = (common::WIDTH as u32, common::HEIGHT as u32);
 
     let mut renderer = pollster::block_on(fairlightui_gpu::Renderer::new()).expect("device");
     let fit = Fit::contain(
@@ -66,12 +70,17 @@ fn offscreen() -> Image {
 
 /// Render the scene through a window, and hand back the last frame.
 fn in_a_window(nested: bool) -> Image {
-    let capture = fairlightui_baseview::Capture::new();
     let options =
         fairlightui_baseview::Options::new(f64::from(common::WIDTH), f64::from(common::HEIGHT))
-            .with_natural(Size::new(common::WIDTH, common::HEIGHT))
-            .with_frames(4)
-            .with_capture(capture.clone());
+            .with_natural(Size::new(common::WIDTH, common::HEIGHT));
+    capture(nested, options)
+}
+
+/// Render the scene through a window opened with `options`, and hand back the
+/// last frame.
+fn capture(nested: bool, options: fairlightui_baseview::Options) -> Image {
+    let capture = fairlightui_baseview::Capture::new();
+    let options = options.with_frames(4).with_capture(capture.clone());
 
     let window = if nested {
         fairlightui_baseview::open_nested_for_test(options, Meter)
@@ -122,6 +131,23 @@ fn a_window_draws_what_an_image_draws() {
     // rounding; anything more is a difference in what was drawn.
     let worst = worst_difference(&reference, &windowed);
     assert!(worst <= 2, "the window and the image differ by {worst}");
+}
+
+/// With no natural size given, the scene's own is the one fitted to the
+/// window: a window twice the size draws the design twice the size, rather
+/// than the design at its size in a corner.
+#[test]
+fn a_scene_is_fitted_at_its_own_size_by_default() {
+    if !has_display() {
+        println!("no DISPLAY: skipped");
+        return;
+    }
+
+    let (w, h) = (common::WIDTH as u32 * 2, common::HEIGHT as u32 * 2);
+    let reference = offscreen_at(w, h);
+    let windowed = capture(false, fairlightui_baseview::Options::new(f64::from(w), f64::from(h)));
+    let worst = worst_difference(&reference, &windowed);
+    assert!(worst <= 2, "the window and the image fitted to it differ by {worst}");
 }
 
 /// The configuration a CLAP editor is in.

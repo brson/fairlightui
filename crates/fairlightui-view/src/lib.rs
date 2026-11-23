@@ -476,10 +476,12 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
         return;
     }
 
-    // Build once up front for the natural size, which decides how big the
-    // window opens. The loop rebuilds per frame so the scene can animate.
-    let natural = app.scene(0.0, &mut metrics).display.viewport;
-    spill(&app);
+    // Build once up front, through the editor the window will run, for the
+    // scene's size, which decides how big the window opens. The editor builds
+    // again whenever something the scene is built from changes.
+    let mut editor = fairlightui_host::Editor::with_metrics(Box::new(app) as Box<dyn App>, metrics);
+    editor.build(0.0, web_time::Instant::now());
+    spill(&editor.app);
     // `--zoom` is the opening zoom rather than only an opening size once there
     // is a control for it, and it is both: the window opens big enough to show
     // the scene at the zoom that was asked for.
@@ -494,7 +496,7 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
         rig_flags.seed(&mut insp);
         insp
     });
-    window::run(args, Box::new(app), metrics, natural, inspector, rig_flags);
+    window::run(args, editor, inspector, rig_flags);
 }
 
 /// An [`App`] that is a `.flui` file on disk, re-read every frame.
@@ -706,7 +708,6 @@ mod window {
     use std::sync::Arc;
     use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
     use fairlightui_host::{Editor, Pane};
-    use fairlightui_text::Shaper;
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -719,9 +720,6 @@ mod window {
         editor: Editor<Box<dyn App>>,
         cursor: Point,
         mods: Modifiers,
-        /// The size the scene was designed for. Every fit is relative to it,
-        /// and the window opens at it.
-        natural: Size,
         start: web_time::Instant,
         state: Option<State>,
         /// Where the frames' time went since it was last said; see
@@ -1293,6 +1291,7 @@ mod window {
                     let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) else { return changed };
                     let actions = self.chrome.ui.event(ev, &chrome.display);
                     changed |= !actions.is_empty();
+                    let natural = natural(&self.editor);
                     let (Some(insp), Some(sidebar)) = (self.inspector.as_mut(), self.sidebar.as_ref())
                     else {
                         return changed;
@@ -1302,7 +1301,7 @@ mod window {
                     // back as which control it was; the inspector decides
                     // what that does.
                     for action in actions.into_iter().filter_map(|a| sidebar.intent(a)) {
-                        if let Some(line) = insp.apply(action, self.natural, canvas) {
+                        if let Some(line) = insp.apply(action, natural, canvas) {
                             print!("{line}");
                         }
                     }
@@ -1336,7 +1335,7 @@ mod window {
         fn key(&mut self, key: &str) -> bool {
             let Some(state) = self.state.as_ref() else { return false };
             let (logical, _) = logical(state);
-            let natural = self.natural;
+            let natural = natural(&self.editor);
             let Some(insp) = self.inspector.as_mut() else { return false };
             let canvas = insp.canvas(logical);
             let act = |insp: &mut Inspector, id| {
@@ -1381,8 +1380,8 @@ mod window {
             // furniture, so a scene still opens at the size it was designed
             // for whether or not there are controls beside it.
             let (w, h) = match self.inspector.as_ref() {
-                Some(insp) => insp.window(self.args.target(self.natural)),
-                None => self.args.target(self.natural),
+                Some(insp) => insp.window(self.args.target(natural(&self.editor))),
+                None => self.args.target(natural(&self.editor)),
             };
             let mut attrs = Window::default_attributes()
                 .with_title(self.editor.app.title().to_string())
@@ -1539,7 +1538,7 @@ mod window {
                     if let Some(_from) = self.panning {
                         let unit = state.window.scale_factor() as f32;
                         let (logical, _) = logical(state);
-                        let natural = self.natural;
+                        let natural = natural(&self.editor);
                         if let Some(insp) = self.inspector.as_mut() {
                             let canvas = insp.canvas(logical);
                             let d = Point::new((to.x - was.x) / unit, (to.y - was.y) / unit);
@@ -1671,6 +1670,7 @@ mod window {
                         self.stages.built += 1;
                     }
                     let built_lighting = self.editor.scene().expect("just built").lighting;
+                    let natural = natural(&self.editor);
                     if let Some(insp) = self.inspector.as_mut() {
                         insp.unit = unit;
                         insp.observe(built_lighting);
@@ -1678,7 +1678,7 @@ mod window {
                         // moves the limit, so clamping only on a drag would
                         // leave a scene flung off an edge it was legal before.
                         let canvas = insp.canvas(logical);
-                        insp.clamp_pan(self.natural, canvas);
+                        insp.clamp_pan(natural, canvas);
                     }
                     // Laid out in logical pixels and drawn at the display's
                     // scale, which is the whole of what a fit is -- so a
@@ -1716,15 +1716,15 @@ mod window {
                         Some(insp) => {
                             let canvas = insp.canvas(logical);
                             let area = Rect::new(canvas.x * unit, canvas.y * unit, canvas.w * unit, canvas.h * unit);
-                            (insp.fit(self.natural, canvas, unit), area, insp.lighting(), insp.pixels)
+                            (insp.fit(natural, canvas, unit), area, insp.lighting(), insp.pixels)
                         }
                         None => {
                             let area = Rect::new(0.0, 0.0, target.w, target.h);
-                            let fit = Fit::contain(self.natural, target);
+                            let fit = Fit::contain(natural, target);
                             (fit, area, self.rig_flags.applied(scene.lighting), self.args.pixels)
                         }
                     };
-                    let place = Placement::new(self.natural, fit, area, pixels);
+                    let place = Placement::new(natural, fit, area, pixels);
                     pane.ui.set_fit(place.fit);
 
                     // Hit-testing reads the list as built, which is where
@@ -1777,22 +1777,22 @@ mod window {
         }
     }
 
-    pub fn run(
-        args: Args,
-        app: Box<dyn App>,
-        metrics: Shaper,
-        natural: Size,
-        inspector: Option<Inspector>,
-        rig_flags: RigFlags,
-    ) {
+    /// The size the scene is designed at, which every fit is relative to and
+    /// the window opens at: the scene's own, as last built, so a document
+    /// saved at a new size is fitted at it.
+    fn natural(editor: &Editor<Box<dyn App>>) -> Size {
+        editor.scene().expect("built before the window opened").display.viewport
+    }
+
+    /// Run `editor`, whose app has built its first scene, in a window.
+    pub fn run(args: Args, editor: Editor<Box<dyn App>>, inspector: Option<Inspector>, rig_flags: RigFlags) {
         let event_loop = EventLoop::new().expect("event loop");
         event_loop.set_control_flow(ControlFlow::Wait);
         let mut host = Host {
             args,
-            editor: Editor::with_metrics(app, metrics),
+            editor,
             cursor: Point::new(0.0, 0.0),
             mods: Modifiers::default(),
-            natural,
             start: web_time::Instant::now(),
             state: None,
             stages: Stages::new(),

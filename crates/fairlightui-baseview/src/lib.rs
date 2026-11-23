@@ -110,7 +110,7 @@ pub struct Options {
     pub width: f64,
     pub height: f64,
     /// The size the scene is designed at, which the window's contents are fitted
-    /// to. Defaults to the window size, which means no scaling.
+    /// to. Defaults to the scene's own, as last built, as in every host.
     pub natural: Option<Size>,
     pub title: String,
     /// The scheme the editor draws in, since neither CLAP nor baseview
@@ -261,9 +261,7 @@ pub fn open_with<A: App + 'static>(
     options: Options,
     make: impl FnOnce() -> A + Send + 'static,
 ) -> Result<Window, baseview::Error> {
-    let natural = options
-        .natural
-        .unwrap_or_else(|| Size::new(options.width as f32, options.height as f32));
+    let natural = options.natural;
 
     let mut settings = WindowSettings::new()
         .with_title(options.title)
@@ -648,7 +646,8 @@ struct Host<A: App + 'static> {
     /// Frames before closing, for tests.
     frames_left: Cell<Option<u64>>,
     capture: Option<Capture>,
-    natural: Size,
+    /// What [`Options::natural`] fixed, if it fixed anything.
+    natural: Option<Size>,
     start: Instant,
     ctx: WindowContext,
 }
@@ -718,13 +717,14 @@ impl<A: App + 'static> WindowHandler for Host<A> {
 
         let t = self.elapsed();
         let mut gpu = self.gpu.borrow_mut();
-        let fit = Fit::contain(self.natural, gpu.size());
         let mut editor = self.editor.borrow_mut();
         if editor.build(t, now) {
             for notice in editor.app.notices() {
                 report(self.log.as_ref(), notice.text().trim_end());
             }
         }
+        let natural = self.natural.unwrap_or_else(|| editor.scene().expect("built above").display.viewport);
+        let fit = Fit::contain(natural, gpu.size());
         editor.pane.ui.set_fit(fit);
 
         // No texture to draw into, which a surface mid-reconfigure can do.
