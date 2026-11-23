@@ -927,12 +927,28 @@ list's `Value.normalized` moved.
 
 #### How this compares
 
-Two axes get run together, and they are orthogonal:
+Two axes get run together, and they are orthogonal: whether the tree is kept
+between frames, and whether a control changes its value itself or asks the
+value's owner to.
 
-| | two-way binding / direct write | brackets to an external store |
+| | the control writes the value | the control asks an external store |
 | --- | --- | --- |
 | **retained tree** | Qt/QML, Slint | JUCE + APVTS |
 | **rebuilt view** | Dear ImGui, egui | Elm, Iced, **fairlightui** |
+
+On the left, the control changes the value itself, by a binding the framework
+keeps in sync (QML, Slint) or through a `&mut` (egui's
+`Slider::new(&mut self.attack, ...)`). The model learns of a change after it
+is made, as a bare series of writes. On the right, a store outside the
+control owns the value. The control sends it requests and draws whatever the
+store holds on the next frame, so a host that quantizes the value is shown
+with no reconciliation.
+
+Gesture brackets -- explicit begin and end around a drag, which a host needs
+to group an undoable edit or show a touch indicator -- are a further property
+of the right column, not the same one. JUCE and fairlightui have them; Elm and
+Iced own their values the same way but, as commonly used, a slider sends only
+the values.
 
 This is the Elm architecture with IMGUI's interaction core — `Action` is `Msg`,
 `apply` is `update`, and active/hover keyed by a hashed id is ImGui by way of
