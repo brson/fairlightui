@@ -2592,6 +2592,9 @@ impl Renderer {
     ///
     /// Where the device has timestamps, each pass is timed on the GPU as well,
     /// into [`Timing::passes`].
+    ///
+    /// Not on the web, where nothing can wait for the GPU: its work completes
+    /// only when the page yields.
     pub fn measure(&mut self, on: bool) {
         self.timing = on.then(Timing::default);
         self.stamps = (on && self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY)).then(|| {
@@ -3047,6 +3050,8 @@ impl Renderer {
     ///
     /// This is how the renderer is tested: no window, no display, and an
     /// assertion about a pixel rather than an opinion about a screenshot.
+    ///
+    /// Waits for the GPU, so not on the web; see [`measure`](Self::measure).
     pub fn render_to_image(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> Image {
         self.render_layers_to_image(std::slice::from_ref(frame), width, height)
     }

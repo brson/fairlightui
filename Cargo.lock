@@ -1435,6 +1435,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-web"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-core",
+ "fairlightui-gpu",
+ "fairlightui-host",
+ "fairlightui-lang",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

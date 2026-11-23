@@ -51,6 +51,21 @@ view-win *args:
     cargo build -p fairlightui-view --target {{win}}
     ./target/{{win}}/debug/fairlightui-view.exe {{args}}
 
+# The web host and a page to try it in, into target/web: the module, its
+# JavaScript, and every swatch and uilib file as files.json. Serve the
+# directory and open it in a browser with WebGPU; `just web-serve` does both
+# halves. The wasm-bindgen CLI must be the version in Cargo.lock.
+web:
+    cargo build -p fairlightui-web --target wasm32-unknown-unknown --profile web
+    rm -rf target/web
+    wasm-bindgen --target web --no-typescript --out-dir target/web target/wasm32-unknown-unknown/web/fairlightui_web.wasm
+    cp crates/fairlightui-web/demo/index.html target/web/
+    for f in uilib/*.fui swatches/*.fui; do jq -n --arg p "$f" --rawfile s "$f" '{($p): $s}'; done | jq -s add > target/web/files.json
+
+# `just web`, served at http://localhost:8000.
+web-serve: web
+    python3 -m http.server -d target/web 8000
+
 # The website, from mandocs and botdocs, into target/www. See botdocs/website.md.
 doc:
     cargo run -p fairlightui-cli -- docs

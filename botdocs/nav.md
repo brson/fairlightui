@@ -9,3 +9,4 @@
 - [Design](fairlightui-design.md)
 - [Progress](fairlightui-progress.md)
 - [Website](website.md)
+- [Web host](web.md)

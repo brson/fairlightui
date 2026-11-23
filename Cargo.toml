@@ -29,3 +29,10 @@ debug = "line-tables-only"
 
 [profile.release]
 overflow-checks = true
+# The web module, which is downloaded before anything draws: optimised for
+# size, and linked whole so the optimiser sees across crates.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1

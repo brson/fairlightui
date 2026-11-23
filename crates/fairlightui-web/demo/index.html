@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fairlightui on the web</title>
+<style>
+  body { margin: 2rem; font: 15px/1.4 system-ui, sans-serif; background: #202024; color: #ddd; }
+  @media (prefers-color-scheme: light) { body { background: #eee; color: #222; } }
+  canvas { display: block; width: 100%; max-width: 900px; margin-top: 1rem; }
+  pre { white-space: pre-wrap; color: #e88; }
+</style>
+</head>
+<body>
+<label>Document <select id="pick"></select></label>
+<canvas id="canvas"></canvas>
+<pre id="error"></pre>
+<script type="module">
+  import init, { openDocument } from "./fairlightui_web.js";
+
+  await init();
+  const files = await (await fetch("files.json")).json();
+  const pick = document.getElementById("pick");
+  const error = document.getElementById("error");
+  const docs = Object.keys(files).filter((p) => p.startsWith("swatches/")).sort();
+  for (const path of docs) pick.add(new Option(path, path));
+  const asked = new URLSearchParams(location.search).get("doc");
+  if (asked) pick.value = asked;
+
+  let view = null;
+  async function open() {
+    view?.free();
+    view = null;
+    // A canvas keeps the context it was first configured with, so each
+    // document gets a fresh one.
+    const old = document.getElementById("canvas");
+    const canvas = old.cloneNode(false);
+    canvas.style = "";
+    old.replaceWith(canvas);
+    error.textContent = "";
+    try {
+      view = await openDocument(canvas, files, pick.value);
+      document.title = `fairlightui - ${pick.value}`;
+    } catch (e) {
+      error.textContent = e.message ?? String(e);
+    }
+  }
+  pick.addEventListener("change", open);
+  await open();
+</script>
+</body>
+</html>

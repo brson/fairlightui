@@ -80,6 +80,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
 | `fairlightui-host` | 1020 | 15 | what both hosts share: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
+| `fairlightui-web` | 660 | 3 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
 | `fairlightui-io` | 430 | 12 | the scene file format, version 16 |
 | `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
 | `fairlightui-icons` | 320 | 9 | Lucide icons as stroked paths; the table is data, not source |

@@ -1,0 +1,48 @@
+[package]
+name = "fairlightui-web"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "fairlightui in a web page: a WebGPU canvas"
+
+[lib]
+# `cdylib` for the module a page loads, `rlib` for an application that hosts
+# its own `App` and builds its own module.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fairlightui-core = { path = "../fairlightui-core" }
+fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
+fairlightui-lang = { path = "../fairlightui-lang" }
+
+# Everything that touches the browser. Off the web the crate is the event
+# translation and nothing else, so a native `cargo test --all` neither builds
+# web-sys nor links a module nobody loads.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+fairlightui-gpu = { path = "../fairlightui-gpu" }
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-time = "1.1"
+wgpu = "30"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3.107"
+features = [
+  "AddEventListenerOptions",
+  "console",
+  "CssStyleDeclaration",
+  "Document",
+  "Element",
+  "Event",
+  "EventTarget",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "MediaQueryList",
+  "MouseEvent",
+  "PointerEvent",
+  "ResizeObserver",
+  "WheelEvent",
+  "Window",
+]
