@@ -19,18 +19,16 @@ function fail(canvas, text) {
   canvas.replaceWith(note);
 }
 
+// Not gated on `navigator.gpu`: without WebGPU the module draws with WebGL2,
+// and says so itself where it has neither.
 if (canvases.length > 0) {
-  if (!navigator.gpu) {
-    for (const canvas of canvases) fail(canvas, "This demo needs a browser with WebGPU.");
-  } else {
-    await init();
-    for (const canvas of canvases) {
-      try {
-        const bundle = await (await fetch(canvas.dataset.fuiDemo)).json();
-        views.push(await openDocument(canvas, bundle.files, bundle.path, canvas.dataset.fuiScheme));
-      } catch (e) {
-        fail(canvas, e.message ?? String(e));
-      }
+  await init();
+  for (const canvas of canvases) {
+    try {
+      const bundle = await (await fetch(canvas.dataset.fuiDemo)).json();
+      views.push(await openDocument(canvas, bundle.files, bundle.path, canvas.dataset.fuiScheme));
+    } catch (e) {
+      fail(canvas, e.message ?? String(e));
     }
   }
 }

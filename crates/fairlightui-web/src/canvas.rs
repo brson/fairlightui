@@ -9,7 +9,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Event, EventKind, Modifiers};
 use fairlightui_core::output::OutputTransform;
-use fairlightui_gpu::{Frame, Renderer, best_adapter, drawn_format, surface_choice, surface_view_formats};
+use fairlightui_gpu::{Frame, Renderer, drawn_format, surface_choice, surface_view_formats};
 use fairlightui_host::{App, Editor, Notice, Scheme};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -60,8 +60,9 @@ impl Drop for Running {
 /// `prefers-color-scheme`, and is told again when that changes. A page whose
 /// own colours do not follow the reader's setting says which it is.
 ///
-/// Fails where the browser has no WebGPU, which is the error to show in place
-/// of the canvas.
+/// Draws with WebGPU where the browser has it and WebGL2 where it does not.
+/// Fails where it has neither, which is the error to show in place of the
+/// canvas.
 pub async fn start<A: App + 'static>(
     canvas: HtmlCanvasElement,
     app: A,
@@ -425,17 +426,41 @@ struct Gpu {
 impl Gpu {
     /// The device, without blocking: a browser hands out adapters and devices
     /// only through promises, so this is the whole reason `start` is async.
+    ///
+    /// WebGPU if the browser can give an adapter for it, and WebGL2
+    /// otherwise. Having `navigator.gpu` is not enough: Chromium on Linux
+    /// has it, and no adapter behind it.
     async fn new(canvas: HtmlCanvasElement, dpr: f64) -> Result<Gpu, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU,
+        let instance = wgpu::util::new_instance_with_webgpu_detection(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
+        })
+        .await;
         let (width, height) = physical(&canvas, dpr);
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
-            .map_err(|e| format!("this browser cannot draw WebGPU into a canvas: {e}"))?;
-        let adapter = best_adapter(&instance, Some(&surface)).await.ok_or("this browser has no WebGPU adapter")?;
+            .map_err(|e| {
+                // The detail is wgpu's, for whoever opens the console; the
+                // page shows the sentence.
+                web_sys::console::warn_1(&format!("fairlightui: {e}").into());
+                String::from("This browser can draw with neither WebGPU nor WebGL2.")
+            })?;
+        // Asked for, not chosen: a browser offers one adapter, and WebGL makes
+        // one only for the surface it will draw to, so `best_adapter`'s
+        // enumeration finds nothing there.
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| format!("this browser can draw neither WebGPU nor WebGL2: {e}"))?;
         let renderer = Renderer::with_adapter(&adapter).await.map_err(|e| format!("request_device: {e}"))?;
+        // Once per canvas: when a demo draws wrong, which API it drew with is
+        // the first thing worth knowing.
+        let info = adapter.get_info();
+        web_sys::console::log_1(&format!("fairlightui: {:?} on {}", info.backend, info.name).into());
 
         // SDR. A canvas's extended range is encoded, not the linear light
         // this renderer writes; see `surface_choice`.

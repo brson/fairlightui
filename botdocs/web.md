@@ -1,6 +1,7 @@
 # The web host
 
-`fairlightui-web` draws an `App` into a `<canvas>` with WebGPU. It is the
+`fairlightui-web` draws an `App` into a `<canvas>` with WebGPU, or WebGL2
+where the browser has no WebGPU. It is the
 third host, after the viewer's window and the plugin's, and like the plugin
 host it is a thin window around `fairlightui-host`'s `Editor`. The crate docs
 in `crates/fairlightui-web/src/lib.rs` say how it decides when to draw.
@@ -18,8 +19,8 @@ builds the module into `target/web` and serves it at
 `files.json`, every swatch and `uilib/` file.
 
 The module is built with the `web` profile: release, optimised for size,
-fat LTO. It is about 8 MB, 2.7 MB gzipped; the bundled fonts are about
-2.5 MB of that, Twemoji alone 1.5 MB.
+fat LTO. It is about 12 MB, 3.6 MB gzipped; the bundled fonts are about
+2.5 MB of that, Twemoji alone 1.5 MB, and WebGL2 about 0.9 MB gzipped.
 
 ## On a page
 
@@ -32,7 +33,8 @@ const view = await openDocument(canvas, files, "swatches/controls.fui");
 `files` is an object from path to text holding the document and everything
 it `use`s, by paths relative to each other; the prelude is built into the
 module. It rejects with the rendered diagnostic when the document does not
-load, and with a sentence when the browser has no WebGPU. `view.free()`
+load, and with a sentence when the browser has neither WebGPU nor WebGL2.
+`view.free()`
 stops it.
 
 The page sizes the canvas in CSS and the host draws it at that size times
@@ -40,7 +42,7 @@ The page sizes the canvas in CSS and the host draws it at that size times
 so give it a width and leave the height alone; a canvas given both is
 letterboxed. It also sets `touch-action: none` and `user-select: none`.
 
-A canvas keeps the WebGPU context it was first configured with, so to show
+A canvas keeps the context it was first configured with, so to show
 another document, replace the canvas rather than reopening into it; the demo
 page does.
 
@@ -80,6 +82,28 @@ and Tint refuses, and with it every pipeline. Native tests cannot catch that.
 
 Run this way, the swatches draw pixel for pixel what `fairlightui-view --png`
 draws on the same machine.
+
+## WebGL2
+
+Where the browser cannot give a WebGPU adapter, the host draws with wgpu's
+GL backend on WebGL2 instead: `navigator.gpu` being there is not enough,
+since Chromium on Linux has it with no adapter behind it. The console says
+which, once per canvas: `fairlightui: BrowserWebGpu on ...` or
+`fairlightui: Gl on ...`.
+
+The renderer fits WebGL2 because every device, native ones included, is
+asked for WebGL2's limits (`Limits::downlevel_webgl2_defaults`, with the
+adapter's real texture sizes): no storage buffers, no compute, four colour
+targets, 16 vertex attributes, 15 values between stages, 16 KiB of
+uniforms. A change that needs more fails the native tests, and then it is a
+decision to stop supporting WebGL2 rather than an accident.
+
+To test it, launch Chromium as above but with
+`--disable-features=WebGPU --use-angle=vulkan --ignore-gpu-blocklist`. Run
+so, every swatch draws as it does on WebGPU and natively, but for the
+canvas's outermost row or column of pixels on a few, which differ by under
+3% -- where the fitted scene meets the canvas's edge, which GL samples from
+the other way up.
 
 ## On the website
 

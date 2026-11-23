@@ -4,8 +4,8 @@ The toolkit, drawing in this page: the same renderer and the same documents
 as the native viewer, compiled to WebAssembly and drawn with WebGPU. Each demo
 is a `.fui` document from the repository, and every control in it works.
 
-They need a browser with WebGPU, which recent Chrome and Edge have. Where
-there is none, each demo says so instead.
+Where the browser has no WebGPU they draw with WebGL2 instead, which nearly
+every browser has; where there is neither, each demo says so.
 
 ## The component library
 

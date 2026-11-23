@@ -1,7 +1,7 @@
 //! fairlightui in a web page.
 //!
 //! The third host, after the viewer's window and the plugin's: an [`App`]
-//! drawn by WebGPU into a `<canvas>`, with the page's pointer, wheel and
+//! drawn into a `<canvas>` by WebGPU, or WebGL2 where there is none, with the page's pointer, wheel and
 //! colour scheme as its input. Like the plugin host it is the window around
 //! `fairlightui-host`'s [`Editor`](fairlightui_host::Editor), which routes
 //! input and builds scenes the same way in all three.
