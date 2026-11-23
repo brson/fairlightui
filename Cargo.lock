@@ -1352,6 +1352,7 @@ dependencies = [
  "fairlightui-core",
  "fairlightui-text",
  "pollster",
+ "web-time",
  "wgpu",
 ]
 
@@ -1365,6 +1366,7 @@ dependencies = [
  "fairlightui-lang",
  "fairlightui-text",
  "rustmax 0.0.13",
+ "web-time",
 ]
 
 [[package]]
@@ -1427,6 +1429,7 @@ dependencies = [
  "png",
  "pollster",
  "rustmax 0.0.13",
+ "web-time",
  "wgpu",
  "winit",
 ]

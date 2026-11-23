@@ -722,7 +722,7 @@ mod window {
         /// The size the scene was designed for. Every fit is relative to it,
         /// and the window opens at it.
         natural: Size,
-        start: std::time::Instant,
+        start: web_time::Instant,
         state: Option<State>,
         /// Where the frames' time went since it was last said; see
         /// `Args::timing`.
@@ -766,7 +766,7 @@ mod window {
     /// rest. Every stage is per frame drawn except `build`, which is per
     /// scene built, since most frames build nothing.
     struct Stages {
-        since: std::time::Instant,
+        since: web_time::Instant,
         frames: u32,
         built: u32,
         build: std::time::Duration,
@@ -782,7 +782,7 @@ mod window {
     impl Stages {
         fn new() -> Self {
             Stages {
-                since: std::time::Instant::now(),
+                since: web_time::Instant::now(),
                 frames: 0,
                 built: 0,
                 build: Default::default(),
@@ -921,7 +921,7 @@ mod window {
             chrome: Option<(&fairlightui_core::display::DisplayList, &Scene, Fit, &mut text::Glyphs)>,
             stages: &mut Stages,
         ) -> bool {
-            let acquiring = std::time::Instant::now();
+            let acquiring = web_time::Instant::now();
             // Suboptimal still holds a usable texture, and the frame after a
             // resize is routinely suboptimal; drawing it is better than
             // dropping it. Everything else -- timed out, occluded, outdated,
@@ -936,9 +936,9 @@ mod window {
             // Scale to the window, then build the atlas: glyphs are placed at
             // the size they are drawn, so zooming sharpens text rather than
             // magnifying it.
-            let fitting = std::time::Instant::now();
+            let fitting = web_time::Instant::now();
             let display = list.fitted(place.drawn);
-            let placing = std::time::Instant::now();
+            let placing = web_time::Instant::now();
             stages.fit += placing - fitting;
             let atlas = glyphs.update(&display);
             stages.atlas += placing.elapsed();
@@ -954,9 +954,9 @@ mod window {
             self.renderer.render_magnified(&frame, place.size, place.magnify, &view, self.config.format);
             // The sidebar, over the top.
             if let Some((list, chrome, fit, glyphs)) = chrome {
-                let fitting = std::time::Instant::now();
+                let fitting = web_time::Instant::now();
                 let display = list.fitted(fit);
-                let placing = std::time::Instant::now();
+                let placing = web_time::Instant::now();
                 stages.fit += placing - fitting;
                 let atlas = glyphs.update(&display);
                 stages.atlas += placing.elapsed();
@@ -1496,7 +1496,7 @@ mod window {
         /// will have asked for.
         fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
             let (StartCause::ResumeTimeReached { .. }, Some(state)) = (cause, &self.state) else { return };
-            match self.editor.woken(std::time::Instant::now()) {
+            match self.editor.woken(web_time::Instant::now()) {
                 Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
                 None => state.window.request_redraw(),
             }
@@ -1660,7 +1660,7 @@ mod window {
 
                     // Build: the application's scene only if something it can
                     // see has changed, and the sidebar's likewise.
-                    let building = std::time::Instant::now();
+                    let building = web_time::Instant::now();
                     if self.editor.build(t, building) {
                         spill(&self.editor.app);
                         self.stages.build += building.elapsed();
@@ -1680,7 +1680,7 @@ mod window {
                     // scale, which is the whole of what a fit is -- so a
                     // 248-pixel sidebar is 248 logical pixels on any display
                     // rather than half that on a 2x one.
-                    let sidebar_began = std::time::Instant::now();
+                    let sidebar_began = web_time::Instant::now();
                     let chrome = match (self.inspector.as_ref(), self.sidebar.as_mut()) {
                         (Some(insp), Some(sidebar)) => {
                             if let Some(line) = sidebar.refresh() {
@@ -1725,7 +1725,7 @@ mod window {
 
                     // Hit-testing reads the list as built, which is where
                     // things are going; this is only where they are drawn.
-                    let animating = std::time::Instant::now();
+                    let animating = web_time::Instant::now();
                     let shown = pane.animator.present(&scene.display, t);
                     let chrome_shown = chrome.map(|(c, fit)| (self.chrome.animator.present(&c.display, t), c, fit));
                     self.stages.animate += animating.elapsed();
@@ -1746,7 +1746,7 @@ mod window {
                     }
                     // `--frames` counts frames, so it draws them back to back
                     // whatever the scene would rather.
-                    let now = std::time::Instant::now();
+                    let now = web_time::Instant::now();
                     let next = match self.args.frames {
                         Some(_) => {
                             self.editor.ask(now);
@@ -1789,7 +1789,7 @@ mod window {
             cursor: Point::new(0.0, 0.0),
             mods: Modifiers::default(),
             natural,
-            start: std::time::Instant::now(),
+            start: web_time::Instant::now(),
             state: None,
             stages: Stages::new(),
             drawn: 0,

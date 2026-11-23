@@ -23,7 +23,9 @@
 pub mod document;
 pub mod text;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use fairlightui_core::interact::Event;
 use fairlightui_core::motion::Animator;

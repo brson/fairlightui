@@ -13,6 +13,7 @@ fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-gpu = { path = "../fairlightui-gpu" }
 fairlightui-io = { path = "../fairlightui-io" }
 fairlightui-text = { path = "../fairlightui-text" }
+web-time = "1.1"
 # Optional so that an editor drawn in Rust does not carry a parser.
 fairlightui-lang = { path = "../fairlightui-lang", optional = true }
 

@@ -2607,16 +2607,16 @@ impl Renderer {
         height: u32,
         compose: Compose,
     ) {
-        let began = std::time::Instant::now();
+        let began = web_time::Instant::now();
         // Looked up before anything of the renderer's is borrowed, since it
         // may add a pipeline. Safe for the reason given where it is used.
         let output_pipeline = self.output_pipeline(format, compose) as *const wgpu::RenderPipeline;
         let mut layers = Layers::new(frame.materials, frame.display.scale);
         let (count, columns) = self.upload(frame, width, height, &mut layers);
-        let instanced = std::time::Instant::now();
+        let instanced = web_time::Instant::now();
         let (glyph_count, stroke_count, fill_count, curve_bind) =
             self.upload_geometry(frame, &columns, &mut layers);
-        let shaped = std::time::Instant::now();
+        let shaped = web_time::Instant::now();
         let rect_curves = curve_bind.as_ref().unwrap_or(&self.curve_stub);
         if !layers.slots.is_empty() {
             self.queue.write_buffer(&self.layers, 0, bytemuck::cast_slice(&layers.slots));
@@ -2985,10 +2985,10 @@ impl Renderer {
             enc.resolve_query_set(&st.set, 0..n, &st.resolved, 0);
             enc.copy_buffer_to_buffer(&st.resolved, 0, &st.readback, 0, u64::from(n) * 8);
         }
-        let recorded = std::time::Instant::now();
+        let recorded = web_time::Instant::now();
         let index = self.queue.submit(Some(enc.finish()));
         if let Some(t) = &mut self.timing {
-            let submitted = std::time::Instant::now();
+            let submitted = web_time::Instant::now();
             self.device
                 .poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None })
                 .expect("poll");

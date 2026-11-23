@@ -15,6 +15,7 @@ fairlightui-lang = { path = "../fairlightui-lang" }
 fairlightui-text = { path = "../fairlightui-text" }
 png = "0.18"
 pollster = "1.0"
+web-time = "1.1"
 wgpu = "30"
 winit = "0.30"
 
