@@ -88,7 +88,7 @@ use baseview::{
 };
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
-use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
+use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH};
 use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
 use fairlightui_host::Editor;
 
@@ -764,7 +764,7 @@ impl<A: App + 'static> WindowHandler for Host<A> {
                     ScrollDelta::Lines { x, y } => (x, y),
                     // A pixel delta is far finer than a notch, so scale it down
                     // or one flick sweeps a control's whole range.
-                    ScrollDelta::Pixels { x, y } => (x / 50.0, y / 50.0),
+                    ScrollDelta::Pixels { x, y } => (x / PIXELS_PER_NOTCH, y / PIXELS_PER_NOTCH),
                 };
                 self.input(EventKind::Scroll { dx, dy })
             }

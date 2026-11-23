@@ -29,12 +29,22 @@ pub struct Modifiers {
     pub alt: bool,
 }
 
+/// Pixels of a fine-grained scroll to one notch of a wheel, which is what
+/// [`EventKind::Scroll`] counts in.
+///
+/// A touchpad or a browser reports pixels, far finer than a notch, and at one
+/// notch a pixel a single flick would sweep a control's whole range.
+/// Chromium reports 100 for one notch of a wheel, which this makes two.
+pub const PIXELS_PER_NOTCH: f32 = 50.0;
+
 /// What happened.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum EventKind {
     PointerDown(Button),
     PointerMove,
     PointerUp(Button),
+    /// A wheel or touchpad scroll, in notches of a wheel, positive away from
+    /// the user. A host given pixels divides by [`PIXELS_PER_NOTCH`].
     Scroll { dx: f32, dy: f32 },
     /// The pointer left the surface, which cancels anything in progress.
     PointerLeave,

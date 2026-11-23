@@ -706,7 +706,7 @@ mod composite_tests {
 mod window {
     use super::*;
     use std::sync::Arc;
-    use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
+    use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH};
     use fairlightui_host::{Editor, Pane};
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
@@ -1565,7 +1565,7 @@ mod window {
                         // A pixel delta is far finer than a notch, so scale it
                         // down or one flick sweeps the whole range.
                         winit::event::MouseScrollDelta::PixelDelta(p) => {
-                            (p.x as f32 / 50.0, p.y as f32 / 50.0)
+                            (p.x as f32 / PIXELS_PER_NOTCH, p.y as f32 / PIXELS_PER_NOTCH)
                         }
                     };
                     if self.mods.ctrl && self.zoom_gesture(dy) {

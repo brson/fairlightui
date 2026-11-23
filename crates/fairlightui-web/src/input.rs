@@ -2,7 +2,7 @@
 //!
 //! Plain numbers in and out, so it is tested off the web.
 
-use fairlightui_core::interact::{Button, Modifiers};
+use fairlightui_core::interact::{Button, Modifiers, PIXELS_PER_NOTCH};
 
 /// The button a DOM `MouseEvent.button` names, of those the toolkit has.
 pub fn button(dom: i16) -> Option<Button> {
@@ -18,14 +18,13 @@ pub fn button(dom: i16) -> Option<Button> {
 /// the user, as the native hosts report them.
 ///
 /// The DOM's deltas are the other way up, and come in one of three modes. A
-/// pixel delta is scaled by the same 50 as the native hosts', which is two
-/// notches for the 100 pixels Chromium reports for one. A page is counted as
-/// a line: the toolkit has no pages, and a whole one at once would sweep a
-/// control's range.
+/// pixel delta is scaled by [`PIXELS_PER_NOTCH`], as the native hosts' are. A
+/// page is counted as a line: the toolkit has no pages, and a whole one at
+/// once would sweep a control's range.
 pub fn wheel(dx: f64, dy: f64, mode: u32) -> (f32, f32) {
     const PIXEL: u32 = 0;
     let scale = match mode {
-        PIXEL => 1.0 / 50.0,
+        PIXEL => 1.0 / f64::from(PIXELS_PER_NOTCH),
         _ => 1.0,
     };
     ((-dx * scale) as f32, (-dy * scale) as f32)
