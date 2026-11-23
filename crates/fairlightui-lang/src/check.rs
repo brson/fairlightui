@@ -1178,7 +1178,7 @@ mod tests {
     /// Everything this pass has to say about a document.
     fn found(src: &str) -> Vec<String> {
         let ast = crate::parse::parse(src).unwrap_or_else(|d| panic!("{}", d.render("t.fui", src)));
-        let path = crate::doc::prelude_path();
+        let path = crate::files::prelude_path();
         let text = std::fs::read_to_string(&path).expect("the prelude");
         let pre = crate::parse::parse(&text).expect("the prelude parses");
         let dark = pre.shared.resolved(&pre.schemes[crate::ast::Scheme::Dark.index()]);

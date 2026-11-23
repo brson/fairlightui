@@ -20,6 +20,7 @@ use fairlightui_core::ui::Action;
 use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
+use crate::files::{Disk, Files};
 use crate::env::{Env, Instance, Model, Slot, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
@@ -60,8 +61,8 @@ struct Module {
     path: String,
     src: String,
     ast: ast::Document,
-    /// What `path` resolves to on disk, which is how two `use`s of one file
-    /// are told to be the same module.
+    /// What `path` resolves to in the document's [`Files`], which is how two
+    /// `use`s of one file are told to be the same module.
     key: PathBuf,
     /// Each `use`, as the alias it declares and the module it names.
     uses: Vec<(String, usize)>,
@@ -73,20 +74,6 @@ struct Module {
     views: [ast::Blocks; 2],
 }
 
-/// Where the prelude is read from: `FAIRLIGHTUI_PRELUDE`, or
-/// `uilib/prelude.fui` in the source tree this crate was built from.
-///
-/// The prelude is every document's starting point -- its materials, theme,
-/// palette and rig -- and is a file like any other, read from disk when a
-/// document is opened. Nothing embeds it yet, so a host runs from a checkout
-/// or says where it is.
-pub fn prelude_path() -> PathBuf {
-    match std::env::var_os("FAIRLIGHTUI_PRELUDE") {
-        Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../uilib/prelude.fui")),
-    }
-}
-
 /// A parsed document, ready to evaluate.
 pub struct Document {
     /// The document first, then every component it uses, each once, then the
@@ -94,6 +81,8 @@ pub struct Document {
     modules: Vec<Module>,
     /// Which of `modules` is the prelude.
     prelude: usize,
+    /// Where `modules` were read from, and where a reload reads them again.
+    source: Rc<dyn Files>,
     /// Which of each file's schemed blocks are in force.
     scheme: Scheme,
     /// The prelude's theme: every role there is, as the prelude says it looks
@@ -152,8 +141,20 @@ impl Document {
     /// What a viewer wants: a property that will not read is dropped to its
     /// default and reported, and only a file that will not parse or has no
     /// `scene` costs the picture.
+    ///
+    /// What it uses, and the prelude, are read from [`Disk`].
     pub fn parse(path: impl Into<String>, src: impl Into<String>) -> Result<Document, String> {
-        Self::load(path, src, false)
+        Self::load(Rc::new(Disk), path, src, false)
+    }
+
+    /// The same, reading what it uses and the prelude from `files`, against
+    /// which `path` is where the document is.
+    pub fn parse_in(
+        files: Rc<dyn Files>,
+        path: impl Into<String>,
+        src: impl Into<String>,
+    ) -> Result<Document, String> {
+        Self::load(files, path, src, false)
     }
 
     /// The same, refusing anything it would otherwise have repaired.
@@ -165,10 +166,11 @@ impl Document {
         path: impl Into<String>,
         src: impl Into<String>,
     ) -> Result<Document, String> {
-        Self::load(path, src, true)
+        Self::load(Rc::new(Disk), path, src, true)
     }
 
     fn load(
+        files: Rc<dyn Files>,
         path: impl Into<String>,
         src: impl Into<String>,
         strict: bool,
@@ -176,8 +178,8 @@ impl Document {
         let path = path.into();
         let src = src.into();
         let mut modules = Vec::new();
-        load_module(&mut modules, &mut Vec::new(), path, src)?;
-        let prelude = load_prelude(&mut modules)?;
+        load_module(&*files, &mut modules, &mut Vec::new(), path, src)?;
+        let prelude = load_prelude(&*files, &mut modules)?;
 
         let mut doc = Document {
             modules,
@@ -187,6 +189,7 @@ impl Document {
             pointer: Cell::new((None, None)),
             clock_read: Cell::new(false),
             prelude,
+            source: files,
             scheme: Scheme::default(),
             prelude_theme: Default::default(),
             prelude_palette: Default::default(),
@@ -217,7 +220,7 @@ impl Document {
     /// a later stamp. A file that cannot be read stamps as `None`, which still
     /// differs from a stamp from when it could.
     pub fn stamp(&self) -> Vec<Option<std::time::SystemTime>> {
-        self.files().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect()
+        self.files().map(|f| self.source.modified(Path::new(f))).collect()
     }
 
     /// Render `d` against the module it is in.
@@ -237,17 +240,23 @@ impl Document {
         }
     }
 
-    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Document, String> {
-        let p = path.as_ref();
-        let src = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        Document::parse(p.display().to_string(), src)
+    pub fn open(path: impl AsRef<Path>) -> Result<Document, String> {
+        Self::open_with(Rc::new(Disk), path.as_ref(), false)
     }
 
     /// The same, refusing anything it would otherwise have repaired.
-    pub fn open_strict(path: impl AsRef<std::path::Path>) -> Result<Document, String> {
-        let p = path.as_ref();
-        let src = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        Document::parse_strict(p.display().to_string(), src)
+    pub fn open_strict(path: impl AsRef<Path>) -> Result<Document, String> {
+        Self::open_with(Rc::new(Disk), path.as_ref(), true)
+    }
+
+    /// Open the document at `path` in `files`.
+    pub fn open_in(files: Rc<dyn Files>, path: impl AsRef<Path>) -> Result<Document, String> {
+        Self::open_with(files, path.as_ref(), false)
+    }
+
+    fn open_with(files: Rc<dyn Files>, path: &Path, strict: bool) -> Result<Document, String> {
+        let src = files.read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::load(files, path.display().to_string(), src, strict)
     }
 
     /// The seed rig: the document's `lighting` block at `t = 0`, against the
@@ -1522,11 +1531,10 @@ fn set_rig_field(rig: &mut Lighting, prop: Prop, v: RigValue) {
 ///
 /// It may hold the four blocks that are values every document starts from,
 /// and nothing that is a document of its own.
-fn load_prelude(modules: &mut Vec<Module>) -> Result<usize, String> {
-    let path = prelude_path();
-    let src = std::fs::read_to_string(&path)
-        .map_err(|e| format!("{}: cannot read the prelude: {e}", path.display()))?;
-    let at = load_module(modules, &mut Vec::new(), path.display().to_string(), src)?;
+fn load_prelude(files: &dyn Files, modules: &mut Vec<Module>) -> Result<usize, String> {
+    let path = files.prelude();
+    let src = files.read(&path).map_err(|e| format!("{}: cannot read the prelude: {e}", path.display()))?;
+    let at = load_module(files, modules, &mut Vec::new(), path.display().to_string(), src)?;
     let m = &modules[at];
     let ast = &m.ast;
     let mut extra = Vec::new();
@@ -1605,6 +1613,7 @@ pub(crate) fn not_an_argument(e: &ast::Element, comp: &ast::Document, p: &ast::P
 /// `stack` is the chain of files being loaded, which is what a cycle is
 /// detected against. Returns the module's index.
 fn load_module(
+    files: &dyn Files,
     modules: &mut Vec<Module>,
     stack: &mut Vec<PathBuf>,
     path: String,
@@ -1613,7 +1622,7 @@ fn load_module(
     let ast = crate::parse::parse(&src).map_err(|d| d.render(&path, &src))?;
     // A document parsed from a string may name a file that is not there, and
     // is its own module whatever it is called.
-    let key = std::fs::canonicalize(&path).unwrap_or_else(|_| PathBuf::from(&path));
+    let key = files.key(Path::new(&path)).unwrap_or_else(|_| PathBuf::from(&path));
     let here = modules.len();
     let uses_ast = ast.uses.clone();
     let views = Scheme::ALL.map(|s| ast.shared.resolved(&ast.schemes[s.index()]));
@@ -1640,7 +1649,8 @@ fn load_module(
             return Err(fail(Diag::new(u.span, format!("`{}` is used twice", u.alias))));
         }
         let file = dir.join(&u.path);
-        let key = std::fs::canonicalize(&file)
+        let key = files
+            .key(&file)
             .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
         if let Some(at) = stack.iter().position(|k| *k == key) {
             let chain: Vec<String> = stack[at..].iter().chain([&key]).map(|k| k.display().to_string()).collect();
@@ -1651,9 +1661,10 @@ fn load_module(
         let j = match modules.iter().position(|m| m.key == key) {
             Some(j) => j,
             None => {
-                let text = std::fs::read_to_string(&file)
+                let text = files
+                    .read(&file)
                     .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
-                let j = load_module(modules, stack, file.display().to_string(), text)?;
+                let j = load_module(files, modules, stack, file.display().to_string(), text)?;
                 if modules[j].ast.scene.is_none() {
                     return Err(fail(Diag::new(u.span, format!("`{}` has no `scene`, which is what a component draws", file.display()))));
                 }
@@ -1829,14 +1840,17 @@ impl Hosted {
     ///
     /// `make` is given each instance's path. The file is the component's,
     /// named however the host likes; it is matched to the documents' `use`s
-    /// by where it is on disk.
+    /// by its key in the document's [`Files`].
     pub fn control(
         &mut self,
         file: impl AsRef<Path>,
         make: impl FnMut(&str) -> Box<dyn Controller> + 'static,
     ) {
         let file = file.as_ref();
-        let key = std::fs::canonicalize(file)
+        let key = self
+            .doc
+            .source
+            .key(file)
             .unwrap_or_else(|e| panic!("a controlled component is a file: {}: {e}", file.display()));
         self.factories.push((key, Box::new(make)));
     }
@@ -1899,10 +1913,7 @@ impl Hosted {
         // last thing said, and a file that was fine, was saved and is still
         // fine compares equal to itself. Nor is a parse failure a frame
         // failure; the old document keeps drawing perfectly well.
-        let opened = match self.doc.strict {
-            true => Document::open_strict(&path),
-            false => Document::open(&path),
-        };
+        let opened = Document::open_with(self.doc.source.clone(), Path::new(&path), self.doc.strict);
         match opened {
             Ok(mut doc) => {
                 prepare(&self.doc, &mut doc);

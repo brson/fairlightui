@@ -426,9 +426,12 @@ Kept because they still decide things; reasons beyond this are in
    instead of Slint, on crates.io baseview, since a git baseview and a
    crates.io one are different crates to Cargo. `Window::resize` from
    CLAP's `gui.set_size`.
-2. **Shipping the documents.** The prelude is found at `FAIRLIGHTUI_PRELUDE`
-   or in the checkout the crate was built from, and `use` names a file on
-   disk, so every host runs from a checkout.
+2. **Shipping the documents.** A document read from disk finds the prelude
+   at `FAIRLIGHTUI_PRELUDE` or in the checkout the crate was built from, and
+   `use` names a file on disk. A host with no checkout can read a document
+   from a `Bundle` instead (`Document::open_in`): files held in memory, with
+   the prelude embedded. Nothing yet makes a plugin's bundle from its
+   documents at build time, and `DocumentApp` still opens only from disk.
 3. **The CLAP adapter.** `Begin`/`End` should map to
    `begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot
    record automation from the UI. Small and specified.
