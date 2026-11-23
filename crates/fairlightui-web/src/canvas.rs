@@ -8,8 +8,7 @@ use std::sync::Once;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Event, EventKind, Modifiers};
-use fairlightui_core::output::OutputTransform;
-use fairlightui_gpu::{Frame, Renderer, Swapchain, surface_choice};
+use fairlightui_gpu::{Renderer, Swapchain, surface_choice};
 use fairlightui_host::{App, Editor, Notice, Scheme};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -371,21 +370,8 @@ impl<A: App + 'static> Host<A> {
             return;
         };
 
-        let (scene, pane) = editor.drawing();
-        let scene = scene.expect("built above");
-        let display = pane.animator.present(&scene.display, t).fitted(fit);
-        let frame = Frame {
-            display: &display,
-            materials: &scene.materials,
-            lighting: scene.lighting.scaled(fit.scale),
-            transform: OutputTransform::Sdr,
-            white_scale: 1.0,
-            gamma: 1.0,
-            glyphs: pane.glyphs.update(&display),
-        };
-        let (width, height) = gpu.swapchain.size();
-        gpu.renderer.render(&frame, &target.view, target.format, width, height);
-        let moving = pane.animator.moving();
+        let size = gpu.swapchain.size();
+        let moving = editor.draw_sdr(&mut gpu.renderer, &target, size, t, fit);
         target.present(&gpu.renderer.queue);
         drop((editor, gpu));
 

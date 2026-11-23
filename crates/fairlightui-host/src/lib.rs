@@ -28,11 +28,14 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+use fairlightui_core::fit::Fit;
 use fairlightui_core::interact::Event;
 use fairlightui_core::motion::Animator;
 use fairlightui_core::node::Id;
+use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::{Action, Ui};
+use fairlightui_gpu::{Frame, Renderer, Target};
 use fairlightui_text::Shaper;
 
 pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
@@ -362,6 +365,31 @@ impl<A: App> Editor<A> {
     /// [`App::next_frame`] would, for a host that wants frames of its own.
     pub fn ask(&mut self, at: Instant) {
         self.built.asked = Some(self.built.asked.map_or(at, |asked| asked.min(at)));
+    }
+
+    /// Draw the scene as last built into `target`, `width` by `height`, at
+    /// `t`, placed by `fit`, and say whether a transition is still on its way,
+    /// which wants another frame.
+    ///
+    /// SDR, at a white scale of one and no OOTF: how a host draws that asks
+    /// the display nothing, which the plugin and web hosts do. The viewer
+    /// queries the display and draws for itself. Hit-testing reads the scene
+    /// as built, which is where things are going; this draws where they are
+    /// on the way.
+    pub fn draw_sdr(&mut self, renderer: &mut Renderer, target: &Target, (width, height): (u32, u32), t: f64, fit: Fit) -> bool {
+        let scene = self.built.scene.as_ref().expect("a scene is built before it is drawn");
+        let display = self.pane.animator.present(&scene.display, t).fitted(fit);
+        let frame = Frame {
+            display: &display,
+            materials: &scene.materials,
+            lighting: scene.lighting.scaled(fit.scale),
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: OOTF_UNITY,
+            glyphs: self.pane.glyphs.update(&display),
+        };
+        renderer.render(&frame, &target.view, target.format, width, height);
+        self.pane.animator.moving()
     }
 
     /// The time a scheduled frame was due has come, at `now`: say whether to

@@ -89,8 +89,7 @@ use baseview::{
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Button, Event, EventKind, Modifiers};
-use fairlightui_core::output::OutputTransform;
-use fairlightui_gpu::{best_adapter, surface_choice, Frame, Renderer, Swapchain};
+use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
 use fairlightui_host::Editor;
 
 pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
@@ -688,24 +687,8 @@ impl<A: App + 'static> WindowHandler for Host<A> {
             return Ok(());
         };
 
-        let (scene, pane) = editor.drawing();
-        let scene = scene.expect("built above");
-        // Hit-testing reads the scene as built, which is where things are
-        // going; this is only where they are drawn on the way.
-        let display = pane.animator.present(&scene.display, t).fitted(fit);
-        let frame = Frame {
-            display: &display,
-            materials: &scene.materials,
-            lighting: scene.lighting.scaled(fit.scale),
-            transform: OutputTransform::Sdr,
-            white_scale: 1.0,
-            gamma: 1.0,
-            glyphs: pane.glyphs.update(&display),
-        };
-
-        let (width, height) = gpu.swapchain.size();
-        gpu.renderer.render(&frame, &target.view, target.format, width, height);
-        let moving = pane.animator.moving();
+        let size = gpu.swapchain.size();
+        let moving = editor.draw_sdr(&mut gpu.renderer, &target, size, t, fit);
         drop(editor);
 
         if let Some(capture) = self.capture.as_ref()
