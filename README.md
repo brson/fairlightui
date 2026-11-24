@@ -16,6 +16,7 @@ milled rather than drawn.
 | `fairlightui-icons` | the Lucide icon set as stroked paths |
 | `fairlightui-view` | application host, viewer binary, control sidebar, the `.flui` scene file |
 | `fairlightui-lang` | the `.fui` document language |
+| `fairlightui-android` | the Android host: a NativeActivity drawn with wgpu |
 | `fairlightui-test` | snapshot and UX-audit harnesses |
 
 The controls, the theme, the materials and the default rig are not Rust: they

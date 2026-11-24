@@ -10,4 +10,5 @@
 - [Progress](fairlightui-progress.md)
 - [Website](website.md)
 - [Web host](web.md)
+- [Android](android.md)
 - [Live demos](live.md)

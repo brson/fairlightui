@@ -1,0 +1,282 @@
+//! The host: the activity's window, the surface on it while there is one,
+//! and the frames asked of winit's event loop.
+
+use std::sync::{Arc, Once};
+use std::time::Instant;
+
+use android_logger::Config;
+use fairlightui_core::fit::Fit;
+use fairlightui_core::geom::{Point, Size};
+use fairlightui_core::interact::{Event, Modifiers};
+use fairlightui_gpu::{Renderer, Swapchain, best_adapter, surface_choice};
+use fairlightui_host::{App, Editor, Notice, Scheme};
+use jni::objects::JObject;
+use jni::{JavaVM, jni_sig, jni_str};
+use log::LevelFilter;
+use winit::application::ApplicationHandler;
+use winit::event::{StartCause, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::platform::android::EventLoopBuilderExtAndroid;
+use winit::platform::android::activity::AndroidApp;
+use winit::window::{Window, WindowId};
+
+use crate::touch::{Phase, Touches};
+
+/// Send `log` and panics to logcat, under the tag `fairlightui`.
+///
+/// Standard output goes nowhere on Android, so without this a panic is a
+/// process that vanished. [`run`] does it; an app that can fail before then
+/// does it first.
+pub fn logcat() {
+    static HOOK: Once = Once::new();
+    android_logger::init_once(Config::default().with_max_level(LevelFilter::Info).with_tag("fairlightui"));
+    HOOK.call_once(|| std::panic::set_hook(Box::new(|info| log::error!("{info}"))));
+}
+
+/// Run `app` in the activity `android` was handed to `android_main` for,
+/// until the activity finishes.
+pub fn run<A: App>(android: AndroidApp, app: A) {
+    logcat();
+
+    let event_loop = EventLoop::builder().with_android_app(android.clone()).build().expect("event loop");
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let mut editor = Editor::new(app);
+    editor.scheme(scheme_of(&android));
+    let mut host = Host {
+        swapchain: None,
+        gpu: None,
+        window: None,
+        editor,
+        android,
+        start: Instant::now(),
+        touches: Touches::default(),
+    };
+    event_loop.run_app(&mut host).expect("run");
+}
+
+/// `Configuration.UI_MODE_NIGHT_MASK` and `UI_MODE_NIGHT_YES`.
+const UI_MODE_NIGHT_MASK: i32 = 0x30;
+const UI_MODE_NIGHT_YES: i32 = 0x20;
+
+/// The scheme the system is in, from the activity's resources.
+///
+/// Not from the `AConfiguration` android-activity keeps, which it reads from
+/// the asset manager: on the emulator that went on saying light after dark
+/// mode was turned on while the process ran, though a start in either mode
+/// read right. Java's `Resources` has the change by the time the activity
+/// hears of it.
+fn scheme_of(android: &AndroidApp) -> Scheme {
+    // SAFETY: the VM and the activity are android-activity's, and live as
+    // long as `android` does. The activity is a global reference, which
+    // `JObject` does not delete.
+    let vm = unsafe { JavaVM::from_raw(android.vm_as_ptr().cast()) };
+    let ui_mode = vm
+        .attach_current_thread(|env| -> jni::errors::Result<i32> {
+            let activity = unsafe { JObject::from_raw(env, android.activity_as_ptr().cast()) };
+            let resources = env
+                .call_method(&activity, jni_str!("getResources"), jni_sig!("()Landroid/content/res/Resources;"), &[])?
+                .l()?;
+            let config = env
+                .call_method(
+                    &resources,
+                    jni_str!("getConfiguration"),
+                    jni_sig!("()Landroid/content/res/Configuration;"),
+                    &[],
+                )?
+                .l()?;
+            env.get_field(&config, jni_str!("uiMode"), jni_sig!("I"))?.i()
+        })
+        .expect("read the activity's uiMode");
+    match ui_mode & UI_MODE_NIGHT_MASK {
+        UI_MODE_NIGHT_YES => Scheme::Dark,
+        _ => Scheme::Light,
+    }
+}
+
+/// What outlives the surface: everything it took to make one.
+struct Gpu {
+    renderer: Renderer,
+    adapter: wgpu::Adapter,
+    instance: wgpu::Instance,
+}
+
+struct Host<A: App> {
+    /// Declared first so it is dropped first, before the window it is on.
+    /// `None` while the activity is in the background and has no window.
+    swapchain: Option<Swapchain>,
+    gpu: Option<Gpu>,
+    /// The activity's window. winit's stands for whichever native window
+    /// the activity has, so it is made once and outlives the surfaces on it.
+    window: Option<Arc<Window>>,
+    editor: Editor<A>,
+    android: AndroidApp,
+    start: Instant,
+    touches: Touches,
+}
+
+impl<A: App> Host<A> {
+    fn elapsed(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    fn redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    /// A surface on the window the activity was just given, and the device
+    /// to draw on it the first time, chosen for that surface.
+    fn attach(&mut self, window: Arc<Window>) {
+        let (gpu, surface) = match self.gpu.take() {
+            Some(gpu) => {
+                let surface = gpu.instance.create_surface(window.clone()).expect("create surface");
+                (gpu, surface)
+            }
+            None => {
+                let instance = wgpu::Instance::default();
+                let surface = instance.create_surface(window.clone()).expect("create surface");
+                let adapter =
+                    pollster::block_on(best_adapter(&instance, Some(&surface))).expect("no adapter for this window");
+                let info = adapter.get_info();
+                log::info!("adapter: {} on {:?}", info.name, info.backend);
+                let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
+                (Gpu { renderer, adapter, instance }, surface)
+            }
+        };
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let (format, color_space) = surface_choice(&caps.format_capabilities, false)
+            .unwrap_or_else(|| panic!("the window offers no format this can draw: {:?}", caps.format_capabilities));
+        let size = window.inner_size();
+        log::info!("surface: {}x{} at {:.2}x, {format:?}", size.width, size.height, window.scale_factor());
+        self.swapchain = Some(Swapchain::new(
+            surface,
+            &gpu.adapter,
+            &gpu.renderer.device,
+            (format, color_space),
+            (size.width, size.height),
+            wgpu::TextureUsages::empty(),
+        ));
+        self.gpu = Some(gpu);
+    }
+
+    fn touch(&mut self, phase: TouchPhase, id: u64, pos: Point) {
+        let phase = match phase {
+            TouchPhase::Started => Phase::Started,
+            TouchPhase::Moved => Phase::Moved,
+            TouchPhase::Ended => Phase::Ended,
+            TouchPhase::Cancelled => Phase::Cancelled,
+        };
+        let time = self.elapsed();
+        let mut changed = false;
+        for &kind in self.touches.touch(phase, id) {
+            changed |= self.editor.input(Event { kind, pos, mods: Modifiers::default(), time });
+        }
+        if changed {
+            self.redraw();
+        }
+    }
+
+    /// Draw a frame: build the scene if anything it is built from changed,
+    /// then draw it, or the transition towards it, and ask for the next.
+    fn frame(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(swapchain), Some(gpu)) = (self.swapchain.as_mut(), self.gpu.as_mut()) else { return };
+        let t = self.start.elapsed().as_secs_f64();
+        let now = Instant::now();
+        if self.editor.build(t, now) {
+            for notice in self.editor.app.notices() {
+                say(&notice);
+            }
+        }
+        let viewport = self.editor.scene().expect("built above").viewport();
+        let (w, h) = swapchain.size();
+        let fit = Fit::contain(viewport, Size::new(w as f32, h as f32));
+        self.editor.pane.ui.set_fit(fit);
+
+        let Some(target) = swapchain.acquire() else {
+            self.redraw();
+            return;
+        };
+        let moving = self.editor.draw_sdr(&mut gpu.renderer, &target, (w, h), t, fit);
+        target.present(&gpu.renderer.queue);
+
+        match self.editor.schedule(t, now) {
+            Some(at) if at <= now => {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                self.redraw();
+            }
+            Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+        if moving {
+            self.redraw();
+        }
+    }
+}
+
+impl<A: App> ApplicationHandler for Host<A> {
+    /// The activity has a window again, or for the first time.
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        let window = match &self.window {
+            Some(window) => window.clone(),
+            None => {
+                let window = Arc::new(event_loop.create_window(Window::default_attributes()).expect("create window"));
+                self.window = Some(window.clone());
+                window
+            }
+        };
+        self.attach(window);
+        // The scheme may have changed while there was no window to say so.
+        self.editor.scheme(scheme_of(&self.android));
+        self.redraw();
+    }
+
+    /// The activity's window is going. The surface on it has to go first.
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.swapchain = None;
+    }
+
+    /// A frame the application asked for by time.
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        let StartCause::ResumeTimeReached { .. } = cause else { return };
+        match self.editor.woken(Instant::now()) {
+            Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+            None => self.redraw(),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(swapchain) = self.swapchain.as_mut() {
+                    swapchain.resize(size.width, size.height);
+                }
+                self.redraw();
+            }
+            // winit's word for any change of configuration, which is also
+            // how a change of dark mode arrives.
+            WindowEvent::ScaleFactorChanged { .. } => {
+                let scheme = scheme_of(&self.android);
+                log::info!("configuration changed: {scheme:?}");
+                self.editor.scheme(scheme);
+                self.redraw();
+            }
+            WindowEvent::Touch(touch) => {
+                let pos = Point::new(touch.location.x as f32, touch.location.y as f32);
+                self.touch(touch.phase, touch.id, pos);
+            }
+            WindowEvent::RedrawRequested => self.frame(event_loop),
+            _ => {}
+        }
+    }
+}
+
+/// A notice, to logcat.
+fn say(notice: &Notice) {
+    let text = notice.text().trim_end();
+    match notice.is_fault() {
+        true => log::warn!("{text}"),
+        false => log::info!("{text}"),
+    }
+}

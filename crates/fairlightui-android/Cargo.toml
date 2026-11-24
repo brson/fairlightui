@@ -1,0 +1,51 @@
+[package]
+name = "fairlightui-android"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "fairlightui on Android: a NativeActivity drawn with wgpu"
+
+[dependencies]
+fairlightui-core = { path = "../fairlightui-core" }
+fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
+fairlightui-lang = { path = "../fairlightui-lang" }
+
+# Everything that touches the activity. Off Android the crate is the touch
+# translation and nothing else, so a native `cargo test --all` builds no
+# windowing for a platform it cannot run.
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15.1"
+fairlightui-gpu = { path = "../fairlightui-gpu" }
+# For what the NDK does not say, or does not say right: the scheme.
+jni = "0.22.4"
+log = "0.4"
+pollster = "1.0"
+wgpu = "30"
+winit = { version = "0.30", features = ["android-native-activity"] }
+
+# A NativeActivity loads its code from a shared library, so the demo is one.
+# Built for the host it is empty, and builds with the suite.
+[[example]]
+name = "library"
+crate-type = ["cdylib"]
+
+# For `cargo apk`. One APK holds both: arm64 for phones, x86_64 for the
+# emulator.
+[package.metadata.android]
+package = "org.fairlightui.library"
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "fairlightui"
+
+# Rotation, a change of density and dark mode are handled in the activity.
+# Without this Android restarts the activity for each, and a NativeActivity
+# restarted runs `android_main` again over the old state.
+[package.metadata.android.application.activity]
+config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+launch_mode = "singleTop"

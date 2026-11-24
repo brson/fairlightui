@@ -28,6 +28,7 @@ Read in this order:
 - [Running on WSL](wsl-gpu.md)
 - [The website](website.md)
 - [The web host](web.md) -- fairlightui in a page, and testing it in a headless browser
+- [Android](android.md) -- the Android host, its APK, and the emulator
 
 ## Reports and primers
 

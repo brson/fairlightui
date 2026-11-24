@@ -1,0 +1,140 @@
+# Android
+
+`fairlightui-android` draws an `App` into a NativeActivity's window with
+wgpu: Vulkan where the device has it, GLES where it does not. It is the
+fourth host, after the viewer's window, the plugin's and the web page's, and
+like them a thin window around `fairlightui-host`'s `Editor`. The crate docs
+in `crates/fairlightui-android/src/lib.rs` say how an application uses it.
+
+It has run only on the emulator, which draws in software. Nothing has run on
+a phone.
+
+## Trying it
+
+```text
+just android-emulator      # in a second shell, or in the background
+just android               # build the APK, install it, start it
+adb logcat -s fairlightui  # its log
+```
+
+`just android-apk` only builds. The APK is
+`target/debug/apk/examples/library.apk`, holding an arm64 library for phones
+and an x86_64 one for the emulator. It is the swatch library, with every
+swatch and `uilib/` file compiled in; `DOCUMENT` in
+`crates/fairlightui-android/examples/library.rs` picks the swatch.
+
+`just android-test` builds a crate's tests for x86_64 Android and runs them
+on the emulator through adb, `fairlightui-gpu` by default. Its render tests
+are the ones worth it there: they draw on the emulator's driver rather than
+the host's, which is how the half-float fault below was found.
+
+## The toolchain
+
+- The NDK, with `ANDROID_NDK_HOME` and `ANDROID_NDK_ROOT` set. The sandbox
+  image has r29 (`29.0.14206865`), SDK platform 35 and build-tools 35.
+- `rustup target add aarch64-linux-android x86_64-linux-android`.
+- `cargo install cargo-apk`. It is deprecated, but it builds a NativeActivity
+  APK with no Java and no Gradle, and does here with NDK r29. It finds the
+  NDK's linker itself; only `just android-test`, which is plain cargo, sets
+  the linker and `cc` variables. A Gradle project is the way off it, and
+  will be wanted anyway for anything Java has and the NDK does not: insets,
+  HDR.
+
+The C in the tree is `blake3`, through `bcts` and rustmax, and builds with
+the NDK's clang.
+
+## The emulator
+
+It needs `/dev/kvm`, which the sandbox is given when the host has it. The
+recipe makes an AVD named `fui` on the `android-35` `google_apis` x86_64
+image the first time, and starts it with no window. It boots in about
+fifteen seconds.
+
+The GPU mode is the thing to get right:
+
+| `-gpu` | What happens |
+| --- | --- |
+| `swiftshader_indirect` | the emulator segfaults during boot |
+| `swangle_indirect` | boots; the emulator segfaults when wgpu makes a pipeline |
+| `guest` | works: Vulkan on lavapipe, inside the guest |
+
+`swangle_indirect` dies in the emulator's own SwiftShader, which logs
+`SPIR-V ERROR: Invalid source language operand: 10` before it goes: naga
+marks its SPIR-V as WGSL, and that SwiftShader predates the value. Emulator
+37.3.10 is the newest there is on either channel, so an upgrade does not
+help. Hence `guest`.
+
+Driving it is adb:
+
+```text
+adb shell input tap 160 764               # device pixels
+adb shell input swipe 372 830 372 700 400 # a drag, over 400 ms
+adb exec-out screencap -p > shot.png
+adb shell input keyevent KEYCODE_HOME     # into the background
+adb shell cmd uimode night yes            # dark mode
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1   # landscape; 0 back
+adb shell wm size 1080x2400; adb shell wm density 420   # a phone's screen
+```
+
+The AVD's own screen is 320x640 at 160 dpi, smaller than any phone. A
+reboot forgets `wm size`.
+
+What the emulator cannot say: how fast the deferred pipeline is on a phone's
+tiled GPU, whether Adreno's or Mali's drivers draw it right, and anything
+about HDR. Those want a phone.
+
+## The host
+
+**The surface comes and goes.** Android takes an activity's window away when
+it goes into the background and gives it a new one when it comes back. The
+host drops the swapchain on `suspended` and makes another on `resumed`;
+the instance, adapter, device, renderer, glyph atlas and app all stay, so
+coming back costs a swapchain. winit's `Window` on Android stands for
+whichever native window the activity has, so it is made once.
+
+**One finger is the pointer.** The toolkit has one pointer, so the first
+finger down drives it until it lifts and the others are ignored. A finger
+landing is a move there and a press, and lifting is a release and a leave,
+or the last control touched would stay hovered. `touch.rs` is that, tested
+off Android.
+
+**The scheme comes from Java.** winit's `Window::theme` is always `None` on
+Android, and the `AConfiguration` android-activity keeps, which it reads
+from the asset manager, went on saying light on the emulator after dark mode
+was turned on while the process ran, though it read right at a start in
+either mode. The host asks the activity's `Resources` through JNI instead,
+at a resume and at every configuration change, which winit reports as
+`ScaleFactorChanged`.
+
+**The activity handles its own configuration changes.** The manifest lists
+rotation, size, density and `uiMode` in `configChanges`. Otherwise Android
+restarts the activity for each, and a restarted NativeActivity runs
+`android_main` again.
+
+**Logs go to logcat**, under the tag `fairlightui`, panics included:
+standard output goes nowhere. `logcat()` sets that up, and `run` calls it.
+
+A document that is standing still asks for no frames, and the app sits at
+no CPU.
+
+## Shaders and lavapipe
+
+wgpu withholds `SHADER_F16_IN_F32` on Mesa's llvmpipe and lavapipe unless the
+device has native f16, and the emulator's lavapipe does not. Without it naga
+refuses `pack2x16float`, `unpack2x16float` and `quantizeToF16`, and every
+pipeline fails. The rect shader packs its colours as 16-bit unorms for this
+reason. Phones and GLES are not affected, but the emulator is the only
+Android test bed there is, so keep those three builtins out of the shader.
+
+## Not done
+
+- **A phone.** Nothing has run on one, so nothing is known about speed.
+- **Insets.** The scene is letterboxed into the whole window, under the
+  status and navigation bars. winit 0.30 drops Android's inset changes.
+- **More than one finger**, and **scrolling by dragging**: the router has
+  one pointer, and a scroll comes only from a wheel.
+- **HDR.** The host draws SDR and asks the display nothing.
+- **Release builds.** The debug APK's libraries are about 100 MB each.
+- **`swangle_indirect`**, which would want naga's SPIR-V without the WGSL
+  source marker.
