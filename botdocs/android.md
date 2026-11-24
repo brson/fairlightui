@@ -79,8 +79,12 @@ With [wgpu patched](#patched-wgpu), `rate` mode
 went from 45-50 frames a second, with `draw` 15.3 ms, to a steady 60, the
 display's rate, with `draw` 5.3 ms, `build` 2.4 and `acquire` 8.8, which is
 waiting for vsync. The profile still has one render target made a frame,
-which is the swapchain image's: the host makes a new view of it every frame,
-so its framebuffer is never found in the cache.
+which is the output pass's, into the swapchain image: wgpu wraps the image
+in a new texture at every acquire, so the view and the framebuffer key are
+new every frame. Nothing above wgpu can keep a view per image; a fix is
+wgpu-hal keeping a framebuffer per swapchain image until the swapchain is
+reconfigured. It costs perhaps half a millisecond of the main thread a
+frame, the freeing being on the driver's own thread, so it waits.
 
 ## The toolchain
 
