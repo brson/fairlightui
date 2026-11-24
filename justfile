@@ -76,14 +76,25 @@ doc: web
 doc-serve: doc
     python3 -m http.server -d target/www 8000
 
-# Android: an emulator with no window, made the first time. `-gpu guest`
-# because the emulator's own SwiftShader crashes on the SPIR-V naga writes;
-# see botdocs/android.md. Runs until killed, or `adb emu kill`.
-android-emulator:
+# Android: an emulator with no window, for driving with adb, made the first
+# time. `-gpu guest` because the emulator's own SwiftShader crashes on the
+# SPIR-V naga writes; see botdocs/android.md. Runs until killed, or
+# `adb emu kill`.
+android-emulator: (_android-emulator "-no-window")
+
+# The same emulator in a window, which wants a display.
+android-emulator-window: _android-emulator
+
+# `ANDROID_AVD_HOME` is set because avdmanager is Java, which finds the
+# home directory in /etc/passwd, while the emulator reads `$HOME`. In a
+# container the two can differ, and then one cannot see the other's AVD.
+_android-emulator *flags:
     #!/usr/bin/env bash
     set -euo pipefail
+    export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+    mkdir -p "$ANDROID_AVD_HOME"
     avdmanager list avd -c | rg -qx fui || echo no | avdmanager create avd -n fui -k "system-images;android-35;google_apis;x86_64"
-    exec emulator -avd fui -no-window -no-audio -no-boot-anim -no-snapshot -gpu guest
+    exec "$ANDROID_HOME/emulator/emulator" -avd fui -no-audio -no-boot-anim -no-snapshot -gpu guest {{flags}}
 
 # The swatch library as an APK, for phones and the emulator both, into
 # target/debug/apk/examples/library.apk. Wants cargo-apk.
