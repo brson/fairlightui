@@ -289,13 +289,18 @@ struct RectOut {
     // neighbours ride with it for nothing.
     @location(1) @interpolate(flat) seed: vec4<f32>,
     @location(2) radius: vec4<f32>,
-    // The face's two colours, as four pairs of halves: `color_a` and
+    // The face's two colours, as four pairs of 16-bit unorms: `color_a` and
     // `color_b` on the instance. Packed because the band's gradient needed a
-    // varying and the rect was at the limit; an albedo is at most 0.9, and a
-    // half holds it to a part in two thousand.
+    // varying and the rect was at the limit. An albedo lands in an 8-bit
+    // target, so clamping it to [0, 1] here loses nothing a plausible one
+    // has, and 16 bits hold it to a part in sixty thousand.
+    //
+    // Not halves: `pack2x16float` needs `SHADER_F16_IN_F32`, which wgpu
+    // withholds on lavapipe without native f16, and that is the Android
+    // emulator's renderer.
     @location(3) @interpolate(flat) face: vec4<u32>,
-    // The band's second colour as two pairs of halves, and its direction as
-    // one; its first is `border_color`.
+    // The band's second colour as two pairs of unorms, and its direction as
+    // a pair of snorms; its first is `border_color`.
     @location(4) @interpolate(flat) band: vec4<u32>,
     @location(5) grad: vec4<f32>,
     @location(6) border_color: vec4<f32>,
@@ -337,17 +342,17 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     out.seed = inst.seed;
     out.radius = inst.radius;
     out.face = vec4<u32>(
-        pack2x16float(inst.color_a.xy),
-        pack2x16float(inst.color_a.zw),
-        pack2x16float(inst.color_b.xy),
-        pack2x16float(inst.color_b.zw),
+        pack2x16unorm(inst.color_a.xy),
+        pack2x16unorm(inst.color_a.zw),
+        pack2x16unorm(inst.color_b.xy),
+        pack2x16unorm(inst.color_b.zw),
     );
     // CSS's convention, as `brush_lanes` turns the face's angle: 0 points up.
     let angle = inst.seed.y;
     out.band = vec4<u32>(
-        pack2x16float(inst.border_to.xy),
-        pack2x16float(inst.border_to.zw),
-        pack2x16float(vec2<f32>(sin(angle), -cos(angle))),
+        pack2x16unorm(inst.border_to.xy),
+        pack2x16unorm(inst.border_to.zw),
+        pack2x16snorm(vec2<f32>(sin(angle), -cos(angle))),
         0u,
     );
     out.grad = inst.grad;
@@ -576,7 +581,7 @@ fn brush_at(start: vec4<f32>, to: vec4<f32>, dir: vec2<f32>, p: vec2<f32>, size:
 }
 
 fn unpack_colour(a: u32, b: u32) -> vec4<f32> {
-    return vec4<f32>(unpack2x16float(a), unpack2x16float(b));
+    return vec4<f32>(unpack2x16unorm(a), unpack2x16unorm(b));
 }
 
 // The albedo of whichever of a rect's two surfaces this fragment is on. Both
@@ -584,7 +589,7 @@ fn unpack_colour(a: u32, b: u32) -> vec4<f32> {
 fn rect_brush(in: RectOut, on_band: bool) -> vec4<f32> {
     if (on_band) {
         let to = unpack_colour(in.band.x, in.band.y);
-        return brush_at(in.border_color, to, unpack2x16float(in.band.z), in.frame.xy, in.frame.zw);
+        return brush_at(in.border_color, to, unpack2x16snorm(in.band.z), in.frame.xy, in.frame.zw);
     }
     let start = unpack_colour(in.face.x, in.face.y);
     let to = unpack_colour(in.face.z, in.face.w);
