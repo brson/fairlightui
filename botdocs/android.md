@@ -69,9 +69,18 @@ swatch measured 20 frames a second, steady. Per frame: the scene built in
 lighting 13.1, rects 7.4, height 2.5, bloom 2.3 and output 0.6. The same
 swatch on a Radeon 780M at 1120x563 is 0.9 ms of submit and 2.8 ms of GPU,
 in the same proportions: about 10 ms of GPU per million pixels on the phone
-against 4.4 on the laptop. The GPU alone is over a 60 Hz frame's budget at
-this resolution. A `submit` twenty times the laptop's is unexplained; the
-twenty-odd timestamps a frame writes while measuring are the first suspect.
+against 4.4 on the laptop. Those GPU times are too high to be the whole
+story, since the app holds 60 Hz below.
+
+The `submit` twenty times the laptop's was wgpu-hal's: it destroyed every
+Vulkan framebuffer each time a command encoder was recycled, and PowerVR
+builds a render target per framebuffer, about 15 ms of CPU a frame in all.
+With [wgpu patched](#patched-wgpu), `rate` mode
+went from 45-50 frames a second, with `draw` 15.3 ms, to a steady 60, the
+display's rate, with `draw` 5.3 ms, `build` 2.4 and `acquire` 8.8, which is
+waiting for vsync. The profile still has one render target made a frame,
+which is the swapchain image's: the host makes a new view of it every frame,
+so its framebuffer is never found in the cache.
 
 ## The toolchain
 
@@ -190,6 +199,38 @@ finished. The renderer waits in one-second slices instead, retried
 (`wait_for_gpu` in `fairlightui-gpu`), which every driver should take as the
 same wait. Only measuring and readbacks wait; drawing never does.
 
+## Patched wgpu
+
+wgpu comes from a fork, `brson/wgpu`, branch `fairlightui-framebuffers`:
+the 30.0.1 release and one commit, pinned by `rev` in the workspace's
+`[patch.crates-io]`. Every crate of wgpu's workspace is patched from it, not
+only wgpu-hal, because wgpu-hal from git brings naga and wgpu-types from git
+with it, and wgpu-core has to use the same ones.
+
+The commit: wgpu-hal's Vulkan backend caches a `VkFramebuffer` per render
+pass in each command encoder, and destroyed the whole cache in `reset_all`,
+which runs whenever wgpu-core recycles an encoder whose submission has
+completed. So every pass of every frame made a new framebuffer. The PowerVR
+driver builds a hardware render target for each, with memory from the
+kernel, and frees it on a worker thread; for the renderer's 28 or so passes
+that was about 15 ms of CPU a frame. The patch keeps framebuffers used since
+the last reset and destroys the rest. One whose attachments are gone is never
+looked up again, since the key holds the views' identities, and is destroyed
+a reset later. wgpu-hal 30.0.2 has the same code.
+
+When wgpu is upgraded, rebase the commit onto the new release or drop the
+patch if upstream has fixed it; the fix is not yet offered upstream.
+
+## Shader debug info on PowerVR
+
+A debug build turns on wgpu's `InstanceFlags::DEBUG`, with which wgpu-core
+hands every shader's WGSL to the backend, and naga writes it into the
+SPIR-V as debug info. The PowerVR compiler aborts on that
+(`SIGABRT` in `spvcompiler::LLVMDIWriter::Init`, under
+`vkCreateGraphicsPipelines`), before the first frame and with nothing in
+the `fairlightui` log; `adb logcat -b crash` has it. The host makes its
+instance without `DEBUG`, in either profile. Validation stays.
+
 ## Shaders and lavapipe
 
 wgpu withholds `SHADER_F16_IN_F32` on Mesa's llvmpipe and lavapipe unless the
@@ -201,8 +242,11 @@ Android test bed there is, so keep those three builtins out of the shader.
 
 ## Not done
 
-- **Speed on a phone.** See [timing](#timing): at a phone's resolution the
-  GPU alone is over budget for 60 Hz.
+- **Speed on a phone.** The library swatch holds 60 Hz on the PowerVR
+  phone with the wgpu-hal patch, though timing mode `1` said the GPU took
+  27 ms a frame; waiting for the GPU after every frame likely lets its clock
+  drop, so that number is too high by an unknown amount. Nothing has been
+  measured on a 120 Hz display, or on Adreno or Mali.
 - **Insets.** The scene is letterboxed into the whole window, under the
   status and navigation bars. winit 0.30 drops Android's inset changes.
 - **More than one finger**, and **scrolling by dragging**: the router has

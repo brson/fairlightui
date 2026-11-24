@@ -12,6 +12,22 @@ resolver = "2"
 members = [
   "crates/*",
 ]
+# wgpu 30.0.1 with wgpu-hal's Vulkan framebuffers kept across command
+# encoder resets, which a PowerVR driver needs to draw at speed; see
+# botdocs/android.md. The fix is one commit on the 30.0.1 tag. Every crate
+# of wgpu's workspace comes from the fork, since wgpu-hal from git brings
+# naga and wgpu-types from git with it, and wgpu-core must agree with it.
+[patch.crates-io]
+naga = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-core = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-core-deps-apple = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-core-deps-emscripten = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-core-deps-wasm = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-core-deps-windows-linux-android = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-hal = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-naga-bridge = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
+wgpu-types = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430fa03ac732e533267045e59" }
 
 [workspace.dependencies]
 rmx.package = "rustmax"
