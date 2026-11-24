@@ -1342,6 +1342,7 @@ dependencies = [
  "fairlightui-host",
  "fairlightui-lang",
  "jni",
+ "libc",
  "log",
  "pollster",
  "wgpu",

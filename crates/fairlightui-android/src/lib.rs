@@ -38,6 +38,8 @@ pub mod touch;
 
 #[cfg(target_os = "android")]
 mod activity;
+#[cfg(target_os = "android")]
+pub mod timing;
 
 #[cfg(target_os = "android")]
 pub use activity::{logcat, run};

@@ -20,6 +20,7 @@ use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::platform::android::activity::AndroidApp;
 use winit::window::{Window, WindowId};
 
+use crate::timing::{self, Stages};
 use crate::touch::{Phase, Touches};
 
 /// Send `log` and panics to logcat, under the tag `fairlightui`.
@@ -42,6 +43,10 @@ pub fn run<A: App>(android: AndroidApp, app: A) {
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut editor = Editor::new(app);
     editor.scheme(scheme_of(&android));
+    let timing = timing::asked().then(Stages::new);
+    if timing.is_some() {
+        log::info!("timing: on; drawing back to back, and waiting for the GPU after every frame");
+    }
     let mut host = Host {
         swapchain: None,
         gpu: None,
@@ -50,6 +55,7 @@ pub fn run<A: App>(android: AndroidApp, app: A) {
         android,
         start: Instant::now(),
         touches: Touches::default(),
+        timing,
     };
     event_loop.run_app(&mut host).expect("run");
 }
@@ -112,6 +118,9 @@ struct Host<A: App> {
     android: AndroidApp,
     start: Instant,
     touches: Touches,
+    /// Where the frames' time is going, when it was asked for; see
+    /// [`timing`].
+    timing: Option<Stages>,
 }
 
 impl<A: App> Host<A> {
@@ -140,7 +149,8 @@ impl<A: App> Host<A> {
                     pollster::block_on(best_adapter(&instance, Some(&surface))).expect("no adapter for this window");
                 let info = adapter.get_info();
                 log::info!("adapter: {} on {:?}", info.name, info.backend);
-                let renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
+                let mut renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
+                renderer.measure(self.timing.is_some());
                 (Gpu { renderer, adapter, instance }, surface)
             }
         };
@@ -184,6 +194,10 @@ impl<A: App> Host<A> {
         let t = self.start.elapsed().as_secs_f64();
         let now = Instant::now();
         if self.editor.build(t, now) {
+            if let Some(stages) = self.timing.as_mut() {
+                stages.build += now.elapsed();
+                stages.built += 1;
+            }
             for notice in self.editor.app.notices() {
                 say(&notice);
             }
@@ -193,13 +207,29 @@ impl<A: App> Host<A> {
         let fit = Fit::contain(viewport, Size::new(w as f32, h as f32));
         self.editor.pane.ui.set_fit(fit);
 
+        let acquiring = Instant::now();
         let Some(target) = swapchain.acquire() else {
             self.redraw();
             return;
         };
+        let drawing = Instant::now();
         let moving = self.editor.draw_sdr(&mut gpu.renderer, &target, (w, h), t, fit);
         target.present(&gpu.renderer.queue);
+        if let Some(stages) = self.timing.as_mut() {
+            stages.acquire += drawing - acquiring;
+            stages.draw += drawing.elapsed();
+            stages.frames += 1;
+            if stages.due() {
+                log::info!("{}", stages.report(gpu.renderer.take_timing()));
+            }
+        }
 
+        // Timing draws back to back, building every frame, as the viewer's
+        // `--frames` does; asked after this frame's build, or it is taken by
+        // it.
+        if self.timing.is_some() {
+            self.editor.ask(now);
+        }
         match self.editor.schedule(t, now) {
             Some(at) if at <= now => {
                 event_loop.set_control_flow(ControlFlow::Wait);

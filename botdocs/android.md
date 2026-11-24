@@ -6,8 +6,8 @@ fourth host, after the viewer's window, the plugin's and the web page's, and
 like them a thin window around `fairlightui-host`'s `Editor`. The crate docs
 in `crates/fairlightui-android/src/lib.rs` say how an application uses it.
 
-It has run only on the emulator, which draws in software. Nothing has run on
-a phone.
+It runs on the emulator, which draws in software, and on one phone, whose
+GPU is a PowerVR DXT-48-1536 on Vulkan.
 
 ## Trying it
 
@@ -19,7 +19,16 @@ adb logcat -s fairlightui  # its log
 
 `just android-apk` only builds. The APK is
 `target/debug/apk/examples/library.apk`, holding an arm64 library for phones
-and an x86_64 one for the emulator. It is the swatch library, with every
+and an x86_64 one for the emulator. `just android release` and
+`just android-apk release` are the same in the release profile, into
+`target/release/`: 13 MB against the debug build's 107 MB, and the one to
+put on a phone, over Wi-Fi especially, and the only one whose times mean
+anything. It is signed with the debug key, so a release build replaces a
+debug one on a device without uninstalling it; it is not for publishing.
+
+Debug info is split out of the libraries before they go in the APK
+(`strip = "split"`), and kept beside them in
+`target/<profile>/apk/examples/lib/*/liblibrary.dwarf`. It is the swatch library, with every
 swatch and `uilib/` file compiled in; `DOCUMENT` in
 `crates/fairlightui-android/examples/library.rs` picks the swatch.
 
@@ -27,6 +36,37 @@ swatch and `uilib/` file compiled in; `DOCUMENT` in
 on the emulator through adb, `fairlightui-gpu` by default. Its render tests
 are the ones worth it there: they draw on the emulator's driver rather than
 the host's, which is how the half-float fault below was found.
+
+## Timing
+
+```text
+adb shell setprop debug.fairlightui.timing 1
+just android release
+adb logcat -s fairlightui
+```
+
+With the property set when the app starts, it draws back to back, builds
+the scene for every frame, and every two seconds logs where the frames went:
+the build, the wait for a swapchain image, the CPU's share of drawing, and
+the renderer's own breakdown, the GPU's time per pass among it where the
+device has timestamp queries. The renderer waits for the GPU after each
+frame to measure it, which costs throughput, so the frame rate reported is a
+floor. `setprop debug.fairlightui.timing 0` and a restart turn it off.
+`debug.` properties can be set from adb without root.
+
+The emulator's numbers are lavapipe's, on the host's CPU: about five frames
+a second for the library swatch, the deferred pass the most of it. They say
+the measuring works, and nothing about a phone.
+
+On the PowerVR phone, release build, landscape at 2424x1080, the library
+swatch measured 20 frames a second, steady. Per frame: the scene built in
+3.0 ms, `submit` took 17.5 ms of CPU, and the GPU 27 ms, of which deferred
+lighting 13.1, rects 7.4, height 2.5, bloom 2.3 and output 0.6. The same
+swatch on a Radeon 780M at 1120x563 is 0.9 ms of submit and 2.8 ms of GPU,
+in the same proportions: about 10 ms of GPU per million pixels on the phone
+against 4.4 on the laptop. The GPU alone is over a 60 Hz frame's budget at
+this resolution. A `submit` twenty times the laptop's is unexplained; the
+twenty-odd timestamps a frame writes while measuring are the first suspect.
 
 ## The toolchain
 
@@ -118,6 +158,14 @@ standard output goes nowhere. `logcat()` sets that up, and `run` calls it.
 A document that is standing still asks for no frames, and the app sits at
 no CPU.
 
+## Waiting for the GPU on PowerVR
+
+The PowerVR driver answered a wait with no timeout, which wgpu passes as
+`UINT64_MAX` nanoseconds, with `VK_TIMEOUT` on work that, not waited for,
+finished. The renderer waits in one-second slices instead, retried
+(`wait_for_gpu` in `fairlightui-gpu`), which every driver should take as the
+same wait. Only measuring and readbacks wait; drawing never does.
+
 ## Shaders and lavapipe
 
 wgpu withholds `SHADER_F16_IN_F32` on Mesa's llvmpipe and lavapipe unless the
@@ -129,12 +177,12 @@ Android test bed there is, so keep those three builtins out of the shader.
 
 ## Not done
 
-- **A phone.** Nothing has run on one, so nothing is known about speed.
+- **Speed on a phone.** See [timing](#timing): at a phone's resolution the
+  GPU alone is over budget for 60 Hz.
 - **Insets.** The scene is letterboxed into the whole window, under the
   status and navigation bars. winit 0.30 drops Android's inset changes.
 - **More than one finger**, and **scrolling by dragging**: the router has
   one pointer, and a scroll comes only from a wheel.
 - **HDR.** The host draws SDR and asks the display nothing.
-- **Release builds.** The debug APK's libraries are about 100 MB each.
 - **`swangle_indirect`**, which would want naga's SPIR-V without the WGSL
   source marker.

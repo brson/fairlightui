@@ -19,6 +19,8 @@ android_logger = "0.15.1"
 fairlightui-gpu = { path = "../fairlightui-gpu" }
 # For what the NDK does not say, or does not say right: the scheme.
 jni = "0.22.4"
+# For the system property that turns timing on.
+libc = "0.2"
 log = "0.4"
 pollster = "1.0"
 wgpu = "30"
@@ -35,6 +37,9 @@ crate-type = ["cdylib"]
 [package.metadata.android]
 package = "org.fairlightui.library"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+# The debug info goes beside the APK, as `.dwarf`, rather than into it: the
+# dev profile's line tables alone were most of a 200 MB debug APK.
+strip = "split"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26

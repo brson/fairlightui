@@ -97,14 +97,33 @@ _android-emulator *flags:
     exec "$ANDROID_HOME/emulator/emulator" -avd fui -no-audio -no-boot-anim -no-snapshot -gpu guest {{flags}}
 
 # The swatch library as an APK, for phones and the emulator both, into
-# target/debug/apk/examples/library.apk. Wants cargo-apk.
-android-apk:
-    cargo apk build --manifest-path crates/fairlightui-android/Cargo.toml --example library
+# target/<profile>/apk/examples/library.apk. Wants cargo-apk. A release
+# build is signed with the same debug key as a debug one, so either replaces
+# the other on a device: fine for trying it, not for publishing.
+android-apk profile="debug":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    flags=()
+    case "{{profile}}" in
+        debug) ;;
+        release)
+            key="${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore"
+            if [ ! -f "$key" ]; then
+                mkdir -p "$(dirname "$key")"
+                keytool -genkey -keystore "$key" -storepass android -alias androiddebugkey -keypass android \
+                    -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+            fi
+            export CARGO_APK_RELEASE_KEYSTORE="$key" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
+            flags=(--release)
+            ;;
+        *) echo "profile is debug or release, not {{profile}}" >&2; exit 1 ;;
+    esac
+    cargo apk build --manifest-path crates/fairlightui-android/Cargo.toml --example library "${flags[@]}"
 
 # `just android-apk`, installed on whatever adb is connected to and started.
-# Its log is `adb logcat -s fairlightui`.
-android: android-apk
-    adb install -r target/debug/apk/examples/library.apk
+# Its log is `adb logcat -s fairlightui`; see botdocs/android.md for timing.
+android profile="debug": (android-apk profile)
+    adb install -r target/{{profile}}/apk/examples/library.apk
     adb shell am start -n org.fairlightui.library/android.app.NativeActivity
 
 # A crate's tests, built for x86_64 Android and run on the emulator by adb.
