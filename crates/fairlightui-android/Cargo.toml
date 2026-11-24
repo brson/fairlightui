@@ -47,6 +47,10 @@ target_sdk_version = 35
 
 [package.metadata.android.application]
 label = "fairlightui"
+# In release builds too, so `just android-profile` can attach simpleperf on a
+# phone that is not rooted. A demo signed with the debug key; there is no
+# Java, which is what being debuggable slows.
+debuggable = true
 
 # Rotation, a change of density and dark mode are handled in the activity.
 # Without this Android restarts the activity for each, and a NativeActivity

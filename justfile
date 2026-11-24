@@ -126,6 +126,37 @@ android profile="debug": (android-apk profile)
     adb install -r target/{{profile}}/apk/examples/library.apk
     adb shell am start -n org.fairlightui.library/android.app.NativeActivity
 
+# Where the release APK's CPU time goes, sampled with call stacks for
+# `seconds`, while it draws back to back with timing in `rate` mode, into
+# target/android-profile: `report.txt` is the time in each function itself,
+# `children.txt` the time under each, callees included. Wants a device whose
+# APK is `just android release`'s, and python3, for the NDK's simpleperf
+# scripts. Leaves the timing property off.
+android-profile seconds="10":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sp="$ANDROID_NDK_HOME/simpleperf"
+    case "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" in
+        arm64-v8a) target=aarch64-linux-android ;;
+        x86_64) target=x86_64-linux-android ;;
+        *) echo "a device of an ABI this does not build for" >&2; exit 1 ;;
+    esac
+    lib="$PWD/target/$target/release/examples"
+    out=target/android-profile
+    rm -rf "$out"
+    mkdir -p "$out"
+    adb shell setprop debug.fairlightui.timing rate
+    adb shell am force-stop org.fairlightui.library
+    adb shell am start -n org.fairlightui.library/android.app.NativeActivity > /dev/null
+    sleep 3
+    (cd "$out" && python3 "$sp/app_profiler.py" -p org.fairlightui.library -lib "$lib" \
+        -r "-e cpu-clock -f 4000 -g --duration {{seconds}}")
+    adb shell setprop debug.fairlightui.timing 0
+    report="$sp/bin/linux/x86_64/simpleperf report -i $out/perf.data --symfs $out/binary_cache"
+    $report --sort dso,symbol --percent-limit 0.5 > "$out/report.txt"
+    $report --children --sort dso,symbol --percent-limit 1 > "$out/children.txt"
+    echo "wrote $out/report.txt and $out/children.txt"
+
 # A crate's tests, built for x86_64 Android and run on the emulator by adb.
 # The GPU crate's render tests are the ones worth it: they draw with the
 # emulator's driver rather than the host's.

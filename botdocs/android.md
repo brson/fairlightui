@@ -163,6 +163,25 @@ standard output goes nowhere. `logcat()` sets that up, and `run` calls it.
 A document that is standing still asks for no frames, and the app sits at
 no CPU.
 
+## Profiling
+
+```text
+just android release
+just android-profile        # or `just android-profile 20` for 20 seconds
+```
+
+starts the app with timing in `rate` mode, samples its CPU with call stacks
+using the NDK's simpleperf for ten seconds, and writes
+`target/android-profile/report.txt`, the time in each function itself, and
+`children.txt`, the time under each, callees included. Our library is
+symbolised from the unstripped build in `target/<target>/release/examples`;
+the system's and the driver's from what simpleperf pulls off the device.
+It wants python3 for the NDK's scripts.
+
+simpleperf can only attach to an app that is debuggable, short of a rooted
+phone, so the demo's manifest says it is, in release builds too. There is
+no Java, which is what that slows.
+
 ## Waiting for the GPU on PowerVR
 
 The PowerVR driver answered a wait with no timeout, which wgpu passes as
