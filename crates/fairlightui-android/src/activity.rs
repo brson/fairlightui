@@ -145,7 +145,12 @@ impl<A: App> Host<A> {
                 (gpu, surface)
             }
             None => {
-                let instance = wgpu::Instance::default();
+                // Without `DEBUG`, which a debug build turns on, and which
+                // hands the driver each shader's WGSL as SPIR-V debug info:
+                // the PowerVR compiler aborts on it.
+                let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+                desc.flags.remove(wgpu::InstanceFlags::DEBUG);
+                let instance = wgpu::Instance::new(desc);
                 let surface = instance.create_surface(window.clone()).expect("create surface");
                 let adapter =
                     pollster::block_on(best_adapter(&instance, Some(&surface))).expect("no adapter for this window");
