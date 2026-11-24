@@ -20,7 +20,7 @@ use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::platform::android::activity::AndroidApp;
 use winit::window::{Window, WindowId};
 
-use crate::timing::{self, Stages};
+use crate::timing::{self, Mode, Stages};
 use crate::touch::{Phase, Touches};
 
 /// Send `log` and panics to logcat, under the tag `fairlightui`.
@@ -43,9 +43,11 @@ pub fn run<A: App>(android: AndroidApp, app: A) {
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut editor = Editor::new(app);
     editor.scheme(scheme_of(&android));
-    let timing = timing::asked().then(Stages::new);
-    if timing.is_some() {
-        log::info!("timing: on; drawing back to back, and waiting for the GPU after every frame");
+    let timing = timing::asked().map(Stages::new);
+    match timing.as_ref().map(|s| s.mode) {
+        Some(Mode::Gpu) => log::info!("timing: on; drawing back to back, and waiting for the GPU after every frame"),
+        Some(Mode::Rate) => log::info!("timing: the rate; drawing back to back, the GPU not measured"),
+        None => {}
     }
     let mut host = Host {
         swapchain: None,
@@ -150,7 +152,7 @@ impl<A: App> Host<A> {
                 let info = adapter.get_info();
                 log::info!("adapter: {} on {:?}", info.name, info.backend);
                 let mut renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
-                renderer.measure(self.timing.is_some());
+                renderer.measure(self.timing.as_ref().is_some_and(|s| s.mode == Mode::Gpu));
                 (Gpu { renderer, adapter, instance }, surface)
             }
         };

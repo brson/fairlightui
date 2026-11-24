@@ -51,7 +51,12 @@ the build, the wait for a swapchain image, the CPU's share of drawing, and
 the renderer's own breakdown, the GPU's time per pass among it where the
 device has timestamp queries. The renderer waits for the GPU after each
 frame to measure it, which costs throughput, so the frame rate reported is a
-floor. `setprop debug.fairlightui.timing 0` and a restart turn it off.
+floor.
+
+`setprop debug.fairlightui.timing rate` measures neither the GPU nor its
+passes, so the rate it reports is the rate the app draws at, building every
+frame; its `draw` is the CPU's whole share of drawing, submitting included.
+`setprop debug.fairlightui.timing 0` and a restart turn timing off.
 `debug.` properties can be set from adb without root.
 
 The emulator's numbers are lavapipe's, on the host's CPU: about five frames

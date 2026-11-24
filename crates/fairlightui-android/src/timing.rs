@@ -2,14 +2,18 @@
 //! system property asks.
 //!
 //! ```text
-//! adb shell setprop debug.fairlightui.timing 1
+//! adb shell setprop debug.fairlightui.timing 1      # or `rate`
 //! ```
 //!
-//! and then start the app. While it is on, frames are drawn back to back and
-//! the scene is built for every one, so there is a steady load to measure
-//! whether or not anything moves; and the renderer waits for the GPU after
-//! each, so the GPU's share is its own. Both cost frames, so the rate it
-//! reports is a floor rather than what the app does with timing off.
+//! and then start the app. Either way frames are drawn back to back and the
+//! scene is built for every one, so there is a steady load to measure whether
+//! or not anything moves.
+//!
+//! `1` measures the GPU as well: the renderer waits for it after each frame,
+//! so its share is its own, and times each pass with timestamps where the
+//! device has them. Both cost frames, so the rate it reports is a floor.
+//! `rate` measures neither, and reports the rate the app really draws at,
+//! with the CPU's share of drawing, submitting included, as one stage.
 
 use std::ffi::{CStr, c_char};
 use std::time::{Duration, Instant};
@@ -19,9 +23,23 @@ use fairlightui_gpu::Timing;
 /// The system property that turns timing on, read when the app starts.
 const PROPERTY: &CStr = c"debug.fairlightui.timing";
 
-/// Whether timing is asked for: the property is `1` or `true`.
-pub fn asked() -> bool {
-    property(PROPERTY).is_some_and(|v| v == "1" || v == "true")
+/// How much timing measures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// The host's stages, and the renderer's with the GPU waited for.
+    Gpu,
+    /// The host's stages, and the frame rate as it is without measuring.
+    Rate,
+}
+
+/// What timing is asked for: the property is `1` or `true` for
+/// [`Mode::Gpu`], `rate` for [`Mode::Rate`].
+pub fn asked() -> Option<Mode> {
+    match property(PROPERTY)?.as_str() {
+        "1" | "true" => Some(Mode::Gpu),
+        "rate" => Some(Mode::Rate),
+        _ => None,
+    }
 }
 
 /// A system property's value, where it has one.
@@ -38,6 +56,7 @@ fn property(name: &CStr) -> Option<String> {
 /// [`Timing`] is the other half. Every stage is per frame drawn except
 /// `build`, which is per scene built.
 pub struct Stages {
+    pub mode: Mode,
     since: Instant,
     pub frames: u32,
     pub built: u32,
@@ -45,13 +64,15 @@ pub struct Stages {
     /// Waiting for the swapchain to hand over an image, which is where vsync
     /// shows up.
     pub acquire: Duration,
-    /// Drawing and presenting on the CPU, the wait for the GPU included.
+    /// Drawing and presenting on the CPU, the wait for the GPU included
+    /// where it is measured.
     pub draw: Duration,
 }
 
 impl Stages {
-    pub fn new() -> Self {
+    pub fn new(mode: Mode) -> Self {
         Stages {
+            mode,
             since: Instant::now(),
             frames: 0,
             built: 0,
@@ -78,7 +99,11 @@ impl Stages {
         );
         out.push_str(&format!("  build     {:7.3}  per scene built\n", ms(self.build, self.built)));
         out.push_str(&format!("  acquire   {:7.3}  waiting for an image to draw into\n", ms(self.acquire, n)));
-        out.push_str(&format!("  draw      {:7.3}  on the CPU, the wait for the GPU included\n", ms(self.draw, n)));
+        let draw = match self.mode {
+            Mode::Gpu => "on the CPU, the wait for the GPU included",
+            Mode::Rate => "on the CPU, submitting included",
+        };
+        out.push_str(&format!("  draw      {:7.3}  {draw}\n", ms(self.draw, n)));
         if let Some(g) = gpu {
             for (name, d) in [("instances", g.instances), ("geometry", g.geometry), ("encode", g.encode), ("submit", g.submit)] {
                 out.push_str(&format!("    {name:<9} {:7.3}\n", ms(d, n)));
@@ -88,7 +113,7 @@ impl Stages {
                 out.push_str(&format!("      {label:<9} {:7.3}  on the GPU, by timestamp\n", ms(*d, n)));
             }
         }
-        *self = Stages::new();
+        *self = Stages::new(self.mode);
         out.trim_end().to_owned()
     }
 }
