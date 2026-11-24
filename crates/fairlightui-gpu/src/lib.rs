@@ -1328,6 +1328,30 @@ fn radius_array(c: Corners) -> [f32; 4] {
     [c.tl, c.tr, c.br, c.bl]
 }
 
+/// How long one wait for the GPU lasts before it is asked again; see
+/// [`wait_for_gpu`].
+const GPU_WAIT_SLICE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Wait until the GPU has finished `submission`, or everything submitted,
+/// for as long as that takes.
+///
+/// In slices, each retried on a timeout, rather than as one wait with no
+/// timeout: wgpu hands Vulkan "no timeout" as `UINT64_MAX` nanoseconds, and
+/// a PowerVR DXT-48-1536's driver answered that with `VK_TIMEOUT`, about a
+/// tenth of a second into a frame that, drawn without waiting for it, came
+/// out. On a driver that gets the unbounded wait right this is the same
+/// wait.
+fn wait_for_gpu(device: &wgpu::Device, submission: Option<wgpu::SubmissionIndex>) {
+    loop {
+        let wait = wgpu::PollType::Wait { submission_index: submission.clone(), timeout: Some(GPU_WAIT_SLICE) };
+        match device.poll(wait) {
+            Ok(_) => return,
+            Err(wgpu::PollError::Timeout) => continue,
+            Err(e) => panic!("waiting for the GPU: {e}"),
+        }
+    }
+}
+
 /// Where a frame's time went on the way to the GPU, summed over every frame
 /// rendered since it was last taken. See [`Renderer::measure`].
 #[derive(Clone, Debug, Default)]
@@ -3022,9 +3046,7 @@ impl Renderer {
         let index = self.queue.submit(Some(enc.finish()));
         if let Some(t) = &mut self.timing {
             let submitted = web_time::Instant::now();
-            self.device
-                .poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None })
-                .expect("poll");
+            wait_for_gpu(&self.device, Some(index));
             t.frames += 1;
             t.instances += instanced - began;
             t.geometry += shaped - instanced;
@@ -3035,7 +3057,7 @@ impl Renderer {
                 let n = stamped.len() * 2;
                 let slice = st.readback.slice(..(n as u64 * 8));
                 slice.map_async(wgpu::MapMode::Read, |_| ());
-                self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
+                wait_for_gpu(&self.device, None);
                 let ticks: Vec<u64> = bytemuck::cast_slice(&slice.get_mapped_range().expect("mapped")[..]).to_vec();
                 st.readback.unmap();
                 let period = f64::from(self.queue.get_timestamp_period());
@@ -3133,11 +3155,9 @@ impl Renderer {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        // No submission index and no timeout: wait for everything queued above,
-        // for as long as it takes. A readback has nothing to do meanwhile.
-        self.device
-            .poll(wgpu::PollType::Wait { submission_index: None, timeout: None })
-            .expect("poll");
+        // Everything queued above, for as long as it takes. A readback has
+        // nothing to do meanwhile.
+        wait_for_gpu(&self.device, None);
         rx.recv().expect("map").expect("map");
 
         let data = slice.get_mapped_range().expect("mapped range");
