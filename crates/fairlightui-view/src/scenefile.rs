@@ -170,6 +170,15 @@ mod tests {
                 Node::fill(Style::stack().at(4.0, 30.0).size(20.0, 6.0), Color::hex(0x4fc3f7))
                     .emission(Color::hex(0x4fc3f7).scale(6.0)),
             );
+            // An edge profile, the one whose sides carry units, an optional
+            // angle each, and may be missing.
+            let side = Edge { cove: Measure::Px(2.0), round: Measure::Pct(0.5), meet: Measure::Pct(0.4), angle: Some(0.7) };
+            b.leaf(
+                Node::rounded(Style::stack().at(26.0, 30.0).size(20.0, 8.0), Color::hex(0x3f3f3f), 2.0).relief(
+                    Relief::raised(3.0)
+                        .with_profile(Profile::Edge([Some(side), None, Some(Edge { angle: None, ..side }), None])),
+                ),
+            );
             b.leaf(Node::path(
                 Style::stack().at(50.0, 4.0).size(10.0, 10.0),
                 [PathCmd::MoveTo(0.0, 0.0), PathCmd::LineTo(1.0, 1.0)].as_slice(),
