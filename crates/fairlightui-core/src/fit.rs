@@ -18,7 +18,7 @@
 //!
 //! The same mechanism covers HiDPI: a 2x display is a fit with `scale = 2`.
 
-use crate::display::{Cmd, DisplayList};
+use crate::display::{Cmd, Cut, DisplayList};
 use crate::geom::{Corners, Rect, Size};
 use crate::relief::{Edge, Profile};
 
@@ -132,13 +132,23 @@ impl DisplayList {
         out.scale = self.scale * s;
         for cmd in &mut out.cmds {
             match cmd {
-                Cmd::Rect { rect, radius, border, physical, .. } => {
+                Cmd::Rect { rect, radius, border, physical, cuts, .. } => {
                     *rect = fit.rect(*rect);
                     *radius = scale_corners(*radius, s);
                     if let Some(b) = border {
                         b.width *= s;
                     }
                     scale_physical(physical, s);
+                    if !cuts.is_empty() {
+                        *cuts = cuts
+                            .iter()
+                            .map(|c| Cut {
+                                rect: fit.rect(c.rect),
+                                radius: scale_corners(c.radius, s),
+                                edge: c.edge.map(|e| scale_edge(e, s)),
+                            })
+                            .collect();
+                    }
                 }
                 Cmd::Text { rect, spec, physical, .. } => {
                     *rect = fit.rect(*rect);
@@ -187,17 +197,19 @@ fn scale_physical(p: &mut crate::display::Physical, s: f32) {
     p.profile = match p.profile {
         Profile::Bevel(w) => Profile::Bevel(w * s),
         Profile::Groove(w) => Profile::Groove(w * s),
-        Profile::Edge(sides) => Profile::Edge(sides.map(|e| {
-            e.map(|e| Edge {
-                cove: e.cove.scaled(s),
-                round: e.round.scaled(s),
-                meet: e.meet.scaled(s),
-                plateau_radius: e.plateau_radius * s,
-                ..e
-            })
-        })),
+        Profile::Edge(sides) => Profile::Edge(sides.map(|e| e.map(|e| scale_edge(e, s)))),
         other => other,
     };
+}
+
+fn scale_edge(e: Edge, s: f32) -> Edge {
+    Edge {
+        cove: e.cove.scaled(s),
+        round: e.round.scaled(s),
+        meet: e.meet.scaled(s),
+        plateau_radius: e.plateau_radius * s,
+        ..e
+    }
 }
 
 #[cfg(test)]
@@ -319,13 +331,24 @@ mod tests {
                         elevation: 4.0,
                         profile: Profile::Bevel(2.0),
                         ..Relief::FLAT
-                    }),
+                    })
+                    .carve([Carve {
+                        by: Id::new("text"),
+                        gap: 2.0,
+                        edge: Some(Edge {
+                            cove: Measure::Px(1.0),
+                            round: Measure::Pct(0.5),
+                            meet: Measure::Pct(0.3),
+                            angle: None,
+                            plateau_radius: 2.0,
+                        }),
+                    }]),
             );
             b.leaf(Node::text(
                 Style::stack().at(10.0, 100.0).size(100.0, 20.0),
                 TextSpec::new("HI", crate::text::Font::new(10.0)),
                 Color::WHITE,
-            ));
+            ).id(Id::new("text")));
         });
         let mut m = FixedMetrics::default();
         let l = layout::solve(tree, nat(), &mut m);
@@ -340,12 +363,20 @@ mod tests {
         for (a, b) in list.cmds.iter().zip(two.cmds.iter()) {
             match (a, b) {
                 (
-                    Cmd::Rect { rect: r0, radius: c0, physical: p0, .. },
-                    Cmd::Rect { rect: r1, radius: c1, physical: p1, .. },
+                    Cmd::Rect { rect: r0, radius: c0, physical: p0, cuts: k0, .. },
+                    Cmd::Rect { rect: r1, radius: c1, physical: p1, cuts: k1, .. },
                 ) => {
                     assert_eq!(r1.w, r0.w * 2.0);
                     assert_eq!(c1.tl, c0.tl * 2.0);
                     assert_eq!(p1.elevation, p0.elevation * 2.0);
+                    for (k0, k1) in k0.iter().zip(k1.iter()) {
+                        assert_eq!((k1.rect.x, k1.rect.w), (k0.rect.x * 2.0, k0.rect.w * 2.0));
+                        assert_eq!(k1.radius.tl, k0.radius.tl * 2.0);
+                        let (e0, e1) = (k0.edge.unwrap(), k1.edge.unwrap());
+                        assert_eq!((e1.cove, e1.round), (Measure::Px(2.0), e0.round), "pixels scale, fractions do not");
+                        assert_eq!(e1.plateau_radius, e0.plateau_radius * 2.0);
+                        checked += 1;
+                    }
                     if let (Profile::Bevel(w0), Profile::Bevel(w1)) = (p0.profile, p1.profile) {
                         assert_eq!(w1, w0 * 2.0);
                         checked += 1;
@@ -358,7 +389,7 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(checked >= 2, "the sample stopped covering bevels and text");
+        assert!(checked >= 3, "the sample stopped covering bevels, cuts and text");
     }
 
     #[test]

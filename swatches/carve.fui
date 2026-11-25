@@ -1,0 +1,150 @@
+// Carving: one node's outline, and a gap round it, cut out of another's.
+//
+// Everything here moves with the clock, and every cut follows the node it is
+// cut by, since a cut is laid out afresh every frame. Turn AUTO off and the
+// sheet stops, and then nothing reads the clock.
+//
+// The edges themselves are `edges.fui`'s; this sheet is about what a cut
+// does as the thing it is cut by moves.
+
+use "../uilib/switch.fui" as lib_switch
+
+model {
+  auto = true
+}
+
+// Read the clock only while it is asked to: an `if` evaluates one arm.
+let phase = if model.auto { t } else { 0 }
+
+let heading = 7px
+let caption = 6px
+
+// The edges the sheet is made of: an ogee for the slabs, a fillet for a
+// tighter cut, and a cove alone for a moat whose floor rolls up into the
+// panel.
+let ogee = { cove = 4px, round = 6px, meet = 40pct }
+let fillet = { cove = 2px, round = 2px, meet = 60pct }
+let cove = { cove = 4px, round = 2px, meet = 80pct }
+
+// A knob's way round a slab: centred on the slab's centre, wider than it is
+// tall, so the knob crosses the sides and swings round the corners.
+let spin = phase * 0.9rad
+
+scene {
+  size = (420px, 560px)
+  finish = theme.bg_backdrop
+
+  column {
+    pin = 20px; gap = 10px
+
+    row {
+      gap = 8px; align = center
+      text { content = "CARVE"; size = 9px; weight = 700; tracking = 1.5px; finish = theme.text_label; grow = 1 }
+      lib_switch { id = auto; slot = model.auto; value = not model.auto; active = model.auto; label = "AUTO" }
+    }
+
+    // A knob circling a slab. With an edge of its own the cut is a cove
+    // that sweeps round the knob; without one an edge profile drops to the
+    // plane in a cliff; a bevel slopes into the cut by itself, being shaped
+    // on the distance from the outline.
+    text { content = "ORBIT"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 16px
+      for o in [
+        { n = 0, name = "EDGED", profile = edge(ogee), edge = ogee },
+        { n = 1, name = "CLIFF", profile = edge(ogee), edge = none },
+        { n = 2, name = "BEVEL", profile = bevel(4px), edge = none },
+      ] {
+        column {
+          gap = 4px; align = center
+          stack {
+            size = (110px, 100px)
+            stack {
+              at = (20px, 20px); size = (70px, 60px); radius = 6px; finish = theme.bg_panel; elevation = 6px
+              profile = o.profile; carve = { by = orbit[o.n], gap = 3px, edge = o.edge }
+            }
+            stack {
+              id = orbit[o.n]; at = (40px + 36px * cos(spin), 35px + 30px * sin(spin)); size = 30px; radius = 15px
+              finish = theme.knob_surface; elevation = 8px; profile = dome
+            }
+          }
+          text { content = o.name; size = caption; finish = theme.text_label }
+        }
+      }
+    }
+
+    // A thumb riding a rail, cutting its way along it: the rail is in two
+    // pieces that open round the thumb wherever it is.
+    text { content = "RAIL"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    stack {
+      size = (380px, 40px)
+      stack {
+        at = (0px, 12px); size = (380px, 16px); radius = 8px; finish = theme.bg_panel; elevation = 4px
+        profile = edge(fillet); carve = { by = thumb, gap = 4px, edge = cove }
+      }
+      stack {
+        id = thumb; at = (176px + 170px * sin(phase * 0.6rad), 6px); size = 28px; radius = 14px
+        finish = theme.knob_surface; elevation = 8px; profile = dome
+      }
+    }
+
+    // A panel with keys set into it, each in a moat of its own: one carve
+    // cuts all four. The keys go down in turn; the moats stay.
+    text { content = "KEYS"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    stack {
+      size = (380px, 76px)
+      stack {
+        pin = 0px; radius = 8px; finish = theme.bg_panel; elevation = 4px; profile = edge(fillet)
+        carve = [
+          { by = key[0], gap = 3px, edge = cove },
+          { by = key[1], gap = 3px, edge = cove },
+          { by = key[2], gap = 3px, edge = cove },
+          { by = key[3], gap = 3px, edge = cove },
+        ]
+      }
+      for i in [0, 1, 2, 3] {
+        stack {
+          id = key[i]; at = (24px + i * 88px, 16px); size = (68px, 44px); radius = 5px
+          finish = theme.knob_surface; profile = edge(fillet); transition = spring(120ms)
+          elevation = if sin(phase * 2.4rad - i * 1.5708rad) .> 0.75 { 1px } else { 7px }
+        }
+      }
+    }
+
+    // Buttons bitten into the top of a strip, the strip's edge turning in
+    // round each.
+    text { content = "BITES"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    stack {
+      size = (380px, 70px)
+      stack {
+        at = (0px, 18px); size = (380px, 52px); radius = 6px; finish = theme.bg_panel; elevation = 5px; profile = edge(ogee)
+        carve = [
+          { by = bite[0], gap = 3px, edge = fillet },
+          { by = bite[1], gap = 3px, edge = fillet },
+          { by = bite[2], gap = 3px, edge = fillet },
+        ]
+      }
+      for i in [0, 1, 2] {
+        stack {
+          id = bite[i]; at = (60px + i * 116px, 2px + 4px * sin(phase * 1.2rad + i * 2.1rad)); size = 32px; radius = 16px
+          finish = theme.knob_surface; elevation = 8px; profile = dome
+        }
+      }
+    }
+
+    // The gap breathing, from a hairline to a wide moat, round a knob that
+    // sits still.
+    text { content = "GAP"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    stack {
+      size = (380px, 70px)
+      stack {
+        pin = 0px; radius = 8px; finish = theme.bg_panel; elevation = 5px; profile = edge(ogee)
+        carve = { by = still, gap = 1px + 7px * (0.5 + 0.5 * sin(phase * 1.5rad)), edge = ogee }
+      }
+      stack {
+        id = still; at = (172px, 17px); size = 36px; radius = 18px
+        finish = theme.knob_surface; elevation = 9px; profile = dome
+      }
+    }
+  }
+}

@@ -418,6 +418,7 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
         node.paint = Paint::Fill { finish: finish.unwrap_or(Finish::NONE), radius, border };
     }
     node.relief = relief_of(p)?;
+    node.carve = p.carves(Prop::Carve)?.into();
     node.motion = p.opt_motion(Prop::Transition);
     node.appear = p.opt_appear(Prop::Appear);
     node.semantics = semantics_of(p, bound)?;

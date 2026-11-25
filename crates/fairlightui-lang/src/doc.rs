@@ -122,6 +122,9 @@ pub struct Document {
     /// Filled in during evaluation, read by `apply`. `RefCell` because
     /// `scene` takes `&self`, which is the same shape `SceneFile` uses.
     bindings: RefCell<Vec<(Id, Binding)>>,
+    /// Every node built with a `carve`, where it was written and in which
+    /// module, for saying which ids named no node once the scene is built.
+    carving: RefCell<Vec<(fairlightui_core::node::NodeId, Span, usize)>>,
     /// The value a gesture started from, so `Cancel` can restore it.
     pending: Option<(Id, Value)>,
     /// What the stroke in progress began from and wrote, so each control it
@@ -200,6 +203,7 @@ impl Document {
             materials: MaterialTable::new(),
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
+            carving: RefCell::new(Vec::new()),
             pending: None,
             stroke: None,
             strict,
@@ -758,6 +762,7 @@ impl Document {
     ) -> Result<fairlightui_core::scene::Scene, Diag> {
         self.bindings.borrow_mut().clear();
         self.instances.borrow_mut().clear();
+        self.carving.borrow_mut().clear();
 
         let scene = self.modules[0]
             .ast
@@ -801,6 +806,7 @@ impl Document {
 
         builder.build(root, |b| self.items(&scene.body, b, &mut env));
         self.strip_unbound(builder.tree_mut());
+        self.drop_unnamed_carves(builder.tree_mut());
 
         let tree = builder.tree();
         let solved = layout::solve(tree, Size::new(w, h), metrics);
@@ -848,6 +854,35 @@ impl Document {
                 node.semantics.actions = fairlightui_core::semantics::Actions::NONE;
             }
         }
+    }
+
+    /// A carve whose `by` names no node in the scene is reported and dropped.
+    ///
+    /// Decided here, over the finished tree, because the node named may be
+    /// built after the one it cuts, or inside a branch not taken this frame.
+    fn drop_unnamed_carves(&self, tree: &mut fairlightui_core::node::Tree) {
+        let carving = self.carving.borrow();
+        if carving.is_empty() {
+            return;
+        }
+        let ids: std::collections::HashSet<Id> =
+            (0..tree.len()).filter_map(|i| tree.node(fairlightui_core::node::NodeId(i as u32)).id).collect();
+        let running = self.current.get();
+        for &(n, span, module) in carving.iter() {
+            let node = tree.node_mut(n);
+            if node.carve.iter().all(|c| ids.contains(&c.by)) {
+                continue;
+            }
+            node.carve = node.carve.iter().filter(|c| ids.contains(&c.by)).copied().collect();
+            self.current.set(module);
+            self.damaged(
+                Diag::new(span, "a carve's `by` names no node in the scene")
+                    .about("nothing has this id")
+                    .note("`by` is the `id` of the node whose outline is cut out"),
+                "leaving that one uncut",
+            );
+        }
+        self.current.set(running);
     }
 
     /// Walk a block, which is where `let`, `if` and `for` live.
@@ -1057,7 +1092,10 @@ impl Document {
             // element cost the whole frame there was nothing to leave behind;
             // now there is, and a binding for an id that never reached the
             // display list is a slot nothing can write.
-            Ok(_) => {
+            Ok(n) => {
+                if let Some(span) = props.span_of(Prop::Carve) {
+                    self.carving.borrow_mut().push((n, span, self.current.get()));
+                }
                 // `bind` is claimed on every element, since the document
                 // resolves it rather than the element -- but only an element
                 // that can be routed to has an `id` to record it against.

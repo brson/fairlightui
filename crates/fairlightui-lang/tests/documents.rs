@@ -19,10 +19,11 @@ use fairlightui_lang::{Document, Value};
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
 /// The sheets under `swatches/` at the top of the tree, reached the same way.
-const SHEETS: [&str; 7] = [
+const SHEETS: [&str; 8] = [
     "../../../swatches/controls.fui",
     "../../../swatches/cylinders.fui",
     "../../../swatches/edges.fui",
+    "../../../swatches/carve.fui",
     "../../../swatches/elevation.fui",
     "../../../swatches/library.fui",
     "../../../swatches/motion.fui",
@@ -1737,6 +1738,72 @@ fn an_edge_is_written_as_one_side_or_four() {
         };
         assert!(e.contains(wanted), "`{written}`: {e}");
     }
+}
+
+/// A carve names another node by its id, with a gap and an edge, one record
+/// or a list of them; the cut is that node's outline grown by the gap, and a
+/// node the carve names may come after it, or be one repetition of a `for`.
+#[test]
+fn a_carve_names_the_node_it_cuts_out() {
+    let cuts = |written: &str| {
+        let src = format!(
+            "scene {{ size = (100px, 100px)
+               stack {{ at = (0px, 0px); size = (60px, 60px); finish = theme.bg_panel; {written} }}
+               stack {{ id = knob; at = (40px, 40px); size = (20px, 20px); radius = 10px; finish = theme.bg_panel }}
+               for i in [0, 1] {{ stack {{ id = dot[i]; at = (0px, 50px); size = (4px, 4px) }} }} }}"
+        );
+        let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let mut m = FixedMetrics::default();
+        let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{written}: {e}"));
+        s.display.snapshot()
+    };
+    let snap = cuts("carve = { by = knob, gap = 2px }");
+    assert!(snap.contains(" cut=(38.00, 38.00) 24.00x24.00/r=12.00\n"), "{snap}");
+    let snap = cuts("carve = [{ by = knob, edge = { cove = 0px, round = 3px, meet = 0pct } }, { by = dot[1] }]");
+    assert!(snap.contains(" cut=(40.00, 40.00) 20.00x20.00/r=10.00/edge=0.00/3.00/0.00% cut=(0.00, 50.00) 4.00x4.00\n"), "{snap}");
+
+    for (written, wanted) in [
+        ("carve = knob", "`carve` is a record, or a list of them"),
+        ("carve = [knob]", "a carve is a record"),
+        ("carve = { gap = 2px }", "a carve needs a `by`"),
+        ("carve = { by = knob, gap = 2 }", "a carve's `gap` is a length"),
+        ("carve = { by = knob, gap = -2px }", "a carve's `gap` is not negative"),
+        ("carve = { by = knob, depth = 2px }", "a carve has no `depth`"),
+        ("carve = { by = knob, edge = 2px }", "a side of an edge is a record or `none`"),
+        ("carve = { by = nobody }", "a carve's `by` names no node in the scene"),
+    ] {
+        let src = format!(
+            "scene {{ size = (100px, 100px)
+               stack {{ size = (60px, 60px); finish = theme.bg_panel; {written} }}
+               stack {{ id = knob; size = (20px, 20px) }} }}"
+        );
+        let e = match Document::parse_strict("t.fui", &src) {
+            Err(e) => e,
+            Ok(doc) => {
+                let mut m = FixedMetrics::default();
+                doc.scene(0.0, &mut m)
+                    .err()
+                    .unwrap_or_else(|| panic!("`{written}` should be refused"))
+            }
+        };
+        assert!(e.contains(wanted), "`{written}`: {e}");
+    }
+}
+
+/// Outside `--strict` a carve naming no node is dropped and said, and the
+/// rest of the scene is drawn.
+#[test]
+fn a_carve_naming_no_node_is_left_uncut() {
+    let src = "scene { size = (100px, 100px)
+                 stack { size = (60px, 60px); finish = theme.bg_panel; carve = [{ by = nobody }, { by = knob }] }
+                 stack { id = knob; size = (20px, 20px) } }";
+    let doc = Document::parse("t.fui", src).unwrap();
+    let mut m = FixedMetrics::default();
+    let s = doc.scene(0.0, &mut m).unwrap();
+    let snap = s.display.snapshot();
+    assert_eq!(snap.matches(" cut=").count(), 1, "{snap}");
+    let warnings = doc.take_warnings();
+    assert!(warnings.iter().any(|w| w.contains("names no node in the scene")), "{warnings:?}");
 }
 
 // ---------------------------------------------------------------------------

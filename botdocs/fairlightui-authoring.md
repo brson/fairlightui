@@ -757,6 +757,51 @@ same shape into a well with a rolled lip and a coved floor.
 corners, raised and sunk. See [soft edges](design-soft-edges.md) for the
 design.
 
+### Carving one shape out of another
+
+`carve` cuts another node's outline out of a box, with a `gap` round it: a
+slab with room made in its corner for a knob that overlaps it, or a moat
+round a key set into a panel. The node is named by its `id`, may be anywhere
+in the scene, before or after, and need not draw anything; it is cut by its
+box and its `radius`.
+
+```fui
+scene {
+  size = (150px, 70px)
+  finish = theme.bg_panel
+  stack {
+    pin = 10px
+    stack { pin = 0px; radius = 6px; elevation = 6px; finish = theme.knob_surface
+            profile = edge({ cove = 3px, round = 5px, meet = 40pct })
+            carve = { by = knob, gap = 3px, edge = { cove = 2px, round = 4px, meet = 40pct } } }
+    stack { id = knob; at = (90px, 20px); size = 36px; radius = 18px; elevation = 8px
+            profile = dome; finish = theme.knob_surface }
+  }
+}
+```
+
+| field | is | absent |
+| --- | --- | --- |
+| `by` | the `id` of the node whose outline is cut out | required |
+| `gap` | how far clear of that outline the cut runs, `px` | `0px` |
+| `edge` | one side of an `edge` profile, laid along the cut; its `pct` widths are of half the box's shorter side | a cliff |
+
+A list of records cuts several. The box's coverage, its border band and
+every profile shaped on the distance from its outline -- `dome`, `bevel`,
+`groove` -- follow the cut by themselves, so a bevelled slab bevels round
+the knob too. An `edge` profile and a `cylinder` are shaped per side and do
+not: they stop at the cut as a cliff, unless the carve has an `edge`, which
+is laid along the cut, and where it meets a side's edge **a point is as high
+as the lower allows**, so the two mitre. The outline comes to a point where
+the cut crosses a side.
+
+Only a box that paints is carved. A `by` naming no node in the scene is
+reported and that carve dropped. A cut moves with the box it is cut from,
+on that box's `transition`, so a knob springing on a different one is out of
+step with its cut while both move. `swatches/carve.fui` has them moving: a
+knob circling a slab, a thumb cutting its way along a rail, keys in moats,
+and a gap that breathes.
+
 ---
 
 ## 6. The lighting rig

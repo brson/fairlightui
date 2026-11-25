@@ -31,6 +31,7 @@
 //! the deliberate line: how bright a display goes is a property of the
 //! display, and whether surfaces are lit is a property of the design.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -42,7 +43,7 @@ use crate::motion::{Appear, Entry, Motion};
 use crate::node::{Border, Column, Id, Key, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
-use crate::relief::{Axis, Edge, Measure, Profile, Relief};
+use crate::relief::{Axis, Carve, Edge, Measure, Profile, Relief};
 use crate::text::{Face, TextSpec};
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -94,6 +95,22 @@ pub struct Physical {
 /// How many bits of a [`Physical::seed`] are kept.
 pub const SEED_BITS: u32 = 24;
 
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A [`Carve`] resolved: the outline cut out of a rect, in absolute
+/// coordinates.
+///
+/// The gap is already in it. A rounded rect grown by `g` on every side, with
+/// every radius grown by `g`, is exactly the set of points within `g` of it,
+/// so the cut is one rounded rect and a renderer need know nothing of gaps.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Cut {
+    pub rect: Rect,
+    pub radius: Corners,
+    /// The edge laid along the cut; see [`Carve::edge`].
+    pub edge: Option<Edge>,
+}
+
 impl Default for Physical {
     fn default() -> Self {
         Physical { elevation: 0.0, plane: 0.0, profile: Profile::Flat, dim: 1.0, seed: 0 }
@@ -114,6 +131,8 @@ pub enum Cmd {
         finish: Finish,
         border: Option<Border>,
         physical: Physical,
+        /// Outlines cut out of this one; see [`Cut`].
+        cuts: Arc<[Cut]>,
         id: Option<Id>,
         /// Which node drew this; see [`Key`].
         key: Key,
@@ -426,13 +445,22 @@ impl DisplayList {
                 Cmd::PopClip => {
                     let _ = writeln!(s, "{pad}end-clip");
                 }
-                Cmd::Rect { rect, radius, finish, border, physical, id, motion, .. } => {
+                Cmd::Rect { rect, radius, finish, border, physical, cuts, id, motion, .. } => {
                     let _ = write!(s, "{pad}rect {} {}", rect_str(rect), finish_str(finish));
                     if !radius.is_zero() {
                         let _ = write!(s, " r={}", corners_str(radius));
                     }
                     if let Some(b) = border {
                         let _ = write!(s, " border={}/{}", f(b.width), finish_str(&b.finish));
+                    }
+                    for c in cuts.iter() {
+                        let _ = write!(s, " cut={}", rect_str(&c.rect));
+                        if !c.radius.is_zero() {
+                            let _ = write!(s, "/r={}", corners_str(&c.radius));
+                        }
+                        if c.edge.is_some() {
+                            let _ = write!(s, "/edge={}", edge_str(&c.edge));
+                        }
                     }
                     let _ = writeln!(s, "{}{}", phys_str(physical), tail_str(id, motion));
                 }
@@ -637,9 +665,43 @@ pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
         let clip = Rect::from_size(layout.viewport());
         let root_from =
             From { elevation: Relief::FLAT.elevation, dim: Relief::FLAT.dim, motion: Motion::Still, entry: Entry::None };
-        emit(tree, layout, root, root_from, clip, &mut out);
+        let carvers = carvers(tree);
+        emit(tree, layout, &carvers, root, root_from, clip, &mut out);
     }
     out
+}
+
+/// The node each carved-by id names, or nothing when no node carves.
+///
+/// A carve names a node that may be drawn after the one it cuts, so the
+/// names are found before anything is emitted.
+fn carvers(tree: &Tree) -> HashMap<Id, NodeId> {
+    let ids = || (0..tree.len() as u32).map(NodeId);
+    if ids().all(|n| tree.node(n).carve.is_empty()) {
+        return HashMap::new();
+    }
+    ids().filter_map(|n| tree.node(n).id.map(|id| (id, n))).collect()
+}
+
+/// A carve as the outline it cuts, grown by its gap.
+///
+/// # Panics
+///
+/// If no node in the tree has the id it names. A document reports that
+/// itself and drops the carve before the tree gets here.
+fn cut_of(tree: &Tree, layout: &Layout, carvers: &HashMap<Id, NodeId>, carve: &Carve) -> Cut {
+    let n = *carvers.get(&carve.by).unwrap_or_else(|| panic!("a carve names {:?}, which no node has", carve.by));
+    let rect = layout.rect(n);
+    let radius = match &tree.node(n).paint {
+        Paint::Fill { radius, .. } => radius.clamped_to(rect.size()),
+        _ => Corners::ZERO,
+    };
+    let g = carve.gap;
+    Cut {
+        rect: Rect::new(rect.x - g, rect.y - g, rect.w + 2.0 * g, rect.h + 2.0 * g),
+        radius: Corners { tl: radius.tl + g, tr: radius.tr + g, br: radius.br + g, bl: radius.bl + g },
+        edge: carve.edge,
+    }
 }
 
 /// What a node takes from its parent.
@@ -651,7 +713,15 @@ struct From {
     entry: Entry,
 }
 
-fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out: &mut DisplayList) {
+fn emit(
+    tree: &Tree,
+    layout: &Layout,
+    carvers: &HashMap<Id, NodeId>,
+    id: NodeId,
+    parent: From,
+    clip: Rect,
+    out: &mut DisplayList,
+) {
     let node = tree.node(id);
     if !node.style.visible {
         // Hidden subtrees are laid out but never drawn, which is how the
@@ -684,7 +754,8 @@ fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out:
     };
 
     if !clip.intersect(&rect).is_empty() || rect.is_empty() {
-        emit_paint(node, rect, physical, motion, entry, out);
+        let cuts: Arc<[Cut]> = node.carve.iter().map(|c| cut_of(tree, layout, carvers, c)).collect();
+        emit_paint(node, rect, physical, cuts, motion, entry, out);
     }
 
     if node.semantics != Semantics::NONE {
@@ -705,7 +776,7 @@ fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out:
 
     for child in tree.children(id) {
         let from = From { elevation: physical.elevation, dim: physical.dim, motion, entry };
-        emit(tree, layout, child, from, child_clip, out);
+        emit(tree, layout, carvers, child, from, child_clip, out);
     }
 
     if node.style.clip {
@@ -713,7 +784,15 @@ fn emit(tree: &Tree, layout: &Layout, id: NodeId, parent: From, clip: Rect, out:
     }
 }
 
-fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, entry: Entry, out: &mut DisplayList) {
+fn emit_paint(
+    node: &Node,
+    rect: Rect,
+    physical: Physical,
+    cuts: Arc<[Cut]>,
+    motion: Motion,
+    entry: Entry,
+    out: &mut DisplayList,
+) {
     let key = node.key.expect("a flattened node was built, and building keys it");
     match &node.paint {
         Paint::None => {}
@@ -726,6 +805,7 @@ fn emit_paint(node: &Node, rect: Rect, physical: Physical, motion: Motion, entry
                     finish: *finish,
                     border: *border,
                     physical,
+                    cuts,
                     id: node.id,
                     key,
                     motion,
@@ -984,6 +1064,33 @@ mod tests {
             50.0,
         );
         assert!(dl.is_empty());
+    }
+
+    /// A carve is resolved against a node drawn after it, by that node's
+    /// rect and radius grown by the gap; a node that draws nothing cuts its
+    /// box, its corners rounded by the gap alone.
+    #[test]
+    fn a_carve_is_the_named_outline_grown_by_its_gap() {
+        let (knob, plain) = (Id::new("knob"), Id::new("plain"));
+        let dl = run(
+            |b| {
+                b.leaf(Node::fill(Style::stack().at(0.0, 0.0).size(40.0, 40.0), Color::WHITE).carve([
+                    Carve { by: knob, gap: 2.0, edge: None },
+                    Carve { by: plain, gap: 1.0, edge: None },
+                ]));
+                b.leaf(Node::rounded(Style::stack().at(30.0, 30.0).size(20.0, 20.0), Color::WHITE, 10.0).id(knob));
+                b.leaf(Node::new(Style::stack().at(0.0, 30.0).size(5.0, 5.0)).id(plain));
+            },
+            Node::new(Style::stack().fill()),
+            60.0,
+            60.0,
+        );
+        let Cmd::Rect { cuts, .. } = &dl.cmds[0] else { panic!("a rect first") };
+        assert_eq!(cuts.len(), 2);
+        assert_eq!(cuts[0].rect, Rect::new(28.0, 28.0, 24.0, 24.0));
+        assert_eq!(cuts[0].radius, Corners::uniform(12.0));
+        assert_eq!(cuts[1].rect, Rect::new(-1.0, 29.0, 7.0, 7.0));
+        assert_eq!(cuts[1].radius, Corners::uniform(1.0));
     }
 
     #[test]

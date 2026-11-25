@@ -1268,6 +1268,7 @@ is at the end of the [progress log](fairlightui-progress.md).
 | `swatches/elevation.fui` | one plate raised and sunk by 2 to 8 pixels |
 | `swatches/cylinders.fui` | the cylinder profile on both axes, every kind of corner, a range of rim angles |
 | `swatches/edges.fui` | the edge profile: its shapes, meeting angles, an edge per side, every kind of corner, sunk |
+| `swatches/carve.fui` | `carve` following knobs that move: round a slab, along a rail, keys in moats, a gap that breathes |
 | `swatches/motion.fui` | `transition` on everything it moves, flipping itself while AUTO is on |
 | `swatches/appear.fui` | `appear` in tabs, a disclosure, notifications, a keyed list, a dialog, a tooltip |
 | `crates/fairlightui-lang/examples/swatches.fui` | materials and relief, no model; the file to copy when tuning a look |

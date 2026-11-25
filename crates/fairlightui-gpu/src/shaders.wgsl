@@ -766,10 +766,11 @@ fn rect_brush(in: RectOut, on_band: bool) -> vec4<f32> {
 // whole answer. Every other term is laid over the box, which is what makes a
 // series one surface rather than a row of them.
 fn shape_distance(in: RectOut, d: f32) -> f32 {
-    let count = i32(in.seed.w + 0.5);
-    if (count == 0) {
+    // A negative count is a rect's cuts, which `carved` has applied to `d`.
+    if (in.seed.w <= 0.0) {
         return d;
     }
+    let count = i32(in.seed.w + 0.5);
     let first = u32(in.seed.z + 0.5);
     // A rounded inner edge is within half a pixel of where the even split
     // puts it, and a column is at least a pixel wide, so the guess is at most
@@ -787,13 +788,63 @@ fn shape_distance(in: RectOut, d: f32) -> f32 {
     return sd_round_rect(in.screen - c.xy - half, half, vec4<f32>(0.0));
 }
 
+// The signed distance to a cut, at `at` in the curve texture: its outline as
+// left, top, right, bottom, then its radii. Negative inside the cut.
+fn cut_distance(at: u32, screen: vec2<f32>) -> f32 {
+    let c = fetch_segment(at);
+    let half = (c.zw - c.xy) * 0.5;
+    return sd_round_rect(screen - c.xy - half, half, fetch_segment(at + 1u));
+}
+
+// The rect's own distance `d` with its cuts taken out, which is what its
+// coverage, its band and every profile shaped on the distance read.
+//
+// A rect with cuts carries the first in `seed.z` and how many, negated, in
+// `seed.w`, the lanes a series' columns take. Three entries each: see
+// `cut_lanes` in lib.rs. The greater of two distances is exact inside both
+// shapes, which is all a profile reads, and a bound outside them, which the
+// one pixel of antialiasing does not notice.
+fn carved(in: RectOut, d: f32) -> f32 {
+    if (in.seed.w >= 0.0) {
+        return d;
+    }
+    let first = u32(in.seed.z + 0.5);
+    let count = u32(-in.seed.w + 0.5);
+    var out = d;
+    for (var i = 0u; i < count; i++) {
+        out = max(out, -cut_distance(first + 3u * i, in.screen));
+    }
+    return out;
+}
+
+// The highest the cuts' edges let a point be, as a fraction of the rise: each
+// cut's edge is measured in from the cut, and the lowest wins, as it does
+// between a rect's own square-cornered sides. A cut with no edge allows the
+// whole rise.
+fn cut_height(in: RectOut, rise: f32) -> f32 {
+    var h = 1.0;
+    if (in.seed.w >= 0.0) {
+        return h;
+    }
+    let first = u32(in.seed.z + 0.5);
+    let count = u32(-in.seed.w + 0.5);
+    for (var i = 0u; i < count; i++) {
+        let at = first + 3u * i;
+        let e = fetch_segment(at + 2u);
+        if (e.x + e.y > 0.0) {
+            h = min(h, edge_height(e, cut_distance(at, in.screen), rise));
+        }
+    }
+    return h;
+}
+
 fn rect_alpha(in: RectOut) -> f32 {
     if (in.screen.x < in.clip.x || in.screen.y < in.clip.y
         || in.screen.x > in.clip.x + in.clip.z || in.screen.y > in.clip.y + in.clip.w) {
         discard;
     }
     let half = in.frame.zw * 0.5;
-    let d = sd_round_rect(in.frame.xy - half, half, in.radius);
+    let d = carved(in, sd_round_rect(in.frame.xy - half, half, in.radius));
     let coverage = clamp(0.5 - shape_distance(in, d), 0.0, 1.0);
     if (coverage <= 0.0) {
         discard;
@@ -807,7 +858,7 @@ fn rect_grain_fs(in: RectOut) -> GrainTargets {
     let half = in.frame.zw * 0.5;
     var grain = in.grain;
     var slot = in.emission.w;
-    if (in_border(in, sd_round_rect(in.frame.xy - half, half, in.radius))) {
+    if (in_border(in, carved(in, sd_round_rect(in.frame.xy - half, half, in.radius)))) {
         grain = border_grain_of(in);
         slot = in.grad.z;
     }
@@ -827,7 +878,7 @@ fn rect_fs(in: RectOut) -> RectTargets {
 
     let half = in.frame.zw * 0.5;
     let p = in.frame.xy - half;
-    let d = sd_round_rect(p, half, in.radius);
+    let d = carved(in, sd_round_rect(p, half, in.radius));
 
     // One-pixel analytic antialiasing on the outline.
     let coverage = clamp(0.5 - shape_distance(in, d), 0.0, 1.0);
@@ -924,6 +975,17 @@ fn rect_fs(in: RectOut) -> RectTargets {
         // Edge: a shaped edge per side around a plateau. The parameter is
         // where the sides are in the curve texture.
         elevation = plane + rise * edge_profile(u32(in.misc.x + 0.5), p, half, in.radius, abs(rise));
+    }
+
+    // A cut's edge, where it is lower than the profile. Every profile but
+    // the edge and the cylinder already slopes into a cut, being shaped on
+    // the carved distance; the edge and the cylinder do not, and stop at the
+    // cut as a cliff unless it has an edge of its own. Taken only below the
+    // full rise, so a groove's undercut, which is above it, is left alone
+    // clear of a cut.
+    let cut = cut_height(in, abs(rise));
+    if (cut < 1.0 && rise != 0.0) {
+        elevation = plane + rise * min((elevation - plane) / rise, cut);
     }
 
     // The texture is anchored at the rect's corner, so it moves with the

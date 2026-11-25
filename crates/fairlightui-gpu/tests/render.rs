@@ -1609,6 +1609,67 @@ fn a_plateau_radius_rounds_the_plateau() {
     });
 }
 
+/// A square with a circle cut out of its corner, `gap` clear of it: the
+/// square is 48px at (8, 8), the circle 24px across centred on (52, 52), so
+/// the cut is a circle of `12 + gap` about that point. The circle is drawn,
+/// flat on the backdrop.
+fn carved(profile: Profile, gap: f32, edge: Option<Edge>) -> DisplayList {
+    let knob = Id::new("knob");
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(
+            Node::rounded(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x707070), 0.0)
+                .relief(Relief { elevation: 8.0, profile, ..Relief::FLAT })
+                .carve([Carve { by: knob, gap, edge }]),
+        );
+        b.leaf(Node::rounded(Style::stack().at(40.0, 40.0).size(24.0, 24.0), Color::hex(0x404040), 12.0).id(knob));
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// A carve takes another node's outline, and a gap round it, out of a rect:
+/// nothing is drawn inside it, a profile shaped on the distance slopes into
+/// it, an edge profile meets it as a cliff, and the carve's own edge is laid
+/// along it.
+#[test]
+fn a_carve_cuts_the_outline_and_lays_its_edge_along_the_cut() {
+    gpu_test!(r, {
+        let mats = materials();
+        let empty = Default::default();
+        let mut heights = |profile: Profile, edge: Option<Edge>| {
+            r.heights(&framed(&carved(profile, 2.0, edge), &mats, &empty, View::Lit), W, H)
+        };
+        // (41, 41) is 14.85px from the circle's centre, under a pixel outside
+        // the cut; (42, 42) is 13.4px from it, in the gap, and (36, 36) is 9px
+        // clear of the cut.
+        let flat = heights(Profile::Flat, None);
+        assert_eq!(flat.at(42, 42), 0.0, "the gap is the backdrop");
+        assert_eq!(flat.at(41, 41), 8.0);
+        assert_eq!(flat.at(36, 36), 8.0);
+        assert_eq!(flat.at(52, 20), 8.0, "the rest of the square is untouched");
+
+        let bevel = heights(Profile::Bevel(4.0), None);
+        let h = bevel.at(41, 41);
+        assert!(h > 0.0 && h < 4.0, "a bevel should ramp up out of the cut: {h}");
+        assert_eq!(bevel.at(36, 36), 8.0);
+
+        let side = edge(Measure::Px(4.0), Measure::Px(4.0), Measure::Pct(0.5), None);
+        let cliff = heights(Profile::Edge([side; 4]), None);
+        assert_eq!(cliff.at(41, 41), 8.0, "an edge profile meets a cut with no edge of its own as a cliff");
+        assert_eq!(cliff.at(42, 42), 0.0);
+
+        let round = edge(Measure::Px(0.0), Measure::Px(6.0), Measure::Pct(0.0), None);
+        let along = heights(Profile::Edge([side; 4]), round);
+        let h = along.at(41, 41);
+        assert!(h > 0.0 && h < 8.0, "the cut's edge should round it off: {h}");
+        assert_eq!(along.at(36, 36), 8.0, "past the cut's edge is the plateau");
+        // The square's own edge is still there, away from the cut.
+        assert!(along.at(9, 32) < 8.0);
+    });
+}
+
 /// A cove leaves the plane flat, where a round with no cove leaves it with
 /// a wall: on the side turned from the key, the foot of a coved edge is lit
 /// much as the plateau is, and a pillow's is dark.

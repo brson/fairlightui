@@ -28,7 +28,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use fairlightui_core::color::{Brush, Color};
-use fairlightui_core::display::{column_rects, Cmd, DisplayList, Physical};
+use fairlightui_core::display::{column_rects, Cmd, Cut, DisplayList, Physical};
 use fairlightui_core::finish::Finish;
 use fairlightui_core::path;
 use fairlightui_core::geom::{Corners, Rect};
@@ -347,7 +347,8 @@ struct Instance {
     /// The command's texture seed, [`Physical::seed`], the angle the band's
     /// colours run at in radians, and for a column series the first of its
     /// columns in the curve texture and how many there are; zero columns is
-    /// an ordinary rect. The face and the band share the seed, as they share
+    /// an ordinary rect. A rect with cuts uses the same two lanes, its count
+    /// negated to say so; see [`cut_lanes`]. The face and the band share the seed, as they share
     /// the rect.
     seed: [f32; 4],
     /// The band's second colour, the first being `border_color`. Equal to it
@@ -732,6 +733,21 @@ fn profile_lanes(physical: &Physical, rect: Rect, entries: &mut Vec<[f32; 4]>, b
     (7.0, first as f32)
 }
 
+/// A rect's cuts as the curve texture holds them, three entries each: the
+/// cut's outline as `[left, top, right, bottom]`, its radii in `radius`'s
+/// order, and the [`EdgeShape`] laid along it, in pixels. A cut's edge is
+/// resolved against half the rect's shorter side and the rect's rise.
+fn cut_lanes(cuts: &[Cut], physical: &Physical, rect: Rect, entries: &mut Vec<[f32; 4]>) {
+    let rise = physical.elevation - physical.plane;
+    let half = rect.w.min(rect.h) * 0.5;
+    for c in cuts {
+        let e = c.edge.map_or(EdgeShape::NONE, |e| e.shape(half, rise));
+        entries.push([c.rect.x, c.rect.y, c.rect.x + c.rect.w, c.rect.y + c.rect.h]);
+        entries.push(radius_array(c.radius));
+        entries.push([e.cove, e.round, e.meet, e.tan]);
+    }
+}
+
 fn rgba(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
@@ -934,13 +950,21 @@ fn build_instances(
             Cmd::PopClip => {
                 clip.pop();
             }
-            Cmd::Rect { rect, radius, finish, border, physical, .. } => {
+            Cmd::Rect { rect, radius, finish, border, physical, cuts, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 if region.intersect(rect).is_empty() {
                     continue;
                 }
                 let profile = profile_lanes(physical, *rect, &mut columns, col_base);
-                out.push(rect_instance(*rect, *radius, finish, *border, physical, profile, region, layers));
+                let mut inst = rect_instance(*rect, *radius, finish, *border, physical, profile, region, layers);
+                if !cuts.is_empty() {
+                    // The series' two lanes, a rect being no series: a
+                    // negative count is how many cuts there are.
+                    inst.seed[2] = (col_base + columns.len()) as f32;
+                    inst.seed[3] = -(cuts.len() as f32);
+                    cut_lanes(cuts, physical, *rect, &mut columns);
+                }
+                out.push(inst);
             }
             Cmd::Columns { rect, values, finish, physical, .. } => {
                 // Expanded here, not at flatten, because the count depends on
@@ -3710,6 +3734,7 @@ mod tests {
             finish: Finish::new(Color::linear(0.5, 0.5, 0.5, 1.0)).with_material(material),
             border: None,
             physical: Physical::default(),
+            cuts: Default::default(),
             id: None,
             key: fairlightui_core::node::Key::ROOT,
             motion: fairlightui_core::motion::Motion::Still,

@@ -242,6 +242,58 @@ sharply near the foot. The contours stay nested and the depth continuous for
 radii above and below the outline's, which a prototype checked over a grid
 before the shader was written. `a_plateau_radius_rounds_the_plateau` pins it.
 
+## Carving one node out of another
+
+A box's `carve` cuts another node's outline out of its own, with a gap
+round it: room made in a slab for a knob that overlaps its corner. The
+carve names the other node by id, and flatten resolves it to a `Cut`, that
+node's rounded rect grown by the gap with its radii grown by the gap too,
+which is exactly the set of points within the gap of it, so a renderer knows
+nothing of gaps. The cuts ride on `Cmd::Rect`; fit scales them and motion
+springs them with the rect they are cut from.
+
+**The outline.** Coverage, the border band and `inward` all come from one
+signed distance, and the carved one is `max(d, -d_cut)` for each cut
+(`carved` in the shader). The greater of two distances is exact inside both
+shapes, which is all a profile reads, so `dome`, `bevel` and `groove` follow
+the cut with no change, mitring where it meets the outline as at a square
+corner.
+
+**Where the cuts go.** The instance and the varyings are full, so a cut is
+three entries in the curve texture after the frame's other lanes, its
+outline, its radii and its `EdgeShape` (`cut_lanes` in lib.rs), and the
+instance points at them through the series' two lanes, `seed.zw`, with the
+count negated. A series is never carved, since only a `Paint::Fill` is.
+
+**Edges.** `edge` and `cylinder` are shaped per side, not on the distance,
+and meet a cut as a cliff. A carve's own `edge` is laid along the cut,
+measured from it, its percentages of half the box's shorter side, and the
+height is the lower of it and the profile's (`cut_height`), so it mitres
+where it meets a side's edge. Taken only below the full rise, so a groove's
+undercut is left alone away from a cut.
+
+**Unknown ids.** Whether a node has the id named is only known once the
+scene is built, so the document checks then (`drop_unnamed_carves`),
+reports each that names nothing and drops it. Flatten panics on one, since
+a document never hands it one.
+
+**What is not built: smooth junctions.** The outline comes to a point where
+a cut crosses a side, and a cut's edge creases where it meets a side's. The
+contour method of the rounded corners extends to it: the carved shape's
+contour `t` is the box's contour `t` less the cut grown by `gap + t * w`,
+and since both move one way as `t` grows, `corner_depth`'s bisection still
+finds `t`. Rounding the points means a smooth maximum of the two, which
+needs a signed test where the corner's is a yes or no, and its blend factor
+would weight the side's edge against the cut's as the smoothstep does round
+a corner. A fillet radius could run from one value at the floor to another
+at the plateau, as `plateau_radius` does. Check the contours stay nested
+over a grid before writing the shader, as was done for the plateau radius.
+
+**Also open.** A cut springs on the cut box's `transition`, not the
+cutter's, so the two part company while both move on different springs.
+Hit testing is still by box, so a click in the gap lands on the cut box,
+as one in a rounded corner always has.
+
 ## Open questions
 
 - **Replacing the old profiles.** The dome and the bevel are exact; the

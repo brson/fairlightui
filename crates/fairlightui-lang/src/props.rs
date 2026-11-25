@@ -16,7 +16,7 @@ use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
 use fairlightui_core::motion::{Appear, Motion, Spring};
-use fairlightui_core::relief::{Axis, Edge, Measure, Profile};
+use fairlightui_core::relief::{Axis, Carve, Edge, Measure, Profile};
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
 
@@ -476,7 +476,7 @@ impl Props {
             },
             // Read by something that needs more than one property, or more
             // than the value, and reached through its own accessor.
-            Want::Colour | Want::Grain | Want::Outline | Want::Travel => {
+            Want::Colour | Want::Grain | Want::Outline | Want::Travel | Want::Carve => {
                 panic!("`{name}` is {want:?}, which is read by its own accessor")
             }
             // The document's, not the element's.
@@ -1073,6 +1073,56 @@ impl Props {
         }
     }
 
+
+    /// `carve = { by = knob, gap = 2px }`, or a list of them: other nodes'
+    /// outlines to cut out of this one's. `gap` is a length, zero if not
+    /// written, and `edge` one side of an `edge` profile, laid along the cut.
+    ///
+    /// Whether a node has the id named is not known until the whole scene is
+    /// built, and is the document's to say.
+    pub fn carves(&self, name: Prop) -> Result<Vec<Carve>, Diag> {
+        let Some(e) = self.find(name) else { return Ok(Vec::new()) };
+        let span = e.span;
+        let one = |v: &Value| -> Result<Carve, Diag> {
+            const FIELDS: [&str; 3] = ["by", "gap", "edge"];
+            let Value::Record(fields) = v else {
+                return Err(argument(span, "a carve", "a record", v).help("`carve = { by = knob, gap = 2px }`"));
+            };
+            let (mut by, mut gap, mut edge) = (None, 0.0, None);
+            for (key, value) in fields.iter() {
+                match key.as_str() {
+                    "by" => {
+                        by = Some(scoped_id(value, &self.prefix).ok_or_else(|| {
+                            argument(span, "a carve's `by`", "the id of the node to cut out", value)
+                        })?);
+                    }
+                    "gap" => {
+                        gap = match value {
+                            Value::Num(x, Unit::Px) if *x >= 0.0 => *x,
+                            Value::Num(_, Unit::Px) => {
+                                return Err(Diag::new(span, "a carve's `gap` is not negative"));
+                            }
+                            other => return Err(argument(span, "a carve's `gap`", "a length", other)),
+                        }
+                    }
+                    "edge" => edge = edge_side(span, value)?,
+                    other => {
+                        return Err(Diag::new(span, format!("a carve has no `{other}`"))
+                            .did_you_mean(other, FIELDS)
+                            .note("a carve is `by`, and an optional `gap` and `edge`"));
+                    }
+                }
+            }
+            let by = by.ok_or_else(|| {
+                Diag::new(span, "a carve needs a `by`").note("`by` is the id of the node whose outline is cut out")
+            })?;
+            Ok(Carve { by, gap, edge })
+        };
+        match &e.value {
+            Value::List(xs) => xs.iter().map(one).collect(),
+            v => Ok(vec![one(v)?]),
+        }
+    }
 
     /// `travel = vertical(200px)` / `travel = horizontal(own)`, plus `wheel`.
     ///

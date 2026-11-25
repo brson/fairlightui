@@ -469,6 +469,7 @@ Two lengths in an edge quantity are `(horizontal, vertical)`; four are
 | `border` | a width and a finish, `(1px, theme.bg_inset)` | none |
 | `elevation` | a `px` length, positive raised, negative sunk | `0px` |
 | `profile` | `flat`, `dome`, `dome(angle)`, `bevel(w)`, `groove(w)`, `cylinder(axis)`, `cylinder(axis, angle)`, `edge(side)`, `edge(top, right, bottom, left)` | `flat` |
+| `carve` | (`row`, `column`, `stack`) a record of `by`, an id, and optionally a `px` `gap` and an `edge` side, or a list of them: other nodes' outlines cut out of this one | uncut |
 | `dim` | a bare number, multiplying down the tree | `1` |
 | `seed` | a whole number: which variant of a textured material | where the element is written |
 
@@ -478,7 +479,8 @@ recess. A profile's width is a `px` length; a rim angle is between 0 and 90
 degrees exclusive; a cylinder's axis is `horizontal` or `vertical`. A side
 of an `edge` is `none` or a record of `cove`, `round` and `meet`, each `px` or
 `pct`, and optionally `angle` and a `px` `plateau_radius`; see the authoring
-guide. `dim`
+guide. A `carve`'s `by` must name a node somewhere in the scene, or that
+carve is reported and dropped. `dim`
 turns a subtree down, diffuse, specular and emission together: greying out is
 `dim = 0.4`, never a paler colour. Two elements given one `seed` match;
 without one, every element is seeded by where it is written, so two plates of

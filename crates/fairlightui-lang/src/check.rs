@@ -814,6 +814,10 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Str => Ok(()),
             _ => no("a name"),
         },
+        Want::Carve => match ty {
+            Ty::Record(_) | Ty::List(_) => Ok(()),
+            _ => no("a record, or a list of them"),
+        },
         Want::Edge => match ty {
             Ty::Record(_) => Ok(()),
             Ty::Ident(n) if n == "none" => Ok(()),

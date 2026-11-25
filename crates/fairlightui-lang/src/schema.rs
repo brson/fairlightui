@@ -67,6 +67,7 @@ props! {
     BloomThreshold = "bloom_threshold",
     Border = "border",
     Cap = "cap",
+    Carve = "carve",
     Clearcoat = "clearcoat",
     ClearcoatRoughness = "clearcoat_roughness",
     Clip = "clip",
@@ -207,6 +208,9 @@ pub enum Want {
     /// One side of an `edge` profile: `none`, or a record of `cove`, `round`,
     /// `meet` and `angle`.
     Edge,
+    /// Another node's outline to cut out of this one: a record of `by`, the
+    /// node's id, and an optional `gap` and `edge`, or a list of them.
+    Carve,
     /// `vertical(len | own)` or `horizontal(len | own)`.
     Travel,
     /// A list of anything; what of is the element's business.
@@ -455,6 +459,7 @@ pub fn places(name: &str) -> bool {
 const BOX: &[PropSpec] = &[
     prop(Prop::Value, Want::Payload, Default_::None),
     prop(Prop::AltValue, Want::Payload, Default_::None),
+    prop(Prop::Carve, Want::Carve, Default_::None),
 ];
 
 /// `build.rs`'s `ELEMENTS`, in the same order.
@@ -718,6 +723,8 @@ mod tests {
             Want::OneOf(names) => names[0],
             Want::Profile => "dome",
             Want::Edge => "none",
+            // The first of the children `document_for` gives a container.
+            Want::Carve => "{ by = kid }",
             Want::Travel => "vertical(20px)",
             Want::List => "[0.5]",
             Want::Slot | Want::Refused(_) => "model.x",
@@ -753,10 +760,11 @@ mod tests {
         // A container gets two children, so that `gap`, `align`, `justify`
         // and `padding` have something to act on: with an empty body they all
         // draw the same whatever they are set to, and a test comparing two
-        // pictures would be comparing two blank ones.
+        // pictures would be comparing two blank ones. The first has an id for
+        // a `carve` to name.
         let kids = match spec.name {
             "row" | "column" | "stack" => {
-                "\n    stack { w = 10px; h = 10px; finish = theme.bg_panel }\n    \
+                "\n    stack { id = kid; w = 10px; h = 10px; finish = theme.bg_panel }\n    \
                  stack { w = 10px; h = 10px; finish = theme.bg_panel }\n  "
             }
             _ => "",

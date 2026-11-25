@@ -609,6 +609,9 @@ pub struct Node {
     /// How this node comes and goes. `None` as its parent does, which for a
     /// root is not at all; see [`crate::motion`].
     pub appear: Option<crate::motion::Appear>,
+    /// Other nodes' outlines cut out of this one's; see
+    /// [`Carve`](crate::relief::Carve). Only a [`Paint::Fill`] is carved.
+    pub carve: Arc<[crate::relief::Carve]>,
 }
 
 impl Node {
@@ -716,6 +719,13 @@ impl Node {
     /// [`crate::motion`].
     pub fn appear(mut self, appear: crate::motion::Appear) -> Self {
         self.appear = Some(appear);
+        self
+    }
+
+    /// Cut other nodes' outlines out of this one's; see
+    /// [`Carve`](crate::relief::Carve).
+    pub fn carve(mut self, carve: impl Into<Arc<[crate::relief::Carve]>>) -> Self {
+        self.carve = carve.into();
         self
     }
 

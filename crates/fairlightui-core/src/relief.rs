@@ -344,6 +344,36 @@ impl Relief {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// Another node's outline cut out of this one's, with room around it.
+///
+/// The cut is the other node's rounded rect grown by `gap` on every side,
+/// its radii grown with it, which is the exact outline of everything within
+/// `gap` of it. What is left of this node is its own outline less the cut:
+/// its coverage, its border band and every profile that shapes on the distance
+/// from the outline follow the cut, so a dome or a bevel slopes down into it.
+///
+/// An [`Profile::Edge`] is shaped per side rather than on that distance, and
+/// does not; the cut's own `edge` is laid along it instead, measured in from
+/// the cut, and **a point is as high as the lower of the two allows**, so
+/// where the cut's edge meets a side's they mitre. With no `edge` the cut is
+/// a cliff.
+///
+/// Only a filled box is carved; the node named is found in the same tree by
+/// its id, whether or not it draws anything, and is cut by its laid-out rect
+/// and its radius if it has one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Carve {
+    /// The node whose outline is cut out.
+    pub by: crate::node::Id,
+    /// How far clear of that outline the cut runs, in logical pixels.
+    pub gap: f32,
+    /// The edge laid along the cut. Its percentages are of half this node's
+    /// shorter side, and of the rise, as a side's are.
+    pub edge: Option<Edge>,
+}
+
 
 #[cfg(test)]
 mod tests {

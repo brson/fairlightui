@@ -508,7 +508,7 @@ fn kind(cmd: &Cmd) -> u8 {
 /// shape.
 fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(&mut f32)) {
     match cmd {
-        Cmd::Rect { rect, radius, finish, border, physical, .. } => {
+        Cmd::Rect { rect, radius, finish, border, physical, cuts, .. } => {
             for x in [&mut rect.x, &mut rect.y, &mut rect.w, &mut rect.h] {
                 f(x);
             }
@@ -522,6 +522,21 @@ fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(&mut f32)) {
             if let Some(b) = border {
                 f(&mut b.width);
                 surface(&mut b.finish, f);
+            }
+            // A cut springs with the rect it is cut from, which is not the
+            // node it was cut by: the two keep pace only when their motions
+            // agree.
+            if !cuts.is_empty() {
+                let mut moved = cuts.to_vec();
+                for c in &mut moved {
+                    for x in [&mut c.rect.x, &mut c.rect.y, &mut c.rect.w, &mut c.rect.h] {
+                        f(x);
+                    }
+                    for x in [&mut c.radius.tl, &mut c.radius.tr, &mut c.radius.br, &mut c.radius.bl] {
+                        f(x);
+                    }
+                }
+                *cuts = moved.into();
             }
         }
         Cmd::Text { rect, finish, physical, .. } | Cmd::Columns { rect, finish, physical, .. } => {
@@ -591,6 +606,7 @@ mod tests {
             finish: Finish::new(Color::linear(0.5, 0.5, 0.5, 1.0)),
             border: None,
             physical: Physical::default(),
+            cuts: Default::default(),
             id: None,
             key: Key(key),
             motion,
