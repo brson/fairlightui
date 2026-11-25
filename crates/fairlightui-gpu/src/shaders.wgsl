@@ -476,37 +476,192 @@ fn edge_height(e: vec4<f32>, s: f32, rise: f32) -> f32 {
 // far two sides are still the lowest-wins of their own distances, which is
 // where opposite edges that reach the centre meet in a ridge.
 fn edge_profile(first: u32, p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>, rise: f32) -> f32 {
+    let q = quadrant(first, p, half, radius, rise);
+    // A square corner with no plateau radius has nowhere to turn, and mitres.
+    if (q.r <= 0.0 && q.plateau <= 0.0) {
+        return min(q.far, min(edge_height(q.across, q.s.x, rise), edge_height(q.along, q.s.y, rise)));
+    }
+    let c = corner_depth(q.s, q.r, q.w, q.plateau);
+    let blend = smoothstep(0.0, 1.0, c.y);
+    let near = mix(edge_height(q.across, c.x * q.w.x, rise), edge_height(q.along, c.x * q.w.y, rise), blend);
+    return min(near, q.far);
+}
+
+// What an edge profile reads at a point, from the corner of the quadrant it
+// is in: the edges of the two sides that meet there, the one across and the
+// one along, how far in from each the point is, how deep each edge goes, the
+// corner's radius and its plateau's, and the height the far two sides allow.
+struct Quadrant {
+    across: vec4<f32>,
+    along: vec4<f32>,
+    s: vec2<f32>,
+    // A side with no edge is laid out as deep as the other, so the other's
+    // edge turns into the cliff over the whole corner; its height is the
+    // plateau's whatever depth it is read at.
+    w: vec2<f32>,
+    // Whether neither side has an edge, which leaves `w` nothing to take.
+    bare: bool,
+    r: f32,
+    plateau: f32,
+    far: f32,
+};
+
+fn quadrant(first: u32, p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>, rise: f32) -> Quadrant {
     let top = fetch_segment(first);
     let right = fetch_segment(first + 1u);
     let bottom = fetch_segment(first + 2u);
     let left = fetch_segment(first + 3u);
     let on_right = p.x > 0.0;
     let on_bottom = p.y > 0.0;
-    let across = select(left, right, on_right);
-    let along = select(top, bottom, on_bottom);
+    var q: Quadrant;
+    q.across = select(left, right, on_right);
+    q.along = select(top, bottom, on_bottom);
     let far_across = select(right, left, on_right);
     let far_along = select(bottom, top, on_bottom);
-    let s = half - abs(p);
-    let far = min(edge_height(far_across, 2.0 * half.x - s.x, rise), edge_height(far_along, 2.0 * half.y - s.y, rise));
-    var r = select(radius.w, radius.z, on_right);
-    r = select(select(radius.x, radius.y, on_right), r, on_bottom);
+    q.s = half - abs(p);
+    q.far = min(edge_height(far_across, 2.0 * half.x - q.s.x, rise), edge_height(far_along, 2.0 * half.y - q.s.y, rise));
+    let r = select(radius.w, radius.z, on_right);
+    q.r = select(select(radius.x, radius.y, on_right), r, on_bottom);
     let plateaus = fetch_segment(first + 4u);
-    var plateau = select(plateaus.w, plateaus.z, on_right);
-    plateau = select(select(plateaus.x, plateaus.y, on_right), plateau, on_bottom);
-    // A square corner with no plateau radius has nowhere to turn, and mitres.
-    if (r <= 0.0 && plateau <= 0.0) {
-        return min(far, min(edge_height(across, s.x, rise), edge_height(along, s.y, rise)));
-    }
-    // A side with no edge is laid out as deep as the other, so the other's
-    // edge turns into the cliff over the whole corner; its height is the
-    // plateau's whatever depth it is read at.
-    var w = vec2<f32>(across.x + across.y, along.x + along.y);
+    let plateau = select(plateaus.w, plateaus.z, on_right);
+    q.plateau = select(select(plateaus.x, plateaus.y, on_right), plateau, on_bottom);
+    var w = vec2<f32>(q.across.x + q.across.y, q.along.x + q.along.y);
+    q.bare = w.x <= 0.0 && w.y <= 0.0;
     w = vec2<f32>(select(w.y, w.x, w.x > 0.0), select(w.x, w.y, w.y > 0.0));
-    w = max(w, vec2<f32>(1e-3));
-    let c = corner_depth(s, r, w, plateau);
-    let blend = smoothstep(0.0, 1.0, c.y);
-    let near = mix(edge_height(across, c.x * w.x, rise), edge_height(along, c.x * w.y, rise), blend);
-    return min(near, far);
+    q.w = max(w, vec2<f32>(1e-3));
+    return q;
+}
+
+// The most cuts a rect may have: `MAX_CUTS` in lib.rs.
+const MAX_CUTS: u32 = 8u;
+
+// A cut as the depth search reads it: how far the point is outside it, its
+// edge, that edge's depth, the fillet where it crosses the rect's outline,
+// and the plateau's radius there.
+struct CutAt {
+    d: f32,
+    e: vec4<f32>,
+    w: f32,
+    fillet: f32,
+    plateau: f32,
+};
+
+// An edge profile on a rect with cuts, where a cut's edge and a side's turn
+// into each other round the fillet where the cut crosses the side.
+//
+// The contours are the rect's own, `t` of the way through each side's edge,
+// as `corner_depth` lays them out, less each cut grown by `t` of its edge's
+// depth, the two met by `meet_round` with a fillet that runs from the cut's
+// `fillet` at the outline to its plateau radius at the plateau. As with a
+// rounded corner's radius, the fillet may not shrink faster than the slower
+// of the two outlines moves in, or a contour would pass outside the one
+// before it. Each contour lies inside the one before, so whether a point is
+// inside contour `t` changes once as `t` grows, and `t` is found by
+// bisection. The height is the rect's at `t` and each cut's edge at `t` of
+// its depth, blended by `meet_weight` round the fillet.
+//
+// Only the cuts within reach of the point are searched, and with none the
+// height is `edge_profile`'s, exactly: a cut further off than its edge's
+// depth and its fillet never comes within a fillet of the rect's contours.
+fn carved_edge_profile(in: RectOut, first: u32, p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>, rise: f32) -> f32 {
+    let cfirst = u32(in.seed.z + 0.5);
+    let count = u32(-in.seed.w + 0.5);
+    var cuts: array<CutAt, MAX_CUTS>;
+    var n = 0u;
+    var deepest = 0.0;
+    for (var i = 0u; i < count; i++) {
+        let at = cfirst + 4u * i;
+        let e = fetch_segment(at + 2u);
+        let k = fetch_segment(at + 3u);
+        let c = CutAt(cut_distance(at, in.screen), e, e.x + e.y, k.x, k.y);
+        if (c.d < c.w + max(c.fillet, c.plateau)) {
+            cuts[n] = c;
+            n++;
+            deepest = max(deepest, c.w);
+        }
+    }
+    if (n == 0u) {
+        return edge_profile(first, p, half, radius, rise);
+    }
+    var q = quadrant(first, p, half, radius, rise);
+    // Two sides with no edge are laid out as deep as the deepest cut, so its
+    // edge turns into their cliffs round the fillet.
+    if (q.bare && deepest > 0.0) {
+        q.w = vec2<f32>(deepest);
+    }
+    var lo = 0.0;
+    var hi = 1.0;
+    for (var j = 0; j < 20; j++) {
+        let t = 0.5 * (lo + hi);
+        var g = box_contour(t, q);
+        for (var i = 0u; i < n; i++) {
+            let c = cuts[i];
+            g = meet_round(g, t * c.w - c.d, fillet_at(t, c, q));
+        }
+        if (g < 0.0) {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    let t = 0.5 * (lo + hi);
+    var g = box_contour(t, q);
+    var h = box_height(t, q, max(-g, 0.0), rise);
+    for (var i = 0u; i < n; i++) {
+        let c = cuts[i];
+        let b = t * c.w - c.d;
+        let f = fillet_at(t, c, q);
+        h = mix(h, edge_height(c.e, t * c.w, rise), meet_weight(g, b, f));
+        g = meet_round(g, b, f);
+    }
+    return h;
+}
+
+// The signed distance, near enough, from a point to the rect's own contour
+// `t` of the way through its edges: exact on the straight runs and round a
+// circular corner, and with the right sign round an elliptical one, which is
+// all the bisection asks of it.
+fn box_contour(t: f32, q: Quadrant) -> f32 {
+    if (q.r <= 0.0 && q.plateau <= 0.0) {
+        return max(t * q.w.x - q.s.x, t * q.w.y - q.s.y);
+    }
+    let rad = max(contour_radius(t, q.r, q.w, q.plateau), vec2<f32>(1e-6));
+    let e = q.s - t * q.w;
+    if (e.x < rad.x && e.y < rad.y) {
+        return (length((rad - e) / rad) - 1.0) * min(rad.x, rad.y);
+    }
+    return max(-e.x, -e.y);
+}
+
+// A cut's fillet at contour `t`: from its own at the outline to its
+// plateau's radius, no faster than the slower of the two outlines it rounds
+// moves in.
+fn fillet_at(t: f32, c: CutAt, q: Quadrant) -> f32 {
+    let slowest = min(min(q.w.x, q.w.y), c.w);
+    return max(c.fillet - t * slowest, mix(c.fillet, c.plateau, t));
+}
+
+// The rect's own height at contour `t`, for a point `slack` inside that
+// contour: what `edge_profile` gives on the contour itself.
+//
+// Round a rounded corner that is each side's edge at `t` of its depth,
+// blended by the angle round the contour's corner. A square corner mitres,
+// each side's edge read at the point's own distance from it, less the slack,
+// so that where a cut has taken over and the point is inside the rect's
+// contour, each side is still read at `t` of its depth.
+fn box_height(t: f32, q: Quadrant, slack: f32, rise: f32) -> f32 {
+    var near: f32;
+    if (q.r <= 0.0 && q.plateau <= 0.0) {
+        near = min(
+            edge_height(q.across, max(t * q.w.x, q.s.x - slack), rise),
+            edge_height(q.along, max(t * q.w.y, q.s.y - slack), rise),
+        );
+    } else {
+        let off = max(t * q.w + contour_radius(t, q.r, q.w, q.plateau) - q.s, vec2<f32>(0.0));
+        let blend = smoothstep(0.0, 1.0, atan2(off.y, off.x) / (0.5 * PI));
+        near = mix(edge_height(q.across, t * q.w.x, rise), edge_height(q.along, t * q.w.y, rise), blend);
+    }
+    return min(near, q.far);
 }
 
 // The radii, across and along, of a corner's contour `t` of the way through
@@ -800,10 +955,11 @@ fn cut_distance(at: u32, screen: vec2<f32>) -> f32 {
 // coverage, its band and every profile shaped on the distance read.
 //
 // A rect with cuts carries the first in `seed.z` and how many, negated, in
-// `seed.w`, the lanes a series' columns take. Three entries each: see
+// `seed.w`, the lanes a series' columns take. Four entries each: see
 // `cut_lanes` in lib.rs. The greater of two distances is exact inside both
 // shapes, which is all a profile reads, and a bound outside them, which the
-// one pixel of antialiasing does not notice.
+// one pixel of antialiasing does not notice; with a fillet, the corner where
+// they cross is rounded by `meet_round`.
 fn carved(in: RectOut, d: f32) -> f32 {
     if (in.seed.w >= 0.0) {
         return d;
@@ -812,9 +968,35 @@ fn carved(in: RectOut, d: f32) -> f32 {
     let count = u32(-in.seed.w + 0.5);
     var out = d;
     for (var i = 0u; i < count; i++) {
-        out = max(out, -cut_distance(first + 3u * i, in.screen));
+        let at = first + 4u * i;
+        out = meet_round(out, -cut_distance(at, in.screen), fetch_segment(at + 3u).x);
     }
     return out;
+}
+
+// The intersection of two shapes by their signed distances `a` and `b`, with
+// the convex corner where their outlines cross rounded to radius `f`: the
+// greater of the two, except within `f` of both, where it is the distance
+// from a circle of radius `f` tangent to both. Zero is the plain greater,
+// which a fillet of zero must be exactly, since a cut with none is that.
+fn meet_round(a: f32, b: f32, f: f32) -> f32 {
+    if (f <= 0.0) {
+        return max(a, b);
+    }
+    let u = max(vec2<f32>(f + a, f + b), vec2<f32>(0.0));
+    return min(-f, max(a, b)) + length(u);
+}
+
+// Where a point is around the rounded corner `meet_round` makes, 0 where it
+// is on `a`'s outline and 1 on `b`'s, smoothstepped as a rounded corner's
+// blend is so it leaves both without a crease. Past the corner it is
+// whichever outline is the nearer, and with no fillet always that.
+fn meet_weight(a: f32, b: f32, f: f32) -> f32 {
+    let u = max(vec2<f32>(f + a, f + b), vec2<f32>(0.0));
+    if (f > 0.0 && u.x + u.y > 0.0) {
+        return smoothstep(0.0, 1.0, atan2(u.y, u.x) / (0.5 * PI));
+    }
+    return select(0.0, 1.0, b > a);
 }
 
 // The highest the cuts' edges let a point be, as a fraction of the rise: each
@@ -829,7 +1011,7 @@ fn cut_height(in: RectOut, rise: f32) -> f32 {
     let first = u32(in.seed.z + 0.5);
     let count = u32(-in.seed.w + 0.5);
     for (var i = 0u; i < count; i++) {
-        let at = first + 3u * i;
+        let at = first + 4u * i;
         let e = fetch_segment(at + 2u);
         if (e.x + e.y > 0.0) {
             h = min(h, edge_height(e, cut_distance(at, in.screen), rise));
@@ -974,16 +1156,20 @@ fn rect_fs(in: RectOut) -> RectTargets {
     } else if (kind == 7u) {
         // Edge: a shaped edge per side around a plateau. The parameter is
         // where the sides are in the curve texture.
-        elevation = plane + rise * edge_profile(u32(in.misc.x + 0.5), p, half, in.radius, abs(rise));
+        if (in.seed.w < 0.0) {
+            elevation = plane + rise * carved_edge_profile(in, u32(in.misc.x + 0.5), p, half, in.radius, abs(rise));
+        } else {
+            elevation = plane + rise * edge_profile(u32(in.misc.x + 0.5), p, half, in.radius, abs(rise));
+        }
     }
 
     // A cut's edge, where it is lower than the profile. Every profile but
     // the edge and the cylinder already slopes into a cut, being shaped on
-    // the carved distance; the edge and the cylinder do not, and stop at the
-    // cut as a cliff unless it has an edge of its own. Taken only below the
-    // full rise, so a groove's undercut, which is above it, is left alone
-    // clear of a cut.
-    let cut = cut_height(in, abs(rise));
+    // the carved distance; the cylinder does not, and stops at the cut as a
+    // cliff unless it has an edge of its own. An edge profile has taken its
+    // cuts' edges in already. Taken only below the full rise, so a groove's
+    // undercut, which is above it, is left alone clear of a cut.
+    let cut = select(cut_height(in, abs(rise)), 1.0, kind == 7u);
     if (cut < 1.0 && rise != 0.0) {
         elevation = plane + rise * min((elevation - plane) / rise, cut);
     }

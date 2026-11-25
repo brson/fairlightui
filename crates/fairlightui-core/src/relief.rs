@@ -344,6 +344,10 @@ impl Relief {
     }
 }
 
+/// How many [`Carve`]s one node may have: as many as a renderer keeps at once
+/// while it finds a point's depth through their edges.
+pub const MAX_CARVES: usize = 8;
+
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
 /// Another node's outline cut out of this one's, with room around it.
@@ -355,10 +359,13 @@ impl Relief {
 /// from the outline follow the cut, so a dome or a bevel slopes down into it.
 ///
 /// An [`Profile::Edge`] is shaped per side rather than on that distance, and
-/// does not; the cut's own `edge` is laid along it instead, measured in from
-/// the cut, and **a point is as high as the lower of the two allows**, so
-/// where the cut's edge meets a side's they mitre. With no `edge` the cut is
-/// a cliff.
+/// does not on its own. The cut's own `edge` is laid along it instead, and
+/// where it meets a side's edge the two turn into each other round a
+/// `fillet`, as two sides' edges do round a rounded corner: the outline is
+/// rounded to the fillet where the cut crosses a side, and the plateau's
+/// corner there to the edge's [`Edge::plateau_radius`]. With no fillet the
+/// outline comes to a point there and the two edges crease. With no `edge`
+/// the cut is a cliff.
 ///
 /// Only a filled box is carved; the node named is found in the same tree by
 /// its id, whether or not it draws anything, and is cut by its laid-out rect
@@ -372,6 +379,9 @@ pub struct Carve {
     /// The edge laid along the cut. Its percentages are of half this node's
     /// shorter side, and of the rise, as a side's are.
     pub edge: Option<Edge>,
+    /// The radius the outline is rounded to where the cut crosses this
+    /// node's side, in logical pixels; zero for a point.
+    pub fillet: f32,
 }
 
 

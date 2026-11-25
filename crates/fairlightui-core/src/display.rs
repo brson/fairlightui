@@ -109,6 +109,8 @@ pub struct Cut {
     pub radius: Corners,
     /// The edge laid along the cut; see [`Carve::edge`].
     pub edge: Option<Edge>,
+    /// See [`Carve::fillet`].
+    pub fillet: f32,
 }
 
 impl Default for Physical {
@@ -461,6 +463,9 @@ impl DisplayList {
                         if c.edge.is_some() {
                             let _ = write!(s, "/edge={}", edge_str(&c.edge));
                         }
+                        if c.fillet != 0.0 {
+                            let _ = write!(s, "/fillet={}", f(c.fillet));
+                        }
                     }
                     let _ = writeln!(s, "{}{}", phys_str(physical), tail_str(id, motion));
                 }
@@ -701,6 +706,7 @@ fn cut_of(tree: &Tree, layout: &Layout, carvers: &HashMap<Id, NodeId>, carve: &C
         rect: Rect::new(rect.x - g, rect.y - g, rect.w + 2.0 * g, rect.h + 2.0 * g),
         radius: Corners { tl: radius.tl + g, tr: radius.tr + g, br: radius.br + g, bl: radius.bl + g },
         edge: carve.edge,
+        fillet: carve.fillet,
     }
 }
 
@@ -1075,8 +1081,8 @@ mod tests {
         let dl = run(
             |b| {
                 b.leaf(Node::fill(Style::stack().at(0.0, 0.0).size(40.0, 40.0), Color::WHITE).carve([
-                    Carve { by: knob, gap: 2.0, edge: None },
-                    Carve { by: plain, gap: 1.0, edge: None },
+                    Carve { by: knob, gap: 2.0, edge: None, fillet: 0.0 },
+                    Carve { by: plain, gap: 1.0, edge: None, fillet: 0.0 },
                 ]));
                 b.leaf(Node::rounded(Style::stack().at(30.0, 30.0).size(20.0, 20.0), Color::WHITE, 10.0).id(knob));
                 b.leaf(Node::new(Style::stack().at(0.0, 30.0).size(5.0, 5.0)).id(plain));

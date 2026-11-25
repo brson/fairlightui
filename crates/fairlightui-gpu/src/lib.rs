@@ -733,20 +733,31 @@ fn profile_lanes(physical: &Physical, rect: Rect, entries: &mut Vec<[f32; 4]>, b
     (7.0, first as f32)
 }
 
-/// A rect's cuts as the curve texture holds them, three entries each: the
+/// A rect's cuts as the curve texture holds them, four entries each: the
 /// cut's outline as `[left, top, right, bottom]`, its radii in `radius`'s
-/// order, and the [`EdgeShape`] laid along it, in pixels. A cut's edge is
-/// resolved against half the rect's shorter side and the rect's rise.
+/// order, the [`EdgeShape`] laid along it, in pixels, and its fillet and its
+/// edge's plateau radius. A cut's edge is resolved against half the rect's
+/// shorter side and the rect's rise.
+///
+/// # Panics
+///
+/// Past [`MAX_CUTS`], which is as many as the shader keeps at once.
 fn cut_lanes(cuts: &[Cut], physical: &Physical, rect: Rect, entries: &mut Vec<[f32; 4]>) {
+    assert!(cuts.len() <= MAX_CUTS, "a rect has {} cuts, and at most {MAX_CUTS} are drawn", cuts.len());
     let rise = physical.elevation - physical.plane;
     let half = rect.w.min(rect.h) * 0.5;
     for c in cuts {
         let e = c.edge.map_or(EdgeShape::NONE, |e| e.shape(half, rise));
+        let plateau = c.edge.map_or(0.0, |e| e.plateau_radius);
         entries.push([c.rect.x, c.rect.y, c.rect.x + c.rect.w, c.rect.y + c.rect.h]);
         entries.push(radius_array(c.radius));
         entries.push([e.cove, e.round, e.meet, e.tan]);
+        entries.push([c.fillet, plateau, 0.0, 0.0]);
     }
 }
+
+/// How many cuts one rect may have, which the shader's `MAX_CUTS` must match.
+const MAX_CUTS: usize = fairlightui_core::relief::MAX_CARVES;
 
 fn rgba(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
@@ -3428,6 +3439,13 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shader keeps a rect's cuts in an array of its own length.
+    #[test]
+    fn the_shader_keeps_as_many_cuts_as_a_rect_may_have() {
+        let line = format!("const MAX_CUTS: u32 = {MAX_CUTS}u;");
+        assert!(include_str!("shaders.wgsl").contains(&line), "the shader should say `{line}`");
+    }
 
     /// The machine this is developed on, which is the case that was wrong.
     ///

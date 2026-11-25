@@ -73,7 +73,9 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// 18: `Profile::Edge`, a plateau with a shaped edge on each side.
 ///
 /// 19: an edge's `plateau_radius`, and a rect's `cuts`.
-pub const VERSION: u16 = 19;
+///
+/// 20: a cut's `fillet`.
+pub const VERSION: u16 = 20;
 
 /// Why a scene could not be read or written.
 #[derive(Debug)]
@@ -182,7 +184,7 @@ mod tests {
                         .with_profile(Profile::Edge([Some(side), None, Some(Edge { angle: None, ..side }), None])),
                 )
                 // Cut by the lamp beside it, the one command with cuts.
-                .carve([Carve { by: Id::new("lamp"), gap: 1.0, edge: Some(side) }]),
+                .carve([Carve { by: Id::new("lamp"), gap: 1.0, edge: Some(side), fillet: 2.0 }]),
             );
             b.leaf(Node::path(
                 Style::stack().at(50.0, 4.0).size(10.0, 10.0),

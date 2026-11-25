@@ -773,7 +773,8 @@ scene {
     pin = 10px
     stack { pin = 0px; radius = 6px; elevation = 6px; finish = theme.knob_surface
             profile = edge({ cove = 3px, round = 5px, meet = 40pct })
-            carve = { by = knob, gap = 3px, edge = { cove = 2px, round = 4px, meet = 40pct } } }
+            carve = { by = knob, gap = 3px, fillet = 5px
+                      edge = { cove = 2px, round = 4px, meet = 40pct, plateau_radius = 4px } } }
     stack { id = knob; at = (90px, 20px); size = 36px; radius = 18px; elevation = 8px
             profile = dome; finish = theme.knob_surface }
   }
@@ -785,22 +786,33 @@ scene {
 | `by` | the `id` of the node whose outline is cut out | required |
 | `gap` | how far clear of that outline the cut runs, `px` | `0px` |
 | `edge` | one side of an `edge` profile, laid along the cut; its `pct` widths are of half the box's shorter side | a cliff |
+| `fillet` | the radius the outline is rounded to where the cut crosses a side, `px` | `0px`, a point |
 
 A list of records cuts several. The box's coverage, its border band and
 every profile shaped on the distance from its outline -- `dome`, `bevel`,
 `groove` -- follow the cut by themselves, so a bevelled slab bevels round
 the knob too. An `edge` profile and a `cylinder` are shaped per side and do
 not: they stop at the cut as a cliff, unless the carve has an `edge`, which
-is laid along the cut, and where it meets a side's edge **a point is as high
-as the lower allows**, so the two mitre. The outline comes to a point where
-the cut crosses a side.
+is laid along the cut.
 
-Only a box that paints is carved. A `by` naming no node in the scene is
-reported and that carve dropped. A cut moves with the box it is cut from,
+**Where a cut crosses a side** the outline comes to a point, and a cut's
+edge creases where it meets the side's, as two edges do at a square corner.
+A `fillet` rounds the outline there, and on an `edge` profile the cut's edge
+and the side's turn into each other round it, as two sides' edges do round a
+rounded corner. Further in, the fillet runs to the cut edge's
+`plateau_radius`, so with one the plateau's corner is rounded too and the
+two edges turn smoothly all the way up; without one the fillet closes to a
+point at the plateau, and a crease comes back near the top. It shrinks no
+faster than the slower of the two edges moves in, so a cut with no edge keeps
+its fillet all the way up. A `cylinder` with a cut's edge takes the lower of
+the two, and mitres.
+
+Only a box that paints is carved, and by no more than 8 carves. A `by`
+naming no node in the scene is reported and that carve dropped. A cut moves with the box it is cut from,
 on that box's `transition`, so a knob springing on a different one is out of
 step with its cut while both move. `swatches/carve.fui` has them moving: a
 knob circling a slab, a thumb cutting its way along a rail, keys in moats,
-and a gap that breathes.
+and a gap that breathes, and fillets side by side.
 
 ---
 

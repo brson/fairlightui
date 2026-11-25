@@ -19,19 +19,22 @@ let phase = if model.auto { t } else { 0 }
 let heading = 7px
 let caption = 6px
 
-// The edges the sheet is made of: an ogee for the slabs, a fillet for a
+// The edges the sheet is made of: an ogee for the slabs, a lip for a
 // tighter cut, and a cove alone for a moat whose floor rolls up into the
-// panel.
+// panel. A cut's edge takes a plateau radius, which rounds the plateau's
+// corner where the cut crosses a side, as the cut's `fillet` rounds the
+// outline's.
 let ogee = { cove = 4px, round = 6px, meet = 40pct }
-let fillet = { cove = 2px, round = 2px, meet = 60pct }
-let cove = { cove = 4px, round = 2px, meet = 80pct }
+let swept = { cove = 4px, round = 6px, meet = 40pct, plateau_radius = 4px }
+let lip = { cove = 2px, round = 2px, meet = 60pct }
+let cove = { cove = 4px, round = 2px, meet = 80pct, plateau_radius = 3px }
 
 // A knob's way round a slab: centred on the slab's centre, wider than it is
 // tall, so the knob crosses the sides and swings round the corners.
 let spin = phase * 0.9rad
 
 scene {
-  size = (420px, 560px)
+  size = (420px, 690px)
   finish = theme.bg_backdrop
 
   column {
@@ -44,16 +47,17 @@ scene {
     }
 
     // A knob circling a slab. With an edge of its own the cut is a cove
-    // that sweeps round the knob; without one an edge profile drops to the
-    // plane in a cliff; a bevel slopes into the cut by itself, being shaped
-    // on the distance from the outline.
+    // that sweeps round the knob, and turns into the slab's edge round a
+    // fillet wherever it crosses a side; without one an edge profile drops
+    // to the plane in a cliff; a bevel slopes into the cut by itself, being
+    // shaped on the distance from the outline, and round the fillet too.
     text { content = "ORBIT"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
     row {
       gap = 16px
       for o in [
-        { n = 0, name = "EDGED", profile = edge(ogee), edge = ogee },
-        { n = 1, name = "CLIFF", profile = edge(ogee), edge = none },
-        { n = 2, name = "BEVEL", profile = bevel(4px), edge = none },
+        { n = 0, name = "EDGED", profile = edge(ogee), edge = swept, fillet = 5px },
+        { n = 1, name = "CLIFF", profile = edge(ogee), edge = none, fillet = 0px },
+        { n = 2, name = "BEVEL", profile = bevel(4px), edge = none, fillet = 5px },
       ] {
         column {
           gap = 4px; align = center
@@ -61,7 +65,7 @@ scene {
             size = (110px, 100px)
             stack {
               at = (20px, 20px); size = (70px, 60px); radius = 6px; finish = theme.bg_panel; elevation = 6px
-              profile = o.profile; carve = { by = orbit[o.n], gap = 3px, edge = o.edge }
+              profile = o.profile; carve = { by = orbit[o.n], gap = 3px, edge = o.edge, fillet = o.fillet }
             }
             stack {
               id = orbit[o.n]; at = (40px + 36px * cos(spin), 35px + 30px * sin(spin)); size = 30px; radius = 15px
@@ -80,11 +84,41 @@ scene {
       size = (380px, 40px)
       stack {
         at = (0px, 12px); size = (380px, 16px); radius = 8px; finish = theme.bg_panel; elevation = 4px
-        profile = edge(fillet); carve = { by = thumb, gap = 4px, edge = cove }
+        profile = edge(lip); carve = { by = thumb, gap = 4px, edge = cove, fillet = 4px }
       }
       stack {
         id = thumb; at = (176px + 170px * sin(phase * 0.6rad), 6px); size = 28px; radius = 14px
         finish = theme.knob_surface; elevation = 8px; profile = dome
+      }
+    }
+
+    // Where a cut crosses a side, still: with no fillet the outline comes to
+    // a point there and the two edges crease; a fillet rounds the outline,
+    // and a plateau radius on the cut's edge rounds the plateau's corner, so
+    // the cut's edge turns into the side's all the way up.
+    text { content = "FILLET"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label }
+    row {
+      gap = 16px
+      for c in [
+        { n = 0, name = "NONE", fillet = 0px, edge = ogee },
+        { n = 1, name = "FILLET 5PX", fillet = 5px, edge = ogee },
+        { n = 2, name = "AND PLATEAU 4PX", fillet = 5px, edge = swept },
+      ] {
+        column {
+          gap = 4px; align = center
+          stack {
+            size = (110px, 80px)
+            stack {
+              at = (10px, 6px); size = (76px, 58px); radius = 6px; finish = theme.bg_panel; elevation = 6px
+              profile = edge(ogee); carve = { by = corner[c.n], gap = 3px, edge = c.edge, fillet = c.fillet }
+            }
+            stack {
+              id = corner[c.n]; at = (64px, 42px); size = 34px; radius = 17px
+              finish = theme.knob_surface; elevation = 8px; profile = dome
+            }
+          }
+          text { content = c.name; size = caption; finish = theme.text_label }
+        }
       }
     }
 
@@ -94,7 +128,7 @@ scene {
     stack {
       size = (380px, 76px)
       stack {
-        pin = 0px; radius = 8px; finish = theme.bg_panel; elevation = 4px; profile = edge(fillet)
+        pin = 0px; radius = 8px; finish = theme.bg_panel; elevation = 4px; profile = edge(lip)
         carve = [
           { by = key[0], gap = 3px, edge = cove },
           { by = key[1], gap = 3px, edge = cove },
@@ -105,7 +139,7 @@ scene {
       for i in [0, 1, 2, 3] {
         stack {
           id = key[i]; at = (24px + i * 88px, 16px); size = (68px, 44px); radius = 5px
-          finish = theme.knob_surface; profile = edge(fillet); transition = spring(120ms)
+          finish = theme.knob_surface; profile = edge(lip); transition = spring(120ms)
           elevation = if sin(phase * 2.4rad - i * 1.5708rad) .> 0.75 { 1px } else { 7px }
         }
       }
@@ -119,9 +153,9 @@ scene {
       stack {
         at = (0px, 18px); size = (380px, 52px); radius = 6px; finish = theme.bg_panel; elevation = 5px; profile = edge(ogee)
         carve = [
-          { by = bite[0], gap = 3px, edge = fillet },
-          { by = bite[1], gap = 3px, edge = fillet },
-          { by = bite[2], gap = 3px, edge = fillet },
+          { by = bite[0], gap = 3px, edge = lip, fillet = 4px },
+          { by = bite[1], gap = 3px, edge = lip, fillet = 4px },
+          { by = bite[2], gap = 3px, edge = lip, fillet = 4px },
         ]
       }
       for i in [0, 1, 2] {

@@ -146,6 +146,7 @@ impl DisplayList {
                                 rect: fit.rect(c.rect),
                                 radius: scale_corners(c.radius, s),
                                 edge: c.edge.map(|e| scale_edge(e, s)),
+                                fillet: c.fillet * s,
                             })
                             .collect();
                     }
@@ -342,6 +343,7 @@ mod tests {
                             angle: None,
                             plateau_radius: 2.0,
                         }),
+                        fillet: 3.0,
                     }]),
             );
             b.leaf(Node::text(
@@ -372,6 +374,7 @@ mod tests {
                     for (k0, k1) in k0.iter().zip(k1.iter()) {
                         assert_eq!((k1.rect.x, k1.rect.w), (k0.rect.x * 2.0, k0.rect.w * 2.0));
                         assert_eq!(k1.radius.tl, k0.radius.tl * 2.0);
+                        assert_eq!(k1.fillet, k0.fillet * 2.0);
                         let (e0, e1) = (k0.edge.unwrap(), k1.edge.unwrap());
                         assert_eq!((e1.cove, e1.round), (Measure::Px(2.0), e0.round), "pixels scale, fractions do not");
                         assert_eq!(e1.plateau_radius, e0.plateau_radius * 2.0);

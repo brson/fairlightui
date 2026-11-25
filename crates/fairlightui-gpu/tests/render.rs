@@ -1614,13 +1614,48 @@ fn a_plateau_radius_rounds_the_plateau() {
 /// the cut is a circle of `12 + gap` about that point. The circle is drawn,
 /// flat on the backdrop.
 fn carved(profile: Profile, gap: f32, edge: Option<Edge>) -> DisplayList {
+    carved_by(profile, Carve { by: Id::new("knob"), gap, edge, fillet: 0.0 })
+}
+
+/// The largest angle the downhill direction turns through between two
+/// neighbouring pixels on the slopes of a region, `from` to `to` exclusive:
+/// a crease is where it turns sharply, and a smooth surface turns a little
+/// a pixel.
+fn sharpest_turn(h: &fairlightui_gpu::Heights, from: (u32, u32), to: (u32, u32)) -> f32 {
+    let grad = |x: u32, y: u32| {
+        let g = (h.at(x + 1, y) - h.at(x - 1, y), h.at(x, y + 1) - h.at(x, y - 1));
+        let on_slope = (1.0..7.0).contains(&h.at(x, y)) && (g.0 * g.0 + g.1 * g.1).sqrt() > 0.5;
+        on_slope.then(|| g.1.atan2(g.0))
+    };
+    let mut most = 0f32;
+    for y in from.1..to.1 {
+        for x in from.0..to.0 {
+            let Some(a) = grad(x, y) else { continue };
+            for (nx, ny) in [(x + 1, y), (x, y + 1)] {
+                if let Some(b) = grad(nx, ny) {
+                    let mut d = (a - b).abs();
+                    if d > std::f32::consts::PI {
+                        d = 2.0 * std::f32::consts::PI - d;
+                    }
+                    most = most.max(d.to_degrees());
+                }
+            }
+        }
+    }
+    most
+}
+
+/// The same, with the carve given whole; it is to name `knob`. The cut
+/// crosses the square's right side at about (56, 38.6) and its bottom at
+/// (38.6, 56), with a gap of 2.
+fn carved_by(profile: Profile, carve: Carve) -> DisplayList {
     let knob = Id::new("knob");
     let mut b = Builder::new();
     let tree = b.build(Node::new(Style::stack().fill()), |b| {
         b.leaf(
             Node::rounded(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x707070), 0.0)
                 .relief(Relief { elevation: 8.0, profile, ..Relief::FLAT })
-                .carve([Carve { by: knob, gap, edge }]),
+                .carve([carve]),
         );
         b.leaf(Node::rounded(Style::stack().at(40.0, 40.0).size(24.0, 24.0), Color::hex(0x404040), 12.0).id(knob));
     });
@@ -1667,6 +1702,54 @@ fn a_carve_cuts_the_outline_and_lays_its_edge_along_the_cut() {
         assert_eq!(along.at(36, 36), 8.0, "past the cut's edge is the plateau");
         // The square's own edge is still there, away from the cut.
         assert!(along.at(9, 32) < 8.0);
+    });
+}
+
+/// A fillet rounds the outline where a cut crosses a side, where without one
+/// it comes to a point; and with a plateau radius as well, the cut's edge and
+/// the side's turn into each other round it rather than creasing.
+#[test]
+fn a_fillet_turns_a_cuts_edge_into_a_sides() {
+    gpu_test!(r, {
+        let mats = materials();
+        let empty = Default::default();
+        let knob = Id::new("knob");
+        let mut heights = |profile: Profile, edge: Option<Edge>, fillet: f32| {
+            let list = carved_by(profile, Carve { by: knob, gap: 2.0, edge, fillet });
+            r.heights(&framed(&list, &mats, &empty, View::Lit), W, H)
+        };
+        // (54, 37) is a pixel and a half in from the right side and under one
+        // outside the cut, in the point where the two cross.
+        assert_eq!(heights(Profile::Flat, None, 0.0).at(54, 37), 8.0);
+        let h = heights(Profile::Flat, None, 4.0).at(54, 37);
+        assert!(h < 8.0, "a fillet should round the point off: {h}");
+
+        let a = Some(60f32.to_radians());
+        let side = edge(Measure::Px(4.0), Measure::Px(4.0), Measure::Pct(0.5), a);
+        let cut = |plateau_radius| Some(Edge { plateau_radius, ..edge(Measure::Px(3.0), Measure::Px(3.0), Measure::Pct(0.5), a).unwrap() });
+        let crease = sharpest_turn(&heights(Profile::Edge([side; 4]), cut(0.0), 0.0), (44, 26), (56, 46));
+        let swept = sharpest_turn(&heights(Profile::Edge([side; 4]), cut(6.0), 6.0), (44, 26), (56, 46));
+        assert!(crease > 40.0, "without a fillet the two edges should crease: {crease} degrees");
+        assert!(swept < 15.0, "round a fillet the two edges should turn smoothly: {swept} degrees");
+    });
+}
+
+/// A cut leaves an edge profile as it was wherever the cut is out of reach.
+#[test]
+fn an_edge_profile_is_unchanged_out_of_a_cuts_reach() {
+    gpu_test!(r, {
+        let mats = materials();
+        let empty = Default::default();
+        let side = edge(Measure::Px(4.0), Measure::Px(4.0), Measure::Pct(0.5), None);
+        let cut = edge(Measure::Px(3.0), Measure::Px(3.0), Measure::Pct(0.5), None);
+        let carve = Carve { by: Id::new("knob"), gap: 2.0, edge: cut, fillet: 4.0 };
+        let cut = r.heights(&framed(&carved_by(Profile::Edge([side; 4]), carve), &mats, &empty, View::Lit), W, H);
+        let whole = r.heights(&framed(&shaped(0.0, 8.0, Profile::Edge([side; 4])), &mats, &empty, View::Lit), W, H);
+        for y in 0..30 {
+            for x in 0..64 {
+                assert_eq!(cut.at(x, y), whole.at(x, y), "at ({x}, {y})");
+            }
+        }
     });
 }
 

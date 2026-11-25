@@ -260,34 +260,82 @@ the cut with no change, mitring where it meets the outline as at a square
 corner.
 
 **Where the cuts go.** The instance and the varyings are full, so a cut is
-three entries in the curve texture after the frame's other lanes, its
-outline, its radii and its `EdgeShape` (`cut_lanes` in lib.rs), and the
-instance points at them through the series' two lanes, `seed.zw`, with the
-count negated. A series is never carved, since only a `Paint::Fill` is.
+four entries in the curve texture after the frame's other lanes, its
+outline, its radii, its `EdgeShape`, and its fillet with its edge's plateau
+radius (`cut_lanes` in lib.rs), and the instance points at them through the
+series' two lanes, `seed.zw`, with the count negated. A series is never
+carved, since only a `Paint::Fill` is. At most `MAX_CARVES`, 8, which the
+language enforces and the shader's search holds in an array.
 
-**Edges.** `edge` and `cylinder` are shaped per side, not on the distance,
-and meet a cut as a cliff. A carve's own `edge` is laid along the cut,
-measured from it, its percentages of half the box's shorter side, and the
-height is the lower of it and the profile's (`cut_height`), so it mitres
-where it meets a side's edge. Taken only below the full rise, so a groove's
-undercut is left alone away from a cut.
+**Edges.** A cylinder is shaped per side and meets a cut as a cliff, or
+takes the lower of its height and the cut's edge, measured from the cut, its
+percentages of half the box's shorter side. Taken only below the full rise,
+so a groove's undercut is left alone away from a cut.
 
 **Unknown ids.** Whether a node has the id named is only known once the
 scene is built, so the document checks then (`drop_unnamed_carves`),
 reports each that names nothing and drops it. Flatten panics on one, since
 a document never hands it one.
 
-**What is not built: smooth junctions.** The outline comes to a point where
-a cut crosses a side, and a cut's edge creases where it meets a side's. The
-contour method of the rounded corners extends to it: the carved shape's
-contour `t` is the box's contour `t` less the cut grown by `gap + t * w`,
-and since both move one way as `t` grows, `corner_depth`'s bisection still
-finds `t`. Rounding the points means a smooth maximum of the two, which
-needs a signed test where the corner's is a yes or no, and its blend factor
-would weight the side's edge against the cut's as the smoothstep does round
-a corner. A fillet radius could run from one value at the floor to another
-at the plateau, as `plateau_radius` does. Check the contours stay nested
-over a grid before writing the shader, as was done for the plateau radius.
+### Where a cut crosses a side
+
+As first built, the outline came to a point where a cut crossed a side, and
+the cut's edge and the side's took the lower of the two and creased. Now a
+carve's `fillet` rounds the outline there, and an edge profile's contours
+take the cut in, so the two edges turn into each other round it.
+
+**The outline** is `meet_round(d, -d_cut, fillet)`: the greater of the two
+distances, except within the fillet of both, where it is the distance from
+the circle of that radius tangent to both. Exact for straight outlines, near
+enough for a round cut. A fillet of zero is the plain greater, exactly.
+
+**The contours.** The contour `t` of the way in is the box's own, as
+`corner_depth` lays it out, less each cut grown by `t` of its edge's depth,
+met by `meet_round` with a fillet of
+
+```
+max(fillet - t * min(w_box, w_cut), mix(fillet, P, t))
+```
+
+`P` being the cut edge's plateau radius and `w_box` the smaller of the
+quadrant's two sides' depths. It is the rounded corner's rule again: the
+fillet runs from the outline's to the plateau's, and the first term is the
+floor, since a fillet shrinking faster than the slower of the two outlines
+moves in would put a contour outside the one before it. A cut with no edge
+does not move in at all, and keeps its fillet all the way up. With the
+contours nested, whether a point is inside contour `t` changes once as `t`
+grows, and twenty bisections find it (`carved_edge_profile`). The test is
+on a signed distance to the box's contour that is exact on its straight runs
+and round a circular corner and has the right sign round an elliptical one
+(`box_contour`), which is all a bisection needs; the fillet's rounding uses
+its magnitude, which is exact where the cut crosses a straight run. A
+prototype checked over a grid that the contours stay nested and `t`
+continuous, fillet or none, a plateau radius smaller or larger than the
+fillet, and a cut with no edge, before the shader was written.
+
+**The height** is the box's at `t` and each cut's edge at `t` of its depth,
+blended round the fillet by the angle round it, smoothstepped as a rounded
+corner's blend is (`meet_weight`). The box's at `t` is what `edge_profile`
+gives on its own contour `t`: each side's edge at `t` of its depth blended
+round a rounded corner, and at a square corner the lower of the two sides',
+each read at the point's own distance less how far it is inside the box's
+contour, which is `t` of the side's depth where the cut has taken over.
+
+**Only near a cut.** A point further from every cut than its edge's depth
+and its larger radius is never within a fillet of the box's contours, and
+takes `edge_profile`'s height exactly, so a cut changes nothing out of its
+reach (`an_edge_profile_is_unchanged_out_of_a_cuts_reach`). Two sides with
+no edge near a cut are laid out as deep as the deepest cut, as a side with
+no edge is laid out as deep as its neighbour. `a_fillet_turns_a_cuts_edge_into_a_sides`
+pins the rest: the slope's direction turns through 54 degrees between two
+pixels at the crease without a fillet, and 9 with a 6px fillet and plateau
+radius.
+
+**Not done.** Cuts are met in order, each with the box and the cuts before
+it, so where two cuts' fillets overlap the blend depends on which came first.
+A dome or bevel takes the rounded outline but is still shaped on its
+distance, whose contours inside a fillet come to a point past its radius, as
+they do in a rounded corner.
 
 **Also open.** A cut springs on the cut box's `transition`, not the
 cutter's, so the two part company while both move on different springs.

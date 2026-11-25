@@ -532,7 +532,7 @@ fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(&mut f32)) {
                     for x in [&mut c.rect.x, &mut c.rect.y, &mut c.rect.w, &mut c.rect.h] {
                         f(x);
                     }
-                    for x in [&mut c.radius.tl, &mut c.radius.tr, &mut c.radius.br, &mut c.radius.bl] {
+                    for x in [&mut c.radius.tl, &mut c.radius.tr, &mut c.radius.br, &mut c.radius.bl, &mut c.fillet] {
                         f(x);
                     }
                 }

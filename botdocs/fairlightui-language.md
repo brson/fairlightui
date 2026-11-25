@@ -469,7 +469,7 @@ Two lengths in an edge quantity are `(horizontal, vertical)`; four are
 | `border` | a width and a finish, `(1px, theme.bg_inset)` | none |
 | `elevation` | a `px` length, positive raised, negative sunk | `0px` |
 | `profile` | `flat`, `dome`, `dome(angle)`, `bevel(w)`, `groove(w)`, `cylinder(axis)`, `cylinder(axis, angle)`, `edge(side)`, `edge(top, right, bottom, left)` | `flat` |
-| `carve` | (`row`, `column`, `stack`) a record of `by`, an id, and optionally a `px` `gap` and an `edge` side, or a list of them: other nodes' outlines cut out of this one | uncut |
+| `carve` | (`row`, `column`, `stack`) a record of `by`, an id, and optionally a `px` `gap`, an `edge` side and a `px` `fillet`, or a list of up to 8: other nodes' outlines cut out of this one | uncut |
 | `dim` | a bare number, multiplying down the tree | `1` |
 | `seed` | a whole number: which variant of a textured material | where the element is written |
 

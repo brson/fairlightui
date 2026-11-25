@@ -1759,6 +1759,8 @@ fn a_carve_names_the_node_it_cuts_out() {
     };
     let snap = cuts("carve = { by = knob, gap = 2px }");
     assert!(snap.contains(" cut=(38.00, 38.00) 24.00x24.00/r=12.00\n"), "{snap}");
+    let snap = cuts("carve = { by = knob, fillet = 4px }");
+    assert!(snap.contains(" cut=(40.00, 40.00) 20.00x20.00/r=10.00/fillet=4.00\n"), "{snap}");
     let snap = cuts("carve = [{ by = knob, edge = { cove = 0px, round = 3px, meet = 0pct } }, { by = dot[1] }]");
     assert!(snap.contains(" cut=(40.00, 40.00) 20.00x20.00/r=10.00/edge=0.00/3.00/0.00% cut=(0.00, 50.00) 4.00x4.00\n"), "{snap}");
 
@@ -1768,6 +1770,9 @@ fn a_carve_names_the_node_it_cuts_out() {
         ("carve = { gap = 2px }", "a carve needs a `by`"),
         ("carve = { by = knob, gap = 2 }", "a carve's `gap` is a length"),
         ("carve = { by = knob, gap = -2px }", "a carve's `gap` is not negative"),
+        ("carve = { by = knob, fillet = 20pct }", "a carve's `fillet` is a length"),
+        ("carve = { by = knob, fillet = -1px }", "a carve's `fillet` is not negative"),
+        ("carve = [{ by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }]", "a box has 9 carves, and the most is 8"),
         ("carve = { by = knob, depth = 2px }", "a carve has no `depth`"),
         ("carve = { by = knob, edge = 2px }", "a side of an edge is a record or `none`"),
         ("carve = { by = nobody }", "a carve's `by` names no node in the scene"),
