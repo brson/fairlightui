@@ -1349,7 +1349,7 @@ fn worst(a: &Image, b: &Image) -> i32 {
 }
 
 fn edge(cove: Measure, round: Measure, meet: Measure, angle: Option<f32>) -> Option<Edge> {
-    Some(Edge { cove, round, meet, angle })
+    Some(Edge { cove, round, meet, angle, plateau_radius: 0.0 })
 }
 
 /// An edge profile with no cove and a round to the centre is the dome, with or
@@ -1573,6 +1573,39 @@ fn an_edges_heights_are_the_shape_it_was_given() {
         let meet = (at(7) + at(8)) / 2.0;
         assert!((meet - 4.0).abs() < 0.3, "the halves meet at half the rise: {meet}");
         assert!(at(16) == 8.0 && at(15) < 8.0, "the plateau begins 16px in: {} {}", at(15), at(16));
+    });
+}
+
+/// A plateau radius rounds the plateau's corners, square-cornered box or not,
+/// where without one the plateau's corner is a point; and one too big for the
+/// plateau is cut to fit it.
+#[test]
+fn a_plateau_radius_rounds_the_plateau() {
+    gpu_test!(r, {
+        let mats = materials();
+        let empty = Default::default();
+        let mut heights = |radius: f32, plateau_radius: f32| {
+            let e = Edge { plateau_radius, ..edge(Measure::Px(4.0), Measure::Px(4.0), Measure::Pct(0.5), None).unwrap() };
+            let list = shaped(radius, 8.0, Profile::Edge([Some(e); 4]));
+            r.heights(&framed(&list, &mats, &empty, View::Lit), W, H)
+        };
+        // The 48px square is at (8, 8) and its edge 8px deep, so the plateau
+        // starts at 16; with a 6px radius its corner arc is centred at (22, 22).
+        for radius in [0.0, 4.0] {
+            let pointed = heights(radius, 0.0);
+            let rounded = heights(radius, 6.0);
+            // Just inside the plateau's square corner, outside its arc.
+            assert_eq!(pointed.at(16, 16), 8.0, "at radius {radius}, no plateau radius leaves the corner square");
+            assert!(rounded.at(16, 16) < 8.0, "at radius {radius}, a plateau radius should cut the corner: {}", rounded.at(16, 16));
+            // Inside the arc, and along the sides, the plateau is untouched.
+            assert_eq!(rounded.at(19, 19), 8.0);
+            assert_eq!(rounded.at(32, 16), 8.0);
+            assert_eq!(rounded.at(16, 32), 8.0);
+        }
+        // Far too big: cut to half the plateau, which still has a summit.
+        let huge = heights(0.0, 100.0);
+        assert_eq!(huge.at(32, 32), 8.0);
+        assert!(huge.at(18, 18) < 8.0);
     });
 }
 

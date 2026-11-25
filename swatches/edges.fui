@@ -50,7 +50,7 @@ let flare = { cove = 10px, round = 3px, meet = 70pct }
 let dome = { cove = 0px, round = 100pct, meet = 0pct }
 
 scene {
-  size = (420px, 520px)
+  size = (420px, 600px)
   finish = backdrop
 
   column {
@@ -181,6 +181,54 @@ scene {
         gap = 6px; align = center
         stack { size = (wide, tall); radius = (20px, 2px, 20px, 2px); finish = slab_high; elevation = rise; profile = edge(ogee) }
         text { content = "UNEVEN"; size = 6px; finish = ink }
+      }
+    }
+
+    // A plateau radius rounds the plateau's corners, where an edge deeper than
+    // its corner's radius otherwise brings them to a point and a square corner
+    // mitres. Too big for the plateau, it is cut to half its shorter side.
+    text { content = "PLATEAU RADIUS"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); finish = slab_high; elevation = rise; profile = edge(ogee) }
+        text { content = "SQUARE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack {
+          size = (wide, tall); finish = slab_high; elevation = rise
+          profile = edge({ cove = 4px, round = 6px, meet = 40pct, plateau_radius = 6px })
+        }
+        text { content = "SQUARE 6PX"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack {
+          size = (wide, tall); radius = 4px; finish = slab_high; elevation = rise
+          profile = edge({ cove = 4px, round = 6px, meet = 40pct, plateau_radius = 6px })
+        }
+        text { content = "4PX 6PX"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack {
+          size = (wide, tall); finish = slab_high; elevation = rise
+          profile = edge(
+            { cove = 3px, round = 2px, meet = 70pct, plateau_radius = 6px }, { cove = 3px, round = 2px, meet = 70pct, plateau_radius = 6px },
+            { cove = 10px, round = 3px, meet = 70pct, plateau_radius = 6px }, { cove = 3px, round = 2px, meet = 70pct, plateau_radius = 6px })
+        }
+        text { content = "KEY 6PX"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack {
+          size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise
+          profile = edge({ cove = 2px, round = 6px, meet = 30pct, plateau_radius = 40px })
+        }
+        text { content = "CAPSULE TOP"; size = 6px; finish = ink }
       }
     }
 

@@ -112,7 +112,9 @@ pub enum Profile {
     /// being that side's depth `t` in. Where an edge fits in its corner that
     /// is the distance from the outline; where it does not, the corner sweeps
     /// round, where distance would come to a point and mitre, and only the
-    /// plateau's outline does.
+    /// plateau's outline does. A [`Edge::plateau_radius`] rounds that too: the
+    /// corner's radius then runs to it rather than to zero, and a square
+    /// corner with one sweeps round rather than mitring.
     ///
     /// Experimental beside the other profiles, which it may later replace:
     /// with a `cove` of zero and a `round` of 100% it is the dome, and with
@@ -150,6 +152,19 @@ pub struct Edge {
     /// The slope where the halves meet, in radians from the plane; `None` is
     /// vertical.
     pub angle: Option<f32>,
+    /// The radius of the plateau's corners at this side's two ends, in
+    /// logical pixels; zero for the corners the edge comes to on its own.
+    ///
+    /// A corner between two sides takes the larger of theirs. On its own an
+    /// edge deeper than its corner's radius brings the plateau's corner to a
+    /// point, and one on a square corner mitres; with a plateau radius the
+    /// corner's contours run from the outline's radius to this one, so the
+    /// corner sweeps round all the way up and the plateau is rounded.
+    ///
+    /// It cannot be smaller than the outline's radius less the edge's depth,
+    /// which is what the corner's contours shrink to by themselves, nor larger
+    /// than half the plateau's shorter side.
+    pub plateau_radius: f32,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -335,7 +350,7 @@ mod tests {
     use super::*;
 
     fn edge(cove: Measure, round: Measure, meet: Measure, angle: Option<f32>) -> Edge {
-        Edge { cove, round, meet, angle }
+        Edge { cove, round, meet, angle, plateau_radius: 0.0 }
     }
 
     #[test]

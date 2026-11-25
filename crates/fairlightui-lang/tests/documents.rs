@@ -1691,7 +1691,7 @@ fn an_edge_is_written_as_one_side_or_four() {
             .unwrap_or_else(|| panic!("{written}: no shaped element"));
         (p, snapshot)
     };
-    let soft = Edge { cove: Measure::Px(2.0), round: Measure::Px(4.0), meet: Measure::Pct(0.3), angle: None };
+    let soft = Edge { cove: Measure::Px(2.0), round: Measure::Px(4.0), meet: Measure::Pct(0.3), angle: None, plateau_radius: 0.0 };
 
     let (p, snap) = profile("edge(soft)");
     assert_eq!(p, Profile::Edge([Some(soft); 4]));
@@ -1704,6 +1704,10 @@ fn an_edge_is_written_as_one_side_or_four() {
     assert!((b.angle.unwrap() - 30f32.to_radians()).abs() < 1e-5);
     assert!(snap.contains(" edge=(2.00/4.00/30.00%,none,0.00/100.00%/0.00%/30.00deg,none)"), "{snap}");
 
+    let (p, snap) = profile("edge({ cove = 2px, round = 4px, meet = 30pct, plateau_radius = 6px })");
+    assert_eq!(p, Profile::Edge([Some(Edge { plateau_radius: 6.0, ..soft }); 4]));
+    assert!(snap.contains(" edge=2.00/4.00/30.00%/r6.00"), "{snap}");
+
     for (written, wanted) in [
         ("edge(soft, soft)", "`edge` takes one side or four, given 2"),
         ("edge(2px)", "a side of an edge is a record or `none`"),
@@ -1713,6 +1717,8 @@ fn an_edge_is_written_as_one_side_or_four() {
         ("edge({ cove = -2px, round = 4px, meet = 1pct })", "an edge's `cove` is not negative"),
         ("edge({ cove = 2px, round = 4px, meet = 1pct, angle = 90deg })", "between 0 and 90 degrees"),
         ("edge({ cove = 0px, round = 4px, meet = 50pct })", "an edge with no `cove` meets at the plane"),
+        ("edge({ cove = 2px, round = 4px, meet = 1pct, plateau_radius = 50pct })", "an edge's `plateau_radius` is a length"),
+        ("edge({ cove = 2px, round = 4px, meet = 1pct, plateau_radius = -1px })", "not negative"),
         ("edges(soft)", "edge(side)"),
     ] {
         let src = format!(

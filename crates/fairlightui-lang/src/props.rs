@@ -1272,9 +1272,10 @@ fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Di
 }
 
 /// One side of an `edge` profile: `none`, or a record of `cove`, `round`,
-/// `meet` and, if the halves do not meet vertically, `angle`.
+/// `meet`, and optionally `angle`, if the halves do not meet vertically, and
+/// `plateau_radius`.
 fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
-    const FIELDS: [&str; 4] = ["cove", "round", "meet", "angle"];
+    const FIELDS: [&str; 5] = ["cove", "round", "meet", "angle", "plateau_radius"];
     let fields = match v {
         Value::Name(n) if &**n == "none" => return Ok(None),
         Value::Record(fields) => fields,
@@ -1291,6 +1292,7 @@ fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
         other => Err(argument(span, &format!("an edge's `{key}`"), "a length or a percentage", other)),
     };
     let (mut cove, mut round, mut meet, mut angle) = (None, None, None, None);
+    let mut plateau_radius = 0.0;
     for (key, value) in fields.iter() {
         match key.as_str() {
             "cove" => cove = Some(measure(key, value)?),
@@ -1307,16 +1309,29 @@ fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
                 }
                 other => return Err(argument(span, "an edge's `angle`", "an angle", other)),
             }),
+            // Pixels only: a corner's radius is written `px` wherever one is.
+            "plateau_radius" => {
+                plateau_radius = match value {
+                    Value::Num(x, Unit::Px) if *x >= 0.0 => *x,
+                    Value::Num(_, Unit::Px) => {
+                        return Err(Diag::new(span, "an edge's `plateau_radius` is not negative"));
+                    }
+                    other => {
+                        return Err(argument(span, "an edge's `plateau_radius`", "a length", other)
+                            .help("a radius is written `6px`"));
+                    }
+                }
+            }
             other => {
                 return Err(Diag::new(span, format!("an edge has no `{other}`"))
                     .did_you_mean(other, FIELDS)
-                    .note("an edge is `cove`, `round`, `meet` and an optional `angle`"));
+                    .note("an edge is `cove`, `round`, `meet`, and an optional `angle` and `plateau_radius`"));
             }
         }
     }
     let missing = |key: &str| {
         Diag::new(span, format!("an edge needs a `{key}`"))
-            .note("an edge is `cove`, `round`, `meet` and an optional `angle`")
+            .note("an edge is `cove`, `round`, `meet`, and an optional `angle` and `plateau_radius`")
             .help("`{ cove = 2px, round = 4px, meet = 30pct }`")
     };
     let cove = cove.ok_or_else(|| missing("cove"))?;
@@ -1328,7 +1343,7 @@ fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
             .note("with `cove = 0px` there is no cove to rise to `meet`, so `meet` is 0")
             .help("`{ cove = 0px, round = 100pct, meet = 0pct }` is a dome"));
     }
-    Ok(Some(Edge { cove, round, meet, angle }))
+    Ok(Some(Edge { cove, round, meet, angle, plateau_radius }))
 }
 
 fn written_as(u: Unit) -> String {

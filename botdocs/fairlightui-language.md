@@ -477,7 +477,8 @@ A box with neither `finish` nor `border` paints nothing. Sign lives on
 recess. A profile's width is a `px` length; a rim angle is between 0 and 90
 degrees exclusive; a cylinder's axis is `horizontal` or `vertical`. A side
 of an `edge` is `none` or a record of `cove`, `round` and `meet`, each `px` or
-`pct`, and optionally `angle`; see the authoring guide. `dim`
+`pct`, and optionally `angle` and a `px` `plateau_radius`; see the authoring
+guide. `dim`
 turns a subtree down, diffuse, specular and emission together: greying out is
 `dim = 0.4`, never a paler colour. Two elements given one `seed` match;
 without one, every element is seeded by where it is written, so two plates of

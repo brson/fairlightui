@@ -708,7 +708,10 @@ fn profile_kind(p: Profile) -> (f32, f32) {
 ///
 /// One entry per side, top, right, bottom, left: the side's [`EdgeShape`] in
 /// pixels, resolved here against the rect and the rise because both are known
-/// and the shader would otherwise resolve them per fragment.
+/// and the shader would otherwise resolve them per fragment. Then one for the
+/// corners, top left, top right, bottom right, bottom left as `radius` runs:
+/// each one's plateau radius, the larger of its two sides', and no more than
+/// half the plateau's shorter side.
 fn profile_lanes(physical: &Physical, rect: Rect, entries: &mut Vec<[f32; 4]>, base: usize) -> (f32, f32) {
     let Profile::Edge(sides) = physical.profile else {
         return profile_kind(physical.profile);
@@ -716,10 +719,15 @@ fn profile_lanes(physical: &Physical, rect: Rect, entries: &mut Vec<[f32; 4]>, b
     let first = base + entries.len();
     let rise = physical.elevation - physical.plane;
     let halves = [rect.h, rect.w, rect.h, rect.w].map(|v| v * 0.5);
-    for (side, half) in sides.iter().zip(halves) {
+    let mut depth = [0.0; 4];
+    for (i, (side, half)) in sides.iter().zip(halves).enumerate() {
         let e = side.map_or(EdgeShape::NONE, |e| e.shape(half, rise));
         entries.push([e.cove, e.round, e.meet, e.tan]);
+        depth[i] = e.cove + e.round;
     }
+    let [top, right, bottom, left] = sides.map(|e| e.map_or(0.0, |e| e.plateau_radius));
+    let room = ((rect.w - depth[1] - depth[3]).min(rect.h - depth[0] - depth[2]) * 0.5).max(0.0);
+    entries.push([top.max(left), top.max(right), bottom.max(right), bottom.max(left)].map(|r| r.min(room)));
     // Exact as a float far past any texture the device would accept.
     (7.0, first as f32)
 }

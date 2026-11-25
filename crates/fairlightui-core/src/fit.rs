@@ -188,7 +188,13 @@ fn scale_physical(p: &mut crate::display::Physical, s: f32) {
         Profile::Bevel(w) => Profile::Bevel(w * s),
         Profile::Groove(w) => Profile::Groove(w * s),
         Profile::Edge(sides) => Profile::Edge(sides.map(|e| {
-            e.map(|e| Edge { cove: e.cove.scaled(s), round: e.round.scaled(s), meet: e.meet.scaled(s), ..e })
+            e.map(|e| Edge {
+                cove: e.cove.scaled(s),
+                round: e.round.scaled(s),
+                meet: e.meet.scaled(s),
+                plateau_radius: e.plateau_radius * s,
+                ..e
+            })
         })),
         other => other,
     };

@@ -597,7 +597,7 @@ fn phys_str(p: &Physical) -> String {
 }
 
 /// One side of an edge profile as `cove/round/meet`, an angle after it if
-/// there is one, or `none`.
+/// there is one and a plateau radius after that as `rN`, or `none`.
 fn edge_str(e: &Option<Edge>) -> String {
     let Some(e) = e else { return "none".to_string() };
     let m = |v: Measure| match v {
@@ -607,6 +607,9 @@ fn edge_str(e: &Option<Edge>) -> String {
     let mut s = format!("{}/{}/{}", m(e.cove), m(e.round), m(e.meet));
     if let Some(a) = e.angle {
         let _ = write!(s, "/{}deg", f(a.to_degrees()));
+    }
+    if e.plateau_radius != 0.0 {
+        let _ = write!(s, "/r{}", f(e.plateau_radius));
     }
     s
 }

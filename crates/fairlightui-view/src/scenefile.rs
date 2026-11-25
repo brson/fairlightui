@@ -172,7 +172,7 @@ mod tests {
             );
             // An edge profile, the one whose sides carry units, an optional
             // angle each, and may be missing.
-            let side = Edge { cove: Measure::Px(2.0), round: Measure::Pct(0.5), meet: Measure::Pct(0.4), angle: Some(0.7) };
+            let side = Edge { cove: Measure::Px(2.0), round: Measure::Pct(0.5), meet: Measure::Pct(0.4), angle: Some(0.7), plateau_radius: 3.0 };
             b.leaf(
                 Node::rounded(Style::stack().at(26.0, 30.0).size(20.0, 8.0), Color::hex(0x3f3f3f), 2.0).relief(
                     Relief::raised(3.0)

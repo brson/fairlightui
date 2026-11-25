@@ -715,6 +715,7 @@ scene {
 | `round` | the convex top's width, from where the cove ends | the same |
 | `meet` | the height the two meet at, above the plane | the rise |
 | `angle` | the slope they meet at; leave it out for vertical | |
+| `plateau_radius` | the plateau's corner radius at this side's ends, `px` only; leave it out for the corner the edge makes by itself | |
 
 The curvature is not a field: each half is solved so it leaves its end flat
 and meets the other at `angle`. Without an angle both are quarter-ellipses
@@ -735,6 +736,17 @@ at the plateau. Such a corner's edge is a little wider along the diagonal than
 along the sides, and so a little gentler. Two *different* edges meeting at a
 rounded corner turn into each other round it; at a square corner they mitre,
 the crease bending toward the shallower.
+
+**`plateau_radius` rounds the plateau**, which an edge deeper than its corner
+otherwise brings to a point. A corner between two sides takes the larger of
+their two. The corner's contours then run from the outline's radius to the
+plateau's, so the whole corner sweeps round, and on a square-cornered box
+the mitre becomes a sweep too -- one that starts square at the floor and
+rounds as it rises, so two very different edges at a square corner still
+turn sharply near the foot. It cannot be smaller than the outline's radius
+less the edge's depth, which is what the corner shrinks to by itself, and is
+cut to half the plateau's shorter side, so a big one makes a capsule of the
+top.
 
 Widths that add up to more than half the node are scaled down to fit, so one
 edge can be shared by nodes of every size. A negative `elevation` sinks the

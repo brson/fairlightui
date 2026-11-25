@@ -222,11 +222,28 @@ Square corners still take the lower height and mitre, since a corner with no
 radius has nowhere to turn. `different_edges_turn_into_each_other_round_a_corner`
 pins it.
 
+## A plateau radius
+
+An edge's `plateau_radius` gives the plateau's corners a radius of their own,
+rather than the point an edge deeper than its corner comes to. The corner's
+contour radius on each side becomes `max(r - d, mix(r, P, t))`, `P` being
+the corner's plateau radius, the larger of its two sides'. Without one, `P`
+is zero and this is the rule above. The first term is still the floor: a
+radius shrinking faster than the distance would put a contour outside the one
+before it, so a `P` below `r - w` is `r - w`. A contour's centre is then no
+further in than `max(r, w + P)`, which is where the bisection's square ends.
+`P` is cut to half the plateau's shorter side, worked out on the CPU, which
+writes the four corners' radii as one more texel after the sides.
+
+A square corner with a plateau radius uses the same contours, from a point at
+the floor to `P` at the plateau, so it no longer mitres. Its crease fades as
+it rises instead of vanishing, and two very different edges still turn
+sharply near the foot. The contours stay nested and the depth continuous for
+radii above and below the outline's, which a prototype checked over a grid
+before the shader was written. `a_plateau_radius_rounds_the_plateau` pins it.
+
 ## Open questions
 
-- **A plateau radius**, an optional radius for the plateau's own corners
-  rather than zero: the same contours with that as the end. It would also let
-  a square-cornered box have a rounded plateau, its crease fading going up.
 - **Replacing the old profiles.** The dome and the bevel are exact; the
   cylinder on square corners is two opposite sides. What would be lost is
   `lathe`'s narrowing caps.
