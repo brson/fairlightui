@@ -103,15 +103,16 @@ pub enum Profile {
     /// the lowest side allows**, so two edges that meet at a square corner
     /// mitre, and opposite edges that reach the centre meet in a ridge.
     ///
-    /// Near a rounded corner both of its sides are measured from the corner
-    /// instead, and blended by the angle around it, so a corner turns from one
-    /// side's edge into the other's rather than creasing. The measure is not
-    /// the distance from the outline: that comes to a point once it passes the
-    /// corner's radius, which mitres an edge deeper than the radius. The
-    /// contour `d` deep keeps a radius of `max(r - d, r * (1 - d / w))`, `w`
-    /// the deeper of the two sides' edges, so where the edge fits in the corner
-    /// it is the distance, and where it does not the corner sweeps round and
-    /// only the plateau's outline comes to a point.
+    /// Near a rounded corner its two sides are read together instead, at one
+    /// fraction `t` of the way through each side's edge, and blended by the
+    /// angle around the corner, so a corner turns from one side's edge into
+    /// the other's rather than creasing, however different they are. The
+    /// contour `t` of the way in is inset `t` of each side's depth, with a
+    /// corner whose radius on each side is `max(r - d, r * (1 - t))`, `d`
+    /// being that side's depth `t` in. Where an edge fits in its corner that
+    /// is the distance from the outline; where it does not, the corner sweeps
+    /// round, where distance would come to a point and mitre, and only the
+    /// plateau's outline does.
     ///
     /// Experimental beside the other profiles, which it may later replace:
     /// with a `cove` of zero and a `round` of 100% it is the dome, and with

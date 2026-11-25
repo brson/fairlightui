@@ -1414,6 +1414,52 @@ fn an_edge_deeper_than_its_corner_does_not_mitre() {
     });
 }
 
+/// Two edges of different depths meeting at a rounded corner turn into each
+/// other round it, rather than meeting in a crease where the shallower one
+/// stops being the lower.
+///
+/// A 6px edge on the top and a 24px one on the left, under a low key from
+/// straight above, which lights the top edge's slope and leaves the left's as
+/// dark as the plateau. The rows through the top edge cross where the crease
+/// was, a step of 40 or more between neighbouring pixels.
+#[test]
+fn different_edges_turn_into_each_other_round_a_corner() {
+    gpu_test!(r, {
+        let rig = Lighting {
+            key_azimuth_deg: 0.0,
+            key_elevation_deg: 35.0,
+            ambient: 0.05,
+            shadow_strength: 0.0,
+            ao_strength: 0.0,
+            bloom_strength: 0.0,
+            ..RIG
+        };
+        let narrow = edge(Measure::Px(2.0), Measure::Px(4.0), Measure::Pct(0.5), Some(45f32.to_radians()));
+        let wide = edge(Measure::Px(10.0), Measure::Px(14.0), Measure::Pct(0.5), Some(45f32.to_radians()));
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(
+                Node::rounded(Style::stack().at(8.0, 8.0).size(112.0, 112.0), Color::hex(0x707070), 8.0)
+                    .relief(Relief { elevation: 8.0, profile: Profile::Edge([narrow, wide, wide, wide]), ..Relief::FLAT }),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(128.0, 128.0), &mut m);
+        let img = shot_at(&mut r, &display::flatten(tree, &l), 128, rig);
+        let lum = |x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        // From just inside the outline to well past where the left edge ends.
+        for y in [10, 11, 12] {
+            let row: Vec<i32> = (12..40).map(|x| lum(x, y)).collect();
+            let step = row.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap();
+            assert!(step <= 20, "the top edge should turn into the left one without a crease at y={y}: {row:?}");
+            assert!(row.iter().max().unwrap() - row.iter().min().unwrap() > 40, "and the row should cross the corner's shading, not miss it: {row:?}");
+        }
+    });
+}
+
 /// A cove leaves the plane flat, where a round with no cove leaves it with
 /// a wall: on the side turned from the key, the foot of a coved edge is lit
 /// much as the plateau is, and a pillow's is dark.

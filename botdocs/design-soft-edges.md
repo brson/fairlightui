@@ -187,25 +187,43 @@ outline to the plateau, the one `d` deep with a radius of
 max(r - d, r * (1 - d / w))
 ```
 
-`w` being the deeper of the corner's two edges. Where the edge fits in the
+for an edge `w` deep. Where the edge fits in the
 corner that is `r - d`, the distance, and nothing changed: the dome and the
 bevel are still exact there. Where it does not, the radius shrinks in
 proportion and reaches zero only at the plateau's outline, where the round has
 flattened and a point has no slope to crease. The cost is a corner whose edge
 is wider along the diagonal than along the sides, by up to `sqrt(2)`, and so
-gentler. A point's contour is a quadratic in `d` with one root in the corner;
-`corner_depth` in the shader. `an_edge_deeper_than_its_corner_does_not_mitre`
+gentler. `an_edge_deeper_than_its_corner_does_not_mitre` pins it.
+
+## Different edges at one corner
+
+Taking the lower of two sides' heights creased wherever two different edges
+met, rounded corner or not: the crease ran from the outline to the plateau's
+corner, bending toward the shallower. Now a rounded corner's two sides are
+read together. Each has its own depth `w`, and a point is measured by `t`, the
+fraction of the way through *both* edges: the contour `t` is inset `t * w`
+from each side, with a quarter-ellipse at the corner whose radius on each side
+is that side's `max(r - t*w, r*(1 - t))`, the rule above with `d = t*w`. Each
+side's height is read at `t` times its own depth, and the two are blended by
+the angle around the contour's corner, smoothstepped so the blend leaves the
+straight runs without a crease. With equal depths this is the rule above
+exactly.
+
+A side with no edge is laid out as deep as the other, which is what the rule
+above did with it, so the other's edge turns into the cliff over the whole
+corner.
+
+There is no closed form with two depths, but with the offset from a contour's
+centre clamped to the corner's quadrant, which side of contour `t` a point is
+on holds for the straight runs too and moves one way as `t` grows, so twenty
+bisections find it, to a millionth of the edge. Only a point inside the
+corner's square, `max(r, w)` on a side, searches; `corner_depth` in the shader.
+Square corners still take the lower height and mitre, since a corner with no
+radius has nowhere to turn. `different_edges_turn_into_each_other_round_a_corner`
 pins it.
 
 ## Open questions
 
-- **Different edges at one corner.** Two edges of different widths or shapes
-  meeting at a corner still crease, the lower height winning. The fix
-  sketched: give each side its own depth and make the corner contours
-  quarter-ellipses, measure a point by the fraction `t` of the way through the
-  edge, read each side's height at `t` times its own width, and blend by
-  angle as now. A few Newton steps a fragment instead of a closed form; a
-  square corner would still crease unless the plateau has a radius.
 - **A plateau radius**, an optional radius for the plateau's own corners
   rather than zero: the same contours with that as the end. It would also let
   a square-cornered box have a rounded plateau, its crease fading going up.

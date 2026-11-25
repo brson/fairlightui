@@ -733,7 +733,8 @@ sweeps round it rather than mitring, as a bevel or a dome would: its contours
 keep a radius that shrinks in proportion to the depth, reaching a point only
 at the plateau. Such a corner's edge is a little wider along the diagonal than
 along the sides, and so a little gentler. Two *different* edges meeting at a
-corner still crease there.
+rounded corner turn into each other round it; at a square corner they mitre,
+the crease bending toward the shallower.
 
 Widths that add up to more than half the node are scaled down to fit, so one
 edge can be shared by nodes of every size. A negative `elevation` sinks the
