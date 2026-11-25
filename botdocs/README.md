@@ -37,3 +37,4 @@ Read in this order:
 - [GPU stroking](report-gpu-stroking.md)
 - [Icons and emoji](report-icons-and-emoji.md)
 - [Physically-based metadata on Slint drawing primitives](report-slint-material-metadata.md)
+- [Soft edges](design-soft-edges.md) -- a design for concave and S-curve profiles, per side
