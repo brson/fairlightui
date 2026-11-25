@@ -728,8 +728,12 @@ One record is every side. Four are top, right, bottom and left, and a side of
 `none` drops straight from the plateau: an edge on two opposite sides is a
 rod, on one side a wedge. A point is as high as the lowest side allows, so
 two edges meet at a square corner in a mitre, and around a rounded corner one
-side's edge turns into the other's. An edge wider than the corner's radius
-still mitres inside it, as a bevel does.
+side's edge turns into the other's. An edge deeper than the corner's radius
+sweeps round it rather than mitring, as a bevel or a dome would: its contours
+keep a radius that shrinks in proportion to the depth, reaching a point only
+at the plateau. Such a corner's edge is a little wider along the diagonal than
+along the sides, and so a little gentler. Two *different* edges meeting at a
+corner still crease there.
 
 Widths that add up to more than half the node are scaled down to fit, so one
 edge can be shared by nodes of every size. A negative `elevation` sinks the

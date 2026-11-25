@@ -465,15 +465,12 @@ fn edge_height(e: vec4<f32>, s: f32, rise: f32) -> f32 {
 // rect's centre. The four sides are at `first` in the curve texture, top,
 // right, bottom, left.
 //
-// A point is as high as the lowest side allows. Within a rounded corner's
-// square -- where the outline is the arc -- the corner's two sides are also
-// measured in from the arc, and their heights blended by the angle around its
-// centre: all the one side's where the arc meets that side, all the other's
-// where it meets the other. There the arc distance is the straight one, so
-// the blend joins the sides without a step, and the smoothstep makes its slope
-// vanish at both ends, so without a crease. Every distance from a straight
-// side is at least the arc's, so where the sides match this is the height of
-// the rounded rect's own inward distance, which is what the dome shapes on.
+// A point is as high as the lowest side allows. Near a rounded corner the
+// corner's two sides are measured instead by `corner_depth`, and their heights
+// blended by the angle around the contour's arc: all the one side's where the
+// arc meets that side, all the other's where it meets the other. There the
+// depth is the straight one, so the blend joins the sides without a step, and
+// the smoothstep makes its slope vanish at both ends, so without a crease.
 fn edge_profile(first: u32, p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>, rise: f32) -> f32 {
     let top = fetch_segment(first);
     let right = fetch_segment(first + 1u);
@@ -487,15 +484,65 @@ fn edge_profile(first: u32, p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>, ri
     let on_bottom = p.y > 0.0;
     var r = select(radius.w, radius.z, on_right);
     r = select(select(radius.x, radius.y, on_right), r, on_bottom);
-    let q = abs(p) - half + r;
-    if (r > 0.0 && q.x > 0.0 && q.y > 0.0) {
+    if (r > 0.0) {
         let across = select(left, right, on_right);
         let along = select(top, bottom, on_bottom);
-        let s = r - length(q);
-        let w = smoothstep(0.0, 1.0, atan2(q.y, q.x) / (0.5 * PI));
-        h = min(h, mix(edge_height(across, s, rise), edge_height(along, s, rise), w));
+        let w = max(across.x + across.y, along.x + along.y);
+        let c = corner_depth(half - abs(p), r, w);
+        if (c.w > 0.0) {
+            let blend = smoothstep(0.0, 1.0, atan2(c.z, c.y) / (0.5 * PI));
+            h = min(h, mix(edge_height(across, c.x, rise), edge_height(along, c.x, rise), blend));
+        }
     }
     return h;
+}
+
+// How deep a point is into a rounded corner's edge, given `s`, its distances
+// from the two sides that meet there, `r`, the corner's radius, and `w`, how
+// deep the edge goes. Returns the depth, the point's offset from the centre of
+// its contour's arc, and 1 in `w` if the point is on an arc rather than on
+// a contour's straight run, which the caller measures for itself.
+//
+// **Not the distance from the outline.** The contours of distance into a
+// corner of radius `r` are arcs of radius `r - d`, which come to a point once
+// `d` passes `r`: an edge wider than its corner's radius has its upper part
+// and its plateau mitred. So the contour `d` deep is the rounded rect inset by
+// `d` with a radius of its own, `max(r - d, r * (1 - d/w))`. Where the edge
+// fits in the corner that is `r - d`, the distance, exactly; where it does not,
+// the radius shrinks in proportion and reaches zero only at the plateau, where
+// the edge has flattened out and a point in the outline has no slope to crease.
+// The price is a corner whose edge is wider along the diagonal than along the
+// sides, and so gentler, by up to `1/sqrt(2)`.
+//
+// The arc of contour `d` is centred `a = d + radius` in from both sides, which
+// is `r + k*d` with `k = 1 - r/w`, and the point is on it when its offset from
+// that centre is the radius: a quadratic in `d`. Of its roots only one is in
+// the corner with a radius not below zero, and `2C / (-B - sqrt(disc))` is
+// that one without dividing by the leading coefficient, which crosses zero.
+fn corner_depth(s: vec2<f32>, r: f32, w: f32) -> vec4<f32> {
+    if (r >= w) {
+        let q = r - s;
+        return vec4<f32>(r - length(q), q, select(0.0, 1.0, q.x > 0.0 && q.y > 0.0));
+    }
+    let k = 1.0 - r / w;
+    let c = r / w;
+    // On a straight run the depth is the distance to the nearer side, and it
+    // is a straight run when the other side is past where that contour's arc
+    // begins.
+    let straight = min(s.x, s.y);
+    if (max(s.x, s.y) >= r + k * straight) {
+        return vec4<f32>(straight, 0.0, 0.0, 0.0);
+    }
+    let u = r - s.x;
+    let v = r - s.y;
+    let qa = 2.0 * k * k - c * c;
+    let qb = 2.0 * k * (u + v) + 2.0 * r * c;
+    let qc = u * u + v * v - r * r;
+    let root = sqrt(max(qb * qb - 4.0 * qa * qc, 0.0));
+    let den = -qb - root;
+    let d = select(0.0, 2.0 * qc / den, abs(den) > 1e-12);
+    let a = r + k * d;
+    return vec4<f32>(d, a - s, 1.0);
 }
 
 struct RectTargets {

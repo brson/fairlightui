@@ -170,13 +170,45 @@ The scene file's format version goes up.
 - **`cylinder` and the rest stay as they are** while this is tried. A
   cylinder on a rounded box keeps `lathe`.
 
+## Corners deeper than their radius
+
+As first built, an edge deeper than its corner's radius mitred there, as a
+dome and a bevel do. The contours of distance into a corner of radius `r` are
+arcs of radius `r - d`, and past `d = r` they come to a point, so the upper
+part of the edge and the plateau had square corners and a crease along the
+diagonal. CSS's inner border radius has the same flaw.
+
+No surface can keep the same slope all the way round the corner without that
+crease; something has to give. What was built gives up the exact distance in
+the corners. The edge is laid over nested rounded rects instead, from the
+outline to the plateau, the one `d` deep with a radius of
+
+```
+max(r - d, r * (1 - d / w))
+```
+
+`w` being the deeper of the corner's two edges. Where the edge fits in the
+corner that is `r - d`, the distance, and nothing changed: the dome and the
+bevel are still exact there. Where it does not, the radius shrinks in
+proportion and reaches zero only at the plateau's outline, where the round has
+flattened and a point has no slope to crease. The cost is a corner whose edge
+is wider along the diagonal than along the sides, by up to `sqrt(2)`, and so
+gentler. A point's contour is a quadratic in `d` with one root in the corner;
+`corner_depth` in the shader. `an_edge_deeper_than_its_corner_does_not_mitre`
+pins it.
+
 ## Open questions
 
-- **Rounded plateau corners.** Where an edge is wider than the corner's
-  radius, the plateau's corners mitre, as a bevel's do, because inward
-  distance past the radius has square corners. A plateau with round corners
-  of its own would need the distance measured from a corner of a larger
-  radius, which neither the dome nor the bevel has needed.
+- **Different edges at one corner.** Two edges of different widths or shapes
+  meeting at a corner still crease, the lower height winning. The fix
+  sketched: give each side its own depth and make the corner contours
+  quarter-ellipses, measure a point by the fraction `t` of the way through the
+  edge, read each side's height at `t` times its own width, and blend by
+  angle as now. A few Newton steps a fragment instead of a closed form; a
+  square corner would still crease unless the plateau has a radius.
+- **A plateau radius**, an optional radius for the plateau's own corners
+  rather than zero: the same contours with that as the end. It would also let
+  a square-cornered box have a rounded plateau, its crease fading going up.
 - **Replacing the old profiles.** The dome and the bevel are exact; the
   cylinder on square corners is two opposite sides. What would be lost is
   `lathe`'s narrowing caps.

@@ -1358,7 +1358,9 @@ fn an_edge_profile_draws_the_dome_and_the_bevel_it_generalises() {
             assert!(d <= 1, "{what} at radius {radius}: {d} apart");
         };
         let dome = edge(Measure::Px(0.0), Measure::Pct(1.0), Measure::Pct(0.0), None);
-        for radius in [24.0, 8.0, 0.0] {
+        // Not a radius between: there the edge is deeper than the corner, and
+        // the dome pinches where the edge does not.
+        for radius in [24.0, 0.0] {
             same(radius, Profile::Dome(None), dome, "the dome");
         }
         let a = 30f32.to_radians();
@@ -1368,6 +1370,46 @@ fn an_edge_profile_draws_the_dome_and_the_bevel_it_generalises() {
         let ramp = edge(Measure::Px(3.0), Measure::Px(3.0), Measure::Pct(0.5), Some(1f32.to_radians()));
         for radius in [8.0, 0.0] {
             same(radius, Profile::Bevel(6.0), ramp, "the bevel");
+        }
+    });
+}
+
+/// An edge deeper than its corner's radius sweeps round the corner rather
+/// than mitring in it, as a dome there does.
+///
+/// Measured across the corner's diagonal under a low key from straight above,
+/// which lights a slope facing up and one facing left as differently as it
+/// can: a mitre is a step between the two, and a sweep a ramp.
+#[test]
+fn an_edge_deeper_than_its_corner_does_not_mitre() {
+    gpu_test!(r, {
+        let rig = Lighting {
+            key_azimuth_deg: 0.0,
+            key_elevation_deg: 35.0,
+            ambient: 0.05,
+            shadow_strength: 0.0,
+            ao_strength: 0.0,
+            bloom_strength: 0.0,
+            ..RIG
+        };
+        // The step across the diagonal, at two depths past the radius.
+        let mut step = |profile| {
+            let img = shot_lit(&mut r, &shaped(6.0, 6.0, profile), rig);
+            [16i32, 20].map(|c| {
+                let lum: Vec<i32> = (-5i32..=5)
+                    .map(|t| {
+                        let q = img.pixel((c + t) as u32, (c - t) as u32);
+                        q[0] as i32 + q[1] as i32 + q[2] as i32
+                    })
+                    .collect();
+                lum.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap()
+            })
+        };
+        let dome = edge(Measure::Px(0.0), Measure::Pct(1.0), Measure::Pct(0.0), None);
+        let mitred = step(Profile::Dome(None));
+        let swept = step(Profile::Edge([dome; 4]));
+        for (m, s) in mitred.iter().zip(swept) {
+            assert!(s * 3 <= m * 2, "the edge should step less across the diagonal than the dome: {swept:?} against {mitred:?}");
         }
     });
 }

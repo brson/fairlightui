@@ -103,16 +103,21 @@ pub enum Profile {
     /// the lowest side allows**, so two edges that meet at a square corner
     /// mitre, and opposite edges that reach the centre meet in a ridge.
     ///
-    /// Within a rounded corner's arc both of its sides are measured from the
-    /// arc instead, and blended by the angle around it, so a corner turns from
-    /// one side's edge into the other's rather than creasing. Where every side
-    /// has the same edge this is exactly the inward distance the dome and the
-    /// bevel shape on.
+    /// Near a rounded corner both of its sides are measured from the corner
+    /// instead, and blended by the angle around it, so a corner turns from one
+    /// side's edge into the other's rather than creasing. The measure is not
+    /// the distance from the outline: that comes to a point once it passes the
+    /// corner's radius, which mitres an edge deeper than the radius. The
+    /// contour `d` deep keeps a radius of `max(r - d, r * (1 - d / w))`, `w`
+    /// the deeper of the two sides' edges, so where the edge fits in the corner
+    /// it is the distance, and where it does not the corner sweeps round and
+    /// only the plateau's outline comes to a point.
     ///
     /// Experimental beside the other profiles, which it may later replace:
     /// with a `cove` of zero and a `round` of 100% it is the dome, and with
     /// the two halves of a width meeting halfway on a straight line it is the
-    /// bevel.
+    /// bevel -- exactly, wherever they fit in their corners, and without the
+    /// mitre where they do not.
     Edge([Option<Edge>; 4]),
 }
 
