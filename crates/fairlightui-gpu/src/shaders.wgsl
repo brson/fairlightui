@@ -1307,8 +1307,68 @@ fn key_visibility(uv: vec2<f32>, h: f32, dir: vec2<f32>, tan_elevation: f32) -> 
     return vis;
 }
 
+// sRGB-encoded to linear, for colours written as they would be in a document.
+fn srgb_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+// The height view's ramp: deep blue at the frame's lowest, through teal and
+// green to yellow and a pale cream at its highest. Every step is lighter than
+// the last, so it reads in greyscale too.
+fn height_ramp(t: f32) -> vec3<f32> {
+    let stops = array<vec3<f32>, 5>(
+        vec3<f32>(0.106, 0.122, 0.231),
+        vec3<f32>(0.184, 0.435, 0.561),
+        vec3<f32>(0.247, 0.655, 0.463),
+        vec3<f32>(0.851, 0.784, 0.290),
+        vec3<f32>(0.957, 0.945, 0.871),
+    );
+    let x = clamp(t, 0.0, 1.0) * 4.0;
+    let i = min(u32(x), 3u);
+    return srgb_linear(mix(stops[i], stops[i + 1u], x - f32(i)));
+}
+
+// The height at `uv` in logical pixels.
+fn view_height(uv: vec2<f32>) -> f32 {
+    return textureSample(gbuffer_tex, tex_sampler, uv).r / globals.view_scale;
+}
+
+// Whether a contour every `step` of height passes between this pixel and the
+// one to its right or below: whether they are in different bands.
+//
+// **Not a distance to the line, from the height's derivative.** That draws a
+// line a pixel wide wherever a slope crosses a contour, and is ill-conditioned
+// exactly where it matters most: a round easing flat into a plateau reaches
+// the plateau's height so gradually that whether a pixel was within a line's
+// width of it came down to sub-pixel placement. A plateau's outline came and
+// went with where the shape happened to land. Comparing bands puts the line on
+// the pixels where the height crosses, whatever its slope, so the outline of
+// every plateau on a contour's height is drawn, all round.
+fn contour(h: f32, right: f32, below: f32, step: f32) -> f32 {
+    let k = floor(h / step);
+    return select(0.0, 1.0, k != floor(right / step) || k != floor(below / step));
+}
+
+// `View::Height`: the elevation field as a ramp with contours, premultiplied
+// by the coverage as the lit picture is.
+fn height_view(uv: vec2<f32>) -> vec4<f32> {
+    let texel = 1.0 / globals.viewport;
+    let coverage = textureSample(albedo_tex, tex_sampler, uv).a;
+    let h = view_height(uv);
+    let right = view_height(uv + vec2<f32>(texel.x, 0.0));
+    let below = view_height(uv + vec2<f32>(0.0, texel.y));
+    let span = max(globals.view_hi - globals.view_lo, 1e-3);
+    var c = height_ramp((h - globals.view_lo) / span);
+    c *= 1.0 - 0.3 * contour(h, right, below, CONTOUR_MINOR);
+    c *= 1.0 - 0.75 * contour(h, right, below, CONTOUR_MAJOR);
+    return vec4<f32>(c * coverage, coverage);
+}
+
 @fragment
 fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
+    if (globals.view == 1u) {
+        return height_view(in.uv);
+    }
     let texel = 1.0 / globals.viewport;
     let albedo = textureSample(albedo_tex, tex_sampler, in.uv);
     let g = textureSample(gbuffer_tex, tex_sampler, in.uv);
@@ -1693,6 +1753,11 @@ fn bloom_up_fs(in: FsOut) -> @location(0) vec4<f32> {
 @fragment
 fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
     var c = textureSample(lit_tex, tex_sampler, in.uv);
+    // A debugging view is already the colours it means, so it has no glow and
+    // no tone curve, only the surface's white.
+    if (globals.view != 0u) {
+        return vec4<f32>(c.rgb * globals.white_scale, c.a);
+    }
     // The glow, from the top of the bloom chain, added as `lit` is read: it
     // used to be a pass of its own blending into `lit`, which wrote the whole
     // frame once more for a sum this pass can make on the way through. Alpha

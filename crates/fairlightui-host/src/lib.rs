@@ -387,6 +387,7 @@ impl<A: App> Editor<A> {
             white_scale: 1.0,
             gamma: OOTF_UNITY,
             glyphs: self.pane.glyphs.update(&display),
+            view: fairlightui_gpu::View::Lit,
         };
         renderer.render(&frame, &target.view, target.format, width, height);
         self.pane.animator.moving()

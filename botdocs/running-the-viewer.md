@@ -40,6 +40,7 @@ The binary is `target/debug/fairlightui-view`; `--help` lists everything.
 | `--size WxH` | render at exactly this size, letterboxed |
 | `--scheme light\|dark` | a PNG is dark without it |
 | `--layers MASK` | the six shading switches: `100000` is the key light alone |
+| `--view height` | the elevation field as a ramp with contours, not the picture |
 | `--rig K=V,...` | rig fields by their `lighting` names, as PRINT RIG writes them |
 | `--dump FILE` | write the scene as a `.flui`, exit |
 | `--caps` | list the graphics adapters and say which was chosen |
@@ -53,6 +54,7 @@ exits 0 whatever happened, so read what it printed.
 V="env -u WAYLAND_DISPLAY -u DISPLAY target/debug/fairlightui-view"
 $V uilib/knob.fui --check
 $V uilib/knob.fui --png /tmp/knob.png --zoom 3
+$V swatches/edges.fui --png /tmp/heights.png --view height --zoom 4
 $V swatches/controls.fui --png /tmp/light.png --scheme light --layers 100000
 env -u WAYLAND_DISPLAY -u DISPLAY SHOWCASE_PAGE=2 \
   cargo run -q -p fairlightui-view --example showcase -- --png /tmp/s.png

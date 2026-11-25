@@ -85,6 +85,7 @@ fn window(insp: &Inspector, w: u32, h: u32) -> Option<Image> {
             white_scale: 1.0,
             gamma: OOTF_UNITY,
             glyphs,
+            view: fairlightui_gpu::View::Lit,
         }
     }
     let img = r.render_layers_to_image(

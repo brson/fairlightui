@@ -75,6 +75,7 @@ fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
             white_scale: 1.0,
             gamma: 1.0,
             glyphs: &atlas,
+            view: fairlightui_gpu::View::Lit,
         },
         w,
         h,
@@ -242,6 +243,7 @@ fn ink(r: &mut Renderer, weight: u16) -> f32 {
             white_scale: 1.0,
             gamma: 1.0,
             glyphs: &atlas,
+            view: fairlightui_gpu::View::Lit,
         },
         w,
         h,
@@ -292,6 +294,7 @@ fn placed(r: &mut Renderer, fit: Fit, w: u32, h: u32, pixels: bool) -> fairlight
         white_scale: 1.0,
         gamma: 1.0,
         glyphs: &atlas,
+        view: fairlightui_gpu::View::Lit,
     };
     r.render_magnified_to_image(&frame, place.size, place.magnify, w, h)
 }

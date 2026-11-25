@@ -32,6 +32,8 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
   Tab   next tab                 S   hide the sidebar
   N     pixels on/off            P   print the rig
   T     scheme: system, light, dark
+  H     height view: the elevation field, with contours, instead of
+        the picture
   ctrl-wheel over the canvas zooms
   middle-drag pans the canvas
 

@@ -8,7 +8,7 @@ use fairlightui_core::prelude::*;
 use fairlightui_core::output::{ootf, OOTF_UNITY};
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_core::texture::{Pattern, Texture};
-use fairlightui_gpu::{Frame, Image, Renderer};
+use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer, View};
 
 const W: u32 = 64;
 const H: u32 = 64;
@@ -208,6 +208,7 @@ fn shot_with_gamma(
         white_scale: 1.0,
         gamma,
         glyphs: &empty,
+        view: fairlightui_gpu::View::Lit,
     };
     r.render_to_image(&frame, W, H)
 }
@@ -265,6 +266,7 @@ fn centre_linear_as(
         white_scale,
         gamma: OOTF_UNITY,
         glyphs: &empty,
+        view: fairlightui_gpu::View::Lit,
     };
     let format = wgpu::TextureFormat::Rgba16Float;
     let texture = r.device.create_texture(&wgpu::TextureDescriptor {
@@ -382,6 +384,7 @@ fn centre_through_view(r: &mut Renderer, list: &DisplayList, format: wgpu::Textu
         white_scale: 1.0,
         gamma: OOTF_UNITY,
         glyphs: &empty,
+        view: fairlightui_gpu::View::Lit,
     };
     let drawn = fairlightui_gpu::drawn_format(format);
     let view_formats = fairlightui_gpu::surface_view_formats(format);
@@ -510,6 +513,7 @@ fn the_cpu_preview_predicts_the_gpu_under_a_tinted_key() {
                         white_scale: 1.0,
                         gamma: 1.0,
                         glyphs: &empty,
+                        view: fairlightui_gpu::View::Lit,
                     },
                     W,
                     H,
@@ -569,6 +573,7 @@ fn a_frame_drawn_after_others_is_drawn_as_it_was_before_them() {
             white_scale: 1.0,
             gamma: OOTF_UNITY,
             glyphs,
+            view: fairlightui_gpu::View::Lit,
         };
         r.render_to_image(&frame, W, H)
     };
@@ -828,6 +833,7 @@ fn a_grain_shapes_the_studio_it_reflects_and_not_only_the_key() {
                 white_scale: 1.0,
                 gamma: OOTF_UNITY,
                 glyphs: &empty,
+                view: fairlightui_gpu::View::Lit,
             };
             r.render_to_image(&frame, W, H)
         };
@@ -866,6 +872,7 @@ fn a_sheen_rims_a_dome_and_leaves_its_face_alone() {
                 white_scale: 1.0,
                 gamma: OOTF_UNITY,
                 glyphs: &empty,
+                view: fairlightui_gpu::View::Lit,
             };
             r.render_to_image(&frame, W, H)
         };
@@ -1460,6 +1467,115 @@ fn different_edges_turn_into_each_other_round_a_corner() {
     });
 }
 
+/// A frame of `list` as the tests draw it, in the given view.
+fn framed<'a>(list: &'a DisplayList, mats: &'a MaterialTable, glyphs: &'a GlyphAtlas, view: View) -> Frame<'a> {
+    Frame {
+        display: list,
+        materials: mats,
+        lighting: RIG,
+        transform: OutputTransform::Sdr,
+        white_scale: 1.0,
+        gamma: OOTF_UNITY,
+        glyphs,
+        view,
+    }
+}
+
+/// The heights read back are the elevations laid out, in logical pixels
+/// whatever the fit: a plateau at its elevation, the backdrop at zero, and a
+/// well below it.
+#[test]
+fn heights_read_back_in_logical_pixels() {
+    gpu_test!(r, {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(
+                Node::fill(Style::stack().at(4.0, 4.0).size(24.0, 24.0), Color::hex(0x707070))
+                    .relief(Relief { elevation: 6.0, profile: Profile::Bevel(4.0), ..Relief::FLAT }),
+            );
+            b.leaf(
+                Node::fill(Style::stack().at(36.0, 4.0).size(24.0, 24.0), Color::hex(0x707070))
+                    .relief(Relief { elevation: -3.0, ..Relief::FLAT }),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+        let list = display::flatten(tree, &l);
+        let mats = materials();
+        let empty = Default::default();
+
+        let h = r.heights(&framed(&list, &mats, &empty, View::Lit), W, H);
+        assert_eq!(h.at(16, 16), 6.0, "the plateau");
+        assert_eq!(h.at(48, 16), -3.0, "the well");
+        assert_eq!(h.at(32, 48), 0.0, "the backdrop");
+        // A pixel's centre two and a half pixels into a 4px bevel.
+        assert!((h.at(6, 16) - 3.75).abs() < 0.01, "{}", h.at(6, 16));
+
+        // Twice the size, fitted: the same heights, at twice the pixels.
+        let fitted = list.fitted(Fit::contain(Size::new(W as f32, H as f32), Size::new(2.0 * W as f32, 2.0 * H as f32)));
+        let h2 = r.heights(&framed(&fitted, &mats, &empty, View::Lit), 2 * W, 2 * H);
+        assert_eq!(h2.at(32, 32), 6.0);
+        assert_eq!(h2.at(96, 32), -3.0);
+    });
+}
+
+/// The height view is a ramp, lighter the higher, with contour lines where a
+/// slope crosses a contour's height and none on a flat.
+#[test]
+fn the_height_view_is_lighter_higher_with_contours_on_slopes() {
+    gpu_test!(r, {
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        let list = shaped(0.0, 6.0, Profile::Bevel(12.0));
+        let mats = materials();
+        let empty = Default::default();
+        let img = r.render_to_image(&framed(&list, &mats, &empty, View::Height), W, H);
+
+        let (floor, top) = (lum(&img, 2, 2), lum(&img, 32, 32));
+        assert!(top > floor + 200, "the plateau should be lighter than the floor: {top} against {floor}");
+
+        // The bevel rises 6px over 12, so a faint contour crosses nearly
+        // every pixel of a row across it and a strong one every fourth: dark
+        // pixels among lighter ones.
+        let row: Vec<i32> = (8..21).map(|x| lum(&img, x, 32)).collect();
+        let dips = row.windows(3).filter(|w| w[1] < w[0] && w[1] < w[2]).count();
+        assert!(dips >= 3, "a slope should be crossed by strong contours: {row:?}");
+        // On the plateau and the floor, none.
+        let flat: Vec<i32> = (24..40).map(|x| lum(&img, x, 32)).collect();
+        assert!(flat.iter().all(|v| *v == flat[0]), "a plateau should have no contours: {flat:?}");
+
+        // And the lit picture is not this.
+        let lit = r.render_to_image(&framed(&list, &mats, &empty, View::Lit), W, H);
+        assert_ne!(lit.pixel(32, 32), img.pixel(32, 32));
+    });
+}
+
+/// An edge's shape, measured: the cove leaves the plane flat, the halves meet
+/// at the height asked for where the cove ends, and the plateau begins where
+/// the round does.
+#[test]
+fn an_edges_heights_are_the_shape_it_was_given() {
+    gpu_test!(r, {
+        // Wide enough to read at the test's size: 8px of cove, 8px of round,
+        // meeting at half of 8px, on the 48px square at (8, 8).
+        let e = edge(Measure::Px(8.0), Measure::Px(8.0), Measure::Pct(0.5), Some(45f32.to_radians()));
+        let list = shaped(0.0, 8.0, Profile::Edge([e; 4]));
+        let mats = materials();
+        let empty = Default::default();
+        let h = r.heights(&framed(&list, &mats, &empty, View::Lit), W, H);
+        // Along the row through the middle, from the left edge in. A pixel's
+        // centre is half a pixel in.
+        let at = |s: u32| h.at(8 + s, 32);
+        assert!(at(0) < 0.05, "the cove's foot should be on the plane: {}", at(0));
+        assert!(at(1) - at(0) < at(7) - at(6), "and flatter there than where it meets the round");
+        let meet = (at(7) + at(8)) / 2.0;
+        assert!((meet - 4.0).abs() < 0.3, "the halves meet at half the rise: {meet}");
+        assert!(at(16) == 8.0 && at(15) < 8.0, "the plateau begins 16px in: {} {}", at(15), at(16));
+    });
+}
+
 /// A cove leaves the plane flat, where a round with no cove leaves it with
 /// a wall: on the side turned from the key, the foot of a coved edge is lit
 /// much as the plateau is, and a pillow's is dark.
@@ -1689,6 +1805,7 @@ fn shoot_text_in(r: &mut Renderer, s: &str, size: f32, finish: Finish) -> Option
         white_scale: 1.0,
         gamma: 1.0,
         glyphs: &atlas,
+        view: fairlightui_gpu::View::Lit,
     };
     Some(r.render_to_image(&frame, W, H))
 }
@@ -1787,6 +1904,7 @@ fn text_with_no_glyph_atlas_renders_nothing_and_does_not_crash() {
             white_scale: 1.0,
             gamma: 1.0,
             glyphs: &empty,
+            view: fairlightui_gpu::View::Lit,
         };
         let img = r.render_to_image(&frame, W, H);
         assert_eq!(ink(&img), 0.0);
@@ -2076,6 +2194,7 @@ fn strokes_and_glyphs_share_the_geometry_texture_without_colliding() {
                 white_scale: 1.0,
                 gamma: 1.0,
                 glyphs: &atlas,
+                view: fairlightui_gpu::View::Lit,
             },
             W,
             H,
@@ -2162,6 +2281,7 @@ fn shoot_glyph_in(
             white_scale: 1.0,
             gamma: 1.0,
             glyphs: &atlas,
+            view: fairlightui_gpu::View::Lit,
         },
         W,
         H,
@@ -2498,6 +2618,7 @@ fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
                 white_scale: 1.0,
                 gamma: 1.0,
                 glyphs: &empty,
+                view: fairlightui_gpu::View::Lit,
             },
             W * 2,
             H * 2,
@@ -3195,7 +3316,7 @@ fn shot_lit_as(
     let mats = materials();
     let empty = Default::default();
     r.render_to_image(
-        &Frame { display: list, materials: &mats, lighting, transform, white_scale: 1.0, gamma: 1.0, glyphs: &empty },
+        &Frame { display: list, materials: &mats, lighting, transform, white_scale: 1.0, gamma: 1.0, glyphs: &empty, view: fairlightui_gpu::View::Lit },
         W,
         H,
     )
@@ -3851,6 +3972,7 @@ fn a_glow_falls_off_smoothly_and_has_no_edge() {
                 white_scale: 1.0,
                 gamma: 1.0,
                 glyphs: &empty,
+                view: fairlightui_gpu::View::Lit,
             },
             S,
             S,
@@ -3919,6 +4041,7 @@ fn shot_at(r: &mut Renderer, list: &DisplayList, size: u32, rig: Lighting) -> Im
             white_scale: 1.0,
             gamma: 1.0,
             glyphs: &empty,
+            view: fairlightui_gpu::View::Lit,
         },
         size,
         size,
@@ -4058,6 +4181,7 @@ fn shot_layers(r: &mut Renderer, lists: &[&DisplayList]) -> Image {
             white_scale: 1.0,
             gamma: OOTF_UNITY,
             glyphs: &empty,
+            view: fairlightui_gpu::View::Lit,
         })
         .collect();
     r.render_layers_to_image(&frames, W, H)
@@ -4186,6 +4310,7 @@ fn pixel_mode_gives_each_pixel_the_one_to_one_texel_under_its_centre() {
             white_scale: 1.0,
             gamma: OOTF_UNITY,
             glyphs: &empty,
+            view: fairlightui_gpu::View::Lit,
         };
         let one = r.render_to_image(&frame, W, H);
         let (tw, th) = (200, 200);
@@ -4369,6 +4494,7 @@ fn text_wears_the_texture_a_rect_does() {
             white_scale: 1.0,
             gamma: 1.0,
             glyphs: &atlas,
+            view: fairlightui_gpu::View::Lit,
         };
         let text = r.render_to_image(&frame, W, H);
         let rect = shot(&mut r, &one_rect(Finish::new(colour).with_material(NOISY), Relief::FLAT), OutputTransform::Sdr);

@@ -147,6 +147,7 @@ fn time_ms(r: &mut Renderer, list: &DisplayList, iters: usize) -> f64 {
         white_scale: 1.0,
         gamma: 1.0,
         glyphs: &empty,
+        view: fairlightui_gpu::View::Lit,
     };
 
     let target = r

@@ -132,7 +132,41 @@ pub struct Frame<'a> {
     /// Glyphs to draw. Empty renders no text, which is what happens when no
     /// font is available.
     pub glyphs: &'a GlyphAtlas,
+    /// What the frame shows: the lit picture, or a debugging view of it.
+    pub view: View,
 }
+
+/// What a [`Frame`] shows.
+///
+/// Per frame rather than per renderer, because a host draws a scene and its
+/// own chrome with one renderer, and only the scene is being debugged.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum View {
+    /// The picture.
+    #[default]
+    Lit,
+    /// The elevation field the picture is lit from, as a colour ramp from the
+    /// lowest height in the frame to the highest, with a faint contour every
+    /// [`CONTOUR_MINOR`] logical pixels of height and a strong one every
+    /// [`CONTOUR_MAJOR`].
+    ///
+    /// Contours are drawn only where the height changes, so a plateau that
+    /// happens to sit on one is not filled in. Bloom and the tone curve are
+    /// skipped, so the colours are the ramp's.
+    ///
+    /// What the elevation channel holds, so a textured material's relief is
+    /// in it, and an antialiased outline is a pixel's ramp to what is behind
+    /// it rather than a cliff.
+    Height,
+}
+
+/// The height between two faint contours in [`View::Height`], in logical
+/// pixels.
+pub const CONTOUR_MINOR: f32 = 0.5;
+
+/// The height between two strong contours in [`View::Height`], in logical
+/// pixels.
+pub const CONTOUR_MAJOR: f32 = 2.0;
 
 /// Declare the frame uniform once, for both languages that need it.
 ///
@@ -215,6 +249,15 @@ globals! {
     /// The sine of the horizon's tilt toward the key, which is the reflected
     /// ray's component along the key's bearing where the sweep begins.
     studio_horizon: f32 => "f32",
+    /// 0 for [`View::Lit`], 1 for [`View::Height`].
+    view: u32 => "u32",
+    /// The heights the height view's ramp runs between, in logical pixels.
+    view_lo: f32 => "f32",
+    view_hi: f32 => "f32",
+    /// Target pixels to a logical pixel: what the fit scaled the frame by,
+    /// which the height view divides back out so its contours are a fixed
+    /// height whatever the zoom.
+    view_scale: f32 => "f32",
 }
 
 // The rule the pads exist to satisfy, checked where it is cheapest: a uniform
@@ -462,6 +505,23 @@ impl Targets {
                 .create_view(&Default::default())
         };
         let make = |label: &str, w: u32, h: u32| make_as(label, w, h, HDR_FORMAT);
+        // The G-buffer's elevation is what `Renderer::heights` reads back.
+        let make_copyable = |label: &str, w: u32, h: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: HDR_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
         let mut bloom = Vec::new();
         let (mut lw, mut lh) = (width, height);
         for _ in 0..bloom_levels(width, height) {
@@ -515,7 +575,7 @@ impl Targets {
             height_levels,
             grain_stub: stub.create_view(&Default::default()),
             albedo: make_as("albedo", width, height, ALBEDO_FORMAT),
-            gbuffer: make("gbuffer", width, height),
+            gbuffer: make_copyable("gbuffer", width, height),
             material: make_as("material", width, height, MATERIAL_FORMAT),
             emission: make("emission", width, height),
             aniso: make("aniso", width, height),
@@ -573,6 +633,8 @@ fn shader_source() -> String {
          const PEBBLE_MEAN: f32 = {PEBBLE_MEAN:?};\n\
          const PEBBLE_SCALE: f32 = {PEBBLE_SCALE:?};\n\
          const PEBBLE_SLOPE: f32 = {PEBBLE_SLOPE:?};\n\
+         const CONTOUR_MINOR: f32 = {CONTOUR_MINOR:?};\n\
+         const CONTOUR_MAJOR: f32 = {CONTOUR_MAJOR:?};\n\
          {}{}",
         globals_wgsl(),
         include_str!("shaders.wgsl")
@@ -592,6 +654,15 @@ fn height_max(list: &DisplayList) -> f32 {
         .iter()
         .filter_map(|c| c.physical())
         .fold(0.0, |m, p| m.max(p.elevation).max(p.plane))
+}
+
+/// The lowest elevation anything in the frame reaches, in target pixels: zero,
+/// the backdrop's, unless something is sunk below it.
+fn height_min(list: &DisplayList) -> f32 {
+    list.cmds
+        .iter()
+        .filter_map(|c| c.physical())
+        .fold(0.0, |m, p| m.min(p.elevation).min(p.plane))
 }
 
 /// How many levels the bloom chain gets at this size.
@@ -2447,6 +2518,13 @@ impl Renderer {
             studio_floor: frame.lighting.studio_floor,
             studio_card: frame.lighting.studio_card,
             studio_horizon: frame.lighting.studio_horizon_deg.to_radians().sin(),
+            view: match frame.view {
+                View::Lit => 0,
+                View::Height => 1,
+            },
+            view_lo: height_min(frame.display) / frame.display.scale,
+            view_hi: height_max(frame.display).max(height_min(frame.display) + 1e-3) / frame.display.scale,
+            view_scale: frame.display.scale,
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         let (instances, columns) = build_instances(frame.display, glyph_curves(frame), layers);
@@ -3132,6 +3210,63 @@ impl Renderer {
         self.read_back(&texture, width, height)
     }
 
+    /// Render a frame and read back the elevation field it was lit from, in
+    /// logical pixels, row by row from the top left.
+    ///
+    /// What [`View::Height`] draws, as numbers: the G-buffer's elevation
+    /// channel, which is coverage-weighted against the backdrop's zero at an
+    /// antialiased outline and carries a textured material's relief.
+    ///
+    /// Waits for the GPU, so not on the web; see [`measure`](Self::measure).
+    pub fn heights(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> Heights {
+        let (_, view) = self.readback_target(width, height);
+        self.render_composed(frame, &view, READBACK_FORMAT, width, height, Compose::Replace);
+        let gbuffer = self.targets[0].gbuffer.texture();
+        // Four half floats a texel, rows 256-byte aligned.
+        let unpadded = width * 8;
+        let padded = unpadded.div_ceil(256) * 256;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("height readback"),
+            size: u64::from(padded * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            gbuffer.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        self.queue.submit(Some(enc.finish()));
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        wait_for_gpu(&self.device, None);
+        rx.recv().expect("map").expect("map");
+        let data = slice.get_mapped_range().expect("mapped range");
+        let scale = frame.display.scale;
+        let mut values = Vec::with_capacity((width * height) as usize);
+        for row in 0..height {
+            for x in 0..width {
+                let at = (row * padded + x * 8) as usize;
+                let bits = u16::from_le_bytes([data[at], data[at + 1]]);
+                values.push(half_to_f32(bits) / scale);
+            }
+        }
+        drop(data);
+        buffer.unmap();
+        Heights { width, height, values }
+    }
+
     /// A texture to render into and then read back.
     fn readback_target(&self, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -3198,6 +3333,34 @@ impl Renderer {
         drop(data);
         buffer.unmap();
         Image { width, height, pixels }
+    }
+}
+
+/// An elevation field read back from the GPU by [`Renderer::heights`], in
+/// logical pixels.
+pub struct Heights {
+    pub width: u32,
+    pub height: u32,
+    pub values: Vec<f32>,
+}
+
+impl Heights {
+    /// The height at `(x, y)`.
+    pub fn at(&self, x: u32, y: u32) -> f32 {
+        self.values[(y * self.width + x) as usize]
+    }
+}
+
+/// One half-precision float, widened.
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = i32::from((bits >> 10) & 0x1f);
+    let frac = f32::from(bits & 0x3ff);
+    match exp {
+        0 => sign * frac * 2f32.powi(-24),
+        31 if frac == 0.0 => sign * f32::INFINITY,
+        31 => f32::NAN,
+        e => sign * (1.0 + frac / 1024.0) * 2f32.powi(e - 15),
     }
 }
 

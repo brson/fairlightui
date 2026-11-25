@@ -22,7 +22,7 @@ fn try_args(list: &[&str]) -> Result<Args, String> {
 fn a_flag_without_its_value_is_refused_rather_than_skipped() {
     // `--dump` last, with no file, used to leave the dump unasked for, and the
     // viewer opened a window instead of writing one.
-    for flag in ["--png", "--dump", "--layers", "--rig", "--display", "--zoom", "--size", "--frames", "--gamma", "--ui-scale", "--scheme"] {
+    for flag in ["--png", "--dump", "--layers", "--rig", "--display", "--zoom", "--size", "--frames", "--gamma", "--ui-scale", "--scheme", "--view"] {
         let e = try_args(&["panel.fui", flag]).err().unwrap_or_else(|| panic!("`{flag}` with nothing after it"));
         assert!(e.contains(flag) && e.contains("needs a value"), "{e}");
         // And another flag where its value should be is the same mistake.
@@ -36,6 +36,17 @@ fn timing_is_a_flag_and_off_unless_asked() {
     assert!(!args(&["panel.fui"]).timing);
     assert!(args(&["panel.fui", "--timing"]).timing);
     assert!(fairlightui_view::FLAGS.contains("--timing"), "and `--help` says so");
+}
+
+#[test]
+fn the_view_is_lit_unless_asked_for_the_heights() {
+    use fairlightui_gpu::View;
+    assert_eq!(args(&["panel.fui"]).view, View::Lit);
+    assert_eq!(args(&["panel.fui", "--view", "height"]).view, View::Height);
+    assert_eq!(args(&["panel.fui", "--view", "lit"]).view, View::Lit);
+    let e = try_args(&["--view", "normals"]).unwrap_err();
+    assert!(e.contains("`--view` is `lit` or `height`"), "{e}");
+    assert!(fairlightui_view::FLAGS.contains("--view"), "and `--help` says so");
 }
 
 #[test]

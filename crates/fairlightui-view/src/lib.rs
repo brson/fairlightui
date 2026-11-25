@@ -51,7 +51,7 @@ use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::geom::{Point, Rect};
-use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer, Swapchain};
+use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer, Swapchain, View};
 
 
 /// Print what `app` has to say, on stderr, because `--png` and `--dump`
@@ -164,6 +164,9 @@ pub struct Args {
     /// asks for. Without it a window follows the system, and a PNG or a
     /// dump, which has no system to ask, is dark.
     pub scheme: Option<Scheme>,
+    /// `--view lit|height`: what the scene is drawn as, in the window and in
+    /// a PNG. H switches it in the window. The sidebar is always lit.
+    pub view: View,
 }
 
 /// How much larger than its natural size a scene opens by default.
@@ -194,6 +197,7 @@ impl Default for Args {
             timing: false,
             ui_scale: inspector::DEFAULT_UI_SCALE,
             scheme: None,
+            view: View::Lit,
         }
     }
 }
@@ -262,6 +266,14 @@ impl Args {
                 }
                 "--layers" => a.layers = Some(value(&arg, &mut it)?),
                 "--rig" => a.rig = Some(value(&arg, &mut it)?),
+                "--view" => {
+                    let v = value(&arg, &mut it)?;
+                    a.view = match v.as_str() {
+                        "lit" => View::Lit,
+                        "height" => View::Height,
+                        _ => return Err(format!("`--view` is `lit` or `height`, and `{v}` is neither")),
+                    };
+                }
                 "--scheme" => {
                     let v = value(&arg, &mut it)?;
                     a.scheme = Some(Scheme::from_name(&v).ok_or_else(|| {
@@ -470,6 +482,7 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
             white_scale: 1.0,
             gamma: args.gamma,
             glyphs: &atlas,
+            view: args.view,
         };
         let img = r.render_magnified_to_image(&frame, place.size, place.magnify, w, h);
         write_png(path, &img).expect("write png");
@@ -908,6 +921,7 @@ mod window {
         fn compose(
             &mut self,
             gamma: f32,
+            view: View,
             (list, materials, glyphs): (
                 &fairlightui_core::display::DisplayList,
                 &fairlightui_core::material::MaterialTable,
@@ -942,6 +956,7 @@ mod window {
                 white_scale: self.present.white_scale,
                 gamma,
                 glyphs: atlas,
+                view,
             };
             self.renderer.render_magnified(&frame, place.size, place.magnify, &target.view, target.format);
             // The sidebar, over the top.
@@ -960,6 +975,7 @@ mod window {
                     white_scale: self.present.white_scale,
                     gamma,
                     glyphs: atlas,
+                    view: fairlightui_gpu::View::Lit,
                 };
                 let (width, height) = self.swapchain.size();
                 self.renderer.render_over(&frame, &target.view, target.format, width, height);
@@ -1603,6 +1619,15 @@ mod window {
                                 insp.tab = inspector::Tab::ALL[next];
                             }
                         }
+                        // The height view, with or without a sidebar: what the
+                        // scene is lit from, which is what to look at when a
+                        // profile is not the shape it was meant to be.
+                        Key::Character(c) if c.eq_ignore_ascii_case("h") => {
+                            self.args.view = match self.args.view {
+                                View::Lit => View::Height,
+                                View::Height => View::Lit,
+                            };
+                        }
                         Key::Character(c) => {
                             self.key(c.as_str());
                         }
@@ -1704,7 +1729,7 @@ mod window {
                     let chrome =
                         chrome_shown.as_ref().map(|(list, c, fit)| (&**list, *c, *fit, &mut self.chrome.glyphs));
                     let drawn = (&*shown, &scene.materials, &mut pane.glyphs);
-                    if !state.compose(self.args.gamma, drawn, &place, lighting, chrome, &mut self.stages) {
+                    if !state.compose(self.args.gamma, self.args.view, drawn, &place, lighting, chrome, &mut self.stages) {
                         return;
                     }
                     self.stages.frames += 1;

@@ -108,6 +108,7 @@ fn main() {
             white_scale: 1.0,
             gamma: OOTF_UNITY,
             glyphs: atlas,
+            view: fairlightui_gpu::View::Lit,
         };
         r.render(&frame, &view, format, w, h);
     };

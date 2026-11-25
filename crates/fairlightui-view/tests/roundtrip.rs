@@ -50,6 +50,7 @@ fn a_dumped_scene_renders_identically_to_the_original() {
                 white_scale: 1.0,
                 gamma: 1.0,
                 glyphs: &Default::default(),
+                view: fairlightui_gpu::View::Lit,
             },
             W,
             H,

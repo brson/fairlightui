@@ -86,6 +86,7 @@ fn main() {
             white_scale: 1.0,
             gamma: 1.0,
             glyphs: &empty,
+            view: fairlightui_gpu::View::Lit,
         };
         for _ in 0..5 {
             r.render(&frame, &target, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);

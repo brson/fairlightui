@@ -64,6 +64,7 @@ fn offscreen_at(w: u32, h: u32) -> Image {
         white_scale: 1.0,
         gamma: 1.0,
         glyphs: &atlas,
+        view: fairlightui_gpu::View::Lit,
     };
     renderer.render_to_image(&frame, w, h)
 }

@@ -929,6 +929,7 @@ first: never open a window there.
 | `--scheme light`, `--scheme dark` | rather than what the window system asks; a PNG or dump is dark without it |
 | `--rig K=V,...` | rig fields by their `lighting` names: `key_elevation=12deg,key_color=#ffe0c0` |
 | `--layers MASK` | the six shading switches, one character each, `0` for off, in the order KEY AMB SPEC RELIEF AO BLOOM: `100000` is the key alone |
+| `--view height` | the elevation field instead of the picture; see below |
 | `--sdr` | present in SDR even where the display offers headroom |
 | `--gamma N` | scene-to-display exponent; 1.0 changes nothing, above deepens, below lifts |
 | `--inspector`, `--no-inspector` | with the sidebar (the default), or without it, the scene rescaled to the window |
@@ -958,6 +959,20 @@ it stays legible with the scene's switched off.
 | `S` | hide the sidebar |
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
+| `H` | the height view on and off |
+
+**The height view** (`H`, or `--view height`) draws the elevation field the
+scene is lit from instead of the picture: a ramp from deep blue at the
+frame's lowest through green to cream at its highest, with a faint contour
+every half pixel of height and a strong one every two. It is the view to
+reach for when a profile is not the shape you meant. Contours bunch where a
+surface is steep and spread where it is gentle, a mitre is contours meeting
+in a corner, and a plateau on a whole pixel of height is outlined. It is
+what the elevation channel holds, so a textured material's relief is in it,
+text sits at its own height (usually that of what it is on, so it vanishes),
+and an outline is a pixel's ramp to what is behind it. The sidebar stays
+lit. With `--png` it writes the view; `Renderer::heights` reads the same
+field back as numbers, which is what a test should assert on.
 | `Tab` | next sidebar page |
 | ctrl-wheel, middle-drag | zoom, pan |
 
