@@ -483,7 +483,7 @@ interprets. These are all of them:
 
 | property | forms |
 | --- | --- |
-| `profile` | `flat`, `dome`, `dome(angle)`, `bevel(width)`, `groove(width)`, `cylinder(axis)`, `cylinder(axis, angle)`, with the axis `horizontal` or `vertical` |
+| `profile` | `flat`, `dome`, `dome(angle)`, `bevel(width)`, `groove(width)`, `cylinder(axis)`, `cylinder(axis, angle)`, with the axis `horizontal` or `vertical`, and `edge` of one side or four |
 | `travel` | `vertical(distance)`, `horizontal(distance)`, the distance a length or `own` |
 | `transition` | `none`, `spring(time)`, `spring(time, bounce)` |
 | a finish's `albedo` | a colour, or `linear(angle, from, to)` |
@@ -1267,6 +1267,7 @@ is at the end of the [progress log](fairlightui-progress.md).
 | `swatches/controls.fui` | the buttons and switches under a rig and theme written out in full |
 | `swatches/elevation.fui` | one plate raised and sunk by 2 to 8 pixels |
 | `swatches/cylinders.fui` | the cylinder profile on both axes, every kind of corner, a range of rim angles |
+| `swatches/edges.fui` | the edge profile: its shapes, meeting angles, an edge per side, every kind of corner, sunk |
 | `swatches/motion.fui` | `transition` on everything it moves, flipping itself while AUTO is on |
 | `swatches/appear.fui` | `appear` in tabs, a disclosure, notifications, a keyed list, a dialog, a tooltip |
 | `crates/fairlightui-lang/examples/swatches.fui` | materials and relief, no model; the file to copy when tuning a look |

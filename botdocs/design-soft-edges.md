@@ -1,11 +1,15 @@
 # Soft edges: a profile made of per-side S-curves
 
-A design note, not yet implemented. It started from a missing feature, a
-concave curve rising out of the surface below, and grew into a model that
-takes in `dome`, `bevel` and most of `cylinder`.
+A design note. It started from a missing feature, a concave curve rising out
+of the surface below, and grew into a model that takes in `dome`, `bevel` and
+most of `cylinder`.
 
-**Status.** Nothing is built. The model below hangs together; the open
-questions at the end are the decisions still to make before writing code.
+**Status.** Built as `profile = edge(...)`, beside the other profiles rather
+than replacing them, while it is tried out. What was decided is under
+[Decisions](#decisions); the authoring guide's "An edge" is how to write one,
+and `swatches/edges.fui` is the sheet. `dome`, `dome(angle)` and `bevel(w)`
+written as edges draw pixel-identical pictures
+(`an_edge_profile_draws_the_dome_and_the_bevel_it_generalises`).
 
 ## The problem
 
@@ -68,10 +72,10 @@ A zero foot means no cove, and `b` is then 0.
 
 ### Units
 
-Widths and heights each take `px` or `%`. A width's percentage is of the
-side's reference extent (see the open questions); a height's is of the rise,
+Widths and heights each take `px` or `pct`. A width's percentage is of the
+side's own half-extent (see the decisions); a height's is of the rise,
 so a change of `elevation` keeps the proportions. Mixing is fine: a `2px` foot
-under a `100%` top is a dome with a crisp fillet.
+under a `100pct` top is a dome with a crisp fillet.
 
 Where `a + c` exceeds the extent, both scale down to fit it, rather than being
 an error, because one profile lands on nodes of many sizes.
@@ -131,9 +135,15 @@ The border band rides the same surface, as it does today.
 
 Four sides of four numbers each will not fit the rect instance, which is at
 the varying limit (`profile_kind` in `fairlightui-gpu/src/lib.rs` hands the
-shader one number). Profiles move to a uniform table of the frame's distinct
-edges, as `layers` holds coats and sheens, and the instance carries an index
-in the lane the parameter uses now.
+shader one number). The note proposed a uniform table, as `layers` holds
+coats and sheens. What was built instead puts each edge profile's four sides
+in the curve texture, after a series' columns, one texel a side, and the
+instance carries the index of the first in the lane the parameter uses:
+`profile_lanes` in `fairlightui-gpu/src/lib.rs`. The texture already grows
+with the frame and the rect shader already reads it, so there is no capacity
+to run out of. The sides are resolved to pixels there, against the rect and
+the rise, by `Edge::shape` in `fairlightui-core/src/relief.rs`; the shader is
+`edge_profile` and `edge_height`.
 
 Per fragment: up to four power curves and a corner blend, small next to the
 deferred lighting. Normals come from the height buffer, so lighting needs no
@@ -141,24 +151,34 @@ change.
 
 The scene file's format version goes up.
 
+## Decisions
+
+- **The name is `edge`**, and a side is a record:
+  `{ cove = 4px, round = 6px, meet = 40pct, angle = 50deg }`. `cove`, `round`
+  and `meet` are required, `angle` optional. A record rather than positional
+  arguments because two of the four are lengths, and a swap would go unseen.
+- **One side or four**, top, right, bottom, left; `none` is a cliff. Two or
+  three is an error.
+- **A width's `pct` is of the side's own half-extent**: half the height for
+  top and bottom, half the width for left and right. So a `100pct` dome on a
+  rect that is not square is a pillow, not a hip roof.
+- **Widths too wide for the half-extent are scaled to fit**, and a `meet` in
+  pixels past the rise is the rise.
+- **A cove of zero must meet at zero**: anything else is an error, since
+  there is nothing to rise to it.
+- **No flares**: every edge is inside the node's box.
+- **`cylinder` and the rest stay as they are** while this is tried. A
+  cylinder on a rounded box keeps `lathe`.
+
 ## Open questions
 
-- **What a width's `%` is of.** Each side's own half-extent is natural: left
-  and right against half the width, top and bottom against half the height.
-  But then a `100%` dome on a non-square rect is a pillow rather than today's
-  hip roof with a ridge. Keeping the hip roof means `%` against the shorter
-  half-extent, as the dome measures now.
-- **Naming.** With the plateau the common case, `dome` is the wrong name for
-  the general form. Something like `edge(...)` or `soft(...)`, with `dome`,
-  `bevel` and `cylinder` as shorthands.
-- **Defaults for a partial spec.** One candidate: a single length is a
-  symmetric S, foot and top half of it each, meeting at 50%, vertical -- the
-  smooth counterpart of `bevel` of the same width.
-- **Syntax.** A sketch, following `radius`:
-  `edge = (soft(4px), none, soft(4px), none)`, one value meaning all four, and
-  `soft(foot, top, meet, angle)` filling in from the defaults.
-- **`cylinder` on rounded boxes.** Keep `lathe`, or let cylinders become
-  two-sided edges and accept that their caps change.
-- **Flares past the box.** Every edge here stays inside the node's box. A
-  fillet that spreads out onto the parent would need a larger quad, and a
-  decision about hit testing; left for later.
+- **Rounded plateau corners.** Where an edge is wider than the corner's
+  radius, the plateau's corners mitre, as a bevel's do, because inward
+  distance past the radius has square corners. A plateau with round corners
+  of its own would need the distance measured from a corner of a larger
+  radius, which neither the dome nor the bevel has needed.
+- **Replacing the old profiles.** The dome and the bevel are exact; the
+  cylinder on square corners is two opposite sides. What would be lost is
+  `lathe`'s narrowing caps.
+- **Flares past the box**, if they are ever wanted: a larger quad, a height
+  write that does not carve neighbours, and whose finish the flare is.

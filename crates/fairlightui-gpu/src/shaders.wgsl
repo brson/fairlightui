@@ -412,6 +412,92 @@ fn lathe(along: f32, across: f32, half_along: f32, half_across: f32, lo: f32, hi
     return sqrt(max(radius * radius - off * off, 0.0)) / span;
 }
 
+// The height of one side of an edge profile, as a fraction of the rise, `s`
+// pixels in from that side.
+//
+// `e` is the side's `EdgeShape`: the cove's width and the round's in pixels,
+// the height they meet at as a fraction of the rise, and the tangent of the
+// slope they meet at, zero for vertical. A side with no edge is all zeros and
+// is the plateau everywhere inside it. `rise` is the shape's, in pixels and
+// positive, which an angle's exponents are solved against.
+//
+// The cove is `meet * u^m` across its width and the round `1 - (1 - meet) *
+// v^n` across its own, `v` running from 1 where they meet to 0 at the
+// plateau, so each leaves its end flat. Their slopes where they meet are
+// `m * meet * rise / cove` and `n * (1 - meet) * rise / round`, and setting
+// both to the tangent is what solves `m` and `n`; `EdgeShape` has already
+// raised the tangent so that neither is below 1. Vertical is the two
+// quarter-ellipses.
+fn edge_height(e: vec4<f32>, s: f32, rise: f32) -> f32 {
+    let cove = e.x;
+    let round = e.y;
+    let meet = e.z;
+    let tan_meet = e.w;
+    if (s >= cove + round) {
+        return 1.0;
+    }
+    if (s <= 0.0) {
+        return 0.0;
+    }
+    if (s < cove) {
+        if (meet <= 0.0) {
+            return 0.0;
+        }
+        let u = s / cove;
+        if (tan_meet == 0.0) {
+            return meet * (1.0 - sqrt(max(1.0 - u * u, 0.0)));
+        }
+        let m = tan_meet * cove / max(meet * rise, 1e-6);
+        return meet * pow(u, m);
+    }
+    if (meet >= 1.0) {
+        return 1.0;
+    }
+    let v = 1.0 - (s - cove) / round;
+    if (tan_meet == 0.0) {
+        return meet + (1.0 - meet) * sqrt(max(1.0 - v * v, 0.0));
+    }
+    let n = tan_meet * round / max((1.0 - meet) * rise, 1e-6);
+    return 1.0 - (1.0 - meet) * pow(v, n);
+}
+
+// The height of an edge profile, as a fraction of the rise, at `p` from the
+// rect's centre. The four sides are at `first` in the curve texture, top,
+// right, bottom, left.
+//
+// A point is as high as the lowest side allows. Within a rounded corner's
+// square -- where the outline is the arc -- the corner's two sides are also
+// measured in from the arc, and their heights blended by the angle around its
+// centre: all the one side's where the arc meets that side, all the other's
+// where it meets the other. There the arc distance is the straight one, so
+// the blend joins the sides without a step, and the smoothstep makes its slope
+// vanish at both ends, so without a crease. Every distance from a straight
+// side is at least the arc's, so where the sides match this is the height of
+// the rounded rect's own inward distance, which is what the dome shapes on.
+fn edge_profile(first: u32, p: vec2<f32>, half: vec2<f32>, radius: vec4<f32>, rise: f32) -> f32 {
+    let top = fetch_segment(first);
+    let right = fetch_segment(first + 1u);
+    let bottom = fetch_segment(first + 2u);
+    let left = fetch_segment(first + 3u);
+    var h = min(
+        min(edge_height(top, half.y + p.y, rise), edge_height(right, half.x - p.x, rise)),
+        min(edge_height(bottom, half.y - p.y, rise), edge_height(left, half.x + p.x, rise)),
+    );
+    let on_right = p.x > 0.0;
+    let on_bottom = p.y > 0.0;
+    var r = select(radius.w, radius.z, on_right);
+    r = select(select(radius.x, radius.y, on_right), r, on_bottom);
+    let q = abs(p) - half + r;
+    if (r > 0.0 && q.x > 0.0 && q.y > 0.0) {
+        let across = select(left, right, on_right);
+        let along = select(top, bottom, on_bottom);
+        let s = r - length(q);
+        let w = smoothstep(0.0, 1.0, atan2(q.y, q.x) / (0.5 * PI));
+        h = min(h, mix(edge_height(across, s, rise), edge_height(along, s, rise), w));
+    }
+    return h;
+}
+
 struct RectTargets {
     @location(0) albedo: vec4<f32>,
     // R elevation, G roughness, B dim, A coverage.
@@ -759,6 +845,10 @@ fn rect_fs(in: RectOut) -> RectTargets {
             elevation = plane + rise * lathe(p.y, p.x, half.y, half.x,
                 select(r.x, r.w, bottom), select(r.y, r.z, bottom), tan_rim, rise);
         }
+    } else if (kind == 7u) {
+        // Edge: a shaped edge per side around a plateau. The parameter is
+        // where the sides are in the curve texture.
+        elevation = plane + rise * edge_profile(u32(in.misc.x + 0.5), p, half, in.radius, abs(rise));
     }
 
     // The texture is anchored at the rect's corner, so it moves with the

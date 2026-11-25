@@ -538,6 +538,12 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
                 ("groove", &[(Want::Length, "a profile's width")]),
                 ("dome", &[(Want::Angle, "a dome's rim")]),
                 ("cylinder", &[(Want::OneOf(&["horizontal", "vertical"]), "a cylinder's axis"), (Want::Angle, "a cylinder's rim")]),
+                ("edge", &[
+                    (Want::Edge, "a side of an edge"),
+                    (Want::Edge, "a side of an edge"),
+                    (Want::Edge, "a side of an edge"),
+                    (Want::Edge, "a side of an edge"),
+                ]),
             ], out);
         }
         (ExprKind::Call(tag, args), Want::Motion) if !FUNCTIONS.contains(&tag.as_str()) => {
@@ -563,12 +569,9 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         (ExprKind::Name(n), Want::Profile) if scope.get(n).is_none() => {
             if n != "flat" && n != "dome" {
                 out.push(
-                    Diag::new(
-                        e.span,
-                        format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
-                    )
+                    Diag::new(e.span, profile_forms(name))
                         .about("not a profile")
-                        .did_you_mean(n, ["flat", "dome", "bevel", "groove", "cylinder"]),
+                        .did_you_mean(n, ["flat", "dome", "bevel", "groove", "cylinder", "edge"]),
                 );
             }
         }
@@ -640,10 +643,18 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 /// How a property's call forms read in a message.
 fn forms(name: &str, tags: &[(&str, &[(Want, &str)])]) -> String {
     match tags.first().map(|(t, _)| *t) {
-        Some("bevel") => format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
+        Some("bevel") => profile_forms(name),
         Some("spring") => motion_forms(name),
         _ => format!("`{name}` is vertical(d) or horizontal(d)"),
     }
+}
+
+/// The sentence for a `profile` that is none of its forms, shared with the
+/// reader so the two count as one complaint.
+pub fn profile_forms(name: &str) -> String {
+    format!(
+        "`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis), cylinder(axis, angle), edge(side) or edge(top, right, bottom, left)"
+    )
 }
 
 /// The sentence for a `transition` that is none of its forms, shared with
@@ -802,6 +813,11 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             // shape, and the reader checks the value when it has one.
             Ty::Str => Ok(()),
             _ => no("a name"),
+        },
+        Want::Edge => match ty {
+            Ty::Record(_) => Ok(()),
+            Ty::Ident(n) if n == "none" => Ok(()),
+            _ => no("a record or `none`"),
         },
         Want::Profile | Want::Travel | Want::Grain | Want::Motion => match ty {
             Ty::Ident(_) | Ty::Tagged(..) => Ok(()),
@@ -1330,7 +1346,7 @@ mod tests {
         let out = one("scene { size = (10px, 10px)\n  stack { profile = bevel(2) } }\n");
         assert!(out.contains("is a length"), "{out}");
         let out = one("scene { size = (10px, 10px)\n  stack { profile = chamfer(2px) } }\n");
-        assert!(out.contains("is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"), "{out}");
+        assert!(out.contains("is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis), cylinder(axis, angle), edge(side) or edge(top, right, bottom, left)"), "{out}");
         // `chamfer` is five edits from `bevel`, so nothing is suggested --
         // guessing there would be worse than silence.
         assert!(!out.contains("did you mean"), "{out}");

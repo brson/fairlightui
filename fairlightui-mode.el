@@ -75,7 +75,7 @@ has none must not, so a suffix is worth seeing.")
 
 (defconst fairlightui-value-names
   '(;; profile
-    "flat" "dome" "bevel" "groove" "cylinder"
+    "flat" "dome" "bevel" "groove" "cylinder" "edge"
     ;; travel, and the extent that only layout knows
     "vertical" "horizontal" "own"
     ;; grain

@@ -1315,6 +1315,105 @@ fn a_cylinders_rim_angle_is_the_one_it_was_given() {
     });
 }
 
+/// A 48px square at (8, 8) with the given corner radius and profile, rising
+/// `elevation`.
+fn shaped(radius: f32, elevation: f32, profile: Profile) -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(
+            Node::rounded(Style::stack().at(8.0, 8.0).size(48.0, 48.0), Color::hex(0x707070), radius)
+                .relief(Relief { elevation, profile, ..Relief::FLAT }),
+        );
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+/// The largest difference of any channel of any pixel between two images.
+fn worst(a: &Image, b: &Image) -> i32 {
+    let mut most = 0;
+    for y in 0..H {
+        for x in 0..W {
+            most = most.max(diff(a.pixel(x, y), b.pixel(x, y)));
+        }
+    }
+    most
+}
+
+fn edge(cove: Measure, round: Measure, meet: Measure, angle: Option<f32>) -> Option<Edge> {
+    Some(Edge { cove, round, meet, angle })
+}
+
+/// An edge profile with no cove and a round to the centre is the dome, with or
+/// without a rim angle, and one whose two halves are one straight line is the
+/// bevel: the same heights, so the same picture.
+#[test]
+fn an_edge_profile_draws_the_dome_and_the_bevel_it_generalises() {
+    gpu_test!(r, {
+        let mut same = |radius: f32, old: Profile, new: Option<Edge>, what: &str| {
+            let a = shot(&mut r, &shaped(radius, 5.0, old), OutputTransform::Sdr);
+            let b = shot(&mut r, &shaped(radius, 5.0, Profile::Edge([new; 4])), OutputTransform::Sdr);
+            let d = worst(&a, &b);
+            assert!(d <= 1, "{what} at radius {radius}: {d} apart");
+        };
+        let dome = edge(Measure::Px(0.0), Measure::Pct(1.0), Measure::Pct(0.0), None);
+        for radius in [24.0, 8.0, 0.0] {
+            same(radius, Profile::Dome(None), dome, "the dome");
+        }
+        let a = 30f32.to_radians();
+        let capped = edge(Measure::Px(0.0), Measure::Pct(1.0), Measure::Pct(0.0), Some(a));
+        same(24.0, Profile::Dome(Some(a)), capped, "the capped dome");
+        // An angle shallower than the line is met with the line.
+        let ramp = edge(Measure::Px(3.0), Measure::Px(3.0), Measure::Pct(0.5), Some(1f32.to_radians()));
+        for radius in [8.0, 0.0] {
+            same(radius, Profile::Bevel(6.0), ramp, "the bevel");
+        }
+    });
+}
+
+/// A cove leaves the plane flat, where a round with no cove leaves it with
+/// a wall: on the side turned from the key, the foot of a coved edge is lit
+/// much as the plateau is, and a pillow's is dark.
+#[test]
+fn a_cove_leaves_the_plane_flat() {
+    gpu_test!(r, {
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        let coved = edge(Measure::Px(8.0), Measure::Px(4.0), Measure::Pct(0.5), None);
+        let pillow = edge(Measure::Px(0.0), Measure::Px(12.0), Measure::Pct(0.0), None);
+        let coved = shot(&mut r, &shaped(0.0, 6.0, Profile::Edge([coved; 4])), OutputTransform::Sdr);
+        let pillow = shot(&mut r, &shaped(0.0, 6.0, Profile::Edge([pillow; 4])), OutputTransform::Sdr);
+        let top = lum(&coved, 32, 32);
+        let (foot, wall) = (lum(&coved, 32, 54), lum(&pillow, 32, 54));
+        assert!(foot > wall + 30, "a cove's foot should catch more light than a wall: cove {foot}, pillow {wall}");
+        assert!((foot - top).abs() < (wall - top).abs() / 2, "and be nearer the plateau's: cove {foot}, pillow {wall}, top {top}");
+    });
+}
+
+/// A side with no edge is the plateau run straight to it, so an edge on the
+/// top and the bottom only, in a square-cornered box, is the same all along x.
+#[test]
+fn an_edge_on_two_sides_only_is_the_same_along_the_other_axis() {
+    gpu_test!(r, {
+        let lum = |img: &Image, x: u32, y: u32| {
+            let p = img.pixel(x, y);
+            p[0] as i32 + p[1] as i32 + p[2] as i32
+        };
+        let e = edge(Measure::Px(4.0), Measure::Px(6.0), Measure::Pct(0.4), Some(50f32.to_radians()));
+        let img = shot(&mut r, &shaped(0.0, 6.0, Profile::Edge([e, None, e, None])), OutputTransform::Sdr);
+        for y in [9, 11, 14, 32, 50, 53, 55] {
+            let row: Vec<i32> = (12..52).step_by(4).map(|x| lum(&img, x, y)).collect();
+            let spread = row.iter().max().unwrap() - row.iter().min().unwrap();
+            assert!(spread <= 3, "a two-sided edge should not vary along x at y={y}: {row:?}");
+        }
+        let slope = lum(&img, 32, 54) - lum(&img, 32, 10);
+        assert!(slope < -20, "the key is above, so the top edge should be the bright one: {slope}");
+    });
+}
+
 /// Two surfaces at the same height are one surface, whatever their profiles.
 ///
 /// A bevel whose own relief is zero is not a bevel at all, and used to ramp

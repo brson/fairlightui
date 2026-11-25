@@ -201,8 +201,12 @@ pub enum Want {
     /// A name from a closed set.
     OneOf(&'static [&'static str]),
     /// `flat`, `dome`, `dome(angle)`, `bevel(len)`, `groove(len)`,
-    /// `cylinder(horizontal | vertical)` or `cylinder(horizontal | vertical, angle)`.
+    /// `cylinder(horizontal | vertical)`, `cylinder(horizontal | vertical, angle)`,
+    /// or `edge` of one side or four.
     Profile,
+    /// One side of an `edge` profile: `none`, or a record of `cove`, `round`,
+    /// `meet` and `angle`.
+    Edge,
     /// `vertical(len | own)` or `horizontal(len | own)`.
     Travel,
     /// A list of anything; what of is the element's business.
@@ -713,6 +717,7 @@ mod tests {
             Want::Ident => "thing",
             Want::OneOf(names) => names[0],
             Want::Profile => "dome",
+            Want::Edge => "none",
             Want::Travel => "vertical(20px)",
             Want::List => "[0.5]",
             Want::Slot | Want::Refused(_) => "model.x",

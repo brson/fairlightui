@@ -36,6 +36,7 @@ written as though saved beside `uilib/`, and each passes `--check`.
 - [5. Relief](#5-relief)
   - [A dome's rim](#a-domes-rim)
   - [A cylinder](#a-cylinder)
+  - [An edge](#an-edge)
 - [6. The lighting rig](#6-the-lighting-rig)
 - [7. The prelude, and changing it](#7-the-prelude-and-changing-it)
 - [8. Motion](#8-motion)
@@ -604,6 +605,7 @@ closed:
 | `groove(width)` | a bevel inverted: the slope goes the other way |
 | `cylinder(horizontal)`, `cylinder(vertical)` | a half-cylinder along that axis |
 | `cylinder(axis, angle)` | the same with the rim at `angle` |
+| `edge(side)`, `edge(top, right, bottom, left)` | a plateau with a shaped edge per side |
 
 The house elevations, as `uilib/` uses them:
 
@@ -683,6 +685,60 @@ scene {
 
 `swatches/cylinders.fui` has every kind of corner and a range of rim angles;
 `swatches/elevation.fui` one plate raised and sunk by 2 to 8 pixels.
+
+### An edge
+
+`edge` is a flat plateau with a shaped edge round it, and each edge is two
+curves: a concave **cove** that leaves the plane flat, as if the shape were
+moulded out of what it sits on, then a convex **round** that arrives at the
+plateau flat. An edge is a record of how wide each is and how high they meet:
+
+```fui
+scene {
+  size = (230px, 60px)
+  finish = theme.bg_panel
+  row {
+    pin = 10px; gap = 10px; align = center
+    stack { size = (60px, 40px); radius = 6px; elevation = 6px; finish = theme.knob_surface
+            profile = edge({ cove = 4px, round = 6px, meet = 40pct }) }
+    stack { size = (60px, 40px); radius = 6px; elevation = 6px; finish = theme.knob_surface
+            profile = edge({ cove = 4px, round = 6px, meet = 40pct, angle = 50deg }) }
+    stack { size = (60px, 40px); elevation = 6px; finish = theme.knob_surface
+            profile = edge({ cove = 3px, round = 5px, meet = 50pct }, none, { cove = 3px, round = 5px, meet = 50pct }, none) }
+  }
+}
+```
+
+| field | is | `pct` is of |
+| --- | --- | --- |
+| `cove` | the concave foot's width | half the node's extent across that side |
+| `round` | the convex top's width, from where the cove ends | the same |
+| `meet` | the height the two meet at, above the plane | the rise |
+| `angle` | the slope they meet at; leave it out for vertical | |
+
+The curvature is not a field: each half is solved so it leaves its end flat
+and meets the other at `angle`. Without an angle both are quarter-ellipses
+meeting in a short wall. An angle shallower than either half's straight line
+cannot be met without a cusp and gets that line, so a cove and a round of the
+same width meeting halfway at a shallow angle is a bevel. With no cove and a
+round of `100pct`, an edge reaches the centre from every side and is a dome --
+on a box that is not square, a pillow rather than a ridge.
+
+One record is every side. Four are top, right, bottom and left, and a side of
+`none` drops straight from the plateau: an edge on two opposite sides is a
+rod, on one side a wedge. A point is as high as the lowest side allows, so
+two edges meet at a square corner in a mitre, and around a rounded corner one
+side's edge turns into the other's. An edge wider than the corner's radius
+still mitres inside it, as a bevel does.
+
+Widths that add up to more than half the node are scaled down to fit, so one
+edge can be shared by nodes of every size. A negative `elevation` sinks the
+same shape into a well with a rolled lip and a coved floor.
+
+`edge` is new beside the other profiles and may in time replace them;
+`swatches/edges.fui` has its shapes, meeting angles, edges per side and
+corners, raised and sunk. See [soft edges](design-soft-edges.md) for the
+design.
 
 ---
 

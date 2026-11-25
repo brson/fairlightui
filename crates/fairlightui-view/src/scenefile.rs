@@ -69,7 +69,9 @@ pub const MAGIC: [u8; 5] = *b"FLUI\x00";
 /// 16: every drawing command carries its `Entry`, how it comes and goes.
 ///
 /// 17: a scene no longer carries its viewport beside its display list's.
-pub const VERSION: u16 = 17;
+///
+/// 18: `Profile::Edge`, a plateau with a shaped edge on each side.
+pub const VERSION: u16 = 18;
 
 /// Why a scene could not be read or written.
 #[derive(Debug)]

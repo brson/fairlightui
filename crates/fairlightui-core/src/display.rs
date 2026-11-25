@@ -42,7 +42,7 @@ use crate::motion::{Appear, Entry, Motion};
 use crate::node::{Border, Column, Id, Key, Node, NodeId, Paint, PathCmd, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
-use crate::relief::{Axis, Profile, Relief};
+use crate::relief::{Axis, Edge, Measure, Profile, Relief};
 use crate::text::{Face, TextSpec};
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -580,9 +580,33 @@ fn phys_str(p: &Physical) -> String {
                 let _ = write!(s, ",{}deg", f(a.to_degrees()));
             }
         }
+        Profile::Edge(sides) => {
+            s.push_str(" edge=");
+            if sides.iter().all(|e| *e == sides[0]) {
+                s.push_str(&edge_str(&sides[0]));
+            } else {
+                let all: Vec<String> = sides.iter().map(edge_str).collect();
+                let _ = write!(s, "({})", all.join(","));
+            }
+        }
     }
     if p.dim != 1.0 {
         let _ = write!(s, " dim={}", f(p.dim));
+    }
+    s
+}
+
+/// One side of an edge profile as `cove/round/meet`, an angle after it if
+/// there is one, or `none`.
+fn edge_str(e: &Option<Edge>) -> String {
+    let Some(e) = e else { return "none".to_string() };
+    let m = |v: Measure| match v {
+        Measure::Px(v) => f(v),
+        Measure::Pct(v) => format!("{}%", f(v * 100.0)),
+    };
+    let mut s = format!("{}/{}/{}", m(e.cove), m(e.round), m(e.meet));
+    if let Some(a) = e.angle {
+        let _ = write!(s, "/{}deg", f(a.to_degrees()));
     }
     s
 }

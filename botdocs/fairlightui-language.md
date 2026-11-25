@@ -468,14 +468,16 @@ Two lengths in an edge quantity are `(horizontal, vertical)`; four are
 | `radius` | one `px` length, or four: top left, top right, bottom right, bottom left | `0px` |
 | `border` | a width and a finish, `(1px, theme.bg_inset)` | none |
 | `elevation` | a `px` length, positive raised, negative sunk | `0px` |
-| `profile` | `flat`, `dome`, `dome(angle)`, `bevel(w)`, `groove(w)`, `cylinder(axis)`, `cylinder(axis, angle)` | `flat` |
+| `profile` | `flat`, `dome`, `dome(angle)`, `bevel(w)`, `groove(w)`, `cylinder(axis)`, `cylinder(axis, angle)`, `edge(side)`, `edge(top, right, bottom, left)` | `flat` |
 | `dim` | a bare number, multiplying down the tree | `1` |
 | `seed` | a whole number: which variant of a textured material | where the element is written |
 
 A box with neither `finish` nor `border` paints nothing. Sign lives on
 `elevation`, not on the profile: a bevel with a negative elevation is a
 recess. A profile's width is a `px` length; a rim angle is between 0 and 90
-degrees exclusive; a cylinder's axis is `horizontal` or `vertical`. `dim`
+degrees exclusive; a cylinder's axis is `horizontal` or `vertical`. A side
+of an `edge` is `none` or a record of `cove`, `round` and `meet`, each `px` or
+`pct`, and optionally `angle`; see the authoring guide. `dim`
 turns a subtree down, diffuse, specular and emission together: greying out is
 `dim = 0.4`, never a paler colour. Two elements given one `seed` match;
 without one, every element is seeded by where it is written, so two plates of

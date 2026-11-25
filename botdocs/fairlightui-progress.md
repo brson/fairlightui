@@ -94,7 +94,7 @@ taffy's slotmap; `serde` is a feature, used by the viewer's scene file.
 
 Outside the crates: `uilib/` holds the prelude (materials, theme roles per
 scheme, the rig) and twelve controls as components; `swatches/` holds
-review sheets (`appear`, `controls`, `cylinders`, `elevation`, `library`,
+review sheets (`appear`, `controls`, `cylinders`, `edges`, `elevation`, `library`,
 `motion`); `fairlightui-mode.el` is the Emacs mode, tested by `just
 test-mode`.
 
@@ -120,7 +120,9 @@ targets and bind groups are pooled by size. Details are in
   paint draws nothing, emission included.
 - **Relief:** `flat`, `bevel`, `groove`, `dome` (optionally with a rim
   angle) and `cylinder` (horizontal or vertical, optionally with a rim angle;
-  a pill is a capsule). Profiles ramp from the parent's plane. Subtree `dim`
+  a pill is a capsule), and `edge`, a plateau with a cove-and-round edge per
+  side, which draws the dome and the bevel exactly and may replace them.
+  Profiles ramp from the parent's plane. Subtree `dim`
   scales radiance, not paint.
 - **Shading:** a key light with a size and a colour (`key_color`, hue only),
   flat ambient diffuse, an analytic studio reflected by every material, GGX

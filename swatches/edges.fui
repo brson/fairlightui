@@ -1,0 +1,213 @@
+// Edges: a plateau with a shaped edge on each side, a concave cove rising out
+// of the plane and a convex round up to the top.
+//
+// Nothing here reads the theme. Every surface is from the palette below, and
+// every field of the rig is written out, so the picture moves only when this
+// file does.
+
+lighting {
+  key_azimuth = -30deg
+  key_elevation = 30deg
+  key_intensity = 0.8
+  key_softness = 30deg
+  shadow_strength = 0.4
+  ambient = 0.3
+  exposure = 1.0
+  specular = 1.0
+  relief = 1.0
+  ao_strength = 1.4
+  ao_radius = 5.0px
+  bloom_strength = 0.11
+  bloom_threshold = 1.0
+  bloom_radius = 16px
+}
+
+materials {
+  backdrop_material = { roughness = 0.75, metallic = 0, specular = 0.5 }
+  slab_material = { roughness = 0.35, metallic = 0, specular = 0.5 }
+  ink_material = { roughness = 0.5, metallic = 0, specular = 0.5 }
+}
+
+palette {
+  backdrop = { albedo = #cccccc, material = backdrop_material }
+  slab_high = { albedo = #eeeeee, material = slab_material }
+  slab_low = { albedo = #aaaaaa, material = slab_material }
+  ink = { albedo = #666666, material = ink_material }
+}
+
+// Change these to restyle every slab.
+let rise = 8px
+let wide = 64px
+let tall = 40px
+
+// The edges the sheet is made of.
+let ogee = { cove = 4px, round = 6px, meet = 40pct }
+let fillet = { cove = 3px, round = 2px, meet = 70pct }
+let pillow = { cove = 0px, round = 10px, meet = 0pct }
+let flare = { cove = 10px, round = 3px, meet = 70pct }
+let dome = { cove = 0px, round = 100pct, meet = 0pct }
+
+scene {
+  size = (420px, 520px)
+  finish = backdrop
+
+  column {
+    pin = 20px; gap = 12px
+
+    // One edge on all four sides. A round with no cove is a pillow; a cove
+    // with a short round is a fillet under a crisp top; `dome` reaches the
+    // centre from every side, so on a rect that is not square it is a pillow
+    // that never flattens.
+    text { content = "SHAPES"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise; profile = edge(ogee) }
+        text { content = "OGEE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise; profile = edge(fillet) }
+        text { content = "FILLET"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise; profile = edge(pillow) }
+        text { content = "PILLOW"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise; profile = edge(flare) }
+        text { content = "FLARE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (tall, tall); radius = 20px; finish = slab_high; elevation = rise; profile = edge(dome) }
+        text { content = "DOME"; size = 6px; finish = ink }
+      }
+    }
+
+    // The ogee's halves meeting at a range of angles. Below the steeper of
+    // the two halves' straight lines an angle cannot be met without a cusp,
+    // and is met with that line.
+    text { content = "MEET ANGLE"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      for a in [0, 80, 60, 45, 20] {
+        column {
+          gap = 6px; align = center
+          if a == 0 {
+            stack { size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise; profile = edge(ogee) }
+            text { content = "WALL"; size = 6px; finish = ink }
+          } else {
+            stack {
+              size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise
+              profile = edge({ cove = 4px, round = 6px, meet = 40pct, angle = a * 1deg })
+            }
+            text { content = format(a, "DEG"); size = 6px; finish = ink }
+          }
+        }
+      }
+    }
+
+    // A side of `none` drops straight to the plane. Two opposite sides are a
+    // cylinder with a plateau; one is a wedge; different edges turn into
+    // each other around a rounded corner.
+    text { content = "PER SIDE"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); finish = slab_high; elevation = rise; profile = edge(ogee, none, ogee, none) }
+        text { content = "ROD"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack {
+          size = (wide, tall); finish = slab_high; elevation = rise
+          profile = edge(none, none, none, { cove = 20px, round = 30px, meet = 50pct, angle = 15deg })
+        }
+        text { content = "WEDGE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 4px; finish = slab_high; elevation = rise; profile = edge(fillet, fillet, flare, fillet) }
+        text { content = "KEY"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 14px; finish = slab_high; elevation = rise; profile = edge(fillet, pillow, flare, ogee) }
+        text { content = "MIXED"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 14px; finish = slab_high; elevation = rise; profile = edge(ogee, none, ogee, none) }
+        text { content = "ROUND ROD"; size = 6px; finish = ink }
+      }
+    }
+
+    // One edge on every kind of corner.
+    text { content = "CORNERS"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); finish = slab_high; elevation = rise; profile = edge(ogee) }
+        text { content = "SQUARE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 4px; finish = slab_high; elevation = rise; profile = edge(ogee) }
+        text { content = "4PX"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 12px; finish = slab_high; elevation = rise; profile = edge(ogee) }
+        text { content = "12PX"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 20px; finish = slab_high; elevation = rise; profile = edge(ogee) }
+        text { content = "CAPSULE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = (20px, 2px, 20px, 2px); finish = slab_high; elevation = rise; profile = edge(ogee) }
+        text { content = "UNEVEN"; size = 6px; finish = ink }
+      }
+    }
+
+    // A negative elevation sinks the same shapes: a well whose lip rolls over
+    // into it and whose floor is coved.
+    text { content = "SUNK"; size = 7px; weight = 700; tracking = 1px; finish = ink }
+    row {
+      gap = 16px; align = end
+
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_low; elevation = -rise; profile = edge(ogee) }
+        text { content = "OGEE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_low; elevation = -rise; profile = edge(fillet) }
+        text { content = "FILLET"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_low; elevation = -rise; profile = edge(flare) }
+        text { content = "FLARE"; size = 6px; finish = ink }
+      }
+      column {
+        gap = 6px; align = center
+        stack { size = (wide, tall); radius = 6px; finish = slab_low; elevation = -rise; profile = edge(ogee, none, ogee, none) }
+        text { content = "CHANNEL"; size = 6px; finish = ink }
+      }
+    }
+  }
+}

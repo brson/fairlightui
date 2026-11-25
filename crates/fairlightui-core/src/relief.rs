@@ -95,6 +95,145 @@ pub enum Profile {
     /// cross-section is the curve the dome would make across its own width,
     /// not a slice of the dome's surface, which only agree for a circle.
     Cylinder(Axis, Option<f32>),
+    /// A plateau with an [`Edge`] shaped on each side, in the order top,
+    /// right, bottom, left; `None` is a side that drops straight from the
+    /// plateau to the plane.
+    ///
+    /// Each side is measured inward from itself, and **a point is as high as
+    /// the lowest side allows**, so two edges that meet at a square corner
+    /// mitre, and opposite edges that reach the centre meet in a ridge.
+    ///
+    /// Within a rounded corner's arc both of its sides are measured from the
+    /// arc instead, and blended by the angle around it, so a corner turns from
+    /// one side's edge into the other's rather than creasing. Where every side
+    /// has the same edge this is exactly the inward distance the dome and the
+    /// bevel shape on.
+    ///
+    /// Experimental beside the other profiles, which it may later replace:
+    /// with a `cove` of zero and a `round` of 100% it is the dome, and with
+    /// the two halves of a width meeting halfway on a straight line it is the
+    /// bevel.
+    Edge([Option<Edge>; 4]),
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// One side of a [`Profile::Edge`]: a concave cove rising out of the plane,
+/// then a convex round up to the plateau.
+///
+/// The cove leaves the plane flat and the round arrives at the plateau flat,
+/// and the two meet at `meet` with the slope of `angle`. Their curvature is not
+/// a parameter of its own: each half is `1 - u^n` or `u^n`, with `n` solved
+/// from the lengths and the angle so that the slopes agree where they meet.
+/// Without an angle the halves are quarter-ellipses meeting vertically.
+///
+/// An angle shallower than either half's straight line cannot be met without
+/// a cusp, and is raised to the steeper of the two lines: that half goes
+/// straight and the other stays curved, still meeting it smoothly.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Edge {
+    /// The cove's width. A percentage is of half the node's extent across
+    /// this side: half the height for top and bottom, half the width for left
+    /// and right.
+    pub cove: Measure,
+    /// The round's width, measured as the cove's is.
+    pub round: Measure,
+    /// The height the two halves meet at, above the plane. A percentage is of
+    /// the rise.
+    pub meet: Measure,
+    /// The slope where the halves meet, in radians from the plane; `None` is
+    /// vertical.
+    pub angle: Option<f32>,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A length in an [`Edge`]: logical pixels, or a fraction of what the field
+/// says it is measured against, where 1.0 is 100%.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Measure {
+    Px(f32),
+    Pct(f32),
+}
+
+impl Measure {
+    /// This length in pixels, `whole` being what a percentage is of.
+    pub fn px(self, whole: f32) -> f32 {
+        match self {
+            Measure::Px(v) => v,
+            Measure::Pct(f) => f * whole,
+        }
+    }
+
+    /// This length scaled as a fit scales a scene: pixels grow, fractions do
+    /// not.
+    pub fn scaled(self, s: f32) -> Measure {
+        match self {
+            Measure::Px(v) => Measure::Px(v * s),
+            pct => pct,
+        }
+    }
+}
+
+/// An [`Edge`] in the numbers its height is computed from.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct EdgeShape {
+    /// The cove's width in pixels.
+    pub cove: f32,
+    /// The round's width in pixels.
+    pub round: f32,
+    /// Where the halves meet, as a fraction of the rise.
+    pub meet: f32,
+    /// The tangent of the slope they meet at, raised to what the two halves
+    /// can reach without a cusp; zero for vertical.
+    pub tan: f32,
+}
+
+impl EdgeShape {
+    /// A side with no edge: the plateau runs to it.
+    pub const NONE: EdgeShape = EdgeShape { cove: 0.0, round: 0.0, meet: 0.0, tan: 0.0 };
+}
+
+impl Edge {
+    /// This edge in pixels, on a side whose half extent across is `half` and
+    /// whose shape rises `rise` pixels, either way.
+    ///
+    /// A cove and round wider together than `half` are scaled down to fit it,
+    /// since one profile lands on nodes of many sizes. A meeting height past
+    /// the rise is the rise.
+    pub fn shape(&self, half: f32, rise: f32) -> EdgeShape {
+        let rise = rise.abs();
+        let mut cove = self.cove.px(half).max(0.0);
+        let mut round = self.round.px(half).max(0.0);
+        let width = cove + round;
+        if width > half {
+            let k = half / width;
+            cove *= k;
+            round *= k;
+        }
+        let meet = match self.meet {
+            Measure::Pct(f) => f,
+            Measure::Px(v) if rise > 0.0 => v / rise,
+            Measure::Px(_) => 0.0,
+        }
+        .clamp(0.0, 1.0);
+        let tan = match self.angle {
+            None => 0.0,
+            Some(a) => {
+                let b = meet * rise;
+                let mut t = a.tan();
+                if cove > 0.0 {
+                    t = t.max(b / cove);
+                }
+                if round > 0.0 {
+                    t = t.max((rise - b) / round);
+                }
+                // Positive, so the shader never reads it as vertical.
+                t.max(1e-6)
+            }
+        };
+        EdgeShape { cove, round, meet, tan }
+    }
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -184,3 +323,52 @@ impl Relief {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edge(cove: Measure, round: Measure, meet: Measure, angle: Option<f32>) -> Edge {
+        Edge { cove, round, meet, angle }
+    }
+
+    #[test]
+    fn percentages_are_of_the_half_extent_and_the_rise() {
+        let e = edge(Measure::Pct(0.25), Measure::Pct(0.5), Measure::Pct(0.4), None);
+        let s = e.shape(20.0, 10.0);
+        assert_eq!((s.cove, s.round, s.meet, s.tan), (5.0, 10.0, 0.4, 0.0));
+    }
+
+    #[test]
+    fn an_edge_wider_than_the_half_extent_is_scaled_to_fit_it() {
+        let e = edge(Measure::Px(10.0), Measure::Px(30.0), Measure::Pct(0.5), None);
+        let s = e.shape(20.0, 6.0);
+        assert_eq!((s.cove, s.round), (5.0, 15.0));
+    }
+
+    #[test]
+    fn a_meeting_height_in_pixels_is_a_share_of_the_rise_and_no_more() {
+        let e = edge(Measure::Px(2.0), Measure::Px(2.0), Measure::Px(3.0), None);
+        assert_eq!(e.shape(20.0, 6.0).meet, 0.5);
+        assert_eq!(e.shape(20.0, -6.0).meet, 0.5);
+        assert_eq!(e.shape(20.0, 2.0).meet, 1.0);
+        assert_eq!(e.shape(20.0, 0.0).meet, 0.0);
+    }
+
+    /// An angle steep enough is kept. One shallower than either half's
+    /// straight line is raised to the steeper line, so neither exponent goes
+    /// below 1 and the halves still meet at one slope.
+    #[test]
+    fn a_shallow_angle_is_raised_to_the_steeper_halfs_line() {
+        // Cove: 3px up over 4px. Round: 3px up over 12px.
+        let at = |deg: f32| edge(Measure::Px(4.0), Measure::Px(12.0), Measure::Pct(0.5), Some(deg.to_radians())).shape(20.0, 6.0).tan;
+        assert!((at(60.0) - 60f32.to_radians().tan()).abs() < 1e-6);
+        assert!((at(10.0) - 0.75).abs() < 1e-6, "{}", at(10.0));
+    }
+
+    #[test]
+    fn a_fit_scales_pixels_and_not_percentages() {
+        assert_eq!(Measure::Px(4.0).scaled(2.0), Measure::Px(8.0));
+        assert_eq!(Measure::Pct(0.5).scaled(2.0), Measure::Pct(0.5));
+    }
+}

@@ -78,7 +78,7 @@ pub mod prelude {
         Actions, Control, Extent, Role, Semantics, Travel, KNOB_TRAVEL, WHEEL_STEP,
     };
     pub use crate::material::{Material, MaterialId, MaterialTable};
-    pub use crate::relief::{Axis, Profile, Relief};
+    pub use crate::relief::{Axis, Edge, Measure, Profile, Relief};
     pub use crate::scene::Scene;
     pub use crate::text::{
         Available, Face, FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign,

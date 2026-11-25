@@ -16,7 +16,7 @@ use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
 use fairlightui_core::motion::{Appear, Motion, Spring};
-use fairlightui_core::relief::{Axis, Profile};
+use fairlightui_core::relief::{Axis, Edge, Measure, Profile};
 use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
 
@@ -457,6 +457,7 @@ impl Props {
                 Some(v) => Read::Profile(v),
                 None => return Ok(None),
             },
+            Want::Edge => unreachable!("no property is one side of an edge; only `edge`'s arguments are"),
             Want::Ident => match self.identifier(name)? {
                 Some(v) => Read::Ident(v),
                 None => return Ok(None),
@@ -989,7 +990,8 @@ impl Props {
     }
 
     /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)`, `groove(1px)`,
-    /// `cylinder(horizontal)` or `cylinder(vertical, 25deg)`.
+    /// `cylinder(horizontal)`, `cylinder(vertical, 25deg)`, or `edge` of one
+    /// side or four.
     ///
     /// Sign lives on `elevation`, not here: a bevel with a negative elevation
     /// is a recess.
@@ -998,7 +1000,7 @@ impl Props {
         let bad = || {
             Diag::new(
                 e.span,
-                format!("`{name}` is flat, dome, dome(angle), bevel(w), groove(w), cylinder(axis) or cylinder(axis, angle)"),
+                crate::check::profile_forms(&name.to_string()),
             )
             .note("the sign lives on `elevation`: a bevel with a negative elevation is a recess")
         };
@@ -1028,6 +1030,21 @@ impl Props {
                         None => None,
                     };
                     Ok(Some(Profile::Cylinder(axis, rim)))
+                }
+                "edge" => {
+                    let side = |v: &Value| edge_side(e.span, v);
+                    let sides = match &args[..] {
+                        [all] => [side(all)?; 4],
+                        [t, r, b, l] => [side(t)?, side(r)?, side(b)?, side(l)?],
+                        _ => {
+                            return Err(Diag::new(
+                                e.span,
+                                format!("`edge` takes one side or four, given {}", args.len()),
+                            )
+                            .note("four are top, right, bottom and left; one is all four"));
+                        }
+                    };
+                    Ok(Some(Profile::Edge(sides)))
                 }
                 // The ramp is a length, so it writes `px` like every other.
                 "bevel" | "groove" => {
@@ -1252,6 +1269,66 @@ fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Di
             .note(format!("0 would be flat, and 90 is the wall that plain `{what}` already is")));
     }
     Ok(a)
+}
+
+/// One side of an `edge` profile: `none`, or a record of `cove`, `round`,
+/// `meet` and, if the halves do not meet vertically, `angle`.
+fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
+    const FIELDS: [&str; 4] = ["cove", "round", "meet", "angle"];
+    let fields = match v {
+        Value::Name(n) if &**n == "none" => return Ok(None),
+        Value::Record(fields) => fields,
+        other => {
+            return Err(argument(span, "a side of an edge", "a record or `none`", other)
+                .help("`edge({ cove = 2px, round = 4px, meet = 30pct })`"));
+        }
+    };
+    let measure = |key: &str, v: &Value| match v {
+        Value::Num(x, Unit::Px) if *x >= 0.0 => Ok(Measure::Px(*x)),
+        Value::Num(x, Unit::Pct) if *x >= 0.0 => Ok(Measure::Pct(x / 100.0)),
+        Value::Num(_, Unit::Px | Unit::Pct) => Err(Diag::new(span, format!("an edge's `{key}` is not negative"))
+            .note("the sign lives on `elevation`: a negative one sinks the whole shape")),
+        other => Err(argument(span, &format!("an edge's `{key}`"), "a length or a percentage", other)),
+    };
+    let (mut cove, mut round, mut meet, mut angle) = (None, None, None, None);
+    for (key, value) in fields.iter() {
+        match key.as_str() {
+            "cove" => cove = Some(measure(key, value)?),
+            "round" => round = Some(measure(key, value)?),
+            "meet" => meet = Some(measure(key, value)?),
+            "angle" => angle = Some(match value {
+                Value::Num(v, u) if u.is_angle() => {
+                    let a = u.to_radians(*v);
+                    if a <= 0.0 || a >= std::f32::consts::FRAC_PI_2 {
+                        return Err(Diag::new(span, "an edge's angle is between 0 and 90 degrees")
+                            .note("0 would be flat, and 90 is the vertical meeting that leaving `angle` out already is"));
+                    }
+                    a
+                }
+                other => return Err(argument(span, "an edge's `angle`", "an angle", other)),
+            }),
+            other => {
+                return Err(Diag::new(span, format!("an edge has no `{other}`"))
+                    .did_you_mean(other, FIELDS)
+                    .note("an edge is `cove`, `round`, `meet` and an optional `angle`"));
+            }
+        }
+    }
+    let missing = |key: &str| {
+        Diag::new(span, format!("an edge needs a `{key}`"))
+            .note("an edge is `cove`, `round`, `meet` and an optional `angle`")
+            .help("`{ cove = 2px, round = 4px, meet = 30pct }`")
+    };
+    let cove = cove.ok_or_else(|| missing("cove"))?;
+    let round = round.ok_or_else(|| missing("round"))?;
+    let meet = meet.ok_or_else(|| missing("meet"))?;
+    let zero = |m: Measure| matches!(m, Measure::Px(0.0) | Measure::Pct(0.0));
+    if zero(cove) && !zero(meet) {
+        return Err(Diag::new(span, "an edge with no `cove` meets at the plane")
+            .note("with `cove = 0px` there is no cove to rise to `meet`, so `meet` is 0")
+            .help("`{ cove = 0px, round = 100pct, meet = 0pct }` is a dome"));
+    }
+    Ok(Some(Edge { cove, round, meet, angle }))
 }
 
 fn written_as(u: Unit) -> String {

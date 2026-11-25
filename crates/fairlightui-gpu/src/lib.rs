@@ -36,7 +36,7 @@ use fairlightui_core::node::Border;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::output::OutputTransform;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::relief::{Axis, Profile};
+use fairlightui_core::relief::{Axis, EdgeShape, Profile};
 use fairlightui_core::texture::{self, Pattern, Texture};
 
 /// Colour and G-buffer are both float so nothing clamps before the output
@@ -627,7 +627,30 @@ fn profile_kind(p: Profile) -> (f32, f32) {
         Profile::Dome(Some(radians)) => (4.0, radians.tan()),
         Profile::Cylinder(Axis::Horizontal, rim) => (5.0, rim.map_or(0.0, f32::tan)),
         Profile::Cylinder(Axis::Vertical, rim) => (6.0, rim.map_or(0.0, f32::tan)),
+        Profile::Edge(_) => unreachable!("an edge profile's lanes come from `profile_lanes`"),
     }
+}
+
+/// The profile's kind and parameter as [`profile_kind`] gives them, except
+/// that an edge profile's four sides go into `entries`, the curve texture's
+/// entries after its glyph curves, and its parameter is the index of the first.
+///
+/// One entry per side, top, right, bottom, left: the side's [`EdgeShape`] in
+/// pixels, resolved here against the rect and the rise because both are known
+/// and the shader would otherwise resolve them per fragment.
+fn profile_lanes(physical: &Physical, rect: Rect, entries: &mut Vec<[f32; 4]>, base: usize) -> (f32, f32) {
+    let Profile::Edge(sides) = physical.profile else {
+        return profile_kind(physical.profile);
+    };
+    let first = base + entries.len();
+    let rise = physical.elevation - physical.plane;
+    let halves = [rect.h, rect.w, rect.h, rect.w].map(|v| v * 0.5);
+    for (side, half) in sides.iter().zip(halves) {
+        let e = side.map_or(EdgeShape::NONE, |e| e.shape(half, rise));
+        entries.push([e.cove, e.round, e.meet, e.tan]);
+    }
+    // Exact as a float far past any texture the device would accept.
+    (7.0, first as f32)
 }
 
 fn rgba(c: Color) -> [f32; 4] {
@@ -806,9 +829,9 @@ fn centre_of(r: Rect) -> (f32, f32) {
     (r.x + r.w * 0.5, r.y + r.h * 0.5)
 }
 
-/// Turn a display list into rect instances, and the columns of every series
-/// among them as `[left, top, right, bottom]`, to be numbered from `col_base`
-/// in the curve texture.
+/// Turn a display list into rect instances, and what they index in the curve
+/// texture, to be numbered from `col_base`: the columns of every series among
+/// them as `[left, top, right, bottom]`, and the sides of every edge profile.
 ///
 /// Clip regions are honoured by intersecting rectangles rather than by a
 /// scissor stack: a rect is the only primitive here, so the cheap thing is
@@ -837,7 +860,8 @@ fn build_instances(
                 if region.intersect(rect).is_empty() {
                     continue;
                 }
-                out.push(rect_instance(*rect, *radius, finish, *border, physical, region, layers));
+                let profile = profile_lanes(physical, *rect, &mut columns, col_base);
+                out.push(rect_instance(*rect, *radius, finish, *border, physical, profile, region, layers));
             }
             Cmd::Columns { rect, values, finish, physical, .. } => {
                 // Expanded here, not at flatten, because the count depends on
@@ -860,7 +884,8 @@ fn build_instances(
                 if count == 0 {
                     continue;
                 }
-                let mut inst = rect_instance(*rect, Corners::ZERO, finish, None, physical, region, layers);
+                let profile = profile_lanes(physical, *rect, &mut columns, col_base);
+                let mut inst = rect_instance(*rect, Corners::ZERO, finish, None, physical, profile, region, layers);
                 // Exact as floats far past any texture the device would accept.
                 inst.seed[2] = first as f32;
                 inst.seed[3] = count as f32;
@@ -907,10 +932,10 @@ fn rect_instance(
     finish: &Finish,
     border: Option<Border>,
     physical: &Physical,
+    (kind, param): (f32, f32),
     region: Rect,
     layers: &mut Layers,
 ) -> Instance {
-    let (kind, param) = profile_kind(physical.profile);
     let (roughness, metallic, specular, slot) = layers.material(finish.material);
     let grain = grain_of(layers.get(finish.material), centre_of(rect));
     let (color_a, color_b, grad_dir) = brush_lanes(finish.albedo);
@@ -2448,8 +2473,11 @@ impl Renderer {
         (instances.len() as u32, columns)
     }
 
-    /// Upload glyph curves, a series' columns and path segments, and the
-    /// instances indexing them.
+    /// Upload glyph curves, a series' columns and an edge profile's sides,
+    /// and path segments, and the instances indexing them.
+    ///
+    /// The columns and the sides are one list, `columns`, in the order the
+    /// rect instances were built in.
     ///
     /// One texture for all three, in that order. A glyph curve is three points
     /// and a path segment two, and a column is a box of two corners, but all
@@ -2476,7 +2504,8 @@ impl Renderer {
         }
 
         // Two RGBA32F texels per entry: a curve is (p0, p1) then (p2, unused);
-        // a column is (left, top, right, bottom) then unused; a segment is
+        // a column is (left, top, right, bottom) then unused, and so is an
+        // edge's side (cove, round, meet, tangent); a segment is
         // (p0, p1) then its cuts, which only a stroke reads. See [`Seg`].
         const W: u32 = 1024;
         let entries = glyph_curves + columns.len() + segments.len();

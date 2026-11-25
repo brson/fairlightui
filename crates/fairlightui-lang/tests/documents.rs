@@ -19,9 +19,10 @@ use fairlightui_lang::{Document, Value};
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
 /// The sheets under `swatches/` at the top of the tree, reached the same way.
-const SHEETS: [&str; 6] = [
+const SHEETS: [&str; 7] = [
     "../../../swatches/controls.fui",
     "../../../swatches/cylinders.fui",
+    "../../../swatches/edges.fui",
     "../../../swatches/elevation.fui",
     "../../../swatches/library.fui",
     "../../../swatches/motion.fui",
@@ -1650,6 +1651,73 @@ fn a_cylinder_is_written_with_its_axis() {
     ] {
         let src = format!(
             "scene {{ size = (60px, 60px)
+               stack {{ size = (40px, 40px); elevation = 4px; profile = {written} }} }}"
+        );
+        let e = match Document::parse_strict("t.fui", &src) {
+            Err(e) => e,
+            Ok(doc) => {
+                let mut m = FixedMetrics::default();
+                doc.scene(0.0, &mut m)
+                    .err()
+                    .unwrap_or_else(|| panic!("`{written}` should be refused"))
+            }
+        };
+        assert!(e.contains(wanted), "`{written}`: {e}");
+    }
+}
+
+/// An edge is written as one record for every side or four for top, right,
+/// bottom and left, `none` being a side with no edge.
+#[test]
+fn an_edge_is_written_as_one_side_or_four() {
+    use fairlightui_core::relief::{Edge, Measure, Profile};
+    let profile = |written: &str| {
+        let src = format!(
+            "let soft = {{ cove = 2px, round = 4px, meet = 30pct }}
+             scene {{ size = (60px, 60px); finish = theme.bg_panel
+               stack {{ size = (40px, 20px); radius = 4px; finish = theme.bg_panel
+                        elevation = 4px; profile = {written} }} }}"
+        );
+        let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let mut m = FixedMetrics::default();
+        let s = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let snapshot = s.display.snapshot();
+        let p = s
+            .display
+            .cmds
+            .iter()
+            .filter_map(|c| c.physical().map(|p| p.profile))
+            .find(|p| !matches!(p, Profile::Flat))
+            .unwrap_or_else(|| panic!("{written}: no shaped element"));
+        (p, snapshot)
+    };
+    let soft = Edge { cove: Measure::Px(2.0), round: Measure::Px(4.0), meet: Measure::Pct(0.3), angle: None };
+
+    let (p, snap) = profile("edge(soft)");
+    assert_eq!(p, Profile::Edge([Some(soft); 4]));
+    assert!(snap.contains(" edge=2.00/4.00/30.00%"), "{snap}");
+
+    let (p, snap) = profile("edge(soft, none, { cove = 0px, round = 100pct, meet = 0pct, angle = 30deg }, none)");
+    let Profile::Edge([Some(t), None, Some(b), None]) = p else { panic!("{p:?}") };
+    assert_eq!(t, soft);
+    assert_eq!((b.cove, b.round, b.meet), (Measure::Px(0.0), Measure::Pct(1.0), Measure::Pct(0.0)));
+    assert!((b.angle.unwrap() - 30f32.to_radians()).abs() < 1e-5);
+    assert!(snap.contains(" edge=(2.00/4.00/30.00%,none,0.00/100.00%/0.00%/30.00deg,none)"), "{snap}");
+
+    for (written, wanted) in [
+        ("edge(soft, soft)", "`edge` takes one side or four, given 2"),
+        ("edge(2px)", "a side of an edge is a record or `none`"),
+        ("edge({ cove = 2px, round = 4px })", "an edge needs a `meet`"),
+        ("edge({ cove = 2px, round = 4px, meet = 1pct, curve = 2 })", "an edge has no `curve`"),
+        ("edge({ cove = 2deg, round = 4px, meet = 1pct })", "an edge's `cove` is a length or a percentage"),
+        ("edge({ cove = -2px, round = 4px, meet = 1pct })", "an edge's `cove` is not negative"),
+        ("edge({ cove = 2px, round = 4px, meet = 1pct, angle = 90deg })", "between 0 and 90 degrees"),
+        ("edge({ cove = 0px, round = 4px, meet = 50pct })", "an edge with no `cove` meets at the plane"),
+        ("edges(soft)", "edge(side)"),
+    ] {
+        let src = format!(
+            "let soft = {{ cove = 2px, round = 4px, meet = 30pct }}
+             scene {{ size = (60px, 60px)
                stack {{ size = (40px, 40px); elevation = 4px; profile = {written} }} }}"
         );
         let e = match Document::parse_strict("t.fui", &src) {

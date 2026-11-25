@@ -20,7 +20,7 @@
 
 use crate::display::{Cmd, DisplayList};
 use crate::geom::{Corners, Rect, Size};
-use crate::relief::Profile;
+use crate::relief::{Edge, Profile};
 
 /// Where a display list's viewport lands inside a target of another size.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -187,6 +187,9 @@ fn scale_physical(p: &mut crate::display::Physical, s: f32) {
     p.profile = match p.profile {
         Profile::Bevel(w) => Profile::Bevel(w * s),
         Profile::Groove(w) => Profile::Groove(w * s),
+        Profile::Edge(sides) => Profile::Edge(sides.map(|e| {
+            e.map(|e| Edge { cove: e.cove.scaled(s), round: e.round.scaled(s), meet: e.meet.scaled(s), ..e })
+        })),
         other => other,
     };
 }

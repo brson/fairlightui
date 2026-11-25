@@ -515,6 +515,7 @@ Documents with no Rust behind them open in the viewer as they are:
 | `swatches/controls.fui` | buttons and switches under a rig written out in full |
 | `swatches/elevation.fui` | plates raised and sunk |
 | `swatches/cylinders.fui` | cylinders on both axes, every corner, rim angles |
+| `swatches/edges.fui` | edge profiles: shapes, meeting angles, per side, corners, sunk |
 | `swatches/motion.fui` | transitions; AUTO flips them every two seconds |
 | `swatches/appear.fui` | things arriving and leaving, a cell per case |
 | `uilib/knob.fui`, any component | one component alone |
