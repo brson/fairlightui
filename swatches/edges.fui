@@ -30,8 +30,10 @@ materials {
 
 palette {
   backdrop = { albedo = #cccccc, material = backdrop_material }
-  slab_high = { albedo = #eeeeee, material = slab_material }
-  slab_low = { albedo = #aaaaaa, material = slab_material }
+  slab_high = { albedo = #cccccc, material = backdrop_material }
+  slab_low = { albedo = #cccccc, material = backdrop_material }
+  //slab_high = { albedo = #eeeeee, material = slab_material }
+  //slab_low = { albedo = #aaaaaa, material = slab_material }
   ink = { albedo = #666666, material = ink_material }
 }
 
