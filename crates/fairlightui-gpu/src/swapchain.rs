@@ -68,8 +68,22 @@ impl Swapchain {
                 .unwrap_or(caps.alpha_modes[0]),
             view_formats: crate::surface_view_formats(format),
         };
-        surface.configure(device, &config);
-        Swapchain { surface, device: device.clone(), config }
+        let swapchain = Swapchain { surface, device: device.clone(), config };
+        swapchain.configure();
+        swapchain
+    }
+
+    /// Configure the surface as `config` says, once the GPU has finished
+    /// everything submitted.
+    ///
+    /// wgpu waits for that itself, with no timeout, which reaches Vulkan as
+    /// `UINT64_MAX` nanoseconds; a PowerVR driver answered that with
+    /// `VK_TIMEOUT` now and then, and wgpu made it a validation error, so a
+    /// phone rotated while a frame was in flight panicked. Waited for here
+    /// in slices first, wgpu's own wait finds the work done.
+    fn configure(&self) {
+        crate::wait_for_gpu(&self.device, None);
+        self.surface.configure(&self.device, &self.config);
     }
 
     pub fn surface(&self) -> &wgpu::Surface<'static> {
@@ -95,7 +109,7 @@ impl Swapchain {
         }
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        self.configure();
     }
 
     /// Present in `format` and `color_space` from the next frame, and say
@@ -107,7 +121,7 @@ impl Swapchain {
         self.config.format = format;
         self.config.view_formats = crate::surface_view_formats(format);
         self.config.color_space = color_space;
-        self.surface.configure(&self.device, &self.config);
+        self.configure();
         true
     }
 
@@ -125,7 +139,7 @@ impl Swapchain {
         let frame = match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => frame,
             _ => {
-                self.surface.configure(&self.device, &self.config);
+                self.configure();
                 match self.surface.get_current_texture() {
                     Success(frame) | Suboptimal(frame) => frame,
                     _ => return None,

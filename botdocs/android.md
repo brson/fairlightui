@@ -265,6 +265,13 @@ finished. The renderer waits in one-second slices instead, retried
 (`wait_for_gpu` in `fairlightui-gpu`), which every driver should take as the
 same wait. Only measuring and readbacks wait; drawing never does.
 
+wgpu makes the same wait itself in `Surface::configure`, to have the GPU
+idle before the swapchain changes, and turns the timeout into a validation
+error, which panics. A phone rotated while a frame was on the GPU crashed
+so, now and then: `Failed to wait for GPU to come idle before reconfiguring
+the Surface`. `Swapchain` waits in slices before every configure, so
+wgpu's wait finds the work done.
+
 ## Patched wgpu
 
 wgpu comes from a fork, `brson/wgpu`, branch `fairlightui-framebuffers`:
