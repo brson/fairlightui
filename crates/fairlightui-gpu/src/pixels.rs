@@ -90,8 +90,8 @@ impl Renderer {
     /// `frame` is laid out for `size` as any frame is for its target: the
     /// caller fits it at a scale of 1, which is the point. Target pixels the
     /// enlarged frame does not reach are cleared to transparent, as an
-    /// uncovered pixel is by [`Renderer::render`].
-    #[allow(clippy::too_many_arguments)]
+    /// uncovered pixel is by [`Renderer::render`]. Dithered as that is, so
+    /// that the enlarged pixels are the ones the screen would show.
     pub fn render_magnified(
         &mut self,
         frame: &Frame<'_>,
@@ -99,6 +99,18 @@ impl Renderer {
         magnify: Magnify,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
+    ) {
+        self.magnified(frame, size, magnify, target, format, crate::dither_step(format));
+    }
+
+    fn magnified(
+        &mut self,
+        frame: &Frame<'_>,
+        size: (u32, u32),
+        magnify: Magnify,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        dither: f32,
     ) {
         let size = (size.0.max(1), size.1.max(1));
         let stale = self.magnify.source.as_ref().is_none_or(|s| s.size != size || s.format != format);
@@ -118,7 +130,7 @@ impl Renderer {
                 Some(Source { size, format, view: texture.create_view(&Default::default()) });
         }
         let src = self.magnify.source.as_ref().expect("just built").view.clone();
-        self.render_composed(frame, &src, format, size.0, size.1, Compose::Replace);
+        self.render_composed(frame, &src, format, size.0, size.1, Compose::Replace, dither);
 
         let pipeline = self.magnify_pipeline(format).clone();
         let params = Params {
@@ -170,7 +182,8 @@ impl Renderer {
         self.queue.submit(Some(enc.finish()));
     }
 
-    /// The same, read back as 8-bit sRGB, `width` by `height`.
+    /// The same, read back as 8-bit sRGB, `width` by `height`, and undithered
+    /// as [`Renderer::render_to_image`] is.
     pub fn render_magnified_to_image(
         &mut self,
         frame: &Frame<'_>,
@@ -180,7 +193,7 @@ impl Renderer {
         height: u32,
     ) -> Image {
         let (texture, view) = self.readback_target(width, height);
-        self.render_magnified(frame, size, magnify, &view, READBACK_FORMAT);
+        self.magnified(frame, size, magnify, &view, READBACK_FORMAT, 0.0);
         self.read_back(&texture, width, height)
     }
 

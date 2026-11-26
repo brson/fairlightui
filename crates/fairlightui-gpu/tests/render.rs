@@ -371,9 +371,15 @@ fn a_canvas_drawn_through_an_srgb_view_matches_an_srgb_surface() {
     });
 }
 
-/// The centre pixel's bytes, drawn into `format` as a surface would be: through
-/// `fairlightui_gpu::drawn_format`, listed in the texture's view formats.
+/// The centre pixel's bytes, drawn into `format` as a surface would be.
 fn centre_through_view(r: &mut Renderer, list: &DisplayList, format: wgpu::TextureFormat) -> [u8; 4] {
+    through_view(r, list, format)[(H / 2 * W + W / 2) as usize]
+}
+
+/// Every pixel's bytes, row by row, drawn into `format` as a surface would be:
+/// through `fairlightui_gpu::drawn_format`, listed in the texture's view
+/// formats.
+fn through_view(r: &mut Renderer, list: &DisplayList, format: wgpu::TextureFormat) -> Vec<[u8; 4]> {
     let mats = materials();
     let empty = Default::default();
     let frame = Frame {
@@ -428,11 +434,62 @@ fn centre_through_view(r: &mut Renderer, list: &DisplayList, format: wgpu::Textu
     rx.recv().expect("map").expect("map");
 
     let data = slice.get_mapped_range().expect("mapped range");
-    let at = (H / 2 * padded + W / 2 * 4) as usize;
-    let out = [data[at], data[at + 1], data[at + 2], data[at + 3]];
+    let mut out = Vec::new();
+    for y in 0..H {
+        for x in 0..W {
+            let at = (y * padded + x * 4) as usize;
+            out.push([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+        }
+    }
     drop(data);
     buffer.unmap();
     out
+}
+
+/// A screen's 8-bit target is dithered, and an image read back is not.
+///
+/// A flat field whose true level falls between two of the target's: read back,
+/// every pixel rounds to the nearer; on a screen, the pixels are spread over
+/// the levels either side, never more than one from the nearer, so that
+/// their mean is the true level rather than the rounded one. That mean is
+/// what keeps a slow ramp a ramp instead of flat bands with a line between.
+#[test]
+fn an_eight_bit_screen_is_dithered_and_an_image_is_not() {
+    gpu_test!(r, {
+        let encode = |l: f32| {
+            let e = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+            e * 255.0
+        };
+        for hex in [0x2f2f34u32, 0x101014, 0x4fc3f7, 0xc0c0c0] {
+            let scene = one_rect(Color::hex(hex), Relief::FLAT);
+            let linear = centre_linear(&mut r, &scene, 1.0);
+            let image = shot(&mut r, &scene, OutputTransform::Sdr);
+            let screen = through_view(&mut r, &scene, wgpu::TextureFormat::Rgba8Unorm);
+            for c in 0..3 {
+                let truth = encode(linear[c]);
+                // The hardware's encode and this one can round a level apart.
+                let nearer = image.pixel(0, 0)[c] as i32;
+                assert!((nearer as f32 - truth).abs() <= 1.0, "{hex:#08x} channel {c}: read back {nearer}, true {truth}");
+                for y in 0..H {
+                    for x in 0..W {
+                        assert_eq!(image.pixel(x, y)[c] as i32, nearer, "{hex:#08x} channel {c}: read back");
+                    }
+                }
+                assert!(
+                    screen.iter().all(|p| (p[c] as i32 - nearer).abs() <= 1),
+                    "{hex:#08x} channel {c}: a screen pixel strays past the levels either side of {truth}"
+                );
+                let mean = screen.iter().map(|p| f32::from(p[c])).sum::<f32>() / screen.len() as f32;
+                assert!(
+                    (mean - truth).abs() < 0.1,
+                    "{hex:#08x} channel {c}: the screen averages {mean}, the true level is {truth}"
+                );
+                let between = (truth - truth.floor() - 0.5).abs() < 0.4;
+                let levels = screen.iter().map(|p| p[c]).collect::<std::collections::BTreeSet<_>>();
+                assert!(!between || levels.len() > 1, "{hex:#08x} channel {c}: no dither at {truth}");
+            }
+        }
+    });
 }
 
 /// The anchor is a plain multiply on the way out, and nothing else moves.

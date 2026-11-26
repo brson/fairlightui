@@ -91,8 +91,9 @@ which is stricter than naga, the compiler every native test uses: the first
 run of the web host found `a ^ b * c` without parentheses, which naga takes
 and Tint refuses, and with it every pipeline. Native tests cannot catch that.
 
-Run this way, the swatches draw pixel for pixel what `fairlightui-view --png`
-draws on the same machine.
+Run this way, the swatches draw what `fairlightui-view --png` draws on the
+same machine, but for the dither: a canvas is dithered and `--png` is not, so
+pixels differ by a level either way. Compare a region's mean, or look.
 
 ## WebGL2
 

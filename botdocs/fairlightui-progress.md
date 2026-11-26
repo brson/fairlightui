@@ -240,6 +240,14 @@ deferred pass, so what a display refuses goes to bloom. An OOTF exponent is
 a viewer flag (`--gamma`), unity by default. Background is in
 [the HDR primer](hdr-primer.md).
 
+Drawn to an 8-bit sRGB screen, the output pass dithers: noise of up to one
+level either way, in the encoded space, fixed per pixel so a still picture
+does not fizz. Without it a slow ramp in the darks, the occlusion's halo on
+a dark backdrop, came out as flat bands with a hard line between them that
+crawled as the halo moved. A float target needs none, and an image read back
+(`render_to_image`, so `--png` and the tests) is left undithered so that
+pixels compare exactly. `gpu::dither_step` says which.
+
 | Platform | What the host does | Checked |
 | --- | --- | --- |
 | Linux | wgpu reports nothing about the display, so SDR; `--sdr` forces it anywhere | daily |

@@ -2011,6 +2011,36 @@ fn bloom_up_fs(in: FsOut) -> @location(0) vec4<f32> {
     return vec4<f32>((c + edges + corners) / 16.0, 0.0);
 }
 
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
+}
+
+// A pixel's own number in [0, 1), the same every frame: a dither that changed
+// every frame would make a still picture fizz.
+fn pixel_noise(p: vec2<f32>, salt: u32) -> f32 {
+    let x = bitcast<vec2<u32>>(vec2<i32>(p));
+    var h = (x.x * 1597334677u) ^ (x.y * 3812015801u) ^ (salt * 2654435769u);
+    h = h ^ (h >> 16u);
+    h = h * 0x85EBCA6Bu;
+    h = h ^ (h >> 13u);
+    h = h * 0xC2B2AE35u;
+    h = h ^ (h >> 16u);
+    return f32(h >> 8u) / 16777216.0;
+}
+
+// Linear light with noise of up to `step` either way added in the target's
+// encoding, so that the target's rounding lands on the levels either side of
+// the true value in proportion to how near each is, rather than always on
+// the nearer. The noise is triangular, which makes the error's spread the
+// same whatever the value, and the same for every channel, which keeps a grey
+// grey. It narrows toward black and white so that neither moves.
+fn dither(c: vec3<f32>, pos: vec2<f32>, step: f32) -> vec3<f32> {
+    let n = pixel_noise(pos, 0u) + pixel_noise(pos, 1u) - 1.0;
+    let e = srgb_encode(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let room = clamp(min(e, 1.0 - e) / step, vec3<f32>(0.0), vec3<f32>(1.0));
+    return srgb_linear(e + n * step * room);
+}
+
 @fragment
 fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
     var c = textureSample(lit_tex, tex_sampler, in.uv);
@@ -2041,6 +2071,9 @@ fn output_fs(in: FsOut) -> @location(0) vec4<f32> {
     // this is the one step that knows what the surface calls white. Doing it
     // here rather than earlier keeps the curve identical on every platform.
     mapped = mapped * globals.white_scale;
+    if (globals.dither > 0.0) {
+        mapped = dither(mapped, in.pos.xy, globals.dither);
+    }
     // Alpha carries coverage: zero where no geometry was drawn. That is real
     // information -- tests use it to assert nothing rendered, and a plugin
     // host may want to composite. Deciding what an uncovered pixel should

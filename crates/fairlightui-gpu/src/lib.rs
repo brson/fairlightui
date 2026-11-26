@@ -258,6 +258,12 @@ globals! {
     /// which the height view divides back out so its contours are a fixed
     /// height whatever the zoom.
     view_scale: f32 => "f32",
+    /// One step of the target's encoding, in encoded units, which the output
+    /// pass dithers by before the target rounds; 0 dithers nothing. See
+    /// [`dither_step`].
+    dither: f32 => "f32",
+    /// Rounds the struct up to sixteen bytes, which WGSL does for itself.
+    _pad1: [f32; 3],
 }
 
 // The rule the pads exist to satisfy, checked where it is cheapest: a uniform
@@ -1738,6 +1744,27 @@ pub fn drawn_format(format: wgpu::TextureFormat) -> wgpu::TextureFormat {
     format.add_srgb_suffix()
 }
 
+/// How far the output pass dithers when drawing into `format`, as one step of
+/// its encoding; 0 where it does not.
+///
+/// An 8-bit sRGB target rounds what the output pass writes to 256 levels, and
+/// a slow ramp in the darks, the occlusion's halo on a dark backdrop being the
+/// one that showed, comes out as flat bands a level apart with a hard line
+/// between them, which crawls as the ramp moves. Noise of up to a level
+/// either way, added in the encoded space where the rounding happens, trades
+/// the lines for a grain too fine to see. A float target keeps the ramp as it
+/// is and needs none.
+///
+/// [`Renderer::render`] and [`Renderer::render_over`] dither, being what a
+/// host draws to the screen with; [`Renderer::render_to_image`] does not, so
+/// that a test can compare pixels exactly.
+pub fn dither_step(format: wgpu::TextureFormat) -> f32 {
+    match format {
+        wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb => 1.0 / 255.0,
+        _ => 0.0,
+    }
+}
+
 /// The `view_formats` a surface configured with `format` needs to be drawn
 /// through [`drawn_format`].
 pub fn surface_view_formats(format: wgpu::TextureFormat) -> Vec<wgpu::TextureFormat> {
@@ -2528,6 +2555,7 @@ impl Renderer {
         frame: &Frame<'_>,
         width: u32,
         height: u32,
+        dither: f32,
         layers: &mut Layers,
     ) -> (u32, Vec<[f32; 4]>) {
         let g = Globals {
@@ -2568,6 +2596,8 @@ impl Renderer {
             view_lo: height_min(frame.display) / frame.display.scale,
             view_hi: height_max(frame.display).max(height_min(frame.display) + 1e-3) / frame.display.scale,
             view_scale: frame.display.scale,
+            dither,
+            _pad1: [0.0; 3],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         let (instances, columns) = build_instances(frame.display, glyph_curves(frame), layers);
@@ -2731,6 +2761,8 @@ impl Renderer {
     }
 
     /// Run all three passes into `target`, replacing what was there.
+    ///
+    /// Dithered where `format` is 8-bit; see [`dither_step`].
     pub fn render(
         &mut self,
         frame: &Frame<'_>,
@@ -2739,7 +2771,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) {
-        self.render_composed(frame, target, format, width, height, Compose::Replace);
+        self.render_composed(frame, target, format, width, height, Compose::Replace, dither_step(format));
     }
 
     /// The same, composited over what is already in `target`.
@@ -2759,7 +2791,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) {
-        self.render_composed(frame, target, format, width, height, Compose::Over);
+        self.render_composed(frame, target, format, width, height, Compose::Over, dither_step(format));
     }
 
     /// Time every frame from now on, or stop.
@@ -2805,6 +2837,7 @@ impl Renderer {
         self.timing.as_mut().map(std::mem::take)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_composed(
         &mut self,
         frame: &Frame<'_>,
@@ -2813,13 +2846,14 @@ impl Renderer {
         width: u32,
         height: u32,
         compose: Compose,
+        dither: f32,
     ) {
         let began = web_time::Instant::now();
         // Looked up before anything of the renderer's is borrowed, since it
         // may add a pipeline. Safe for the reason given where it is used.
         let output_pipeline = self.output_pipeline(format, compose) as *const wgpu::RenderPipeline;
         let mut layers = Layers::new(frame.materials, frame.display.scale);
-        let (count, columns) = self.upload(frame, width, height, &mut layers);
+        let (count, columns) = self.upload(frame, width, height, dither, &mut layers);
         let instanced = web_time::Instant::now();
         let (glyph_count, stroke_count, fill_count, curve_bind) =
             self.upload_geometry(frame, &columns, &mut layers);
@@ -3227,6 +3261,7 @@ impl Renderer {
     ///
     /// This is how the renderer is tested: no window, no display, and an
     /// assertion about a pixel rather than an opinion about a screenshot.
+    /// Undithered, for the same reason; see [`dither_step`].
     ///
     /// Waits for the GPU, so not on the web; see [`measure`](Self::measure).
     pub fn render_to_image(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> Image {
@@ -3248,7 +3283,7 @@ impl Renderer {
         let (texture, view) = self.readback_target(width, height);
         for (i, frame) in frames.iter().enumerate() {
             let compose = if i == 0 { Compose::Replace } else { Compose::Over };
-            self.render_composed(frame, &view, READBACK_FORMAT, width, height, compose);
+            self.render_composed(frame, &view, READBACK_FORMAT, width, height, compose, 0.0);
         }
         self.read_back(&texture, width, height)
     }
@@ -3263,7 +3298,7 @@ impl Renderer {
     /// Waits for the GPU, so not on the web; see [`measure`](Self::measure).
     pub fn heights(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> Heights {
         let (_, view) = self.readback_target(width, height);
-        self.render_composed(frame, &view, READBACK_FORMAT, width, height, Compose::Replace);
+        self.render_composed(frame, &view, READBACK_FORMAT, width, height, Compose::Replace, 0.0);
         let gbuffer = self.targets[0].gbuffer.texture();
         // Four half floats a texel, rows 256-byte aligned.
         let unpadded = width * 8;

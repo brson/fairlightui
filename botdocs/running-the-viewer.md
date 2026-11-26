@@ -15,7 +15,9 @@ window.
   builds one frame in each scheme, prints every warning and error, and exits
   non-zero if there were any. No window, no GPU.
 - **To look at one, use `--png FILE`.** It renders offscreen and exits before
-  any window exists, and draws the scene alone, with no sidebar.
+  any window exists, and draws the scene alone, with no sidebar. It is
+  undithered where a window is dithered, so a band a level apart in the
+  darks shows in the PNG that the window hides.
 - **When a real window is the point** -- a screenshot of the sidebar -- run it
   under a virtual X server, `env -u WAYLAND_DISPLAY xvfb-run -a ...`. Winit
   prefers Wayland whenever `WAYLAND_DISPLAY` is set, so `xvfb-run` alone still
