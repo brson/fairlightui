@@ -203,10 +203,34 @@ either mode. The host asks the activity's `Resources` through JNI instead,
 at a resume and at every configuration change, which winit reports as
 `ScaleFactorChanged`.
 
-**The activity handles its own configuration changes.** The manifest lists
-rotation, size, density and `uiMode` in `configChanges`. Otherwise Android
-restarts the activity for each, and a restarted NativeActivity runs
-`android_main` again.
+**One activity a process.** winit makes one event loop a process, and
+android-activity holds the activity's `onDestroy` on Android's main thread
+until `android_main` returns, which winit never asks of it, since it drops
+`Destroy` on the floor. So an activity destroyed while its process lives
+hangs Android's main thread for good: an ANR at the next touch, and an app
+that stays resident but never comes to the front again. And if
+`android_main` did return, the next launch in that process could not make
+its event loop. The host keeps to one activity a process three ways:
+
+- The manifest lists every change of configuration in `configChanges`, so
+  Android never destroys the activity to make it again. A change of font
+  size, which was not listed, reproduced the hang on the emulator.
+- When the window goes, and on each turn of the loop while there is none,
+  the host asks the activity through JNI whether it `isFinishing` or
+  `isChangingConfigurations`. If so it leaves the loop, and `run` ends the
+  process.
+- A panic aborts the process rather than unwinding. android-activity would
+  catch it, finish the activity and leave the process alive, and the next
+  launch would panic again at the event loop.
+
+What is left: Android destroying a stopped activity it is not finishing,
+which "Don't keep activities" asks for, would still hang, since nothing the
+activity says gives it away (on the emulator that setting did not destroy
+it at all). A launch that clears the task, `am start -f 0x10008000`, makes
+the new activity before destroying the old, and the second `android_main`
+panics at the event loop; the process ends, and the next launch is clean.
+The way out of all of it is an event loop that outlives an activity, which
+is winit's to give or a host of our own.
 
 **Logs go to logcat**, under the tag `fairlightui`, panics included:
 standard output goes nowhere. `logcat()` sets that up, and `run` calls it.

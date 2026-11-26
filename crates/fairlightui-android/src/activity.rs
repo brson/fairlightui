@@ -23,23 +23,48 @@ use winit::window::{Window, WindowId};
 use crate::timing::{self, Mode, Stages};
 use crate::touch::{Phase, Touches};
 
-/// Send `log` and panics to logcat, under the tag `fairlightui`.
+/// Send `log` and panics to logcat, under the tag `fairlightui`, and make a
+/// panic end the process.
 ///
 /// Standard output goes nowhere on Android, so without this a panic is a
 /// process that vanished. [`run`] does it; an app that can fail before then
 /// does it first.
+///
+/// A panic aborts rather than unwinds. android-activity catches a panic out
+/// of `android_main` and finishes the activity, but the process lives on,
+/// and the next launch in it runs `android_main` again, where winit refuses
+/// a second event loop: an app that never comes back to the front until it
+/// is killed. Aborted, it is a crash, with a tombstone in
+/// `adb logcat -b crash`, and the next launch starts a new process.
 pub fn logcat() {
     static HOOK: Once = Once::new();
     android_logger::init_once(Config::default().with_max_level(LevelFilter::Info).with_tag("fairlightui"));
-    HOOK.call_once(|| std::panic::set_hook(Box::new(|info| log::error!("{info}"))));
+    HOOK.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            log::error!("{info}");
+            std::process::abort();
+        }))
+    });
 }
 
 /// Run `app` in the activity `android` was handed to `android_main` for,
-/// until the activity finishes.
-pub fn run<A: App>(android: AndroidApp, app: A) {
+/// until the activity finishes, and then end the process.
+///
+/// winit makes one event loop a process, so an activity made again in the
+/// same process could not run. And android-activity holds the activity's
+/// `onDestroy` until `android_main` returns, which winit never asks of it:
+/// Android's main thread waits forever, and every touch after is an ANR.
+/// So the host watches for the activity leaving for good, and the process
+/// goes with it.
+pub fn run<A: App>(android: AndroidApp, app: A) -> ! {
     logcat();
 
-    let event_loop = EventLoop::builder().with_android_app(android.clone()).build().expect("event loop");
+    // A second activity in one process -- Android makes the new one before
+    // destroying the old when a launch clears the task -- is refused here.
+    let event_loop = EventLoop::builder()
+        .with_android_app(android.clone())
+        .build()
+        .unwrap_or_else(|e| panic!("a second activity in this process, which winit cannot run: {e}"));
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut editor = Editor::new(app);
     editor.scheme(scheme_of(&android));
@@ -60,6 +85,9 @@ pub fn run<A: App>(android: AndroidApp, app: A) {
         timing,
     };
     event_loop.run_app(&mut host).expect("run");
+    log::info!("the activity is going; so is the process");
+    drop(host);
+    std::process::exit(0)
 }
 
 /// `Configuration.UI_MODE_NIGHT_MASK` and `UI_MODE_NIGHT_YES`.
@@ -74,31 +102,50 @@ const UI_MODE_NIGHT_YES: i32 = 0x20;
 /// read right. Java's `Resources` has the change by the time the activity
 /// hears of it.
 fn scheme_of(android: &AndroidApp) -> Scheme {
-    // SAFETY: the VM and the activity are android-activity's, and live as
-    // long as `android` does. The activity is a global reference, which
-    // `JObject` does not delete.
-    let vm = unsafe { JavaVM::from_raw(android.vm_as_ptr().cast()) };
-    let ui_mode = vm
-        .attach_current_thread(|env| -> jni::errors::Result<i32> {
-            let activity = unsafe { JObject::from_raw(env, android.activity_as_ptr().cast()) };
-            let resources = env
-                .call_method(&activity, jni_str!("getResources"), jni_sig!("()Landroid/content/res/Resources;"), &[])?
-                .l()?;
-            let config = env
-                .call_method(
-                    &resources,
-                    jni_str!("getConfiguration"),
-                    jni_sig!("()Landroid/content/res/Configuration;"),
-                    &[],
-                )?
-                .l()?;
-            env.get_field(&config, jni_str!("uiMode"), jni_sig!("I"))?.i()
-        })
-        .expect("read the activity's uiMode");
+    let ui_mode = with_activity(android, |env, activity| {
+        let resources = env
+            .call_method(activity, jni_str!("getResources"), jni_sig!("()Landroid/content/res/Resources;"), &[])?
+            .l()?;
+        let config = env
+            .call_method(&resources, jni_str!("getConfiguration"), jni_sig!("()Landroid/content/res/Configuration;"), &[])?
+            .l()?;
+        env.get_field(&config, jni_str!("uiMode"), jni_sig!("I"))?.i()
+    })
+    .expect("read the activity's uiMode");
     match ui_mode & UI_MODE_NIGHT_MASK {
         UI_MODE_NIGHT_YES => Scheme::Dark,
         _ => Scheme::Light,
     }
+}
+
+/// Whether the activity is going for good: finishing, or about to be made
+/// again for a configuration change the manifest does not list.
+///
+/// Both are known by the time its window goes. Android destroying a
+/// stopped activity it is not finishing, which "Don't keep activities"
+/// does, says neither, and still hangs; see `botdocs/android.md`.
+fn leaving(android: &AndroidApp) -> bool {
+    with_activity(android, |env, activity| {
+        let finishing = env.call_method(activity, jni_str!("isFinishing"), jni_sig!("()Z"), &[])?.z()?;
+        let changing = env.call_method(activity, jni_str!("isChangingConfigurations"), jni_sig!("()Z"), &[])?.z()?;
+        Ok(finishing || changing)
+    })
+    .expect("ask the activity whether it is finishing")
+}
+
+/// `f` with the activity, on this thread attached to the VM.
+fn with_activity<T>(
+    android: &AndroidApp,
+    f: impl FnOnce(&mut jni::Env, &JObject) -> jni::errors::Result<T>,
+) -> jni::errors::Result<T> {
+    // SAFETY: the VM and the activity are android-activity's, and live as
+    // long as `android` does. The activity is a global reference, which
+    // `JObject` does not delete.
+    let vm = unsafe { JavaVM::from_raw(android.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| {
+        let activity = unsafe { JObject::from_raw(env, android.activity_as_ptr().cast()) };
+        f(env, &activity)
+    })
 }
 
 /// What outlives the surface: everything it took to make one.
@@ -269,8 +316,19 @@ impl<A: App> ApplicationHandler for Host<A> {
     }
 
     /// The activity's window is going. The surface on it has to go first.
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         self.swapchain = None;
+        if leaving(&self.android) {
+            event_loop.exit();
+        }
+    }
+
+    /// With no window the loop turns only for the activity's lifecycle, so
+    /// this is where a finish that comes in the background is seen.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.swapchain.is_none() && self.window.is_some() && leaving(&self.android) {
+            event_loop.exit();
+        }
     }
 
     /// A frame the application asked for by time.

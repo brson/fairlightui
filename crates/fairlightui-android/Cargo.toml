@@ -52,9 +52,11 @@ label = "fairlightui"
 # Java, which is what being debuggable slows.
 debuggable = true
 
-# Rotation, a change of density and dark mode are handled in the activity.
-# Without this Android restarts the activity for each, and a NativeActivity
-# restarted runs `android_main` again over the old state.
+# Every change of configuration is handled in the activity: rotation,
+# density and dark mode by the host, the rest by drawing on. One left out
+# makes Android destroy the activity and make another, which a winit app
+# cannot survive (see `run` in `src/activity.rs`): a change of font size
+# hung the app for good before this list was whole.
 [package.metadata.android.application.activity]
-config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+config_changes = "mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender"
 launch_mode = "singleTop"

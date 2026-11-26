@@ -34,8 +34,8 @@ label = "fui mobile"
 # not rooted.
 debuggable = true
 
-# As the library demo's: rotation, density and dark mode are handled in the
-# activity, which otherwise restarts and runs `android_main` again.
+# As the library demo's: every change of configuration is handled in the
+# activity, since one that remade it would end the process.
 [package.metadata.android.application.activity]
-config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+config_changes = "mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender"
 launch_mode = "singleTop"
