@@ -81,6 +81,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-host` | 1020 | 15 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-android` | 540 | 3 | the Android host: a NativeActivity, one finger as the pointer, the system's dark mode, timing to logcat, and a swatch-library demo (see [Android](android.md)) |
+| `fairlightui-mobile` | 30 | 0 | the Android test app: `swatches/mobile.fui` in an APK of its own (see [Android](android.md)) |
 | `fairlightui-web` | 660 | 3 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
 | `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
 | `fairlightui-icons` | 320 | 9 | Lucide icons as stroked paths; the table is data, not source |
@@ -95,7 +96,7 @@ taffy's slotmap; `serde` is a feature, used by the viewer's scene file.
 Outside the crates: `uilib/` holds the prelude (materials, theme roles per
 scheme, the rig) and twelve controls as components; `swatches/` holds
 review sheets (`appear`, `controls`, `cylinders`, `edges`, `elevation`, `library`,
-`motion`); `fairlightui-mode.el` is the Emacs mode, tested by `just
+`mobile`, `motion`); `fairlightui-mode.el` is the Emacs mode, tested by `just
 test-mode`.
 
 ## What works, by area

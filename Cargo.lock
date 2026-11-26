@@ -1431,6 +1431,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-mobile"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-android",
+ "fairlightui-host",
+ "fairlightui-lang",
+]
+
+[[package]]
 name = "fairlightui-test"
 version = "0.1.0"
 dependencies = [

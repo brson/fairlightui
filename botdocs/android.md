@@ -37,6 +37,36 @@ on the emulator through adb, `fairlightui-gpu` by default. Its render tests
 are the ones worth it there: they draw on the emulator's driver rather than
 the host's, which is how the half-float fault below was found.
 
+## The test app
+
+`crates/fairlightui-mobile` is a second APK, `org.fairlightui.mobile`,
+labelled "fui mobile", which installs beside the library rather than over
+it. It shows `swatches/mobile.fui`: a portrait document at 412x916, a
+1080x2400 phone's screen in dp, with targets of 48px and type of 12px and
+up, since uilib's controls are a desktop's. It is where the features under
+[Not done](#not-done) get built and tried, a section each:
+
+- **Insets.** Bands at the top and bottom and strips down the sides reach
+  the scene's edges. On the phone emulator the status bar's icons sit on
+  the heading below the top band and the gesture bar on the bottom one.
+- **TAP**, a tab row and a counter: what works now.
+- **TWO FINGERS**, a pair of faders. With one pointer only the first finger
+  down moves one.
+- **SCROLL**, twenty rows in a box that shows seven. The toolkit does not
+  scroll, so the list rides a slot whose `travel` is its overflow: a drag
+  moves it as far as the finger goes. A real scroll replaces it.
+- **HDR**, emission at 1, 2, 4 and 8 times diffuse white, which SDR
+  clips alike.
+
+```text
+just android-phone-emulator   # in a second shell, or in the background
+just android-mobile           # build, install, start; `release` as for the library
+```
+
+The document opens in the viewer too, `just view swatches/mobile.fui`, and
+its tests are in `fairlightui-lang`'s `documents.rs`: the audit finds
+nothing, the list scrolls with the finger, each fader moves its own slot.
+
 ## Timing
 
 ```text
@@ -137,6 +167,14 @@ adb shell wm size 1080x2400; adb shell wm density 420   # a phone's screen
 
 The AVD's own screen is 320x640 at 160 dpi, smaller than any phone. A
 reboot forgets `wm size`.
+
+`just android-phone-emulator` (and `-window`) starts a second AVD,
+`fui-phone`, made from the Pixel 7's profile with its screen halved: 540x1200
+at 210 dpi, which is the Pixel's 411x914 dp at a quarter of the pixels, since
+lavapipe draws every one on the CPU. Its system bars are a phone's, which is
+what insets want, and the mobile app fills it with no letterbox to speak
+of. Run one emulator at a time: the recipes call `adb` with no `-s`,
+which wants a single device.
 
 What the emulator cannot say: how fast the deferred pipeline is on a phone's
 tiled GPU, whether Adreno's or Mali's drivers draw it right, and anything

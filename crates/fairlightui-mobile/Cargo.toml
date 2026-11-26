@@ -1,0 +1,41 @@
+[package]
+name = "fairlightui-mobile"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+authors = ["Brian Anderson <andersrb@gmail.com>"]
+edition = "2024"
+description = "An Android test app: a phone-sized document for the mobile features"
+
+# A NativeActivity loads its code from a shared library. Built for the host
+# it is empty, and builds with the suite.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fairlightui-android = { path = "../fairlightui-android" }
+fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
+fairlightui-lang = { path = "../fairlightui-lang" }
+
+# For `cargo apk`. A package of its own, so it installs beside the library
+# demo rather than over it. One APK holds both: arm64 for phones, x86_64 for
+# the emulator.
+[package.metadata.android]
+package = "org.fairlightui.mobile"
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+strip = "split"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "fui mobile"
+# So `just android-profile` can attach simpleperf to it on a phone that is
+# not rooted.
+debuggable = true
+
+# As the library demo's: rotation, density and dark mode are handled in the
+# activity, which otherwise restarts and runs `android_main` again.
+[package.metadata.android.application.activity]
+config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+launch_mode = "singleTop"

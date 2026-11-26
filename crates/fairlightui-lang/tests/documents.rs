@@ -19,7 +19,7 @@ use fairlightui_lang::{Document, Value};
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
 /// The sheets under `swatches/` at the top of the tree, reached the same way.
-const SHEETS: [&str; 8] = [
+const SHEETS: [&str; 9] = [
     "../../../swatches/controls.fui",
     "../../../swatches/cylinders.fui",
     "../../../swatches/edges.fui",
@@ -28,6 +28,7 @@ const SHEETS: [&str; 8] = [
     "../../../swatches/library.fui",
     "../../../swatches/motion.fui",
     "../../../swatches/appear.fui",
+    "../../../swatches/mobile.fui",
 ];
 
 fn open(name: &str) -> Document {
@@ -2649,4 +2650,46 @@ fn an_appear_that_is_not_one_names_the_ones_there_are() {
     let w = warnings("scene { size = (10px, 10px); stack { appear = slide } }");
     assert!(w.contains("`appear` has no setting `slide`"), "{w}");
     assert!(w.contains("none fade rise grow"), "{w}");
+}
+
+// ---------------------------------------------------------------------------
+// The phone sheet, which the Android test app shows
+// ---------------------------------------------------------------------------
+
+const MOBILE: &str = "../../../swatches/mobile.fui";
+
+fn list_slot(doc: &Document, name: &str, i: usize) -> f32 {
+    match doc.model.get(name) {
+        Some(Value::List(l)) => l[i].as_num().unwrap_or_else(|| panic!("{name}[{i}] is not a number")),
+        v => panic!("{name} is not a list: {v:?}"),
+    }
+}
+
+#[test]
+fn the_phone_sheet_is_sized_for_fingers() {
+    let s = scene(&open(MOBILE), 0.0);
+    let findings = fairlightui_test::Audit::new().run(&s.display);
+    assert!(findings.is_empty(), "{}", fairlightui_test::Audit::new().report(&s.display));
+}
+
+#[test]
+fn dragging_the_list_up_moves_it_as_far_as_the_finger() {
+    let mut doc = open(MOBILE);
+    let mut ui = Ui::new();
+    let p = centre_of(&doc, Id::new("list"));
+    let up = Point::new(p.x, p.y - 104.0);
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
+    // Twenty rows of 48 in a box of 320 overflow by 640, which is the travel.
+    assert!((slot(&doc, "scroll") - 104.0 / 640.0).abs() < 1e-4, "{}", slot(&doc, "scroll"));
+}
+
+#[test]
+fn each_fader_moves_its_own_slot() {
+    let mut doc = open(MOBILE);
+    let mut ui = Ui::new();
+    let p = centre_of(&doc, Id::new("fader").indexed(1));
+    let up = Point::new(p.x, p.y - 30.0);
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
+    assert_eq!(list_slot(&doc, "faders", 0), 0.7, "the left fader moved too");
+    assert!(list_slot(&doc, "faders", 1) > 0.3, "the right fader did not move");
 }

@@ -518,6 +518,7 @@ Documents with no Rust behind them open in the viewer as they are:
 | `swatches/edges.fui` | edge profiles: shapes, meeting angles, per side, corners, sunk |
 | `swatches/carve.fui` | one shape carved out of another, following what it is carved by |
 | `swatches/motion.fui` | transitions; AUTO flips them every two seconds |
+| `swatches/mobile.fui` | a phone's screen in dp, finger-sized, a section per missing mobile feature; the Android test app |
 | `swatches/appear.fui` | things arriving and leaving, a cell per case |
 | `uilib/knob.fui`, any component | one component alone |
 

@@ -80,27 +80,65 @@ doc-serve: doc
 # time. `-gpu guest` because the emulator's own SwiftShader crashes on the
 # SPIR-V naga writes; see botdocs/android.md. Runs until killed, or
 # `adb emu kill`.
-android-emulator: (_android-emulator "-no-window")
+android-emulator: (_android-emulator "fui" "-no-window")
 
 # The same emulator in a window, which wants a display.
-android-emulator-window: _android-emulator
+android-emulator-window: (_android-emulator "fui")
+
+# An emulator shaped like a phone, with no window: a Pixel 7's screen in dp,
+# 411x914, at half its pixels, 540x1200, since the emulator draws on the CPU.
+# Its system bars are a phone's size, which the default AVD's are not.
+android-phone-emulator: (_android-emulator "fui-phone" "-no-window")
+
+# The same phone in a window, which wants a display.
+android-phone-emulator-window: (_android-emulator "fui-phone")
 
 # `ANDROID_AVD_HOME` is set because avdmanager is Java, which finds the
 # home directory in /etc/passwd, while the emulator reads `$HOME`. In a
 # container the two can differ, and then one cannot see the other's AVD.
-_android-emulator *flags:
+_android-emulator avd *flags:
     #!/usr/bin/env bash
     set -euo pipefail
     export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
     mkdir -p "$ANDROID_AVD_HOME"
-    avdmanager list avd -c | rg -qx fui || echo no | avdmanager create avd -n fui -k "system-images;android-35;google_apis;x86_64"
-    exec "$ANDROID_HOME/emulator/emulator" -avd fui -no-audio -no-boot-anim -no-snapshot -gpu guest {{flags}}
+    image="system-images;android-35;google_apis;x86_64"
+    if ! avdmanager list avd -c | rg -qx "{{avd}}"; then
+        case "{{avd}}" in
+            fui) echo no | avdmanager create avd -n fui -k "$image" ;;
+            fui-phone)
+                echo no | avdmanager create avd -n fui-phone -k "$image" -d pixel_7
+                cfg="$ANDROID_AVD_HOME/fui-phone.avd/config.ini"
+                sd '(?m)^hw\.lcd\.(width|height|density)=.*\n' '' "$cfg"
+                printf 'hw.lcd.width=540\nhw.lcd.height=1200\nhw.lcd.density=210\n' >> "$cfg"
+                ;;
+            *) echo "no recipe for an AVD named {{avd}}" >&2; exit 1 ;;
+        esac
+    fi
+    exec "$ANDROID_HOME/emulator/emulator" -avd "{{avd}}" -no-audio -no-boot-anim -no-snapshot -gpu guest {{flags}}
 
 # The swatch library as an APK, for phones and the emulator both, into
 # target/<profile>/apk/examples/library.apk. Wants cargo-apk. A release
 # build is signed with the same debug key as a debug one, so either replaces
 # the other on a device: fine for trying it, not for publishing.
-android-apk profile="debug":
+android-apk profile="debug": (_android-apk profile "crates/fairlightui-android/Cargo.toml" "--example" "library")
+
+# `just android-apk`, installed on whatever adb is connected to and started.
+# Its log is `adb logcat -s fairlightui`; see botdocs/android.md for timing.
+android profile="debug": (android-apk profile)
+    adb install -r target/{{profile}}/apk/examples/library.apk
+    adb shell am start -n org.fairlightui.library/android.app.NativeActivity
+
+# The phone-sized test app, `swatches/mobile.fui`, as an APK into
+# target/<profile>/apk/fairlightui-mobile.apk. Its own package, so it
+# installs beside the library rather than over it.
+android-mobile-apk profile="debug": (_android-apk profile "crates/fairlightui-mobile/Cargo.toml" "--lib")
+
+# `just android-mobile-apk`, installed and started.
+android-mobile profile="debug": (android-mobile-apk profile)
+    adb install -r target/{{profile}}/apk/fairlightui-mobile.apk
+    adb shell am start -n org.fairlightui.mobile/android.app.NativeActivity
+
+_android-apk profile manifest *what:
     #!/usr/bin/env bash
     set -euo pipefail
     flags=()
@@ -118,13 +156,7 @@ android-apk profile="debug":
             ;;
         *) echo "profile is debug or release, not {{profile}}" >&2; exit 1 ;;
     esac
-    cargo apk build --manifest-path crates/fairlightui-android/Cargo.toml --example library "${flags[@]}"
-
-# `just android-apk`, installed on whatever adb is connected to and started.
-# Its log is `adb logcat -s fairlightui`; see botdocs/android.md for timing.
-android profile="debug": (android-apk profile)
-    adb install -r target/{{profile}}/apk/examples/library.apk
-    adb shell am start -n org.fairlightui.library/android.app.NativeActivity
+    cargo apk build --manifest-path {{manifest}} {{what}} "${flags[@]}"
 
 # Where the release APK's CPU time goes, sampled with call stacks for
 # `seconds`, while it draws back to back with timing in `rate` mode, into
