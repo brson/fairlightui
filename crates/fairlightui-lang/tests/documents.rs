@@ -2679,8 +2679,9 @@ fn dragging_the_list_up_moves_it_as_far_as_the_finger() {
     let p = centre_of(&doc, Id::new("list"));
     let up = Point::new(p.x, p.y - 104.0);
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
-    // Twenty rows of 48 in a box of 320 overflow by 640, which is the travel.
-    assert!((slot(&doc, "scroll") - 104.0 / 640.0).abs() < 1e-4, "{}", slot(&doc, "scroll"));
+    // Twenty rows of 48 in the 316 an upright 916 leaves overflow by 644,
+    // which is the travel.
+    assert!((slot(&doc, "scroll") - 104.0 / 644.0).abs() < 1e-4, "{}", slot(&doc, "scroll"));
 }
 
 #[test]
@@ -2692,4 +2693,34 @@ fn each_fader_moves_its_own_slot() {
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
     assert_eq!(list_slot(&doc, "faders", 0), 0.7, "the left fader moved too");
     assert!(list_slot(&doc, "faders", 1) > 0.3, "the right fader did not move");
+}
+
+/// The phone sheet at a phone's size in each orientation, as the Android host
+/// tells it in dp.
+fn mobile_at(w: f32, h: f32) -> Document {
+    let mut doc = open(MOBILE);
+    doc.set_window(Some(fairlightui_core::geom::Size::new(w, h)));
+    doc
+}
+
+#[test]
+fn the_phone_sheet_fills_a_phone_either_way_up() {
+    for (w, h) in [(412.0, 916.0), (923.0, 411.0), (360.0, 780.0), (780.0, 360.0)] {
+        let s = scene(&mobile_at(w, h), 0.0);
+        assert_eq!((s.display.viewport.w, s.display.viewport.h), (w, h));
+        let r = reach(&s);
+        assert!(r.0 <= w && r.1 <= h, "{w}x{h} overflows: {r:?}");
+        let findings = fairlightui_test::Audit::new().run(&s.display);
+        assert!(findings.is_empty(), "{w}x{h}: {}", fairlightui_test::Audit::new().report(&s.display));
+    }
+}
+
+#[test]
+fn on_its_side_the_list_is_beside_the_controls() {
+    let doc = mobile_at(923.0, 411.0);
+    let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("list")));
+    assert!(list.x > tap.x + 200.0, "the list is not to the right: {tap:?} {list:?}");
+    let doc = mobile_at(412.0, 916.0);
+    let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("list")));
+    assert!(list.y > tap.y + 200.0, "upright, the list is not below: {tap:?} {list:?}");
 }

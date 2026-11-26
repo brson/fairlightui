@@ -244,9 +244,18 @@ impl<A: App> Host<A> {
     /// Draw a frame: build the scene if anything it is built from changed,
     /// then draw it, or the transition towards it, and ask for the next.
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(swapchain), Some(gpu)) = (self.swapchain.as_mut(), self.gpu.as_mut()) else { return };
+        let (Some(swapchain), Some(gpu), Some(window)) = (self.swapchain.as_mut(), self.gpu.as_mut(), self.window.as_ref())
+        else {
+            return;
+        };
         let t = self.start.elapsed().as_secs_f64();
         let now = Instant::now();
+        // In dp, the window's pixels over Android's density: a scene that
+        // fills it is laid out in dp and drawn at the density, so its 48px
+        // is a finger's width on any phone.
+        let (w, h) = swapchain.size();
+        let dp = window.scale_factor() as f32;
+        self.editor.window(Size::new(w as f32 / dp, h as f32 / dp));
         if self.editor.build(t, now) {
             if let Some(stages) = self.timing.as_mut() {
                 stages.build += now.elapsed();
@@ -257,7 +266,6 @@ impl<A: App> Host<A> {
             }
         }
         let viewport = self.editor.scene().expect("built above").viewport();
-        let (w, h) = swapchain.size();
         let fit = Fit::contain(viewport, Size::new(w as f32, h as f32));
         self.editor.pane.ui.set_fit(fit);
 

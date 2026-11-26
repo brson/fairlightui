@@ -311,6 +311,7 @@ takes, and its condition must be a boolean -- there is no truthiness.
 | name | is | |
 | --- | --- | --- |
 | `t` | seconds since the host started | in scope everywhere; `id = t` is a number and refused as an id |
+| `window` | the viewport, `window.w` and `window.h` in `px` | in scope everywhere; the host's window when the scene says `fill`, its `size` otherwise |
 | `pressed` | the pointer holds this control down | bound by any built-in element with an `id`, for it and everything inside; `false` elsewhere |
 | `hovered` | the pointer is over this control | as `pressed` |
 | `model` | the document's state | `model.x`, or by computed name `model[p.slot]` |
@@ -590,7 +591,7 @@ the complaint about a name it does not have lists the names it does.
 | `path` | all but `radius`, `border`; `finish` is refused | |
 | `columns` | all but `radius`, `border` | |
 | `icon` | only `size`, `finish`, `elevation`, `profile`, `dim`, `seed` | `size` is its side, `24px` |
-| `scene` | `padding`, `gap`, `align`, `justify`, `wrap`, `clip`, `finish`, `elevation`, `profile`, `dim`, `transition`, `appear` | `size` is required: the viewport, in `px` |
+| `scene` | `padding`, `gap`, `align`, `justify`, `wrap`, `clip`, `finish`, `elevation`, `profile`, `dim`, `transition`, `appear` | `size` is required: the viewport, in `px`; `fill`, its own flag, lays it out in the host's window instead |
 
 | element | property | takes | absent |
 | --- | --- | --- | --- |
@@ -901,6 +902,34 @@ What is drawn: a `stack` filling the viewport, whose `size`, in pixels, is
 required and is the size the host opens at. It reads only what a root can use
 (see [What each element reads](#what-each-element-reads)); the
 rest is reported, since it has no siblings and is never routed to.
+
+A host scales a scene to its window, letterboxed, unless the scene says
+`fill`: then the viewport is the window, in the scene's pixels -- logical
+pixels on a desktop, dp on Android -- and `size` is the viewport only where
+there is no window, as for a PNG or a test. `window` reads as the viewport
+either way, so a document lays out for the shape it is given:
+
+```fui
+let wide = window.w .> window.h
+
+scene {
+  size = (412px, 916px)
+  fill
+  row {
+    wrap; gap = 10px
+    column { w = if wide { (window.w - 10px) / 2 } else { window.w }; … }
+    column { w = if wide { (window.w - 10px) / 2 } else { window.w }; … }
+  }
+}
+```
+
+`size` and `fill` are read before the viewport is known, so a `size` made
+from `window` is refused. A `let` may read `window`: the scope is made with
+the host's window as a guess, and made again with the viewport if something
+read the guess and it was wrong. The viewer lays a filling scene out in its
+canvas, and `--png --size WxH --zoom Z` at WxH over Z. A plugin's window is
+the scene's size and a plugin host does not tell it a window.
+`swatches/mobile.fui` is one, upright and on its side.
 
 ---
 
@@ -1526,7 +1555,8 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 - **A palette shared between documents** that do not use one another; what
   is shared now is the `theme`.
 - **The window following the scene's size**, and whether growing `size`
-  should grow the window.
+  should grow the window. The other way about, the scene following the
+  window, is `fill`.
 - **Small ones from the check pass:** whether `theme.x.material` should read
   as `.albedo` and `.emission` do; whether a bare `0` may take its position's
   unit (leaning no); how much to say about a table whose rows have different

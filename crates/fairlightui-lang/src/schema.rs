@@ -588,6 +588,8 @@ pub const FINISH: &[PropSpec] = &[
 /// sizes or places it among siblings it does not have; it is not a rounded
 /// rect; it is always shown; and nothing routes a gesture to it or announces
 /// it. `dim` it keeps, turning the whole picture down. `size` is required, being the viewport the host opens at.
+/// `fill` is its own: laid out in the host's window rather than at `size`,
+/// which is then the size where there is no window.
 pub const SCENE: ElementSpec = ElementSpec {
     name: "scene",
     reads: Reads::Without(&[
@@ -621,7 +623,7 @@ pub const SCENE: ElementSpec = ElementSpec {
         Prop::Bind,
         Prop::Seed,
     ]),
-    own: &[],
+    own: &[prop(Prop::Fill, Want::Bool, Default_::Bool(false))],
     overrides: &[prop(Prop::Size, Want::Pair, Default_::Required { say: "declares its `size`", because: "`scene { size = (840px, 340px) }`" })],
 };
 

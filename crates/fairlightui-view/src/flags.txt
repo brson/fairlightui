@@ -1,5 +1,6 @@
   --zoom N          open at N times the scene's natural size
-  --size WxH        open at exactly this size, overriding --zoom
+  --size WxH        open at exactly this size, overriding --zoom; a scene
+                    that says `fill` is laid out at WxH over --zoom
   --png FILE        render one frame, write a PNG, exit
   --dump FILE       write the scene as a .flui file, exit
   --check           load the scene and build one frame, say what is wrong with

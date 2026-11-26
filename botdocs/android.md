@@ -41,9 +41,11 @@ the host's, which is how the half-float fault below was found.
 
 `crates/fairlightui-mobile` is a second APK, `org.fairlightui.mobile`,
 labelled "fui mobile", which installs beside the library rather than over
-it. It shows `swatches/mobile.fui`: a portrait document at 412x916, a
-1080x2400 phone's screen in dp, with targets of 48px and type of 12px and
-up, since uilib's controls are a desktop's. It is where the features under
+it. It shows `swatches/mobile.fui`, which says `fill`, so it is laid out in
+the window in dp -- the surface's pixels over the density -- rather than
+letterboxed: one column upright and two on its side. Its `size`, 412x916,
+a 1080x2400 phone's screen in dp, is what it is in a PNG. Targets are 48px
+and type 12px and up, since uilib's controls are a desktop's. It is where the features under
 [Not done](#not-done) get built and tried, a section each:
 
 - **Insets.** Bands at the top and bottom and strips down the sides reach
@@ -320,8 +322,9 @@ Android test bed there is, so keep those three builtins out of the shader.
   27 ms a frame; waiting for the GPU after every frame likely lets its clock
   drop, so that number is too high by an unknown amount. Nothing has been
   measured on a 120 Hz display, or on Adreno or Mali.
-- **Insets.** The scene is letterboxed into the whole window, under the
-  status and navigation bars. winit 0.30 drops Android's inset changes.
+- **Insets.** The scene is drawn into the whole window, under the status
+  and navigation bars and a camera's cutout, letterboxed or, with `fill`,
+  edge to edge. winit 0.30 drops Android's inset changes.
 - **More than one finger**, and **scrolling by dragging**: the router has
   one pointer, and a scroll comes only from a wheel.
 - **HDR.** The host draws SDR and asks the display nothing.

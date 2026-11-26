@@ -175,6 +175,7 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
         ExprKind::Name(n) => match scope.get(n) {
             Some(t) => t.clone(),
             None if n == "t" => Ty::num(Unit::None),
+            None if n == "window" => Ty::Record(vec![("w".into(), Ty::num(Unit::Px)), ("h".into(), Ty::num(Unit::Px))]),
             None if n == "pressed" || n == "hovered" => Ty::Bool,
             // A name that resolved to nothing is not yet wrong: `dome` and
             // `matte_plastic` are how a property is told which word it got.

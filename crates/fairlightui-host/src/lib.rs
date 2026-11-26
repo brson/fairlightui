@@ -29,6 +29,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use fairlightui_core::fit::Fit;
+use fairlightui_core::geom::Size;
 use fairlightui_core::interact::Event;
 use fairlightui_core::motion::Animator;
 use fairlightui_core::node::Id;
@@ -91,6 +92,18 @@ pub trait App {
     /// one that ignored it is how six document hosts came to stay dark
     /// whatever the sidebar said: an application with a single look says so.
     fn scheme(&mut self, scheme: Scheme);
+
+    /// The area the scene is drawn in, from the next frame on, in the
+    /// scene's pixels: logical pixels on a desktop, dp on a phone. `None` is
+    /// no window, as for a PNG.
+    ///
+    /// Told before the first frame and whenever it changes. A scene with a
+    /// size of its own is scaled to fit it whatever the app does with it,
+    /// so the default ignores it; a document that says `fill` is laid out in
+    /// it.
+    fn window(&mut self, window: Option<Size>) {
+        let _ = window;
+    }
 
     /// The window title, where the host owns the window. A plugin's belongs
     /// to its host, which does not ask.
@@ -170,6 +183,10 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn scheme(&mut self, scheme: Scheme) {
         (**self).scheme(scheme)
+    }
+
+    fn window(&mut self, window: Option<Size>) {
+        (**self).window(window)
     }
 
     fn title(&self) -> &str {
@@ -289,6 +306,22 @@ impl<A: App> Editor<A> {
         self.built.scheme = Some(scheme);
         self.built.stale = true;
         self.app.scheme(scheme);
+        true
+    }
+
+    /// Tell the app the area the scene is drawn in, in the scene's pixels,
+    /// if that is not what it was last told, and say whether it was.
+    ///
+    /// A host calls it before each build with its drawable area divided by
+    /// the display's scale: a scene that fills the window is then laid out
+    /// at its size, and drawn one scene pixel to one logical pixel.
+    pub fn window(&mut self, window: Size) -> bool {
+        if self.built.window == Some(window) {
+            return false;
+        }
+        self.built.window = Some(window);
+        self.built.stale = true;
+        self.app.window(Some(window));
         true
     }
 
@@ -423,6 +456,8 @@ struct Built {
     pointer: (Option<Id>, Option<Id>),
     /// The scheme as the app was last told it.
     scheme: Option<Scheme>,
+    /// The window as the app was last told it.
+    window: Option<Size>,
     /// The app's generation when `scene` was built.
     generation: u64,
     /// The earliest time the app asked for a scene to be built at, until a
@@ -470,6 +505,7 @@ mod tests {
         generation: u64,
         pointers: Vec<(Option<Id>, Option<Id>)>,
         schemes: Vec<Scheme>,
+        windows: Vec<Option<Size>>,
         built: Cell<usize>,
         applied: Vec<Action>,
         next: Option<NextFrame>,
@@ -504,6 +540,10 @@ mod tests {
             self.schemes.push(scheme);
         }
 
+        fn window(&mut self, window: Option<Size>) {
+            self.windows.push(window);
+        }
+
         fn next_frame(&self, _t: f64) -> NextFrame {
             self.next.unwrap_or(NextFrame::Idle)
         }
@@ -523,6 +563,19 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_new_window_is_told_once_and_builds_the_scene_again() {
+        let mut ed = Editor::new(Springy::default());
+        let now = Instant::now();
+        ed.window(Size::new(400.0, 200.0));
+        assert!(ed.build(0.0, now));
+        assert!(!ed.window(Size::new(400.0, 200.0)), "the same window again");
+        assert!(!ed.build(0.0, now), "built again for a window that did not change");
+        assert!(ed.window(Size::new(200.0, 400.0)));
+        assert!(ed.build(0.0, now), "not built for a turned window");
+        assert_eq!(ed.app.windows, [Some(Size::new(400.0, 200.0)), Some(Size::new(200.0, 400.0))]);
     }
 
     #[test]

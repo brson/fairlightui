@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+use fairlightui_core::geom::Size;
 use fairlightui_core::node::Id;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
@@ -106,6 +107,10 @@ impl App for DocumentApp {
 
     fn scheme(&mut self, scheme: Scheme) {
         self.hosted.get_mut().set_scheme(scheme);
+    }
+
+    fn window(&mut self, window: Option<Size>) {
+        self.hosted.get_mut().set_window(window);
     }
 
     fn title(&self) -> &str {

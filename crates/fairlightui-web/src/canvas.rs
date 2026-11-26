@@ -346,8 +346,12 @@ impl<A: App + 'static> Host<A> {
         let t = self.elapsed();
 
         let mut gpu = self.gpu.borrow_mut();
-        gpu.fit_canvas(&self.canvas, self.window.device_pixel_ratio());
+        let ratio = self.window.device_pixel_ratio();
+        gpu.fit_canvas(&self.canvas, ratio);
         let mut editor = self.editor.borrow_mut();
+        // In CSS pixels, for a scene that fills the canvas.
+        let px = gpu.size();
+        editor.window(Size::new(px.w / ratio as f32, px.h / ratio as f32));
         if editor.build(t, now) {
             for notice in editor.app.notices() {
                 say(&notice);

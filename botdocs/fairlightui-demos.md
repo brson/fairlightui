@@ -54,6 +54,7 @@ Everything a window, a PNG or a dump needs from an application. The trait is
 | `apply(&mut self, Action)` | ignores it | one intent from the router |
 | `scheme(&mut self, Scheme)` | required | light or dark, before the first frame and on each change |
 | `pointer(&mut self, hover, pressed)` | ignores them | what the router has hovered and held, before each build |
+| `window(&mut self, Option<Size>)` | ignores it | the area drawn in, in the scene's pixels, before the first frame and on each change; a document that says `fill` is laid out in it |
 | `title(&self) -> &str` | `"fairlightui"` | the window title |
 | `next_frame(&self, t) -> NextFrame` | `Now` | when to build again with no input: `Now`, `After(d)`, `Idle` |
 | `wake(&self) -> bool` | `true` | whether an `After` frame has anything new; `false` waits again. The viewer asks; the plugin host does not |
@@ -518,7 +519,7 @@ Documents with no Rust behind them open in the viewer as they are:
 | `swatches/edges.fui` | edge profiles: shapes, meeting angles, per side, corners, sunk |
 | `swatches/carve.fui` | one shape carved out of another, following what it is carved by |
 | `swatches/motion.fui` | transitions; AUTO flips them every two seconds |
-| `swatches/mobile.fui` | a phone's screen in dp, finger-sized, a section per missing mobile feature; the Android test app |
+| `swatches/mobile.fui` | a phone's screen in dp that fills the window, one column upright and two on its side, finger-sized, a section per missing mobile feature; the Android test app |
 | `swatches/appear.fui` | things arriving and leaving, a cell per case |
 | `uilib/knob.fui`, any component | one component alone |
 

@@ -132,6 +132,9 @@ pub struct Document {
     stroke: Option<(Value, Value)>,
     /// Whether to refuse what would otherwise have been repaired.
     strict: bool,
+    /// The host's window, in the scene's pixels, if it has one; what a scene
+    /// that says `fill` is laid out in.
+    window: Option<Size>,
     /// Mistakes that were repaired rather than raised, each kept until the
     /// host asks for it and never offered twice.
     warnings: RefCell<Warnings>,
@@ -207,6 +210,7 @@ impl Document {
             pending: None,
             stroke: None,
             strict,
+            window: None,
             warnings: RefCell::new(Warnings::default()),
         };
         doc.prepare()?;
@@ -281,6 +285,21 @@ impl Document {
 
     pub fn materials(&self) -> &MaterialTable {
         &self.materials
+    }
+
+    /// The host's window, in the scene's pixels, from the next frame on:
+    /// logical pixels on a desktop, dp on Android. `None` is no window, as
+    /// for a PNG, and a scene is then its `size`.
+    ///
+    /// Only a scene that says `fill` is laid out in it; any other is its
+    /// `size`, which the host scales to the window as it always has.
+    pub fn set_window(&mut self, window: Option<Size>) {
+        self.window = window;
+    }
+
+    /// The host's window, as last set.
+    pub fn window(&self) -> Option<Size> {
+        self.window
     }
 
     /// Which scheme the document is drawn in.
@@ -566,9 +585,41 @@ impl Document {
     /// parent is meaningless when there is no parent.
     fn viewport_px(d: Dim, span: Span) -> Result<f32, Diag> {
         match d {
+            Dim::Px(v) if !(v > 0.0) => Err(Diag::new(span, "a `scene`'s size is more than nothing")
+                .note("one made from `window` is nothing until the scene has a size: `window` is the viewport")),
             Dim::Px(v) => Ok(v),
             _ => Err(Diag::new(span, "a `scene`'s size is in pixels")),
         }
+    }
+
+    /// The document's scope for a frame with `window` reading as `guess`,
+    /// the scene's own properties evaluated in it, and the viewport they and
+    /// the host's window make.
+    fn scene_scope<'a>(
+        &'a self,
+        scene: &'a ast::Scene,
+        t: f64,
+        guess: Size,
+    ) -> Result<(Env<'a>, Props, Size), Diag> {
+        let mut env = Env::new(&self.model, t);
+        env.window = guess;
+        self.bind_document(&mut env, 0, &[])?;
+        let props = self.props("scene", scene.span, &scene.props, &env)?;
+        // The scene is an element like any other, so the size it declares is a
+        // property rather than a header. `scene 840 x 340` was a special form
+        // in the grammar and is `size = (840px, 340px)` now.
+        let size = match props.opt_pair(Prop::Size) {
+            Some((w, h)) => Size::new(Self::viewport_px(w, scene.span)?, Self::viewport_px(h, scene.span)?),
+            None => {
+                return Err(Diag::new(scene.span, "a `scene` declares its `size`")
+                    .note("`scene { size = (840px, 340px) }`"));
+            }
+        };
+        let viewport = match (props.flag(Prop::Fill), self.window) {
+            (true, Some(window)) => window,
+            _ => size,
+        };
+        Ok((env, props, viewport))
     }
 
     /// The rig a frame is lit by.
@@ -770,27 +821,34 @@ impl Document {
             .as_ref()
             .ok_or_else(|| Diag::new(Span::default(), "the document has no `scene`"))?;
 
-        let mut env = Env::new(&self.model, t);
-        self.bind_document(&mut env, 0, &[])?;
+        // `window` is the viewport, which is not known until the scene's
+        // `size` and `fill` are, and those may read the document's lets,
+        // which may read `window`. So the scope is made with a guess, the
+        // host's window, which is right whenever the scene fills it; and
+        // made again with the viewport only if something read the guess and
+        // it was wrong. With no host window the guess is nothing, which a
+        // count or a range takes without complaint. A `size` made from
+        // `window` comes out as nothing from that guess, or different the
+        // second time; both are refused.
+        let guess = self.window.unwrap_or(Size::new(0.0, 0.0));
+        let (mut env, mut root_props, viewport) = self.scene_scope(scene, t, guess)?;
+        if env.window_read.get() && viewport != guess {
+            let again = self.scene_scope(scene, t, viewport)?;
+            if again.2 != viewport {
+                return Err(Diag::new(scene.span, "a `scene`'s size reads `window`, which is its size")
+                    .note("`window` is the viewport, so the size it defaults to cannot be made from it"));
+            }
+            (env, root_props, _) = again;
+        }
+        // The body is built after, so whatever it reads is the viewport.
+        env.window = viewport;
+        let Size { w, h } = viewport;
         // The rig is evaluated in this scope like everything else, so a
         // lighting field may read the model and the shading chain becomes
         // something a document can drive.
         let lighting = self.rig(&env);
 
         let mut builder = Builder::new();
-        let root_props = self.props("scene", scene.span, &scene.props, &env)?;
-        // The scene is an element like any other, so the size it declares is a
-        // property rather than a header. `scene 840 x 340` was a special form
-        // in the grammar and is `size = (840px, 340px)` now.
-        let (w, h) = match root_props.opt_pair(Prop::Size) {
-            Some((w, h)) => {
-                (Self::viewport_px(w, scene.span)?, Self::viewport_px(h, scene.span)?)
-            }
-            None => {
-                return Err(Diag::new(scene.span, "a `scene` declares its `size`")
-                    .note("`scene { size = (840px, 340px) }`"));
-            }
-        };
         let mut root = Node::new(build::scene_style(&root_props));
         if let Some(f) = root_props.opt_finish(Prop::Finish) {
             root = Node::fill(build::scene_style(&root_props), f);
@@ -1918,6 +1976,7 @@ impl Hosted {
     /// A reload is a new [`generation`](Hosted::generation).
     pub fn reload(&mut self, mut doc: Document) -> Result<(), String> {
         doc.set_scheme(self.doc.scheme())?;
+        doc.set_window(self.doc.window());
         self.stamp = doc.stamp();
         self.doc = doc;
         *self.error.borrow_mut() = None;
@@ -1983,6 +2042,12 @@ impl Hosted {
     /// `App::generation`, so a reloaded scene does not animate in.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Lay out a scene that says `fill` in `window` from the next frame;
+    /// see [`Document::set_window`].
+    pub fn set_window(&mut self, window: Option<Size>) {
+        self.doc.set_window(window);
     }
 
     /// Draw in `scheme` from the next frame, or say why it cannot.
@@ -2500,5 +2565,68 @@ mod tests {
         let d = doc("scene { size = (10px,10px)\n  stack { w = 4px } }");
         assert!(d.model.is_empty());
         drawn(&d);
+    }
+
+    // `window` and `fill`.
+
+    fn failed(d: &Document) -> String {
+        let mut m = FixedMetrics::default();
+        d.scene(0.0, &mut m).err().expect("it drew")
+    }
+
+    fn widths(d: &Document) -> Vec<f32> {
+        drawn(d).display.cmds.iter().filter_map(|c| c.rect()).map(|r| r.w).collect()
+    }
+
+    #[test]
+    fn a_filling_scene_is_the_window_and_any_other_its_size() {
+        let mut d = doc("scene { size = (100px, 50px); fill }");
+        assert_eq!(drawn(&d).display.viewport, Size::new(100.0, 50.0), "no window");
+        d.set_window(Some(Size::new(300.0, 200.0)));
+        assert_eq!(drawn(&d).display.viewport, Size::new(300.0, 200.0));
+
+        let mut d = doc("scene { size = (100px, 50px) }");
+        d.set_window(Some(Size::new(300.0, 200.0)));
+        assert_eq!(drawn(&d).display.viewport, Size::new(100.0, 50.0), "a scene that does not fill");
+    }
+
+    #[test]
+    fn window_is_the_viewport_wherever_it_is_read() {
+        let src = "let wide = window.w .> window.h\n\
+                   scene { size = (100px, 200px); fill\n\
+                   stack { size = (if wide { 30px } else { 10px }, window.h / 4); finish = theme.bg_panel } }";
+        let mut d = doc(src);
+        assert_eq!(widths(&d), [10.0], "its size, with no window");
+        d.set_window(Some(Size::new(400.0, 100.0)));
+        assert_eq!(widths(&d), [30.0], "the window, read in a let");
+        let s = drawn(&d);
+        let r = s.display.cmds.iter().find_map(|c| c.rect()).unwrap();
+        assert_eq!(r.h, 25.0, "the window, read in the body");
+    }
+
+    #[test]
+    fn a_scene_that_does_not_fill_reads_its_size_as_window() {
+        let mut d = doc("scene { size = (100px, 50px)\n stack { w = window.w / 2; h = 5px; finish = theme.bg_panel } }");
+        d.set_window(Some(Size::new(300.0, 200.0)));
+        assert_eq!(widths(&d), [50.0]);
+    }
+
+    #[test]
+    fn a_size_made_from_window_is_refused() {
+        let d = doc("scene { size = (window.w, 50px) }");
+        assert!(failed(&d).contains("more than nothing"), "{}", failed(&d));
+
+        let mut d = doc("scene { size = (window.w + 10px, 50px) }");
+        d.set_window(Some(Size::new(300.0, 200.0)));
+        assert!(failed(&d).contains("reads `window`"), "{}", failed(&d));
+    }
+
+    #[test]
+    fn fill_is_the_scenes_alone() {
+        let d = doc("scene { size = (10px, 10px)\n stack { fill; w = 4px } }");
+        let mut m = FixedMetrics::default();
+        let _ = d.scene(0.0, &mut m);
+        let said = d.take_warnings().join("\n");
+        assert!(said.contains("fill"), "{said}");
     }
 }

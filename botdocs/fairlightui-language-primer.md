@@ -494,6 +494,7 @@ interprets. These are all of them:
 | name | is |
 | --- | --- |
 | `t` | seconds since the host started |
+| `window` | the viewport, `window.w` and `window.h`: the window, for a scene that says `fill` |
 | `pressed`, `hovered` | whether the pointer holds or is over the enclosing control (§6) |
 | `model` | the model's slots, `model.gain` or `model["gain"]` |
 | `theme` | the theme's roles, `theme.bg_panel` |
@@ -651,6 +652,11 @@ inside still draws, hanging off an empty box's corner. Wrap content in a
 layering over a box with a size. The check pass says so where it can be sure.
 
 **Content past the scene's `size` is lost**, not scrolled to.
+
+**A scene that says `fill` is laid out in the window** rather than scaled
+to it, and reads its shape as `window.w` and `window.h`; `size` is then what
+it is where there is no window. `swatches/mobile.fui` turns from one column
+to two on its side with `let wide = window.w .> window.h`.
 
 ---
 
@@ -1107,7 +1113,7 @@ scene {
 | the component's palette, materials, props and `let`s | go with it |
 | the caller's names | do not reach in, except through an argument |
 | the theme | is the document's, and reaches every component |
-| `t` | is everyone's |
+| `t` and `window` | are everyone's |
 | the component's `lighting`, `theme` and its `scene`'s own properties | are for opening it alone, and ignored when it is used |
 | its materials | join the one table; two files defining one name is reported, and the first loaded wins |
 

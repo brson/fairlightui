@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fairlightui_core::color::Color;
+use fairlightui_core::geom::Size;
 use fairlightui_core::node::Key;
 use fairlightui_core::texture::SEED_MASK;
 use fairlightui_core::text::Str;
@@ -115,6 +116,12 @@ pub struct Env<'a> {
     /// scope made from this one, so a host can tell a frame that moves with
     /// the clock from one that will look the same until something changes.
     pub clock_read: Rc<Cell<bool>>,
+    /// The size `window` reads as: the viewport the scene is laid out in.
+    /// Not a number until the frame knows it; see `Document::scene`.
+    pub window: Size,
+    /// Set when anything evaluated here read `window`, so a frame that
+    /// guessed it knows whether the guess mattered.
+    pub window_read: Rc<Cell<bool>>,
     /// Where in the document this is. See [`Path`].
     pub path: Path,
 }
@@ -230,6 +237,8 @@ impl<'a> Env<'a> {
             theme: Rc::default(),
             shared: Rc::default(),
             clock_read: Rc::default(),
+            window: Size::new(f32::NAN, f32::NAN),
+            window_read: Rc::default(),
             path: Path::default(),
         }
     }
@@ -246,6 +255,8 @@ impl<'a> Env<'a> {
             theme: self.theme.clone(),
             shared: self.shared.clone(),
             clock_read: self.clock_read.clone(),
+            window: self.window,
+            window_read: self.window_read.clone(),
             path: self.path,
         }
     }
@@ -370,6 +381,15 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 // move, which is what `t` is for; anything that has to keep
                 // time is Rust, computed into the model.
                 return Ok(Value::num(env.t as f32));
+            }
+            // The viewport, in the scene's pixels: the host's window when the
+            // scene says `fill`, and its `size` otherwise.
+            if n == "window" {
+                env.window_read.set(true);
+                return Ok(Value::Record(Arc::from([
+                    ("w".to_string(), Value::Num(env.window.w, Unit::Px)),
+                    ("h".to_string(), Value::Num(env.window.h, Unit::Px)),
+                ])));
             }
             // Bound by an element with an `id` for itself and what is inside
             // it, and false anywhere else.

@@ -83,7 +83,7 @@ const BLOCKS: &[&str] = &["lighting", "materials", "palette", "theme", "model", 
 const KEYWORDS: &[&str] = &["if", "else", "for", "in", "and", "or", "not", "let", "use", "as", "children"];
 
 /// Names in scope everywhere: the time, and the state of the control around them.
-const AMBIENT: &[&str] = &["t", "pressed", "hovered"];
+const AMBIENT: &[&str] = &["t", "window", "pressed", "hovered"];
 
 /// Classify `src`.
 ///

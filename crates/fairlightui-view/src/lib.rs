@@ -441,6 +441,11 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
 
     // A window asks the system once it has one; nothing else can.
     app.scheme(args.scheme.unwrap_or_default());
+    // A scene that fills the window is laid out in what `--size` asks for,
+    // in the scene's pixels; a window once open says again.
+    if let Some((w, h)) = args.size {
+        app.window(Some(Size::new(w as f32 / args.zoom, h as f32 / args.zoom)));
+    }
 
     if let Some(path) = &args.dump {
         let scene = app.scene(0.0, &mut metrics);
@@ -1653,6 +1658,18 @@ mod window {
                     let target = Size::new(state.swapchain.size().0 as f32, state.swapchain.size().1 as f32);
                     let unit = state.window.scale_factor() as f32;
                     let (logical, _) = logical(state);
+
+                    // What a scene that fills the window is laid out in: the
+                    // canvas beside the sidebar, or the whole window, in
+                    // logical pixels.
+                    let area = match self.inspector.as_ref() {
+                        Some(insp) => {
+                            let c = insp.canvas(logical);
+                            Size::new(c.w, c.h)
+                        }
+                        None => logical,
+                    };
+                    self.editor.window(area);
 
                     // Build: the application's scene only if something it can
                     // see has changed, and the sidebar's likewise.
