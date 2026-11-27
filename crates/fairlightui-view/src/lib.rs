@@ -725,7 +725,7 @@ mod composite_tests {
 mod window {
     use super::*;
     use std::sync::Arc;
-    use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH};
+    use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH, Pointer};
     use fairlightui_host::{Editor, Pane};
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
@@ -1267,6 +1267,7 @@ mod window {
                 pos: self.cursor,
                 mods: self.mods,
                 time: self.start.elapsed().as_secs_f64(),
+                pointer: Pointer::MOUSE,
             };
             let (logical, unit) = logical(state);
 

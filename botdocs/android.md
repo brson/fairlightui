@@ -52,8 +52,7 @@ and type 12px and up, since uilib's controls are a desktop's. It is where the fe
   the navigation bar and a camera's cutout are drawn over the scene. The
   rest is pinned inside them.
 - **TAP**, a tab row and a counter: what works now.
-- **TWO FINGERS**, a pair of faders. With one pointer only the first finger
-  down moves one.
+- **TWO FINGERS**, a pair of faders, which two fingers move at once.
 - **SCROLL**, twenty rows to pick, in a `scroll = vertical` box that
   takes what is left of its half. A drag scrolls it and picks nothing, a
   tap picks a row, and a fling coasts.
@@ -192,11 +191,15 @@ the instance, adapter, device, renderer, glyph atlas and app all stay, so
 coming back costs a swapchain. winit's `Window` on Android stands for
 whichever native window the activity has, so it is made once.
 
-**One finger is the pointer.** The toolkit has one pointer, so the first
-finger down drives it until it lifts and the others are ignored. A finger
-landing is a move there and a press, and lifting is a release and a leave,
-or the last control touched would stay hovered. `touch.rs` is that, tested
-off Android.
+**Every finger is a pointer.** An event says which pointer it is from, and
+the host numbers a finger as Android does, from landing to lifting. The
+router keeps a gesture for each: two fingers drag two faders, one scrolls a
+list while another holds a slider in it, and a finger on a control another
+holds does nothing. A finger landing is a move there and a press, and
+lifting is a release and a leave, or the last control touched would stay
+hovered. `touch.rs` is that, tested off Android. Hover is one for all the
+fingers, the last one's; `App::pointer` is told one control held down, the
+last finger's, or another's when it holds none.
 
 **The scheme comes from Java.** winit's `Window::theme` is always `None` on
 Android, and the `AConfiguration` android-activity keeps, which it reads
@@ -334,7 +337,8 @@ Android test bed there is, so keep those three builtins out of the shader.
   27 ms a frame; waiting for the GPU after every frame likely lets its clock
   drop, so that number is too high by an unknown amount. Nothing has been
   measured on a 120 Hz display, or on Adreno or Mali.
-- **More than one finger**: the router has one pointer.
+- **Gestures of two fingers together**, such as a pinch: every finger is a
+  pointer, and nothing reads two at once.
 - **HDR.** The host draws SDR and asks the display nothing.
 - **`swangle_indirect`**, which would want naga's SPIR-V without the WGSL
   source marker.

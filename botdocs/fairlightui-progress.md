@@ -287,8 +287,8 @@ gzipped, most of it fonts. See [the web host](web.md).
 ### Android
 
 `fairlightui-android` runs the same `App` through the same `Editor` in a
-NativeActivity, on winit's Android backend. The first finger down is the
-pointer; the surface is dropped when the activity goes into the background
+NativeActivity, on winit's Android backend. Every finger is a pointer of its
+own, with a gesture of its own in the router; the surface is dropped when the activity goes into the background
 and made again when it comes back, keeping the device, the renderer and the
 app; rotation refits; dark mode is followed live. It runs on the emulator,
 on lavapipe, and on a PowerVR phone, at about 20 frames a second while

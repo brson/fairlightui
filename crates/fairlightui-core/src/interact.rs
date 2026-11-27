@@ -51,6 +51,19 @@ pub enum EventKind {
     PointerLeave,
 }
 
+/// Which pointer an event is from: the mouse, or one finger of several.
+///
+/// A finger keeps its number from landing to lifting, and the window system
+/// says what it is. Each pointer has a gesture of its own, so two fingers
+/// drag two faders at once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub struct Pointer(pub u64);
+
+impl Pointer {
+    /// The mouse, or the one pointer a host has.
+    pub const MOUSE: Pointer = Pointer(0);
+}
+
 /// A raw input event.
 ///
 /// `time` is seconds on any monotonic clock. It is part of the event rather
@@ -62,23 +75,35 @@ pub struct Event {
     pub pos: Point,
     pub mods: Modifiers,
     pub time: f64,
+    pub pointer: Pointer,
 }
 
 impl Event {
+    /// An event from the mouse.
+    pub fn new(kind: EventKind, pos: Point, time: f64) -> Self {
+        Event { kind, pos, mods: Modifiers::default(), time, pointer: Pointer::MOUSE }
+    }
+
     pub fn down(pos: Point, time: f64) -> Self {
-        Event { kind: EventKind::PointerDown(Button::Left), pos, mods: Modifiers::default(), time }
+        Event::new(EventKind::PointerDown(Button::Left), pos, time)
     }
 
     pub fn up(pos: Point, time: f64) -> Self {
-        Event { kind: EventKind::PointerUp(Button::Left), pos, mods: Modifiers::default(), time }
+        Event::new(EventKind::PointerUp(Button::Left), pos, time)
     }
 
     pub fn moved(pos: Point, time: f64) -> Self {
-        Event { kind: EventKind::PointerMove, pos, mods: Modifiers::default(), time }
+        Event::new(EventKind::PointerMove, pos, time)
     }
 
     pub fn scroll(pos: Point, dx: f32, dy: f32, time: f64) -> Self {
-        Event { kind: EventKind::Scroll { dx, dy }, pos, mods: Modifiers::default(), time }
+        Event::new(EventKind::Scroll { dx, dy }, pos, time)
+    }
+
+    /// The same, from another pointer.
+    pub fn from(mut self, pointer: Pointer) -> Self {
+        self.pointer = pointer;
+        self
     }
 
     /// The same press or release, with another button.
@@ -413,12 +438,7 @@ mod tests {
     fn leaving_cancels_a_drag_without_an_end() {
         let mut d = Drag::new();
         d.step(&Event::down(p(0.0, 0.0), 0.0));
-        let ph = d.step(&Event {
-            kind: EventKind::PointerLeave,
-            pos: p(0.0, 0.0),
-            mods: Modifiers::default(),
-            time: 0.1,
-        });
+        let ph = d.step(&Event::new(EventKind::PointerLeave, p(0.0, 0.0), 0.1));
         assert!(matches!(ph, Phase::Cancel));
         assert!(!d.is_active());
     }

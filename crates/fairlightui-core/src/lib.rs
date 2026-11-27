@@ -66,7 +66,7 @@ pub mod prelude {
     pub use crate::ui::{Action, Ui};
     pub use crate::geom::{Corners, Point, Rect, Size};
     pub use crate::hit::hit_test;
-    pub use crate::interact::{Click, Drag, Event, Interaction, Modifiers, Phase, Scroll};
+    pub use crate::interact::{Click, Drag, Event, Interaction, Modifiers, Phase, Pointer, Scroll};
     pub use crate::lighting::{Lighting, is_plausible_albedo, is_plausible_pairing, shade_flat};
     pub use crate::paint_kind::{Albedo, Emission};
     pub use crate::output::{DisplayInfo, OutputTransform};

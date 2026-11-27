@@ -538,7 +538,7 @@ mod tests {
     use super::*;
     use fairlightui_core::build::Builder;
     use fairlightui_core::geom::{Point, Size};
-    use fairlightui_core::interact::{Button, EventKind, Modifiers};
+    use fairlightui_core::interact::{Button, EventKind};
     use fairlightui_core::layout;
     use fairlightui_core::lighting::Lighting;
     use fairlightui_core::material::MaterialTable;
@@ -615,7 +615,7 @@ mod tests {
     }
 
     fn at(kind: EventKind, x: f32, y: f32) -> Event {
-        Event { kind, pos: Point::new(x, y), mods: Modifiers::default(), time: 0.0 }
+        Event::new(kind, Point::new(x, y), 0.0)
     }
 
     fn ms(n: u64) -> Duration {

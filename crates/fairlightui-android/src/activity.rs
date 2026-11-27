@@ -7,7 +7,7 @@ use std::time::Instant;
 use android_logger::Config;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
-use fairlightui_core::interact::{Event, Modifiers};
+use fairlightui_core::interact::{Event, Modifiers, Pointer};
 use fairlightui_core::node::Edges;
 use fairlightui_gpu::{Renderer, Swapchain, best_adapter, surface_choice};
 use fairlightui_host::{App, Editor, Notice, Scheme};
@@ -22,7 +22,7 @@ use winit::platform::android::activity::AndroidApp;
 use winit::window::{Window, WindowId};
 
 use crate::timing::{self, Mode, Stages};
-use crate::touch::{Phase, Touches};
+use crate::touch::{self, Phase};
 
 /// Send `log` and panics to logcat, under the tag `fairlightui`, and make a
 /// panic end the process.
@@ -82,7 +82,6 @@ pub fn run<A: App>(android: AndroidApp, app: A) -> ! {
         editor,
         android,
         start: Instant::now(),
-        touches: Touches::default(),
         timing,
     };
     event_loop.run_app(&mut host).expect("run");
@@ -213,7 +212,6 @@ struct Host<A: App> {
     editor: Editor<A>,
     android: AndroidApp,
     start: Instant,
-    touches: Touches,
     /// Where the frames' time is going, when it was asked for; see
     /// [`timing`].
     timing: Option<Stages>,
@@ -280,8 +278,8 @@ impl<A: App> Host<A> {
         };
         let time = self.elapsed();
         let mut changed = false;
-        for &kind in self.touches.touch(phase, id) {
-            changed |= self.editor.input(Event { kind, pos, mods: Modifiers::default(), time });
+        for &kind in touch::events(phase) {
+            changed |= self.editor.input(Event { kind, pos, mods: Modifiers::default(), time, pointer: Pointer(id) });
         }
         if changed {
             self.redraw();

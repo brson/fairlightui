@@ -7,7 +7,7 @@ use std::sync::Once;
 
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
-use fairlightui_core::interact::{Event, EventKind, Modifiers};
+use fairlightui_core::interact::{Event, EventKind, Modifiers, Pointer};
 use fairlightui_gpu::{Renderer, Swapchain, surface_choice};
 use fairlightui_host::{App, Editor, Notice, Scheme};
 use wasm_bindgen::JsCast;
@@ -294,7 +294,7 @@ impl<A: App + 'static> Host<A> {
     /// Route one input event, and draw if it changed anything. Says whether it
     /// did.
     fn input(&self, kind: EventKind) -> bool {
-        let event = Event { kind, pos: self.cursor.get(), mods: self.mods.get(), time: self.elapsed() };
+        let event = Event { kind, pos: self.cursor.get(), mods: self.mods.get(), time: self.elapsed(), pointer: Pointer::MOUSE };
         let changed = self.editor.borrow_mut().input(event);
         if changed {
             self.redraw_at(Instant::now());

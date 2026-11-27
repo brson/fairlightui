@@ -16,8 +16,9 @@
 //   status bar, the navigation bar and a camera's cutout are drawn over the
 //   scene. Everything else is inside them. With no window they are nothing.
 // - TAP is what works now, one finger at a time: a tab row and a counter.
-// - TWO FINGERS is a pair of faders. The toolkit has one pointer, so only the
-//   first finger down moves one; with more, both move at once.
+// - TWO FINGERS is a pair of faders, a finger on each: every finger is a
+//   pointer of its own. Nothing yet reads two fingers together, as a pinch
+//   would.
 // - SCROLL is a list taller than its box, of rows to pick. A finger that
 //   moves along it scrolls it, and one that does not picks a row; let go
 //   while moving, it coasts.

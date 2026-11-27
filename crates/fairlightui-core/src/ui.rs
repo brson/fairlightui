@@ -25,6 +25,14 @@
 //! vocabulary into the table of every feel a control could have. A widget now
 //! says how it is driven, and the router does no guessing.
 //!
+//! # More than one pointer
+//!
+//! An event says which [`Pointer`] it is from: the mouse, or a finger. Each
+//! has its own gesture -- what it grabbed, pressed or is stroking, and the
+//! content it is scrolling -- so two fingers drag two faders at once. A
+//! control or a scrolled node another pointer holds is not taken by a new
+//! one. The hover, the right button and the scrolls are one for all.
+//!
 //! # Scrolling
 //!
 //! How far each scrolled node's content is scrolled is here too, by the
@@ -57,7 +65,7 @@ use crate::display::{DisplayList, ScrollRegion, SemanticEntry};
 use crate::fit::Fit;
 use crate::geom::{Point, Rect};
 use crate::hit::{hit_test, hit_test_all};
-use crate::interact::{Button, Click, Event, EventKind, Interaction, Modifiers, PIXELS_PER_NOTCH, Phase};
+use crate::interact::{Button, Click, Event, EventKind, Interaction, Modifiers, PIXELS_PER_NOTCH, Phase, Pointer};
 use crate::node::{Id, Key, ScrollAxis};
 use crate::semantics::{Actions, Travel};
 
@@ -252,23 +260,55 @@ fn along(axis: ScrollAxis, p: Point) -> f32 {
     }
 }
 
-/// Routes events to controls and emits intents.
-pub struct Ui {
-    fit: Fit,
-    hover: Option<Id>,
+/// What one pointer is doing, from its press to its release.
+#[derive(Clone, Debug)]
+struct Gesture {
     grab: Option<Grab>,
     /// Reused for buttons so that a press which slides off does not activate.
     click: Click,
     press: Option<Id>,
+    stroke: Option<Stroke>,
+    pan: Option<Pan>,
+}
+
+impl Gesture {
+    fn new() -> Self {
+        Gesture { grab: None, click: Click::new(), press: None, stroke: None, pan: None }
+    }
+
+    fn idle(&self) -> bool {
+        self.grab.is_none() && self.press.is_none() && self.stroke.is_none() && self.pan.is_none()
+    }
+
+    /// Whether it holds `id`: dragging it, pressing it, or stroking from it.
+    fn holds(&self, id: Id) -> bool {
+        self.grab.is_some_and(|g| g.id == id) || self.press == Some(id) || self.stroke.is_some_and(|s| s.first == id)
+    }
+
+    /// The control it holds down, for drawing it so.
+    fn pressed(&self) -> Option<Id> {
+        self.grab.map(|g| g.id).or(self.press)
+    }
+}
+
+/// Routes events to controls and emits intents.
+pub struct Ui {
+    fit: Fit,
+    hover: Option<Id>,
+    /// The gesture of the pointer the last event was from, which is where
+    /// each event's is put while it is routed.
+    g: Gesture,
+    pointer: Pointer,
+    /// Every other pointer's gesture in progress.
+    others: Vec<(Pointer, Gesture)>,
     /// The right button's own click and press, for [`Action::AltActivate`].
+    /// Only a mouse has one.
     alt_click: Click,
     alt_press: Option<Id>,
-    stroke: Option<Stroke>,
     /// How far each scrolled node is scrolled, by its key, as last set:
     /// a list built since may hold it to less.
     scrolls: HashMap<Key, f32>,
-    pan: Option<Pan>,
-    coast: Option<Coast>,
+    coasts: Vec<Coast>,
     /// Counts every change to a scroll, so a host can tell one happened.
     moves: u64,
 }
@@ -278,15 +318,13 @@ impl Default for Ui {
         Ui {
             fit: Fit::default(),
             hover: None,
-            grab: None,
-            click: Click::new(),
-            press: None,
+            g: Gesture::new(),
+            pointer: Pointer::MOUSE,
+            others: Vec::new(),
             alt_click: Click::new().button(Button::Right),
             alt_press: None,
-            stroke: None,
             scrolls: HashMap::new(),
-            pan: None,
-            coast: None,
+            coasts: Vec::new(),
             moves: 0,
         }
     }
@@ -311,18 +349,52 @@ impl Ui {
         self.hover
     }
 
-    /// The control currently being dragged, if any.
+    /// A control being dragged, if any is: the last pointer's, or else
+    /// any other's.
     pub fn active(&self) -> Option<Id> {
-        self.grab.map(|g| g.id)
+        self.g.grab.or_else(|| self.others.iter().find_map(|(_, g)| g.grab)).map(|g| g.id)
     }
 
-    /// The control held down, for drawing it so.
+    /// A control held down, for drawing it so: the last pointer's, or else
+    /// any other's.
     ///
     /// A button is pressed while it is held and the pointer is over it, so a
     /// press that slides off shows it let go, as a release there would; one
-    /// being dragged is pressed wherever the pointer is.
+    /// being dragged is pressed wherever the pointer is. Only the last
+    /// pointer has a hover to be over, so another's press is shown however
+    /// far its finger has slid.
     pub fn pressed(&self) -> Option<Id> {
-        self.active().or(self.press.or(self.alt_press).filter(|&p| self.hover == Some(p)))
+        let held = self.g.grab.map(|g| g.id).or(self.g.press.or(self.alt_press).filter(|&p| self.hover == Some(p)));
+        held.or_else(|| self.others.iter().find_map(|(_, g)| g.pressed()))
+    }
+
+    /// Route the next event as `pointer`'s, with its gesture in hand.
+    fn switch_to(&mut self, pointer: Pointer) {
+        if pointer == self.pointer {
+            return;
+        }
+        let theirs = match self.others.iter().position(|(p, _)| *p == pointer) {
+            Some(i) => self.others.swap_remove(i).1,
+            None => Gesture::new(),
+        };
+        let mine = std::mem::replace(&mut self.g, theirs);
+        // A finger that has lifted is forgotten; its number may come back
+        // as another finger.
+        if !mine.idle() {
+            self.others.push((self.pointer, mine));
+        }
+        self.pointer = pointer;
+    }
+
+    /// Whether a pointer other than this event's holds `id`.
+    fn held_elsewhere(&self, id: Id) -> bool {
+        self.others.iter().any(|(_, g)| g.holds(id))
+    }
+
+    /// Whether a pointer other than this event's is dragging the content
+    /// of the scrolled node `key`.
+    fn panned_elsewhere(&self, key: Key) -> bool {
+        self.others.iter().any(|(_, g)| g.pan.as_ref().is_some_and(|p| p.key == key))
     }
 
     /// `list` with each scrolled node's content where it is scrolled to.
@@ -336,17 +408,18 @@ impl Ui {
     /// Carry a coasting scroll on to `t`, in seconds on the clock events
     /// are stamped with. A host calls it before drawing.
     pub fn advance(&mut self, t: f64) {
-        let Some(c) = self.coast else { return };
-        let (at, going) = c.at(t);
-        self.set_scroll(c.key, at);
-        if !going {
-            self.coast = None;
-        }
+        let mut coasts = std::mem::take(&mut self.coasts);
+        coasts.retain(|c| {
+            let (at, going) = c.at(t);
+            self.set_scroll(c.key, at);
+            going
+        });
+        self.coasts = coasts;
     }
 
     /// Whether a scroll is coasting, which wants a frame at every refresh.
     pub fn coasting(&self) -> bool {
-        self.coast.is_some()
+        !self.coasts.is_empty()
     }
 
     /// A count that changes whenever a scroll does, so a host can tell that
@@ -372,6 +445,7 @@ impl Ui {
         let (x, y) = self.fit.unpoint(ev.pos.x, ev.pos.y);
         let ev = Event { pos: Point::new(x, y), ..ev };
         self.advance(ev.time);
+        self.switch_to(ev.pointer);
         let scrolled = self.scrolled(list);
         let list = scrolled.as_ref();
 
@@ -391,12 +465,12 @@ impl Ui {
     }
 
     fn press(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
-        self.click.step(&ev);
+        self.g.click.step(&ev);
         // One click at a time: a left press abandons a right one in progress.
         self.alt_press = None;
         let mut out = self.end_stroke();
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
-        self.pan = None;
+        self.g.pan = None;
         let hit = hit_test(list, ev.pos);
         let region = match &hit {
             Some(h) => scrollable(list, h.entry.scroll.map(|s| s.region)),
@@ -404,16 +478,19 @@ impl Ui {
         };
         // A press on content that is coasting stops it, and does nothing
         // else: what is under the finger is not what was aimed at.
-        if let Some(c) = self.coast.take() {
-            if region.is_some_and(|r| list.scrolls[r].key == c.key) {
-                self.press = None;
+        if let Some(r) = region {
+            let key = list.scrolls[r].key;
+            if let Some(i) = self.coasts.iter().position(|c| c.key == key) {
+                self.coasts.swap_remove(i);
+                self.g.press = None;
                 self.start_pan(list, region, ev.pos, true);
                 return out;
             }
-            self.coast = Some(c);
         }
+        // What another finger holds is theirs.
+        let hit = hit.filter(|h| !self.held_elsewhere(h.id));
         let Some(hit) = hit else {
-            self.press = None;
+            self.g.press = None;
             self.start_pan(list, region, ev.pos, false);
             return out;
         };
@@ -435,17 +512,17 @@ impl Ui {
                 debug_assert!(false, "{:?} declares SET_VALUE with no value", sem.role);
                 return Vec::new();
             };
-            self.grab = Some(Grab { id: hit.id, start: ev.pos, origin: value.normalized, sweep });
-            self.press = Some(hit.id);
+            self.g.grab = Some(Grab { id: hit.id, start: ev.pos, origin: value.normalized, sweep });
+            self.g.press = Some(hit.id);
             // Begin only. The value has not changed yet, and a press that
             // never moves should not write one.
             return vec![Action::Begin { id: hit.id }];
         }
 
         if sem.actions.contains(Actions::ACTIVATE) {
-            self.press = Some(hit.id);
+            self.g.press = Some(hit.id);
         } else {
-            self.press = None;
+            self.g.press = None;
         }
         self.start_pan(list, region, ev.pos, false);
         Vec::new()
@@ -454,7 +531,8 @@ impl Ui {
     /// Hold a press on the content of the region at `region`, if any, as a
     /// scroll or one it might become.
     fn start_pan(&mut self, list: &DisplayList, region: Option<usize>, at: Point, scrolling: bool) {
-        self.pan = region.map(|i| {
+        let region = region.filter(|&i| !self.panned_elsewhere(list.scrolls[i].key));
+        self.g.pan = region.map(|i| {
             let r = &list.scrolls[i];
             Pan {
                 key: r.key,
@@ -471,7 +549,7 @@ impl Ui {
     /// Carry a press on scrolled content to `ev`, and say whether it is a
     /// scroll.
     fn pan_to(&mut self, ev: &Event) -> bool {
-        let Some(p) = self.pan.as_mut() else { return false };
+        let Some(p) = self.g.pan.as_mut() else { return false };
         let d = along(p.axis, ev.pos) - along(p.axis, p.start);
         if !p.scrolling {
             if d.abs() < SCROLL_SLOP {
@@ -485,7 +563,7 @@ impl Ui {
                 ScrollAxis::Vertical => Point::new(p.start.x, p.start.y + past),
                 ScrollAxis::Horizontal => Point::new(p.start.x + past, p.start.y),
             };
-            self.press = None;
+            self.g.press = None;
             self.hover = None;
         }
         let d = along(p.axis, ev.pos) - along(p.axis, p.start);
@@ -498,12 +576,12 @@ impl Ui {
     }
 
     fn movement(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
-        self.click.step(&ev);
+        self.g.click.step(&ev);
         self.alt_click.step(&ev);
-        if self.stroke.is_some() {
+        if self.g.stroke.is_some() {
             return self.stroke_to(ev.pos, list);
         }
-        if let Some(g) = self.grab {
+        if let Some(g) = self.g.grab {
             let dx = ev.pos.x - g.start.x;
             let dy = ev.pos.y - g.start.y;
             // Measured from the press, not the previous event, so the drag is
@@ -519,24 +597,24 @@ impl Ui {
     }
 
     fn release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
-        let clicked = self.click.step(&ev);
-        if self.stroke.is_some_and(|s| s.button == Button::Left) {
+        let clicked = self.g.click.step(&ev);
+        if self.g.stroke.is_some_and(|s| s.button == Button::Left) {
             return self.end_stroke();
         }
-        if let Some(g) = self.grab.take() {
-            self.press = None;
+        if let Some(g) = self.g.grab.take() {
+            self.g.press = None;
             return vec![Action::End { id: g.id }];
         }
         if self.pan_to(&ev) {
-            let p = self.pan.take().expect("a scroll in progress");
+            let p = self.g.pan.take().expect("a scroll in progress");
             self.let_go(p, ev.time);
             return Vec::new();
         }
-        self.pan = None;
+        self.g.pan = None;
         // A button activates only if the release lands on the control that was
         // pressed, and the pointer never strayed far enough to stop being a
         // click.
-        let out = match (self.press.take(), hit_test(list, ev.pos)) {
+        let out = match (self.g.press.take(), hit_test(list, ev.pos)) {
             (Some(pressed), Some(hit))
                 if pressed == hit.id && matches!(clicked, Phase::End(_)) =>
             {
@@ -551,11 +629,11 @@ impl Ui {
     /// A right press. During a drag it is still the way out, so it cancels
     /// the drag and starts nothing.
     fn alt_press(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
-        if self.grab.is_some() {
+        if self.g.grab.is_some() {
             return self.cancel();
         }
         self.alt_click.step(&ev);
-        self.press = None;
+        self.g.press = None;
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
         let mut out = self.end_stroke();
         let hit = hit_test(list, ev.pos)
@@ -572,7 +650,7 @@ impl Ui {
     /// that was pressed, without having strayed.
     fn alt_release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         let clicked = self.alt_click.step(&ev);
-        if self.stroke.is_some_and(|s| s.button == Button::Right) {
+        if self.g.stroke.is_some_and(|s| s.button == Button::Right) {
             return self.end_stroke();
         }
         match (self.alt_press.take(), hit_test(list, ev.pos)) {
@@ -592,7 +670,7 @@ impl Ui {
         // has nothing in the window but where it lifted.
         let speed = if t1 - t0 > 1e-3 && t - t1 <= COAST_WINDOW { (to - from) / (t1 - t0) as f32 } else { 0.0 };
         if speed.abs() > COAST_MIN {
-            self.coast = Some(Coast { key: p.key, max: p.max.max(0.0), from: to, speed, since: t });
+            self.coasts.push(Coast { key: p.key, max: p.max.max(0.0), from: to, speed, since: t });
         }
     }
 
@@ -602,14 +680,14 @@ impl Ui {
     }
 
     fn cancel(&mut self) -> Vec<Action> {
-        self.press = None;
+        self.g.press = None;
         self.alt_press = None;
         // Where it has scrolled to stays: there is nothing to restore.
-        self.pan = None;
+        self.g.pan = None;
         // A stroke has already done what it did, cell by cell, so there is
         // nothing to restore: it ends rather than cancels.
         let mut out = self.end_stroke();
-        if let Some(g) = self.grab.take() {
+        if let Some(g) = self.g.grab.take() {
             out.push(Action::Cancel { id: g.id });
         }
         out
@@ -617,9 +695,9 @@ impl Ui {
 
     /// Act on the first control at once, and hold the stroke.
     fn begin_stroke(&mut self, button: Button, id: Id, rect: Rect, at: Point) -> Vec<Action> {
-        self.press = None;
+        self.g.press = None;
         self.alt_press = None;
-        self.stroke = Some(Stroke { button, first: id, start: at, rect, axis: None, at, last: id });
+        self.g.stroke = Some(Stroke { button, first: id, start: at, rect, axis: None, at, last: id });
         let act = match button {
             Button::Right => Action::AltActivate { id },
             _ => Action::Activate { id },
@@ -628,7 +706,7 @@ impl Ui {
     }
 
     fn end_stroke(&mut self) -> Vec<Action> {
-        match self.stroke.take() {
+        match self.g.stroke.take() {
             Some(s) => vec![Action::End { id: s.first }],
             None => Vec::new(),
         }
@@ -636,7 +714,7 @@ impl Ui {
 
     /// Carry the stroke to `p`, reporting each control it crosses.
     fn stroke_to(&mut self, p: Point, list: &DisplayList) -> Vec<Action> {
-        let s = self.stroke.as_mut().expect("a stroke in progress");
+        let s = self.g.stroke.as_mut().expect("a stroke in progress");
         if s.axis.is_none() {
             if s.rect.contains(p) {
                 return Vec::new();
@@ -676,7 +754,7 @@ impl Ui {
     /// of its range, so a knob at its limit does not start the list
     /// moving.
     fn scroll(&mut self, ev: Event, dx: f32, dy: f32, list: &DisplayList) -> Vec<Action> {
-        if self.grab.is_some() || self.pan.as_ref().is_some_and(|p| p.scrolling) {
+        if self.g.grab.is_some() || self.g.pan.as_ref().is_some_and(|p| p.scrolling) {
             return Vec::new();
         }
         let region = region_at(list, ev.pos);
@@ -695,9 +773,7 @@ impl Ui {
             ScrollAxis::Horizontal => dy,
         };
         let key = region.key;
-        if self.coast.is_some_and(|c| c.key == key) {
-            self.coast = None;
-        }
+        self.coasts.retain(|c| c.key != key);
         let to = (self.scroll_of(region) - notches * PIXELS_PER_NOTCH).clamp(0.0, region.max().max(0.0));
         self.set_scroll(key, to);
         Vec::new()
@@ -1025,7 +1101,7 @@ mod tests {
         ui.event(Event::down(Point::new(40.0, 40.0), 0.0), &l);
         ui.event(Event::moved(Point::new(40.0, 20.0), 0.1), &l);
         let out = ui.event(
-            Event { kind: EventKind::PointerLeave, pos: Point::new(40.0, 20.0), mods: Modifiers::default(), time: 0.2 },
+            Event::new(EventKind::PointerLeave, Point::new(40.0, 20.0), 0.2),
             &l,
         );
         assert_eq!(out, vec![Action::Cancel { id: KNOB }]);
@@ -1236,7 +1312,7 @@ mod tests {
         ui.event(Event::down(at(0, 0, 0.0, 0.0), 0.0), &l);
         ui.event(Event::moved(at(0, 1, 0.0, 0.0), 0.1), &l);
         let out = ui.event(
-            Event { kind: EventKind::PointerLeave, pos: at(0, 1, 0.0, 0.0), mods: Modifiers::default(), time: 0.2 },
+            Event::new(EventKind::PointerLeave, at(0, 1, 0.0, 0.0), 0.2),
             &l,
         );
         assert_eq!(out, vec![Action::End { id: cell(0, 0) }]);
@@ -1552,4 +1628,79 @@ mod tests {
         assert_eq!(out[1], Action::SetValue { id: KNOB, normalized: 0.51 });
         assert_eq!(scrolled_by(&ui, &l), 140.0);
     }
+
+    fn finger(n: u64, e: Event) -> Event {
+        e.from(Pointer(n))
+    }
+
+    #[test]
+    fn two_fingers_drag_two_controls_at_once() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        let mut out = ui.event(finger(1, Event::down(p(40.0, 40.0), 0.0)), &l);
+        out.extend(ui.event(finger(2, Event::down(p(200.0, 10.0), 0.0)), &l));
+        assert_eq!(out, vec![Action::Begin { id: KNOB }, Action::Begin { id: SLIDER }]);
+
+        let out = ui.event(finger(1, Event::moved(p(40.0, 20.0), 0.1)), &l);
+        assert_eq!(out, vec![Action::SetValue { id: KNOB, normalized: 0.6 }]);
+        let out = ui.event(finger(2, Event::moved(p(250.0, 10.0), 0.1)), &l);
+        assert_eq!(out, vec![Action::SetValue { id: SLIDER, normalized: 0.75 }]);
+
+        assert_eq!(ui.event(finger(1, Event::up(p(40.0, 20.0), 0.2)), &l), vec![Action::End { id: KNOB }]);
+        let out = ui.event(finger(2, Event::moved(p(300.0, 10.0), 0.3)), &l);
+        assert_eq!(out, vec![Action::SetValue { id: SLIDER, normalized: 1.0 }], "the other finger lifting let it go");
+        assert_eq!(ui.event(finger(2, Event::up(p(300.0, 10.0), 0.4)), &l), vec![Action::End { id: SLIDER }]);
+        assert_eq!(ui.active(), None);
+    }
+
+    #[test]
+    fn a_second_finger_on_a_control_another_holds_does_nothing() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        ui.event(finger(1, Event::down(p(40.0, 40.0), 0.0)), &l);
+        let mut out = ui.event(finger(2, Event::down(p(40.0, 40.0), 0.1)), &l);
+        out.extend(ui.event(finger(2, Event::moved(p(40.0, 0.0), 0.2)), &l));
+        out.extend(ui.event(finger(2, Event::up(p(40.0, 0.0), 0.3)), &l));
+        assert_eq!(out, vec![]);
+        let out = ui.event(finger(1, Event::moved(p(40.0, 20.0), 0.4)), &l);
+        assert_eq!(out, vec![Action::SetValue { id: KNOB, normalized: 0.6 }], "the first still has it");
+
+        // Nor a button another finger is holding down.
+        let mut out = ui.event(finger(3, Event::down(p(20.0, 110.0), 0.5)), &l);
+        out.extend(ui.event(finger(4, Event::down(p(20.0, 110.0), 0.5)), &l));
+        out.extend(ui.event(finger(4, Event::up(p(20.0, 110.0), 0.6)), &l));
+        assert_eq!(out, vec![]);
+        let out = ui.event(finger(3, Event::up(p(20.0, 110.0), 0.6)), &l);
+        assert_eq!(out, vec![Action::Activate { id: BUTTON }]);
+    }
+
+    #[test]
+    fn a_finger_leaving_cancels_its_own_gesture_and_no_other() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        ui.event(finger(1, Event::down(p(40.0, 40.0), 0.0)), &l);
+        ui.event(finger(2, Event::down(p(200.0, 10.0), 0.0)), &l);
+        let out = ui.event(finger(2, Event::new(EventKind::PointerLeave, p(200.0, 10.0), 0.1)), &l);
+        assert_eq!(out, vec![Action::Cancel { id: SLIDER }]);
+        assert_eq!(ui.active(), Some(KNOB));
+        let out = ui.event(finger(1, Event::moved(p(40.0, 20.0), 0.2)), &l);
+        assert_eq!(out, vec![Action::SetValue { id: KNOB, normalized: 0.6 }]);
+    }
+
+    #[test]
+    fn one_finger_scrolls_a_list_while_another_drags_in_it() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        // As far as it goes, 140: the knob is from 60 to 100.
+        ui.event(Event::scroll(p(50.0, 50.0), 0.0, -3.0, 0.0), &l);
+        assert_eq!(scrolled_by(&ui, &l), 140.0);
+        let out = ui.event(finger(1, Event::down(p(50.0, 80.0), 1.0)), &l);
+        assert_eq!(out, vec![Action::Begin { id: KNOB }]);
+        ui.event(finger(2, Event::down(p(50.0, 30.0), 1.0)), &l);
+        ui.event(finger(2, Event::moved(p(50.0, 50.0), 1.1)), &l);
+        assert_eq!(scrolled_by(&ui, &l), 128.0, "back twenty, less the slop");
+        let out = ui.event(finger(1, Event::moved(p(50.0, 60.0), 1.2)), &l);
+        assert_eq!(out, vec![Action::SetValue { id: KNOB, normalized: 0.6 }], "measured from the press, scrolled or not");
+    }
+
 }

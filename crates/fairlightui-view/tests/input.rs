@@ -134,12 +134,7 @@ fn cancelling_restores_the_value_the_gesture_started_from() {
     gesture(
         &mut m,
         &mut ui,
-        &[Event {
-            kind: fairlightui_core::interact::EventKind::PointerLeave,
-            pos: up,
-            mods: Modifiers::default(),
-            time: 0.2,
-        }],
+        &[Event::new(fairlightui_core::interact::EventKind::PointerLeave, up, 0.2)],
     );
     assert_eq!(slot(&m, "input"), before, "cancel did not restore");
 }

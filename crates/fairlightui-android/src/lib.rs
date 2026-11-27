@@ -29,10 +29,9 @@
 //!
 //! # Not yet
 //!
-//! One finger: the toolkit has one pointer, so a second finger is ignored
-//! (see [`touch::Touches`]). Nothing scrolls by dragging. The scene is
-//! letterboxed into the whole window, under the status and navigation bars,
-//! since winit reports no insets. SDR only.
+//! Gestures of more than one finger together, such as a pinch: each finger
+//! is a pointer of its own (see [`touch::events`]), and nothing reads two
+//! at once. SDR only.
 
 pub mod touch;
 

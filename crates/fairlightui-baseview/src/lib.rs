@@ -88,7 +88,7 @@ use baseview::{
 };
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
-use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH};
+use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH, Pointer};
 use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
 use fairlightui_host::Editor;
 
@@ -617,6 +617,7 @@ impl<A: App + 'static> Host<A> {
             pos: self.cursor.get(),
             mods: self.mods.get(),
             time: self.elapsed(),
+            pointer: Pointer::MOUSE,
         };
         if !self.editor.borrow_mut().input(event) {
             return EventStatus::Ignored;

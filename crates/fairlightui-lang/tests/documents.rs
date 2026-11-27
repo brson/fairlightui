@@ -272,12 +272,7 @@ fn cancelling_restores_the_value_the_gesture_started_from() {
     gesture(
         &mut doc,
         &mut ui,
-        &[Event {
-            kind: fairlightui_core::interact::EventKind::PointerLeave,
-            pos: up,
-            mods: Default::default(),
-            time: 0.2,
-        }],
+        &[Event::new(fairlightui_core::interact::EventKind::PointerLeave, up, 0.2)],
     );
     assert_eq!(slot(&doc, "input"), before, "cancel did not restore");
 }
@@ -2721,6 +2716,30 @@ fn each_fader_moves_its_own_slot() {
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
     assert_eq!(list_slot(&doc, "faders", 0), 0.7, "the left fader moved too");
     assert!(list_slot(&doc, "faders", 1) > 0.3, "the right fader did not move");
+}
+
+#[test]
+fn two_fingers_move_both_faders_at_once() {
+    use fairlightui_core::interact::Pointer;
+    let mut doc = open(MOBILE);
+    let mut ui = Ui::new();
+    let (l, r) = (centre_of(&doc, Id::new("fader").indexed(0)), centre_of(&doc, Id::new("fader").indexed(1)));
+    let up = |p: Point| Point::new(p.x, p.y - 30.0);
+    let (one, two) = (Pointer(1), Pointer(2));
+    gesture(
+        &mut doc,
+        &mut ui,
+        &[
+            Event::down(l, 0.0).from(one),
+            Event::down(r, 0.0).from(two),
+            Event::moved(up(l), 0.1).from(one),
+            Event::moved(up(r), 0.1).from(two),
+        ],
+    );
+    let held = (list_slot(&doc, "faders", 0), list_slot(&doc, "faders", 1));
+    assert!(held.0 > 0.7 && held.1 > 0.3, "both moved while both were held: {held:?}");
+    gesture(&mut doc, &mut ui, &[Event::up(up(l), 0.2).from(one), Event::up(up(r), 0.2).from(two)]);
+    assert_eq!((list_slot(&doc, "faders", 0), list_slot(&doc, "faders", 1)), held);
 }
 
 /// The phone sheet at a phone's size in each orientation, as the Android host
