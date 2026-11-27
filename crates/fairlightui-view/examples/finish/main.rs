@@ -614,7 +614,7 @@ impl fairlightui_view::App for Editor {
         self.react();
     }
 
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         self.hosted.borrow().doc.pointer(hover, pressed);
     }
 

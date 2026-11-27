@@ -200,7 +200,7 @@ impl fairlightui_view::App for Nonogram {
         self.hosted.borrow_mut().apply(action);
     }
 
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         self.hosted.borrow().doc.pointer(hover, pressed);
     }
 
@@ -553,7 +553,7 @@ mod tests {
         let mut m = FixedMetrics::default();
         let id = Id::new("fresh/hit");
         let frame = |g: &mut Game, ui: &Ui, m: &mut FixedMetrics| {
-            g.pointer(ui.hover(), ui.pressed());
+            g.pointer(ui.hover(), &ui.pressed());
             g.scene(0.0, m).display
         };
         let up = frame(&mut g, &ui, &mut m);

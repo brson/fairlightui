@@ -102,7 +102,7 @@ pub struct Document {
     instances: RefCell<Vec<Seen>>,
     /// The control under the pointer and the one held down, as the host's
     /// router last said, for `hovered` and `pressed`.
-    pointer: Cell<(Option<Id>, Option<Id>)>,
+    pointer: RefCell<(Option<Id>, Vec<Id>)>,
     /// Whether the last frame read `t`.
     clock_read: Cell<bool>,
     /// The prelude's table plus the document's own. Static, unlike the rig:
@@ -195,7 +195,7 @@ impl Document {
             current: Cell::new(0),
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
-            pointer: Cell::new((None, None)),
+            pointer: RefCell::new((None, Vec::new())),
             clock_read: Cell::new(false),
             prelude,
             source: files,
@@ -1119,10 +1119,10 @@ impl Document {
             && let Ok(v) = eval(&p.value, env)
             && let Some(id) = crate::props::scoped_id(&v, &env.instance.prefix)
         {
-            let (hover, pressed) = self.pointer.get();
-            bound.pressed = pressed == Some(id);
-            env.push("pressed", Value::Bool(pressed == Some(id)));
-            env.push("hovered", Value::Bool(hover == Some(id)));
+            let (hover, pressed) = &*self.pointer.borrow();
+            bound.pressed = pressed.contains(&id);
+            env.push("pressed", Value::Bool(bound.pressed));
+            env.push("hovered", Value::Bool(*hover == Some(id)));
         }
 
         // Nothing to read the placeholder's own box off yet: a property whose
@@ -1525,10 +1525,10 @@ impl Document {
         }
     }
 
-    /// Say which control is under the pointer and which is held down, for
+    /// Say which control is under the pointer and which are held down, for
     /// the frames that follow to draw them so.
-    pub fn pointer(&self, hover: Option<Id>, pressed: Option<Id>) {
-        self.pointer.set((hover, pressed));
+    pub fn pointer(&self, hover: Option<Id>, pressed: &[Id]) {
+        *self.pointer.borrow_mut() = (hover, pressed.to_vec());
     }
 
     /// Apply one intent. This is the whole of `update` for a self-contained

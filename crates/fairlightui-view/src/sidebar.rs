@@ -60,7 +60,7 @@ pub struct Sidebar {
     /// once rather than every frame.
     reported: Option<String>,
     /// What the router has under the pointer and what it holds down.
-    pointer: (Option<Id>, Option<Id>),
+    pointer: (Option<Id>, Vec<Id>),
     /// The last scene built, what it was built from, and where it goes.
     built: Option<(Shown, Scene, Fit)>,
 }
@@ -72,10 +72,10 @@ pub struct Sidebar {
 /// of this draws the one already built. [`Sidebar::write`] reads only this,
 /// so a field written into the document cannot be left out of the
 /// comparison.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 struct Shown {
     window: Size,
-    pointer: (Option<Id>, Option<Id>),
+    pointer: (Option<Id>, Vec<Id>),
     scheme: Scheme,
     shown: bool,
     ui: f32,
@@ -93,7 +93,7 @@ impl Sidebar {
     pub fn open() -> Result<Sidebar, String> {
         let doc = Document::open(path())?;
         let stamp = doc.stamp();
-        let mut s = Sidebar { doc, stamp, reported: None, pointer: (None, None), built: None };
+        let mut s = Sidebar { doc, stamp, reported: None, pointer: (None, Vec::new()), built: None };
         s.write_params();
         Ok(s)
     }
@@ -197,7 +197,7 @@ impl Sidebar {
     pub fn scene(&mut self, insp: &Inspector, window: Size, metrics: &mut dyn TextMeasure) -> (&Scene, Fit) {
         let shown = Shown {
             window,
-            pointer: self.pointer,
+            pointer: self.pointer.clone(),
             scheme: self.doc.scheme(),
             shown: insp.shown,
             ui: insp.ui,
@@ -230,15 +230,15 @@ impl Sidebar {
             return (Scene::new(empty, self.doc.materials().clone(), *self.doc.lighting()), Fit::IDENTITY);
         }
         self.write(shown);
-        self.doc.pointer(shown.pointer.0, shown.pointer.1);
+        self.doc.pointer(shown.pointer.0, &shown.pointer.1);
         let s = self.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
         let fit = Fit { scale: SCALE * shown.ui, dx: shown.window.w - sidebar_w, dy: 0.0 };
         (s, fit)
     }
 
-    /// The control the router has under the pointer and the one it holds
+    /// The control the router has under the pointer and the ones it holds
     /// down, so a held switch sinks.
-    pub fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+    pub fn pointer(&mut self, hover: Option<Id>, pressed: Vec<Id>) {
         self.pointer = (hover, pressed);
     }
 

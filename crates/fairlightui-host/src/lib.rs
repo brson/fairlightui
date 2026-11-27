@@ -78,10 +78,10 @@ pub trait App {
     ///
     /// For drawing a control as hovered or pressed, which is the router's
     /// knowledge and not the application's state: nothing writes it, nothing
-    /// undoes it. `pressed` is the control held while the pointer is over it,
-    /// or the one being dragged wherever the pointer is. The default ignores
-    /// them.
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+    /// undoes it. `pressed` is every control held down: a button while the
+    /// pointer holding it is over it, a control being dragged wherever its
+    /// pointer is, one for each finger. The default ignores them.
+    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         let _ = (hover, pressed);
     }
 
@@ -192,7 +192,7 @@ impl<A: App + ?Sized> App for Box<A> {
         (**self).apply(action)
     }
 
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         (**self).pointer(hover, pressed)
     }
 
@@ -266,7 +266,7 @@ impl Pane {
     }
 
     /// What the router has hovered and held.
-    pub fn pointer(&self) -> (Option<Id>, Option<Id>) {
+    pub fn pointer(&self) -> (Option<Id>, Vec<Id>) {
         (self.ui.hover(), self.ui.pressed())
     }
 
@@ -404,11 +404,11 @@ impl<A: App> Editor<A> {
             self.built.stale = true;
         }
         let pointer = self.pane.pointer();
-        if !self.built.due(pointer) {
+        if !self.built.due(&pointer) {
             return false;
         }
         if pointer != self.built.pointer {
-            self.app.pointer(pointer.0, pointer.1);
+            self.app.pointer(pointer.0, &pointer.1);
             self.built.pointer = pointer;
         }
         self.built.scene = Some(self.app.scene(t, &mut self.metrics));
@@ -503,7 +503,7 @@ struct Built {
     /// built.
     stale: bool,
     /// The pointer as the app was last told it.
-    pointer: (Option<Id>, Option<Id>),
+    pointer: (Option<Id>, Vec<Id>),
     /// The scheme as the app was last told it.
     scheme: Option<Scheme>,
     /// The window as the app was last told it.
@@ -528,8 +528,8 @@ struct Built {
 impl Built {
     /// Whether the scene has to be built before it is drawn, with the
     /// pointer now at `pointer`.
-    fn due(&self, pointer: (Option<Id>, Option<Id>)) -> bool {
-        self.scene.is_none() || self.stale || pointer != self.pointer
+    fn due(&self, pointer: &(Option<Id>, Vec<Id>)) -> bool {
+        self.scene.is_none() || self.stale || *pointer != self.pointer
     }
 }
 
@@ -555,7 +555,7 @@ mod tests {
     struct Springy {
         x: f32,
         generation: u64,
-        pointers: Vec<(Option<Id>, Option<Id>)>,
+        pointers: Vec<(Option<Id>, Vec<Id>)>,
         schemes: Vec<Scheme>,
         windows: Vec<Option<Size>>,
         insets: Vec<Edges>,
@@ -585,8 +585,8 @@ mod tests {
             self.applied.push(action);
         }
 
-        fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
-            self.pointers.push((hover, pressed));
+        fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
+            self.pointers.push((hover, pressed.to_vec()));
         }
 
         fn scheme(&mut self, scheme: Scheme) {
@@ -656,20 +656,20 @@ mod tests {
 
         assert!(ed.input(at(EventKind::PointerMove, 50.0, 100.0)), "hovering changed nothing");
         assert!(ed.build(0.1, now));
-        assert_eq!(ed.app.pointers, [(Some(BUTTON), None)]);
+        assert_eq!(ed.app.pointers, [(Some(BUTTON), vec![])]);
 
         assert!(ed.input(at(EventKind::PointerDown(Button::Left), 50.0, 100.0)));
         assert!(ed.build(0.2, now));
-        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), Some(BUTTON))));
+        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), vec![BUTTON])));
 
         assert!(ed.input(at(EventKind::PointerUp(Button::Left), 50.0, 100.0)));
         assert_eq!(ed.app.applied, [Action::Activate { id: BUTTON }]);
         assert!(ed.build(0.3, now));
-        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), None)));
+        assert_eq!(ed.app.pointers.last(), Some(&(Some(BUTTON), vec![])));
 
         assert!(ed.input(at(EventKind::PointerLeave, 50.0, 100.0)));
         assert!(ed.build(0.4, now));
-        assert_eq!(ed.app.pointers.last(), Some(&(None, None)));
+        assert_eq!(ed.app.pointers.last(), Some(&(None, vec![])));
         assert_eq!(ed.app.built.get(), 5);
     }
 
@@ -684,7 +684,7 @@ mod tests {
         assert!(!ed.build(0.2, now));
         assert!(ed.input(at(EventKind::PointerMove, 300.0, 10.0)), "moved off the control");
         assert!(ed.build(0.3, now));
-        assert_eq!(ed.app.pointers, [(Some(BUTTON), None), (None, None)]);
+        assert_eq!(ed.app.pointers, [(Some(BUTTON), vec![]), (None, vec![])]);
     }
 
     #[test]

@@ -40,7 +40,7 @@ fn the_button_draws_what_the_widget_drew_lit_and_unlit_held_and_not() {
     for (lit, held) in [(false, false), (true, false), (false, true), (true, true)] {
         doc.model.set("slot", Value::num(if lit { 1.0 } else { 0.0 }));
         let hit = Id::new("hit");
-        doc.pointer(Some(hit), held.then_some(hit));
+        doc.pointer(Some(hit), held.then_some(hit).as_slice());
         held_to(&format!("uilib_button_{lit}_{held}"), &drawn(&doc));
     }
 }
@@ -66,7 +66,7 @@ fn the_button_used_as_a_component_draws_as_the_widget_did_and_writes_the_callers
     }
     // Held, inside an instance, by its path, and drawn differently for it.
     let up = drawn(&doc).snapshot();
-    doc.pointer(None, Some(Id::new("two/hit")));
+    doc.pointer(None, &[Id::new("two/hit")]);
     held_to("uilib_button_used_held", &drawn(&doc));
     assert_ne!(drawn(&doc).snapshot(), up);
     assert_eq!(doc.model.get("tab").and_then(Value::as_num), Some(2.0));
@@ -78,13 +78,13 @@ fn the_switch_draws_what_the_widget_drew_on_and_off_held_and_not() {
     let hit = Id::new("hit");
     for (on, held) in [(false, false), (true, false), (false, true), (true, true)] {
         doc.model.set("slot", Value::Bool(on));
-        doc.pointer(Some(hit), held.then_some(hit));
+        doc.pointer(Some(hit), held.then_some(hit).as_slice());
         held_to(&format!("uilib_switch_{on}_{held}"), &drawn(&doc));
     }
     // And held is drawn differently from not, which is the point.
-    doc.pointer(Some(hit), None);
+    doc.pointer(Some(hit), &[]);
     let up = drawn(&doc).snapshot();
-    doc.pointer(Some(hit), Some(hit));
+    doc.pointer(Some(hit), &[hit]);
     assert_ne!(drawn(&doc).snapshot(), up, "a held switch should sink");
 }
 

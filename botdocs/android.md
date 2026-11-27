@@ -198,8 +198,8 @@ list while another holds a slider in it, and a finger on a control another
 holds does nothing. A finger landing is a move there and a press, and
 lifting is a release and a leave, or the last control touched would stay
 hovered. `touch.rs` is that, tested off Android. Hover is one for all the
-fingers, the last one's; `App::pointer` is told one control held down, the
-last finger's, or another's when it holds none.
+fingers, the last one's; `App::pointer` is told every control held down, so
+two buttons held at once both read `pressed`.
 
 **The scheme comes from Java.** winit's `Window::theme` is always `None` on
 Android, and the `AConfiguration` android-activity keeps, which it reads

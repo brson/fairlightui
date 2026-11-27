@@ -101,7 +101,7 @@ impl App for DocumentApp {
         self.hosted.borrow_mut().apply(action);
     }
 
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         self.hosted.borrow().doc.pointer(hover, pressed);
     }
 

@@ -312,7 +312,7 @@ takes, and its condition must be a boolean -- there is no truthiness.
 | --- | --- | --- |
 | `t` | seconds since the host started | in scope everywhere; `id = t` is a number and refused as an id |
 | `window` | the viewport, `window.w` and `window.h` in `px`, and `window.inset`, a record of `left`, `top`, `right` and `bottom` in `px` | in scope everywhere; the host's window when the scene says `fill`, its `size` otherwise |
-| `pressed` | the pointer holds this control down | bound by any built-in element with an `id`, for it and everything inside; `false` elsewhere |
+| `pressed` | a pointer holds this control down: the mouse, or any of the fingers | bound by any built-in element with an `id`, for it and everything inside; `false` elsewhere |
 | `hovered` | the pointer is over this control | as `pressed` |
 | `model` | the document's state | `model.x`, or by computed name `model[p.slot]` |
 | `theme` | the roles | `theme.accent` |

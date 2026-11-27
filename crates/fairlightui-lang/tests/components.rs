@@ -714,8 +714,21 @@ fn pressed_and_hovered_are_a_controls_own_and_false_elsewhere() {
     )]);
     let doc = open(&main);
     assert_eq!(texts(&doc), ["false false", "a false false", "b false false"]);
-    doc.pointer(Some(Id::new("b")), Some(Id::new("a")));
+    doc.pointer(Some(Id::new("b")), &[Id::new("a")]);
     assert_eq!(texts(&doc), ["false false", "a true false", "b false true"]);
+}
+
+#[test]
+fn every_control_a_finger_holds_reads_pressed() {
+    let (_dir, main) = files(&[(
+        "main.fui",
+        "scene { size = (100px, 100px); column {\n\
+           stack { id = a; role = button; size = (60px, 20px); text { content = \"a {pressed}\" } }\n\
+           stack { id = b; role = button; size = (60px, 20px); text { content = \"b {pressed}\" } } } }\n",
+    )]);
+    let doc = open(&main);
+    doc.pointer(None, &[Id::new("a"), Id::new("b")]);
+    assert_eq!(texts(&doc), ["a true", "b true"]);
 }
 
 /// A label in the theme's colour, with a theme of its own for opening alone.

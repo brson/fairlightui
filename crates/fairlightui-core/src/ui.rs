@@ -355,17 +355,20 @@ impl Ui {
         self.g.grab.or_else(|| self.others.iter().find_map(|(_, g)| g.grab)).map(|g| g.id)
     }
 
-    /// A control held down, for drawing it so: the last pointer's, or else
-    /// any other's.
+    /// Every control held down, for drawing them so: one for each pointer
+    /// that holds one, in the order of their ids, so it is the same however
+    /// the fingers came down.
     ///
     /// A button is pressed while it is held and the pointer is over it, so a
     /// press that slides off shows it let go, as a release there would; one
     /// being dragged is pressed wherever the pointer is. Only the last
     /// pointer has a hover to be over, so another's press is shown however
     /// far its finger has slid.
-    pub fn pressed(&self) -> Option<Id> {
-        let held = self.g.grab.map(|g| g.id).or(self.g.press.or(self.alt_press).filter(|&p| self.hover == Some(p)));
-        held.or_else(|| self.others.iter().find_map(|(_, g)| g.pressed()))
+    pub fn pressed(&self) -> Vec<Id> {
+        let mine = self.g.grab.map(|g| g.id).or(self.g.press.or(self.alt_press).filter(|&p| self.hover == Some(p)));
+        let mut held: Vec<Id> = mine.into_iter().chain(self.others.iter().filter_map(|(_, g)| g.pressed())).collect();
+        held.sort_unstable();
+        held
     }
 
     /// Route the next event as `pointer`'s, with its gesture in hand.
@@ -1334,22 +1337,22 @@ mod tests {
         let mut ui = Ui::new();
         let on = Point::new(30.0, 112.0);
         let off = Point::new(380.0, 190.0);
-        assert_eq!(ui.pressed(), None);
+        assert_eq!(ui.pressed(), vec![]);
         ui.event(Event::down(on, 0.0), &l);
-        assert_eq!(ui.pressed(), Some(BUTTON));
+        assert_eq!(ui.pressed(), vec![BUTTON]);
         // Slid off it lets go, and back on presses it again.
         ui.event(Event::moved(off, 0.1), &l);
-        assert_eq!(ui.pressed(), None);
+        assert_eq!(ui.pressed(), vec![]);
         ui.event(Event::moved(on, 0.2), &l);
-        assert_eq!(ui.pressed(), Some(BUTTON));
+        assert_eq!(ui.pressed(), vec![BUTTON]);
         ui.event(Event::up(on, 0.3), &l);
-        assert_eq!(ui.pressed(), None);
+        assert_eq!(ui.pressed(), vec![]);
 
         ui.event(Event::down(Point::new(40.0, 40.0), 0.4), &l);
         ui.event(Event::moved(off, 0.5), &l);
-        assert_eq!(ui.pressed(), Some(KNOB));
+        assert_eq!(ui.pressed(), vec![KNOB]);
         ui.event(Event::up(off, 0.6), &l);
-        assert_eq!(ui.pressed(), None);
+        assert_eq!(ui.pressed(), vec![]);
     }
 
     #[test]
@@ -1529,9 +1532,9 @@ mod tests {
         let l = scroller();
         let mut ui = Ui::new();
         let mut out = ui.event(Event::down(p(50.0, 50.0), 0.0), &l);
-        assert_eq!(ui.pressed(), Some(ROW.indexed(1)), "pressed, until it is known not to be a click");
+        assert_eq!(ui.pressed(), vec![ROW.indexed(1)], "pressed, until it is known not to be a click");
         out.extend(ui.event(Event::moved(p(50.0, 20.0), 0.2), &l));
-        assert_eq!(ui.pressed(), None);
+        assert_eq!(ui.pressed(), vec![]);
         out.extend(ui.event(Event::up(p(50.0, 20.0), 0.5), &l));
         assert_eq!(out, vec![]);
         assert_eq!(scrolled_by(&ui, &l), 22.0, "as far as the finger went past the slop");
@@ -1651,6 +1654,19 @@ mod tests {
         assert_eq!(out, vec![Action::SetValue { id: SLIDER, normalized: 1.0 }], "the other finger lifting let it go");
         assert_eq!(ui.event(finger(2, Event::up(p(300.0, 10.0), 0.4)), &l), vec![Action::End { id: SLIDER }]);
         assert_eq!(ui.active(), None);
+    }
+
+    #[test]
+    fn every_control_a_finger_holds_is_pressed() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        ui.event(finger(2, Event::down(p(200.0, 10.0), 0.0)), &l);
+        ui.event(finger(1, Event::down(p(40.0, 40.0), 0.0)), &l);
+        let mut both = vec![KNOB, SLIDER];
+        both.sort_unstable();
+        assert_eq!(ui.pressed(), both, "in the order of their ids, not of the fingers");
+        ui.event(finger(2, Event::up(p(200.0, 10.0), 0.1)), &l);
+        assert_eq!(ui.pressed(), vec![KNOB]);
     }
 
     #[test]
