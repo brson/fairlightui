@@ -38,3 +38,4 @@ Read in this order:
 - [Icons and emoji](report-icons-and-emoji.md)
 - [Physically-based metadata on Slint drawing primitives](report-slint-material-metadata.md)
 - [Soft edges](design-soft-edges.md) -- a design for concave and S-curve profiles, per side
+- [Text entry](text-entry.md) -- a plan for typing into fields, on the desktop, the web, plugins and Android

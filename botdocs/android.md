@@ -347,7 +347,9 @@ them comfortably.
   reaches the router. On Android it also means showing and hiding the IME
   through JNI, taking composed text, and moving the layout so the keyboard
   does not cover the field; on a desktop, focus and editing first. The
-  largest item here, and what a real app with a search box needs.
+  largest item here, and what a real app with a search box needs. Planned
+  in [Text entry](text-entry.md), which found that NativeActivity under
+  winit can type plain ASCII and nothing else.
 - **TalkBack.** Controls carry roles, labels and values for accessibility,
   and nothing hands them to Android. Large; AccessKit is the likely way.
 - **Gestures of two fingers together**, such as a pinch: every finger is a
