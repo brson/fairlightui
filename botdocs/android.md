@@ -48,9 +48,9 @@ a 1080x2400 phone's screen in dp, is what it is in a PNG. Targets are 48px
 and type 12px and up, since uilib's controls are a desktop's. It is where the features under
 [Not done](#not-done) get built and tried, a section each:
 
-- **Insets.** Bands at the top and bottom and strips down the sides reach
-  the scene's edges. On the phone emulator the status bar's icons sit on
-  the heading below the top band and the gesture bar on the bottom one.
+- **Insets**, the amber at the edges: `window.inset`, where the status bar,
+  the navigation bar and a camera's cutout are drawn over the scene. The
+  rest is pinned inside them.
 - **TAP**, a tab row and a counter: what works now.
 - **TWO FINGERS**, a pair of faders. With one pointer only the first finger
   down moves one.
@@ -128,8 +128,8 @@ frame, the freeing being on the driver's own thread, so it waits.
   APK with no Java and no Gradle, and does here with NDK r29. It finds the
   NDK's linker itself; only `just android-test`, which is plain cargo, sets
   the linker and `cc` variables. A Gradle project is the way off it, and
-  will be wanted anyway for anything Java has and the NDK does not: insets,
-  HDR.
+  will be wanted anyway for anything Java has and the NDK does not, such as
+  HDR. Insets are asked of the decor view through JNI instead.
 
 The C in the tree is `blake3`, through `bcts` and rustmax, and builds with
 the NDK's clang.
@@ -205,6 +205,17 @@ was turned on while the process ran, though it read right at a start in
 either mode. The host asks the activity's `Resources` through JNI instead,
 at a resume and at every configuration change, which winit reports as
 `ScaleFactorChanged`.
+
+**Insets come from Java too.** winit 0.30 drops Android's insets, so the
+host asks the activity's decor view for its root `WindowInsets` through JNI
+before every frame, the system bars' and the cutout's from Android 11 and
+the system window's before it, and passes them in dp to `App::inset`. Every
+frame and not on a change, since there is no callback without a Java class
+of our own, and turning the phone from one side to the other moves the
+cutout without changing the window's size. A dozen JNI calls, against a
+frame. The phone emulator's cutout makes its status bar 104dp upright; on
+its side the bar is thin, and the cutout's 104dp is on whichever side the
+top of the phone is.
 
 **One activity a process.** winit makes one event loop a process, and
 android-activity holds the activity's `onDestroy` on Android's main thread
@@ -323,9 +334,6 @@ Android test bed there is, so keep those three builtins out of the shader.
   27 ms a frame; waiting for the GPU after every frame likely lets its clock
   drop, so that number is too high by an unknown amount. Nothing has been
   measured on a 120 Hz display, or on Adreno or Mali.
-- **Insets.** The scene is drawn into the whole window, under the status
-  and navigation bars and a camera's cutout, letterboxed or, with `fill`,
-  edge to edge. winit 0.30 drops Android's inset changes.
 - **More than one finger**: the router has one pointer.
 - **HDR.** The host draws SDR and asks the display nothing.
 - **`swangle_indirect`**, which would want naga's SPIR-V without the WGSL

@@ -12,9 +12,9 @@
 // Each section is a feature the host is missing, and is what to look at while
 // adding it:
 //
-// - The bands at the top and bottom and the strips down the sides reach the
-//   window's edges. Until the host takes the window's insets, the status bar,
-//   the navigation bar and a camera's cutout are drawn over them.
+// - The amber at the edges is the window's insets, `window.inset`: where the
+//   status bar, the navigation bar and a camera's cutout are drawn over the
+//   scene. Everything else is inside them. With no window they are nothing.
 // - TAP is what works now, one finger at a time: a tab row and a counter.
 // - TWO FINGERS is a pair of faders. The toolkit has one pointer, so only the
 //   first finger down moves one; with more, both move at once.
@@ -43,7 +43,7 @@ let thumb = 48px
 let glow = [1, 2, 4, 8]
 
 let wide = window.w .> window.h
-let band = if wide { 24px } else { 40px }
+let inset = window.inset
 let rows = 20
 
 scene {
@@ -51,148 +51,126 @@ scene {
   fill
   finish = theme.bg_backdrop
 
+  // What the system draws over.
+  stack { at = (0px, 0px); size = (100pct, inset.top); finish = amber * 0.35 }
+  stack { at = (0px, window.h - inset.bottom); size = (100pct, inset.bottom); finish = amber * 0.35 }
+  stack { at = (0px, 0px); size = (inset.left, 100pct); finish = amber * 0.35 }
+  stack { pin_x = (auto, 0px); size = (inset.right, 100pct); finish = amber * 0.35 }
+
   column {
-    pin = 0px
+    pin = inset; gap = 10px
+    padding = if wide { 12px } else { 16px }
+    direction = if wide { row } else { column }
 
-    // Under the status bar, until there are insets.
-    stack {
-      h = band; finish = amber * 0.35
-      text {
-        pin = 0px; align = center; valign = center
-        content = "TOP EDGE"; size = caption; weight = 700; tracking = 1px
-        finish = theme.text_on_lit
-      }
-    }
-
+    // The controls.
     column {
-      grow = 1; gap = 10px
-      padding = if wide { 12px } else { 16px }
-      direction = if wide { row } else { column }
+      grow = 1; basis = 0px; gap = 10px
 
-      // The controls.
-      column {
-        grow = 1; basis = 0px; gap = 10px
+      text { content = "MOBILE"; size = 20px; weight = 700; tracking = 2px }
 
-        text { content = "MOBILE"; size = 20px; weight = 700; tracking = 2px }
-
-        text { content = "TAP"; size = caption; weight = 700; tracking = 1px }
-        row {
-          gap = 8px; h = target
-          for (i, name) in tabs {
-            stack {
-              id = tab[i]; bind = model.tab; value = i; role = button; label = name
-              grow = 1; radius = 8px; profile = bevel(2px)
-              transition = spring(120ms)
-              elevation = if pressed { -0.5px } else { 1.5px }
-              finish = if model.tab == i { theme.accent * 0.35 } else { theme.bg_inset }
-              text {
-                pin = 0px; align = center; valign = center
-                content = name; size = label; weight = 700; tracking = 0.5px
-                finish = if model.tab == i { theme.text_on_lit } else { theme.text_label }
-              }
-            }
-          }
+      text { content = "TAP"; size = caption; weight = 700; tracking = 1px }
+      row {
+        gap = 8px; h = target
+        for (i, name) in tabs {
           stack {
-            id = tap; bind = model.taps; value = model.taps + 1; role = button; label = "TAP"
-            w = 96px; radius = 8px; profile = bevel(2px)
+            id = tab[i]; bind = model.tab; value = i; role = button; label = name
+            grow = 1; radius = 8px; profile = bevel(2px)
             transition = spring(120ms)
             elevation = if pressed { -0.5px } else { 1.5px }
-            finish = if pressed { amber * 0.35 } else { theme.bg_inset }
+            finish = if model.tab == i { theme.accent * 0.35 } else { theme.bg_inset }
             text {
               pin = 0px; align = center; valign = center
-              content = "TAP {fixed(model.taps, 0)}"; size = label; weight = 700
-              finish = if pressed { theme.text_on_lit } else { theme.text_label }
+              content = name; size = label; weight = 700; tracking = 0.5px
+              finish = if model.tab == i { theme.text_on_lit } else { theme.text_label }
             }
           }
         }
-
-        text { content = "TWO FINGERS"; size = caption; weight = 700; tracking = 1px }
-        row {
-          grow = 1; gap = 16px; justify = center
-          for (i, name) in ["L", "R"] {
-            let v = model.faders[i]
-            column {
-              w = 120px; gap = 6px; align = center
-              stack {
-                w = 72px; grow = 1; radius = 12px
-                finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
-
-                // The control is the thumb's travel, as uilib's slider's is,
-                // so the thumb stays under the finger.
-                stack {
-                  id = fader[i]; bind = model.faders[i]
-                  role = slider; label = name; travel = vertical(own); wheel = 0.02
-                  pin = (0px, thumb / 2, 0px, thumb / 2)
-                  stack {
-                    size = (64px, thumb); place_x = 0.5; place_y = 1 - v
-                    radius = 10px; finish = theme.accent * 0.4
-                    elevation = 2px; profile = dome
-                  }
-                }
-              }
-              text { content = "{name} {fixed(v * 100, 0)}"; size = label; weight = 500 }
-            }
+        stack {
+          id = tap; bind = model.taps; value = model.taps + 1; role = button; label = "TAP"
+          w = 96px; radius = 8px; profile = bevel(2px)
+          transition = spring(120ms)
+          elevation = if pressed { -0.5px } else { 1.5px }
+          finish = if pressed { amber * 0.35 } else { theme.bg_inset }
+          text {
+            pin = 0px; align = center; valign = center
+            content = "TAP {fixed(model.taps, 0)}"; size = label; weight = 700
+            finish = if pressed { theme.text_on_lit } else { theme.text_label }
           }
         }
       }
 
-      // What is looked at.
-      column {
-        grow = 1; basis = 0px; gap = 10px
-
-        text { content = "SCROLL"; size = caption; weight = 700; tracking = 1px }
-        stack {
-          grow = 1; radius = 8px; scroll = vertical
-          finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
-
+      text { content = "TWO FINGERS"; size = caption; weight = 700; tracking = 1px }
+      row {
+        grow = 1; gap = 16px; justify = center
+        for (i, name) in ["L", "R"] {
+          let v = model.faders[i]
           column {
-            w = 100pct
-            for i in 0 .. rows {
-              let name = "ROW {fixed(i + 1, 0)}"
-              let picked = model.picked == i
-              let even = floor(i / 2) * 2 == i
+            w = 120px; gap = 6px; align = center
+            stack {
+              w = 72px; grow = 1; radius = 12px
+              finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
+
+              // The control is the thumb's travel, as uilib's slider's is,
+              // so the thumb stays under the finger.
               stack {
-                id = row[i]; bind = model.picked; value = i; role = button; label = name
-                h = target
-                finish = if picked { theme.accent * 0.35 } else { if even { theme.bg_inset } else { theme.bg_panel } }
-                text {
-                  pin = (16px, 0px); valign = center; content = name; size = label
-                  finish = if picked { theme.text_on_lit } else { theme.text_label }
+                id = fader[i]; bind = model.faders[i]
+                role = slider; label = name; travel = vertical(own); wheel = 0.02
+                pin = (0px, thumb / 2, 0px, thumb / 2)
+                stack {
+                  size = (64px, thumb); place_x = 0.5; place_y = 1 - v
+                  radius = 10px; finish = theme.accent * 0.4
+                  elevation = 2px; profile = dome
                 }
               }
             }
-          }
-        }
-
-        text { content = "HDR"; size = caption; weight = 700; tracking = 1px }
-        row {
-          gap = 8px
-          for g in glow {
-            column {
-              grow = 1; gap = 4px; align = center
-              stack {
-                w = 100pct; h = target; radius = 8px
-                finish = { albedo = #ffffff * 0.15, emission = #ffffff * g, material = lens }
-              }
-              text { content = "{fixed(g, 0)}x"; size = caption }
-            }
+            text { content = "{name} {fixed(v * 100, 0)}"; size = label; weight = 500 }
           }
         }
       }
     }
 
-    // Under the navigation bar, until there are insets.
-    stack {
-      h = band; finish = amber * 0.35
-      text {
-        pin = 0px; align = center; valign = center
-        content = "BOTTOM EDGE"; size = caption; weight = 700; tracking = 1px
-        finish = theme.text_on_lit
+    // What is looked at.
+    column {
+      grow = 1; basis = 0px; gap = 10px
+
+      text { content = "SCROLL"; size = caption; weight = 700; tracking = 1px }
+      stack {
+        grow = 1; radius = 8px; scroll = vertical
+        finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
+
+        column {
+          w = 100pct
+          for i in 0 .. rows {
+            let name = "ROW {fixed(i + 1, 0)}"
+            let picked = model.picked == i
+            let even = floor(i / 2) * 2 == i
+            stack {
+              id = row[i]; bind = model.picked; value = i; role = button; label = name
+              h = target
+              finish = if picked { theme.accent * 0.35 } else { if even { theme.bg_inset } else { theme.bg_panel } }
+              text {
+                pin = (16px, 0px); valign = center; content = name; size = label
+                finish = if picked { theme.text_on_lit } else { theme.text_label }
+              }
+            }
+          }
+        }
+      }
+
+      text { content = "HDR"; size = caption; weight = 700; tracking = 1px }
+      row {
+        gap = 8px
+        for g in glow {
+          column {
+            grow = 1; gap = 4px; align = center
+            stack {
+              w = 100pct; h = target; radius = 8px
+              finish = { albedo = #ffffff * 0.15, emission = #ffffff * g, material = lens }
+            }
+            text { content = "{fixed(g, 0)}x"; size = caption }
+          }
+        }
       }
     }
   }
-
-  // The sides, which a cutout or a curved screen eats into on its side.
-  stack { at = (0px, 0px); size = (4px, 100pct); finish = amber * 0.35 }
-  stack { pin_x = (auto, 0px); size = (4px, 100pct); finish = amber * 0.35 }
 }

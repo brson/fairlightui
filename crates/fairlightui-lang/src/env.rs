@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use fairlightui_core::color::Color;
 use fairlightui_core::geom::Size;
-use fairlightui_core::node::Key;
+use fairlightui_core::node::{Edges, Key};
 use fairlightui_core::texture::SEED_MASK;
 use fairlightui_core::text::Str;
 
@@ -119,6 +119,9 @@ pub struct Env<'a> {
     /// The size `window` reads as: the viewport the scene is laid out in.
     /// Not a number until the frame knows it; see `Document::scene`.
     pub window: Size,
+    /// What `window.inset` reads as: how far in from each edge of the
+    /// window the system draws over it. Nothing unless the scene fills it.
+    pub inset: Edges,
     /// Set when anything evaluated here read `window`, so a frame that
     /// guessed it knows whether the guess mattered.
     pub window_read: Rc<Cell<bool>>,
@@ -238,6 +241,7 @@ impl<'a> Env<'a> {
             shared: Rc::default(),
             clock_read: Rc::default(),
             window: Size::new(f32::NAN, f32::NAN),
+            inset: Edges::ZERO,
             window_read: Rc::default(),
             path: Path::default(),
         }
@@ -256,6 +260,7 @@ impl<'a> Env<'a> {
             shared: self.shared.clone(),
             clock_read: self.clock_read.clone(),
             window: self.window,
+            inset: self.inset,
             window_read: self.window_read.clone(),
             path: self.path,
         }
@@ -383,12 +388,22 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 return Ok(Value::num(env.t as f32));
             }
             // The viewport, in the scene's pixels: the host's window when the
-            // scene says `fill`, and its `size` otherwise.
+            // scene says `fill`, and its `size` otherwise; and what of it the
+            // system draws over.
             if n == "window" {
                 env.window_read.set(true);
+                let px = |v: f32| Value::Num(v, Unit::Px);
+                let i = env.inset;
+                let inset = Value::Record(Arc::from([
+                    ("left".to_string(), px(i.left)),
+                    ("top".to_string(), px(i.top)),
+                    ("right".to_string(), px(i.right)),
+                    ("bottom".to_string(), px(i.bottom)),
+                ]));
                 return Ok(Value::Record(Arc::from([
-                    ("w".to_string(), Value::Num(env.window.w, Unit::Px)),
-                    ("h".to_string(), Value::Num(env.window.h, Unit::Px)),
+                    ("w".to_string(), px(env.window.w)),
+                    ("h".to_string(), px(env.window.h)),
+                    ("inset".to_string(), inset),
                 ])));
             }
             // Bound by an element with an `id` for itself and what is inside

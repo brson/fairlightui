@@ -2744,6 +2744,28 @@ fn the_phone_sheet_fills_a_phone_either_way_up() {
 }
 
 #[test]
+fn the_phone_sheets_controls_keep_inside_the_insets() {
+    use fairlightui_core::geom::Rect;
+    use fairlightui_core::node::Edges;
+    // A status bar and a gesture bar upright; on its side, a cutout to the
+    // left as well.
+    let upright = Edges { left: 0.0, top: 24.0, right: 0.0, bottom: 48.0 };
+    let side = Edges { left: 48.0, top: 24.0, right: 0.0, bottom: 24.0 };
+    for (w, h, i) in [(412.0, 916.0, upright), (923.0, 411.0, side)] {
+        let mut doc = mobile_at(w, h);
+        doc.set_inset(i);
+        let s = scene(&doc, 0.0);
+        let safe = Rect::new(i.left, i.top, w - i.left - i.right, h - i.top - i.bottom);
+        for e in s.display.semantics.iter().filter(|e| e.id.is_some()) {
+            let r = e.visible_rect();
+            assert_eq!(r.intersect(&safe), r, "{w}x{h}: {:?} at {r:?} is under the system's", e.semantics.label);
+        }
+        let findings = fairlightui_test::Audit::new().run(&s.display);
+        assert!(findings.is_empty(), "{w}x{h}: {}", fairlightui_test::Audit::new().report(&s.display));
+    }
+}
+
+#[test]
 fn on_its_side_the_list_is_beside_the_controls() {
     let doc = mobile_at(923.0, 411.0);
     let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("row").indexed(0)));

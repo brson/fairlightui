@@ -311,7 +311,7 @@ takes, and its condition must be a boolean -- there is no truthiness.
 | name | is | |
 | --- | --- | --- |
 | `t` | seconds since the host started | in scope everywhere; `id = t` is a number and refused as an id |
-| `window` | the viewport, `window.w` and `window.h` in `px` | in scope everywhere; the host's window when the scene says `fill`, its `size` otherwise |
+| `window` | the viewport, `window.w` and `window.h` in `px`, and `window.inset`, a record of `left`, `top`, `right` and `bottom` in `px` | in scope everywhere; the host's window when the scene says `fill`, its `size` otherwise |
 | `pressed` | the pointer holds this control down | bound by any built-in element with an `id`, for it and everything inside; `false` elsewhere |
 | `hovered` | the pointer is over this control | as `pressed` |
 | `model` | the document's state | `model.x`, or by computed name `model[p.slot]` |
@@ -444,7 +444,7 @@ Absent means the default in the last column.
 | `size` | one or two lengths, `(w, h)` | the layout decides |
 | `min_w`, `min_h`, `max_w`, `max_h` | a length, `px` or `pct` | unbounded |
 | `at` | one or two lengths, `(x, y)`: placed by its top left, out of the flow | in the flow |
-| `pin` | one, two or four `px` insets from the parent's edges, out of the flow | in the flow |
+| `pin` | one, two or four `px` insets from the parent's edges, or a record of `left`, `top`, `right` and `bottom`, out of the flow | in the flow |
 | `pin_x` | one or two lengths, `(left, right)`, inset from the parent's sides, out of the flow | in the flow |
 | `margin`, `padding` | one, two or four `px` lengths | none |
 | `gap` | a `px` length between children | `0px` |
@@ -953,7 +953,16 @@ scene {
 `size` and `fill` are read before the viewport is known, so a `size` made
 from `window` is refused. A `let` may read `window`: the scope is made with
 the host's window as a guess, and made again with the viewport if something
-read the guess and it was wrong. The viewer lays a filling scene out in its
+read the guess and it was wrong.
+
+`window.inset` is how far in from each edge the system draws over the
+window: on a phone, the status bar, the navigation bar and a camera's
+cutout, which move as it turns. It is nothing where the host has no such
+thing, and for a scene that does not fill. `padding`, `margin` and `pin`
+take it whole, so `column { pin = window.inset; … }` keeps a scene's
+content clear of them while what is under them is painted to the edge.
+
+The viewer lays a filling scene out in its
 canvas, and `--png --size WxH --zoom Z` at WxH over Z. A plugin's window is
 the scene's size and a plugin host does not tell it a window.
 `swatches/mobile.fui` is one, upright and on its side.

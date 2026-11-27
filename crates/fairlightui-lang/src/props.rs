@@ -741,6 +741,15 @@ impl Props {
                 }
                 out
             }
+            // `window.inset`, or anything shaped like it.
+            Value::Record(fields) => {
+                let names = ["left", "top", "right", "bottom"];
+                if fields.len() != 4 || !fields.iter().all(|(k, _)| names.contains(&k.as_str())) {
+                    return Err(self.wrong(e, crate::check::EDGES_RECORD));
+                }
+                let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| px(v)).expect("checked above");
+                vec![get("left")?, get("top")?, get("right")?, get("bottom")?]
+            }
             _ => return Err(self.wrong(e, "one, two or four edge lengths")),
         };
         Ok(Some(match n.len() {

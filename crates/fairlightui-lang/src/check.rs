@@ -175,7 +175,11 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
         ExprKind::Name(n) => match scope.get(n) {
             Some(t) => t.clone(),
             None if n == "t" => Ty::num(Unit::None),
-            None if n == "window" => Ty::Record(vec![("w".into(), Ty::num(Unit::Px)), ("h".into(), Ty::num(Unit::Px))]),
+            None if n == "window" => {
+                let px = || Ty::num(Unit::Px);
+                let inset = ["left", "top", "right", "bottom"].map(|e| (e.into(), px()));
+                Ty::Record(vec![("w".into(), px()), ("h".into(), px()), ("inset".into(), Ty::Record(inset.to_vec()))])
+            }
             None if n == "pressed" || n == "hovered" => Ty::Bool,
             // A name that resolved to nothing is not yet wrong: `dome` and
             // `matte_plastic` are how a property is told which word it got.
@@ -732,6 +736,16 @@ fn tagged(
 /// "a profile's width" for an argument of a tagged call. The counterpart of
 /// `props::Props::read`, which asks the same question of a value.
 /// `Ty::Unknown` fits everything, on purpose.
+/// What an edge property is, said of a record that is not the four edges;
+/// `props` says it in the same words, so the two are one warning.
+pub const EDGES_RECORD: &str = "edge lengths, or a record of `left`, `top`, `right` and `bottom`";
+
+/// Whether a record's fields are the four edges, as `window.inset`'s are:
+/// what an edge property takes whole.
+fn is_edges(fields: &[(String, Ty)]) -> bool {
+    fields.len() == 4 && ["left", "top", "right", "bottom"].iter().all(|n| fields.iter().any(|(k, _)| k == n))
+}
+
 pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), Diag> {
     if matches!(ty, Ty::Unknown) {
         return Ok(());
@@ -790,6 +804,10 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         // A square written as one number is still a length, so the unit is
         // held to the same rule it is inside a list.
         Want::Pair if matches!(ty, Ty::Ident(n) if n == "auto") => Ok(()),
+        Want::Edges if matches!(ty, Ty::Record(_)) => match ty {
+            Ty::Record(fields) if is_edges(fields) => Ok(()),
+            _ => no(EDGES_RECORD),
+        },
         Want::Edges | Want::Pair | Want::Corners => match ty {
             Ty::List(_) => Ok(()),
             Ty::Num(UnitOf::Unknown) => Ok(()),

@@ -11,7 +11,7 @@ use fairlightui_core::display;
 use fairlightui_core::geom::Size;
 use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
-use fairlightui_core::node::{Dim, Id, Node, NodeId};
+use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId};
 use fairlightui_core::material::{Grain, Material, MaterialTable};
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Str, TextMeasure};
@@ -135,6 +135,9 @@ pub struct Document {
     /// The host's window, in the scene's pixels, if it has one; what a scene
     /// that says `fill` is laid out in.
     window: Option<Size>,
+    /// How far in from each edge of the window the system draws over it,
+    /// in the same pixels.
+    inset: Edges,
     /// Mistakes that were repaired rather than raised, each kept until the
     /// host asks for it and never offered twice.
     warnings: RefCell<Warnings>,
@@ -211,6 +214,7 @@ impl Document {
             stroke: None,
             strict,
             window: None,
+            inset: Edges::ZERO,
             warnings: RefCell::new(Warnings::default()),
         };
         doc.prepare()?;
@@ -300,6 +304,21 @@ impl Document {
     /// The host's window, as last set.
     pub fn window(&self) -> Option<Size> {
         self.window
+    }
+
+    /// How far in from each edge of the window the system draws over it,
+    /// from the next frame on, in the window's pixels: on a phone, the
+    /// status and navigation bars and a camera's cutout.
+    ///
+    /// A scene that says `fill` reads it as `window.inset`; any other is
+    /// scaled into the window whole, and reads nothing there.
+    pub fn set_inset(&mut self, inset: Edges) {
+        self.inset = inset;
+    }
+
+    /// The window's insets, as last set.
+    pub fn inset(&self) -> Edges {
+        self.inset
     }
 
     /// Which scheme the document is drawn in.
@@ -593,16 +612,16 @@ impl Document {
     }
 
     /// The document's scope for a frame with `window` reading as `guess`,
-    /// the scene's own properties evaluated in it, and the viewport they and
-    /// the host's window make.
+    /// the scene's own properties evaluated in it, and the viewport and
+    /// insets they and the host's window make.
     fn scene_scope<'a>(
         &'a self,
         scene: &'a ast::Scene,
         t: f64,
-        guess: Size,
-    ) -> Result<(Env<'a>, Props, Size), Diag> {
+        guess: (Size, Edges),
+    ) -> Result<(Env<'a>, Props, (Size, Edges)), Diag> {
         let mut env = Env::new(&self.model, t);
-        env.window = guess;
+        (env.window, env.inset) = guess;
         self.bind_document(&mut env, 0, &[])?;
         let props = self.props("scene", scene.span, &scene.props, &env)?;
         // The scene is an element like any other, so the size it declares is a
@@ -615,11 +634,11 @@ impl Document {
                     .note("`scene { size = (840px, 340px) }`"));
             }
         };
-        let viewport = match (props.flag(Prop::Fill), self.window) {
-            (true, Some(window)) => window,
-            _ => size,
+        let window = match (props.flag(Prop::Fill), self.window) {
+            (true, Some(window)) => (window, self.inset),
+            _ => (size, Edges::ZERO),
         };
-        Ok((env, props, viewport))
+        Ok((env, props, window))
     }
 
     /// The rig a frame is lit by.
@@ -829,19 +848,22 @@ impl Document {
         // it was wrong. With no host window the guess is nothing, which a
         // count or a range takes without complaint. A `size` made from
         // `window` comes out as nothing from that guess, or different the
-        // second time; both are refused.
-        let guess = self.window.unwrap_or(Size::new(0.0, 0.0));
-        let (mut env, mut root_props, viewport) = self.scene_scope(scene, t, guess)?;
-        if env.window_read.get() && viewport != guess {
-            let again = self.scene_scope(scene, t, viewport)?;
-            if again.2 != viewport {
+        // second time; both are refused. The insets are guessed with it.
+        let guess = match self.window {
+            Some(window) => (window, self.inset),
+            None => (Size::new(0.0, 0.0), Edges::ZERO),
+        };
+        let (mut env, mut root_props, (viewport, inset)) = self.scene_scope(scene, t, guess)?;
+        if env.window_read.get() && (viewport, inset) != guess {
+            let again = self.scene_scope(scene, t, (viewport, inset))?;
+            if again.2.0 != viewport {
                 return Err(Diag::new(scene.span, "a `scene`'s size reads `window`, which is its size")
                     .note("`window` is the viewport, so the size it defaults to cannot be made from it"));
             }
             (env, root_props, _) = again;
         }
         // The body is built after, so whatever it reads is the viewport.
-        env.window = viewport;
+        (env.window, env.inset) = (viewport, inset);
         let Size { w, h } = viewport;
         // The rig is evaluated in this scope like everything else, so a
         // lighting field may read the model and the shading chain becomes
@@ -1977,6 +1999,7 @@ impl Hosted {
     pub fn reload(&mut self, mut doc: Document) -> Result<(), String> {
         doc.set_scheme(self.doc.scheme())?;
         doc.set_window(self.doc.window());
+        doc.set_inset(self.doc.inset());
         self.stamp = doc.stamp();
         self.doc = doc;
         *self.error.borrow_mut() = None;
@@ -2048,6 +2071,12 @@ impl Hosted {
     /// see [`Document::set_window`].
     pub fn set_window(&mut self, window: Option<Size>) {
         self.doc.set_window(window);
+    }
+
+    /// The window's insets from the next frame; see
+    /// [`Document::set_inset`].
+    pub fn set_inset(&mut self, inset: Edges) {
+        self.doc.set_inset(inset);
     }
 
     /// Draw in `scheme` from the next frame, or say why it cannot.
@@ -2370,6 +2399,7 @@ fn unknown_material_field(p: &ast::Prop) -> Diag {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fairlightui_core::geom::Rect;
     use fairlightui_core::text::FixedMetrics;
 
     fn doc(src: &str) -> Document {
@@ -2619,6 +2649,38 @@ mod tests {
         let mut d = doc("scene { size = (window.w + 10px, 50px) }");
         d.set_window(Some(Size::new(300.0, 200.0)));
         assert!(failed(&d).contains("reads `window`"), "{}", failed(&d));
+    }
+
+    #[test]
+    fn a_filling_scene_reads_the_hosts_insets_and_any_other_none() {
+        let src = |fill: &str| {
+            format!("scene {{ size = (100px, 50px){fill}\n stack {{ pin = window.inset; finish = theme.bg_panel }} }}")
+        };
+        let inset = Edges { left: 1.0, top: 2.0, right: 3.0, bottom: 4.0 };
+        let rect = |d: &Document| drawn(d).display.cmds.iter().find_map(|c| c.rect()).unwrap();
+
+        let mut d = doc(&src("; fill"));
+        d.set_inset(inset);
+        assert_eq!(rect(&d), Rect::new(0.0, 0.0, 100.0, 50.0), "no window, so nothing over it");
+        d.set_window(Some(Size::new(300.0, 200.0)));
+        assert_eq!(rect(&d), Rect::new(1.0, 2.0, 296.0, 194.0));
+
+        let mut d = doc(&src(""));
+        d.set_window(Some(Size::new(300.0, 200.0)));
+        d.set_inset(inset);
+        assert_eq!(rect(&d), Rect::new(0.0, 0.0, 100.0, 50.0), "scaled into the window whole");
+    }
+
+    #[test]
+    fn an_edge_property_takes_a_record_of_the_four_edges() {
+        let src = |r: &str| format!("scene {{ size = (100px, 50px)\n stack {{ pin = {r}; finish = theme.bg_panel }} }}");
+        let r = boxes(&src("{ top = 2px, left = 1px, bottom = 4px, right = 3px }"));
+        assert_eq!(r, [(1.0, 2.0, 96.0, 44.0)]);
+        let d = doc(&src("{ left = 1px, top = 2px }"));
+        drawn(&d);
+        let said = d.take_warnings();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("a record of `left`, `top`, `right` and `bottom`"), "{said:?}");
     }
 
     #[test]

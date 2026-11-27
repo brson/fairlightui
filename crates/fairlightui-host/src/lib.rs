@@ -34,7 +34,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::interact::Event;
 use fairlightui_core::motion::Animator;
-use fairlightui_core::node::Id;
+use fairlightui_core::node::{Edges, Id};
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::{Action, Ui};
@@ -105,6 +105,19 @@ pub trait App {
     /// it.
     fn window(&mut self, window: Option<Size>) {
         let _ = window;
+    }
+
+    /// How far in from each edge of the window the system draws over it,
+    /// from the next frame on, in the same pixels as
+    /// [`window`](App::window): on a phone, the status and navigation bars
+    /// and a camera's cutout.
+    ///
+    /// Told before the first frame by a host that knows, and whenever they
+    /// change; a host whose window is all its own never tells, and they are
+    /// nothing. The default ignores them; a document that says `fill` reads
+    /// them as `window.inset`.
+    fn inset(&mut self, inset: Edges) {
+        let _ = inset;
     }
 
     /// The window title, where the host owns the window. A plugin's belongs
@@ -189,6 +202,10 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn window(&mut self, window: Option<Size>) {
         (**self).window(window)
+    }
+
+    fn inset(&mut self, inset: Edges) {
+        (**self).inset(inset)
     }
 
     fn title(&self) -> &str {
@@ -345,6 +362,18 @@ impl<A: App> Editor<A> {
         true
     }
 
+    /// Tell the app the window's insets, in the scene's pixels, if they are
+    /// not what it was last told, and say whether they were.
+    pub fn inset(&mut self, inset: Edges) -> bool {
+        if self.built.inset == inset {
+            return false;
+        }
+        self.built.inset = inset;
+        self.built.stale = true;
+        self.app.inset(inset);
+        true
+    }
+
     /// Route one input event and apply whatever intents it produced.
     ///
     /// Returns whether it changed anything drawn: an intent applied, what
@@ -479,6 +508,8 @@ struct Built {
     scheme: Option<Scheme>,
     /// The window as the app was last told it.
     window: Option<Size>,
+    /// The insets as the app was last told them, nothing until it is.
+    inset: Edges,
     /// The app's generation when `scene` was built.
     generation: u64,
     /// The earliest time the app asked for a scene to be built at, until a
@@ -527,6 +558,7 @@ mod tests {
         pointers: Vec<(Option<Id>, Option<Id>)>,
         schemes: Vec<Scheme>,
         windows: Vec<Option<Size>>,
+        insets: Vec<Edges>,
         built: Cell<usize>,
         applied: Vec<Action>,
         next: Option<NextFrame>,
@@ -565,6 +597,10 @@ mod tests {
             self.windows.push(window);
         }
 
+        fn inset(&mut self, inset: Edges) {
+            self.insets.push(inset);
+        }
+
         fn next_frame(&self, _t: f64) -> NextFrame {
             self.next.unwrap_or(NextFrame::Idle)
         }
@@ -597,6 +633,19 @@ mod tests {
         assert!(ed.window(Size::new(200.0, 400.0)));
         assert!(ed.build(0.0, now), "not built for a turned window");
         assert_eq!(ed.app.windows, [Some(Size::new(400.0, 200.0)), Some(Size::new(200.0, 400.0))]);
+    }
+
+    #[test]
+    fn new_insets_are_told_once_and_build_the_scene_again() {
+        let mut ed = Editor::new(Springy::default());
+        let now = Instant::now();
+        assert!(!ed.inset(Edges::ZERO), "nothing, which it was until told");
+        assert!(ed.build(0.0, now));
+        let bars = Edges { left: 0.0, top: 24.0, right: 0.0, bottom: 48.0 };
+        assert!(ed.inset(bars));
+        assert!(!ed.inset(bars), "the same insets again");
+        assert!(ed.build(0.0, now), "not built for new insets");
+        assert_eq!(ed.app.insets, [bars]);
     }
 
     #[test]

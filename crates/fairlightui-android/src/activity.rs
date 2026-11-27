@@ -8,6 +8,7 @@ use android_logger::Config;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Event, Modifiers};
+use fairlightui_core::node::Edges;
 use fairlightui_gpu::{Renderer, Swapchain, best_adapter, surface_choice};
 use fairlightui_host::{App, Editor, Notice, Scheme};
 use jni::objects::JObject;
@@ -133,6 +134,52 @@ fn leaving(android: &AndroidApp) -> bool {
     .expect("ask the activity whether it is finishing")
 }
 
+/// How far in from each edge of the activity's window the system draws
+/// over it, in its pixels: the status and navigation bars and a camera's
+/// cutout. Nothing before the window is laid out.
+///
+/// winit 0.30 does not say, so it is asked of the window's decor view.
+/// Asked every frame, which is a dozen JNI calls: there is no callback
+/// for a change without a Java class of our own.
+fn insets(android: &AndroidApp) -> Edges {
+    with_activity(android, |env, activity| {
+        let window = env.call_method(activity, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
+        let decor = env.call_method(&window, jni_str!("getDecorView"), jni_sig!("()Landroid/view/View;"), &[])?.l()?;
+        let insets = env
+            .call_method(&decor, jni_str!("getRootWindowInsets"), jni_sig!("()Landroid/view/WindowInsets;"), &[])?
+            .l()?;
+        if insets.is_null() {
+            return Ok(Edges::ZERO);
+        }
+        // Android 11 says which insets; before it, the system window's are
+        // the bars, and a cutout is inside them.
+        if AndroidApp::sdk_version() >= 30 {
+            let types = jni_str!("android/view/WindowInsets$Type");
+            let bars = env.call_static_method(types, jni_str!("systemBars"), jni_sig!("()I"), &[])?.i()?;
+            let cutout = env.call_static_method(types, jni_str!("displayCutout"), jni_sig!("()I"), &[])?.i()?;
+            let i = env
+                .call_method(&insets, jni_str!("getInsets"), jni_sig!("(I)Landroid/graphics/Insets;"), &[(bars | cutout).into()])?
+                .l()?;
+            let mut side = |name| env.get_field(&i, name, jni_sig!("I")).and_then(|v| v.i());
+            Ok(Edges {
+                left: side(jni_str!("left"))? as f32,
+                top: side(jni_str!("top"))? as f32,
+                right: side(jni_str!("right"))? as f32,
+                bottom: side(jni_str!("bottom"))? as f32,
+            })
+        } else {
+            let mut side = |name| env.call_method(&insets, name, jni_sig!("()I"), &[]).and_then(|v| v.i());
+            Ok(Edges {
+                left: side(jni_str!("getSystemWindowInsetLeft"))? as f32,
+                top: side(jni_str!("getSystemWindowInsetTop"))? as f32,
+                right: side(jni_str!("getSystemWindowInsetRight"))? as f32,
+                bottom: side(jni_str!("getSystemWindowInsetBottom"))? as f32,
+            })
+        }
+    })
+    .expect("ask the window for its insets")
+}
+
 /// `f` with the activity, on this thread attached to the VM.
 fn with_activity<T>(
     android: &AndroidApp,
@@ -256,6 +303,8 @@ impl<A: App> Host<A> {
         let (w, h) = swapchain.size();
         let dp = window.scale_factor() as f32;
         self.editor.window(Size::new(w as f32 / dp, h as f32 / dp));
+        let i = insets(&self.android);
+        self.editor.inset(Edges { left: i.left / dp, top: i.top / dp, right: i.right / dp, bottom: i.bottom / dp });
         if self.editor.build(t, now) {
             if let Some(stages) = self.timing.as_mut() {
                 stages.build += now.elapsed();

@@ -494,7 +494,7 @@ interprets. These are all of them:
 | name | is |
 | --- | --- |
 | `t` | seconds since the host started |
-| `window` | the viewport, `window.w` and `window.h`: the window, for a scene that says `fill` |
+| `window` | the viewport, `window.w` and `window.h`: the window, for a scene that says `fill`; and `window.inset`, what the system draws over |
 | `pressed`, `hovered` | whether the pointer holds or is over the enclosing control (§6) |
 | `model` | the model's slots, `model.gain` or `model["gain"]` |
 | `theme` | the theme's roles, `theme.bg_panel` |
@@ -660,7 +660,9 @@ what it lands on; a drag does not.
 **A scene that says `fill` is laid out in the window** rather than scaled
 to it, and reads its shape as `window.w` and `window.h`; `size` is then what
 it is where there is no window. `swatches/mobile.fui` turns from one column
-to two on its side with `let wide = window.w .> window.h`.
+to two on its side with `let wide = window.w .> window.h`, and keeps clear
+of a phone's status and navigation bars and its cutout with
+`pin = window.inset`.
 
 ---
 
