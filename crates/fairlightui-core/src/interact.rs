@@ -51,6 +51,50 @@ pub enum EventKind {
     PointerLeave,
 }
 
+/// A key that moves or edits, or one with a shortcut on it.
+///
+/// What a key types is not here: it arrives as text of its own, since a
+/// keyboard layout or an input method decides it, and one key may type
+/// nothing while several type one character. `Char` is the character a key
+/// is for, lowercase, for shortcuts such as Ctrl+C.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KeyName {
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    Enter,
+    Escape,
+    Tab,
+    Char(char),
+}
+
+/// A key pressed, with the modifiers held.
+///
+/// Ctrl stands for Command on macOS, as everywhere in the toolkit. A word
+/// at a time is Ctrl elsewhere and Option on macOS, so either moves by
+/// words.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct KeyPress {
+    pub key: KeyName,
+    pub mods: Modifiers,
+}
+
+impl KeyPress {
+    pub fn new(key: KeyName) -> Self {
+        KeyPress { key, mods: Modifiers::default() }
+    }
+
+    pub fn with_mods(mut self, mods: Modifiers) -> Self {
+        self.mods = mods;
+        self
+    }
+}
+
 /// Which pointer an event is from: the mouse, or one finger of several.
 ///
 /// A finger keeps its number from landing to lifting, and the window system

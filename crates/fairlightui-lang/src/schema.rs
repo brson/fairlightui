@@ -97,6 +97,7 @@ props! {
     KeySoftness = "key_softness",
     Label = "label",
     Lines = "lines",
+    Live = "live",
     Margin = "margin",
     Name = "name",
     Overflow = "overflow",
@@ -112,6 +113,7 @@ props! {
     PinX = "pin_x",
     PlaceX = "place_x",
     PlaceY = "place_y",
+    Placeholder = "placeholder",
     Profile = "profile",
     Radius = "radius",
     Readout = "readout",
@@ -509,6 +511,21 @@ pub const ELEMENTS: &[ElementSpec] = &[
         ],
     ),
     element(
+        "field",
+        Reads::All,
+        &[
+            prop(Prop::Placeholder, Want::Str, Default_::None),
+            prop(Prop::Live, Want::Bool, Default_::Bool(true)),
+            prop(Prop::Weight, Want::Ratio, Default_::Ratio(400.0)),
+            prop(Prop::Tracking, Want::Length, Default_::Length(0.0)),
+            prop(Prop::Face, Want::OneOf(FACES), Default_::Name("sans")),
+        ],
+        &[
+            // The type size, as a `text`'s: the box is `w` and `h`.
+            prop(Prop::Size, Want::Length, Default_::Length(12.0)),
+        ],
+    ),
+    element(
         "path",
         Reads::Without(&[Prop::Radius, Prop::Border]),
         &[
@@ -783,6 +800,13 @@ mod tests {
         if spec.name == "path" && !extra.contains("stroke") && !extra.contains("fill") {
             props.push_str("fill = theme.bg_panel; ");
         }
+        // A field is bound, to a slot that holds text, and needs an id.
+        if spec.name == "field" {
+            if !extra.starts_with("id ") {
+                props.push_str("id = f; ");
+            }
+            props.push_str("bind = model.s; ");
+        }
         // A container gets two children, so that `gap`, `align`, `justify`
         // and `padding` have something to act on: with an empty body they all
         // draw the same whatever they are set to, and a test comparing two
@@ -796,7 +820,7 @@ mod tests {
             _ => "",
         };
         format!(
-            "model {{ x = 0.5 }}\nscene {{ size = (100px, 100px)\n  \
+            "model {{ x = 0.5\n s = \"\" }}\nscene {{ size = (100px, 100px)\n  \
              {} {{ {props}{extra}{kids} }} }}\n",
             spec.name
         )
@@ -1116,10 +1140,12 @@ mod tests {
         // Pinned, so the blind spots cannot grow without someone saying so.
         // Six of them are `strokable`, which like `wheel` changes how a
         // control is driven and nothing about how it is drawn. Twelve more
-        // went with the widget elements, which are components now.
+        // went with the widget elements, which are components now. `field`
+        // brought fifteen: `text`'s, `live`, which is how it writes, and a
+        // `radius` and a `profile` on a field the harness does not paint.
         assert_eq!(
             blind.len(),
-            67,
+            82,
             "the harness's blind spots moved:\n{blind:#?}"
         );
         assert!(checked >= 20, "only {checked} defaults were really exercised");

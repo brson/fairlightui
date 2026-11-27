@@ -18,3 +18,8 @@ serde = ["dep:rmx"]
 [dependencies]
 rmx = { workspace = true, optional = true }
 taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }
+# Grapheme and word boundaries, for moving a caret through text a character
+# at a time. Direct rather than through `rmx`, which re-exports it, since
+# `rmx` is behind the `serde` feature here and is a large tree; the version
+# is rustmax's.
+unicode-segmentation = "1.13"

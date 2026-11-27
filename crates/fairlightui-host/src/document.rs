@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+use fairlightui_core::edit::TextEdit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::node::{Edges, Id};
 use fairlightui_core::text::TextMeasure;
@@ -111,6 +112,10 @@ impl App for DocumentApp {
 
     fn window(&mut self, window: Option<Size>) {
         self.hosted.get_mut().set_window(window);
+    }
+
+    fn focus(&mut self, focused: Option<(Id, &TextEdit)>) {
+        self.hosted.borrow().doc.focus(focused);
     }
 
     fn inset(&mut self, inset: Edges) {

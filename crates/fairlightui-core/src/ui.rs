@@ -62,18 +62,20 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::display::{DisplayList, ScrollRegion, SemanticEntry};
+use crate::edit::TextEdit;
 use crate::fit::Fit;
 use crate::geom::{Point, Rect};
 use crate::hit::{hit_test, hit_test_all};
-use crate::interact::{Button, Click, Event, EventKind, Interaction, Modifiers, PIXELS_PER_NOTCH, Phase, Pointer};
+use crate::interact::{Button, Click, Event, EventKind, Interaction, KeyName, KeyPress, Modifiers, PIXELS_PER_NOTCH, Phase, Pointer};
 use crate::node::{Id, Key, ScrollAxis};
-use crate::semantics::{Actions, Travel};
+use crate::semantics::{Actions, TextField, Travel};
+use crate::text::Str;
 
 /// What the user asked for.
 ///
 /// Values, not calls: storable, comparable, loggable, replayable. Nothing here
 /// borrows, holds a closure, or has a lifetime -- see the design doc's rules.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     /// A gesture began. A plugin maps this to `begin_gesture`.
     Begin { id: Id },
@@ -110,6 +112,9 @@ pub enum Action {
     /// that control's centre, and the pointer is read as its projection onto
     /// it, so a hand that wanders does not paint the next row too.
     StrokeOver { id: Id },
+    /// A text field's text, as typed: on every change for a field that
+    /// writes as it goes, and when it is let go of for one that does not.
+    SetText { id: Id, text: Str },
 }
 
 /// Divisor applied while shift is held.
@@ -264,6 +269,8 @@ fn along(axis: ScrollAxis, p: Point) -> f32 {
 #[derive(Clone, Debug)]
 struct Gesture {
     grab: Option<Grab>,
+    /// A text field being selected across by a drag.
+    select: Option<Id>,
     /// Reused for buttons so that a press which slides off does not activate.
     click: Click,
     press: Option<Id>,
@@ -273,11 +280,11 @@ struct Gesture {
 
 impl Gesture {
     fn new() -> Self {
-        Gesture { grab: None, click: Click::new(), press: None, stroke: None, pan: None }
+        Gesture { grab: None, select: None, click: Click::new(), press: None, stroke: None, pan: None }
     }
 
     fn idle(&self) -> bool {
-        self.grab.is_none() && self.press.is_none() && self.stroke.is_none() && self.pan.is_none()
+        self.grab.is_none() && self.select.is_none() && self.press.is_none() && self.stroke.is_none() && self.pan.is_none()
     }
 
     /// Whether it holds `id`: dragging it, pressing it, or stroking from it.
@@ -311,6 +318,43 @@ pub struct Ui {
     coasts: Vec<Coast>,
     /// Counts every change to a scroll, so a host can tell one happened.
     moves: u64,
+    /// The text field that has the keyboard.
+    focus: Option<Focus>,
+    /// Counts every change to the focused field, its focus included.
+    edits: u64,
+}
+
+/// A text field with the keyboard, and the edit it is in.
+#[derive(Clone, Debug)]
+struct Focus {
+    id: Id,
+    edit: TextEdit,
+    live: bool,
+    /// What it held when it was focused, which Escape puts back.
+    original: String,
+    /// What the application was last told it holds.
+    written: String,
+}
+
+/// The system's clipboard, as a host reaches it.
+pub trait Clipboard {
+    fn get(&mut self) -> Option<String>;
+    fn set(&mut self, text: &str);
+}
+
+/// A clipboard of the router's own, for a host that has no system one to
+/// lend: what is cut or copied pastes back, within the window.
+#[derive(Default, Debug)]
+pub struct LocalClipboard(Option<String>);
+
+impl Clipboard for LocalClipboard {
+    fn get(&mut self) -> Option<String> {
+        self.0.clone()
+    }
+
+    fn set(&mut self, text: &str) {
+        self.0 = Some(text.to_string());
+    }
 }
 
 impl Default for Ui {
@@ -326,6 +370,8 @@ impl Default for Ui {
             scrolls: HashMap::new(),
             coasts: Vec::new(),
             moves: 0,
+            focus: None,
+            edits: 0,
         }
     }
 }
@@ -369,6 +415,144 @@ impl Ui {
         let mut held: Vec<Id> = mine.into_iter().chain(self.others.iter().filter_map(|(_, g)| g.pressed())).collect();
         held.sort_unstable();
         held
+    }
+
+    /// The text field that has the keyboard, and the edit it is in: what it
+    /// draws while it is focused, rather than the application's copy.
+    pub fn focused(&self) -> Option<(Id, &TextEdit)> {
+        self.focus.as_ref().map(|f| (f.id, &f.edit))
+    }
+
+    /// A count that changes whenever the focused field does, or the focus:
+    /// a caret moved is drawn, though it writes nothing.
+    pub fn edits(&self) -> u64 {
+        self.edits
+    }
+
+    /// A key pressed, for the field that has the keyboard; what it types
+    /// comes to [`text`](Self::text). Nothing happens without a focused
+    /// field.
+    ///
+    /// Enter lets the field go, Escape puts back what it held when it was
+    /// focused and lets it go, and Tab moves to the next field in `list`,
+    /// Shift+Tab to the one before, with all of its text selected.
+    pub fn key(&mut self, press: KeyPress, list: &DisplayList, clipboard: &mut dyn Clipboard) -> Vec<Action> {
+        let Some(f) = self.focus.as_mut() else { return Vec::new() };
+        // A field that is no longer drawn has nothing to type into.
+        if !list.semantics.iter().any(|e| e.id == Some(f.id)) {
+            return self.blur();
+        }
+        let m = press.mods;
+        let (word, cmd) = (m.ctrl || m.alt, m.ctrl);
+        let e = &mut f.edit;
+        match press.key {
+            KeyName::Left => e.left(word, m.shift),
+            KeyName::Right => e.right(word, m.shift),
+            KeyName::Home | KeyName::Up => e.home(m.shift),
+            KeyName::End | KeyName::Down => e.end(m.shift),
+            KeyName::Backspace => e.backspace(word),
+            KeyName::Delete => e.delete(word),
+            KeyName::Char('a') if cmd => e.select_all(),
+            KeyName::Char('c') if cmd => {
+                if !e.selected().is_empty() {
+                    clipboard.set(e.selected());
+                }
+            }
+            KeyName::Char('x') if cmd => {
+                if let Some(taken) = e.cut() {
+                    clipboard.set(&taken);
+                }
+            }
+            KeyName::Char('v') if cmd => {
+                if let Some(s) = clipboard.get() {
+                    e.insert(&one_line(&s));
+                }
+            }
+            KeyName::Char('z') if cmd && m.shift => {
+                e.redo();
+            }
+            KeyName::Char('z') if cmd => {
+                e.undo();
+            }
+            KeyName::Char('y') if cmd => {
+                e.redo();
+            }
+            KeyName::Enter => return self.blur(),
+            KeyName::Escape => return self.revert(),
+            KeyName::Tab => return self.tab(list, m.shift),
+            KeyName::Char(_) => return Vec::new(),
+        }
+        self.changed()
+    }
+
+    /// Text typed into the field that has the keyboard, over its selection.
+    /// A field is one line, so line breaks and other control characters
+    /// are dropped.
+    pub fn text(&mut self, s: &str) -> Vec<Action> {
+        let Some(f) = self.focus.as_mut() else { return Vec::new() };
+        let s = one_line(s);
+        if s.is_empty() {
+            return Vec::new();
+        }
+        f.edit.insert(&s);
+        self.changed()
+    }
+
+    /// The focused field changed: drawn again, and written if it writes as
+    /// it goes and its text is not what was last written.
+    fn changed(&mut self) -> Vec<Action> {
+        self.edits += 1;
+        let f = self.focus.as_mut().expect("a focused field changed");
+        if !f.live || f.edit.text() == f.written {
+            return Vec::new();
+        }
+        f.written = f.edit.text().to_string();
+        vec![Action::SetText { id: f.id, text: Str::from(f.written.clone()) }]
+    }
+
+    /// Give `id` the keyboard, holding `field`'s text.
+    fn focus_on(&mut self, id: Id, field: &TextField) {
+        let text = field.text.as_str().to_string();
+        self.focus =
+            Some(Focus { id, edit: TextEdit::new(text.clone()), live: field.live, original: text.clone(), written: text });
+        self.edits += 1;
+    }
+
+    /// Let the focused field go, writing what it holds if it has not been.
+    fn blur(&mut self) -> Vec<Action> {
+        let Some(f) = self.focus.take() else { return Vec::new() };
+        self.edits += 1;
+        if f.edit.text() == f.written {
+            return Vec::new();
+        }
+        vec![Action::SetText { id: f.id, text: Str::from(f.edit.text().to_string()) }]
+    }
+
+    /// Let the focused field go, putting back what it held when it was
+    /// focused if anything else was written.
+    fn revert(&mut self) -> Vec<Action> {
+        let Some(f) = self.focus.take() else { return Vec::new() };
+        self.edits += 1;
+        if f.written == f.original {
+            return Vec::new();
+        }
+        vec![Action::SetText { id: f.id, text: Str::from(f.original) }]
+    }
+
+    /// Let the focused field go and focus the next one in `list`, or the one
+    /// before, with its text selected.
+    fn tab(&mut self, list: &DisplayList, back: bool) -> Vec<Action> {
+        let fields: Vec<(Id, &TextField)> =
+            list.semantics.iter().filter_map(|e| Some((e.id?, e.semantics.field.as_ref()?))).collect();
+        let from = self.focus.as_ref().and_then(|f| fields.iter().position(|(id, _)| *id == f.id));
+        let mut out = self.blur();
+        let Some(from) = from else { return out };
+        let n = fields.len();
+        let (id, field) = fields[if back { (from + n - 1) % n } else { (from + 1) % n }];
+        self.focus_on(id, field);
+        self.focus.as_mut().expect("just focused").edit.select_all();
+        out.extend(self.changed());
+        out
     }
 
     /// Route the next event as `pointer`'s, with its gesture in hand.
@@ -475,6 +659,26 @@ impl Ui {
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
         self.g.pan = None;
         let hit = hit_test(list, ev.pos);
+        // A press anywhere but the focused field lets it go; one on a field
+        // focuses it and puts the caret where it landed, and a drag from
+        // there selects.
+        let field = hit.as_ref().and_then(|h| Some((h.id, h.entry.rect, h.entry.semantics.field.as_ref()?)));
+        if self.focus.as_ref().is_some_and(|f| field.is_none_or(|(id, ..)| id != f.id)) {
+            out.extend(self.blur());
+        }
+        if let Some((id, rect, field)) = field
+            && !self.held_elsewhere(id)
+        {
+            if self.focus.is_none() {
+                self.focus_on(id, field);
+            }
+            let at = field.nearest(ev.pos.x - rect.x);
+            self.focus.as_mut().expect("focused above").edit.set_caret(at, ev.mods.shift);
+            self.g.select = Some(id);
+            self.g.press = None;
+            out.extend(self.changed());
+            return out;
+        }
         let region = match &hit {
             Some(h) => scrollable(list, h.entry.scroll.map(|s| s.region)),
             None => region_at(list, ev.pos),
@@ -513,13 +717,14 @@ impl Ui {
         {
             let Some(value) = sem.value.as_ref() else {
                 debug_assert!(false, "{:?} declares SET_VALUE with no value", sem.role);
-                return Vec::new();
+                return out;
             };
             self.g.grab = Some(Grab { id: hit.id, start: ev.pos, origin: value.normalized, sweep });
             self.g.press = Some(hit.id);
             // Begin only. The value has not changed yet, and a press that
             // never moves should not write one.
-            return vec![Action::Begin { id: hit.id }];
+            out.push(Action::Begin { id: hit.id });
+            return out;
         }
 
         if sem.actions.contains(Actions::ACTIVATE) {
@@ -528,7 +733,7 @@ impl Ui {
             self.g.press = None;
         }
         self.start_pan(list, region, ev.pos, false);
-        Vec::new()
+        out
     }
 
     /// Hold a press on the content of the region at `region`, if any, as a
@@ -592,11 +797,26 @@ impl Ui {
             let v = (g.origin + g.sweep.apply(dx, dy, ev.mods)).clamp(0.0, 1.0);
             return vec![Action::SetValue { id: g.id, normalized: v }];
         }
+        if let Some(id) = self.g.select {
+            return self.select_to(id, ev.pos, list);
+        }
         if self.pan_to(&ev) {
             return Vec::new();
         }
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
         Vec::new()
+    }
+
+    /// Carry a selection being dragged across field `id` to `p`.
+    fn select_to(&mut self, id: Id, p: Point, list: &DisplayList) -> Vec<Action> {
+        let Some(e) = list.semantics.iter().find(|e| e.id == Some(id)) else { return Vec::new() };
+        let (Some(field), Some(f)) = (e.semantics.field.as_ref(), self.focus.as_mut()) else { return Vec::new() };
+        let at = field.nearest(p.x - e.rect.x);
+        if at == f.edit.caret() {
+            return Vec::new();
+        }
+        f.edit.set_caret(at, true);
+        self.changed()
     }
 
     fn release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
@@ -607,6 +827,17 @@ impl Ui {
         if let Some(g) = self.g.grab.take() {
             self.g.press = None;
             return vec![Action::End { id: g.id }];
+        }
+        if self.g.select.take().is_some() {
+            // A second click selects the word there, a third the field.
+            let Phase::End(click) = clicked else { return Vec::new() };
+            let Some(f) = self.focus.as_mut() else { return Vec::new() };
+            match click.count {
+                2 => f.edit.select_word(f.edit.caret()),
+                n if n >= 3 => f.edit.select_all(),
+                _ => return Vec::new(),
+            }
+            return self.changed();
         }
         if self.pan_to(&ev) {
             let p = self.g.pan.take().expect("a scroll in progress");
@@ -799,6 +1030,12 @@ impl Ui {
         }
         vec![Action::Begin { id }, Action::SetValue { id, normalized: v }, Action::End { id }]
     }
+}
+
+/// `s` as a field holds it, which is on one line: what a paste or a key
+/// brings that is not text to show, line breaks included, is dropped.
+fn one_line(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
 }
 
 fn takes_wheel(e: &SemanticEntry) -> bool {
@@ -1475,10 +1712,11 @@ mod tests {
 
     #[test]
     fn actions_are_plain_values() {
-        // The property the whole model rests on: comparable, copyable, and
-        // free of anything borrowed.
+        // The property the whole model rests on: comparable, cloneable, and
+        // free of anything borrowed. Not `Copy`, since a field's text is a
+        // string.
         let a = Action::SetValue { id: KNOB, normalized: 0.5 };
-        let b = a;
+        let b = a.clone();
         assert_eq!(a, b);
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
     }
@@ -1733,5 +1971,156 @@ mod tests {
         // The control is 200 wide, so 160 is the whole range and 80 half.
         let out = drag(&mut ui, &l, p(100.0, 10.0), p(180.0, 10.0));
         assert_eq!(value_of(&out), Some(0.5));
+    }
+
+    const NAME: Id = Id::new("name");
+    const GAIN: Id = Id::new("gain");
+
+    /// Ten pixels a character, from a field's left edge.
+    fn field(text: &str, live: bool) -> crate::semantics::TextField {
+        use crate::semantics::Stop;
+        let stops: Vec<Stop> = (0..=text.len()).map(|i| Stop { at: i as u32, x: i as f32 * 10.0 }).collect();
+        crate::semantics::TextField { text: Str::from(text.to_string()), stops: stops.into(), live }
+    }
+
+    /// A field that writes as it goes, at y 0, one that writes when let go,
+    /// at y 50, and the button at y 100.
+    fn fields(name: &str, gain: &str) -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            for (id, y, f) in [(NAME, 0.0, field(name, true)), (GAIN, 50.0, field(gain, false))] {
+                b.leaf(
+                    Node::new(Style::stack().at(0.0, y).size(200.0, 30.0))
+                        .id(id)
+                        .semantics(Semantics::new(Role::TextField).field(f)),
+                );
+            }
+            b.leaf(
+                Node::new(Style::stack().at(0.0, 100.0).size(60.0, 24.0))
+                    .id(BUTTON)
+                    .semantics(Semantics::new(Role::Button).actions(Actions::ACTIVATE)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(400.0, 200.0), &mut m);
+        display::flatten(tree, &l)
+    }
+
+    fn click(ui: &mut Ui, l: &DisplayList, at: Point, t: f64) -> Vec<Action> {
+        let mut out = ui.event(Event::down(at, t), l);
+        out.extend(ui.event(Event::up(at, t + 0.05), l));
+        out
+    }
+
+    fn set(id: Id, text: &str) -> Action {
+        Action::SetText { id, text: Str::from(text.to_string()) }
+    }
+
+    fn key(k: KeyName) -> KeyPress {
+        KeyPress::new(k)
+    }
+
+    fn ctrl(c: char) -> KeyPress {
+        KeyPress::new(KeyName::Char(c)).with_mods(Modifiers { ctrl: true, ..Default::default() })
+    }
+
+    #[test]
+    fn a_click_focuses_a_field_with_the_caret_where_it_landed() {
+        let l = fields("hello", "");
+        let mut ui = Ui::new();
+        assert_eq!(click(&mut ui, &l, p(24.0, 10.0), 0.0), vec![]);
+        let (id, e) = ui.focused().unwrap();
+        assert_eq!((id, e.caret()), (NAME, 2), "between the l and the e, nearest 24");
+        assert_eq!(ui.text("XY"), vec![set(NAME, "heXYllo")], "a field that writes as it goes");
+    }
+
+    #[test]
+    fn a_field_that_writes_when_let_go_writes_on_enter_or_a_click_elsewhere() {
+        let l = fields("", "6");
+        let mut ui = Ui::new();
+        click(&mut ui, &l, p(150.0, 60.0), 0.0);
+        assert_eq!(ui.text("5"), vec![]);
+        assert_eq!(ui.key(key(KeyName::Backspace), &l, &mut LocalClipboard::default()), vec![]);
+        ui.text("-3");
+        assert_eq!(ui.key(key(KeyName::Enter), &l, &mut LocalClipboard::default()), vec![set(GAIN, "6-3")]);
+        assert!(ui.focused().is_none());
+
+        click(&mut ui, &l, p(150.0, 60.0), 1.0);
+        ui.text("0");
+        let out = click(&mut ui, &l, p(20.0, 110.0), 2.0);
+        assert_eq!(out, vec![set(GAIN, "60"), Action::Activate { id: BUTTON }], "written, and the button clicked");
+    }
+
+    #[test]
+    fn escape_puts_back_what_the_field_held() {
+        let l = fields("abc", "7");
+        let mut ui = Ui::new();
+        click(&mut ui, &l, p(150.0, 10.0), 0.0);
+        ui.text("d");
+        let out = ui.key(key(KeyName::Escape), &l, &mut LocalClipboard::default());
+        assert_eq!(out, vec![set(NAME, "abc")], "a field that wrote as it went is written back");
+        click(&mut ui, &l, p(150.0, 60.0), 1.0);
+        ui.text("8");
+        assert_eq!(ui.key(key(KeyName::Escape), &l, &mut LocalClipboard::default()), vec![], "one that did not, is not");
+    }
+
+    #[test]
+    fn a_drag_selects_and_more_clicks_select_more() {
+        let l = fields("one two", "");
+        let mut ui = Ui::new();
+        ui.event(Event::down(p(1.0, 10.0), 0.0), &l);
+        ui.event(Event::moved(p(29.0, 10.0), 0.1), &l);
+        ui.event(Event::up(p(29.0, 10.0), 0.2), &l);
+        assert_eq!(ui.focused().unwrap().1.selected(), "one");
+
+        click(&mut ui, &l, p(51.0, 10.0), 1.0);
+        click(&mut ui, &l, p(51.0, 10.0), 1.1);
+        assert_eq!(ui.focused().unwrap().1.selected(), "two", "a double click, a word");
+        click(&mut ui, &l, p(51.0, 10.0), 1.2);
+        assert_eq!(ui.focused().unwrap().1.selected(), "one two", "a triple, the field");
+    }
+
+    #[test]
+    fn cut_copy_and_paste_go_through_the_hosts_clipboard() {
+        let l = fields("one two", "");
+        let mut ui = Ui::new();
+        let mut clip = LocalClipboard::default();
+        click(&mut ui, &l, p(1.0, 10.0), 0.0);
+        ui.key(key(KeyName::Right).with_mods(Modifiers { shift: true, ctrl: true, ..Default::default() }), &l, &mut clip);
+        ui.key(ctrl('c'), &l, &mut clip);
+        assert_eq!(clip.get().as_deref(), Some("one"));
+        ui.key(key(KeyName::End), &l, &mut clip);
+        assert_eq!(ui.key(ctrl('v'), &l, &mut clip), vec![set(NAME, "one twoone")]);
+        ui.key(ctrl('a'), &l, &mut clip);
+        assert_eq!(ui.key(ctrl('x'), &l, &mut clip), vec![set(NAME, "")]);
+        assert_eq!(ui.key(ctrl('v'), &l, &mut clip), vec![set(NAME, "one twoone")], "pasted back");
+        assert_eq!(ui.key(ctrl('z'), &l, &mut clip), vec![set(NAME, "")], "and undone");
+        ui.key(ctrl('a'), &l, &mut clip);
+        clip.set("a\nb");
+        assert_eq!(ui.key(ctrl('v'), &l, &mut clip), vec![set(NAME, "ab")], "on one line");
+    }
+
+    #[test]
+    fn tab_moves_to_the_next_field_with_its_text_selected() {
+        let l = fields("abc", "12");
+        let mut ui = Ui::new();
+        click(&mut ui, &l, p(1.0, 10.0), 0.0);
+        ui.text("x");
+        assert_eq!(ui.key(key(KeyName::Tab), &l, &mut LocalClipboard::default()), vec![]);
+        let (id, e) = ui.focused().unwrap();
+        assert_eq!((id, e.selected()), (GAIN, "12"));
+        ui.key(key(KeyName::Tab).with_mods(Modifiers { shift: true, ..Default::default() }), &l, &mut LocalClipboard::default());
+        assert_eq!(ui.focused().unwrap().0, NAME, "and back, round the end");
+    }
+
+    #[test]
+    fn keys_and_text_with_no_field_focused_do_nothing() {
+        let l = fields("abc", "");
+        let mut ui = Ui::new();
+        assert_eq!(ui.text("x"), vec![]);
+        assert_eq!(ui.key(key(KeyName::Backspace), &l, &mut LocalClipboard::default()), vec![]);
+        let before = ui.edits();
+        click(&mut ui, &l, p(20.0, 110.0), 0.0);
+        assert_eq!(ui.edits(), before);
     }
 }

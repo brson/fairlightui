@@ -6,6 +6,8 @@
 //! host automation, all of which otherwise have to reconstruct intent from a
 //! tree of anonymous rectangles.
 
+use std::sync::Arc;
+
 use crate::text::Str;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -50,6 +52,8 @@ impl Actions {
     pub const DECREMENT: Actions = Actions(1 << 3);
     pub const SCROLL: Actions = Actions(1 << 4);
     pub const FOCUS: Actions = Actions(1 << 5);
+    /// Takes the keyboard and is typed into; see [`TextField`].
+    pub const EDIT_TEXT: Actions = Actions(1 << 6);
 
     /// The common case for a draggable continuous control.
     pub const ADJUSTABLE: Actions =
@@ -199,6 +203,46 @@ pub struct Semantics {
     pub actions: Actions,
     /// How a gesture drives this node. See [`Control`].
     pub control: Control,
+    /// What a text field holds, for one that is typed into.
+    pub field: Option<TextField>,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A field that is typed into: what it holds, and where its characters are
+/// drawn.
+///
+/// The positions are what lets a click put the caret between two
+/// characters without the router shaping anything: whoever built the field
+/// measured them, as it measured the text to draw it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct TextField {
+    pub text: Str,
+    /// Every place a caret can go, in order: a byte offset on a grapheme
+    /// boundary, and its x from the node's left edge, as drawn.
+    pub stops: Arc<[Stop]>,
+    /// Whether every change is written as it is made, or only when the
+    /// field is let go of with Enter or by focusing something else.
+    pub live: bool,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A place a caret can go; see [`TextField::stops`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stop {
+    pub at: u32,
+    pub x: f32,
+}
+
+impl TextField {
+    /// The place nearest `x`, measured from the node's left edge.
+    pub fn nearest(&self, x: f32) -> usize {
+        self.stops
+            .iter()
+            .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+            .map_or(self.text.len(), |s| s.at as usize)
+    }
 }
 
 impl Semantics {
@@ -208,6 +252,7 @@ impl Semantics {
         value: None,
         actions: Actions::NONE,
         control: Control::NONE,
+        field: None,
     };
 
     pub fn new(role: Role) -> Self {
@@ -231,6 +276,13 @@ impl Semantics {
 
     pub fn control(mut self, control: Control) -> Self {
         self.control = control;
+        self
+    }
+
+    /// A field typed into, which takes the keyboard.
+    pub fn field(mut self, field: TextField) -> Self {
+        self.field = Some(field);
+        self.actions = self.actions | Actions::EDIT_TEXT;
         self
     }
 

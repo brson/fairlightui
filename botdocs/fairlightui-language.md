@@ -38,7 +38,7 @@ see [running the viewer](running-the-viewer.md).
   - [Functions](#functions)
   - [Finishes](#finishes)
 - [Elements](#elements)
-  - [The seven built-ins](#the-seven-built-ins)
+  - [The eight built-ins](#the-eight-built-ins)
   - [Common properties](#common-properties)
   - [What each element reads](#what-each-element-reads)
 - [Top-level blocks](#top-level-blocks)
@@ -405,10 +405,11 @@ The physics -- what albedo, emission and the materials mean -- is the
 
 ## Elements
 
-### The seven built-ins
+### The eight built-ins
 
-There are seven built-in elements and no controls among them. The controls
-are components in `uilib/` (see [Components](#components)).
+There are eight built-in elements. The controls are components in `uilib/`
+(see [Components](#components)), except a field typed into, which needs
+the keyboard and is built in.
 
 | element | what | adds |
 | --- | --- | --- |
@@ -416,6 +417,7 @@ are components in `uilib/` (see [Components](#components)).
 | `column` | lays children top to bottom; sized by them | `value`, `alt_value` |
 | `stack` | lays children over its own box, each placed by its own `pin`, `at` or alignment; takes no size from them | `value`, `alt_value` |
 | `text` | one string, in a bundled face | `content` (required), `weight`, `tracking`, `face`, `lines`, `overflow`, `valign` |
+| `field` | one line typed into, bound to a string slot | `placeholder`, `live`, `weight`, `tracking`, `face` |
 | `path` | an SVG-style path in a 0-to-1 box | `d` (required), `fill`, `stroke`, `cap` |
 | `columns` | a min/max series | `data` (required) |
 | `icon` | a Lucide outline | `name` (required), `weight` |
@@ -618,6 +620,7 @@ the complaint about a name it does not have lists the names it does.
 | --- | --- | --- |
 | `row`, `column`, `stack` | everything | |
 | `text` | all but `radius`, `border` | `size` is the type size, a `px` length, `12px`; `align` places each line, `left`, `center` or `right`, `left` |
+| `field` | everything | `size` is the type size, `12px`; `bind` and `id` are required |
 | `path` | all but `radius`, `border`; `finish` is refused | |
 | `columns` | all but `radius`, `border` | |
 | `icon` | only `size`, `finish`, `elevation`, `profile`, `dim`, `seed` | `size` is its side, `24px` |
@@ -633,6 +636,9 @@ the complaint about a name it does not have lists the names it does.
 | | `lines` | a whole number: at most this many lines, wrapping | unlimited |
 | | `overflow` | `clip` or `elide` | `elide` with `lines`, else `clip` |
 | | `valign` | `top`, `center`, `bottom`: the block of lines in the box | `top` |
+| `field` | `placeholder` | a string, drawn dimmed while the field holds nothing | none |
+| | `live` | bool: write the slot as it is typed into, or only when the field is let go of | `true` |
+| | `weight`, `tracking`, `face` | as `text`'s | |
 | `path` | `d` | a string: `M`, `L`, `Q`, `C`, `Z` | required |
 | | `fill` | a finish: the interior | none |
 | | `stroke` | a width and a finish: the line | none |
@@ -656,6 +662,33 @@ scene {
     text { content = "A paragraph that wraps to the column."; wrap = true }
     text { content = "At most two lines, and an ellipsis if there is more to say than that."; lines = 2; align = center }
     icon { name = "rocket"; size = 16px; weight = 1.5px }
+  }
+}
+```
+
+**`field`** is a line of text typed into: a box, painted as a `stack` is,
+holding what its slot holds, cut at its padding. It is bound to a slot that
+holds a string and has an `id`, which is what holds the keyboard. A click
+puts the caret where it lands and a drag selects; a second click selects a
+word and a third the line. The arrows, Home and End move, by word with Ctrl
+or Alt; Shift extends; Backspace and Delete take a character or, with Ctrl
+or Alt, a word; Ctrl (Command on macOS) with A, C, X, V, Z and Y selects
+all, copies, cuts, pastes, undoes and redoes. Enter, a click elsewhere, or
+Tab to the next field lets it go; Escape puts back what it held when it was
+focused. A `live` field writes its slot at every change, the default; one
+with `live = false` writes it only when it is let go of, which is what a
+number wants. What is being typed, the caret and the selection are the
+host's router's until they are written, and the field draws them over its
+text, sliding the text to keep the caret in view.
+
+```fui
+model { name = "" }
+scene {
+  size = (240px, 48px)
+  field {
+    id = name; bind = model.name; placeholder = "Name"
+    w = 220px; h = 32px; padding = (10px, 0px); size = 14px
+    radius = 6px; finish = theme.bg_inset
   }
 }
 ```

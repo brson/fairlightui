@@ -1,0 +1,41 @@
+// Fields typed into, for working on text entry.
+//
+// The first writes its slot as it is typed into, so the line under it
+// follows each key; the second only when it is let go of, with Enter or by
+// clicking elsewhere, and Escape puts it back. Tab moves between them.
+// What is held in the model is shown at the bottom.
+
+model {
+  name = "Ada"
+  gain = ""
+}
+
+let label = 14px
+
+scene {
+  size = (420px, 200px)
+  finish = theme.bg_backdrop
+
+  column {
+    pin = 16px; gap = 10px
+
+    text { content = "NAME, AS TYPED"; size = 11px; weight = 700; tracking = 1px }
+    field {
+      id = name; bind = model.name; label = "Name"
+      w = 100pct; h = 32px; padding = (10px, 0px)
+      size = label; radius = 6px
+      finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+    }
+
+    text { content = "GAIN, ON ENTER"; size = 11px; weight = 700; tracking = 1px }
+    field {
+      id = gain; bind = model.gain; label = "Gain"; live = false
+      placeholder = "0 dB"
+      w = 100pct; h = 32px; padding = (10px, 0px)
+      size = label; radius = 6px
+      finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
+    }
+
+    text { content = "name {model.name}, gain {model.gain}"; size = 12px }
+  }
+}

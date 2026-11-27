@@ -725,7 +725,7 @@ mod composite_tests {
 mod window {
     use super::*;
     use std::sync::Arc;
-    use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH, Pointer};
+    use fairlightui_core::interact::{Button, Event, EventKind, KeyName, KeyPress, Modifiers, PIXELS_PER_NOTCH, Pointer};
     use fairlightui_host::{Editor, Pane};
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
@@ -1251,6 +1251,38 @@ mod window {
         /// Returns whether it changed anything either scene is built from: an
         /// intent applied, or what is hovered or held. A pointer that moves
         /// over a control it was already over changes neither.
+        /// A key for the text field that has the keyboard, and what it
+        /// types, and whether either changed anything.
+        ///
+        /// What a key types is the text winit says it does. With Ctrl held
+        /// it is a shortcut and types nothing, whatever a platform reports
+        /// for it.
+        fn typed(&mut self, event: &winit::event::KeyEvent) -> bool {
+            use winit::keyboard::{Key, NamedKey};
+            let name = match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => Some(KeyName::Backspace),
+                Key::Named(NamedKey::Delete) => Some(KeyName::Delete),
+                Key::Named(NamedKey::ArrowLeft) => Some(KeyName::Left),
+                Key::Named(NamedKey::ArrowRight) => Some(KeyName::Right),
+                Key::Named(NamedKey::ArrowUp) => Some(KeyName::Up),
+                Key::Named(NamedKey::ArrowDown) => Some(KeyName::Down),
+                Key::Named(NamedKey::Home) => Some(KeyName::Home),
+                Key::Named(NamedKey::End) => Some(KeyName::End),
+                Key::Named(NamedKey::Enter) => Some(KeyName::Enter),
+                Key::Named(NamedKey::Escape) => Some(KeyName::Escape),
+                Key::Named(NamedKey::Tab) => Some(KeyName::Tab),
+                Key::Character(c) => c.chars().next().map(|c| KeyName::Char(c.to_ascii_lowercase())),
+                _ => None,
+            };
+            let mut changed = name.is_some_and(|key| self.editor.key(KeyPress { key, mods: self.mods }));
+            if !self.mods.ctrl
+                && let Some(text) = &event.text
+            {
+                changed |= self.editor.text(text);
+            }
+            changed
+        }
+
         fn input(&mut self, kind: EventKind) -> bool {
             let before = self.chrome.pointer();
             let changed = self.route(kind);
@@ -1610,6 +1642,16 @@ mod window {
                 WindowEvent::KeyboardInput { event, .. } => {
                     use winit::keyboard::{Key, NamedKey};
                     if !event.state.is_pressed() {
+                        return;
+                    }
+                    // A field with the keyboard has every key, Escape and Tab
+                    // and the viewer's letters included.
+                    if self.editor.typing() {
+                        if self.typed(&event)
+                            && let Some(state) = self.state.as_ref()
+                        {
+                            state.window.request_redraw();
+                        }
                         return;
                     }
                     match &event.logical_key {

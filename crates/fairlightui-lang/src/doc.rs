@@ -3,18 +3,22 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::path::{Path, PathBuf};
 
 use fairlightui_core::build::Builder;
 use fairlightui_core::color::Color;
-use fairlightui_core::display;
-use fairlightui_core::geom::Size;
+use fairlightui_core::display::{self, Cmd, DisplayList};
+use fairlightui_core::edit::{self, TextEdit};
+use fairlightui_core::finish::Finish;
+use fairlightui_core::geom::{Corners, Rect, Size};
 use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
-use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId};
+use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
+use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialTable};
 use fairlightui_core::texture::{Pattern, SEED_MASK};
-use fairlightui_core::text::{Str, TextMeasure};
+use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
 use fairlightui_core::ui::Action;
 
 use crate::ast::{self, Scheme};
@@ -103,6 +107,9 @@ pub struct Document {
     /// The control under the pointer and the one held down, as the host's
     /// router last said, for `hovered` and `pressed`.
     pointer: RefCell<(Option<Id>, Vec<Id>)>,
+    /// The field that has the keyboard and the edit it is in, as the host's
+    /// router last said, which it is drawn holding.
+    focus: RefCell<Option<(Id, TextEdit)>>,
     /// Whether the last frame read `t`.
     clock_read: Cell<bool>,
     /// The prelude's table plus the document's own. Static, unlike the rig:
@@ -196,6 +203,7 @@ impl Document {
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
             pointer: RefCell::new((None, Vec::new())),
+            focus: RefCell::new(None),
             clock_read: Cell::new(false),
             prelude,
             source: files,
@@ -890,9 +898,90 @@ impl Document {
 
         let tree = builder.tree();
         let solved = layout::solve(tree, Size::new(w, h), metrics);
-        let list = display::flatten(tree, &solved);
+        let mut list = display::flatten(tree, &solved);
+        self.fields(tree, &solved, &mut list, metrics, &env);
         self.clock_read.set(env.clock_read.get());
         Ok(fairlightui_core::scene::Scene::new(list, self.materials.clone(), lighting))
+    }
+
+    /// Every `field`'s text measured, which is not possible until it is laid
+    /// out: where a caret can go, said in its semantics, which is how the
+    /// router puts one where a click lands; and for the field that has the
+    /// keyboard, what it holds, its selection and its caret, drawn.
+    ///
+    /// The text slides left to keep the caret in the box. It is worked out
+    /// afresh each frame, as far as keeps the caret just inside the right
+    /// edge and no further, so typing at the end scrolls and moving back
+    /// does not until the caret passes the left edge.
+    fn fields(&self, tree: &Tree, layout: &layout::Layout, list: &mut DisplayList, metrics: &mut dyn TextMeasure, env: &Env<'_>) {
+        let focus = self.focus.borrow();
+        let theme = |name: &str| match env.theme.iter().find(|(k, _)| k == name) {
+            Some((_, Value::Finish(f))) => *f,
+            _ => panic!("the prelude's theme has `{name}`"),
+        };
+        for n in (0..tree.len() as u32).map(NodeId) {
+            let node = tree.node(n);
+            let Some(field) = &node.semantics.field else { continue };
+            let id = node.id.expect("a field has an id");
+            let child = tree.children(n).next().expect("a field holds its text");
+            let Paint::Text { spec, .. } = &tree.node(child).paint else { unreachable!("a field's child is its text") };
+            let edit = focus.as_ref().filter(|(f, _)| *f == id).map(|(_, e)| e);
+            let text = edit.map_or(field.text.as_str(), |e| e.text());
+
+            let xs: Vec<(usize, f32)> = edit::boundaries(text)
+                .map(|b| {
+                    let prefix = TextSpec { text: Str::from(text[..b].to_string()), ..spec.clone() };
+                    (b, if b == 0 { 0.0 } else { metrics.measure(&prefix, Available::MaxContent).w })
+                })
+                .collect();
+            let x_of = |at: usize| xs.iter().find(|(b, _)| *b == at).map_or(0.0, |(_, x)| *x);
+
+            let area = layout.rect(child);
+            let slide = edit.map_or(0.0, |e| (x_of(e.caret()) - (area.w - 1.0)).max(0.0));
+            let left = area.x - slide;
+            let origin = layout.rect(n).x;
+            let stops: Arc<[Stop]> = xs.iter().map(|&(at, x)| Stop { at: at as u32, x: left - origin + x }).collect();
+            if let Some(e) = list.semantics.iter_mut().find(|e| e.id == Some(id)) {
+                e.semantics.field.as_mut().expect("a field's entry is a field's").stops = stops;
+            }
+
+            let Some(e) = edit else { continue };
+            let key = tree.node(child).key.expect("a built node is keyed");
+            let at = list
+                .cmds
+                .iter()
+                .position(|c| matches!(c, Cmd::Text { .. }) && c.key() == Some(key))
+                .expect("a field's text is drawn, as a space when there is none");
+            let label = theme("text_label");
+            let Cmd::Text { rect, spec: drawn, finish, physical, motion, entry, .. } = &mut list.cmds[at] else {
+                unreachable!("found as text")
+            };
+            drawn.text = Str::from(text.to_string());
+            *finish = label;
+            let full = xs.last().map_or(0.0, |(_, x)| *x);
+            *rect = Rect::new(left, rect.y, rect.w.max(full).max(area.w + slide), rect.h);
+            let (physical, motion, entry) = (*physical, *motion, *entry);
+            let bar = |x: f32, w: f32, finish: Finish, k: u64| Cmd::Rect {
+                rect: Rect::new(x, area.y, w, area.h),
+                radius: Corners::ZERO,
+                finish,
+                border: None,
+                physical,
+                cuts: Arc::from([]),
+                id: None,
+                key: key.then(k),
+                motion,
+                entry,
+            };
+            let caret = bar(left + x_of(e.caret()) - 0.75, 1.5, label, 1);
+            list.cmds.insert(at + 1, caret);
+            let sel = e.selection();
+            if !sel.is_empty() {
+                let accent = theme("accent");
+                let (a, b) = (x_of(sel.start), x_of(sel.end));
+                list.cmds.insert(at, bar(left + a, b - a, accent.with_emission(accent.emission.scale(0.03)), 2));
+            }
+        }
     }
 
     /// What a `for`'s `key` names one repetition as, refused if an earlier
@@ -1475,6 +1564,10 @@ impl Document {
             alt_payload,
             active,
             pressed: false,
+            text: match &held {
+                Value::Str(s) => Some(s.clone()),
+                _ => None,
+            },
         })
     }
 
@@ -1529,6 +1622,13 @@ impl Document {
     /// the frames that follow to draw them so.
     pub fn pointer(&self, hover: Option<Id>, pressed: &[Id]) {
         *self.pointer.borrow_mut() = (hover, pressed.to_vec());
+    }
+
+    /// Say which field has the keyboard and the edit it is in, for the
+    /// frames that follow to draw it holding that, with its selection and
+    /// its caret.
+    pub fn focus(&self, focused: Option<(Id, &TextEdit)>) {
+        *self.focus.borrow_mut() = focused.map(|(id, e)| (id, e.clone()));
     }
 
     /// Apply one intent. This is the whole of `update` for a self-contained
@@ -1595,6 +1695,11 @@ impl Document {
                     && self.read(&b).is_some_and(|v| v.equals(&from))
                 {
                     self.write(&b, to);
+                }
+            }
+            Action::SetText { id, text } => {
+                if let Some(b) = binding(id) {
+                    self.write(&b, Value::Str(text));
                 }
             }
         }
@@ -2193,9 +2298,9 @@ impl Hosted {
     /// innermost controlled instance the control is in, if there is one, and
     /// then whatever that changed to whoever reads it.
     pub fn apply(&mut self, action: Action) {
-        let instance = self.doc.binding_of(action_id(action)).map(|b| b.instance);
+        let instance = self.doc.binding_of(action_id(&action)).map(|b| b.instance);
         self.step(|h, wrote| {
-            h.doc.apply(action);
+            h.doc.apply(action.clone());
             let Some(instance) = instance else { return };
             let mut path = instance.as_str();
             loop {
@@ -2294,15 +2399,16 @@ impl Hosted {
 }
 
 /// The control an intent is about.
-fn action_id(action: Action) -> Id {
-    match action {
+fn action_id(action: &Action) -> Id {
+    match *action {
         Action::Begin { id }
         | Action::SetValue { id, .. }
         | Action::End { id }
         | Action::Cancel { id }
         | Action::Activate { id }
         | Action::AltActivate { id }
-        | Action::StrokeOver { id } => id,
+        | Action::StrokeOver { id }
+        | Action::SetText { id, .. } => id,
     }
 }
 

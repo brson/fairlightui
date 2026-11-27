@@ -19,7 +19,7 @@ use fairlightui_lang::{Document, Value};
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
 /// The sheets under `swatches/` at the top of the tree, reached the same way.
-const SHEETS: [&str; 9] = [
+const SHEETS: [&str; 10] = [
     "../../../swatches/controls.fui",
     "../../../swatches/cylinders.fui",
     "../../../swatches/edges.fui",
@@ -29,6 +29,7 @@ const SHEETS: [&str; 9] = [
     "../../../swatches/motion.fui",
     "../../../swatches/appear.fui",
     "../../../swatches/mobile.fui",
+    "../../../swatches/fields.fui",
 ];
 
 fn open(name: &str) -> Document {
@@ -175,7 +176,7 @@ fn gesture(doc: &mut Document, ui: &mut Ui, events: &[Event]) -> Vec<Action> {
         let s = scene(doc, 0.0);
         let actions = ui.event(*ev, &s.display);
         for a in &actions {
-            doc.apply(*a);
+            doc.apply(a.clone());
         }
         all.extend(actions);
     }
@@ -2845,4 +2846,97 @@ fn on_its_side_the_list_is_beside_the_controls() {
     let doc = mobile_at(412.0, 916.0);
     let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("row").indexed(0)));
     assert!(list.y > tap.y + 200.0, "upright, the list is not below: {tap:?} {list:?}");
+}
+
+// ---------------------------------------------------------------------------
+// A field typed into
+// ---------------------------------------------------------------------------
+
+fn form(name: &str) -> Document {
+    let src = format!(
+        "model {{ name = \"{name}\" }}\n\
+         scene {{ size = (200px, 40px)\n\
+         field {{ id = name; bind = model.name; w = 200px; h = 30px; padding = 4px; placeholder = \"who\" }} }}"
+    );
+    Document::parse("form.fui", src).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The document's frame with the router's focus handed over, as a host
+/// does before each build.
+fn typed_scene(doc: &Document, ui: &Ui) -> fairlightui_core::scene::Scene {
+    doc.focus(ui.focused());
+    scene(doc, 0.0)
+}
+
+fn field_of(s: &fairlightui_core::scene::Scene) -> (fairlightui_core::geom::Rect, fairlightui_core::semantics::TextField) {
+    let e = s.display.semantics.iter().find(|e| e.id == Some(Id::new("name"))).expect("the field");
+    (e.rect, e.semantics.field.clone().expect("a text field"))
+}
+
+/// The bars the document drew over the field: its caret, 1.5 wide, and a
+/// selection, if any.
+fn carets(s: &fairlightui_core::scene::Scene) -> Vec<fairlightui_core::geom::Rect> {
+    s.display.cmds.iter().filter_map(|c| match c {
+        fairlightui_core::display::Cmd::Rect { rect, id: None, .. } if rect.w == 1.5 => Some(*rect),
+        _ => None,
+    }).collect()
+}
+
+fn texts_of(s: &fairlightui_core::scene::Scene) -> Vec<String> {
+    s.display.cmds.iter().filter_map(|c| match c {
+        fairlightui_core::display::Cmd::Text { spec, .. } => Some(spec.text.as_str().to_string()),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn a_field_says_where_a_caret_can_go_from_its_padding_on() {
+    let s = scene(&form("ab"), 0.0);
+    let (rect, f) = field_of(&s);
+    assert_eq!(f.text.as_str(), "ab");
+    let ats: Vec<u32> = f.stops.iter().map(|s| s.at).collect();
+    assert_eq!(ats, [0, 1, 2]);
+    assert_eq!(f.stops[0].x, 4.0, "the text starts inside the padding");
+    assert!(f.stops[1].x > 4.0 && f.stops[2].x > f.stops[1].x);
+    assert_eq!(rect.w, 200.0);
+    assert!(carets(&s).is_empty(), "no caret until it is focused");
+}
+
+#[test]
+fn a_click_focuses_a_field_and_typing_writes_its_slot() {
+    let mut doc = form("ab");
+    let mut ui = Ui::new();
+    let (rect, f) = field_of(&scene(&doc, 0.0));
+    let end = Point::new(rect.x + f.stops[2].x + 30.0, rect.y + 15.0);
+    gesture(&mut doc, &mut ui, &[Event::down(end, 0.0), Event::up(end, 0.05)]);
+    assert_eq!(ui.focused().map(|(id, e)| (id, e.caret())), Some((Id::new("name"), 2)));
+
+    let s = typed_scene(&doc, &ui);
+    let [caret] = carets(&s)[..] else { panic!("one caret: {:?}", carets(&s)) };
+    assert_eq!(caret.x + 0.75, rect.x + f.stops[2].x, "at the end of the text");
+
+    for a in ui.text("c") {
+        doc.apply(a);
+    }
+    let held = match doc.model.get("name") {
+        Some(Value::Str(s)) => s.as_str().to_string(),
+        other => panic!("the slot holds {other:?}"),
+    };
+    assert_eq!(held, "abc");
+    let s = typed_scene(&doc, &ui);
+    assert!(texts_of(&s).contains(&"abc".to_string()), "{:?}", texts_of(&s));
+}
+
+#[test]
+fn an_empty_field_shows_its_placeholder_until_it_is_focused() {
+    let mut doc = form("");
+    let mut ui = Ui::new();
+    let s = scene(&doc, 0.0);
+    assert_eq!(texts_of(&s), ["who"]);
+    let (rect, _) = field_of(&s);
+    let p = Point::new(rect.x + 50.0, rect.y + 15.0);
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.05)]);
+    let s = typed_scene(&doc, &ui);
+    assert_eq!(texts_of(&s), [""], "typed into, it holds what is typed, which is nothing");
+    assert_eq!(carets(&s).len(), 1);
 }

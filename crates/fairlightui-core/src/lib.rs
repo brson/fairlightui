@@ -36,6 +36,7 @@
 pub mod build;
 pub mod color;
 pub mod display;
+pub mod edit;
 pub mod finish;
 pub mod fit;
 pub mod geom;

@@ -66,7 +66,7 @@ fn gesture(m: &mut Document, ui: &mut Ui, events: &[Event]) -> Vec<Action> {
         let scene = frame(m, 0.0);
         let actions = ui.event(*ev, &scene.display);
         for a in &actions {
-            m.apply(*a);
+            m.apply(a.clone());
         }
         all.extend(actions);
     }

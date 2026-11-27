@@ -32,12 +32,13 @@ use web_time::Instant;
 use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
-use fairlightui_core::interact::Event;
+use fairlightui_core::edit::TextEdit;
+use fairlightui_core::interact::{Event, KeyPress};
 use fairlightui_core::motion::Animator;
 use fairlightui_core::node::{Edges, Id};
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::text::TextMeasure;
-use fairlightui_core::ui::{Action, Ui};
+use fairlightui_core::ui::{Action, Clipboard, LocalClipboard, Ui};
 use fairlightui_gpu::{Frame, Renderer, Target};
 use fairlightui_text::Shaper;
 
@@ -83,6 +84,16 @@ pub trait App {
     /// pointer is, one for each finger. The default ignores them.
     fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         let _ = (hover, pressed);
+    }
+
+    /// The text field that has the keyboard and the edit it is in, before
+    /// each scene built while either has changed.
+    ///
+    /// For drawing the field holding what is being typed, with its selection
+    /// and its caret: the router's, like the pointer, until it writes
+    /// [`Action::SetText`]. The default ignores it.
+    fn focus(&mut self, focused: Option<(Id, &TextEdit)>) {
+        let _ = focused;
     }
 
     /// Draw in `scheme` from the next frame on.
@@ -194,6 +205,10 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         (**self).pointer(hover, pressed)
+    }
+
+    fn focus(&mut self, focused: Option<(Id, &TextEdit)>) {
+        (**self).focus(focused)
     }
 
     fn scheme(&mut self, scheme: Scheme) {
@@ -309,6 +324,9 @@ pub struct Editor<A: App> {
     /// caches measurements, and some of the win is across frames.
     pub metrics: Shaper,
     pub pane: Pane,
+    /// Where cut and copied text goes and pasted text comes from. One of the
+    /// editor's own until a host gives it the system's.
+    pub clipboard: Box<dyn Clipboard>,
     built: Built,
 }
 
@@ -320,7 +338,7 @@ impl<A: App> Editor<A> {
     /// The same, measuring with a shaper already warmed by frames built
     /// before there was a window.
     pub fn with_metrics(app: A, metrics: Shaper) -> Self {
-        Editor { app, metrics, pane: Pane::new(), built: Built::default() }
+        Editor { app, metrics, pane: Pane::new(), clipboard: Box::new(LocalClipboard::default()), built: Built::default() }
     }
 
     /// The scene as last built, once there is one.
@@ -377,21 +395,51 @@ impl<A: App> Editor<A> {
     /// Route one input event and apply whatever intents it produced.
     ///
     /// Returns whether it changed anything drawn: an intent applied, what
-    /// is hovered or held, or a scroll. A pointer moving over a control it
-    /// was already over changes none of them. Only the first two build the
-    /// scene again; a scroll draws the one built.
+    /// is hovered or held, a scroll, or a text field's focus or caret. A
+    /// pointer moving over a control it was already over changes none of
+    /// them. A scroll draws the scene built; the rest build it again.
     pub fn input(&mut self, event: Event) -> bool {
         // Nothing has been drawn, so there is nothing to hit. Not an error: a
         // pointer can be inside the window before the first frame.
         let Some(scene) = self.built.scene.as_ref() else { return false };
-        let before = (self.pane.pointer(), self.pane.ui.scroll_moves());
+        let seen = |ui: &Ui| (ui.hover(), ui.pressed(), ui.scroll_moves(), ui.edits());
+        let before = seen(&self.pane.ui);
         let actions = self.pane.ui.event(event, &scene.display);
+        self.acted(actions) || seen(&self.pane.ui) != before
+    }
+
+    /// A key pressed, for the text field that has the keyboard, and say
+    /// whether it changed anything drawn. What the key types comes to
+    /// [`text`](Self::text).
+    pub fn key(&mut self, press: KeyPress) -> bool {
+        let Some(scene) = self.built.scene.as_ref() else { return false };
+        let before = self.pane.ui.edits();
+        let actions = self.pane.ui.key(press, &scene.display, &mut *self.clipboard);
+        self.acted(actions) || self.pane.ui.edits() != before
+    }
+
+    /// Text typed into the field that has the keyboard, and say whether it
+    /// changed anything drawn.
+    pub fn text(&mut self, text: &str) -> bool {
+        let before = self.pane.ui.edits();
+        let actions = self.pane.ui.text(text);
+        self.acted(actions) || self.pane.ui.edits() != before
+    }
+
+    /// Whether a text field has the keyboard, so a host knows whether keys
+    /// are the field's or its own.
+    pub fn typing(&self) -> bool {
+        self.pane.ui.focused().is_some()
+    }
+
+    /// Apply `actions` and say whether there were any.
+    fn acted(&mut self, actions: Vec<Action>) -> bool {
         let acted = !actions.is_empty();
         for action in actions {
             self.app.apply(action);
         }
         self.built.stale |= acted;
-        acted || (self.pane.pointer(), self.pane.ui.scroll_moves()) != before
+        acted
     }
 
     /// Build the scene for `t`, at `now`, if anything it is built from has
@@ -404,12 +452,17 @@ impl<A: App> Editor<A> {
             self.built.stale = true;
         }
         let pointer = self.pane.pointer();
-        if !self.built.due(&pointer) {
+        let edits = self.pane.ui.edits();
+        if !self.built.due(&pointer) && edits == self.built.edits {
             return false;
         }
         if pointer != self.built.pointer {
             self.app.pointer(pointer.0, &pointer.1);
             self.built.pointer = pointer;
+        }
+        if edits != self.built.edits {
+            self.app.focus(self.pane.ui.focused());
+            self.built.edits = edits;
         }
         self.built.scene = Some(self.app.scene(t, &mut self.metrics));
         self.built.stale = false;
@@ -504,6 +557,8 @@ struct Built {
     stale: bool,
     /// The pointer as the app was last told it.
     pointer: (Option<Id>, Vec<Id>),
+    /// The router's count of edits when the app was last told the focus.
+    edits: u64,
     /// The scheme as the app was last told it.
     scheme: Option<Scheme>,
     /// The window as the app was last told it.

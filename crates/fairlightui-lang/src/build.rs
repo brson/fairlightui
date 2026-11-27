@@ -13,10 +13,10 @@ use fairlightui_core::node::{
     Anchor, Border, Column, Dim, Layout, LineCap, Node, NodeId, Paint, PathCmd, Position, ScrollAxis,
     Stroke, Style,
 };
-use fairlightui_core::semantics::{Actions, Semantics};
+use fairlightui_core::semantics::{Actions, Role, Semantics, TextField};
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::relief::{Profile, Relief};
-use fairlightui_core::text::{Font, Overflow, TextSpec};
+use fairlightui_core::text::{Font, Overflow, Str, TextAlign, TextSpec, TextValign};
 
 use crate::diag::{Diag, Span};
 use crate::props::Props;
@@ -42,6 +42,8 @@ pub struct Bound {
     pub active: bool,
     /// Whether the pointer is holding the control down.
     pub pressed: bool,
+    /// What the slot holds, when that is text: what a `field` shows.
+    pub text: Option<Str>,
 }
 
 /// A widget constructor.
@@ -59,6 +61,7 @@ pub fn lookup(name: &str) -> Option<Ctor> {
     Some(match name {
         "row" | "column" | "stack" => structural,
         "text" => text,
+        "field" => field,
         "path" => path,
         "columns" => columns,
         "icon" => icon,
@@ -71,6 +74,7 @@ pub const ELEMENTS: &[&str] = &[
     "column",
     "stack",
     "text",
+    "field",
     "path",
     "columns",
     "icon",
@@ -422,20 +426,8 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     // A `finish` is what makes a layout box a painted one, and a `border`
     // does too: a band with nothing inside it is a frame, which is a thing
     // people draw.
-    let finish = p.opt_finish(Prop::Finish);
-    let border = border_of(p)?;
-    // Read whether or not it is used. A `radius` on a box that paints nothing
-    // rounds nothing, but it is still a property a `stack` has -- read only
-    // inside the `if`, it came back as a property the element did not have,
-    // in an error whose own list of available names included it.
-    let radius = corners(p)?;
-    if finish.is_some() || border.is_some() {
-        node.paint = Paint::Fill { finish: finish.unwrap_or(Finish::NONE), radius, border };
-    }
-    node.relief = relief_of(p)?;
+    paint_box(p, &mut node)?;
     node.carve = p.carves(Prop::Carve)?.into();
-    node.motion = p.opt_motion(Prop::Transition);
-    node.appear = p.opt_appear(Prop::Appear);
     node.semantics = semantics_of(p, bound)?;
     if let Some(id) = p.opt_id(Prop::Id) {
         node.id = Some(id);
@@ -450,6 +442,84 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
         Some(e) => Err(e),
         None => Ok(id),
     }
+}
+
+/// A box's paint, relief and motion, as a `stack` has them.
+fn paint_box(p: &Props, node: &mut Node) -> Result<(), Diag> {
+    let finish = p.opt_finish(Prop::Finish);
+    let border = border_of(p)?;
+    // Read whether or not it is used. A `radius` on a box that paints nothing
+    // rounds nothing, but it is still a property a `stack` has -- read only
+    // inside the `if`, it came back as a property the element did not have,
+    // in an error whose own list of available names included it.
+    let radius = corners(p)?;
+    if finish.is_some() || border.is_some() {
+        node.paint = Paint::Fill { finish: finish.unwrap_or(Finish::NONE), radius, border };
+    }
+    node.relief = relief_of(p)?;
+    node.motion = p.opt_motion(Prop::Transition);
+    node.appear = p.opt_appear(Prop::Appear);
+    Ok(())
+}
+
+/// A line of text typed into, bound to a slot that holds a string.
+///
+/// A box, painted as a `stack` is, holding its text, which takes the room
+/// inside the box's padding and is cut at its edges. The text is what the
+/// slot holds, or the `placeholder` while that is empty. What it holds
+/// while it is being typed into, where the caret is and what is selected
+/// are the router's, and the document draws them over this after layout,
+/// when the text can be measured; see `Document::fields`.
+fn field(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<NodeId, Diag> {
+    if bound.slot.is_none() {
+        return Err(Diag::new(p.span, "a `field` is typed into, and needs a `bind`")
+            .note("`bind = model.name`, a slot that holds a string"));
+    }
+    let id = p.opt_id(Prop::Id).ok_or_else(|| {
+        Diag::new(p.span, "a `field` is bound, and needs an `id`")
+            .note("the id is what holds the keyboard while the display list is rebuilt")
+    })?;
+    let text = bound.text.clone().ok_or_else(|| {
+        Diag::new(p.span, "a `field` is bound to a slot that holds a number")
+            .note("a field holds text: start the slot as a string, `name = \"\"`")
+    })?;
+
+    let mut style = style_of_typeset(p, Layout::Row)?;
+    style.clip = true;
+    let mut node = Node::new(style);
+    paint_box(p, &mut node)?;
+    let mut sem = Semantics::new(Role::TextField).field(TextField { text: text.clone(), stops: Arc::from([]), live: p.flag(Prop::Live) });
+    if let Some(l) = p.opt_str(Prop::Label) {
+        sem.label = Some(l);
+    }
+    node.semantics = sem;
+    node.id = Some(id);
+
+    let label = p.theme_finish("text_label")?;
+    let (shown, finish) = match p.opt_str(Prop::Placeholder) {
+        Some(hint) if text.is_empty() => (hint, label.dimmed(0.5)),
+        // An empty text draws nothing, and the document finds where the
+        // typing goes by the text it drew; a space draws nothing and is
+        // drawn.
+        _ if text.is_empty() => (Str::from(" "), label),
+        _ => (text, label),
+    };
+    let spec = TextSpec {
+        text: shown,
+        font: font_of(p)?,
+        align: TextAlign::Left,
+        valign: TextValign::Center,
+        wrap: false,
+        max_lines: None,
+        overflow: Overflow::Clip,
+    };
+    // Its share of the line from nothing, and no floor at its text's width,
+    // so a long text is cut rather than widening the field.
+    let mut along = Style::stack().grow(1.0).basis(Dim::Px(0.0));
+    along.min_width = Dim::Px(0.0);
+    Ok(b.child(node, |b| {
+        b.leaf(Node::text(along, spec, finish));
+    }))
 }
 
 fn font_of(p: &Props) -> Result<Font, Diag> {

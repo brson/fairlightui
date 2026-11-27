@@ -1,13 +1,53 @@
 # Text entry
 
-A plan, not a description: nothing here is built. The toolkit has no
-keyboard input at all. No key or text event reaches the router;
-`text_field` is an accessibility role and nothing more; the viewer handles
-keys for its own shortcuts and passes none to the scene. What it does have
-that this builds on: the shaper records, for every glyph, the byte in the
-text it came from (`PlacedGlyph::cluster`), which is what placing a caret
-and hitting between characters need; and a document's values include
-strings.
+A plan, and how far it has got: [What is built](#what-is-built) says which
+of it exists. Before it, the toolkit had no keyboard input at all, and
+`text_field` was an accessibility role and nothing more. What it built on:
+the shaper records, for every glyph, the byte in the text it came from
+(`PlacedGlyph::cluster`), which is what placing a caret and hitting between
+characters need; and a document's values include strings.
+
+## What is built
+
+The first slice, on the desktop viewer: a `field` element typed into.
+
+- **Editing** is `fairlightui_core::edit::TextEdit`: a caret and an anchor
+  on grapheme boundaries (`unicode-segmentation`), moves and deletes by
+  grapheme and by word, select word and all, cut, and undo and redo with a
+  run of typing as one step.
+- **Keys** are `KeyPress { key: KeyName, mods }`, apart from the text they
+  type, which comes as a string.
+- **The router** keeps the focused field's `TextEdit` (`Ui::focused`), takes
+  `Ui::key` and `Ui::text`, writes `Action::SetText` live or on commit, and
+  reaches the clipboard through the `Clipboard` trait. A click focuses and
+  places the caret, a drag selects, a double click selects a word, a triple
+  the line; Enter or a click elsewhere commits, Escape reverts, Tab moves on.
+  `Action` is no longer `Copy`.
+- **Where a caret can go** is in the field's semantics: `TextField` holds
+  its text and a `Stop` per grapheme boundary, a byte and an x, so the
+  router places a caret without shaping anything.
+- **The document** measures those stops after layout, with the shaper the
+  layout used, and draws the focused field's text, selection and caret
+  over it, sliding the text to keep the caret in the box
+  (`Document::fields`). `App::focus` is how it is told the edit, as
+  `App::pointer` is told what is pressed.
+- **The viewer** sends every key to a focused field, Escape and Tab and its
+  own letters included, and the text winit says a key types, but none with
+  Ctrl held.
+- `swatches/fields.fui` has a live field and one that writes on Enter.
+
+Not yet:
+
+- **The system clipboard.** The editor's is its own, `LocalClipboard`, so
+  cut and paste work within a window. `arboard` would be the desktop's, and
+  is a new dependency with native parts: a decision.
+- **Composition.** The viewer types what key events carry; winit's `Ime`
+  events, and drawing a preedit, are next.
+- **Blink.** The caret is solid.
+- **Number fields** and typed values on knobs; `password`; IME hints.
+- **The web, plugins and Android.** Android's keys could go to a field now,
+  as plain ASCII; showing the soft keyboard when a field is focused, and
+  the rest, wait on decision 1.
 
 ## What it has to do
 
