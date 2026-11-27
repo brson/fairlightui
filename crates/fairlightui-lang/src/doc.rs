@@ -2684,6 +2684,18 @@ mod tests {
     }
 
     #[test]
+    fn a_travel_is_the_controls_own_length_less_a_thumb() {
+        use fairlightui_core::semantics::{Extent, Travel};
+        let d = doc("model { v = 0 }\n\
+                     scene { size = (100px, 100px)\n\
+                     stack { size = (20px, 100px); id = s; bind = model.v; role = slider; travel = vertical(own - 40px) } }");
+        let s = drawn(&d);
+        let e = s.display.semantics.iter().find(|e| e.id == Some(Id::new("s"))).unwrap();
+        assert_eq!(e.semantics.control.travel, Travel::Vertical(Extent::OwnLess(40.0)));
+        assert!(d.take_warnings().is_empty());
+    }
+
+    #[test]
     fn fill_is_the_scenes_alone() {
         let d = doc("scene { size = (10px, 10px)\n stack { fill; w = 4px } }");
         let mut m = FixedMetrics::default();

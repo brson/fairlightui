@@ -2718,8 +2718,22 @@ fn each_fader_moves_its_own_slot() {
     assert!(list_slot(&doc, "faders", 1) > 0.3, "the right fader did not move");
 }
 
+/// A fader's track, the control, and its thumb, in a frame of `doc`.
+fn fader_and_thumb(doc: &Document, i: usize) -> (fairlightui_core::geom::Rect, fairlightui_core::geom::Rect) {
+    let s = scene(doc, 0.0);
+    let track = s.display.semantics.iter().find(|e| e.id == Some(Id::new("fader").indexed(i))).unwrap().rect;
+    let thumb = s
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| c.rect())
+        .find(|r| r.w == 64.0 && r.h == 48.0 && r.x >= track.x && r.max_x() <= track.max_x())
+        .expect("a thumb");
+    (track, thumb)
+}
+
 #[test]
-fn a_faders_thumb_reaches_both_ends_of_its_track() {
+fn a_faders_thumb_reaches_both_ends_of_its_track_and_is_grabbed_there() {
     let mut doc = open(MOBILE);
     let mut ui = Ui::new();
     for (i, dy) in [(0, -1000.0), (1, 1000.0)] {
@@ -2730,22 +2744,31 @@ fn a_faders_thumb_reaches_both_ends_of_its_track() {
     assert_eq!((list_slot(&doc, "faders", 0), list_slot(&doc, "faders", 1)), (1.0, 0.0));
 
     let s = scene(&doc, 0.0);
-    // The travel is the track less half a thumb, 24px, at either end.
-    let thumb = |i: usize| {
-        let travel = s.display.semantics.iter().find(|e| e.id == Some(Id::new("fader").indexed(i))).unwrap().rect;
-        let r = s
-            .display
-            .cmds
-            .iter()
-            .filter_map(|c| c.rect())
-            .find(|r| r.w == 64.0 && r.h == 48.0 && r.x >= travel.x && r.max_x() <= travel.max_x())
-            .expect("a thumb");
-        (travel, r)
-    };
-    let (travel, up) = thumb(0);
-    assert_eq!(up.y, travel.y - 24.0, "all the way up is the top of the track");
-    let (travel, down) = thumb(1);
-    assert_eq!(down.max_y(), travel.max_y() + 24.0, "all the way down is the bottom");
+    let (track, up) = fader_and_thumb(&doc, 0);
+    assert_eq!(up.y, track.y, "all the way up is the top of the track");
+    let (track, down) = fader_and_thumb(&doc, 1);
+    assert_eq!(down.max_y(), track.max_y(), "all the way down is the bottom");
+
+    // Every part of a thumb at an end is the fader's, the half that
+    // overhangs where its centre runs too.
+    for (i, thumb) in [(0, up), (1, down)] {
+        for y in [thumb.y + 1.0, thumb.center().y, thumb.max_y() - 1.0] {
+            let hit = fairlightui_core::hit::hit_test(&s.display, Point::new(thumb.center().x, y)).map(|h| h.id);
+            assert_eq!(hit, Some(Id::new("fader").indexed(i)), "{y} on thumb {i} at {thumb:?}");
+        }
+    }
+}
+
+#[test]
+fn a_faders_thumb_stays_under_the_finger() {
+    let mut doc = open(MOBILE);
+    let mut ui = Ui::new();
+    let (_, before) = fader_and_thumb(&doc, 0);
+    let p = before.center();
+    let to = Point::new(p.x, p.y - 30.0);
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
+    let (_, after) = fader_and_thumb(&doc, 0);
+    assert!((before.y - after.y - 30.0).abs() < 1e-3, "moved {} for 30", before.y - after.y);
 }
 
 #[test]

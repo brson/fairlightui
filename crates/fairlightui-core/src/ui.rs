@@ -1719,4 +1719,19 @@ mod tests {
         assert_eq!(out, vec![Action::SetValue { id: KNOB, normalized: 0.6 }], "measured from the press, scrolled or not");
     }
 
+
+    #[test]
+    fn a_travel_of_its_own_length_less_a_thumb_is_that_many_pixels() {
+        use crate::semantics::Extent;
+        let l = one(
+            Semantics::new(Role::Slider)
+                .value(0.0, "")
+                .actions(Actions::ADJUSTABLE)
+                .control(Control { travel: Travel::Horizontal(Extent::OwnLess(40.0)), wheel: 0.0, stroke: false }),
+        );
+        let mut ui = Ui::new();
+        // The control is 200 wide, so 160 is the whole range and 80 half.
+        let out = drag(&mut ui, &l, p(100.0, 10.0), p(180.0, 10.0));
+        assert_eq!(value_of(&out), Some(0.5));
+    }
 }

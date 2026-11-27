@@ -1133,7 +1133,8 @@ impl Props {
         }
     }
 
-    /// `travel = vertical(200px)` / `travel = horizontal(own)`, plus `wheel`.
+    /// `travel = vertical(200px)` / `travel = horizontal(own)` /
+    /// `travel = vertical(own - 48px)`, plus `wheel`.
     ///
     /// Declared rather than inferred from the role, which is what lets a
     /// hand-assembled control announce itself correctly and still have a feel
@@ -1147,11 +1148,15 @@ impl Props {
                         e.span,
                         "`travel` is vertical(distance) or horizontal(distance)".to_string(),
                     )
-                    .note("the distance is a length, or `own` for the control's own size")
+                    .note("the distance is a length, or `own` for the control's own size, or `own` less a length")
                 };
                 let Value::Call(axis, args) = &e.value else { return Err(bad()) };
                 let extent = match args.first() {
                     Some(Value::Name(n)) if &**n == "own" => Extent::Own,
+                    // What `own - 48px` evaluates to.
+                    Some(Value::Call(f, less)) if &**f == "own" && let [Value::Num(v, Unit::Px)] = &**less => {
+                        Extent::OwnLess(*v)
+                    }
                     Some(Value::Num(v, Unit::Px)) => Extent::Px(*v),
                     Some(other) => {
                         return Err(argument(e.span, "a travel's distance", "a length", other)

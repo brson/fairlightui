@@ -107,17 +107,19 @@ scene {
           let v = model.faders[i]
           column {
             w = 120px; gap = 6px; align = center
+            // The control is the whole track, so the thumb is grabbed
+            // wherever it is drawn, and its travel is the track less a
+            // thumb, which is what the thumb's centre runs, so the thumb
+            // stays under the finger.
             stack {
+              id = fader[i]; bind = model.faders[i]
+              role = slider; label = name; travel = vertical(own - thumb); wheel = 0.02
               w = 72px; grow = 1; radius = 12px
               finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
 
-              // The control is the thumb's travel, as uilib's slider's is,
-              // so the thumb stays under the finger. The thumb's centre
-              // runs its whole length, so the thumb overhangs it by half
-              // at either end: `place_y` would keep it inside.
+              // Where the thumb's centre runs. It overhangs by half a thumb
+              // at either end, which `place_y` would not: it keeps inside.
               stack {
-                id = fader[i]; bind = model.faders[i]
-                role = slider; label = name; travel = vertical(own); wheel = 0.02
                 pin = (0px, thumb / 2, 0px, thumb / 2)
                 stack {
                   at = (4px, (1 - v) * 100pct); size = (64px, thumb); margin = (0px, -thumb / 2, 0px, 0px)

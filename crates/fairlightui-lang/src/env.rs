@@ -601,6 +601,16 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         return Ok(Value::Str(Str::from(format!("{x}{y}"))));
     }
 
+    // A travel of the control's own length less a thumb's,
+    // `vertical(own - 48px)`, which is the one sum a name is in. Anywhere
+    // but a travel it is a value no property takes.
+    if op == "-"
+        && matches!(&a, Value::Name(n) if &**n == "own")
+        && matches!(b, Value::Num(_, Unit::Px))
+    {
+        return Ok(Value::Call(Arc::from("own"), Arc::from([b])));
+    }
+
     let (&Value::Num(x, p), &Value::Num(y, q)) = (&a, &b) else {
         return Err(Diag::new(span, format!("cannot apply `{op}` to {} and {}", a.kind(), b.kind())));
     };

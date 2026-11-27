@@ -110,6 +110,10 @@ pub enum Extent {
     /// slider wants: the thumb follows the pointer across the track. Only the
     /// layout knows that length, so this is the way to ask for it.
     Own,
+    /// The control's own length less this many pixels: what a thumb's
+    /// centre travels when the control is the whole track, so the thumb
+    /// can be grabbed wherever it is drawn and still follows the pointer.
+    OwnLess(f32),
 }
 
 impl Extent {
@@ -118,6 +122,9 @@ impl Extent {
         match self {
             Extent::Px(v) => v,
             Extent::Own => own,
+            // A control shorter than what it takes off has no travel left;
+            // a pixel keeps a drag from dividing by nothing.
+            Extent::OwnLess(v) => (own - v).max(1.0),
         }
     }
 }

@@ -574,7 +574,7 @@ scene {
 | `label` | a string: what the control is called | none |
 | `readout` | a string: what it announces as its value | the bare position |
 | `steps` | a whole number, 2 or more: positions it stops at | `0`, continuous |
-| `travel` | `vertical(d)` or `horizontal(d)`, `d` a `px` length or `own` | not draggable |
+| `travel` | `vertical(d)` or `horizontal(d)`, `d` a `px` length, `own`, or `own` less a `px` length | not draggable |
 | `wheel` | a bare number: one notch, as a fraction of the range | `0`, ignores the wheel |
 | `strokable` | flag: a drag from it repeats it along its row or column | `false` |
 | `value` | (`row`, `column`, `stack`) what an activation writes to `bind` | not a button |
@@ -588,7 +588,10 @@ pick a minimum size. `travel` and `wheel` are the behaviour, declared rather
 than inferred from the role. Vertical rises upward and horizontal rightward;
 there is no inverted form. `own` is this node's resolved length along the
 axis, which only the layout knows, and is what makes a track's thumb follow
-the pointer. With `steps`, a gesture writes only `k / (steps - 1)` and a wheel
+the pointer. `own - 48px` is that less a thumb: the control can then be the
+whole track, so a thumb is grabbed wherever it is drawn, even at an end
+where it overhangs the run of its centre, while it still moves as far as
+the finger. `swatches/mobile.fui`'s faders are written so. With `steps`, a gesture writes only `k / (steps - 1)` and a wheel
 notch moves one step.
 
 ```fui
