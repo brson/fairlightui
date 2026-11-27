@@ -440,7 +440,7 @@ Absent means the default in the last column.
 
 | property | takes | absent |
 | --- | --- | --- |
-| `w`, `h` | a length, `px` or `pct` | the layout decides |
+| `w`, `h` | a length, `px` or `pct`, or `auto` | the layout decides |
 | `size` | one or two lengths, `(w, h)` | the layout decides |
 | `min_w`, `min_h`, `max_w`, `max_h` | a length, `px` or `pct` | unbounded |
 | `at` | one or two lengths, `(x, y)`: placed by its top left, out of the flow | in the flow |
@@ -449,8 +449,11 @@ Absent means the default in the last column.
 | `margin`, `padding` | one, two or four `px` lengths | none |
 | `gap` | a `px` length between children | `0px` |
 | `align` | `stretch`, `start`, `center`, `end`: across the axis | `stretch` |
+| `align_self` | as `align`, for this node alone | the parent's `align` |
 | `justify` | `start`, `center`, `end`, `space_between`: along it | `start` |
 | `grow`, `shrink` | a bare number, a share of the room left over or lacking | `0` |
+| `basis` | a length, or `auto`: the size along the line that `grow` and `shrink` start from | `auto`, its own size |
+| `direction` | (`row`, `column`) `row` or `column`: the way it runs | the way its name says |
 | `wrap` | flag: children that do not fit start a new line | `false` |
 | `aspect` | a bare number, width over height | free |
 | `square` | flag: `aspect = 1` | `false` |
@@ -460,6 +463,16 @@ Absent means the default in the last column.
 
 Two lengths in an edge quantity are `(horizontal, vertical)`; four are
 `(left, top, right, bottom)`. `pin` wins over `at` when both are written.
+
+Every length the layout resolves -- `w`, `h`, their minimums and maximums,
+`size`, `at`, `pin_x` and `basis` -- also takes `auto`, which is what
+leaving it out means, so an `if` can leave the layout to decide in one arm:
+`h = if wide { auto } else { 200px }`. `direction` turns a row or a column
+written once, `direction = if wide { row } else { column }`, and two
+children with `grow = 1; basis = 0px` share a line evenly where their own
+sizes would not. As in CSS, neither then goes below its content's minimum
+width unless its `min_w` says it may. `shrink` is `0` unless written,
+unlike CSS: a control that asks for a size means it.
 
 **Paint and relief**
 

@@ -253,6 +253,12 @@ fn placement(p: &Props, s: &mut Style, boxy: bool) {
     if p.has(Prop::Shrink) {
         s.shrink = p.ratio(Prop::Shrink);
     }
+    if let Some(d) = p.opt_dim(Prop::Basis) {
+        s.basis = d;
+    }
+    if p.has(Prop::AlignSelf) {
+        s.align_self = Some(p.align(Prop::AlignSelf));
+    }
     if let Some(r) = p.opt_f32(Prop::Aspect) {
         s.aspect = Some(r);
     }
@@ -394,7 +400,11 @@ fn border_of(p: &Props) -> Result<Option<Border>, Diag> {
 // ---------------------------------------------------------------------------
 
 fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Result<NodeId, Diag> {
-    let layout = match p.element.as_str() {
+    // A row or a column runs as its name says unless its `direction` says
+    // otherwise; a stack has no direction to say.
+    let line = matches!(p.element.as_str(), "row" | "column");
+    let direction = if line && p.has(Prop::Direction) { p.setting(Prop::Direction) } else { p.element.as_str() };
+    let layout = match direction {
         "row" => Layout::Row,
         "column" => Layout::Column,
         _ => Layout::Stack,

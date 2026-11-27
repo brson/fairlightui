@@ -2629,4 +2629,63 @@ mod tests {
         let said = d.take_warnings().join("\n");
         assert!(said.contains("fill"), "{said}");
     }
+
+    // The layout's own words: `auto`, `direction`, `basis` and `align_self`.
+
+    /// The boxes a document draws, in order, as (x, y, w, h).
+    fn boxes(src: &str) -> Vec<(f32, f32, f32, f32)> {
+        drawn(&doc(src)).display.cmds.iter().filter_map(|c| c.rect()).map(|r| (r.x, r.y, r.w, r.h)).collect()
+    }
+
+    #[test]
+    fn auto_is_what_leaving_a_length_out_means() {
+        let src = |h: &str| {
+            format!("scene {{ size = (100px, 100px)\n column {{ size = (100pct, 100pct)\n \
+                     stack {{ h = {h}; grow = 1; finish = theme.bg_panel }} }} }}")
+        };
+        assert_eq!(boxes(&src("auto")), [(0.0, 0.0, 100.0, 100.0)], "it grows into the column");
+        assert_eq!(boxes(&src("if true { auto } else { 10px }")), [(0.0, 0.0, 100.0, 100.0)]);
+        assert_eq!(boxes(&src("if false { auto } else { 10px }")), [(0.0, 0.0, 100.0, 100.0)], "grow still takes the rest");
+        let fixed = "scene { size = (100px, 100px)\n column { w = 100pct\n stack { size = (auto, 10px); finish = theme.bg_panel } } }";
+        assert_eq!(boxes(fixed), [(0.0, 0.0, 100.0, 10.0)], "stretched across, as a column's child is");
+    }
+
+    #[test]
+    fn a_column_runs_the_way_its_direction_says() {
+        let src = |d: &str| {
+            format!("scene {{ size = (100px, 100px)\n column {{ {d}\n \
+                     stack {{ size = (10px, 10px); finish = theme.bg_panel }}\n \
+                     stack {{ size = (10px, 10px); finish = theme.bg_panel }} }} }}")
+        };
+        assert_eq!(boxes(&src("")), [(0.0, 0.0, 10.0, 10.0), (0.0, 10.0, 10.0, 10.0)]);
+        assert_eq!(boxes(&src("direction = row")), [(0.0, 0.0, 10.0, 10.0), (10.0, 0.0, 10.0, 10.0)]);
+        assert_eq!(
+            boxes(&src("direction = if 1 .> 2 { row } else { column }")),
+            [(0.0, 0.0, 10.0, 10.0), (0.0, 10.0, 10.0, 10.0)]
+        );
+    }
+
+    #[test]
+    fn direction_is_a_lines_alone() {
+        let d = doc("scene { size = (10px, 10px)\n stack { direction = row } }");
+        let mut m = FixedMetrics::default();
+        let _ = d.scene(0.0, &mut m);
+        let said = d.take_warnings().join("\n");
+        assert!(said.contains("direction"), "{said}");
+    }
+
+    #[test]
+    fn basis_and_align_self_reach_the_layout() {
+        let halves = boxes(
+            "scene { size = (100px, 20px)\n row { w = 100pct; h = 100pct\n \
+             stack { w = 60px; min_w = 0px; basis = 0px; grow = 1; finish = theme.bg_panel }\n \
+             stack { basis = 0px; grow = 1; finish = theme.bg_inset } } }",
+        );
+        assert_eq!(halves, [(0.0, 0.0, 50.0, 20.0), (50.0, 0.0, 50.0, 20.0)]);
+        let ends = boxes(
+            "scene { size = (100px, 20px)\n column { w = 100pct\n \
+             stack { size = (20px, 10px); align_self = end; finish = theme.bg_panel } } }",
+        );
+        assert_eq!(ends, [(80.0, 0.0, 20.0, 10.0)]);
+    }
 }

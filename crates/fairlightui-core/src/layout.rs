@@ -191,12 +191,9 @@ fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
         gap: tf::Size { width: tf::length(style.gap), height: tf::length(style.gap) },
         flex_grow: style.grow,
         flex_shrink: style.shrink,
-        align_items: match style.align {
-            crate::node::Align::Stretch => tf::AlignItems::STRETCH,
-            crate::node::Align::Start => tf::AlignItems::FLEX_START,
-            crate::node::Align::Center => tf::AlignItems::CENTER,
-            crate::node::Align::End => tf::AlignItems::FLEX_END,
-        },
+        flex_basis: to_dim(style.basis),
+        align_items: align_items(style.align),
+        align_self: style.align_self.map(align_items),
         justify_content: match style.justify {
             crate::node::Justify::Start => tf::JustifyContent::FLEX_START,
             crate::node::Justify::Center => tf::JustifyContent::CENTER,
@@ -224,6 +221,15 @@ fn to_dim(d: Dim) -> tf::Dimension {
         Dim::Auto => tf::Dimension::AUTO,
         Dim::Px(v) => tf::Dimension::length(v),
         Dim::Pct(v) => tf::Dimension::percent(v),
+    }
+}
+
+fn align_items(a: crate::node::Align) -> tf::AlignItems {
+    match a {
+        crate::node::Align::Stretch => tf::AlignItems::STRETCH,
+        crate::node::Align::Start => tf::AlignItems::FLEX_START,
+        crate::node::Align::Center => tf::AlignItems::CENTER,
+        crate::node::Align::End => tf::AlignItems::FLEX_END,
     }
 }
 
@@ -301,6 +307,40 @@ mod tests {
     fn solve_with(tree: &Tree, w: f32, h: f32) -> Layout {
         let mut m = FixedMetrics::default();
         solve(tree, Size::new(w, h), &mut m)
+    }
+
+    #[test]
+    fn a_zero_basis_shares_a_line_evenly_where_auto_would_not() {
+        let line = |basis: Dim| {
+            let mut b = Builder::new();
+            let tree = b
+                .build(Node::new(Style::row().fill()), |b| {
+                    let mut wide = Style::stack().basis(basis).grow(1.0);
+                    wide.width = Dim::Px(60.0);
+                    wide.min_width = Dim::Px(0.0);
+                    b.leaf(Node::new(wide));
+                    b.leaf(Node::new(Style::stack().basis(basis).grow(1.0)));
+                })
+                .clone();
+            let l = solve_with(&tree, 100.0, 50.0);
+            let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+            (l.rect(kids[0]).w, l.rect(kids[1]).w)
+        };
+        assert_eq!(line(Dim::Auto), (80.0, 20.0), "its own width, and half the rest");
+        assert_eq!(line(Dim::Px(0.0)), (50.0, 50.0));
+    }
+
+    #[test]
+    fn align_self_overrides_the_parents_align_for_one_child() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::column().align(Align::Stretch).fill()), |b| {
+            b.leaf(Node::new(Style { height: Dim::Px(10.0), ..Style::stack() }));
+            b.leaf(Node::new(Style::stack().size(20.0, 10.0).align_self(Align::End)));
+        });
+        let l = solve_with(tree, 100.0, 50.0);
+        let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
+        assert_eq!(l.rect(kids[0]).w, 100.0, "stretched, as the parent says");
+        assert_eq!(l.rect(kids[1]), Rect::new(80.0, 10.0, 20.0, 10.0));
     }
 
     #[test]

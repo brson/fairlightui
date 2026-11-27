@@ -3,11 +3,11 @@
 // It fills the window, `fill`, so it is laid out in whatever the phone has
 // rather than letterboxed: `size` is a phone's in dp, 412x916, and is what it
 // is where there is no window, as for a PNG. Upright it is one column; on its
-// side, `window.w .> window.h`, two, the controls beside the list. The two
-// halves are one row that wraps, each the full width upright and half of it
-// on its side, so nothing is written twice. Everything is sized for a finger:
-// targets 48px and up, type 12px and up. uilib's controls are a desktop's,
-// 28px buttons and 7px labels, so the controls here are written out.
+// side, `window.w .> window.h`, the controls and the list are side by side:
+// the box holding them turns, `direction`, and each half takes an even share
+// of the line, `basis = 0px`. Everything is sized for a finger: targets 48px
+// and up, type 12px and up. uilib's controls are a desktop's, 28px buttons
+// and 7px labels, so the controls here are written out.
 //
 // Each section is a feature the host is missing, and is what to look at while
 // adding it:
@@ -19,8 +19,9 @@
 // - TWO FINGERS is a pair of faders. The toolkit has one pointer, so only the
 //   first finger down moves one; with more, both move at once.
 // - SCROLL is a list taller than its box. The toolkit does not scroll, so
-//   this one rides a slot whose travel is the overflow: dragging it moves the
-//   rows as far as the finger goes. A real scroll replaces it.
+//   this one rides a slot whose travel is the overflow, which has to be a
+//   number: so the box shows a whole number of rows, and the faders take
+//   what is left. A real scroll replaces it.
 // - HDR is emission from one to eight times diffuse white. In SDR the
 //   brighter ones clip alike; with headroom they part.
 
@@ -39,43 +40,18 @@ let tabs = ["ONE", "TWO", "THREE"]
 let caption = 12px
 let label = 14px
 let target = 48px
+let thumb = 48px
+let glow = [1, 2, 4, 8]
 
 let wide = window.w .> window.h
-
-// Every height in a column is written down, so what is left for the faders
-// and the list is known: the list's travel is its overflow, which has to be
-// a number.
 let band = if wide { 24px } else { 40px }
-let pad = if wide { 12px } else { 16px }
-let gap = 10px
-// Each half's width: the whole row upright, half of it on its side.
-let half_w = if wide { (window.w - pad * 2 - gap) / 2 } else { window.w - pad * 2 }
-let heading_h = 28px
-let caption_h = 16px
-let hdr_h = target + 4px + caption_h
-let body_h = window.h - band * 2 - pad * 2
 
-// Upright the list takes what the column leaves; on its side, what the right
-// half leaves, and the faders what the left half does.
-let fader_h = if wide {
-  body_h - heading_h - caption_h * 2 - target - gap * 4
-} else {
-  200px
-}
-let list_h = if wide {
-  body_h - caption_h * 2 - hdr_h - gap * 3
-} else {
-  body_h - heading_h - caption_h * 4 - target - fader_h - hdr_h - gap * 8
-}
-
-// The list: rows of a finger's height, in a box that shows what it can.
+// The list: rows of a finger's height, as many shown as the shape has room
+// for, and the rest scrolled to.
 let rows = 20
 let row_h = 48px
+let list_h = row_h * if wide { 4 } else { 6 }
 let overflow = row_h * rows - list_h
-
-let thumb = 48px
-
-let glow = [1, 2, 4, 8]
 
 scene {
   size = (412px, 916px)
@@ -95,22 +71,24 @@ scene {
       }
     }
 
-    row {
-      grow = 1; wrap; padding = pad; gap = gap; align = start
+    column {
+      grow = 1; gap = 10px
+      padding = if wide { 12px } else { 16px }
+      direction = if wide { row } else { column }
 
       // The controls.
       column {
-        w = half_w; shrink = 1; gap = gap
+        grow = 1; basis = 0px; gap = 10px
 
-        text { content = "MOBILE"; h = heading_h; size = 20px; weight = 700; tracking = 2px; finish = theme.text_label }
+        text { content = "MOBILE"; size = 20px; weight = 700; tracking = 2px }
 
-        text { content = "TAP"; h = caption_h; size = caption; weight = 700; tracking = 1px; finish = theme.text_label }
+        text { content = "TAP"; size = caption; weight = 700; tracking = 1px }
         row {
           gap = 8px; h = target
           for (i, name) in tabs {
             stack {
               id = tab[i]; bind = model.tab; value = i; role = button; label = name
-              grow = 1; h = target; radius = 8px; profile = bevel(2px)
+              grow = 1; radius = 8px; profile = bevel(2px)
               transition = spring(120ms)
               elevation = if pressed { -0.5px } else { 1.5px }
               finish = if model.tab == i { theme.accent * 0.35 } else { theme.bg_inset }
@@ -123,7 +101,7 @@ scene {
           }
           stack {
             id = tap; bind = model.taps; value = model.taps + 1; role = button; label = "TAP"
-            w = 96px; h = target; radius = 8px; profile = bevel(2px)
+            w = 96px; radius = 8px; profile = bevel(2px)
             transition = spring(120ms)
             elevation = if pressed { -0.5px } else { 1.5px }
             finish = if pressed { amber * 0.35 } else { theme.bg_inset }
@@ -135,9 +113,9 @@ scene {
           }
         }
 
-        text { content = "TWO FINGERS"; h = caption_h; size = caption; weight = 700; tracking = 1px; finish = theme.text_label }
+        text { content = "TWO FINGERS"; size = caption; weight = 700; tracking = 1px }
         row {
-          gap = 16px; h = fader_h; justify = center
+          grow = 1; gap = 16px; justify = center
           for (i, name) in ["L", "R"] {
             let v = model.faders[i]
             column {
@@ -153,23 +131,24 @@ scene {
                   role = slider; label = name; travel = vertical(own); wheel = 0.02
                   pin = (0px, thumb / 2, 0px, thumb / 2)
                   stack {
-                    at = (4px, (1 - v) * 100pct); size = (64px, thumb); margin = (0px, -thumb / 2, 0px, 0px)
+                    size = (64px, thumb); place_x = 0.5; place_y = 1 - v
                     radius = 10px; finish = theme.accent * 0.4
                     elevation = 2px; profile = dome
                   }
                 }
               }
-              text { content = "{name} {fixed(v * 100, 0)}"; size = label; weight = 500; finish = theme.text_label }
+              text { content = "{name} {fixed(v * 100, 0)}"; size = label; weight = 500 }
             }
           }
         }
       }
 
-      // What is looked at.
+      // What is looked at: half the line on its side, and what it holds
+      // upright.
       column {
-        w = half_w; grow = 1; shrink = 1; gap = gap
+        grow = if wide { 1 } else { 0 }; basis = 0px; gap = 10px
 
-        text { content = "SCROLL"; h = caption_h; size = caption; weight = 700; tracking = 1px; finish = theme.text_label }
+        text { content = "SCROLL"; size = caption; weight = 700; tracking = 1px }
         stack {
           h = list_h; radius = 8px; clip
           finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
@@ -184,16 +163,16 @@ scene {
                 finish = if floor(i / 2) * 2 == i { theme.bg_inset } else { theme.bg_panel }
                 text {
                   pin = (16px, 0px); valign = center
-                  content = "ROW {fixed(i + 1, 0)}"; size = label; finish = theme.text_label
+                  content = "ROW {fixed(i + 1, 0)}"; size = label
                 }
               }
             }
           }
         }
 
-        text { content = "HDR"; h = caption_h; size = caption; weight = 700; tracking = 1px; finish = theme.text_label }
+        text { content = "HDR"; size = caption; weight = 700; tracking = 1px }
         row {
-          gap = 8px; h = hdr_h
+          gap = 8px
           for g in glow {
             column {
               grow = 1; gap = 4px; align = center
@@ -201,7 +180,7 @@ scene {
                 w = 100pct; h = target; radius = 8px
                 finish = { albedo = #ffffff * 0.15, emission = #ffffff * g, material = lens }
               }
-              text { content = "{fixed(g, 0)}x"; h = caption_h; size = caption; finish = theme.text_label }
+              text { content = "{fixed(g, 0)}x"; size = caption }
             }
           }
         }
@@ -220,6 +199,6 @@ scene {
   }
 
   // The sides, which a cutout or a curved screen eats into on its side.
-  stack { pin = (0px, 0px, window.w - 4px, 0px); finish = amber * 0.35 }
-  stack { pin = (window.w - 4px, 0px, 0px, 0px); finish = amber * 0.35 }
+  stack { at = (0px, 0px); size = (4px, 100pct); finish = amber * 0.35 }
+  stack { pin_x = (auto, 0px); size = (4px, 100pct); finish = amber * 0.35 }
 }

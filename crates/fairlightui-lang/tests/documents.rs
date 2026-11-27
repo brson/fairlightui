@@ -2679,9 +2679,9 @@ fn dragging_the_list_up_moves_it_as_far_as_the_finger() {
     let p = centre_of(&doc, Id::new("list"));
     let up = Point::new(p.x, p.y - 104.0);
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
-    // Twenty rows of 48 in the 316 an upright 916 leaves overflow by 644,
-    // which is the travel.
-    assert!((slot(&doc, "scroll") - 104.0 / 644.0).abs() < 1e-4, "{}", slot(&doc, "scroll"));
+    // Twenty rows of 48, six of them shown upright, overflow by 672, which
+    // is the travel.
+    assert!((slot(&doc, "scroll") - 104.0 / 672.0).abs() < 1e-4, "{}", slot(&doc, "scroll"));
 }
 
 #[test]

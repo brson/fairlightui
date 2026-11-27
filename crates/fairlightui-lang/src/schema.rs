@@ -54,6 +54,7 @@ props! {
     Albedo = "albedo",
     Align = "align",
     Appear = "appear",
+    AlignSelf = "align_self",
     AltValue = "alt_value",
     Ambient = "ambient",
     Anisotropy = "anisotropy",
@@ -61,6 +62,7 @@ props! {
     AoStrength = "ao_strength",
     Aspect = "aspect",
     At = "at",
+    Basis = "basis",
     Bind = "bind",
     BloomRadius = "bloom_radius",
     BloomStrength = "bloom_strength",
@@ -75,6 +77,7 @@ props! {
     D = "d",
     Data = "data",
     Dim = "dim",
+    Direction = "direction",
     Elevation = "elevation",
     Emission = "emission",
     Exposure = "exposure",
@@ -334,6 +337,7 @@ const fn element(
 // ---------------------------------------------------------------------------
 
 pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
+pub const DIRECTIONS: &[&str] = &["row", "column"];
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between"];
 pub const TEXT_ALIGNS: &[&str] = &["left", "center", "right"];
 pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
@@ -384,6 +388,8 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Justify, Want::OneOf(JUSTIFIES), Default_::Name("start")),
     prop(Prop::Grow, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::Shrink, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Basis, Want::Dim, Default_::Layout),
+    prop(Prop::AlignSelf, Want::OneOf(ALIGNS), Default_::Layout),
     prop(Prop::Wrap, Want::Bool, Default_::Bool(false)),
     prop(Prop::Aspect, Want::Ratio, Default_::None),
     prop(Prop::Square, Want::Bool, Default_::Bool(false)),
@@ -432,6 +438,8 @@ pub const PLACEMENT: &[Prop] = &[
     Prop::Square,
     Prop::Grow,
     Prop::Shrink,
+    Prop::Basis,
+    Prop::AlignSelf,
     Prop::Margin,
     Prop::At,
     Prop::Pin,
@@ -462,10 +470,19 @@ const BOX: &[PropSpec] = &[
     prop(Prop::Carve, Want::Carve, Default_::None),
 ];
 
+/// What a row or a column has beyond a box: which way it runs, when that is
+/// not the way its name says, so one written once can turn.
+const LINE: &[PropSpec] = &[
+    prop(Prop::Value, Want::Payload, Default_::None),
+    prop(Prop::AltValue, Want::Payload, Default_::None),
+    prop(Prop::Carve, Want::Carve, Default_::None),
+    prop(Prop::Direction, Want::OneOf(DIRECTIONS), Default_::Layout),
+];
+
 /// `build.rs`'s `ELEMENTS`, in the same order.
 pub const ELEMENTS: &[ElementSpec] = &[
-    element("row", Reads::All, BOX, &[]),
-    element("column", Reads::All, BOX, &[]),
+    element("row", Reads::All, LINE, &[]),
+    element("column", Reads::All, LINE, &[]),
     element("stack", Reads::All, BOX, &[]),
     element(
         "text",
@@ -605,6 +622,8 @@ pub const SCENE: ElementSpec = ElementSpec {
         Prop::Margin,
         Prop::Grow,
         Prop::Shrink,
+        Prop::Basis,
+        Prop::AlignSelf,
         Prop::Aspect,
         Prop::Square,
         Prop::PlaceX,

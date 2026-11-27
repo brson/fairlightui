@@ -749,7 +749,10 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
     match want {
         Want::Ratio => number(&[Unit::None], "a number with no unit"),
         Want::Length => number(&[Unit::Px], "a length"),
-        Want::Dim => number(&[Unit::Px, Unit::Pct], "a length"),
+        Want::Dim => match ty {
+            Ty::Ident(n) if n == "auto" => Ok(()),
+            _ => number(&[Unit::Px, Unit::Pct], "a length"),
+        },
         Want::Angle => number(&[Unit::Deg, Unit::Rad], "an angle"),
         Want::Duration => number(&[Unit::Ms, Unit::S], "a time"),
         // What `props::string` takes, and no less: a bare name reads as its
@@ -786,6 +789,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         },
         // A square written as one number is still a length, so the unit is
         // held to the same rule it is inside a list.
+        Want::Pair if matches!(ty, Ty::Ident(n) if n == "auto") => Ok(()),
         Want::Edges | Want::Pair | Want::Corners => match ty {
             Ty::List(_) => Ok(()),
             Ty::Num(UnitOf::Unknown) => Ok(()),

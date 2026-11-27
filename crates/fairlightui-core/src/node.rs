@@ -223,6 +223,17 @@ pub struct Style {
     /// A cell that should give way — a table's name column beside fixed
     /// numeric ones — says so.
     pub shrink: f32,
+    /// The main-axis size this node starts from before `grow` and `shrink`
+    /// share out the line, as CSS's `flex-basis`. `Auto` is its own size.
+    ///
+    /// Two children with `grow = 1` and a basis of zero split a line evenly,
+    /// where with their own sizes as the basis the larger keeps its lead. As
+    /// in CSS, neither goes below its content's minimum width unless its
+    /// `min_width` says it may.
+    pub basis: Dim,
+    /// Where this node sits across its parent's axis, when not where the
+    /// parent's [`Style::align`] puts every child.
+    pub align_self: Option<Align>,
     /// Whether children that do not fit start a new line.
     pub wrap: bool,
     /// Width divided by height, if this node's shape is fixed.
@@ -376,6 +387,16 @@ impl Style {
 
     pub fn shrink(mut self, s: f32) -> Self {
         self.shrink = s;
+        self
+    }
+
+    pub fn basis(mut self, d: Dim) -> Self {
+        self.basis = d;
+        self
+    }
+
+    pub fn align_self(mut self, a: Align) -> Self {
+        self.align_self = Some(a);
         self
     }
 

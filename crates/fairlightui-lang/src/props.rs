@@ -1275,9 +1275,12 @@ impl Props {
     }
 }
 
-/// A length, which writes its unit: `200px`, or `50pct` of the parent.
+/// A length, which writes its unit: `200px`, or `50pct` of the parent; or
+/// `auto`, which is what leaving it out means, for the arm of an `if` that
+/// wants the layout to decide.
 fn dim_of(v: &Value) -> Option<Dim> {
     match v {
+        Value::Name(n) if &**n == "auto" => Some(Dim::Auto),
         Value::Num(x, Unit::Pct) => Some(Dim::Pct(x / 100.0)),
         Value::Num(x, Unit::Px) => Some(Dim::Px(*x)),
         _ => None,
