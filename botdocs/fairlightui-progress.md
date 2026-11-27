@@ -80,7 +80,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
 | `fairlightui-host` | 1020 | 15 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
-| `fairlightui-android` | 540 | 3 | the Android host: a NativeActivity, one finger as the pointer, the system's dark mode, timing to logcat, and a swatch-library demo (see [Android](android.md)) |
+| `fairlightui-android` | 540 | 3 | the Android host: a NativeActivity, every finger a pointer, the window's insets, the system's dark mode, timing to logcat, and a swatch-library demo (see [Android](android.md)) |
 | `fairlightui-mobile` | 30 | 0 | the Android test app: `swatches/mobile.fui` in an APK of its own (see [Android](android.md)) |
 | `fairlightui-web` | 660 | 3 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
 | `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
@@ -293,7 +293,9 @@ and made again when it comes back, keeping the device, the renderer and the
 app; rotation refits; dark mode is followed live. It runs on the emulator,
 on lavapipe, and on a PowerVR phone, at about 20 frames a second while
 measuring, the GPU alone over a 60 Hz budget at 2424x1080. See
-[Android](android.md).
+[Android](android.md), whose [Not done](android.md#not-done) is the list of
+what mobile still lacks: long press, text input and the soft keyboard,
+TalkBack, phone-sized controls, and the rest.
 
 Four faults found in Bitwig are fixed: the window is mapped,
 a lost swapchain is reconfigured, a host resize reaches the child, and the

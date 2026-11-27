@@ -332,13 +332,75 @@ Android test bed there is, so keep those three builtins out of the shader.
 
 ## Not done
 
+What the phone still lacks, roughly in the order it is worth doing. The
+first two are small and make the phone sheet feel native; after them, text
+input if the aim is real apps, and phone-sized controls if it is writing
+them comfortably.
+
+**Missing features**
+
+- **Long press.** A touch has no right click, so `AltActivate`, a
+  control's secondary action, cannot be reached on a phone. A long press
+  would be it: a timer in the router, cancelled by moving past the slop.
+- **Text input and the soft keyboard.** The toolkit has no keyboard input
+  at all: `text_field` is a role and nothing more, and no key or text event
+  reaches the router. On Android it also means showing and hiding the IME
+  through JNI, taking composed text, and moving the layout so the keyboard
+  does not cover the field; on a desktop, focus and editing first. The
+  largest item here, and what a real app with a search box needs.
+- **TalkBack.** Controls carry roles, labels and values for accessibility,
+  and nothing hands them to Android. Large; AccessKit is the likely way.
+- **Gestures of two fingers together**, such as a pinch: every finger is a
+  pointer, and nothing reads two at once.
+- **Haptics.** No tick on a press, as native controls give. Small, through
+  JNI's `View.performHapticFeedback`.
+- **HDR.** The host draws SDR and asks the display nothing.
+
+**Polish on what is there**
+
+- **A row flashes pressed as a list scrolls.** A press on a button in a
+  scrolled box shows pressed at once and lets go when the drag becomes a
+  scroll, so the row under the finger blinks. Android waits about 100 ms
+  before showing a press inside a scrolling container; the router could do
+  the same for a press that may yet become a scroll.
+- **Phone-sized controls, and writing them less often.** uilib's controls
+  are a desktop's, 28px buttons and 7px labels, so `swatches/mobile.fui`
+  writes its buttons, captions and rows out by hand, and repeats them. Open
+  as a design question: components local to a file, named style records,
+  or uilib controls that scale to a phone.
+- **uilib's slider probably has dead ends.** Its control is the thumb's
+  travel, inset from the track, as the phone sheet's faders were, so the
+  half of a thumb at an end that overhangs the travel hits nothing. The
+  faders were fixed by making the whole track the control with
+  `travel = vertical(own - thumb)`; the slider has not been checked.
+- **Scrolling** has no overscroll bounce or edge glow, no indicator, no
+  accessibility for the box, and a drag in nested scrolled boxes goes to
+  the innermost that can scroll rather than the one along the drag. The
+  clip is a rectangle, so a rounded list's rows have square corners. A
+  leaving transition of content in a scrolled box can draw unscrolled if
+  what it was drawn after is gone too.
+- **`pressed` and hover.** Hover is one for all the fingers, the last
+  one's, and a finger other than the last shows its button pressed however
+  far it has slid off.
+- **Insets before Android 11** come from the system window's insets, and
+  are untested: on an older phone that does not draw edge to edge they may
+  pad for bars the scene is not under. Rounded display corners are not
+  insets and are not read.
+
+**Robustness and reach**
+
+- **Activities destroyed without finishing**, as "Don't keep activities"
+  asks, still hang, and a second activity in one process crashes: see [One
+  activity a process](#the-host). Both want an event loop that outlives an
+  activity.
 - **Speed on a phone.** The library swatch holds 60 Hz on the PowerVR
   phone with the wgpu-hal patch, though timing mode `1` said the GPU took
   27 ms a frame; waiting for the GPU after every frame likely lets its clock
   drop, so that number is too high by an unknown amount. Nothing has been
   measured on a 120 Hz display, or on Adreno or Mali.
-- **Gestures of two fingers together**, such as a pinch: every finger is a
-  pointer, and nothing reads two at once.
-- **HDR.** The host draws SDR and asks the display nothing.
+- **Other hosts.** The web canvas keeps its first shape and the plugin
+  host is not told a window, so `fill` and `window.inset` lay out only on
+  Android and in the viewer; the web host sends every pointer as the mouse,
+  though a browser says which finger an event is from.
 - **`swangle_indirect`**, which would want naga's SPIR-V without the WGSL
   source marker.
