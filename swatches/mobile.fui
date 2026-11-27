@@ -112,13 +112,15 @@ scene {
               finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
 
               // The control is the thumb's travel, as uilib's slider's is,
-              // so the thumb stays under the finger.
+              // so the thumb stays under the finger. The thumb's centre
+              // runs its whole length, so the thumb overhangs it by half
+              // at either end: `place_y` would keep it inside.
               stack {
                 id = fader[i]; bind = model.faders[i]
                 role = slider; label = name; travel = vertical(own); wheel = 0.02
                 pin = (0px, thumb / 2, 0px, thumb / 2)
                 stack {
-                  size = (64px, thumb); place_x = 0.5; place_y = 1 - v
+                  at = (4px, (1 - v) * 100pct); size = (64px, thumb); margin = (0px, -thumb / 2, 0px, 0px)
                   radius = 10px; finish = theme.accent * 0.4
                   elevation = 2px; profile = dome
                 }

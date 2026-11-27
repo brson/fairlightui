@@ -457,7 +457,7 @@ Absent means the default in the last column.
 | `wrap` | flag: children that do not fit start a new line | `false` |
 | `aspect` | a bare number, width over height | free |
 | `square` | flag: `aspect = 1` | `false` |
-| `place_x`, `place_y` | a bare number 0 to 1: where in the parent the centre goes, once sized | where the layout put it |
+| `place_x`, `place_y` | a bare number 0 to 1: where in the parent the centre goes, once sized, kept inside the parent, so at 0 and 1 the node is flush with its edges | where the layout put it |
 | `clip` | flag: children are cut at the box | `false` |
 | `scroll` | (`row`, `column`, `stack`) `vertical`, `horizontal` or `none`: the content scrolls along that axis | `none` |
 | `visible` | bool: when false, takes no room and draws nothing | `true` |

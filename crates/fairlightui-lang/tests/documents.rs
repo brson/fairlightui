@@ -2719,6 +2719,36 @@ fn each_fader_moves_its_own_slot() {
 }
 
 #[test]
+fn a_faders_thumb_reaches_both_ends_of_its_track() {
+    let mut doc = open(MOBILE);
+    let mut ui = Ui::new();
+    for (i, dy) in [(0, -1000.0), (1, 1000.0)] {
+        let p = centre_of(&doc, Id::new("fader").indexed(i));
+        let to = Point::new(p.x, p.y + dy);
+        gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
+    }
+    assert_eq!((list_slot(&doc, "faders", 0), list_slot(&doc, "faders", 1)), (1.0, 0.0));
+
+    let s = scene(&doc, 0.0);
+    // The travel is the track less half a thumb, 24px, at either end.
+    let thumb = |i: usize| {
+        let travel = s.display.semantics.iter().find(|e| e.id == Some(Id::new("fader").indexed(i))).unwrap().rect;
+        let r = s
+            .display
+            .cmds
+            .iter()
+            .filter_map(|c| c.rect())
+            .find(|r| r.w == 64.0 && r.h == 48.0 && r.x >= travel.x && r.max_x() <= travel.max_x())
+            .expect("a thumb");
+        (travel, r)
+    };
+    let (travel, up) = thumb(0);
+    assert_eq!(up.y, travel.y - 24.0, "all the way up is the top of the track");
+    let (travel, down) = thumb(1);
+    assert_eq!(down.max_y(), travel.max_y() + 24.0, "all the way down is the bottom");
+}
+
+#[test]
 fn two_fingers_move_both_faders_at_once() {
     use fairlightui_core::interact::Pointer;
     let mut doc = open(MOBILE);
