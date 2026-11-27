@@ -10,8 +10,8 @@ use fairlightui_core::finish::Finish;
 use fairlightui_core::geom::Corners;
 use fairlightui_core::build::Builder;
 use fairlightui_core::node::{
-    Anchor, Border, Column, Dim, Layout, LineCap, Node, NodeId, Paint, PathCmd, Position, Stroke,
-    Style,
+    Anchor, Border, Column, Dim, Layout, LineCap, Node, NodeId, Paint, PathCmd, Position, ScrollAxis,
+    Stroke, Style,
 };
 use fairlightui_core::semantics::{Actions, Semantics};
 use fairlightui_core::color::{Brush, Color};
@@ -409,7 +409,12 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
         "column" => Layout::Column,
         _ => Layout::Stack,
     };
-    let style = style_of(p, layout)?;
+    let mut style = style_of(p, layout)?;
+    style.scroll = match p.setting(Prop::Scroll) {
+        "vertical" => Some(ScrollAxis::Vertical),
+        "horizontal" => Some(ScrollAxis::Horizontal),
+        _ => None,
+    };
     // The payloads were resolved by the document, as they are for a `button`.
     p.claim(Prop::Value);
     p.claim(Prop::AltValue);

@@ -245,6 +245,15 @@ pub struct Style {
     pub place: Place,
     /// Whether this node clips its descendants to its own box.
     pub clip: bool,
+    /// Whether this node's content is scrolled along an axis, and which.
+    ///
+    /// A scrolled node is the size its parent and its own style make it,
+    /// not its content's, and clips its content to its box. How far the
+    /// content is scrolled is not here: it is the router's, applied to the
+    /// display list after it is built. See [`DisplayList::scrolled`].
+    ///
+    /// [`DisplayList::scrolled`]: crate::display::DisplayList::scrolled
+    pub scroll: Option<ScrollAxis>,
     /// A hidden node is laid out but produces no drawing commands, matching
     /// how `visible` is used in the compressor UI to keep element ids in
     /// scope across mode switches.
@@ -397,6 +406,11 @@ impl Style {
 
     pub fn align_self(mut self, a: Align) -> Self {
         self.align_self = Some(a);
+        self
+    }
+
+    pub fn scroll(mut self, axis: ScrollAxis) -> Self {
+        self.scroll = Some(axis);
         self
     }
 
@@ -599,6 +613,15 @@ impl Column {
     pub const fn new(lo: f32, hi: f32) -> Self {
         Column { lo, hi }
     }
+}
+
+/// The axis a node's content is scrolled along. See [`Style::scroll`].
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum ScrollAxis {
+    Vertical,
+    Horizontal,
 }
 
 /// A single scene node.

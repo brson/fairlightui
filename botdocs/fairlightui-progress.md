@@ -182,8 +182,11 @@ declared size and a `Fit` scales it uniformly into a window, scaling every
 length including elevation and rig radii; it never reflows.
 
 Not built: grid (rejected while every column in the target UIs is fixed or
-stretched, and it would add a crate to core), scrolling and virtualization,
-an overflow policy.
+stretched, and it would add a crate to core), virtualization, an overflow
+policy. A box can scroll (`Style::scroll`): the layout records its content's
+extent, the display list marks its content (`Cmd::Scroll`, `ScrollRegion`),
+and the router keeps each one's offset by key and applies it after the
+animator, so scrolling builds nothing.
 
 ### The language
 

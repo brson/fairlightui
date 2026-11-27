@@ -2672,16 +2672,44 @@ fn the_phone_sheet_is_sized_for_fingers() {
     assert!(findings.is_empty(), "{}", fairlightui_test::Audit::new().report(&s.display));
 }
 
+/// Where a row of the phone sheet's list is drawn, as `ui` has it scrolled.
+fn row_at(doc: &Document, ui: &Ui, i: usize) -> fairlightui_core::geom::Rect {
+    let s = scene(doc, 0.0);
+    let shown = ui.scrolled(&s.display);
+    shown.semantics.iter().find(|e| e.id == Some(Id::new("row").indexed(i))).expect("a row").rect
+}
+
 #[test]
-fn dragging_the_list_up_moves_it_as_far_as_the_finger() {
+fn dragging_the_list_scrolls_it_and_picks_nothing() {
     let mut doc = open(MOBILE);
     let mut ui = Ui::new();
-    let p = centre_of(&doc, Id::new("list"));
+    let before = row_at(&doc, &ui, 1);
+    let p = centre_of(&doc, Id::new("row").indexed(1));
     let up = Point::new(p.x, p.y - 104.0);
-    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
-    // Twenty rows of 48, six of them shown upright, overflow by 672, which
-    // is the travel.
-    assert!((slot(&doc, "scroll") - 104.0 / 672.0).abs() < 1e-4, "{}", slot(&doc, "scroll"));
+    let acted = gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.5)]);
+    assert_eq!(acted, vec![]);
+    assert_eq!(slot(&doc, "picked"), 0.0);
+    let after = row_at(&doc, &ui, 1);
+    assert_eq!(before.y - after.y, 104.0 - fairlightui_core::ui::SCROLL_SLOP, "with the finger, past the slop");
+    assert!(!ui.coasting(), "held still before it was let go");
+}
+
+#[test]
+fn a_tap_picks_the_row_under_it_wherever_the_list_is_scrolled() {
+    let mut doc = open(MOBILE);
+    let mut ui = Ui::new();
+    let tap = |doc: &mut Document, ui: &mut Ui, p: Point, t: f64| {
+        gesture(doc, ui, &[Event::down(p, t), Event::up(p, t + 0.1)]);
+    };
+    let p = centre_of(&doc, Id::new("row").indexed(2));
+    tap(&mut doc, &mut ui, p, 0.0);
+    assert_eq!(slot(&doc, "picked"), 2.0);
+
+    // Four notches of the wheel is 200, four rows and a bit.
+    gesture(&mut doc, &mut ui, &[Event::scroll(p, 0.0, -4.0, 1.0)]);
+    let r = row_at(&doc, &ui, 6);
+    tap(&mut doc, &mut ui, Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0), 2.0);
+    assert_eq!(slot(&doc, "picked"), 6.0);
 }
 
 #[test]
@@ -2718,9 +2746,9 @@ fn the_phone_sheet_fills_a_phone_either_way_up() {
 #[test]
 fn on_its_side_the_list_is_beside_the_controls() {
     let doc = mobile_at(923.0, 411.0);
-    let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("list")));
+    let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("row").indexed(0)));
     assert!(list.x > tap.x + 200.0, "the list is not to the right: {tap:?} {list:?}");
     let doc = mobile_at(412.0, 916.0);
-    let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("list")));
+    let (tap, list) = (centre_of(&doc, Id::new("tap")), centre_of(&doc, Id::new("row").indexed(0)));
     assert!(list.y > tap.y + 200.0, "upright, the list is not below: {tap:?} {list:?}");
 }

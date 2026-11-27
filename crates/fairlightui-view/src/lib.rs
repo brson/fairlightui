@@ -1740,7 +1740,7 @@ mod window {
                     // Hit-testing reads the list as built, which is where
                     // things are going; this is only where they are drawn.
                     let animating = web_time::Instant::now();
-                    let shown = pane.animator.present(&scene.display, t);
+                    let shown = pane.shown(&scene.display, t);
                     let chrome_shown = chrome.map(|(c, fit)| (self.chrome.animator.present(&c.display, t), c, fit));
                     self.stages.animate += animating.elapsed();
                     let chrome =
@@ -1778,7 +1778,7 @@ mod window {
                     }
                     // A transition on its way draws again without building:
                     // the scene it is moving towards is the one already built.
-                    if self.editor.pane.animator.moving() || self.chrome.animator.moving() {
+                    if self.editor.pane.moving() || self.chrome.moving() {
                         state.window.request_redraw();
                     }
                 }

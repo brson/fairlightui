@@ -459,6 +459,7 @@ Absent means the default in the last column.
 | `square` | flag: `aspect = 1` | `false` |
 | `place_x`, `place_y` | a bare number 0 to 1: where in the parent the centre goes, once sized | where the layout put it |
 | `clip` | flag: children are cut at the box | `false` |
+| `scroll` | (`row`, `column`, `stack`) `vertical`, `horizontal` or `none`: the content scrolls along that axis | `none` |
 | `visible` | bool: when false, takes no room and draws nothing | `true` |
 
 Two lengths in an edge quantity are `(horizontal, vertical)`; four are
@@ -473,6 +474,19 @@ children with `grow = 1; basis = 0px` share a line evenly where their own
 sizes would not. As in CSS, neither then goes below its content's minimum
 width unless its `min_w` says it may. `shrink` is `0` unless written,
 unlike CSS: a control that asks for a size means it.
+
+A box with `scroll` is the size the layout gives it and not its content's,
+and clips its content to itself. One that grows along its parent's line
+with no size there of its own starts from nothing, as with `flex: 1` in
+CSS, so `grow = 1; scroll = vertical` in a column takes what is left and
+no more. How far it is scrolled is not the document's: the host keeps it,
+by where the box is written, and moves the content when it draws, so a
+scroll builds nothing. A finger or a mouse that drags along the content
+scrolls it and clicks nothing, one that does not move clicks what it
+landed on, and a scroll let go while moving coasts. A control with a
+`travel` of its own, such as a slider, is dragged instead. The wheel
+goes to the first control under it with a `wheel`, and otherwise scrolls
+the box.
 
 **Paint and relief**
 

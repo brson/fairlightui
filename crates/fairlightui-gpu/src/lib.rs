@@ -967,6 +967,8 @@ fn build_instances(
             Cmd::PopClip => {
                 clip.pop();
             }
+            // The list is drawn where it is: a host that scrolls has moved it.
+            Cmd::Scroll(_) | Cmd::EndScroll => {}
             Cmd::Rect { rect, radius, finish, border, physical, cuts, .. } => {
                 let region = clip.last().copied().unwrap_or(unbounded);
                 if region.intersect(rect).is_empty() {

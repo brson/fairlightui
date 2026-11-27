@@ -24,10 +24,12 @@
 pub mod document;
 pub mod text;
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use web_time::Instant;
 
+use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::interact::Event;
@@ -232,9 +234,9 @@ pub const RELOAD_POLL: Duration = Duration::from_millis(250);
 /// The router, the animator and the glyphs for one scene drawn frame after
 /// frame.
 ///
-/// Hit-testing reads the scene as built, which is where things are going;
-/// the animator says where they are drawn on the way, and the glyphs are
-/// placed for the list as drawn.
+/// Hit-testing reads the scene as built, which is where things are going,
+/// scrolled where the router has scrolled it; the animator says where they
+/// are drawn on the way, and the glyphs are placed for the list as drawn.
 pub struct Pane {
     pub ui: Ui,
     pub animator: Animator,
@@ -249,6 +251,24 @@ impl Pane {
     /// What the router has hovered and held.
     pub fn pointer(&self) -> (Option<Id>, Option<Id>) {
         (self.ui.hover(), self.ui.pressed())
+    }
+
+    /// `list` as drawn at `t`: on its way, and scrolled.
+    ///
+    /// Scrolled after the animator, so content moving with a scroll is not
+    /// a change it springs after.
+    pub fn shown<'a>(&mut self, list: &'a DisplayList, t: f64) -> Cow<'a, DisplayList> {
+        self.ui.advance(t);
+        match self.animator.present(list, t) {
+            Cow::Borrowed(list) => self.ui.scrolled(list),
+            Cow::Owned(list) => Cow::Owned(self.ui.scrolled(&list).into_owned()),
+        }
+    }
+
+    /// Whether what is drawn moves with nothing built: a transition on its
+    /// way, or a scroll coasting. Either wants another frame.
+    pub fn moving(&self) -> bool {
+        self.animator.moving() || self.ui.coasting()
     }
 }
 
@@ -327,21 +347,22 @@ impl<A: App> Editor<A> {
 
     /// Route one input event and apply whatever intents it produced.
     ///
-    /// Returns whether it changed anything the scene is built from: an
-    /// intent applied, or what is hovered or held. A pointer moving over a
-    /// control it was already over changes neither.
+    /// Returns whether it changed anything drawn: an intent applied, what
+    /// is hovered or held, or a scroll. A pointer moving over a control it
+    /// was already over changes none of them. Only the first two build the
+    /// scene again; a scroll draws the one built.
     pub fn input(&mut self, event: Event) -> bool {
         // Nothing has been drawn, so there is nothing to hit. Not an error: a
         // pointer can be inside the window before the first frame.
         let Some(scene) = self.built.scene.as_ref() else { return false };
-        let before = self.pane.pointer();
+        let before = (self.pane.pointer(), self.pane.ui.scroll_moves());
         let actions = self.pane.ui.event(event, &scene.display);
         let acted = !actions.is_empty();
         for action in actions {
             self.app.apply(action);
         }
         self.built.stale |= acted;
-        acted || self.pane.pointer() != before
+        acted || (self.pane.pointer(), self.pane.ui.scroll_moves()) != before
     }
 
     /// Build the scene for `t`, at `now`, if anything it is built from has
@@ -401,8 +422,8 @@ impl<A: App> Editor<A> {
     }
 
     /// Draw the scene as last built into `target`, `width` by `height`, at
-    /// `t`, placed by `fit`, and say whether a transition is still on its way,
-    /// which wants another frame.
+    /// `t`, placed by `fit`, and say whether it is still moving, which wants
+    /// another frame: see [`Pane::moving`].
     ///
     /// SDR, at a white scale of one and no OOTF: how a host draws that asks
     /// the display nothing, which the plugin and web hosts do. The viewer
@@ -411,7 +432,7 @@ impl<A: App> Editor<A> {
     /// on the way.
     pub fn draw_sdr(&mut self, renderer: &mut Renderer, target: &Target, (width, height): (u32, u32), t: f64, fit: Fit) -> bool {
         let scene = self.built.scene.as_ref().expect("a scene is built before it is drawn");
-        let display = self.pane.animator.present(&scene.display, t).fitted(fit);
+        let display = self.pane.shown(&scene.display, t).fitted(fit);
         let frame = Frame {
             display: &display,
             materials: &scene.materials,
@@ -423,7 +444,7 @@ impl<A: App> Editor<A> {
             view: fairlightui_gpu::View::Lit,
         };
         renderer.render(&frame, &target.view, target.format, width, height);
-        self.pane.animator.moving()
+        self.pane.moving()
     }
 
     /// The time a scheduled frame was due has come, at `now`: say whether to

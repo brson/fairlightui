@@ -54,9 +54,9 @@ and type 12px and up, since uilib's controls are a desktop's. It is where the fe
 - **TAP**, a tab row and a counter: what works now.
 - **TWO FINGERS**, a pair of faders. With one pointer only the first finger
   down moves one.
-- **SCROLL**, twenty rows in a box that shows seven. The toolkit does not
-  scroll, so the list rides a slot whose `travel` is its overflow: a drag
-  moves it as far as the finger goes. A real scroll replaces it.
+- **SCROLL**, twenty rows to pick, in a `scroll = vertical` box that
+  takes what is left of its half. A drag scrolls it and picks nothing, a
+  tap picks a row, and a fling coasts.
 - **HDR**, emission at 1, 2, 4 and 8 times diffuse white, which SDR
   clips alike.
 
@@ -67,7 +67,8 @@ just android-mobile           # build, install, start; `release` as for the libr
 
 The document opens in the viewer too, `just view swatches/mobile.fui`, and
 its tests are in `fairlightui-lang`'s `documents.rs`: the audit finds
-nothing, the list scrolls with the finger, each fader moves its own slot.
+nothing, a drag on the list scrolls it and picks nothing, a tap picks the
+row under it, each fader moves its own slot.
 
 ## Timing
 
@@ -325,8 +326,7 @@ Android test bed there is, so keep those three builtins out of the shader.
 - **Insets.** The scene is drawn into the whole window, under the status
   and navigation bars and a camera's cutout, letterboxed or, with `fill`,
   edge to edge. winit 0.30 drops Android's inset changes.
-- **More than one finger**, and **scrolling by dragging**: the router has
-  one pointer, and a scroll comes only from a wheel.
+- **More than one finger**: the router has one pointer.
 - **HDR.** The host draws SDR and asks the display nothing.
 - **`swangle_indirect`**, which would want naga's SPIR-V without the WGSL
   source marker.

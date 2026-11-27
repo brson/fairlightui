@@ -651,7 +651,11 @@ inside still draws, hanging off an empty box's corner. Wrap content in a
 `row` or `column`, which is sized by what it holds, and keep `stack` for
 layering over a box with a size. The check pass says so where it can be sure.
 
-**Content past the scene's `size` is lost**, not scrolled to.
+**Content past the scene's `size` is lost**, not scrolled to. To scroll,
+put it in a box that says so: `stack { grow = 1; scroll = vertical; column
+{ w = 100pct; ... } }` in a column takes what is left of it, and its content
+scrolls under a finger, a drag of the mouse or the wheel. A tap still clicks
+what it lands on; a drag does not.
 
 **A scene that says `fill` is laid out in the window** rather than scaled
 to it, and reads its shape as `window.w` and `window.h`; `size` is then what

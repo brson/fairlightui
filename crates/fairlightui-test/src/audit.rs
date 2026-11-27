@@ -71,7 +71,12 @@ impl Audit {
         let mut out = Vec::new();
 
         for e in &list.semantics {
-            let r = e.visible_rect();
+            // What a scroll can bring into view is measured whole: only the
+            // clips inside what scrolls cut it down.
+            let r = match e.scroll {
+                Some(s) => e.rect.intersect(&s.clip),
+                None => e.visible_rect(),
+            };
             let name = e
                 .semantics
                 .label

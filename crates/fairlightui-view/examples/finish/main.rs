@@ -715,7 +715,7 @@ mod tests {
                     out.extend(*fill);
                     out.extend(stroke.as_ref().map(|s| s.finish));
                 }
-                Cmd::PushClip(_) | Cmd::PopClip => {}
+                Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => {}
             }
         }
         out

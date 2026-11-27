@@ -7,10 +7,12 @@
 
 use taffy::prelude as tf;
 use taffy::prelude::TaffyAuto as _;
+use std::collections::HashMap;
+
 use taffy::{AvailableSpace, TaffyTree};
 
 use crate::geom::{Rect, Size};
-use crate::node::{Anchor, Dim, Layout as NodeLayout, Node, NodeId, Paint, Position, Tree};
+use crate::node::{Anchor, Dim, Layout as NodeLayout, Node, NodeId, Paint, Position, ScrollAxis, Tree};
 use crate::text::{Available, Overflow, TextMeasure};
 
 /// Absolute rectangles for every node in a tree, indexed by [`NodeId`].
@@ -18,6 +20,7 @@ use crate::text::{Available, Overflow, TextMeasure};
 pub struct Layout {
     rects: Vec<Rect>,
     viewport: Size,
+    extents: HashMap<NodeId, Size>,
 }
 
 impl Layout {
@@ -27,6 +30,17 @@ impl Layout {
 
     pub fn viewport(&self) -> Size {
         self.viewport
+    }
+
+    /// How big a scrolled node's content is, measured from its box's
+    /// origin: as far as any descendant reaches, and its own padding past
+    /// that, and never less than the box.
+    ///
+    /// # Panics
+    ///
+    /// If `id` does not [scroll](crate::node::Style::scroll).
+    pub fn extent(&self, id: NodeId) -> Size {
+        *self.extents.get(&id).unwrap_or_else(|| panic!("{id:?} does not scroll"))
     }
 
     pub fn len(&self) -> usize {
@@ -40,7 +54,7 @@ impl Layout {
 
 /// Solve `tree` into `viewport`, measuring text with `measure`.
 pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layout {
-    let mut out = Layout { rects: vec![Rect::ZERO; tree.len()], viewport };
+    let mut out = Layout { rects: vec![Rect::ZERO; tree.len()], viewport, extents: HashMap::new() };
     let Some(root) = tree.root() else {
         return out;
     };
@@ -52,7 +66,7 @@ pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layo
 
     // taffy needs children before parents, so build post-order.
     let mut taffy_ids: Vec<Option<tf::NodeId>> = vec![None; tree.len()];
-    let taffy_root = build_subtree(tree, root, &mut taffy, &mut taffy_ids, false);
+    let taffy_root = build_subtree(tree, root, &mut taffy, &mut taffy_ids, None);
 
     let space = tf::Size {
         width: AvailableSpace::Definite(viewport.w),
@@ -74,7 +88,33 @@ pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layo
 
     // The root has no parent, so an anchor on it resolves against the viewport.
     read_back(tree, root, &taffy, &taffy_ids, Rect::from_size(viewport), &mut out.rects);
+    for i in 0..tree.len() as u32 {
+        let id = NodeId(i);
+        if tree.node(id).style.scroll.is_some() {
+            out.extents.insert(id, extent(tree, &out.rects, id));
+        }
+    }
     out
+}
+
+/// A scrolled node's content's size; see [`Layout::extent`].
+fn extent(tree: &Tree, rects: &[Rect], id: NodeId) -> Size {
+    fn reach(tree: &Tree, rects: &[Rect], id: NodeId, far: &mut (f32, f32)) {
+        for c in tree.children(id) {
+            let r = rects[c.0 as usize];
+            far.0 = far.0.max(r.max_x());
+            far.1 = far.1.max(r.max_y());
+            reach(tree, rects, c, far);
+        }
+    }
+    let rect = rects[id.0 as usize];
+    let mut far = (rect.x, rect.y);
+    reach(tree, rects, id, &mut far);
+    let pad = tree.node(id).style.padding;
+    Size::new(
+        (far.0 + pad.right - rect.x).max(rect.w),
+        (far.1 + pad.bottom - rect.y).max(rect.h),
+    )
 }
 
 fn build_subtree(
@@ -82,17 +122,16 @@ fn build_subtree(
     id: NodeId,
     taffy: &mut TaffyTree<NodeId>,
     taffy_ids: &mut [Option<tf::NodeId>],
-    parent_is_stack: bool,
+    parent: Option<NodeLayout>,
 ) -> tf::NodeId {
     let node = tree.node(id);
-    let is_stack = node.style.layout == NodeLayout::Stack;
 
     let kids: Vec<tf::NodeId> = tree
         .children(id)
-        .map(|c| build_subtree(tree, c, taffy, taffy_ids, is_stack))
+        .map(|c| build_subtree(tree, c, taffy, taffy_ids, Some(node.style.layout)))
         .collect();
 
-    let style = to_taffy(node, parent_is_stack);
+    let style = to_taffy(node, parent);
     let tid = if kids.is_empty() {
         taffy.new_leaf_with_context(style, id).expect("taffy leaf")
     } else {
@@ -129,8 +168,9 @@ fn measure_node(
     tf::Size { width: known.width.unwrap_or(s.w), height: known.height.unwrap_or(s.h) }
 }
 
-fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
+fn to_taffy(node: &Node, parent: Option<NodeLayout>) -> tf::Style {
     let style = &node.style;
+    let parent_is_stack = parent == Some(NodeLayout::Stack);
 
     // A `Stack` reproduces a bare `Rectangle` in the sources being ported:
     // children are positioned only by their own insets, and a child that asks
@@ -191,9 +231,15 @@ fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
         gap: tf::Size { width: tf::length(style.gap), height: tf::length(style.gap) },
         flex_grow: style.grow,
         flex_shrink: style.shrink,
-        flex_basis: to_dim(style.basis),
+        flex_basis: basis(style, parent),
         align_items: align_items(style.align),
         align_self: style.align_self.map(align_items),
+        // What lets a scrolled node be smaller than its content: its
+        // automatic minimum size along that axis is then zero.
+        overflow: taffy::Point {
+            x: if style.scroll == Some(ScrollAxis::Horizontal) { taffy::Overflow::Scroll } else { taffy::Overflow::Visible },
+            y: if style.scroll == Some(ScrollAxis::Vertical) { taffy::Overflow::Scroll } else { taffy::Overflow::Visible },
+        },
         justify_content: match style.justify {
             crate::node::Justify::Start => tf::JustifyContent::FLEX_START,
             crate::node::Justify::Center => tf::JustifyContent::CENTER,
@@ -214,6 +260,26 @@ fn to_taffy(node: &Node, parent_is_stack: bool) -> tf::Style {
     }
 
     s
+}
+
+/// The size a node starts from along its line.
+///
+/// A scrolled node that grows and has no size of its own along the line
+/// starts from nothing, as one with `flex: 1` does in CSS: from its
+/// content's size it would grow past what it was given, since nothing
+/// shrinks unless it says so, and keeping that size is the one thing it is
+/// there not to do.
+fn basis(style: &crate::node::Style, parent: Option<NodeLayout>) -> tf::Dimension {
+    let own = match (parent, style.scroll) {
+        (Some(NodeLayout::Column), Some(ScrollAxis::Vertical)) => Some(style.height),
+        (Some(NodeLayout::Row), Some(ScrollAxis::Horizontal)) => Some(style.width),
+        _ => None,
+    };
+    if own == Some(Dim::Auto) && style.basis == Dim::Auto && style.grow > 0.0 {
+        tf::Dimension::length(0.0)
+    } else {
+        to_dim(style.basis)
+    }
 }
 
 fn to_dim(d: Dim) -> tf::Dimension {
@@ -320,9 +386,8 @@ mod tests {
                     wide.min_width = Dim::Px(0.0);
                     b.leaf(Node::new(wide));
                     b.leaf(Node::new(Style::stack().basis(basis).grow(1.0)));
-                })
-                .clone();
-            let l = solve_with(&tree, 100.0, 50.0);
+                });
+            let l = solve_with(tree, 100.0, 50.0);
             let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
             (l.rect(kids[0]).w, l.rect(kids[1]).w)
         };

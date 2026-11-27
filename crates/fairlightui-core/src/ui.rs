@@ -25,17 +25,40 @@
 //! vocabulary into the table of every feel a control could have. A widget now
 //! says how it is driven, and the router does no guessing.
 //!
+//! # Scrolling
+//!
+//! How far each scrolled node's content is scrolled is here too, by the
+//! node's [`Key`], since it is the same kind of state: nothing writes it,
+//! nothing undoes it, and it is carried from frame to frame while the
+//! scene is rebuilt under it. It is applied to the display list after it
+//! is built, by [`Ui::scrolled`], so a scroll never builds the scene again
+//! and a transition does not spring as the content moves. Events are
+//! hit-tested against the list as scrolled.
+//!
+//! A press on a scrolled node's content is a scroll or a click, and which
+//! is not known at once: one that moves [`SCROLL_SLOP`] along the node's
+//! axis before it is released is a scroll, and the control it landed on is
+//! let go without acting. A control with a travel of its own is grabbed at
+//! the press as anywhere else, so a slider in a list moves the slider. A
+//! scroll released while moving coasts, slowing over [`COAST`], and a
+//! press on the content stops it. A wheel notch goes to the first control
+//! under it that takes the wheel, and otherwise to the scrolled node it is
+//! in.
+//!
 //! # Everything here is testable without a window
 //!
 //! Events are values carrying their own timestamps, so a gesture is a `Vec` of
 //! events and the assertion is on the `Vec<Action>` that comes back.
 
-use crate::display::DisplayList;
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+use crate::display::{DisplayList, ScrollRegion, SemanticEntry};
 use crate::fit::Fit;
 use crate::geom::{Point, Rect};
-use crate::hit::hit_test;
-use crate::interact::{Button, Click, Event, EventKind, Interaction, Modifiers, Phase};
-use crate::node::Id;
+use crate::hit::{hit_test, hit_test_all};
+use crate::interact::{Button, Click, Event, EventKind, Interaction, Modifiers, PIXELS_PER_NOTCH, Phase};
+use crate::node::{Id, Key, ScrollAxis};
 use crate::semantics::{Actions, Travel};
 
 /// What the user asked for.
@@ -83,6 +106,23 @@ pub enum Action {
 
 /// Divisor applied while shift is held.
 pub const FINE_RATIO: f32 = 8.0;
+
+/// How far a press on scrolled content moves along its axis before it is
+/// a scroll rather than a click, in the scene's pixels: dp on a phone,
+/// where Android's touch slop is the same.
+pub const SCROLL_SLOP: f32 = 8.0;
+
+/// The time constant a coasting scroll slows by, in seconds: its speed
+/// falls by a factor of e in this long, and it goes this far times the
+/// speed it was let go at.
+pub const COAST: f64 = 0.35;
+
+/// How far back a scroll's speed is measured from where it is let go, in
+/// seconds. A finger that stops before it lifts does not coast.
+const COAST_WINDOW: f64 = 0.1;
+
+/// Slower than this, in pixels a second, a scroll is not coasting.
+const COAST_MIN: f32 = 20.0;
 
 /// A [`Travel`] resolved against the rectangle that declared it.
 ///
@@ -166,6 +206,52 @@ impl Stroke {
     }
 }
 
+/// A press on scrolled content: a scroll, or not yet known to be one.
+#[derive(Clone, Debug)]
+struct Pan {
+    key: Key,
+    axis: ScrollAxis,
+    max: f32,
+    /// Where the press landed, and once it is a scroll, where along the
+    /// axis it became one.
+    start: Point,
+    /// The scroll at the press.
+    origin: f32,
+    scrolling: bool,
+    /// Recent scrolls and when, for the speed it is let go at.
+    recent: Vec<(f64, f32)>,
+}
+
+/// A scroll let go while moving.
+#[derive(Clone, Copy, Debug)]
+struct Coast {
+    key: Key,
+    max: f32,
+    from: f32,
+    /// Pixels a second, positive further on.
+    speed: f32,
+    since: f64,
+}
+
+impl Coast {
+    /// Where it has got to at `t`, and whether it is still going.
+    fn at(&self, t: f64) -> (f32, bool) {
+        let dt = (t - self.since).max(0.0);
+        let decay = (-dt / COAST).exp();
+        let to = self.from + (f64::from(self.speed) * COAST * (1.0 - decay)) as f32;
+        let clamped = to.clamp(0.0, self.max);
+        let going = clamped == to && (f64::from(self.speed.abs()) * decay) as f32 > COAST_MIN;
+        (clamped, going)
+    }
+}
+
+fn along(axis: ScrollAxis, p: Point) -> f32 {
+    match axis {
+        ScrollAxis::Vertical => p.y,
+        ScrollAxis::Horizontal => p.x,
+    }
+}
+
 /// Routes events to controls and emits intents.
 pub struct Ui {
     fit: Fit,
@@ -178,6 +264,13 @@ pub struct Ui {
     alt_click: Click,
     alt_press: Option<Id>,
     stroke: Option<Stroke>,
+    /// How far each scrolled node is scrolled, by its key, as last set:
+    /// a list built since may hold it to less.
+    scrolls: HashMap<Key, f32>,
+    pan: Option<Pan>,
+    coast: Option<Coast>,
+    /// Counts every change to a scroll, so a host can tell one happened.
+    moves: u64,
 }
 
 impl Default for Ui {
@@ -191,6 +284,10 @@ impl Default for Ui {
             alt_click: Click::new().button(Button::Right),
             alt_press: None,
             stroke: None,
+            scrolls: HashMap::new(),
+            pan: None,
+            coast: None,
+            moves: 0,
         }
     }
 }
@@ -228,10 +325,55 @@ impl Ui {
         self.active().or(self.press.or(self.alt_press).filter(|&p| self.hover == Some(p)))
     }
 
+    /// `list` with each scrolled node's content where it is scrolled to.
+    ///
+    /// What a host draws, after the animator: hit-testing reads the list
+    /// so scrolled.
+    pub fn scrolled<'a>(&self, list: &'a DisplayList) -> Cow<'a, DisplayList> {
+        list.scrolled(|r| self.scrolls.get(&r.key).copied().unwrap_or(0.0))
+    }
+
+    /// Carry a coasting scroll on to `t`, in seconds on the clock events
+    /// are stamped with. A host calls it before drawing.
+    pub fn advance(&mut self, t: f64) {
+        let Some(c) = self.coast else { return };
+        let (at, going) = c.at(t);
+        self.set_scroll(c.key, at);
+        if !going {
+            self.coast = None;
+        }
+    }
+
+    /// Whether a scroll is coasting, which wants a frame at every refresh.
+    pub fn coasting(&self) -> bool {
+        self.coast.is_some()
+    }
+
+    /// A count that changes whenever a scroll does, so a host can tell that
+    /// an event, or [`advance`](Self::advance), moved one: there is no
+    /// [`Action`] for it, and the scene is not built again for it.
+    pub fn scroll_moves(&self) -> u64 {
+        self.moves
+    }
+
+    fn set_scroll(&mut self, key: Key, to: f32) {
+        let was = self.scrolls.insert(key, to);
+        if was != Some(to) {
+            self.moves += 1;
+        }
+    }
+
+    fn scroll_of(&self, r: &ScrollRegion) -> f32 {
+        self.scrolls.get(&r.key).copied().unwrap_or(0.0).clamp(0.0, r.max().max(0.0))
+    }
+
     /// Feed one event, in **window** space, and get what the user asked for.
     pub fn event(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
         let (x, y) = self.fit.unpoint(ev.pos.x, ev.pos.y);
         let ev = Event { pos: Point::new(x, y), ..ev };
+        self.advance(ev.time);
+        let scrolled = self.scrolled(list);
+        let list = scrolled.as_ref();
 
         match ev.kind {
             EventKind::PointerDown(Button::Left) => self.press(ev, list),
@@ -254,8 +396,25 @@ impl Ui {
         self.alt_press = None;
         let mut out = self.end_stroke();
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
-        let Some(hit) = hit_test(list, ev.pos) else {
+        self.pan = None;
+        let hit = hit_test(list, ev.pos);
+        let region = match &hit {
+            Some(h) => scrollable(list, h.entry.scroll.map(|s| s.region)),
+            None => region_at(list, ev.pos),
+        };
+        // A press on content that is coasting stops it, and does nothing
+        // else: what is under the finger is not what was aimed at.
+        if let Some(c) = self.coast.take() {
+            if region.is_some_and(|r| list.scrolls[r].key == c.key) {
+                self.press = None;
+                self.start_pan(list, region, ev.pos, true);
+                return out;
+            }
+            self.coast = Some(c);
+        }
+        let Some(hit) = hit else {
             self.press = None;
+            self.start_pan(list, region, ev.pos, false);
             return out;
         };
         let sem = &hit.entry.semantics;
@@ -288,7 +447,54 @@ impl Ui {
         } else {
             self.press = None;
         }
+        self.start_pan(list, region, ev.pos, false);
         Vec::new()
+    }
+
+    /// Hold a press on the content of the region at `region`, if any, as a
+    /// scroll or one it might become.
+    fn start_pan(&mut self, list: &DisplayList, region: Option<usize>, at: Point, scrolling: bool) {
+        self.pan = region.map(|i| {
+            let r = &list.scrolls[i];
+            Pan {
+                key: r.key,
+                axis: r.axis,
+                max: r.max(),
+                start: at,
+                origin: self.scroll_of(r),
+                scrolling,
+                recent: Vec::new(),
+            }
+        });
+    }
+
+    /// Carry a press on scrolled content to `ev`, and say whether it is a
+    /// scroll.
+    fn pan_to(&mut self, ev: &Event) -> bool {
+        let Some(p) = self.pan.as_mut() else { return false };
+        let d = along(p.axis, ev.pos) - along(p.axis, p.start);
+        if !p.scrolling {
+            if d.abs() < SCROLL_SLOP {
+                return false;
+            }
+            // From where it crossed the slop, so the content does not jump
+            // by it.
+            p.scrolling = true;
+            let past = d.signum() * SCROLL_SLOP;
+            p.start = match p.axis {
+                ScrollAxis::Vertical => Point::new(p.start.x, p.start.y + past),
+                ScrollAxis::Horizontal => Point::new(p.start.x + past, p.start.y),
+            };
+            self.press = None;
+            self.hover = None;
+        }
+        let d = along(p.axis, ev.pos) - along(p.axis, p.start);
+        let to = (p.origin - d).clamp(0.0, p.max.max(0.0));
+        p.recent.retain(|&(t, _)| ev.time - t <= COAST_WINDOW);
+        p.recent.push((ev.time, to));
+        let key = p.key;
+        self.set_scroll(key, to);
+        true
     }
 
     fn movement(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
@@ -305,6 +511,9 @@ impl Ui {
             let v = (g.origin + g.sweep.apply(dx, dy, ev.mods)).clamp(0.0, 1.0);
             return vec![Action::SetValue { id: g.id, normalized: v }];
         }
+        if self.pan_to(&ev) {
+            return Vec::new();
+        }
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
         Vec::new()
     }
@@ -318,6 +527,12 @@ impl Ui {
             self.press = None;
             return vec![Action::End { id: g.id }];
         }
+        if self.pan_to(&ev) {
+            let p = self.pan.take().expect("a scroll in progress");
+            self.let_go(p, ev.time);
+            return Vec::new();
+        }
+        self.pan = None;
         // A button activates only if the release lands on the control that was
         // pressed, and the pointer never strayed far enough to stop being a
         // click.
@@ -370,6 +585,17 @@ impl Ui {
         }
     }
 
+    /// A scroll let go at `t`: it coasts, if it was moving.
+    fn let_go(&mut self, p: Pan, t: f64) {
+        let (&(t0, from), &(t1, to)) = (p.recent.first().expect("let go where it was"), p.recent.last().expect("let go where it was"));
+        // Only what moved lately: a finger held still before it lifted
+        // has nothing in the window but where it lifted.
+        let speed = if t1 - t0 > 1e-3 && t - t1 <= COAST_WINDOW { (to - from) / (t1 - t0) as f32 } else { 0.0 };
+        if speed.abs() > COAST_MIN {
+            self.coast = Some(Coast { key: p.key, max: p.max.max(0.0), from: to, speed, since: t });
+        }
+    }
+
     fn leave(&mut self) -> Vec<Action> {
         self.hover = None;
         self.cancel()
@@ -378,6 +604,8 @@ impl Ui {
     fn cancel(&mut self) -> Vec<Action> {
         self.press = None;
         self.alt_press = None;
+        // Where it has scrolled to stays: there is nothing to restore.
+        self.pan = None;
         // A stroke has already done what it did, cell by cell, so there is
         // nothing to restore: it ends rather than cancels.
         let mut out = self.end_stroke();
@@ -440,20 +668,48 @@ impl Ui {
         out
     }
 
+    /// A wheel notch: to the first control under it that takes the wheel,
+    /// and otherwise to the scrolled node it is over.
+    ///
+    /// Only controls inside that node are asked, which are the ones drawn
+    /// over it; and the first that takes the wheel keeps it even at the end
+    /// of its range, so a knob at its limit does not start the list
+    /// moving.
+    fn scroll(&mut self, ev: Event, dx: f32, dy: f32, list: &DisplayList) -> Vec<Action> {
+        if self.grab.is_some() || self.pan.as_ref().is_some_and(|p| p.scrolling) {
+            return Vec::new();
+        }
+        let region = region_at(list, ev.pos);
+        let taker = hit_test_all(list, ev.pos)
+            .filter(|h| region.is_none_or(|r| within(list, h.entry, r)))
+            .find(|h| takes_wheel(h.entry));
+        if let Some(hit) = taker {
+            return self.notch(ev, dy, hit.id, hit.entry);
+        }
+        let Some(r) = region else { return Vec::new() };
+        let region = &list.scrolls[r];
+        // A wheel that only turns moves a sideways list too.
+        let notches = match region.axis {
+            ScrollAxis::Vertical => dy,
+            ScrollAxis::Horizontal if dx != 0.0 => dx,
+            ScrollAxis::Horizontal => dy,
+        };
+        let key = region.key;
+        if self.coast.is_some_and(|c| c.key == key) {
+            self.coast = None;
+        }
+        let to = (self.scroll_of(region) - notches * PIXELS_PER_NOTCH).clamp(0.0, region.max().max(0.0));
+        self.set_scroll(key, to);
+        Vec::new()
+    }
+
     /// A wheel notch over an adjustable control.
     ///
     /// Bracketed as its own gesture, so a host records one undoable edit per
     /// notch rather than a stream of ungrouped points.
-    fn scroll(&mut self, ev: Event, _dx: f32, dy: f32, list: &DisplayList) -> Vec<Action> {
-        if self.grab.is_some() {
-            return Vec::new();
-        }
-        let Some(hit) = hit_test(list, ev.pos) else { return Vec::new() };
-        let sem = &hit.entry.semantics;
-        if !sem.actions.contains(Actions::SET_VALUE) {
-            return Vec::new();
-        }
-        let Some(value) = sem.value.as_ref() else { return Vec::new() };
+    fn notch(&mut self, ev: Event, dy: f32, id: Id, entry: &SemanticEntry) -> Vec<Action> {
+        let sem = &entry.semantics;
+        let value = sem.value.as_ref().expect("a control that takes the wheel has a value");
         // Declared, like the travel: a stepped parameter wants a coarser notch
         // than a continuous one, and zero means the control ignores the wheel.
         let notch = sem.control.wheel;
@@ -462,12 +718,45 @@ impl Ui {
         if v == value.normalized {
             return Vec::new();
         }
-        vec![
-            Action::Begin { id: hit.id },
-            Action::SetValue { id: hit.id, normalized: v },
-            Action::End { id: hit.id },
-        ]
+        vec![Action::Begin { id }, Action::SetValue { id, normalized: v }, Action::End { id }]
     }
+}
+
+fn takes_wheel(e: &SemanticEntry) -> bool {
+    e.semantics.actions.contains(Actions::SET_VALUE) && e.semantics.value.is_some() && e.semantics.control.wheel > 0.0
+}
+
+/// The region at `region` if it can scroll, or the nearest one around it
+/// that can.
+fn scrollable(list: &DisplayList, mut region: Option<u32>) -> Option<usize> {
+    while let Some(i) = region {
+        let r = &list.scrolls[i as usize];
+        if r.max() > 0.0 {
+            return Some(i as usize);
+        }
+        region = r.parent;
+    }
+    None
+}
+
+/// The innermost region under `p` that can scroll.
+///
+/// The last drawn that holds it, since one inside another comes after it.
+fn region_at(list: &DisplayList, p: Point) -> Option<usize> {
+    let i = list.scrolls.iter().rposition(|r| r.clip.contains(p))?;
+    scrollable(list, Some(i as u32))
+}
+
+/// Whether `e` is in the content of the region at `region`, however deep.
+fn within(list: &DisplayList, e: &SemanticEntry, region: usize) -> bool {
+    let mut at = e.scroll.map(|s| s.region);
+    while let Some(i) = at {
+        if i as usize == region {
+            return true;
+        }
+        at = list.scrolls[i as usize].parent;
+    }
+    false
 }
 
 /// When a host's application next needs drawing, by its own account.
@@ -1113,5 +1402,154 @@ mod tests {
         let b = a;
         assert_eq!(a, b);
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    }
+
+    const ROW: Id = Id::new("row");
+
+    /// A list 100 tall at the top of the scene, of five buttons 40 tall and
+    /// a knob, so 140 past its box.
+    fn scroller() -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            let style = Style::stack().at(0.0, 0.0).size(100.0, 100.0).scroll(ScrollAxis::Vertical);
+            b.child(Node::new(style), |b| {
+                let mut column = Style::column();
+                column.width = Dim::Pct(1.0);
+                b.child(Node::new(column), |b| {
+                    let mut tall = Style::stack();
+                    tall.height = Dim::Px(40.0);
+                    for i in 0..5 {
+                        b.leaf(
+                            Node::new(tall.clone())
+                                .id(ROW.indexed(i))
+                                .semantics(Semantics::new(Role::Button).actions(Actions::ACTIVATE)),
+                        );
+                    }
+                    b.leaf(
+                        Node::new(tall.clone()).id(KNOB).semantics(
+                            Semantics::new(Role::Knob).value(0.5, "").actions(Actions::ADJUSTABLE).control(Control::KNOB),
+                        ),
+                    );
+                });
+            });
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(400.0, 200.0), &mut m);
+        display::flatten(tree, &l)
+    }
+
+    /// How far the list is scrolled, by where its first row is drawn.
+    fn scrolled_by(ui: &Ui, l: &DisplayList) -> f32 {
+        let shown = ui.scrolled(l);
+        -shown.semantics.iter().find(|e| e.id == Some(ROW.indexed(0))).unwrap().rect.y
+    }
+
+    fn p(x: f32, y: f32) -> Point {
+        Point::new(x, y)
+    }
+
+    #[test]
+    fn a_drag_on_a_button_in_a_list_scrolls_it_and_does_not_click() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        let mut out = ui.event(Event::down(p(50.0, 50.0), 0.0), &l);
+        assert_eq!(ui.pressed(), Some(ROW.indexed(1)), "pressed, until it is known not to be a click");
+        out.extend(ui.event(Event::moved(p(50.0, 20.0), 0.2), &l));
+        assert_eq!(ui.pressed(), None);
+        out.extend(ui.event(Event::up(p(50.0, 20.0), 0.5), &l));
+        assert_eq!(out, vec![]);
+        assert_eq!(scrolled_by(&ui, &l), 22.0, "as far as the finger went past the slop");
+        assert!(!ui.coasting(), "held still before it was let go");
+    }
+
+    #[test]
+    fn a_tap_on_a_button_in_a_list_still_clicks() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        let mut out = ui.event(Event::down(p(50.0, 50.0), 0.0), &l);
+        out.extend(ui.event(Event::moved(p(50.0, 47.0), 0.05), &l));
+        out.extend(ui.event(Event::up(p(50.0, 47.0), 0.1), &l));
+        assert_eq!(out, vec![Action::Activate { id: ROW.indexed(1) }]);
+        assert_eq!(scrolled_by(&ui, &l), 0.0);
+    }
+
+    #[test]
+    fn what_is_hit_is_where_the_list_is_scrolled_to() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        ui.event(Event::scroll(p(50.0, 50.0), 0.0, -2.0, 0.0), &l);
+        assert_eq!(scrolled_by(&ui, &l), 100.0);
+        let mut out = ui.event(Event::down(p(50.0, 10.0), 1.0), &l);
+        out.extend(ui.event(Event::up(p(50.0, 10.0), 1.1), &l));
+        assert_eq!(out, vec![Action::Activate { id: ROW.indexed(2) }]);
+    }
+
+    #[test]
+    fn a_control_with_a_travel_in_a_list_is_dragged_and_not_the_list() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        ui.event(Event::scroll(p(50.0, 50.0), 0.0, -3.0, 0.0), &l);
+        let before = ui.scroll_moves();
+        // The knob is now from 60 to 100.
+        let out = drag(&mut ui, &l, p(50.0, 80.0), p(50.0, 40.0));
+        assert_eq!(out.first(), Some(&Action::Begin { id: KNOB }));
+        assert_eq!(value_of(&out), Some(0.7));
+        assert_eq!(ui.scroll_moves(), before);
+    }
+
+    #[test]
+    fn a_scroll_let_go_while_moving_coasts_and_a_press_stops_it() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        ui.event(Event::down(p(50.0, 90.0), 0.0), &l);
+        for i in 1..=4 {
+            ui.event(Event::moved(p(50.0, 90.0 - 10.0 * i as f32), 0.01 * f64::from(i)), &l);
+        }
+        let out = ui.event(Event::up(p(50.0, 50.0), 0.04), &l);
+        assert_eq!(out, vec![]);
+        assert!(ui.coasting());
+        let let_go = scrolled_by(&ui, &l);
+        ui.advance(0.1);
+        let later = scrolled_by(&ui, &l);
+        assert!(later > let_go, "{later} after {let_go}");
+
+        let out = ui.event(Event::down(p(50.0, 50.0), 0.15), &l);
+        assert!(!ui.coasting());
+        let caught = scrolled_by(&ui, &l);
+        assert!(caught > later);
+        let mut out = out;
+        out.extend(ui.event(Event::up(p(50.0, 50.0), 0.2), &l));
+        assert_eq!(out, vec![], "the press that caught it is not a click");
+        ui.advance(1.0);
+        assert_eq!(scrolled_by(&ui, &l), caught);
+    }
+
+    #[test]
+    fn a_coast_stops_at_the_end() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        ui.event(Event::down(p(50.0, 90.0), 0.0), &l);
+        ui.event(Event::moved(p(50.0, 50.0), 0.01), &l);
+        ui.event(Event::moved(p(50.0, 10.0), 0.02), &l);
+        ui.event(Event::up(p(50.0, 10.0), 0.02), &l);
+        assert!(ui.coasting());
+        ui.advance(0.5);
+        assert_eq!(scrolled_by(&ui, &l), 140.0);
+        assert!(!ui.coasting());
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_list_unless_a_control_in_it_takes_the_wheel() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        assert_eq!(ui.event(Event::scroll(p(50.0, 10.0), 0.0, -1.0, 0.0), &l), vec![]);
+        assert_eq!(scrolled_by(&ui, &l), PIXELS_PER_NOTCH);
+        let out = ui.event(Event::scroll(p(50.0, 10.0), 0.0, 4.0, 0.0), &l);
+        assert_eq!((out, scrolled_by(&ui, &l)), (vec![], 0.0), "and not back past the start");
+
+        ui.event(Event::scroll(p(50.0, 50.0), 0.0, -3.0, 0.0), &l);
+        let out = ui.event(Event::scroll(p(50.0, 80.0), 0.0, 1.0, 0.0), &l);
+        assert_eq!(out[1], Action::SetValue { id: KNOB, normalized: 0.51 });
+        assert_eq!(scrolled_by(&ui, &l), 140.0);
     }
 }

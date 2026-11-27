@@ -122,6 +122,9 @@ impl DisplayList {
     /// gradient angles. None of them is a length. Emission in particular is a
     /// multiple of diffuse white, so a zoomed UI glows exactly as much as an
     /// unzoomed one.
+    ///
+    /// Only the commands move. The semantics and the scroll regions stay in
+    /// the list's own space, which is where the router reads them.
     pub fn fitted(&self, fit: Fit) -> DisplayList {
         if fit.is_identity() {
             return self.clone();
@@ -180,7 +183,7 @@ impl DisplayList {
                     scale_physical(physical, s);
                 }
                 Cmd::PushClip(rect) => *rect = fit.rect(*rect),
-                Cmd::PopClip => {}
+                Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => {}
             }
         }
         out

@@ -122,6 +122,7 @@ props! {
     ShadowStrength = "shadow_strength",
     Sheen = "sheen",
     SheenRoughness = "sheen_roughness",
+    Scroll = "scroll",
     Seed = "seed",
     Shrink = "shrink",
     Size = "size",
@@ -338,6 +339,7 @@ const fn element(
 
 pub const ALIGNS: &[&str] = &["stretch", "start", "center", "end"];
 pub const DIRECTIONS: &[&str] = &["row", "column"];
+pub const SCROLLS: &[&str] = &["none", "vertical", "horizontal"];
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between"];
 pub const TEXT_ALIGNS: &[&str] = &["left", "center", "right"];
 pub const VALIGNS: &[&str] = &["top", "center", "bottom"];
@@ -464,10 +466,12 @@ pub fn places(name: &str) -> bool {
 /// A box assembled into a control by hand is a button when it carries a
 /// payload, exactly as the `button` widget is: `value` is what an activation
 /// writes to the bound slot, and `alt_value` what a right click writes.
+/// `scroll` is the axis its content scrolls along, if it does.
 const BOX: &[PropSpec] = &[
     prop(Prop::Value, Want::Payload, Default_::None),
     prop(Prop::AltValue, Want::Payload, Default_::None),
     prop(Prop::Carve, Want::Carve, Default_::None),
+    prop(Prop::Scroll, Want::OneOf(SCROLLS), Default_::Name("none")),
 ];
 
 /// What a row or a column has beyond a box: which way it runs, when that is
@@ -476,6 +480,7 @@ const LINE: &[PropSpec] = &[
     prop(Prop::Value, Want::Payload, Default_::None),
     prop(Prop::AltValue, Want::Payload, Default_::None),
     prop(Prop::Carve, Want::Carve, Default_::None),
+    prop(Prop::Scroll, Want::OneOf(SCROLLS), Default_::Name("none")),
     prop(Prop::Direction, Want::OneOf(DIRECTIONS), Default_::Layout),
 ];
 

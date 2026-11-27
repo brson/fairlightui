@@ -449,7 +449,7 @@ fn depth_at(cmds: &[Cmd], at: usize) -> usize {
 fn rect_of(cmd: &mut Cmd) -> Option<&mut Rect> {
     match cmd {
         Cmd::Rect { rect, .. } | Cmd::Text { rect, .. } | Cmd::Path { rect, .. } | Cmd::Columns { rect, .. } => Some(rect),
-        Cmd::PushClip(_) | Cmd::PopClip => None,
+        Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
     }
 }
 
@@ -459,7 +459,7 @@ fn physical_of(cmd: &mut Cmd) -> Option<&mut crate::display::Physical> {
         | Cmd::Text { physical, .. }
         | Cmd::Path { physical, .. }
         | Cmd::Columns { physical, .. } => Some(physical),
-        Cmd::PushClip(_) | Cmd::PopClip => None,
+        Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
     }
 }
 
@@ -488,7 +488,7 @@ fn for_each_paint(cmd: &mut Cmd, f: &mut impl FnMut(&mut Color)) {
                 brush(&mut s.finish.albedo);
             }
         }
-        Cmd::PushClip(_) | Cmd::PopClip => {}
+        Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => {}
     }
 }
 
@@ -501,6 +501,8 @@ fn kind(cmd: &Cmd) -> u8 {
         Cmd::Columns { .. } => 3,
         Cmd::PushClip(_) => 4,
         Cmd::PopClip => 5,
+        Cmd::Scroll(_) => 6,
+        Cmd::EndScroll => 7,
     }
 }
 
@@ -563,7 +565,7 @@ fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(&mut f32)) {
                 surface(&mut s.finish, f);
             }
         }
-        Cmd::PushClip(_) | Cmd::PopClip => {}
+        Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => {}
     }
 }
 

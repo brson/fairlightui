@@ -2,12 +2,12 @@
 //
 // It fills the window, `fill`, so it is laid out in whatever the phone has
 // rather than letterboxed: `size` is a phone's in dp, 412x916, and is what it
-// is where there is no window, as for a PNG. Upright it is one column; on its
-// side, `window.w .> window.h`, the controls and the list are side by side:
-// the box holding them turns, `direction`, and each half takes an even share
-// of the line, `basis = 0px`. Everything is sized for a finger: targets 48px
-// and up, type 12px and up. uilib's controls are a desktop's, 28px buttons
-// and 7px labels, so the controls here are written out.
+// is where there is no window, as for a PNG. Upright the controls are above
+// the list; on its side, `window.w .> window.h`, they are side by side: the
+// box holding them turns, `direction`, and each half takes an even share of
+// the line, `basis = 0px`, either way. Everything is sized for a finger:
+// targets 48px and up, type 12px and up. uilib's controls are a desktop's,
+// 28px buttons and 7px labels, so the controls here are written out.
 //
 // Each section is a feature the host is missing, and is what to look at while
 // adding it:
@@ -18,10 +18,9 @@
 // - TAP is what works now, one finger at a time: a tab row and a counter.
 // - TWO FINGERS is a pair of faders. The toolkit has one pointer, so only the
 //   first finger down moves one; with more, both move at once.
-// - SCROLL is a list taller than its box. The toolkit does not scroll, so
-//   this one rides a slot whose travel is the overflow, which has to be a
-//   number: so the box shows a whole number of rows, and the faders take
-//   what is left. A real scroll replaces it.
+// - SCROLL is a list taller than its box, of rows to pick. A finger that
+//   moves along it scrolls it, and one that does not picks a row; let go
+//   while moving, it coasts.
 // - HDR is emission from one to eight times diffuse white. In SDR the
 //   brighter ones clip alike; with headroom they part.
 
@@ -29,7 +28,7 @@ model {
   tab = 0
   taps = 0
   faders = [0.7, 0.3]
-  scroll = 0
+  picked = 0
 }
 
 palette {
@@ -45,13 +44,7 @@ let glow = [1, 2, 4, 8]
 
 let wide = window.w .> window.h
 let band = if wide { 24px } else { 40px }
-
-// The list: rows of a finger's height, as many shown as the shape has room
-// for, and the rest scrolled to.
 let rows = 20
-let row_h = 48px
-let list_h = row_h * if wide { 4 } else { 6 }
-let overflow = row_h * rows - list_h
 
 scene {
   size = (412px, 916px)
@@ -143,27 +136,28 @@ scene {
         }
       }
 
-      // What is looked at: half the line on its side, and what it holds
-      // upright.
+      // What is looked at.
       column {
-        grow = if wide { 1 } else { 0 }; basis = 0px; gap = 10px
+        grow = 1; basis = 0px; gap = 10px
 
         text { content = "SCROLL"; size = caption; weight = 700; tracking = 1px }
         stack {
-          h = list_h; radius = 8px; clip
+          grow = 1; radius = 8px; scroll = vertical
           finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
-          id = list; bind = model.scroll; role = scroll_area; label = "LIST"
-          travel = vertical(overflow); wheel = 0.05
 
           column {
-            at = (0px, -model.scroll * overflow); w = 100pct
+            w = 100pct
             for i in 0 .. rows {
+              let name = "ROW {fixed(i + 1, 0)}"
+              let picked = model.picked == i
+              let even = floor(i / 2) * 2 == i
               stack {
-                h = row_h
-                finish = if floor(i / 2) * 2 == i { theme.bg_inset } else { theme.bg_panel }
+                id = row[i]; bind = model.picked; value = i; role = button; label = name
+                h = target
+                finish = if picked { theme.accent * 0.35 } else { if even { theme.bg_inset } else { theme.bg_panel } }
                 text {
-                  pin = (16px, 0px); valign = center
-                  content = "ROW {fixed(i + 1, 0)}"; size = label
+                  pin = (16px, 0px); valign = center; content = name; size = label
+                  finish = if picked { theme.text_on_lit } else { theme.text_label }
                 }
               }
             }

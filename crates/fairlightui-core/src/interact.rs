@@ -44,7 +44,8 @@ pub enum EventKind {
     PointerMove,
     PointerUp(Button),
     /// A wheel or touchpad scroll, in notches of a wheel, positive away from
-    /// the user. A host given pixels divides by [`PIXELS_PER_NOTCH`].
+    /// the user and to the left: what is scrolled moves down and right, as
+    /// winit has it. A host given pixels divides by [`PIXELS_PER_NOTCH`].
     Scroll { dx: f32, dy: f32 },
     /// The pointer left the surface, which cancels anything in progress.
     PointerLeave,

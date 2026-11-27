@@ -31,16 +31,17 @@
 //! the deliberate line: how bright a display goes is a property of the
 //! display, and whether surfaces are lit is a property of the design.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::color::{Brush, Color};
 use crate::finish::Finish;
-use crate::geom::{Corners, Rect, Size};
+use crate::geom::{Corners, Point, Rect, Size};
 use crate::layout::Layout;
 use crate::motion::{Appear, Entry, Motion};
-use crate::node::{Border, Column, Id, Key, Node, NodeId, Paint, PathCmd, Stroke, Tree};
+use crate::node::{Border, Column, Id, Key, Node, NodeId, Paint, PathCmd, ScrollAxis, Stroke, Tree};
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
 use crate::relief::{Axis, Carve, Edge, Measure, Profile, Relief};
@@ -195,6 +196,13 @@ pub enum Cmd {
     },
     PushClip(Rect),
     PopClip,
+    /// The commands up to the matching [`Cmd::EndScroll`] are the content
+    /// of the [`ScrollRegion`] at this index in [`DisplayList::scrolls`].
+    ///
+    /// As built, the content is where it is at no scroll, and a renderer
+    /// draws it so; [`DisplayList::scrolled`] moves it.
+    Scroll(u32),
+    EndScroll,
 }
 
 impl Cmd {
@@ -205,7 +213,7 @@ impl Cmd {
             | Cmd::Text { rect, .. }
             | Cmd::Path { rect, .. }
             | Cmd::Columns { rect, .. } => Some(*rect),
-            Cmd::PushClip(_) | Cmd::PopClip => None,
+            Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
         }
     }
 
@@ -215,7 +223,7 @@ impl Cmd {
             | Cmd::Text { id, .. }
             | Cmd::Path { id, .. }
             | Cmd::Columns { id, .. } => *id,
-            Cmd::PushClip(_) | Cmd::PopClip => None,
+            Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
         }
     }
 
@@ -226,7 +234,7 @@ impl Cmd {
             | Cmd::Text { motion, .. }
             | Cmd::Path { motion, .. }
             | Cmd::Columns { motion, .. } => Some(*motion),
-            Cmd::PushClip(_) | Cmd::PopClip => None,
+            Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
         }
     }
 
@@ -237,7 +245,7 @@ impl Cmd {
             | Cmd::Text { entry, .. }
             | Cmd::Path { entry, .. }
             | Cmd::Columns { entry, .. } => Some(*entry),
-            Cmd::PushClip(_) | Cmd::PopClip => None,
+            Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
         }
     }
 
@@ -248,7 +256,7 @@ impl Cmd {
             | Cmd::Text { key, .. }
             | Cmd::Path { key, .. }
             | Cmd::Columns { key, .. } => Some(*key),
-            Cmd::PushClip(_) | Cmd::PopClip => None,
+            Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
         }
     }
 
@@ -264,7 +272,7 @@ impl Cmd {
             Cmd::Rect { finish, border, .. } => (Some(*finish), border.map(|b| b.finish)),
             Cmd::Text { finish, .. } | Cmd::Columns { finish, .. } => (Some(*finish), None),
             Cmd::Path { fill, stroke, .. } => (*fill, stroke.map(|s| s.finish)),
-            Cmd::PushClip(_) | Cmd::PopClip => (None, None),
+            Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => (None, None),
         };
         pair.0.into_iter().chain(pair.1)
     }
@@ -278,7 +286,7 @@ impl Cmd {
             | Cmd::Text { physical, .. }
             | Cmd::Path { physical, .. }
             | Cmd::Columns { physical, .. } => Some(*physical),
-            Cmd::PushClip(_) | Cmd::PopClip => None,
+            Cmd::PushClip(_) | Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => None,
         }
     }
 }
@@ -374,6 +382,63 @@ pub struct SemanticEntry {
     pub clip: Rect,
     pub id: Option<Id>,
     pub semantics: Semantics,
+    /// The innermost scrolled node this entry is in, if any.
+    pub scroll: Option<InScroll>,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// Where a [`SemanticEntry`] is in the content of a [`ScrollRegion`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct InScroll {
+    /// The region's index in [`DisplayList::scrolls`].
+    pub region: u32,
+    /// The clip in force inside the region's content, which moves with it.
+    pub clip: Rect,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// A node whose content scrolls.
+///
+/// Everything here is as built, where the content is at no scroll, except
+/// in a list [`scrolled`](DisplayList::scrolled), where `rect` and `clip`
+/// are where the region is drawn.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ScrollRegion {
+    /// Which node, from frame to frame, which is what a scroll is kept by.
+    pub key: Key,
+    pub axis: ScrollAxis,
+    /// The node's box.
+    pub rect: Rect,
+    /// The clip in force inside the box: the box and every clip around it.
+    pub clip: Rect,
+    /// The same, counting only the clips inside the region this one is in,
+    /// which move with that region's content.
+    pub inner: Rect,
+    /// How big the content is, from the box's origin. See
+    /// [`Layout::extent`].
+    pub extent: Size,
+    /// The region this one is in, by index, which always comes before it.
+    pub parent: Option<u32>,
+}
+
+impl ScrollRegion {
+    /// How far the content can scroll: the extent past the box.
+    pub fn max(&self) -> f32 {
+        match self.axis {
+            ScrollAxis::Vertical => self.extent.h - self.rect.h,
+            ScrollAxis::Horizontal => self.extent.w - self.rect.w,
+        }
+    }
+
+    /// The displacement of the content at `offset`, which is up or left.
+    fn shift(&self, offset: f32) -> Point {
+        match self.axis {
+            ScrollAxis::Vertical => Point::new(0.0, -offset),
+            ScrollAxis::Horizontal => Point::new(-offset, 0.0),
+        }
+    }
 }
 
 impl SemanticEntry {
@@ -390,6 +455,8 @@ impl SemanticEntry {
 pub struct DisplayList {
     pub cmds: Vec<Cmd>,
     pub semantics: Vec<SemanticEntry>,
+    /// Every scrolled node, outermost first; see [`Cmd::Scroll`].
+    pub scrolls: Vec<ScrollRegion>,
     pub viewport: Size,
     /// Device pixels per logical pixel: how much [`DisplayList::fitted`] has
     /// scaled every length in the list. 1 for a list as built.
@@ -402,7 +469,7 @@ pub struct DisplayList {
 
 impl Default for DisplayList {
     fn default() -> Self {
-        DisplayList { cmds: Vec::new(), semantics: Vec::new(), viewport: Size::default(), scale: 1.0 }
+        DisplayList { cmds: Vec::new(), semantics: Vec::new(), scrolls: Vec::new(), viewport: Size::default(), scale: 1.0 }
     }
 }
 
@@ -418,6 +485,64 @@ impl DisplayList {
     pub fn clear(&mut self) {
         self.cmds.clear();
         self.semantics.clear();
+        self.scrolls.clear();
+    }
+
+    /// This list with each scrolled node's content moved by `offset`, which
+    /// says how far for each, clamped to between none and the region's
+    /// [`max`](ScrollRegion::max).
+    ///
+    /// For drawing and for hitting what is drawn. The commands, the
+    /// semantics and the regions themselves are moved, and the clips with
+    /// them, so a control scrolled out of its box cannot be hit. The
+    /// markers stay, so a renderer can ignore them; scrolling the result
+    /// again would move everything twice.
+    pub fn scrolled(&self, offset: impl Fn(&ScrollRegion) -> f32) -> Cow<'_, DisplayList> {
+        let offsets: Vec<f32> = self.scrolls.iter().map(|r| offset(r).clamp(0.0, r.max().max(0.0))).collect();
+        if offsets.iter().all(|&o| o == 0.0) {
+            return Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        // How far each region's content moves, its own scroll and every one
+        // around it, and where its box clips once those around it moved.
+        let mut moved: Vec<Point> = Vec::with_capacity(self.scrolls.len());
+        for (i, r) in self.scrolls.iter().enumerate() {
+            let (around, clip) = match r.parent {
+                Some(p) => {
+                    let (m, c) = (moved[p as usize], out.scrolls[p as usize].clip);
+                    (m, r.inner.translate(m.x, m.y).intersect(&c))
+                }
+                None => (Point::new(0.0, 0.0), r.clip),
+            };
+            let own = r.shift(offsets[i]);
+            moved.push(Point::new(around.x + own.x, around.y + own.y));
+            let region = &mut out.scrolls[i];
+            region.rect = r.rect.translate(around.x, around.y);
+            region.clip = clip;
+        }
+        let mut within: Vec<u32> = Vec::new();
+        for cmd in &mut out.cmds {
+            match cmd {
+                Cmd::Scroll(i) => within.push(*i),
+                Cmd::EndScroll => {
+                    within.pop();
+                }
+                _ => {
+                    if let Some(&i) = within.last() {
+                        let m = moved[i as usize];
+                        translate(cmd, m.x, m.y);
+                    }
+                }
+            }
+        }
+        for e in &mut out.semantics {
+            if let Some(s) = e.scroll {
+                let m = moved[s.region as usize];
+                e.rect = e.rect.translate(m.x, m.y);
+                e.clip = s.clip.translate(m.x, m.y).intersect(&out.scrolls[s.region as usize].clip);
+            }
+        }
+        Cow::Owned(out)
     }
 
     /// The union of every command's rectangle.
@@ -435,7 +560,7 @@ impl DisplayList {
         let _ = writeln!(s, "viewport {}x{}", f(self.viewport.w), f(self.viewport.h));
         let mut depth = 0usize;
         for cmd in &self.cmds {
-            if matches!(cmd, Cmd::PopClip) {
+            if matches!(cmd, Cmd::PopClip | Cmd::EndScroll) {
                 depth = depth.saturating_sub(1);
             }
             let pad = "  ".repeat(depth);
@@ -446,6 +571,18 @@ impl DisplayList {
                 }
                 Cmd::PopClip => {
                     let _ = writeln!(s, "{pad}end-clip");
+                }
+                Cmd::Scroll(i) => {
+                    let r = &self.scrolls[*i as usize];
+                    let axis = match r.axis {
+                        ScrollAxis::Vertical => "vertical",
+                        ScrollAxis::Horizontal => "horizontal",
+                    };
+                    let _ = writeln!(s, "{pad}scroll {axis} {}x{}", f(r.extent.w), f(r.extent.h));
+                    depth += 1;
+                }
+                Cmd::EndScroll => {
+                    let _ = writeln!(s, "{pad}end-scroll");
                 }
                 Cmd::Rect { rect, radius, finish, border, physical, cuts, id, motion, .. } => {
                     let _ = write!(s, "{pad}rect {} {}", rect_str(rect), finish_str(finish));
@@ -663,6 +800,22 @@ fn tail_str(id: &Option<Id>, motion: &Motion) -> String {
     s
 }
 
+/// Move a command by `(dx, dy)`.
+fn translate(cmd: &mut Cmd, dx: f32, dy: f32) {
+    match cmd {
+        Cmd::Rect { rect, cuts, .. } => {
+            *rect = rect.translate(dx, dy);
+            if !cuts.is_empty() {
+                *cuts = cuts.iter().map(|c| Cut { rect: c.rect.translate(dx, dy), ..*c }).collect();
+            }
+        }
+        Cmd::Text { rect, .. } | Cmd::Path { rect, .. } | Cmd::Columns { rect, .. } | Cmd::PushClip(rect) => {
+            *rect = rect.translate(dx, dy);
+        }
+        Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => {}
+    }
+}
+
 /// Flatten a laid-out tree into a display list.
 pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
     let mut out = DisplayList { viewport: layout.viewport(), ..Default::default() };
@@ -671,7 +824,8 @@ pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
         let root_from =
             From { elevation: Relief::FLAT.elevation, dim: Relief::FLAT.dim, motion: Motion::Still, entry: Entry::None };
         let carvers = carvers(tree);
-        emit(tree, layout, &carvers, root, root_from, clip, &mut out);
+        let clips = Clips { clip, inner: clip, region: None };
+        emit(tree, layout, &carvers, root, root_from, clips, &mut out);
     }
     out
 }
@@ -710,6 +864,18 @@ fn cut_of(tree: &Tree, layout: &Layout, carvers: &HashMap<Id, NodeId>, carve: &C
     }
 }
 
+/// The clips in force where a node is emitted.
+#[derive(Clone, Copy)]
+struct Clips {
+    /// Every clip around it, as built.
+    clip: Rect,
+    /// Only those inside the innermost scrolled node around it, which is
+    /// what culls: what is outside its box is still drawn, since a scroll
+    /// may bring it in.
+    inner: Rect,
+    region: Option<u32>,
+}
+
 /// What a node takes from its parent.
 #[derive(Clone, Copy)]
 struct From {
@@ -725,7 +891,7 @@ fn emit(
     carvers: &HashMap<Id, NodeId>,
     id: NodeId,
     parent: From,
-    clip: Rect,
+    clips: Clips,
     out: &mut DisplayList,
 ) {
     let node = tree.node(id);
@@ -759,7 +925,7 @@ fn emit(
         Some(Appear::Grow) => Entry::Grow(rect.center()),
     };
 
-    if !clip.intersect(&rect).is_empty() || rect.is_empty() {
+    if !clips.inner.intersect(&rect).is_empty() || rect.is_empty() {
         let cuts: Arc<[Cut]> = node.carve.iter().map(|c| cut_of(tree, layout, carvers, c)).collect();
         emit_paint(node, rect, physical, cuts, motion, entry, out);
     }
@@ -767,25 +933,48 @@ fn emit(
     if node.semantics != Semantics::NONE {
         out.semantics.push(SemanticEntry {
             rect,
-            clip,
+            clip: clips.clip,
             id: node.id,
             semantics: node.semantics.clone(),
+            scroll: clips.region.map(|region| InScroll { region, clip: clips.inner }),
         });
     }
 
-    let child_clip = if node.style.clip {
+    // A scrolled node clips, whether or not it says so: what it scrolls
+    // into view comes from outside its box.
+    let clipped = node.style.clip || node.style.scroll.is_some();
+    let mut child = clips;
+    if clipped {
         out.cmds.push(Cmd::PushClip(rect));
-        clip.intersect(&rect)
-    } else {
-        clip
-    };
-
-    for child in tree.children(id) {
-        let from = From { elevation: physical.elevation, dim: physical.dim, motion, entry };
-        emit(tree, layout, carvers, child, from, child_clip, out);
+        child.clip = clips.clip.intersect(&rect);
+        child.inner = clips.inner.intersect(&rect);
+    }
+    if let Some(axis) = node.style.scroll {
+        let extent = layout.extent(id);
+        let index = out.scrolls.len() as u32;
+        out.scrolls.push(ScrollRegion {
+            key: node.key.expect("a flattened node was built, and building keys it"),
+            axis,
+            rect,
+            clip: child.clip,
+            inner: child.inner,
+            extent,
+            parent: clips.region,
+        });
+        out.cmds.push(Cmd::Scroll(index));
+        child.inner = Rect::new(rect.x, rect.y, extent.w, extent.h);
+        child.region = Some(index);
     }
 
-    if node.style.clip {
+    for c in tree.children(id) {
+        let from = From { elevation: physical.elevation, dim: physical.dim, motion, entry };
+        emit(tree, layout, carvers, c, from, child, out);
+    }
+
+    if node.style.scroll.is_some() {
+        out.cmds.push(Cmd::EndScroll);
+    }
+    if clipped {
         out.cmds.push(Cmd::PopClip);
     }
 }
@@ -1481,5 +1670,130 @@ mod tests {
         assert!(snap.contains("border=1.00/#4a4a4a\n"), "{snap}");
         // And the stroke carries the light its node does not.
         assert!(snap.contains("stroke=1.50/#aaaaaa emit=(0.16 1.09 1.86)"), "{snap}");
+    }
+
+    const ROW: Id = Id::new("row");
+
+    fn row(h: f32, i: usize) -> Node {
+        let mut style = Style::stack();
+        style.height = crate::node::Dim::Px(h);
+        Node::fill(style, Color::WHITE)
+            .id(ROW.indexed(i))
+            .semantics(Semantics::new(Role::Button).actions(Actions::ACTIVATE))
+    }
+
+    /// `n` rows `h` tall, in a column as wide as what holds it.
+    fn rows(b: &mut Builder, n: usize, h: f32) {
+        let mut column = Style::column();
+        column.width = crate::node::Dim::Pct(1.0);
+        b.child(Node::new(column), |b| {
+            for i in 0..n {
+                b.leaf(row(h, i));
+            }
+        });
+    }
+
+    /// Five rows of 20 in a box 50 tall at the top of the scene.
+    fn list() -> DisplayList {
+        run(
+            |b| {
+                let style = Style::stack().at(0.0, 0.0).size(100.0, 50.0).scroll(ScrollAxis::Vertical);
+                b.child(Node::fill(style, Color::BLACK), |b| rows(b, 5, 20.0));
+            },
+            Node::new(Style::stack().fill()),
+            100.0,
+            100.0,
+        )
+    }
+
+    fn hit(list: &DisplayList, y: f32) -> Option<Id> {
+        crate::hit::hit_test(list, Point::new(50.0, y)).map(|h| h.id)
+    }
+
+    #[test]
+    fn a_scrolled_node_keeps_its_size_and_draws_all_its_content() {
+        let dl = list();
+        let [r] = dl.scrolls.as_slice() else { panic!("one region: {:?}", dl.scrolls) };
+        assert_eq!(r.rect, Rect::new(0.0, 0.0, 100.0, 50.0));
+        assert_eq!(r.extent, Size::new(100.0, 100.0));
+        assert_eq!(r.max(), 50.0);
+        let drawn = dl.cmds.iter().filter(|c| c.id().is_some_and(|id| (0..5).any(|i| id == ROW.indexed(i)))).count();
+        assert_eq!(drawn, 5, "what is out of the box is drawn, since a scroll may bring it in");
+        let snap = dl.snapshot();
+        assert!(snap.contains("scroll vertical 100.00x100.00"), "{snap}");
+    }
+
+    #[test]
+    fn in_a_line_a_scrolled_node_does_not_grow_to_its_content() {
+        let dl = run(
+            |b| {
+                let style = Style::column().grow(1.0).scroll(ScrollAxis::Vertical);
+                b.child(Node::new(style), |b| {
+                    for i in 0..5 {
+                        b.leaf(row(40.0, i));
+                    }
+                });
+            },
+            Node::new(Style::column().fill()),
+            100.0,
+            100.0,
+        );
+        assert_eq!(dl.scrolls[0].rect.h, 100.0);
+        assert_eq!(dl.scrolls[0].extent.h, 200.0);
+    }
+
+    #[test]
+    fn scrolling_moves_the_content_and_what_can_be_hit() {
+        let dl = list();
+        assert_eq!(hit(&dl, 5.0), Some(ROW.indexed(0)));
+        assert_eq!(hit(&dl, 70.0), None, "below the box, where the fourth row is clipped");
+
+        let moved = dl.scrolled(|_| 30.0);
+        assert_eq!(hit(&moved, 5.0), Some(ROW.indexed(1)));
+        assert_eq!(hit(&moved, 45.0), Some(ROW.indexed(3)));
+        let row0 = moved.cmds.iter().find(|c| c.id() == Some(ROW.indexed(0))).unwrap();
+        assert_eq!(row0.rect(), Some(Rect::new(0.0, -30.0, 100.0, 20.0)));
+        let the_box = moved.cmds.iter().find_map(|c| match c {
+            Cmd::Rect { rect, id: None, .. } => Some(*rect),
+            _ => None,
+        });
+        assert_eq!(the_box, Some(Rect::new(0.0, 0.0, 100.0, 50.0)), "the box stays");
+
+        let far = dl.scrolled(|_| 1000.0);
+        assert_eq!(hit(&far, 45.0), Some(ROW.indexed(4)), "as far as the content goes, and no further");
+        assert!(matches!(dl.scrolled(|_| -10.0), Cow::Borrowed(_)), "and not back past the start");
+    }
+
+    #[test]
+    fn a_region_inside_another_moves_with_it_and_is_clipped_by_both() {
+        let spacer = |h: f32| {
+            let mut s = Style::stack();
+            s.height = crate::node::Dim::Px(h);
+            Node::new(s)
+        };
+        let dl = run(
+            |b| {
+                let outer = Style::column().at(0.0, 0.0).size(100.0, 100.0).scroll(ScrollAxis::Vertical);
+                b.child(Node::new(outer), |b| {
+                    b.leaf(spacer(50.0));
+                    let mut inner = Style::stack().scroll(ScrollAxis::Vertical);
+                    inner.height = crate::node::Dim::Px(50.0);
+                    b.child(Node::new(inner), |b| rows(b, 5, 20.0));
+                    b.leaf(spacer(100.0));
+                });
+            },
+            Node::new(Style::stack().fill()),
+            100.0,
+            100.0,
+        );
+        assert_eq!(dl.scrolls.len(), 2);
+        assert_eq!(dl.scrolls[1].parent, Some(0));
+        let moved = dl.scrolled(|r| if r.parent.is_none() { 20.0 } else { 40.0 });
+        // The inner box is drawn from 30 to 80, and its rows 60 up from
+        // where they were built: the third is at 30.
+        assert_eq!(moved.scrolls[1].rect, Rect::new(0.0, 30.0, 100.0, 50.0));
+        assert_eq!(hit(&moved, 35.0), Some(ROW.indexed(2)));
+        assert_eq!(hit(&moved, 20.0), None, "the second, above the inner box");
+        assert_eq!(hit(&moved, 75.0), Some(ROW.indexed(4)));
     }
 }
