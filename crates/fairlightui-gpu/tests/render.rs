@@ -46,8 +46,26 @@ fn renderer() -> Option<Renderer> {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();
         let adapter = fairlightui_gpu::best_adapter(&instance, None).await?;
+        let flags = adapter.get_downlevel_capabilities().flags;
+        VIEW_FORMATS.set(flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS)).expect("one renderer");
         Renderer::with_adapter(&adapter).await.ok()
     })
+}
+
+/// Whether the shared renderer's adapter can view a texture in a format other
+/// than its own, which drawing as a surface without an sRGB format does.
+///
+/// Not every one can: OpenGL through Mesa's d3d12 on WSL, for one.
+static VIEW_FORMATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Skip the rest of a test, saying so, where the adapter has no view formats.
+macro_rules! needs_view_formats {
+    () => {
+        if !VIEW_FORMATS.get().copied().expect("the renderer is made first") {
+            eprintln!("no view formats on this adapter; skipping");
+            return;
+        }
+    };
 }
 
 /// One device for the whole suite, built on first use.
@@ -361,6 +379,7 @@ fn a_float_surface_carries_the_same_picture_as_an_srgb_one() {
 #[test]
 fn a_canvas_drawn_through_an_srgb_view_matches_an_srgb_surface() {
     gpu_test!(r, {
+        needs_view_formats!();
         for hex in [0x4fc3f7u32, 0x101014, 0xc0c0c0] {
             let scene = one_rect(Color::hex(hex), Relief::FLAT);
             let srgb = shot(&mut r, &scene, OutputTransform::Sdr).pixel(W / 2, H / 2);
@@ -456,6 +475,7 @@ fn through_view(r: &mut Renderer, list: &DisplayList, format: wgpu::TextureForma
 #[test]
 fn an_eight_bit_screen_is_dithered_and_an_image_is_not() {
     gpu_test!(r, {
+        needs_view_formats!();
         let encode = |l: f32| {
             let e = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
             e * 255.0
