@@ -1,36 +1,79 @@
 // Grays and hues, for choosing the colours a theme is made from.
 //
-// Every patch is a flat square of paint on black, read from `colors` below,
-// so a value is changed in one place and seen here.
+// Every patch is a flat square of paint, read from `colors` below, so a value
+// is changed in one place and seen here. The sheet is drawn three times, left
+// to right: the static colours on black, then dark mode and light mode, each
+// on its own `gray1`.
 //
-// The grays are eight even steps of lightness, L*, between black and the
-// lightest paint there is: an albedo of 0.9 linear, #f3f3f3, at L* 96. Black
-// and that ceiling are the ends and are not among them. The hues are held
-// under the same ceiling, each channel #f3 or less, and white is the ceiling
-// itself.
+// The static grays are eight even steps of lightness, L*, between black and
+// the lightest paint there is: an albedo of 0.9 linear, #f3f3f3, at L* 96.
+// Black and that ceiling are the ends and are not among them. The hues are
+// held under the same ceiling, each channel #f3 or less, and white is the
+// ceiling itself.
+//
+// Dark mode and light mode are made from the static colours. Light mode's
+// grays run the other way, so its `gray1` is the lightest.
 
 defs colors {
-  let gray1 = #1d1d1d
-  let gray2 = #333333
-  let gray3 = #4b4b4b
-  let gray4 = #656565
-  let gray5 = #7f7f7f
-  let gray6 = #9b9b9b
-  let gray7 = #b8b8b8
-  let gray8 = #d5d5d5
+  let gray1_static = #1d1d1d
+  let gray2_static = #333333
+  let gray3_static = #4b4b4b
+  let gray4_static = #656565
+  let gray5_static = #7f7f7f
+  let gray6_static = #9b9b9b
+  let gray7_static = #b8b8b8
+  let gray8_static = #d5d5d5
 
-  let red = #f33535
-  let orange = #f38e35
-  let yellow = #f3da35
-  let green = #35c944
-  let cyan = #35daf3
-  let blue = #357bf3
-  let purple = #a435f3
-  let pink = #f33594
+  let red_static = #f33535
+  let orange_static = #f38e35
+  let yellow_static = #f3da35
+  let green_static = #35c944
+  let cyan_static = #35daf3
+  let blue_static = #357bf3
+  let purple_static = #a435f3
+  let pink_static = #f33594
+  let brown_static = #8a5530
+
+  let gray1_dark = gray1_static
+  let gray2_dark = gray2_static
+  let gray3_dark = gray3_static
+  let gray4_dark = gray4_static
+  let gray5_dark = gray5_static
+  let gray6_dark = gray6_static
+  let gray7_dark = gray7_static
+  let gray8_dark = gray8_static
+
+  let red_dark = red_static
+  let orange_dark = orange_static
+  let yellow_dark = yellow_static
+  let green_dark = green_static
+  let cyan_dark = cyan_static
+  let blue_dark = blue_static
+  let purple_dark = purple_static
+  let pink_dark = pink_static
+  let brown_dark = brown_static
+
+  let gray1_light = gray8_static
+  let gray2_light = gray7_static
+  let gray3_light = gray6_static
+  let gray4_light = gray5_static
+  let gray5_light = gray4_static
+  let gray6_light = gray3_static
+  let gray7_light = gray2_static
+  let gray8_light = gray1_static
+
+  let red_light = red_static
+  let orange_light = orange_static
+  let yellow_light = yellow_static
+  let green_light = green_static
+  let cyan_light = cyan_static
+  let blue_light = blue_static
+  let purple_light = purple_static
+  let pink_light = pink_static
+  let brown_light = brown_static
 
   let black = #000000
   let white = #f3f3f3
-  let brown = #8a5530
 }
 
 // Paint with no highlight, so each patch is its albedo and black is black.
@@ -38,25 +81,58 @@ materials {
   paint = { roughness = 1, metallic = 0, specular = 0 }
 }
 
-let rows = [
-  [colors.gray1, colors.gray2, colors.gray3, colors.gray4],
-  [colors.gray5, colors.gray6, colors.gray7, colors.gray8],
-  [colors.red, colors.orange, colors.yellow, colors.green],
-  [colors.cyan, colors.blue, colors.purple, colors.pink],
-  [colors.black, colors.white, colors.brown],
+let sheets = [
+  {
+    bg = colors.black
+    rows = [
+      [colors.gray1_static, colors.gray2_static, colors.gray3_static, colors.gray4_static],
+      [colors.gray5_static, colors.gray6_static, colors.gray7_static, colors.gray8_static],
+      [colors.red_static, colors.orange_static, colors.yellow_static, colors.green_static],
+      [colors.cyan_static, colors.blue_static, colors.purple_static, colors.pink_static],
+      [colors.black, colors.white, colors.brown_static],
+    ]
+  },
+  {
+    bg = colors.gray1_dark
+    rows = [
+      [colors.gray1_dark, colors.gray2_dark, colors.gray3_dark, colors.gray4_dark],
+      [colors.gray5_dark, colors.gray6_dark, colors.gray7_dark, colors.gray8_dark],
+      [colors.red_dark, colors.orange_dark, colors.yellow_dark, colors.green_dark],
+      [colors.cyan_dark, colors.blue_dark, colors.purple_dark, colors.pink_dark],
+      [colors.black, colors.white, colors.brown_dark],
+    ]
+  },
+  {
+    bg = colors.gray1_light
+    rows = [
+      [colors.gray1_light, colors.gray2_light, colors.gray3_light, colors.gray4_light],
+      [colors.gray5_light, colors.gray6_light, colors.gray7_light, colors.gray8_light],
+      [colors.red_light, colors.orange_light, colors.yellow_light, colors.green_light],
+      [colors.cyan_light, colors.blue_light, colors.purple_light, colors.pink_light],
+      [colors.black, colors.white, colors.brown_light],
+    ]
+  },
 ]
 
+// Each sheet's margin is three gaps, so the patches of one sheet sit closer to
+// each other than to the next sheet's.
 scene {
-  size = (296px, 364px)
+  size = (936px, 380px)
   finish = { albedo = colors.black, material = paint }
 
-  column {
-    pin = 16px; gap = 8px; align = center
-    for line in rows {
-      row {
-        gap = 8px
-        for c in line {
-          stack { size = (60px, 60px); finish = { albedo = c, material = paint } }
+  row {
+    pin = 0px
+    for sheet in sheets {
+      column {
+        w = 312px; padding = 24px; gap = 8px; align = center
+        finish = { albedo = sheet.bg, material = paint }
+        for line in sheet.rows {
+          row {
+            gap = 8px
+            for c in line {
+              stack { size = (60px, 60px); finish = { albedo = c, material = paint } }
+            }
+          }
         }
       }
     }
