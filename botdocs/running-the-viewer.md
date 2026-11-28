@@ -120,9 +120,10 @@ was learned getting them there:
 
 - `adapter` includes making the instance, and is mostly the Vulkan loader
   and drivers, about 140ms. Implicit layers, which other programs install
-  into every Vulkan process (`scripts/win-vulkan-layers.sh` lists them and
-  times startup without them), cost nothing measurable, and nor did the AMD
-  iGPU's driver beside NVIDIA's.
+  into every Vulkan process, cost nothing measurable (`VK_LOADER_DEBUG=layer`
+  lists them, `VK_LOADER_LAYERS_DISABLE='~implicit~'` turns them off; pass
+  either through `WSLENV`), and nor did the AMD iGPU's driver beside
+  NVIDIA's.
 - GL is left out of the instance unless nothing else has hardware
   (`connect_surface` in `fairlightui-gpu`): bringing it up cost 45ms, for
   nothing, when Vulkan had the GPU.
