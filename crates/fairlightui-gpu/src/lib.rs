@@ -1626,17 +1626,7 @@ pub enum Compose {
 /// reached over GL.
 fn adapter_rank(backend: wgpu::Backend, kind: wgpu::DeviceType) -> (u8, u8, u8) {
     let software = u8::from(kind == wgpu::DeviceType::Cpu);
-    let api = match backend {
-        wgpu::Backend::Vulkan
-        | wgpu::Backend::Metal
-        | wgpu::Backend::Dx12
-        | wgpu::Backend::BrowserWebGpu => 0,
-        // wgpu's compatibility backend, and the one that was crashing.
-        wgpu::Backend::Gl => 1,
-        // Renders nothing at all: it exists so resource handling can be tested
-        // without a GPU, and is never what this should return.
-        wgpu::Backend::Noop => 2,
-    };
+    let api = api_rank(backend);
     // wgpu's own order for a high-performance request. `Other` sits second
     // because that is where a wrapped driver lands: Mesa's d3d12 on WSL reaches
     // a real GPU but reports a vendor wgpu cannot classify. It is a tiebreak
@@ -1650,6 +1640,31 @@ fn adapter_rank(backend: wgpu::Backend, kind: wgpu::DeviceType) -> (u8, u8, u8) 
     };
     (software, api, class)
 }
+
+/// The API's part of [`adapter_rank`].
+fn api_rank(backend: wgpu::Backend) -> u8 {
+    match backend {
+        wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12 | wgpu::Backend::BrowserWebGpu => 0,
+        // wgpu's compatibility backend, and the one that was crashing.
+        wgpu::Backend::Gl => 1,
+        // Renders nothing at all: it exists so resource handling can be tested
+        // without a GPU, and is never what this should return.
+        wgpu::Backend::Noop => 2,
+    }
+}
+
+/// The order [`best_adapter`] asks the backends in: wgpu's own, so a tie goes
+/// where it always went, with the browser's, which is never beside the
+/// others, first. [`api_rank`] never falls along it, which is what lets the
+/// asking stop early.
+const ADAPTER_ORDER: [wgpu::Backend; 6] = [
+    wgpu::Backend::BrowserWebGpu,
+    wgpu::Backend::Vulkan,
+    wgpu::Backend::Metal,
+    wgpu::Backend::Dx12,
+    wgpu::Backend::Gl,
+    wgpu::Backend::Noop,
+];
 
 /// The best adapter for `surface`, preferring hardware to software.
 ///
@@ -1669,21 +1684,35 @@ fn adapter_rank(backend: wgpu::Backend, kind: wgpu::DeviceType) -> (u8, u8, u8) 
 /// creating a device per test crashed inside gallium in roughly a third of
 /// runs, where the same suite on RADV did not fail in forty.
 ///
+/// The backends are asked one at a time, and no further once none left could
+/// offer anything better: DX12 took 200ms to list a Windows machine's
+/// adapters when Vulkan had already found its discrete GPU, which it would
+/// have won the tie with anyway.
+///
 /// `surface` is `None` when rendering to an image, where every adapter
 /// qualifies.
 pub async fn best_adapter(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
 ) -> Option<wgpu::Adapter> {
-    let best = instance
-        .enumerate_adapters(wgpu::Backends::all())
-        .await
-        .into_iter()
-        .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
-        .min_by_key(|a| {
-            let i = a.get_info();
-            adapter_rank(i.backend, i.device_type)
-        })?;
+    let rank = |a: &wgpu::Adapter| {
+        let i = a.get_info();
+        adapter_rank(i.backend, i.device_type)
+    };
+    let mut best: Option<wgpu::Adapter> = None;
+    for backend in ADAPTER_ORDER {
+        // The best this backend could offer: hardware, of the best class. A
+        // tie keeps what was found first, as it always did.
+        if best.as_ref().is_some_and(|b| rank(b) <= (0, api_rank(backend), 0)) {
+            break;
+        }
+        for adapter in instance.enumerate_adapters(backend.into()).await {
+            if surface.is_none_or(|s| adapter.is_surface_supported(s)) && best.as_ref().is_none_or(|b| rank(&adapter) < rank(b)) {
+                best = Some(adapter);
+            }
+        }
+    }
+    let best = best?;
     if best.get_info().device_type == wgpu::DeviceType::Cpu {
         eprintln!("no hardware adapter: rendering in software on {}", best.get_info().name);
     }
@@ -3525,6 +3554,14 @@ mod tests {
         ] {
             assert!(hardware < lavapipe, "{hardware:?} lost to software {lavapipe:?}");
         }
+    }
+
+    /// The early stop in `best_adapter` relies on the order never ranking a
+    /// later backend's API above an earlier one's.
+    #[test]
+    fn the_backends_are_asked_best_api_first() {
+        let ranks = ADAPTER_ORDER.map(api_rank);
+        assert!(ranks.is_sorted(), "{ADAPTER_ORDER:?} ranks {ranks:?}");
     }
 
     /// Within one API the class still decides, discrete first.
