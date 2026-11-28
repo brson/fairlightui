@@ -1695,6 +1695,14 @@ pub async fn best_adapter(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
 ) -> Option<wgpu::Adapter> {
+    let best = ranked_best(instance, surface).await?;
+    warn_if_software(&best);
+    Some(best)
+}
+
+/// [`best_adapter`] without its warning, for a caller that may yet look
+/// elsewhere.
+async fn ranked_best(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Option<wgpu::Adapter> {
     let rank = |a: &wgpu::Adapter| {
         let i = a.get_info();
         adapter_rank(i.backend, i.device_type)
@@ -1712,11 +1720,87 @@ pub async fn best_adapter(
             }
         }
     }
-    let best = best?;
-    if best.get_info().device_type == wgpu::DeviceType::Cpu {
-        eprintln!("no hardware adapter: rendering in software on {}", best.get_info().name);
+    best
+}
+
+fn warn_if_software(adapter: &wgpu::Adapter) {
+    if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+        eprintln!("no hardware adapter: rendering in software on {}", adapter.get_info().name);
     }
-    Some(best)
+}
+
+/// An instance, the best adapter on it, and the surface to present to when
+/// there is one: what every host starts with.
+pub struct Connection {
+    pub instance: wgpu::Instance,
+    pub adapter: wgpu::Adapter,
+    /// Present when [`connect_surface`] made it, on [`Connection::instance`].
+    pub surface: Option<wgpu::Surface<'static>>,
+}
+
+/// [`best_adapter`] on an instance with `desc`'s backends, for rendering to
+/// images.
+///
+/// GL is brought up only if nothing else has hardware; see
+/// [`connect_surface`].
+pub async fn connect(desc: wgpu::InstanceDescriptor) -> Option<Connection> {
+    connect_with(desc, None).await
+}
+
+/// [`best_adapter`] on an instance with `desc`'s backends, for presenting to
+/// the surface `make` creates on it.
+///
+/// **GL is brought up only if no other backend has hardware that can present
+/// there.** An instance brings up every backend it is given whether or not
+/// one is used, and GL is the expensive one to bring up: on Windows it costs
+/// a hidden window and a context, 45ms of a startup in which Vulkan found the
+/// GPU without it. It cannot simply be left out, since on WSL a real GPU is
+/// reachable only through it, Vulkan offering nothing better than lavapipe.
+/// So the instance is made without GL first, and again with it, ranked as
+/// ever, only if that found nothing but software. `make` is called once per
+/// instance, since a surface belongs to the instance that made it.
+pub async fn connect_surface(
+    desc: wgpu::InstanceDescriptor,
+    make: impl Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError>,
+) -> Option<Connection> {
+    connect_with(desc, Some(&make)).await
+}
+
+type MakeSurface<'a> = &'a dyn Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError>;
+
+async fn connect_with(desc: wgpu::InstanceDescriptor, make: Option<MakeSurface<'_>>) -> Option<Connection> {
+    // Made afresh for each instance, since a descriptor is not `Clone`: it
+    // may own a display handle, which no host here passes.
+    assert!(desc.display.is_none(), "connect cannot share a display handle between instances");
+    let attempt = async |backends: wgpu::Backends| {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            flags: desc.flags,
+            memory_budget_thresholds: desc.memory_budget_thresholds,
+            backend_options: desc.backend_options.clone(),
+            display: None,
+        });
+        let surface = match make {
+            Some(make) => Some(make(&instance).ok()?),
+            None => None,
+        };
+        let adapter = ranked_best(&instance, surface.as_ref()).await?;
+        Some(Connection { instance, adapter, surface })
+    };
+    let without_gl = desc.backends - wgpu::Backends::GL;
+    let first = match without_gl.is_empty() {
+        true => None,
+        false => attempt(without_gl).await,
+    };
+    let hardware = |c: &Connection| c.adapter.get_info().device_type != wgpu::DeviceType::Cpu;
+    let chosen = match first {
+        Some(c) if hardware(&c) || !desc.backends.contains(wgpu::Backends::GL) => Some(c),
+        first => attempt(desc.backends).await.or(first),
+    };
+    if let Some(c) = &chosen {
+        warn_if_software(&c.adapter);
+    }
+    chosen
 }
 
 /// The format and colour space to present in, given what the surface offers.
@@ -1806,9 +1890,10 @@ pub fn surface_view_formats(format: wgpu::TextureFormat) -> Vec<wgpu::TextureFor
 impl Renderer {
     /// Pick an adapter and build the pipelines.
     pub async fn new() -> Result<Self, wgpu::RequestDeviceError> {
-        let instance = wgpu::Instance::default();
-        let adapter = best_adapter(&instance, None).await.expect("no graphics adapter available");
-        Self::with_adapter(&adapter).await
+        let connection = connect(wgpu::InstanceDescriptor::new_without_display_handle())
+            .await
+            .expect("no graphics adapter available");
+        Self::with_adapter(&connection.adapter).await
     }
 
     pub async fn with_adapter(adapter: &wgpu::Adapter) -> Result<Self, wgpu::RequestDeviceError> {

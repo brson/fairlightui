@@ -51,7 +51,7 @@ use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::geom::{Point, Rect};
-use fairlightui_gpu::{best_adapter, surface_choice, Frame, Magnify, Renderer, Swapchain, View};
+use fairlightui_gpu::{connect, connect_surface, surface_choice, Frame, Magnify, Renderer, Swapchain, View};
 
 
 /// Print what `app` has to say, on stderr, because `--png` and `--dump`
@@ -613,13 +613,13 @@ pub fn caps() {
 
 /// A wgpu instance as wgpu's own environment variables say: `WGPU_BACKEND`
 /// to keep to some backends, and its debugging flags.
-fn instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor::new_without_display_handle_from_env()
 }
 
 /// What the adapters and, where we can ask, the display report.
 fn report_capabilities() {
-    let instance = instance();
+    let instance = wgpu::Instance::new(instance_descriptor());
     println!("adapters:");
     for a in pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all())) {
         let i = a.get_info();
@@ -627,8 +627,8 @@ fn report_capabilities() {
     }
     // Which of them a window would get. Listing alone does not answer that, and
     // the answer is the whole question when one of them is software.
-    if let Some(best) = pollster::block_on(best_adapter(&instance, None)) {
-        let i = best.get_info();
+    if let Some(best) = pollster::block_on(connect(instance_descriptor())) {
+        let i = best.adapter.get_info();
         println!("chosen (no surface): {:?}  {}  ({:?})", i.backend, i.name, i.device_type);
     }
     println!();
@@ -1529,11 +1529,10 @@ mod window {
             self.follow(window.theme());
             mark(self, "window");
 
-            let instance = super::instance();
-            let surface = instance.create_surface(window.clone()).expect("create surface");
-            mark(self, "instance");
-            let adapter = pollster::block_on(best_adapter(&instance, Some(&surface)))
-                .expect("no adapter for this surface");
+            let connection =
+                pollster::block_on(connect_surface(super::instance_descriptor(), |i| i.create_surface(window.clone())))
+                    .expect("no adapter for this window");
+            let (adapter, surface) = (connection.adapter, connection.surface.expect("made for the window"));
             mark(self, "adapter");
 
             let caps = surface.get_capabilities(&adapter);

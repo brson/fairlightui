@@ -110,26 +110,32 @@ Once the first frame is presented, the viewer prints how long each step to it
 took, each counted from the step before:
 
 ```
-startup: event loop 61ms, window 44ms, instance 49ms, adapter 30ms, display 3ms, renderer 91ms, swapchain 180ms, first frame 45ms, total ...
+startup: event loop 67ms, window 10ms, adapter 155ms, display 2ms, renderer 93ms, swapchain 180ms, first frame 45ms, total ...
 ```
 
 The window is made hidden and shown once the first frame has been tried, so
 nobody watches it stand empty; the steps after `window` are how long it takes
-to appear. Release figures
-on Windows with an RTX 3060 Ti on Vulkan, and what was learned getting them
-there:
+to appear. Release figures on Windows with an RTX 3060 Ti on Vulkan, and what
+was learned getting them there:
 
+- `adapter` includes making the instance, and is mostly the Vulkan loader
+  and drivers, about 140ms. Implicit layers, which other programs install
+  into every Vulkan process (`scripts/win-vulkan-layers.sh` lists them and
+  times startup without them), cost nothing measurable, and nor did the AMD
+  iGPU's driver beside NVIDIA's.
+- GL is left out of the instance unless nothing else has hardware
+  (`connect_surface` in `fairlightui-gpu`): bringing it up cost 45ms, for
+  nothing, when Vulkan had the GPU.
+- `best_adapter` stops asking backends once none left could beat what it
+  has, so a Vulkan machine never asks DX12, which took 200ms to list its
+  adapters.
 - `renderer` was 2.6s in a debug build until the DFG and sheen tables stopped
   being integrated at startup; they are data in
   `fairlightui-core/src/lighting/tables.rs` now. Naga is not the cost: the
   whole shader parses, validates and writes SPIR-V in about 65ms in debug.
-- `adapter` was 230ms when `best_adapter` listed every backend: DX12 alone
-  took 200ms to list its adapters. It now stops once no backend left could
-  beat what it has, so a Vulkan machine never asks DX12.
-- `swapchain` is the NVIDIA driver creating the HDR swapchain, about 180ms.
-  The sliced GPU wait in front of `configure` is 1ms of it.
-- `instance` is mostly the Vulkan loader, about 140ms on that machine. On
-  Windows that tends to be implicit layers other programs install (Steam,
-  OBS, RivaTuner and the like), which load into every Vulkan process.
-  `scripts/win-vulkan-layers.sh`, after `just cross release`, lists them and
-  times startup with and without them.
+  The rest is the device, about 80ms, and pipelines the driver has cached.
+- `swapchain` is NVIDIA's Vulkan creating the swapchain, about 180ms, in SDR
+  as in HDR. The sliced GPU wait in front of `configure` is 1ms of it.
+- DX12 (`WGPU_BACKEND=dx12`) makes its swapchain in 5ms, but lists adapters
+  in 235ms and compiles the shader with FXC in 2s, uncached, so Vulkan is
+  the faster start.
