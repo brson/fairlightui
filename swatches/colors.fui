@@ -1,0 +1,58 @@
+// Grays and hues, for choosing the colours a theme is made from.
+//
+// Every patch is a flat square of paint on black, read from `colors` below,
+// so a value is changed in one place and seen here.
+//
+// The grays are eight even steps of lightness, L*, between black and the
+// lightest paint there is: an albedo of 0.9 linear, #f3f3f3, at L* 96. Black
+// and that ceiling are the ends and are not among them. The hues are held
+// under the same ceiling, each channel #f3 or less.
+
+defs colors {
+  let gray1 = #1d1d1d
+  let gray2 = #333333
+  let gray3 = #4b4b4b
+  let gray4 = #656565
+  let gray5 = #7f7f7f
+  let gray6 = #9b9b9b
+  let gray7 = #b8b8b8
+  let gray8 = #d5d5d5
+
+  let red = #f33535
+  let orange = #f38e35
+  let yellow = #f3da35
+  let green = #35c944
+  let cyan = #35daf3
+  let blue = #357bf3
+  let purple = #a435f3
+  let pink = #f33594
+}
+
+// Paint with no highlight, so each patch is its albedo and black is black.
+materials {
+  paint = { roughness = 1, metallic = 0, specular = 0 }
+}
+
+let rows = [
+  [colors.gray1, colors.gray2, colors.gray3, colors.gray4],
+  [colors.gray5, colors.gray6, colors.gray7, colors.gray8],
+  [colors.red, colors.orange, colors.yellow, colors.green],
+  [colors.cyan, colors.blue, colors.purple, colors.pink],
+]
+
+scene {
+  size = (296px, 296px)
+  finish = { albedo = #000000, material = paint }
+
+  column {
+    pin = 16px; gap = 8px
+    for line in rows {
+      row {
+        gap = 8px
+        for c in line {
+          stack { size = (60px, 60px); finish = { albedo = c, material = paint } }
+        }
+      }
+    }
+  }
+}
