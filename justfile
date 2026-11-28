@@ -42,9 +42,11 @@ view-bare *args:
 view-doc path:
     cargo run -p fairlightui-view -- {{path}}
 
-# Everything, built for Windows, where the HDR output path can be tested.
-cross:
-    cargo build --workspace --target {{win}}
+# Where the HDR output path can be tested. The build lands in
+# target/x86_64-pc-windows-gnu/debug, or release.
+# Everything, built for Windows; `just cross release` to optimise.
+cross mode="debug":
+    cargo build --workspace --target {{win}} {{ if mode == "release" { "--release" } else if mode == "debug" { "" } else { error("mode is debug or release, not " + mode) } }}
 
 # The Windows viewer, taking the flags the Linux one does. Host shell only.
 view-win *args:

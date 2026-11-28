@@ -7,6 +7,7 @@ cross-built from Linux with the gnu ABI and run on a Windows HDR panel.
 
 ```
 just cross                  # the whole workspace, for x86_64-pc-windows-gnu
+just cross release          # the same, optimised, in target/x86_64-pc-windows-gnu/release
 just view-win doc.fui       # build the viewer and run it, with any of its flags
 ```
 
