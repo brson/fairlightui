@@ -11,6 +11,8 @@
 // the caller's own palette above. It is `width` wide and as tall as its
 // caller makes it.
 
+use "style.fui" as style
+
 props {
   accent = theme.accent
   level = 0.6
@@ -25,7 +27,7 @@ scene {
 
   stack {
     w = width
-    finish = { albedo = theme.bg_inset.albedo }; elevation = -0.5px; profile = groove(1px)
+    finish = style.groove; elevation = -0.5px; profile = groove(1px)
 
     stack {
       at = (0px, if top_down { 0pct } else { (1 - fill) * 100pct }); w = 100pct; h = fill * 100pct

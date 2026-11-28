@@ -11,6 +11,8 @@
 // the pointer holds it down it sits just below the panel, and springs back
 // when let go, and the change moves rather than jumps.
 
+use "style.fui" as style
+
 props {
   label = "OK"
   value = 1
@@ -29,14 +31,14 @@ scene {
     size = (60px, 28px); radius = 4px; profile = bevel(1.5px)
     // It moves there, and lights, rather than jumping: quick enough to feel
     // like the press, and with the label riding along inside it.
-    transition = spring(120ms)
+    transition = style.press
     // Held down, it sits just below the panel.
-    elevation = if pressed { -0.5px } else { 1px }
-    finish = if active { theme.accent * 0.35 } else { theme.bg_inset }
+    elevation = if pressed { style.down } else { style.up }
+    finish = if active { style.lit } else { theme.bg_inset }
 
     text {
       pin = 0px; align = center; valign = center
-      content = label; size = 8px; weight = 700; tracking = 0.5px
+      content = label; size = style.text_size; weight = 700; tracking = 0.5px
       finish = if active { theme.text_on_lit } else { theme.text_label }
     }
   }

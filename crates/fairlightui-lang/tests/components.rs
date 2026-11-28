@@ -1052,3 +1052,94 @@ fn self_is_one_control_of_an_instance_with_an_id() {
     let said = doc.take_warnings().concat();
     assert!(said.contains("an instance's `id` is a name of its own"), "{said}");
 }
+
+// ---------------------------------------------------------------------------
+// Definitions
+// ---------------------------------------------------------------------------
+
+const SIZES: &str = r#"
+let label = 12px
+let word = "big"
+let shout = "{word}!"
+palette { lamp = theme.accent * 0.5 }
+"#;
+
+#[test]
+fn definitions_are_read_by_name_from_a_file_or_from_the_same_file() {
+    let caller = r#"
+scene {
+  size = (100px, 100px)
+  text { content = "{sizes.shout} {fixed(sizes.label / 1px, 0)}"; size = sizes.label; finish = sizes.lamp }
+}
+"#;
+    let (_dir, main) = files(&[("main.fui", &format!("use \"sizes.fui\" as sizes\n{caller}")), ("sizes.fui", SIZES)]);
+    let file = open(&main);
+    let local = Document::parse_strict("main.fui", format!("defs sizes {{\n{SIZES}\n}}\n{caller}")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(texts(&file), ["big! 12"]);
+    assert_eq!(drawn(&file).cmds, drawn(&local).cmds);
+}
+
+#[test]
+fn a_component_in_the_file_reads_the_definitions_above_it() {
+    let src = r#"
+let private = "file's"
+defs sizes { let word = "shared" }
+component tag { scene { size = (10px, 10px); text { content = "{sizes.word} {private}" } } }
+defs later { let word = "below" }
+scene { size = (100px, 100px); column { tag { }; text { content = later.word } } }
+"#;
+    let doc = Document::parse("main.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(texts(&doc), ["shared private", "below"]);
+}
+
+#[test]
+fn definitions_read_definitions_and_the_theme_and_nothing_of_their_reader() {
+    let src = r#"
+model { level = 1 }
+defs base { let unit = 4px }
+defs sizes {
+  let gap = base.unit * 2
+  let lit = theme.accent * 0.35
+}
+scene { size = (100px, 100px); column { gap = sizes.gap; text { content = "{fixed(sizes.gap / 1px, 0)}"; finish = sizes.lit } } }
+"#;
+    let doc = Document::parse_strict("main.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(texts(&doc), ["8"]);
+
+    let src = "model { level = 1 }\ndefs d { let x = model.level }\nscene { size = (10px, 10px); text { content = \"{d.x}\" } }";
+    let err = Document::parse_strict("main.fui", src).err().expect("strict refuses it");
+    assert!(err.contains("no model slot named `level`"), "{err}");
+}
+
+#[test]
+fn a_misspelt_definition_is_said_where_it_is_read() {
+    let src = "defs sizes { let label = 12px }\nscene { size = (10px, 10px); text { content = \"x\"; size = sizes.lebel } }";
+    let err = Document::parse_strict("main.fui", src).err().expect("strict refuses it");
+    assert!(err.contains("no field `lebel`") && err.contains("did you mean `label`"), "{err}");
+}
+
+#[test]
+fn definitions_hold_only_definitions_and_draw_nothing() {
+    for (body, what) in [
+        ("model { x = 1 }", "`model`"),
+        ("props { x = 1 }", "`props`"),
+        ("scene { size = (1px, 1px) }", "`scene`"),
+        ("theme { accent = theme.bg_inset }", "`theme`"),
+        ("component c { scene { size = (1px, 1px) } }", "`component`"),
+    ] {
+        let err = Document::parse("main.fui", format!("defs d {{ {body} }}\nscene {{ size = (1px, 1px) }}")).err().expect("refused");
+        assert!(err.contains(&format!("definitions hold no {what}")), "{body}: {err}");
+    }
+    // A file another uses with no scene is definitions, and the same holds.
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"d.fui\" as d\nscene { size = (1px, 1px) }"),
+        ("d.fui", "model { x = 1 }"),
+    ]);
+    let err = Document::open(&main).err().expect("refused");
+    assert!(err.contains("definitions hold no `model`") && err.contains("d.fui"), "{err}");
+
+    let doc = Document::parse("main.fui", "defs d { let x = 1 }\nscene { size = (10px, 10px); d { } }").unwrap();
+    drawn(&doc);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("`d` is definitions, which draw nothing"), "{said}");
+}

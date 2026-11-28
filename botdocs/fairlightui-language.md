@@ -114,7 +114,7 @@ What is left is a tree, some expressions, and a table of elements.
 
 ```text
 document  := (top sep)*
-top       := use | component | let | block | schemed
+top       := use | component | defs | let | block | schemed
 block     := ('lighting' | 'materials' | 'palette' | 'theme' | 'model' | 'props') '{' (prop sep)* '}'
            | 'scene' '{' (member sep)* '}'
 schemed   := ('lighting' | 'palette' | 'theme') ('light' | 'dark') '{' (prop sep)* '}'
@@ -122,6 +122,7 @@ sep       := NEWLINE | ';' | ','
 
 use       := 'use' STRING 'as' IDENT
 component := 'component' IDENT '{' (top sep)* '}'
+defs      := 'defs' IDENT '{' (top sep)* '}'
 let       := 'let' IDENT '=' expr
 member    := prop | flag | element | let | for | if | 'children'
 prop      := ('in' | 'out')? IDENT '=' expr     // `in` and `out` only inside `model`
@@ -735,6 +736,7 @@ stroke sits on the plane its path sits on.
 | --- | --- | --- |
 | `use "path.fui" as name` | | a component, as a new element name |
 | `component name { … }` | what a file holds | a component written in this file |
+| `defs name { … }` | `let`, `palette`, `materials`, `use`, `defs` | definitions written in this file, read as `name.x` |
 | `let name = expr` | | a document binding |
 | `lighting` | rig fields | with every scene; may be per scheme |
 | `materials` | `name = { … }` records | once, at load |
@@ -1138,7 +1140,7 @@ scene {
 The `use` path is relative to the file that says it and written out, with
 nothing interpolated. Each file is loaded once however many use it; a file
 that ends up using itself is refused with the chain; a file with no `scene`
-cannot be used. The alias may not be a built-in's name or one already used in
+is definitions, below, and not an element. The alias may not be a built-in's name or one already used in
 the file.
 
 **The interface is `props` and `model`.** A prop is a `let` the caller may
@@ -1204,6 +1206,22 @@ in the new file for each of the old file's elements it named; the loader says
 which, as an element it does not know. Each is a module of its own, keyed by
 its file and its name, so a host controller, which is put behind a file, cannot
 be put behind one yet.
+
+**Definitions.** A file another `use`s that has no `scene`, or a `defs name
+{ … }` block, is definitions: `let`s and a `palette` (per scheme too), with
+`materials`, `use`s and `defs` of their own, read only qualified --
+`style.press`, `phone.amber` -- and drawing nothing. Anything else in them, a
+`model`, `props`, a `scene`, a `theme`, `lighting` or a `component`, is
+refused at load, and one used as an element is reported and drawn as a
+placeholder. Their scope is an instance's with no slots: the theme, the
+prelude's palette, `t`, `window` and their own definitions, and nothing of the
+reader, so a value is the same wherever it is read, and one a caller should
+vary is a prop or a theme role instead. They are evaluated once per pass over
+the document, the first time anything reads them, and bound as a record by
+the name they are used as, so `style.lable` is the check pass's "no field"
+with a suggestion. A component written in a file reads the `defs` above it as
+it uses the components above it, and moving either out of the file is the
+braces' contents into a file and a `use` in its place.
 
 The library's controls -- `button`, `switch`, `knob`, `slider`,
 `stacked_slider`, `response_slider`, `meter`, `stereo_meter`, and the
@@ -1650,8 +1668,6 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
   tests and the demos press.
 - **A controller behind a component written in a file.** `control` takes a
   file; one written inside a file would want a name for it, `file#name`.
-- **A palette shared between documents** that do not use one another; what
-  is shared now is the `theme`.
 - **The window following the scene's size**, and whether growing `size`
   should grow the window. The other way about, the scene following the
   window, is `fill`.

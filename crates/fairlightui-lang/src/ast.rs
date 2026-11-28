@@ -24,8 +24,9 @@ pub struct Document {
     pub props: Vec<(String, Expr, Span)>,
     /// The components this document uses.
     pub uses: Vec<Use>,
-    /// The components written inside it, in order.
-    pub components: Vec<Component>,
+    /// The components and definitions written inside it, in order, since
+    /// each sees those above it.
+    pub locals: Vec<Local>,
     /// Document-scope `let`s, in order, since a later one may use an earlier.
     pub lets: Vec<(String, Expr)>,
     pub scene: Option<Scene>,
@@ -81,16 +82,33 @@ pub struct Use {
     pub span: Span,
 }
 
-/// `component fader { … }`: a component written inside a file rather than
-/// in one of its own.
+/// `component fader { … }` or `defs sizes { … }`: a component or a set of
+/// definitions written inside a file rather than in one of its own.
 ///
 /// What is inside the braces is what a file holds, so moving it to a file of
 /// its own is a cut and a `use`.
 #[derive(Clone, Debug)]
-pub struct Component {
+pub struct Local {
+    pub kind: LocalKind,
     pub name: String,
     pub doc: Document,
     pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LocalKind {
+    Component,
+    /// Values read by name, `sizes.label`, and drawing nothing.
+    Defs,
+}
+
+impl LocalKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            LocalKind::Component => "component",
+            LocalKind::Defs => "defs",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

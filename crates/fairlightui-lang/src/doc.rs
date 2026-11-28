@@ -69,8 +69,11 @@ struct Module {
     /// `use`s of one file are told to be the same module.
     key: PathBuf,
     /// The module of the document this is written inside, for a component
-    /// that is not a file of its own.
+    /// or definitions that are not a file of their own.
     outer: Option<usize>,
+    /// Whether it is definitions, read by name, rather than a document or a
+    /// component.
+    defs: bool,
     /// Every element name it can use, as the alias and the module it names:
     /// its `use`s and its components, and for a component written inside a
     /// document, what that document can use above it.
@@ -115,6 +118,10 @@ pub struct Document {
     /// The field that has the keyboard and the edit it is in, as the host's
     /// router last said, which it is drawn holding.
     focus: RefCell<Option<(Id, TextEdit)>>,
+    /// Each definitions module's names as a record, by module, once a pass
+    /// over the document has evaluated it. They may read the clock and the
+    /// window, so a pass starts them over.
+    defined: RefCell<Vec<Option<Value>>>,
     /// Whether the last frame read `t`.
     clock_read: Cell<bool>,
     /// The prelude's table plus the document's own. Static, unlike the rig:
@@ -209,6 +216,7 @@ impl Document {
             instances: RefCell::new(Vec::new()),
             pointer: RefCell::new((None, Vec::new())),
             focus: RefCell::new(None),
+            defined: RefCell::new(Vec::new()),
             clock_read: Cell::new(false),
             prelude,
             source: files,
@@ -518,12 +526,19 @@ impl Document {
         // Reporting only: these are warnings whatever they are about, so a
         // document that loaded yesterday loads today. Recovery is the
         // readers' business: a property that will not read is dropped there.
+        let mut exported = vec![None; self.modules.len()];
         for mi in 0..self.modules.len() {
             self.current.set(mi);
             let m = &self.modules[mi];
-            let uses: Vec<(&str, &ast::Document)> =
-                m.uses.iter().map(|(alias, j)| (alias.as_str(), &self.modules[*j].ast)).collect();
-            for d in crate::check::document(&m.ast, &uses, &shared) {
+            let uses: Vec<(&str, &ast::Document)> = m
+                .uses
+                .iter()
+                .filter(|(_, j)| !self.modules[*j].defs)
+                .map(|(alias, j)| (alias.as_str(), &self.modules[*j].ast))
+                .collect();
+            let defs = defs_types(&self.modules, mi, &shared, &mut exported);
+            let defs: Vec<(&str, crate::check::Ty)> = defs.iter().map(|(a, t)| (a.as_str(), t.clone())).collect();
+            for d in crate::check::document(&m.ast, &uses, &defs, &shared) {
                 self.warn(d.lowered());
             }
         }
@@ -558,6 +573,9 @@ impl Document {
     fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
         let ast = &self.modules[module].ast;
         let view = self.view(module);
+        if module == 0 {
+            *self.defined.borrow_mut() = vec![None; self.modules.len()];
+        }
         // The document's theme, before its palette so a palette entry may
         // build on it, and in order so an entry may build on one above it.
         // A component's is for opening it alone: one picture has one theme,
@@ -582,6 +600,14 @@ impl Document {
                 self.drain(&props);
                 theme[at].1 = Value::Finish(f);
                 env.theme = Rc::new(theme.clone());
+            }
+        }
+        // Definitions before anything of the file's own, which may read them
+        // by name: `sizes.label`.
+        for (alias, j) in &self.modules[module].uses {
+            if self.modules[*j].defs {
+                let v = self.defined(*j, env);
+                env.push(alias, v);
             }
         }
         for (name, e) in &view.palette {
@@ -611,6 +637,31 @@ impl Document {
             env.push(name, v);
         }
         Ok(())
+    }
+
+    /// The definitions module `m`'s names, as a record, evaluated once a pass.
+    ///
+    /// In a scope of their own, as an instance's is: the theme, the clock and
+    /// the window, and no model, since definitions belong to no instance.
+    /// Ones that will not evaluate are reported against their file and leave
+    /// the record without them, so it is each use that says what is missing.
+    fn defined(&self, m: usize, env: &Env<'_>) -> Value {
+        if let Some(v) = &self.defined.borrow()[m] {
+            return v.clone();
+        }
+        let mut inner = env.instance(Instance { module: m, slots: Some(Vec::new()), ..Instance::default() });
+        let was = self.current.replace(m);
+        if let Err(d) = self.bind_document(&mut inner, m, &[]) {
+            self.damaged(d, "leaving out it and every name after it");
+        }
+        self.current.set(was);
+        let ast = &self.modules[m].ast;
+        let names = self.view(m).palette.iter().map(|(n, _)| n).chain(ast.lets.iter().map(|(n, _)| n));
+        let fields: Vec<(String, Value)> =
+            names.filter_map(|n| inner.get(n).map(|v| (n.clone(), v))).collect();
+        let v = Value::Record(fields.into());
+        self.defined.borrow_mut()[m] = Some(v.clone());
+        v
     }
 
     /// A scene's own size, which is a length in pixels: a fraction of the
@@ -1178,6 +1229,16 @@ impl Document {
     fn element<'a>(&'a self, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
         let uses = &self.modules[env.instance.module].uses;
         if let Some(&(_, m)) = uses.iter().find(|(alias, _)| *alias == e.name) {
+            if self.modules[m].defs {
+                self.damaged(
+                    Diag::new(e.span, format!("`{}` is definitions, which draw nothing", e.name))
+                        .about("not an element")
+                        .note(format!("what they define is read by name: `{}.name`", e.name)),
+                    "drawing a placeholder in its place",
+                );
+                b.leaf(build::placeholder(None));
+                return;
+            }
             return self.instance(m, e, b, env);
         }
         let Some(ctor) = build::lookup(&e.name) else {
@@ -1789,8 +1850,8 @@ fn load_prelude(files: &dyn Files, modules: &mut Vec<Module>) -> Result<usize, S
     if !ast.uses.is_empty() {
         extra.push("`use`");
     }
-    if !ast.components.is_empty() {
-        extra.push("`component`");
+    if !ast.locals.is_empty() {
+        extra.push("`component` or `defs`");
     }
     if !ast.model.is_empty() {
         extra.push("`model`");
@@ -1876,27 +1937,32 @@ fn load_module(
     // A document parsed from a string may name a file that is not there, and
     // is its own module whatever it is called.
     let key = files.key(Path::new(&path)).unwrap_or_else(|_| PathBuf::from(&path));
+    // A file another uses with no scene is definitions; the document opened
+    // and the prelude are neither, whatever they hold.
+    let defs = !stack.is_empty() && ast.scene.is_none();
     stack.push(key.clone());
-    let here = add_module(files, modules, stack, Written { path, src, key, outer: None }, ast, &[])?;
+    let here = add_module(files, modules, stack, Written { path, src, key, outer: None, defs }, ast, &[])?;
     stack.pop();
     Ok(here)
 }
 
-/// Where a module is written: its file, and for a component written inside
-/// another document, that document's module.
+/// Where a module is written: its file, and for one written inside another
+/// document, that document's module; and whether it is definitions.
 struct Written {
     path: String,
     src: String,
     key: PathBuf,
     outer: Option<usize>,
+    defs: bool,
 }
 
-/// Add the module `ast`, then what it uses and the components written in it.
+/// Add the module `ast`, then what it uses and the components and
+/// definitions written in it.
 ///
 /// `seen` is what the document it is written in can use, when it is written
-/// in one: its `use`s, the components written above it, and what that
-/// document could use in turn. Element names are all a component written in
-/// a file shares with it, so a `use` line is all that moving it out adds.
+/// in one: its `use`s, the components and definitions written above it, and
+/// what that document could use in turn. Those names are all one written in
+/// a file shares with it, so `use` lines are all that moving it out adds.
 fn add_module(
     files: &dyn Files,
     modules: &mut Vec<Module>,
@@ -1905,14 +1971,29 @@ fn add_module(
     ast: ast::Document,
     seen: &[(String, usize)],
 ) -> Result<usize, String> {
-    let Written { path, src, key, outer } = at;
+    let Written { path, src, key, outer, defs } = at;
     let here = modules.len();
     let uses_ast = ast.uses.clone();
-    let components = ast.components.clone();
+    let locals = ast.locals.clone();
     let views = Scheme::ALL.map(|s| ast.shared.resolved(&ast.schemes[s.index()]));
-    modules.push(Module { path: path.clone(), src: src.clone(), ast, key: key.clone(), outer, uses: Vec::new(), defaults: Vec::new(), views });
+    modules.push(Module {
+        path: path.clone(),
+        src: src.clone(),
+        ast,
+        key: key.clone(),
+        outer,
+        defs,
+        uses: Vec::new(),
+        defaults: Vec::new(),
+        views,
+    });
 
     let fail = |d: Diag| d.render(&path, &src);
+    if defs && let Some((what, span)) = not_definitions(&modules[here].ast) {
+        return Err(fail(Diag::new(span, format!("definitions hold no {what}"))
+            .note("they are `let`, `palette`, `materials`, `use` and `defs`, read by name and drawing nothing")
+            .note("a file with a `scene` is a component")));
+    }
     // A prop with a placement name would be read two ways at every instance:
     // as the argument the component asked for, and as where its caller put
     // it. Placement is the caller's, and needs no declaring.
@@ -1946,7 +2027,7 @@ fn add_module(
         if let Some(at) = stack.iter().position(|k| *k == key) {
             let chain: Vec<String> = stack[at..].iter().chain([&key]).map(|k| k.display().to_string()).collect();
             return Err(fail(
-                Diag::new(u.span, "a component cannot use itself").note(format!("the cycle is {}", chain.join(" -> "))),
+                Diag::new(u.span, "a file cannot use itself").note(format!("the cycle is {}", chain.join(" -> "))),
             ));
         }
         let j = match modules.iter().position(|m| m.key == key) {
@@ -1955,29 +2036,76 @@ fn add_module(
                 let text = files
                     .read(&file)
                     .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
-                let j = load_module(files, modules, stack, file.display().to_string(), text)?;
-                if modules[j].ast.scene.is_none() {
-                    return Err(fail(Diag::new(u.span, format!("`{}` has no `scene`, which is what a component draws", file.display()))));
-                }
-                j
+                load_module(files, modules, stack, file.display().to_string(), text)?
             }
         };
         visible.push((u.alias, j));
     }
     // Each sees the ones above it and not itself or those below, so two can
     // never use each other, as a `let` cannot read a later one.
-    for c in components {
+    for c in locals {
         fresh(&visible, &c.name, c.span)?;
-        if c.doc.scene.is_none() {
-            return Err(fail(Diag::new(c.span, format!("`{}` has no `scene`, which is what a component draws", c.name))));
+        let defs = c.kind == ast::LocalKind::Defs;
+        if !defs && c.doc.scene.is_none() {
+            return Err(fail(Diag::new(c.span, format!("`{}` has no `scene`, which is what a component draws", c.name))
+                .note("values read by name and drawing nothing are `defs`")));
         }
         let key = PathBuf::from(format!("{}#{}", key.display(), c.name));
-        let written = Written { path: path.clone(), src: src.clone(), key, outer: Some(here) };
+        let written = Written { path: path.clone(), src: src.clone(), key, outer: Some(here), defs };
         let j = add_module(files, modules, stack, written, c.doc, &visible)?;
         visible.push((c.name, j));
     }
     modules[here].uses = visible;
     Ok(here)
+}
+
+/// The definitions module `m` can read, by the name it reads each through,
+/// with the type of what each defines, worked out once each.
+fn defs_types(
+    modules: &[Module],
+    m: usize,
+    shared: &crate::check::Shared<'_>,
+    exported: &mut Vec<Option<crate::check::Ty>>,
+) -> Vec<(String, crate::check::Ty)> {
+    let mut out = Vec::new();
+    for (alias, j) in &modules[m].uses {
+        if !modules[*j].defs {
+            continue;
+        }
+        if exported[*j].is_none() {
+            let inner = defs_types(modules, *j, shared, exported);
+            let inner: Vec<(&str, crate::check::Ty)> = inner.iter().map(|(a, t)| (a.as_str(), t.clone())).collect();
+            exported[*j] = Some(crate::check::exports(&modules[*j].ast, &inner, shared));
+        }
+        out.push((alias.clone(), exported[*j].clone().expect("worked out above")));
+    }
+    out
+}
+
+/// The first thing `ast` holds that definitions do not, and where.
+fn not_definitions(ast: &ast::Document) -> Option<(&'static str, Span)> {
+    let schemed = std::iter::once(&ast.shared).chain(&ast.schemes);
+    if let Some(s) = &ast.scene {
+        return Some(("`scene`", s.span));
+    }
+    if let Some((_, _, span, _)) = ast.model.first() {
+        return Some(("`model`", *span));
+    }
+    if let Some((_, _, span)) = ast.props.first() {
+        return Some(("`props`", *span));
+    }
+    if let Some(c) = ast.locals.iter().find(|c| c.kind == ast::LocalKind::Component) {
+        return Some(("`component`", c.span));
+    }
+    for b in schemed {
+        if let Some(p) = b.lighting.first() {
+            return Some(("`lighting`", p.name_span));
+        }
+        if let Some(p) = b.theme.first() {
+            return Some(("`theme`", p.name_span));
+        }
+    }
+    None
 }
 
 /// Where the controls `items` build that take the instance's own id, `id =

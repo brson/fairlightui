@@ -16,6 +16,8 @@
 // Its box is 58x20 unless the caller places it otherwise: `w = 74px`, or
 // `grow = 1` to share a row with others.
 
+use "style.fui" as style
+
 props {
   label = "ON"
   value = true
@@ -34,15 +36,15 @@ scene {
     size = (58px, 20px); radius = 3px; profile = bevel(1.5px)
     // It moves there, and lights, rather than jumping: quick enough to feel
     // like the press, and with the label riding along inside it.
-    transition = spring(120ms)
+    transition = style.press
     // Held down, it sits just below the panel, as a button does.
-    elevation = if pressed { -0.5px } else { 1px }
+    elevation = if pressed { style.down } else { style.up }
     // `accent` is lit at six times diffuse white, and a switch at 0.55.
     finish = if active { theme.accent * (0.55 / 6) } else { theme.bg_inset }
 
     text {
       pin = 0px; align = center; valign = center
-      content = label; size = 7px; weight = 700; tracking = 0.5px
+      content = label; size = style.label_size; weight = 700; tracking = 0.5px
       finish = if active { theme.text_on_lit } else { theme.text_label }
     }
   }

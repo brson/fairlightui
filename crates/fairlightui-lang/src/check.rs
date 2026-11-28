@@ -867,7 +867,15 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
 /// Check a whole document, and hand back everything it found.
 ///
 /// Reporting only: nothing here refuses a frame or drops a property.
-pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)], shared: &Shared<'_>) -> Vec<Diag> {
+///
+/// `uses` are the components it can use, by element name, and `defs` the
+/// definitions, by the name they are read through, as [`exports`] types them.
+pub fn document(
+    ast: &ast::Document,
+    uses: &[(&str, &ast::Document)],
+    defs: &[(&str, Ty)],
+    shared: &Shared<'_>,
+) -> Vec<Diag> {
     let mut out = Vec::new();
 
     // The model's slots are typed by the literals they are declared with,
@@ -886,6 +894,9 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)], shared: &S
     // The prelude's palette is beneath every file's own names.
     for name in shared.palette {
         scope.push(name, Ty::Finish);
+    }
+    for (name, t) in defs {
+        scope.push(name, t.clone());
     }
 
     // Every scheme's blocks after the shared ones, each checked once.
@@ -935,6 +946,34 @@ pub fn document(ast: &ast::Document, uses: &[(&str, &ast::Document)], shared: &S
         items(&mut scope, &scene.body, None, &mut out);
     }
     out
+}
+
+/// What definitions define, as the record they are read through: each
+/// palette entry a finish, and each `let` what it evaluates to.
+///
+/// Says nothing: `document` checks the same module and says it there.
+pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
+    let mut quiet = Vec::new();
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme };
+    for name in shared.palette {
+        scope.push(name, Ty::Finish);
+    }
+    for (name, t) in defs {
+        scope.push(name, t.clone());
+    }
+    let mut fields = Vec::new();
+    for (name, _) in std::iter::once(&ast.shared).chain(&ast.schemes).flat_map(|b| &b.palette) {
+        if !fields.iter().any(|(k, _): &(String, Ty)| k == name) {
+            fields.push((name.clone(), Ty::Finish));
+        }
+    }
+    for (name, e) in &ast.lets {
+        let t = synth(&scope, e, &mut quiet);
+        scope.push(name, t.clone());
+        fields.retain(|(k, _)| k != name);
+        fields.push((name.clone(), t));
+    }
+    Ty::Record(fields)
 }
 
 /// The fields of a block that is not an element: the rig, and a material.
@@ -1228,7 +1267,7 @@ mod tests {
         let theme: Vec<String> = dark.theme.iter().map(|p| p.name.clone()).collect();
         let palette: Vec<String> = dark.palette.iter().map(|(n, _)| n.clone()).collect();
         let shared = Shared { theme: &theme, palette: &palette };
-        document(&ast, &[], &shared).iter().map(|d| d.render("t.fui", src)).collect()
+        document(&ast, &[], &[], &shared).iter().map(|d| d.render("t.fui", src)).collect()
     }
 
     fn one(src: &str) -> String {

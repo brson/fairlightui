@@ -80,7 +80,7 @@ pub struct Highlight {
 const BLOCKS: &[&str] = &["lighting", "materials", "palette", "theme", "model", "props", "scene"];
 
 /// Words that are grammar wherever they appear.
-const KEYWORDS: &[&str] = &["if", "else", "for", "in", "and", "or", "not", "let", "use", "as", "children", "component", "self"];
+const KEYWORDS: &[&str] = &["if", "else", "for", "in", "and", "or", "not", "let", "use", "as", "children", "component", "defs", "self"];
 
 /// Names in scope everywhere: the time, and the state of the control around them.
 const AMBIENT: &[&str] = &["t", "window", "pressed", "hovered"];

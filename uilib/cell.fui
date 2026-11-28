@@ -11,6 +11,7 @@
 // caller gives it one, `w = 300px`, or a share of the line, `grow = 1`. The
 // panel takes whatever height the caller's line leaves under the caption.
 
+use "style.fui" as style
 use "panel.fui" as lib_panel
 
 props {
@@ -30,7 +31,7 @@ scene {
     gap = 6px
 
     text {
-      content = caption; h = 10px; size = 7px; weight = 700
+      content = caption; h = 10px; size = style.label_size; weight = 700
       tracking = 0.8px
     }
     lib_panel {

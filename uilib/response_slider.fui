@@ -9,6 +9,8 @@
 // painted on the track. It fills the width its caller gives it, 20px in from
 // each side, and is 40px tall.
 
+use "style.fui" as style
+
 props {
 }
 
@@ -30,7 +32,7 @@ scene {
         pin_x = (8px, 8px); h = 16px
         stack {
           at = (0px, 6px); w = 100pct; h = 4px; radius = 2px
-          finish = { albedo = theme.bg_inset.albedo }
+          finish = style.groove
           elevation = -0.5px; profile = groove(1px)
         }
       }
@@ -42,8 +44,8 @@ scene {
             id = dot[i]
             at = (i / 4 * 100pct, 2px); size = (12px, 12px); margin = (-6px, 0px, 0px, 0px)
             radius = 6px; finish = theme.bg_panel
-            elevation = 1px; profile = dome
-            stack { pin = 3px; radius = 3px; finish = { albedo = theme.text_label.albedo } }
+            elevation = style.up; profile = dome
+            stack { pin = 3px; radius = 3px; finish = style.ink }
           }
         }
       }
@@ -56,8 +58,8 @@ scene {
 
         stack {
           at = (model.slot * 100pct, 0px); size = (16px, 16px); margin = (-8px, 0px, 0px, 0px)
-          radius = 8px; finish = theme.accent * 0.4
-          elevation = 1px; profile = dome
+          radius = 8px; finish = style.thumb
+          elevation = style.up; profile = dome
         }
       }
     }

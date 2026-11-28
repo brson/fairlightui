@@ -11,6 +11,8 @@
 // written in this file: each could be cut out to a file of its own and `use`d
 // with nothing else changed. Each one's control is `id = self`, so it is
 // pressed as the instance, `fader[1]`, as it was before it was a component.
+// What they share is in `phone`, a finger's sizes, and in uilib's `style`,
+// which they read by name as the scene does.
 //
 // Each section is a feature the host is missing, and is what to look at while
 // adding it:
@@ -28,6 +30,19 @@
 // - HDR is emission from one to eight times diffuse white. In SDR the
 //   brighter ones clip alike; with headroom they part.
 
+use "../uilib/style.fui" as style
+
+// What a finger wants, and the amber the system's bars are tinted.
+defs phone {
+  // The least a finger can hit.
+  let target = 48px
+  let label = 14px
+  let caption = 12px
+  palette {
+    amber = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
+  }
+}
+
 // A button for a finger: a tap writes `value` to `slot`, and it is lit while
 // `active`, or while it is held if it `flash`es.
 component pad {
@@ -36,20 +51,20 @@ component pad {
     value = 1
     active = model.slot == value
     flash = false
-    lit = theme.accent * 0.35
+    lit = style.lit
   }
   model { slot = 0 }
   scene {
     size = (96px, 48px)
     stack {
       id = self; bind = model.slot; value = value; role = button; label = label
-      min_w = 48px; h = 48px; radius = 8px; profile = bevel(2px)
-      transition = spring(120ms)
-      elevation = if pressed { -0.5px } else { 1.5px }
+      min_w = phone.target; h = phone.target; radius = 8px; profile = bevel(2px)
+      transition = style.press
+      elevation = if pressed { style.down } else { 1.5px }
       finish = if active or flash and pressed { lit } else { theme.bg_inset }
       text {
         pin = 0px; align = center; valign = center
-        content = label; size = 14px; weight = 700; tracking = 0.5px
+        content = label; size = phone.label; weight = 700; tracking = 0.5px
         finish = if active or flash and pressed { theme.text_on_lit } else { theme.text_label }
       }
     }
@@ -60,7 +75,7 @@ component pad {
 component fader {
   props {
     label = "L"
-    thumb = 48px
+    thumb = phone.target
   }
   model { slot = 0.5 }
   scene {
@@ -82,12 +97,12 @@ component fader {
           pin = (0px, thumb / 2, 0px, thumb / 2)
           stack {
             at = (4px, (1 - model.slot) * 100pct); size = (64px, thumb); margin = (0px, -thumb / 2, 0px, 0px)
-            radius = 10px; finish = theme.accent * 0.4
+            radius = 10px; finish = style.thumb
             elevation = 2px; profile = dome
           }
         }
       }
-      text { content = "{label} {fixed(model.slot * 100, 0)}"; size = 14px; weight = 500 }
+      text { content = "{label} {fixed(model.slot * 100, 0)}"; size = phone.label; weight = 500 }
     }
   }
 }
@@ -105,10 +120,10 @@ component pick_row {
     size = (240px, 48px)
     stack {
       id = self; bind = model.slot; value = value; role = button; label = label
-      h = 48px
-      finish = if picked { theme.accent * 0.35 } else { if even { theme.bg_inset } else { theme.bg_panel } }
+      h = phone.target
+      finish = if picked { style.lit } else { if even { theme.bg_inset } else { theme.bg_panel } }
       text {
-        pin = (16px, 0px); valign = center; content = label; size = 14px
+        pin = (16px, 0px); valign = center; content = label; size = phone.label
         finish = if picked { theme.text_on_lit } else { theme.text_label }
       }
     }
@@ -120,7 +135,7 @@ component caption {
   props { content = "" }
   scene {
     size = (120px, 16px)
-    text { content = content; size = 12px; weight = 700; tracking = 1px }
+    text { content = content; size = phone.caption; weight = 700; tracking = 1px }
   }
 }
 
@@ -132,10 +147,10 @@ component glow {
     column {
       gap = 4px; align = center
       stack {
-        w = 100pct; h = 48px; radius = 8px
+        w = 100pct; h = phone.target; radius = 8px
         finish = { albedo = #ffffff * 0.15, emission = #ffffff * gain, material = lens }
       }
-      text { content = "{fixed(gain, 0)}x"; size = 12px }
+      text { content = "{fixed(gain, 0)}x"; size = phone.caption }
     }
   }
 }
@@ -145,10 +160,6 @@ model {
   taps = 0
   faders = [0.7, 0.3]
   picked = 0
-}
-
-palette {
-  amber = { albedo = #ff8a65 * 0.15, emission = #ff8a65 * 6, material = lens }
 }
 
 let tabs = ["ONE", "TWO", "THREE"]
@@ -164,10 +175,10 @@ scene {
   finish = theme.bg_backdrop
 
   // What the system draws over.
-  stack { at = (0px, 0px); size = (100pct, inset.top); finish = amber * 0.35 }
-  stack { at = (0px, window.h - inset.bottom); size = (100pct, inset.bottom); finish = amber * 0.35 }
-  stack { at = (0px, 0px); size = (inset.left, 100pct); finish = amber * 0.35 }
-  stack { pin_x = (auto, 0px); size = (inset.right, 100pct); finish = amber * 0.35 }
+  stack { at = (0px, 0px); size = (100pct, inset.top); finish = phone.amber * 0.35 }
+  stack { at = (0px, window.h - inset.bottom); size = (100pct, inset.bottom); finish = phone.amber * 0.35 }
+  stack { at = (0px, 0px); size = (inset.left, 100pct); finish = phone.amber * 0.35 }
+  stack { pin_x = (auto, 0px); size = (inset.right, 100pct); finish = phone.amber * 0.35 }
 
   column {
     pin = inset; gap = 10px
@@ -182,13 +193,13 @@ scene {
 
       caption { content = "TAP" }
       row {
-        gap = 8px; h = 48px
+        gap = 8px; h = phone.target
         for (i, name) in tabs {
           pad { id = tab[i]; slot = model.tab; value = i; label = name; grow = 1 }
         }
         pad {
           id = tap; slot = model.taps; value = model.taps + 1; label = "TAP {fixed(model.taps, 0)}"
-          active = false; flash; lit = amber * 0.35; w = 96px
+          active = false; flash; lit = phone.amber * 0.35; w = 96px
         }
       }
 

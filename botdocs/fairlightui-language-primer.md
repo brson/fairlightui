@@ -146,6 +146,7 @@ All optional except `scene`:
 | --- | --- | --- |
 | `use "file.fui" as name` | a component, used as the element `name` | §9 |
 | `component name { … }` | a component written in this file, holding what a file would | §9 |
+| `defs name { … }` | definitions written in this file, read as `name.x` | §9 |
 | `model { … }` | the state this document owns; a slot may be marked `in` or `out` | §6, §9 |
 | `props { … }` | what a caller may pass, when this file is used as a component | §9 |
 | `let name = expr` | a document-level binding, any number | §7 |
@@ -993,8 +994,9 @@ scene {
 ```
 
 `use` goes at the top level, its path relative to the file that says it, and
-the name after `as` is the element. A built-in's name, an alias used twice,
-a file with no `scene` and a file that ends up using itself are refused. Each
+the name after `as` is the element. A built-in's name, an alias used twice
+and a file that ends up using itself are refused, and a file with no `scene`
+is definitions rather than a component (below). Each
 file is loaded once however many use it. The uilib components are
 conventionally used as `lib_` and the file's name.
 
@@ -1169,6 +1171,40 @@ use each other. Moving one to a file of its own is a cut, a paste and a
 `use`, plus a `use` for each of the file's elements it used.
 `swatches/mobile.fui` is written this way.
 
+### Definitions
+
+What several components share -- a size, a motion, a finish -- is
+**definitions**: `let`s and a `palette`, read by name and drawing nothing.
+
+```fui
+// sizes.fui
+let target = 48px
+let press = spring(120ms)
+palette { lamp = theme.accent * 0.35 }
+```
+
+```fui
+use "sizes.fui" as sizes
+
+scene {
+  size = (100px, 60px)
+  stack { h = sizes.target; transition = sizes.press; finish = sizes.lamp }
+}
+```
+
+A file another `use`s with no `scene` is definitions; `defs sizes { … }`
+writes the same in the file that reads it, and moving it out is a cut and a
+`use`, as for a component. What they define is only ever read qualified,
+`sizes.target`: nothing arrives in a file unannounced, two sets cannot
+collide, and renaming one is a search. A component written in a file reads the
+`defs` above it, as it uses the components above it.
+
+Definitions hold `let`, `palette` (for a scheme too), `materials`, `use` and
+`defs`. They read the theme, `t`, `window` and their own `use`s, and nothing of
+whoever reads them: no model, no props, so they are the same wherever they are
+read. A caller that should be able to change a value is passed a prop, or
+changes the theme the value is made from. Each is evaluated once a frame.
+
 **Rust behind a component.** A host may put a controller behind every
 instance of a component file. It hears `start`, every intent on a control
 inside, and `changed` for a slot it reads that something else wrote; it reads
@@ -1199,6 +1235,17 @@ draws and announces.
 | `heading.fui` | `content = "HEADING"`, `type_size = 9px`, `tracking = 1px`, `finish = theme.text_label` | none | a bold line centred across its width |
 | `cell.fui` | `caption = "CELL"`, `across = false`, `pad = 8px`, `gap = 6px`, `align = stretch`, `justify = start` | none | a caption over an inset panel whose contents run down a column or, `across`, a row; no width of its own |
 | `bar.fui` | `gap = 5px`, `align = center` | none | a raised row padded 5px: a tab row, a toolbar; as tall as what it holds |
+
+And one set of definitions, `style.fui`, which the controls read and a
+document may too, `use "../uilib/style.fui" as style`:
+
+| name | | |
+| --- | --- | --- |
+| `label_size`, `text_size` | 7px, 8px | a control's name; a readout or a button's word |
+| `up`, `down` | 1px, -0.5px | standing on the panel; held down |
+| `press` | `spring(120ms)` | how a control goes down and comes back |
+| `thumb`, `lit` | `theme.accent * 0.4`, `* 0.35` | a slider's thumb; a button that is on |
+| `groove`, `ink` | the inset's and the label's paint, default material | a track cut into the panel; labels and readouts |
 
 Common to all: a continuous slot holds 0 to 1, and `range` and `unit` only
 label it. The control inside each is `hit`, so a slider placed as `atk` is
@@ -1253,7 +1300,7 @@ A mistake costs what it damaged and no more:
 | a rig or material field that will not read | lit or shaded as though the line were not there |
 | a `text` with no `content`, a `path` with no `d`, a bound element with no `id`, an unknown element, a property whose expression will not evaluate, a stateful component instance with no `id` | a placeholder: a dark red recess in the element's own box, routing nothing |
 | a `let`, an `if` or a `for` that will not evaluate | that item and nothing else |
-| a parse error; no `scene`; the scene's `size`, or a model slot's initial value, will not evaluate; a `use` that is missing, recursive, has no `scene` or takes a taken name; a prop with a placement name | the last good picture |
+| a parse error; no `scene`; the scene's `size`, or a model slot's initial value, will not evaluate; a `use` that is missing, recursive, or takes a taken name; definitions holding a `model`, `props`, a `scene`, a `theme` or `lighting`; a prop with a placement name | the last good picture |
 
 The placeholder is a recess in a red dark enough to be a real surface: a box
 that lost its `radius` is still visibly a box, but an element that is not

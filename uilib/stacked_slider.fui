@@ -11,6 +11,8 @@
 // track the thumb travels, grabbed anywhere along it. It fills the width its
 // caller gives it, and is 23px tall.
 
+use "style.fui" as style
+
 props {
   label = "LEVEL"
   unit = ""
@@ -34,15 +36,15 @@ scene {
 
       // The default material, as every label is.
       text {
-        content = label; grow = 1; shrink = 1; size = 7px; weight = 700
+        content = label; grow = 1; shrink = 1; size = style.label_size; weight = 700
         tracking = 0.4px; valign = center; overflow = elide
-        finish = { albedo = theme.text_label.albedo }
+        finish = style.ink
       }
       // A point larger than the name: it is what is read while the thumb
       // moves, and a minus sign at seven points is a hairline.
       text {
-        content = shown; w = 48px; size = 8px; align = right; valign = center
-        finish = { albedo = theme.text_label.albedo }
+        content = shown; w = 48px; size = style.text_size; align = right; valign = center
+        finish = style.ink
       }
     }
 
@@ -54,7 +56,7 @@ scene {
         pin_x = (4.5px, 4.5px); h = 12px
         stack {
           at = (0px, 4.5px); w = 100pct; h = 3px; radius = 1.5px
-          finish = { albedo = theme.bg_inset.albedo }
+          finish = style.groove
           elevation = -0.5px; profile = groove(1px)
         }
       }
@@ -68,8 +70,8 @@ scene {
 
         stack {
           at = (model.slot * 100pct, 1.5px); size = (9px, 9px); margin = (-4.5px, 0px, 0px, 0px)
-          radius = 4.5px; finish = theme.accent * 0.4
-          elevation = 1px; profile = dome
+          radius = 4.5px; finish = style.thumb
+          elevation = style.up; profile = dome
         }
       }
     }

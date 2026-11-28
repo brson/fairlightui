@@ -12,6 +12,8 @@
 // `steps` makes it stop on that many positions and nowhere between, as a page
 // slider stops on pages; 0, the default, is continuous.
 
+use "style.fui" as style
+
 props {
   label = "ATK"
   unit = ""
@@ -33,7 +35,7 @@ scene {
   row {
     h = 18px; gap = 4px; align = center
 
-    text { content = label; w = 30px; size = 7px; valign = center }
+    text { content = label; w = 30px; size = style.label_size; valign = center }
 
     stack {
       grow = 1; h = 18px
@@ -43,7 +45,7 @@ scene {
         pin_x = (5px, 5px); h = 18px
         stack {
           at = (0px, 7.5px); w = 100pct; h = 3px; radius = 1.5px
-          finish = { albedo = theme.bg_inset.albedo }
+          finish = style.groove
           elevation = -0.5px; profile = groove(1px)
         }
       }
@@ -59,12 +61,12 @@ scene {
         // Centred on the value, by a negative margin of half itself.
         stack {
           at = (model.slot * 100pct, 4px); size = (10px, 10px); margin = (-5px, 0px, 0px, 0px)
-          radius = 5px; finish = theme.accent * 0.4
-          elevation = 1px; profile = dome
+          radius = 5px; finish = style.thumb
+          elevation = style.up; profile = dome
         }
       }
     }
 
-    text { content = shown; w = 40px; size = 7px; align = right; valign = center }
+    text { content = shown; w = 40px; size = style.label_size; align = right; valign = center }
   }
 }

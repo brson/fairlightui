@@ -6,6 +6,7 @@
 // `marks` are `{ text, at }`, each label centred `at` of the way down the
 // column between the two meters. It is as tall as its caller makes it.
 
+use "style.fui" as style
 use "meter.fui" as lib_meter
 
 props {
@@ -29,11 +30,11 @@ scene {
       stack {
         w = 28px
         for m in marks {
-          text { content = m.text; at = (0px, 0px); w = 100pct; place_y = m.at; size = 8px; align = center }
+          text { content = m.text; at = (0px, 0px); w = 100pct; place_y = m.at; size = style.text_size; align = center }
         }
       }
       lib_meter { accent = accent; level = right; top_down = top_down }
     }
-    text { content = label; size = 8px; weight = 700; tracking = 1px; align = center }
+    text { content = label; size = style.text_size; weight = 700; tracking = 1px; align = center }
   }
 }

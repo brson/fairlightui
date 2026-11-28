@@ -281,6 +281,11 @@ impl<'a> Env<'a> {
         self.locals.truncate(mark);
     }
 
+    /// What `name` is bound to here, if anything.
+    pub fn get(&self, name: &str) -> Option<Value> {
+        self.lookup(name)
+    }
+
     fn lookup(&self, name: &str) -> Option<Value> {
         // Innermost first, so a `for` binding shadows a document `let`, and
         // anything a file binds shadows the prelude's palette.
