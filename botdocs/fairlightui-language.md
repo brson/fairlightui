@@ -1509,6 +1509,7 @@ loop running. It checks:
 - units in arithmetic, and the wants of tagged values
 - component arguments: one the component does not take, a slot passed a plain value, a write to an `in` slot
 - a palette name only one scheme gives
+- a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error
 - a `stack` with children, in a `row` or `column`, that neither gives itself nor is given a length on an axis -- a box of no size with its contents hanging off its corner; the cross axis only when the parent's `align` is not `stretch`, and nothing when it is placed by `pin`, `pin_x` or `at` or the `align` is computed
 
 Everything it finds is a warning, and the frame's reader of the same mistake

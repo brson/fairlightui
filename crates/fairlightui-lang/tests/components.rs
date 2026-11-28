@@ -1143,3 +1143,30 @@ fn definitions_hold_only_definitions_and_draw_nothing() {
     let said = doc.take_warnings().concat();
     assert!(said.contains("`d` is definitions, which draw nothing"), "{said}");
 }
+
+#[test]
+fn a_name_read_before_the_file_binds_it_is_said_where_it_is_read() {
+    let said = |src: &str| match Document::parse("main.fui", src) {
+        Ok(doc) => {
+            drawn(&doc);
+            doc.take_warnings().concat()
+        }
+        Err(e) => e,
+    };
+    // A palette is bound before the `let`s, so a colour for it goes in defs.
+    let s = said("let orange = #ff8a65\npalette { warm = { albedo = orange * 0.15 } }\nscene { size = (1px, 1px) }");
+    assert!(s.contains("`orange` is not bound yet here") && s.contains("a `let`, bound later"), "{s}");
+    assert!(s.contains("goes in `defs`"), "{s}");
+    let s = said("defs hue { let orange = #ff8a65 }\npalette { warm = { albedo = hue.orange * 0.15 } }\nscene { size = (1px, 1px) }");
+    assert!(!s.contains("not bound yet"), "{s}");
+
+    // A prop before the `let`s, and a `let` before those below it.
+    let s = said("props { a = b }\nlet b = 1\nscene { size = (1px, 1px) }");
+    assert!(s.contains("`b` is not bound yet here"), "{s}");
+    let s = said("let a = b + 1\nlet b = 1\nscene { size = (1px, 1px) }");
+    assert!(s.contains("`b` is not bound yet here"), "{s}");
+
+    // The theme comes before definitions, which may be made from it.
+    let s = said("defs hue { let orange = #ff8a65 }\ntheme { bg_panel = { albedo = hue.orange * 0.15 } }\nscene { size = (1px, 1px) }");
+    assert!(s.contains("`hue` is not bound yet here") && s.contains("cannot read them"), "{s}");
+}

@@ -1273,6 +1273,9 @@ tab is clicked. It catches:
   missing, and a value of the wrong shape;
 - a component argument it does not declare, a model slot passed a value, and
   an `in` slot written from inside;
+- a name read before the file binds it: the palette before the props, the
+  props before the `let`s, the theme before definitions. A colour a palette
+  is made from goes in `defs`, `hue.orange`;
 - a `stack` a `row` or `column` leaves without a size.
 
 **While a frame is drawn**, the property readers catch what only a value

@@ -238,7 +238,9 @@ impl Document {
             inset: Edges::ZERO,
             warnings: RefCell::new(Warnings::default()),
         };
-        doc.prepare()?;
+        // What the check pass said goes with a failure, since it is often
+        // the cause, said where it is written rather than where it failed.
+        doc.prepare().map_err(|e| doc.take_warnings().concat() + &e)?;
         doc.refuse_repairs()?;
         Ok(doc)
     }

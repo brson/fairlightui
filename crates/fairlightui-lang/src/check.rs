@@ -895,19 +895,35 @@ pub fn document(
     for name in shared.palette {
         scope.push(name, Ty::Finish);
     }
-    for (name, t) in defs {
-        scope.push(name, t.clone());
-    }
 
     // Every scheme's blocks after the shared ones, each checked once.
     let blocks = || std::iter::once(&ast.shared).chain(&ast.schemes);
+    // Everything the file binds, in the order it is bound, so a name read
+    // before its turn can be told from a word. Definitions are first of all
+    // but the theme, which they are made from.
+    let made_from_theme = "the theme is bound before definitions, which may be made from it, so it cannot read them; definitions read the theme instead, `theme.bg_panel`";
+    let in_order = "a file binds its palette, then its props, then its `let`s, each seeing only those before it; a colour or a size a palette is made from goes in `defs`, read as `name.x`";
+    let mut later: Vec<(&str, &str, &str)> = defs.iter().map(|(n, _)| (*n, "definitions", made_from_theme)).collect();
+    later.extend(
+        blocks()
+            .flat_map(|b| &b.palette)
+            .map(|(n, _)| (n.as_str(), "a palette entry"))
+            .chain(ast.props.iter().map(|(n, ..)| (n.as_str(), "a prop")))
+            .chain(ast.lets.iter().map(|(n, _)| (n.as_str(), "a `let`")))
+            .map(|(n, what)| (n, what, in_order)),
+    );
     for p in blocks().flat_map(|b| &b.theme) {
+        unbound_yet(&scope, &p.value, &later, &mut out);
         match shared.theme.contains(&p.name) {
             true => check(&scope, &p.value, &Want::Finish, &p.name, &mut out),
             false => out.push(crate::doc::unknown_theme_entry(p, shared.theme)),
         }
     }
+    for (name, t) in defs {
+        scope.push(name, t.clone());
+    }
     for (name, e) in blocks().flat_map(|b| &b.palette) {
+        unbound_yet(&scope, e, &later, &mut out);
         check(&scope, e, &Want::Finish, name, &mut out);
         scope.push(name, Ty::Finish);
     }
@@ -927,10 +943,12 @@ pub fn document(
     }
     // A prop is a `let` its caller may override, typed by its default.
     for (name, e, _) in &ast.props {
+        unbound_yet(&scope, e, &later, &mut out);
         let t = synth(&scope, e, &mut out);
         scope.push(name, t);
     }
     for (name, e) in &ast.lets {
+        unbound_yet(&scope, e, &later, &mut out);
         let t = synth(&scope, e, &mut out);
         scope.push(name, t);
     }
@@ -946,6 +964,40 @@ pub fn document(
         items(&mut scope, &scene.body, None, &mut out);
     }
     out
+}
+
+/// Say each name `e` reads that the file binds, but not yet.
+///
+/// A file binds its palette, then its props, then its `let`s, each seeing
+/// only those bound before it. A name read before its turn evaluates as the
+/// bare word it is spelt as, which is not what was meant and fails, if at
+/// all, far from here: `albedo = orange * 0.15` in a palette, with `orange` a
+/// `let` below.
+fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &mut Vec<Diag>) {
+    let mut walk = |x: &Expr| unbound_yet(scope, x, later, out);
+    match &e.kind {
+        ExprKind::Name(n) => {
+            if scope.get(n).is_none()
+                && let Some((_, what, why)) = later.iter().find(|(k, ..)| k == n)
+            {
+                out.push(Diag::new(e.span, format!("`{n}` is not bound yet here")).about(format!("{what}, bound later")).note(*why));
+            }
+        }
+        ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) => {}
+        ExprKind::Str { holes, .. } => holes.iter().for_each(walk),
+        ExprKind::Field(base, _) | ExprKind::Unary(_, base) => walk(base),
+        ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
+            walk(a);
+            walk(b);
+        }
+        ExprKind::Call(_, xs) | ExprKind::List(xs) => xs.iter().for_each(walk),
+        ExprKind::Record(fields) => fields.iter().for_each(|(_, x)| walk(x)),
+        ExprKind::Cond(c, a, b) => {
+            walk(c);
+            walk(a);
+            walk(b);
+        }
+    }
 }
 
 /// What definitions define, as the record they are read through: each
