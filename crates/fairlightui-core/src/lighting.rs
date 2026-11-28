@@ -498,20 +498,23 @@ const DFG_SAMPLES: u32 = 512;
 /// a different visibility term: against this one it under-reflected by up to
 /// 16% on smooth surfaces and over-reflected at grazing on rough ones.
 ///
-/// Computed once, on first use. The renderer uploads the same numbers, so
-/// the preview and the GPU read one table.
+/// Integrated ahead of time into `lighting/tables.rs`, since doing it at
+/// startup cost a debug build half a second; see [`integrated_dfg`]. The
+/// renderer uploads the same numbers, so the preview and the GPU read one
+/// table.
 pub fn dfg() -> &'static [[f32; 2]] {
-    static TABLE: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut out = Vec::with_capacity(DFG_SIZE * DFG_SIZE);
-        for y in 0..DFG_SIZE {
-            for x in 0..DFG_SIZE {
-                let at = |i: usize| i as f32 / (DFG_SIZE - 1) as f32;
-                out.push(dfg_integrate(at(y), at(x), DFG_SAMPLES));
-            }
-        }
-        out
-    })
+    &tables::DFG
+}
+
+/// [`dfg`]'s table, integrated now rather than read from the file.
+pub fn integrated_dfg() -> Vec<[f32; 2]> {
+    table_cells().map(|(roughness, n_dot_v)| dfg_integrate(roughness, n_dot_v, DFG_SAMPLES)).collect()
+}
+
+/// The `(roughness, n_dot_v)` at each cell of a [`DFG_SIZE`] square, row-major.
+fn table_cells() -> impl Iterator<Item = (f32, f32)> {
+    let at = |i: usize| i as f32 / (DFG_SIZE - 1) as f32;
+    (0..DFG_SIZE).flat_map(move |y| (0..DFG_SIZE).map(move |x| (at(y), at(x))))
 }
 
 /// One cell of [`dfg`]: the split sum's scale and bias at `roughness` and
@@ -713,24 +716,44 @@ const SHEEN_STEPS: usize = 64;
 /// `n_dot_v` across and sheen roughness down. What the sheen reflects of the
 /// studio, and what the surface under it does not receive.
 ///
-/// Computed once, on first use, and uploaded beside [`dfg`]'s two in one
-/// texture.
+/// Integrated ahead of time into `lighting/tables.rs`, as [`dfg`]'s is: at
+/// startup this one cost a debug build a second. Uploaded beside [`dfg`]'s
+/// two in one texture.
 pub fn sheen_table() -> &'static [f32] {
-    static TABLE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut out = Vec::with_capacity(DFG_SIZE * DFG_SIZE);
-        for y in 0..DFG_SIZE {
-            for x in 0..DFG_SIZE {
-                let at = |i: usize| i as f32 / (DFG_SIZE - 1) as f32;
-                // Capped at one, because the fit is not reciprocal at the
-                // silhouette: in the grazing column a pile shorter than
-                // roughness 0.2 integrates to as much as 1.64. A cell further
-                // in is never above 0.92.
-                out.push(sheen_integrate(at(y), at(x), SHEEN_STEPS).min(1.0));
-            }
-        }
-        out
-    })
+    &tables::SHEEN
+}
+
+/// [`sheen_table`], integrated now rather than read from the file.
+pub fn integrated_sheen_table() -> Vec<f32> {
+    // Capped at one, because the fit is not reciprocal at the silhouette: in
+    // the grazing column a pile shorter than roughness 0.2 integrates to as
+    // much as 1.64. A cell further in is never above 0.92.
+    table_cells().map(|(roughness, n_dot_v)| sheen_integrate(roughness, n_dot_v, SHEEN_STEPS).min(1.0)).collect()
+}
+
+/// Source text for `lighting/tables.rs`, from [`integrated_dfg`] and
+/// [`integrated_sheen_table`].
+pub fn tables_source() -> String {
+    use std::fmt::Write;
+    let mut out = String::from(
+        "// Generated from `integrated_dfg` and `integrated_sheen_table` in\n\
+         // lighting.rs. Do not edit: when the integrators change, the test\n\
+         // `the_tables_are_integrated_from_the_model` fails, and\n\
+         // `UPDATE_SNAPSHOTS=1 cargo test -p fairlightui-core tables` rewrites this.\n\n",
+    );
+    // `{:?}` on an f32 prints a literal that reads back to the same bits.
+    writeln!(out, "pub(super) static DFG: [[f32; 2]; {}] = [", DFG_SIZE * DFG_SIZE).unwrap();
+    for row in integrated_dfg().chunks(4) {
+        let cells: Vec<_> = row.iter().map(|[a, b]| format!("[{a:?}, {b:?}]")).collect();
+        writeln!(out, "    {},", cells.join(", ")).unwrap();
+    }
+    writeln!(out, "];\n\npub(super) static SHEEN: [f32; {}] = [", DFG_SIZE * DFG_SIZE).unwrap();
+    for row in integrated_sheen_table().chunks(8) {
+        let cells: Vec<_> = row.iter().map(|e| format!("{e:?}")).collect();
+        writeln!(out, "    {},", cells.join(", ")).unwrap();
+    }
+    out += "];\n";
+    out
 }
 
 /// One cell of [`sheen_table`], on a `steps` square grid.
@@ -955,9 +978,29 @@ fn flat_key_at(ax: f32, ay: f32, angle: f32, light: &Lighting) -> FlatKey {
     FlatKey { lobe, weight: (1.0 - n_dot_h).powi(5) }
 }
 
+mod tables;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tables_are_integrated_from_the_model() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/lighting/tables.rs");
+        if std::env::var("UPDATE_SNAPSHOTS").is_ok_and(|v| v != "0") {
+            std::fs::write(path, tables_source()).unwrap();
+            return;
+        }
+        // Not to the bit: `sin` and `cos` come from each platform's libm, and
+        // the file is written on one platform and read on all of them.
+        let stale = "lighting/tables.rs is stale: re-run with UPDATE_SNAPSHOTS=1 to rewrite it";
+        for (cell, (now, file)) in integrated_dfg().iter().zip(dfg()).enumerate() {
+            assert!((now[0] - file[0]).abs() < 1e-5 && (now[1] - file[1]).abs() < 1e-5, "{stale}; dfg cell {cell}");
+        }
+        for (cell, (now, file)) in integrated_sheen_table().iter().zip(sheen_table()).enumerate() {
+            assert!((now - file).abs() < 1e-5, "{stale}; sheen cell {cell}");
+        }
+    }
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
