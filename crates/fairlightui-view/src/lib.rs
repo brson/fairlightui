@@ -611,9 +611,15 @@ pub fn caps() {
     report_capabilities();
 }
 
+/// A wgpu instance as wgpu's own environment variables say: `WGPU_BACKEND`
+/// to keep to some backends, and its debugging flags.
+fn instance() -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+}
+
 /// What the adapters and, where we can ask, the display report.
 fn report_capabilities() {
-    let instance = wgpu::Instance::default();
+    let instance = instance();
     println!("adapters:");
     for a in pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all())) {
         let i = a.get_info();
@@ -1523,7 +1529,7 @@ mod window {
             self.follow(window.theme());
             mark(self, "window");
 
-            let instance = wgpu::Instance::default();
+            let instance = super::instance();
             let surface = instance.create_surface(window.clone()).expect("create surface");
             mark(self, "instance");
             let adapter = pollster::block_on(best_adapter(&instance, Some(&surface)))

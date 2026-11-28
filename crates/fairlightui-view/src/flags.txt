@@ -34,3 +34,6 @@
   --timing          every two seconds, say where the frames' time went, stage
                     by stage; waits for the GPU after each frame to measure it
   -h, --help        this message
+
+WGPU_BACKEND keeps wgpu to the backends it names, comma separated: vulkan,
+dx12, metal, gl.
