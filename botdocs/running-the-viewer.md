@@ -103,3 +103,27 @@ differences worth measuring. At 3840x2160 the lighting pass dominates, and the
 median of seven interleaved rounds separates changes of a tenth of a
 millisecond. The timing is wall clock with a GPU sync per frame, so it
 includes submission.
+
+## Startup time
+
+Once the first frame is presented, the viewer prints how long each step to it
+took, each counted from the step before:
+
+```
+startup: event loop 61ms, window 44ms, instance 49ms, adapter 30ms, display 3ms, renderer 91ms, swapchain 180ms, first frame 45ms, total ...
+```
+
+The window is on screen from `window` on and empty until `first frame`, so
+the steps after `window` are the blank interval a person sees. Release figures
+on Windows with an RTX 3060 Ti on Vulkan, and what was learned getting them
+there:
+
+- `renderer` was 2.6s in a debug build until the DFG and sheen tables stopped
+  being integrated at startup; they are data in
+  `fairlightui-core/src/lighting/tables.rs` now. Naga is not the cost: the
+  whole shader parses, validates and writes SPIR-V in about 65ms in debug.
+- `adapter` was 230ms when `best_adapter` listed every backend: DX12 alone
+  took 200ms to list its adapters. It now stops once no backend left could
+  beat what it has, so a Vulkan machine never asks DX12.
+- `swapchain` is the NVIDIA driver creating the HDR swapchain, about 180ms.
+  The sliced GPU wait in front of `configure` is 1ms of it.

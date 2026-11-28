@@ -777,6 +777,39 @@ mod window {
         /// What the window system last asked for, kept so that choosing
         /// SYSTEM again has something to go back to.
         system: Option<winit::window::Theme>,
+        /// How long each step to the first frame took, until it is shown.
+        startup: Option<Startup>,
+    }
+
+    /// The steps from the event loop starting to the first frame presented,
+    /// each named by what had just finished, and reported once in one line.
+    ///
+    /// The window is on screen from `create_window`, and empty until the
+    /// first present, so this is the gap a person watching sees.
+    struct Startup {
+        began: web_time::Instant,
+        marks: Vec<(&'static str, web_time::Instant)>,
+    }
+
+    impl Startup {
+        fn new() -> Self {
+            Startup { began: web_time::Instant::now(), marks: Vec::new() }
+        }
+
+        fn mark(&mut self, step: &'static str) {
+            self.marks.push((step, web_time::Instant::now()));
+        }
+
+        fn report(&self) -> String {
+            let mut line = String::from("startup:");
+            let mut last = self.began;
+            for &(step, at) in &self.marks {
+                line += &format!(" {step} {:.0}ms,", (at - last).as_secs_f64() * 1e3);
+                last = at;
+            }
+            line += &format!(" total {:.0}ms", (last - self.began).as_secs_f64() * 1e3);
+            line
+        }
     }
 
     /// The host's half of where a frame goes, summed; the renderer keeps the
@@ -1476,16 +1509,22 @@ mod window {
                     }
                 }
             }
+            let mark = |host: &mut Host, step| host.startup.as_mut().expect("starting").mark(step);
+            mark(self, "event loop");
             let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
             self.follow(window.theme());
+            mark(self, "window");
 
             let instance = wgpu::Instance::default();
             let surface = instance.create_surface(window.clone()).expect("create surface");
+            mark(self, "instance");
             let adapter = pollster::block_on(best_adapter(&instance, Some(&surface)))
                 .expect("no adapter for this surface");
+            mark(self, "adapter");
 
             let caps = surface.get_capabilities(&adapter);
             let present = Present::query(&surface, &adapter, &caps, self.args.sdr);
+            mark(self, "display");
             let size = window.inner_size();
             // The scale factor, because how big the chrome comes out depends
             // on it and it is otherwise invisible: a compositor reporting 1 on
@@ -1497,7 +1536,7 @@ mod window {
                 size.height,
                 window.scale_factor()
             );
-            println!("adapter: {}", adapter.get_info().name);
+            println!("adapter: {} on {:?}", adapter.get_info().name, adapter.get_info().backend);
             println!("display: {:?}", present.info);
             println!("surface: {:?} in {:?}", present.format, present.color_space);
             println!(
@@ -1507,6 +1546,7 @@ mod window {
 
             let mut renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
             renderer.measure(self.args.timing);
+            mark(self, "renderer");
             let swapchain = Swapchain::new(
                 surface,
                 &adapter,
@@ -1515,6 +1555,7 @@ mod window {
                 (size.width, size.height),
                 wgpu::TextureUsages::empty(),
             );
+            mark(self, "swapchain");
             self.state = Some(State { swapchain, renderer, window, adapter, present });
             if let Some(state) = &self.state {
                 state.window.request_redraw();
@@ -1793,6 +1834,10 @@ mod window {
                         return;
                     }
                     self.stages.frames += 1;
+                    if let Some(mut startup) = self.startup.take() {
+                        startup.mark("first frame");
+                        println!("{}", startup.report());
+                    }
                     if self.args.timing && self.stages.due() {
                         print!("{}", self.stages.report(state.renderer.take_timing()));
                     }
@@ -1862,6 +1907,7 @@ mod window {
             panning: None,
             rig_flags,
             system: None,
+            startup: Some(Startup::new()),
         };
         event_loop.run_app(&mut host).expect("run");
     }
