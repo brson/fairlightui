@@ -6,7 +6,8 @@
 // The grays are eight even steps of lightness, L*, between black and the
 // lightest paint there is: an albedo of 0.9 linear, #f3f3f3, at L* 96. Black
 // and that ceiling are the ends and are not among them. The hues are held
-// under the same ceiling, each channel #f3 or less.
+// under the same ceiling, each channel #f3 or less, and white is the ceiling
+// itself.
 
 defs colors {
   let gray1 = #1d1d1d
@@ -26,6 +27,10 @@ defs colors {
   let blue = #357bf3
   let purple = #a435f3
   let pink = #f33594
+
+  let black = #000000
+  let white = #f3f3f3
+  let brown = #8a5530
 }
 
 // Paint with no highlight, so each patch is its albedo and black is black.
@@ -38,14 +43,15 @@ let rows = [
   [colors.gray5, colors.gray6, colors.gray7, colors.gray8],
   [colors.red, colors.orange, colors.yellow, colors.green],
   [colors.cyan, colors.blue, colors.purple, colors.pink],
+  [colors.black, colors.white, colors.brown],
 ]
 
 scene {
-  size = (296px, 296px)
-  finish = { albedo = #000000, material = paint }
+  size = (296px, 364px)
+  finish = { albedo = colors.black, material = paint }
 
   column {
-    pin = 16px; gap = 8px
+    pin = 16px; gap = 8px; align = center
     for line in rows {
       row {
         gap = 8px
