@@ -113,8 +113,9 @@ took, each counted from the step before:
 startup: event loop 61ms, window 44ms, instance 49ms, adapter 30ms, display 3ms, renderer 91ms, swapchain 180ms, first frame 45ms, total ...
 ```
 
-The window is on screen from `window` on and empty until `first frame`, so
-the steps after `window` are the blank interval a person sees. Release figures
+The window is made hidden and shown once the first frame has been tried, so
+nobody watches it stand empty; the steps after `window` are how long it takes
+to appear. Release figures
 on Windows with an RTX 3060 Ti on Vulkan, and what was learned getting them
 there:
 

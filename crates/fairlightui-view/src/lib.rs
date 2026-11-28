@@ -784,8 +784,8 @@ mod window {
     /// The steps from the event loop starting to the first frame presented,
     /// each named by what had just finished, and reported once in one line.
     ///
-    /// The window is on screen from `create_window`, and empty until the
-    /// first present, so this is the gap a person watching sees.
+    /// The window is hidden until the first frame has been tried, so the
+    /// steps after `window` are how long it takes to appear.
     struct Startup {
         began: web_time::Instant,
         marks: Vec<(&'static str, web_time::Instant)>,
@@ -908,6 +908,9 @@ mod window {
         /// Kept to re-ask the display what it can do. Nothing else needs it.
         adapter: wgpu::Adapter,
         present: Present,
+        /// Whether the window has been made visible, which it is once the
+        /// first frame has been tried; see `resumed`.
+        shown: bool,
     }
 
     /// Everything about presentation that depends on which display we are on.
@@ -1461,7 +1464,12 @@ mod window {
                 Some(insp) => insp.window(self.args.target(natural(&self.editor))),
                 None => self.args.target(natural(&self.editor)),
             };
+            // Hidden until the first frame is drawn into it, which is the
+            // better part of half a second on Windows: an empty window that
+            // long reads as a hang. Wayland cannot hide one, and has no need:
+            // a window appears there with its first frame anyway.
             let mut attrs = Window::default_attributes()
+                .with_visible(false)
                 .with_title(self.editor.app.title().to_string())
                 .with_inner_size(winit::dpi::LogicalSize::new(w, h));
             if let Some(insp) = self.inspector.as_ref() {
@@ -1556,10 +1564,12 @@ mod window {
                 wgpu::TextureUsages::empty(),
             );
             mark(self, "swapchain");
-            self.state = Some(State { swapchain, renderer, window, adapter, present });
-            if let Some(state) = &self.state {
-                state.window.request_redraw();
-            }
+            let id = window.id();
+            self.state = Some(State { swapchain, renderer, window, adapter, present, shown: false });
+            // Drawn now rather than asked for: Windows sends no paint to a
+            // window that is not visible, so a redraw requested would wait
+            // for a window that waits for it.
+            self.window_event(event_loop, id, WindowEvent::RedrawRequested);
         }
 
         /// A frame the application asked for by time, which nothing else
@@ -1830,7 +1840,16 @@ mod window {
                     let chrome =
                         chrome_shown.as_ref().map(|(list, c, fit)| (&**list, *c, *fit, &mut self.chrome.glyphs));
                     let drawn = (&*shown, &scene.materials, &mut pane.glyphs);
-                    if !state.compose(self.args.gamma, self.args.view, drawn, &place, lighting, chrome, &mut self.stages) {
+                    let composed =
+                        state.compose(self.args.gamma, self.args.view, drawn, &place, lighting, chrome, &mut self.stages);
+                    // Shown after the first try whether or not it drew: a
+                    // swapchain with nothing to hand over would otherwise keep
+                    // the window hidden for good.
+                    if !state.shown {
+                        state.window.set_visible(true);
+                        state.shown = true;
+                    }
+                    if !composed {
                         return;
                     }
                     self.stages.frames += 1;
