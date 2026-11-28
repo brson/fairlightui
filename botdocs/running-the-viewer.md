@@ -128,3 +128,8 @@ there:
   beat what it has, so a Vulkan machine never asks DX12.
 - `swapchain` is the NVIDIA driver creating the HDR swapchain, about 180ms.
   The sliced GPU wait in front of `configure` is 1ms of it.
+- `instance` is mostly the Vulkan loader, about 140ms on that machine. On
+  Windows that tends to be implicit layers other programs install (Steam,
+  OBS, RivaTuner and the like), which load into every Vulkan process.
+  `scripts/win-vulkan-layers.sh`, after `just cross release`, lists them and
+  times startup with and without them.
