@@ -114,13 +114,14 @@ What is left is a tree, some expressions, and a table of elements.
 
 ```text
 document  := (top sep)*
-top       := use | let | block | schemed
+top       := use | component | let | block | schemed
 block     := ('lighting' | 'materials' | 'palette' | 'theme' | 'model' | 'props') '{' (prop sep)* '}'
            | 'scene' '{' (member sep)* '}'
 schemed   := ('lighting' | 'palette' | 'theme') ('light' | 'dark') '{' (prop sep)* '}'
 sep       := NEWLINE | ';' | ','
 
 use       := 'use' STRING 'as' IDENT
+component := 'component' IDENT '{' (top sep)* '}'
 let       := 'let' IDENT '=' expr
 member    := prop | flag | element | let | for | if | 'children'
 prop      := ('in' | 'out')? IDENT '=' expr     // `in` and `out` only inside `model`
@@ -733,6 +734,7 @@ stroke sits on the plane its path sits on.
 | at the top level | holds | |
 | --- | --- | --- |
 | `use "path.fui" as name` | | a component, as a new element name |
+| `component name { … }` | what a file holds | a component written in this file |
 | `let name = expr` | | a document binding |
 | `lighting` | rig fields | with every scene; may be per scheme |
 | `materials` | `name = { … }` records | once, at load |
@@ -1180,6 +1182,29 @@ Its `lighting`, its `theme` and its scene's `size` and `finish` are for opening
 it alone. A mistake in a component is reported against the component's file,
 and a host watching a document watches every file it uses.
 
+**`id = self`.** A control inside a component written `id = self` has the
+instance's own id instead of a name under it: `pad { id = tab[1] }` presses as
+`Id::new("tab").indexed(1)`, as the control written out in place would, so
+moving a control into a component, or the component into a file, changes no
+id a host or a test uses. It is one id, so a second `self`, or one inside a
+`for`, is refused at load; an `if`'s arms count as one. An instance whose
+component has a `self` needs an `id`, and an instance's own `id` cannot be
+`self`. In a document opened alone, `self` is the name `self`.
+
+**Components written in a file.** `component name { … }` at the top level
+holds what a file holds -- `props`, `model`, `palette`, `let`, `use`, a
+`scene`, and components of its own -- and is used by `name` as a `use`d file
+is, with the same isolation: none of the file's palette, props or `let`s
+reach it. What it shares is element names: the file's `use`s and the
+components written above it, and what the file sees if it is itself written in
+one. Seeing only those above, two cannot use each other. Its name may not be
+a built-in's or one already used. So moving one to a file is the braces'
+contents into the file and `use "file.fui" as name` in its place, and a `use`
+in the new file for each of the old file's elements it named; the loader says
+which, as an element it does not know. Each is a module of its own, keyed by
+its file and its name, so a host controller, which is put behind a file, cannot
+be put behind one yet.
+
 The library's controls -- `button`, `switch`, `knob`, `slider`,
 `stacked_slider`, `response_slider`, `meter`, `stereo_meter`, and the
 furniture `panel`, `heading`, `cell` and `bar` -- are tabled, props and slots,
@@ -1589,7 +1614,6 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 
 | left out | because |
 | --- | --- |
-| **Components defined inside a document** | the case that needed components is the same subtree in two unrelated places, and a file is also what opens on its own in the viewer |
 | **User-defined functions, loops other than `for`, assignment** | this is where a UI description becomes a programming language; anything wanting more is Rust, computed into the model |
 | **Logic** -- the model type and `apply` of a real application, DSP, parameter mapping, formatting beyond `fixed` and `signed` | a document is a *view*. A component's behaviour, where it has any, is a Rust controller behind it, which is why the nonogram's generator and solver are Rust |
 | **Timelines** -- keyframes, sequences, state machines | `t` with `sin` and `cos` is enough for a meter to move; `transition` and `appear` say how an element gets to where the document says it is, which the document still says each time it is evaluated. A timeline, if wanted, is a property of the model |
@@ -1620,10 +1644,12 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 - **Drawing a document that will not parse.** An unclosed brace or a member
   that will not read still refuses the whole file; bcts's brace matcher and
   line splitter already recover, and `parse.rs` reads neither.
-- **Components local to a file**, on the same machinery, for the small ones.
 - **Namespaced materials**, so two libraries can both say `plastic`.
-- **A one-control component's control taking the instance's id**, so its
-  press target is `fresh` rather than `fresh/hit`.
+- **uilib's controls as `id = self`**, so `lib_button { id = fresh }` is
+  pressed as `fresh` rather than `fresh/hit`. It moves every id the library's
+  tests and the demos press.
+- **A controller behind a component written in a file.** `control` takes a
+  file; one written inside a file would want a name for it, `file#name`.
 - **A palette shared between documents** that do not use one another; what
   is shared now is the `theme`.
 - **The window following the scene's size**, and whether growing `size`

@@ -104,6 +104,8 @@ enum Member {
     If { cond: Expr, then: Vec<Member>, otherwise: Vec<Member>, span: Span },
     For { index: Option<String>, binding: String, seq: Expr, key: Option<Expr>, body: Vec<Member>, span: Span },
     Use(crate::ast::Use),
+    /// `component name { … }`, holding what a file holds.
+    Component(String, Span, Vec<Member>),
     Children(Span),
 }
 
@@ -160,6 +162,14 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
         }
         "for" => return for_member(&mut s, span),
         "use" => return use_member(&mut s, span),
+        "component" if s.peek_word().is_some() => {
+            let bad = || Diag::new(span, "`component` is `component name { … }`, holding what a file holds");
+            let (word, _) = s.word().expect("peeked a word");
+            let inner = s.branch(Sigil::BraceOpen).ok_or_else(bad)?;
+            let body = members_of(db, text, inner)?;
+            s.expect_end(&format!("`component {word} {{ … }}`"))?;
+            return Ok(Member::Component(word, span, body));
+        }
         "children" if s.at_end() => return Ok(Member::Children(name_span)),
         // `in fresh = 0`: a word after `in` is a slot being marked, where
         // `in = 0` would be a property called `in`.
@@ -334,6 +344,9 @@ fn item(m: Member) -> Result<Item, Diag> {
         Member::Use(u) => {
             return Err(Diag::new(u.span, "a `use` goes at the top level").note(TOP));
         }
+        Member::Component(_, span, _) => {
+            return Err(Diag::new(span, "a `component` goes at the top level").note(TOP));
+        }
     })
 }
 
@@ -354,6 +367,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
         model: Vec::new(),
         props: Vec::new(),
         uses: Vec::new(),
+        components: Vec::new(),
         lets: Vec::new(),
         scene: None,
     };
@@ -363,6 +377,10 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
         match m {
             Member::Let(name, value) => doc.lets.push((name, value)),
             Member::Use(u) => doc.uses.push(u),
+            Member::Component(name, span, body) => {
+                let inner = document(db, text, body)?;
+                doc.components.push(crate::ast::Component { name, doc: inner, span });
+            }
             Member::Children(span) => {
                 return Err(Diag::new(span, "`children` goes inside the scene").note(BLOCKS));
             }
@@ -466,7 +484,7 @@ fn schemed(blocks: &mut Blocks, e: Element) -> Result<(), Diag> {
 }
 
 /// What may appear at the top level, for a complaint's `available:`.
-const TOP: &str = "available: use lighting materials palette theme model props let scene";
+const TOP: &str = "available: use component lighting materials palette theme model props let scene";
 
 /// A block whose members are all properties: `lighting`, `model`, `props`,
 /// `palette`, `materials`.
@@ -673,6 +691,7 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
                 Member::If { span, .. }
                 | Member::For { span, .. }
                 | Member::Children(span)
+                | Member::Component(_, span, _)
                 | Member::Use(crate::ast::Use { span, .. }) => {
                     return Err(Diag::new(span, "a record holds named values"));
                 }

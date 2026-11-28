@@ -141,6 +141,8 @@ pub struct Props {
     theme: Rc<Vec<(String, Value)>>,
     /// Prepended to every id, inside a component instance.
     prefix: String,
+    /// What `self` is as an id here.
+    this: This,
     /// Complaints the getters repaired instead of raising. The document drains
     /// these once the element is built; a bag lives no longer than that, which
     /// is why the sink can sit here rather than being threaded in.
@@ -150,8 +152,9 @@ pub struct Props {
 impl Props {
     /// Prefix every id read from this bag, which is how an instance keeps
     /// its controls' ids apart from every other instance's.
-    pub fn scoped(mut self, prefix: &str) -> Self {
+    pub fn scoped(mut self, prefix: &str, this: This) -> Self {
         self.prefix = prefix.to_string();
+        self.this = this;
         self
     }
 
@@ -196,6 +199,7 @@ impl Props {
             materials,
             theme: Rc::default(),
             prefix: String::new(),
+            this: This::Root,
             warnings: RefCell::new(Vec::new()),
         }
     }
@@ -1076,7 +1080,7 @@ impl Props {
 
     fn identifier(&self, name: Prop) -> Result<Option<Id>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        match scoped_id(&e.value, &self.prefix) {
+        match scoped_id(&e.value, &self.prefix, self.this) {
             Some(id) => Ok(Some(id)),
             None => Err(self.wrong(e, "a name")),
         }
@@ -1107,7 +1111,7 @@ impl Props {
             for (key, value) in fields.iter() {
                 match key.as_str() {
                     "by" => {
-                        by = Some(scoped_id(value, &self.prefix).ok_or_else(|| {
+                        by = Some(scoped_id(value, &self.prefix, self.this).ok_or_else(|| {
                             argument(span, "a carve's `by`", "the id of the node to cut out", value)
                         })?);
                     }
@@ -1420,9 +1424,31 @@ fn written_as(u: Unit) -> String {
     }
 }
 
+/// What `self` names as an id where it is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum This {
+    /// In the document itself, which is no instance: the name `self`, as
+    /// any other name would be.
+    #[default]
+    Root,
+    /// In an instance written without an `id`, where it names nothing.
+    Unnamed,
+    /// In an instance: the instance's own id, as its caller names it.
+    Id(Id),
+}
+
 /// The id `v` names inside the instance at `prefix`, if it names one.
-pub fn scoped_id(v: &Value, prefix: &str) -> Option<Id> {
+///
+/// `self` is the instance's own id, so that a component's one control is
+/// pressed as the instance, and moving a control into a component changes
+/// nothing a host or a test addresses it by.
+pub fn scoped_id(v: &Value, prefix: &str, this: This) -> Option<Id> {
     match v {
+        Value::Name(n) if &**n == "self" => match this {
+            This::Root => Some(Id::new(&format!("{prefix}self"))),
+            This::Unnamed => None,
+            This::Id(id) => Some(id),
+        },
         Value::Name(n) => Some(Id::new(&format!("{prefix}{n}"))),
         Value::Str(s) => Some(Id::new(&format!("{prefix}{s}"))),
         Value::Indexed(n, i) => Some(Id::new(&format!("{prefix}{n}")).indexed(*i)),

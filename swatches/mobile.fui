@@ -7,7 +7,10 @@
 // box holding them turns, `direction`, and each half takes an even share of
 // the line, `basis = 0px`, either way. Everything is sized for a finger:
 // targets 48px and up, type 12px and up. uilib's controls are a desktop's,
-// 28px buttons and 7px labels, so the controls here are written out.
+// 28px buttons and 7px labels, so the controls here are its own components,
+// written in this file: each could be cut out to a file of its own and `use`d
+// with nothing else changed. Each one's control is `id = self`, so it is
+// pressed as the instance, `fader[1]`, as it was before it was a component.
 //
 // Each section is a feature the host is missing, and is what to look at while
 // adding it:
@@ -25,6 +28,118 @@
 // - HDR is emission from one to eight times diffuse white. In SDR the
 //   brighter ones clip alike; with headroom they part.
 
+// A button for a finger: a tap writes `value` to `slot`, and it is lit while
+// `active`, or while it is held if it `flash`es.
+component pad {
+  props {
+    label = "OK"
+    value = 1
+    active = model.slot == value
+    flash = false
+    lit = theme.accent * 0.35
+  }
+  model { slot = 0 }
+  scene {
+    size = (96px, 48px)
+    stack {
+      id = self; bind = model.slot; value = value; role = button; label = label
+      min_w = 48px; h = 48px; radius = 8px; profile = bevel(2px)
+      transition = spring(120ms)
+      elevation = if pressed { -0.5px } else { 1.5px }
+      finish = if active or flash and pressed { lit } else { theme.bg_inset }
+      text {
+        pin = 0px; align = center; valign = center
+        content = label; size = 14px; weight = 700; tracking = 0.5px
+        finish = if active or flash and pressed { theme.text_on_lit } else { theme.text_label }
+      }
+    }
+  }
+}
+
+// An upright fader, with its value under it, as long as its caller makes it.
+component fader {
+  props {
+    label = "L"
+    thumb = 48px
+  }
+  model { slot = 0.5 }
+  scene {
+    size = (120px, 320px)
+    column {
+      w = 120px; gap = 6px; align = center
+      // The control is the whole track, so the thumb is grabbed wherever it
+      // is drawn, and its travel is the track less a thumb, which is what the
+      // thumb's centre runs, so the thumb stays under the finger.
+      stack {
+        id = self; bind = model.slot
+        role = slider; label = label; travel = vertical(own - thumb); wheel = 0.02
+        w = 72px; grow = 1; radius = 12px
+        finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
+
+        // Where the thumb's centre runs. It overhangs by half a thumb at
+        // either end, which `place_y` would not: it keeps inside.
+        stack {
+          pin = (0px, thumb / 2, 0px, thumb / 2)
+          stack {
+            at = (4px, (1 - model.slot) * 100pct); size = (64px, thumb); margin = (0px, -thumb / 2, 0px, 0px)
+            radius = 10px; finish = theme.accent * 0.4
+            elevation = 2px; profile = dome
+          }
+        }
+      }
+      text { content = "{label} {fixed(model.slot * 100, 0)}"; size = 14px; weight = 500 }
+    }
+  }
+}
+
+// A row of a list, picked by a tap, and striped by whether it is `even`.
+component pick_row {
+  props {
+    label = "ROW"
+    value = 0
+    even = true
+    picked = model.slot == value
+  }
+  model { slot = 0 }
+  scene {
+    size = (240px, 48px)
+    stack {
+      id = self; bind = model.slot; value = value; role = button; label = label
+      h = 48px
+      finish = if picked { theme.accent * 0.35 } else { if even { theme.bg_inset } else { theme.bg_panel } }
+      text {
+        pin = (16px, 0px); valign = center; content = label; size = 14px
+        finish = if picked { theme.text_on_lit } else { theme.text_label }
+      }
+    }
+  }
+}
+
+// A section's heading.
+component caption {
+  props { content = "" }
+  scene {
+    size = (120px, 16px)
+    text { content = content; size = 12px; weight = 700; tracking = 1px }
+  }
+}
+
+// A lit patch at `gain` times diffuse white, and what it is.
+component glow {
+  props { gain = 1 }
+  scene {
+    size = (80px, 70px)
+    column {
+      gap = 4px; align = center
+      stack {
+        w = 100pct; h = 48px; radius = 8px
+        finish = { albedo = #ffffff * 0.15, emission = #ffffff * gain, material = lens }
+      }
+      text { content = "{fixed(gain, 0)}x"; size = 12px }
+    }
+  }
+}
+
 model {
   tab = 0
   taps = 0
@@ -37,11 +152,7 @@ palette {
 }
 
 let tabs = ["ONE", "TWO", "THREE"]
-let caption = 12px
-let label = 14px
-let target = 48px
-let thumb = 48px
-let glow = [1, 2, 4, 8]
+let glows = [1, 2, 4, 8]
 
 let wide = window.w .> window.h
 let inset = window.inset
@@ -69,67 +180,23 @@ scene {
 
       text { content = "MOBILE"; size = 20px; weight = 700; tracking = 2px }
 
-      text { content = "TAP"; size = caption; weight = 700; tracking = 1px }
+      caption { content = "TAP" }
       row {
-        gap = 8px; h = target
+        gap = 8px; h = 48px
         for (i, name) in tabs {
-          stack {
-            id = tab[i]; bind = model.tab; value = i; role = button; label = name
-            grow = 1; radius = 8px; profile = bevel(2px)
-            transition = spring(120ms)
-            elevation = if pressed { -0.5px } else { 1.5px }
-            finish = if model.tab == i { theme.accent * 0.35 } else { theme.bg_inset }
-            text {
-              pin = 0px; align = center; valign = center
-              content = name; size = label; weight = 700; tracking = 0.5px
-              finish = if model.tab == i { theme.text_on_lit } else { theme.text_label }
-            }
-          }
+          pad { id = tab[i]; slot = model.tab; value = i; label = name; grow = 1 }
         }
-        stack {
-          id = tap; bind = model.taps; value = model.taps + 1; role = button; label = "TAP"
-          w = 96px; radius = 8px; profile = bevel(2px)
-          transition = spring(120ms)
-          elevation = if pressed { -0.5px } else { 1.5px }
-          finish = if pressed { amber * 0.35 } else { theme.bg_inset }
-          text {
-            pin = 0px; align = center; valign = center
-            content = "TAP {fixed(model.taps, 0)}"; size = label; weight = 700
-            finish = if pressed { theme.text_on_lit } else { theme.text_label }
-          }
+        pad {
+          id = tap; slot = model.taps; value = model.taps + 1; label = "TAP {fixed(model.taps, 0)}"
+          active = false; flash; lit = amber * 0.35; w = 96px
         }
       }
 
-      text { content = "TWO FINGERS"; size = caption; weight = 700; tracking = 1px }
+      caption { content = "TWO FINGERS" }
       row {
         grow = 1; gap = 16px; justify = center
         for (i, name) in ["L", "R"] {
-          let v = model.faders[i]
-          column {
-            w = 120px; gap = 6px; align = center
-            // The control is the whole track, so the thumb is grabbed
-            // wherever it is drawn, and its travel is the track less a
-            // thumb, which is what the thumb's centre runs, so the thumb
-            // stays under the finger.
-            stack {
-              id = fader[i]; bind = model.faders[i]
-              role = slider; label = name; travel = vertical(own - thumb); wheel = 0.02
-              w = 72px; grow = 1; radius = 12px
-              finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
-
-              // Where the thumb's centre runs. It overhangs by half a thumb
-              // at either end, which `place_y` would not: it keeps inside.
-              stack {
-                pin = (0px, thumb / 2, 0px, thumb / 2)
-                stack {
-                  at = (4px, (1 - v) * 100pct); size = (64px, thumb); margin = (0px, -thumb / 2, 0px, 0px)
-                  radius = 10px; finish = theme.accent * 0.4
-                  elevation = 2px; profile = dome
-                }
-              }
-            }
-            text { content = "{name} {fixed(v * 100, 0)}"; size = label; weight = 500 }
-          }
+          fader { id = fader[i]; slot = model.faders[i]; label = name }
         }
       }
     }
@@ -138,7 +205,7 @@ scene {
     column {
       grow = 1; basis = 0px; gap = 10px
 
-      text { content = "SCROLL"; size = caption; weight = 700; tracking = 1px }
+      caption { content = "SCROLL" }
       stack {
         grow = 1; radius = 8px; scroll = vertical
         finish = theme.bg_inset; elevation = -1px; profile = bevel(1.5px)
@@ -146,35 +213,18 @@ scene {
         column {
           w = 100pct
           for i in 0 .. rows {
-            let name = "ROW {fixed(i + 1, 0)}"
-            let picked = model.picked == i
-            let even = floor(i / 2) * 2 == i
-            stack {
-              id = row[i]; bind = model.picked; value = i; role = button; label = name
-              h = target
-              finish = if picked { theme.accent * 0.35 } else { if even { theme.bg_inset } else { theme.bg_panel } }
-              text {
-                pin = (16px, 0px); valign = center; content = name; size = label
-                finish = if picked { theme.text_on_lit } else { theme.text_label }
-              }
+            pick_row {
+              id = row[i]; slot = model.picked; value = i
+              label = "ROW {fixed(i + 1, 0)}"; even = floor(i / 2) * 2 == i
             }
           }
         }
       }
 
-      text { content = "HDR"; size = caption; weight = 700; tracking = 1px }
+      caption { content = "HDR" }
       row {
         gap = 8px
-        for g in glow {
-          column {
-            grow = 1; gap = 4px; align = center
-            stack {
-              w = 100pct; h = target; radius = 8px
-              finish = { albedo = #ffffff * 0.15, emission = #ffffff * g, material = lens }
-            }
-            text { content = "{fixed(g, 0)}x"; size = caption }
-          }
-        }
+        for g in glows { glow { gain = g; grow = 1 } }
       }
     }
   }

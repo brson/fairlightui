@@ -145,6 +145,7 @@ All optional except `scene`:
 | block | what it is | more |
 | --- | --- | --- |
 | `use "file.fui" as name` | a component, used as the element `name` | §9 |
+| `component name { … }` | a component written in this file, holding what a file would | §9 |
 | `model { … }` | the state this document owns; a slot may be marked `in` or `out` | §6, §9 |
 | `props { … }` | what a caller may pass, when this file is used as a component | §9 |
 | `let name = expr` | a document-level binding, any number | §7 |
@@ -1128,6 +1129,45 @@ Ids nest: inside an instance `id = fresh`, a control `id = hit` is
 `level[2]` holding a button `pick`, it is `level[2]/pick/hit`. A mistake in a
 component is reported against the component's file, and saving it redraws
 everything that uses it.
+
+**`id = self`** gives a control inside a component the instance's own id,
+rather than a name under it: in a `pad` with `id = self` on its button,
+`pad { id = tab[1] }` is pressed as `tab[1]`, which is just what the button
+would be written out in place. So making a control into a component changes
+nothing a test or a host addresses it by. Only one control in a component
+can be `self`, and not inside a `for`; an instance whose component has one
+needs an `id`, and an instance's own `id` cannot be `self`.
+
+### In the same file
+
+A component small enough not to want a file of its own is written in the
+file that uses it:
+
+```fui
+component pad {
+  props { label = "OK"; value = 1 }
+  model { slot = 0 }
+  scene {
+    size = (96px, 48px)
+    stack { id = self; bind = model.slot; value = value; role = button; label = label; h = 48px }
+  }
+}
+
+model { tab = 0 }
+
+scene {
+  size = (320px, 48px)
+  row { for (i, name) in ["ONE", "TWO"] { pad { id = tab[i]; slot = model.tab; value = i; label = name; grow = 1 } } }
+}
+```
+
+Inside the braces is what a file holds, and the component is what it would be
+as a file: it sees none of the file's palette, props or `let`s, only its own.
+What it shares with the file is element names: the file's `use`s and the
+components written above it, as a `let` sees those above it, so two cannot
+use each other. Moving one to a file of its own is a cut, a paste and a
+`use`, plus a `use` for each of the file's elements it used.
+`swatches/mobile.fui` is written this way.
 
 **Rust behind a component.** A host may put a controller behind every
 instance of a component file. It hears `start`, every intent on a control

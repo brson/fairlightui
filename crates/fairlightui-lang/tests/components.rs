@@ -893,3 +893,162 @@ fn a_controller_writes_only_slots_its_component_declares() {
     h.control(main.parent().unwrap().join("tally.fui"), |_| Box::new(Typo));
     h.frame(0.0, &mut FixedMetrics::default());
 }
+
+/// What a document draws, as the text of each label and the id of each
+/// control, in order: what a host or a test sees of it.
+fn seen(doc: &Document) -> (Vec<String>, Vec<Id>) {
+    let list = drawn(doc);
+    let ids = list.semantics.iter().filter_map(|e| e.id).collect();
+    (texts(doc), ids)
+}
+
+#[test]
+fn a_component_written_in_the_file_is_the_component_in_a_file_of_its_own() {
+    let caller = r#"
+model { shared = 3 }
+scene {
+  size = (100px, 100px)
+  column { counter { id = a; label = "A" }; counter { id = b; total = model.shared } }
+}
+"#;
+    let local = format!("component counter {{\n{COUNTER}\n}}\n{caller}");
+    let doc = Document::parse_strict("main.fui", local).unwrap_or_else(|e| panic!("{e}"));
+    let (_dir, main) = files(&[("main.fui", &format!("use \"counter.fui\" as counter\n{caller}")), ("counter.fui", COUNTER)]);
+    let file = open(&main);
+    assert_eq!(seen(&doc), seen(&file));
+    assert_eq!(seen(&doc).0, ["A0/0", "N0/3"]);
+
+    let mut doc = doc;
+    press(&mut doc, "a/hit");
+    assert_eq!(num(&doc, "a/count"), Some(1.0), "its own state is under its id");
+    assert_eq!(doc.files().collect::<Vec<_>>().len(), 2, "the file and the prelude, each once");
+}
+
+#[test]
+fn a_component_in_a_file_sees_the_files_elements_and_none_of_its_values() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "leaf.fui" as leaf
+let secret = "caller's"
+component label {
+  props { content = "" }
+  scene { size = (10px, 10px); text { content = "{content} {secret}" } }
+}
+component pair {
+  scene { size = (20px, 10px); row { leaf { }; label { content = "L" } } }
+}
+scene { size = (100px, 100px); pair { } }
+"#,
+        ),
+        ("leaf.fui", "scene { size = (10px, 10px); text { content = \"leaf\" } }"),
+    ]);
+    assert_eq!(texts(&open(&main)), ["leaf", "L secret"]);
+}
+
+#[test]
+fn a_component_does_not_see_those_below_it_or_itself() {
+    let src = r#"
+component a { scene { size = (10px, 10px); b { } } }
+component b { scene { size = (10px, 10px); text { content = "b" } } }
+scene { size = (100px, 100px); a { } }
+"#;
+    let err = Document::parse_strict("main.fui", src).err().expect("strict refuses it");
+    assert!(err.contains("`b` is not an element"), "{err}");
+
+    let src = "component a { scene { size = (10px, 10px); a { } } }\nscene { size = (10px, 10px); a { } }\n";
+    let err = Document::parse_strict("main.fui", src).err().expect("strict refuses it");
+    assert!(err.contains("`a` is not an element"), "{err}");
+}
+
+#[test]
+fn a_component_takes_a_name_no_element_has() {
+    let err = Document::parse("main.fui", "component stack { scene { size = (1px, 1px) } }\nscene { size = (1px, 1px) }")
+        .err()
+        .expect("refused");
+    assert!(err.contains("`stack` is already an element"), "{err}");
+    let err = Document::parse(
+        "main.fui",
+        "component a { scene { size = (1px, 1px) } }\ncomponent a { scene { size = (1px, 1px) } }\nscene { size = (1px, 1px) }",
+    )
+    .err()
+    .expect("refused");
+    assert!(err.contains("`a` is used twice"), "{err}");
+    let err = Document::parse("main.fui", "component a { model { x = 1 } }\nscene { size = (1px, 1px) }").err().expect("refused");
+    assert!(err.contains("`a` has no `scene`"), "{err}");
+    let err = Document::parse("main.fui", "scene { size = (1px, 1px); component a { } }").err().expect("refused");
+    assert!(err.contains("a `component` goes at the top level"), "{err}");
+}
+
+/// A button whose one control is the instance.
+const PAD: &str = r#"
+component pad {
+  props { value = 0 }
+  model { slot = 0 }
+  scene {
+    size = (20px, 20px)
+    stack { id = self; bind = model.slot; value = value; role = button; w = 20px; h = 20px }
+  }
+}
+"#;
+
+#[test]
+fn a_control_that_is_self_has_the_instances_id() {
+    let inline = r#"
+model { tab = 0 }
+scene { size = (100px, 100px); row { for i in 0 .. 3 { stack { id = tab[i]; bind = model.tab; value = i; role = button; w = 20px; h = 20px } } } }
+"#;
+    let pads = format!(
+        "{PAD}\nmodel {{ tab = 0 }}\nscene {{ size = (100px, 100px); row {{ for i in 0 .. 3 {{ pad {{ id = tab[i]; slot = model.tab; value = i }} }} }} }}\n"
+    );
+    let inline = Document::parse_strict("main.fui", inline).unwrap_or_else(|e| panic!("{e}"));
+    let mut pads = Document::parse_strict("main.fui", pads).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(seen(&inline).1, seen(&pads).1);
+    assert_eq!(seen(&pads).1[2], Id::new("tab").indexed(2));
+
+    drawn(&pads);
+    pads.apply(Action::Activate { id: Id::new("tab").indexed(2) });
+    assert_eq!(num(&pads, "tab"), Some(2.0));
+
+    // Nested, it is the id the caller gives it, under the caller's own.
+    let nested = format!(
+        "{PAD}\ncomponent bank {{ scene {{ size = (20px, 20px); pad {{ id = first }} }} }}\nscene {{ size = (100px, 100px); bank {{ id = b }} }}\n"
+    );
+    let nested = Document::parse_strict("main.fui", nested).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(seen(&nested).1, [Id::new("b/first")]);
+}
+
+#[test]
+fn self_is_one_control_of_an_instance_with_an_id() {
+    let refused = |body: &str| {
+        let src = format!("component c {{ scene {{ size = (20px, 20px); {body} }} }}\nscene {{ size = (1px, 1px) }}");
+        Document::parse("main.fui", src).err().expect("refused")
+    };
+    let button = "stack { id = self; bind = model.s; value = 1; role = button }";
+    let err = refused(&format!("column {{ {button}; {button} }}"));
+    assert!(err.contains("a second control with `id = self`"), "{err}");
+    let err = refused(&format!("column {{ for i in 0 .. 2 {{ {button} }} }}"));
+    assert!(err.contains("`id = self` inside a `for`"), "{err}");
+    // One arm or the other is one control.
+    let src = format!(
+        "model {{ s = 0 }}\ncomponent c {{ model {{ s = 0 }}\nscene {{ size = (20px, 20px); if model.s == 0 {{ {button} }} else {{ {button} }} }} }}\nscene {{ size = (1px, 1px); c {{ s = model.s }} }}"
+    );
+    assert!(Document::parse("main.fui", src).is_ok());
+
+    // With no id there is nothing for it to be.
+    let doc = Document::parse("main.fui", format!("{PAD}\nmodel {{ t = 0 }}\nscene {{ size = (100px, 100px); pad {{ slot = model.t }} }}")).unwrap();
+    drawn(&doc);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("`pad` needs an `id`") && said.contains("`id = self`"), "{said}");
+
+    // And an instance is not itself `self`.
+    let doc = Document::parse(
+        "main.fui",
+        format!("{PAD}\ncomponent bank {{ scene {{ size = (20px, 20px); pad {{ id = self }} }} }}\nscene {{ size = (100px, 100px); bank {{ id = b }} }}"),
+    )
+    .unwrap();
+    drawn(&doc);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("an instance's `id` is a name of its own"), "{said}");
+}

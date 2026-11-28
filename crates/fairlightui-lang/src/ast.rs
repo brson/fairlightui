@@ -24,6 +24,8 @@ pub struct Document {
     pub props: Vec<(String, Expr, Span)>,
     /// The components this document uses.
     pub uses: Vec<Use>,
+    /// The components written inside it, in order.
+    pub components: Vec<Component>,
     /// Document-scope `let`s, in order, since a later one may use an earlier.
     pub lets: Vec<(String, Expr)>,
     pub scene: Option<Scene>,
@@ -76,6 +78,18 @@ pub struct Use {
     pub path: String,
     /// The element name it is used by.
     pub alias: String,
+    pub span: Span,
+}
+
+/// `component fader { … }`: a component written inside a file rather than
+/// in one of its own.
+///
+/// What is inside the braces is what a file holds, so moving it to a file of
+/// its own is a cut and a `use`.
+#[derive(Clone, Debug)]
+pub struct Component {
+    pub name: String,
+    pub doc: Document,
     pub span: Span,
 }
 

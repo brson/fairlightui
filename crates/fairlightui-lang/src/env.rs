@@ -176,6 +176,8 @@ pub struct Instance<'a> {
     /// Prepended to every id and every own slot: `""` at the top, `board/`
     /// inside an instance whose id is `board`.
     pub prefix: String,
+    /// What `id = self` is inside it.
+    pub this: crate::props::This,
     /// The component's model slots, by the name the component uses, when this
     /// is an instance rather than the document itself.
     pub slots: Option<Vec<Slot>>,

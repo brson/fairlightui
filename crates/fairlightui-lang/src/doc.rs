@@ -28,7 +28,7 @@ use crate::files::{Disk, Files};
 use crate::env::{Env, Instance, Model, Slot, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
-use crate::props::{Entry, Props};
+use crate::props::{Entry, Props, This};
 use crate::value::Value;
 
 /// What a control's id was bound to, so an intent can be applied.
@@ -68,7 +68,12 @@ struct Module {
     /// What `path` resolves to in the document's [`Files`], which is how two
     /// `use`s of one file are told to be the same module.
     key: PathBuf,
-    /// Each `use`, as the alias it declares and the module it names.
+    /// The module of the document this is written inside, for a component
+    /// that is not a file of its own.
+    outer: Option<usize>,
+    /// Every element name it can use, as the alias and the module it names:
+    /// its `use`s and its components, and for a component written inside a
+    /// document, what that document can use above it.
     uses: Vec<(String, usize)>,
     /// Each model slot's initial value, which is an instance's own slot's
     /// value until something writes it, and which way it flows.
@@ -239,7 +244,7 @@ impl Document {
     /// Every file this document was read from, itself first, which is what a
     /// host watching for edits watches.
     pub fn files(&self) -> impl Iterator<Item = &str> {
-        self.modules.iter().map(|m| m.path.as_str())
+        self.modules.iter().filter(|m| m.outer.is_none()).map(|m| m.path.as_str())
     }
 
     /// When each of `files` was last modified, for a host to compare against
@@ -1206,7 +1211,7 @@ impl Document {
         let scope = env.mark();
         if let Some(p) = e.props.iter().find(|p| p.name == "id")
             && let Ok(v) = eval(&p.value, env)
-            && let Some(id) = crate::props::scoped_id(&v, &env.instance.prefix)
+            && let Some(id) = crate::props::scoped_id(&v, &env.instance.prefix, env.instance.this)
         {
             let (hover, pressed) = &*self.pointer.borrow();
             bound.pressed = pressed.contains(&id);
@@ -1311,14 +1316,20 @@ impl Document {
         let comp = &self.modules[m];
         let ast = &comp.ast;
         let mut segment = None;
+        let mut this = This::Unnamed;
         let mut given = Vec::new();
         let mut passed: Vec<(String, String, Option<usize>)> = Vec::new();
         let mut placed: Vec<ast::Prop> = Vec::new();
         let mut seed = None;
         for p in &e.props {
             if p.name == "id" {
-                match eval(&p.value, env).and_then(|v| id_segment(&v, p.value.span)) {
-                    Ok(s) => segment = Some(s),
+                let read = eval(&p.value, env).and_then(|v| Ok((id_segment(&v, p.value.span)?, v)));
+                match read {
+                    Ok((s, v)) => {
+                        segment = Some(s);
+                        let id = crate::props::scoped_id(&v, &env.instance.prefix, env.instance.this);
+                        this = This::Id(id.expect("a segment is a name"));
+                    }
                     Err(d) => self.damaged(d, "scoping nothing under it"),
                 }
             } else if ast.props.iter().any(|(n, ..)| *n == p.name) {
@@ -1373,11 +1384,18 @@ impl Document {
             Some(s) => format!("{}{s}/", env.instance.prefix),
             None => env.instance.prefix.clone(),
         };
-        if segment.is_none() && !own.is_empty() {
+        let needs = if !own.is_empty() {
+            Some(format!("its `{}` is its own state, and the id is where that is kept", own.join("`, `")))
+        } else if ast.scene.as_ref().is_some_and(|sc| selves(&sc.body).is_ok_and(|v| !v.is_empty())) {
+            Some("a control inside it is `id = self`, which is the instance's id".to_string())
+        } else {
+            None
+        };
+        if segment.is_none()
+            && let Some(why) = needs
+        {
             self.damaged(
-                Diag::new(e.span, format!("`{}` needs an `id`", e.name))
-                    .about("no `id`")
-                    .note(format!("its `{}` is its own state, and the id is where that is kept", own.join("`, `"))),
+                Diag::new(e.span, format!("`{}` needs an `id`", e.name)).about("no `id`").note(why),
                 "drawing a placeholder in its place",
             );
             b.leaf(build::placeholder(None));
@@ -1411,6 +1429,7 @@ impl Document {
         caller.path = base.then(2);
         let mut inner = env.instance(Instance {
             prefix,
+            this,
             slots: Some(slots),
             module: m,
             children: Some((&e.body, caller)),
@@ -1589,7 +1608,7 @@ impl Document {
             });
         }
         let out = Props::new(element, span, entries, self.materials.clone())
-            .scoped(&env.instance.prefix)
+            .scoped(&env.instance.prefix, env.instance.this)
             .themed(env.theme.clone());
         // `bind` is the document's business rather than the element's, so it
         // is marked read before the element ever sees the bag.
@@ -1770,6 +1789,9 @@ fn load_prelude(files: &dyn Files, modules: &mut Vec<Module>) -> Result<usize, S
     if !ast.uses.is_empty() {
         extra.push("`use`");
     }
+    if !ast.components.is_empty() {
+        extra.push("`component`");
+    }
     if !ast.model.is_empty() {
         extra.push("`model`");
     }
@@ -1804,6 +1826,8 @@ fn is_slot(e: &ast::Expr) -> bool {
 /// An instance's `id` as the piece of path it adds: `board`, or `cells[3]`.
 fn id_segment(v: &Value, span: Span) -> Result<String, Diag> {
     match v {
+        Value::Name(n) if &**n == "self" => Err(Diag::new(span, "an instance's `id` is a name of its own")
+            .note("`self` is for a control inside a component, which then has the instance's id")),
         Value::Name(n) => Ok(n.to_string()),
         Value::Str(s) => Ok(s.as_str().to_string()),
         Value::Indexed(n, i) => Ok(format!("{n}[{i}]")),
@@ -1852,11 +1876,41 @@ fn load_module(
     // A document parsed from a string may name a file that is not there, and
     // is its own module whatever it is called.
     let key = files.key(Path::new(&path)).unwrap_or_else(|_| PathBuf::from(&path));
+    stack.push(key.clone());
+    let here = add_module(files, modules, stack, Written { path, src, key, outer: None }, ast, &[])?;
+    stack.pop();
+    Ok(here)
+}
+
+/// Where a module is written: its file, and for a component written inside
+/// another document, that document's module.
+struct Written {
+    path: String,
+    src: String,
+    key: PathBuf,
+    outer: Option<usize>,
+}
+
+/// Add the module `ast`, then what it uses and the components written in it.
+///
+/// `seen` is what the document it is written in can use, when it is written
+/// in one: its `use`s, the components written above it, and what that
+/// document could use in turn. Element names are all a component written in
+/// a file shares with it, so a `use` line is all that moving it out adds.
+fn add_module(
+    files: &dyn Files,
+    modules: &mut Vec<Module>,
+    stack: &mut Vec<PathBuf>,
+    at: Written,
+    ast: ast::Document,
+    seen: &[(String, usize)],
+) -> Result<usize, String> {
+    let Written { path, src, key, outer } = at;
     let here = modules.len();
     let uses_ast = ast.uses.clone();
+    let components = ast.components.clone();
     let views = Scheme::ALL.map(|s| ast.shared.resolved(&ast.schemes[s.index()]));
-    modules.push(Module { path: path.clone(), src: src.clone(), ast, key: key.clone(), uses: Vec::new(), defaults: Vec::new(), views });
-    stack.push(key);
+    modules.push(Module { path: path.clone(), src: src.clone(), ast, key: key.clone(), outer, uses: Vec::new(), defaults: Vec::new(), views });
 
     let fail = |d: Diag| d.render(&path, &src);
     // A prop with a placement name would be read two ways at every instance:
@@ -1866,17 +1920,25 @@ fn load_module(
         return Err(fail(Diag::new(*span, format!("`{name}` is placement, which a caller gives any instance"))
             .note("the component's root says its own size and the caller's replaces it; read nothing back, and declare no prop for it")));
     }
-    let dir = Path::new(&path).parent().map(Path::to_path_buf).unwrap_or_default();
-    for u in uses_ast {
-        if build::lookup(&u.alias).is_some() {
+    if let Some(d) = modules[here].ast.scene.as_ref().and_then(|sc| selves(&sc.body).err()) {
+        return Err(fail(d));
+    }
+    let mut visible: Vec<(String, usize)> = seen.to_vec();
+    let fresh = |visible: &[(String, usize)], name: &str, span: Span| -> Result<(), String> {
+        if build::lookup(name).is_some() {
             return Err(fail(
-                Diag::new(u.span, format!("`{}` is already an element", u.alias))
+                Diag::new(span, format!("`{name}` is already an element"))
                     .note("a component takes a name of its own, so replacing a built-in is a change someone made"),
             ));
         }
-        if modules[here].uses.iter().any(|(a, _)| *a == u.alias) {
-            return Err(fail(Diag::new(u.span, format!("`{}` is used twice", u.alias))));
+        if visible.iter().any(|(a, _)| a == name) {
+            return Err(fail(Diag::new(span, format!("`{name}` is used twice"))));
         }
+        Ok(())
+    };
+    let dir = Path::new(&path).parent().map(Path::to_path_buf).unwrap_or_default();
+    for u in uses_ast {
+        fresh(&visible, &u.alias, u.span)?;
         let file = dir.join(&u.path);
         let key = files
             .key(&file)
@@ -1900,10 +1962,58 @@ fn load_module(
                 j
             }
         };
-        modules[here].uses.push((u.alias, j));
+        visible.push((u.alias, j));
     }
-    stack.pop();
+    // Each sees the ones above it and not itself or those below, so two can
+    // never use each other, as a `let` cannot read a later one.
+    for c in components {
+        fresh(&visible, &c.name, c.span)?;
+        if c.doc.scene.is_none() {
+            return Err(fail(Diag::new(c.span, format!("`{}` has no `scene`, which is what a component draws", c.name))));
+        }
+        let key = PathBuf::from(format!("{}#{}", key.display(), c.name));
+        let written = Written { path: path.clone(), src: src.clone(), key, outer: Some(here) };
+        let j = add_module(files, modules, stack, written, c.doc, &visible)?;
+        visible.push((c.name, j));
+    }
+    modules[here].uses = visible;
     Ok(here)
+}
+
+/// Where the controls `items` build that take the instance's own id, `id =
+/// self`, are written, as many as can be built at once: an `if`'s arms are
+/// one or the other. It is one id, so two, or one in a `for`, is refused.
+fn selves(items: &[ast::Item]) -> Result<Vec<Span>, Diag> {
+    let mut found = Vec::new();
+    for item in items {
+        match item {
+            ast::Item::Element(e) => {
+                found.extend(e.props.iter().filter(|p| p.name == "id" && is_self(&p.value)).map(|p| p.value.span));
+                found.extend(selves(&e.body)?);
+            }
+            ast::Item::If { then, otherwise, .. } => {
+                let (a, b) = (selves(then)?, selves(otherwise)?);
+                found.extend(if a.len() >= b.len() { a } else { b });
+            }
+            ast::Item::For { body, .. } => {
+                if let Some(span) = selves(body)?.first() {
+                    return Err(Diag::new(*span, "`id = self` inside a `for`")
+                        .note("`self` is the instance's id, which only one control can have"));
+                }
+            }
+            ast::Item::Let(..) | ast::Item::Children(_) => {}
+        }
+        if let Some(span) = found.get(1) {
+            return Err(Diag::new(*span, "a second control with `id = self`")
+                .note("`self` is the instance's id, which only one control can have; name the others"));
+        }
+    }
+    Ok(found)
+}
+
+/// Whether `e` is the bare name `self`.
+fn is_self(e: &ast::Expr) -> bool {
+    matches!(&e.kind, ast::ExprKind::Name(n) if n == "self")
 }
 
 /// Rust behind the instances of one component.
