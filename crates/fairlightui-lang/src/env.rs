@@ -116,6 +116,11 @@ impl Model {
         self.strict = strict;
     }
 
+    /// The type a slot is held to, if the model has one for it.
+    pub(crate) fn held(&self, name: &str) -> Option<&Ty> {
+        self.types.iter().find(|(k, _)| k == name).map(|(_, t)| t)
+    }
+
     /// Hold a slot to a type: what the check pass took it to hold.
     pub(crate) fn hold(&mut self, name: &str, ty: Ty) {
         self.types.retain(|(k, _)| k != name);
@@ -144,17 +149,34 @@ impl Model {
     /// checked against the list where it is bound, so either is a binding
     /// that outlived its frame.
     pub fn set_element(&mut self, name: &str, i: usize, v: Value) {
-        if self.get(name).is_none() {
-            let names: Vec<&str> = self.names().collect();
-            return self.mistake(format!("the model has no slot `{name}`; it has {}", names.join(", ")), DROPPED);
+        if let Some(xs) = self.with_element(name, i, v) {
+            self.set(name, xs);
         }
-        let Some(Value::List(xs)) = self.get(name) else {
+    }
+
+    /// Write element `i` of the list in slot `name` unchecked, as
+    /// [`Model::set_element`] does once it has checked it.
+    pub(crate) fn store_element(&mut self, name: &str, i: usize, v: Value) {
+        if let Some(xs) = self.with_element(name, i, v) {
+            self.store(name, xs);
+        }
+    }
+
+    /// The list in slot `name` with element `i` replaced, or nothing, said,
+    /// if the model has no slot `name`.
+    fn with_element(&self, name: &str, i: usize, v: Value) -> Option<Value> {
+        let Some(slot) = self.get(name) else {
+            let names: Vec<&str> = self.names().collect();
+            self.mistake(format!("the model has no slot `{name}`; it has {}", names.join(", ")), DROPPED);
+            return None;
+        };
+        let Value::List(xs) = slot else {
             panic!("`{name}` is no longer a list, though something is bound to its element {i}");
         };
         assert!(i < xs.len(), "element {i} of `{name}` is past its end, {}", xs.len());
         let mut xs = xs.to_vec();
         xs[i] = v;
-        self.set(name, Value::List(xs.into()));
+        Some(Value::List(xs.into()))
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
@@ -274,6 +296,13 @@ pub struct Slot {
     /// The type it holds, written or worked out, which a controller's writes
     /// are held to.
     pub ty: Option<Ty>,
+    /// The type of the place it is stored in, whole: the caller's slot's,
+    /// when the caller passed one, which the component's may be wider than.
+    ///
+    /// A component reading an `in` slot may take less than its caller holds,
+    /// and so may one writing an `out` slot, which the checker allows. A write
+    /// the place does not take is still a mistake, which this catches.
+    pub held: Option<Ty>,
 }
 
 impl Slot {
@@ -290,10 +319,32 @@ impl Slot {
     }
 
     /// Write the slot in `model`: the whole stored slot, or its element.
+    ///
+    /// A value the place it is stored in does not hold is a mistake, said or
+    /// panicked on as `Model::set` does, and stored anyway.
     pub fn write(&self, model: &mut Model, v: Value) {
+        let held = match (&self.held, self.index) {
+            (Some(t), None) => Some(t),
+            (Some(Ty::List(t)), Some(_)) => Some(&**t),
+            _ => None,
+        };
+        if let Some(t) = held
+            && !conforms(&v, t)
+        {
+            model.mistake(
+                format!("`{}` holds `{}`, and `{}` wrote `{}` into it", self.key(), t.written(), self.name, Ty::of(&v).widened().written()),
+                STORED,
+            );
+        }
+        self.store(model, v);
+    }
+
+    /// Write the slot in `model` unchecked, for a write already said to be
+    /// a mistake.
+    pub(crate) fn store(&self, model: &mut Model, v: Value) {
         match self.index {
             None => model.store(&self.stored, v),
-            Some(i) => model.set_element(&self.stored, i, v),
+            Some(i) => model.store_element(&self.stored, i, v),
         }
     }
 

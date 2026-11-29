@@ -1418,3 +1418,51 @@ fn a_lenient_controller_write_to_an_input_is_said_and_dropped() {
     let said = h.doc.take_warnings().concat();
     assert!(said.contains("`n` is an input of `c`, so its controller may not write it"), "{said}");
 }
+
+/// A slot is a place both caller and component use, so how its type may
+/// differ from the caller's depends on which of them writes it.
+#[test]
+fn a_slot_argument_is_held_to_its_callers_type_by_its_flow() {
+    let main = "use \"c.fui\" as c\nmodel { x = { a = 1, b = 2, c = 3 } }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n";
+    let c = |model: &str| format!("model {{ {model} }}\nscene {{ size = (40px, 20px); text {{ content = \"c\" }} }}\n");
+    let loads = |model: &str| {
+        let (_dir, main) = files(&[("main.fui", main), ("c.fui", &c(model))]);
+        Document::open_strict(&main).err().unwrap_or_default()
+    };
+    // Annotated, since a slot nothing in the component uses is generic.
+    // Read only, the component may take less than the caller holds.
+    assert_eq!(loads("in r: { a: number, b: number } = { a = 0, b = 0 }"), "");
+    // Written only, it may write more than the caller holds, never less.
+    assert_eq!(loads("out r: { a: number, b: number, c: number, d: number } = { a = 0, b = 0, c = 0, d = 0 }"), "");
+    let e = loads("out r: { a: number, b: number } = { a = 0, b = 0 }");
+    assert!(e.contains("an `out` slot is only written, so it may hold more than the caller's, never less"), "{e}");
+    // Both, it holds just what the caller does.
+    let e = loads("r: { a: number, b: number } = { a = 0, b = 0 }");
+    assert!(e.contains("`c`'s `r` holds a record, and this slot holds a record"), "{e}");
+    assert!(e.contains("a slot both read and written holds just what the caller's does"), "{e}");
+}
+
+/// Loaded to be edited, a component's write its caller's slot does not take
+/// is said, though it is of the component's own type.
+#[test]
+fn a_lenient_controller_write_its_callers_slot_does_not_take_is_said() {
+    struct Narrow;
+    impl Controller for Narrow {
+        fn start(&mut self, scope: &mut Scope<'_>) {
+            let r = Value::Record(vec![("a".into(), Value::num(4.0)), ("b".into(), Value::num(5.0))].into());
+            scope.set("r", r);
+        }
+    }
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            "use \"c.fui\" as c\nmodel { x = { a = 1, b = 2, c = 3 } }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n",
+        ),
+        ("c.fui", "model { r = { a = 0, b = 0 } }\nscene { size = (40px, 20px); text { content = \"{model.r.a}\" } }\n"),
+    ]);
+    let mut h = Hosted::new(Document::open(&main).unwrap());
+    h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Narrow));
+    assert_eq!(frame_texts(&mut h), ["4"]);
+    let said = h.doc.take_warnings().concat();
+    assert!(said.contains("`x` holds `{ a: number, b: number, c: number }`, and `r` wrote `{ a: number, b: number }` into it"), "{said}");
+}

@@ -1249,6 +1249,16 @@ none. An instance an `if` stops drawing keeps its state.
 | `out solved = false` | no | yes | no, being what changes it |
 | `slot = 0` | yes | yes | yes |
 
+**A slot passed is held to the caller's type by its flow.** A slot is a place,
+so whether the component's type may differ from the caller's depends on who
+writes it. An `in` slot is only read, so the component may take less than the
+caller holds: a caller's `{ a, b, c }` passed to an `in r: { a: number, b:
+number }`. An `out` slot is only written, so the component may write more,
+never less. A slot both read and written holds just what the caller's does,
+since a component taking `{ a, b }` of a caller's `{ a, b, c }` could write
+back a record with no `c`. At run time a controller's write is held to both:
+the component's type, and the type of the place it lands in.
+
 **What travels.** The component's palette, props and `let`s go with it;
 nothing of the caller's reaches in except through an argument, bar the theme,
 the prelude's palette and `t`. Its materials join the document's one table.
@@ -1594,7 +1604,7 @@ is not kept. It checks:
 - operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list or a range, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
 - what a bound control's slot holds: a bare number for one that is adjusted, a string for a `field`, the payload's type for a button
 - a name in a string's hole that names nothing: `"{lable}"` would show the word "lable"
-- component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot
+- component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot, a slot of another type than the caller's in the direction its flow forbids
 - a palette name only one scheme gives
 - a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error
 - a `stack` with children, in a `row` or `column`, that neither gives itself nor is given a length on an axis -- a box of no size with its contents hanging off its corner; the cross axis only when the parent's `align` is not `stretch`, and nothing when it is placed by `pin`, `pin_x` or `at` or the `align` is computed

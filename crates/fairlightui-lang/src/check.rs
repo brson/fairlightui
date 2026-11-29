@@ -2010,20 +2010,31 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
             match is_slot(whole) {
                 true => {
                     let got = synth(scope, &p.value, out);
+                    let flow = ast.model.iter().find(|(n, ..)| *n == p.name).map(|(_, _, _, f, _)| *f);
+                    let flow = flow.expect("an index into the slots is a slot");
+                    // A slot is a place both sides may use: what the
+                    // component reads must be what the caller holds, and what
+                    // it writes must be what the caller takes.
+                    let read = !flow.reads() || fits(&got, declared);
+                    let written = !flow.writes() || fits(declared, &got);
                     if generic(Param::Slot(i)) {
                         given.push((Param::Slot(i), got, p.value.span));
-                    } else if !fits(&got, declared) {
+                    } else if !(read && written) {
+                        let why = match flow {
+                            ast::Flow::In => "an `in` slot is only read, so it may hold less than the caller's, never more",
+                            ast::Flow::Out => "an `out` slot is only written, so it may hold more than the caller's, never less",
+                            ast::Flow::Both => "a slot both read and written holds just what the caller's does",
+                        };
                         out.push(
                             Diag::new(p.value.span, format!(
                                 "`{}`'s `{}` holds {}, and this slot holds {}",
                                 e.name, p.name, declared.describe(), got.describe()
                             ))
                             .about(got.describe())
-                            .note("a model slot is typed by its initial value"),
+                            .note(why),
                         );
                     }
-                    let flow = ast.model.iter().find(|(n, ..)| *n == p.name).map(|(_, _, _, f, _)| *f);
-                    if flow.is_some_and(ast::Flow::writes) {
+                    if flow.writes() {
                         let why = format!("`{}`'s `{}` writes it", e.name, p.name);
                         writes_input(scope, &p.value, &why, out);
                     }

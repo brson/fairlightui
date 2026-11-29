@@ -1534,17 +1534,23 @@ impl Document {
             .defaults
             .iter()
             .map(|(name, default, flow, ty)| {
-                let (stored, index) = match passed.iter().find(|(k, ..)| k == name) {
-                    Some((_, s, i)) => (s.clone(), *i),
+                let (stored, index, held) = match passed.iter().find(|(k, ..)| k == name) {
+                    Some((_, s, i)) => {
+                        let held = match &env.instance.slots {
+                            Some(slots) => slots.iter().find(|c| c.stored == *s).and_then(|c| c.held.clone()),
+                            None => self.model.held(s).cloned(),
+                        };
+                        (s.clone(), *i, held)
+                    }
                     None => {
                         let stored = format!("{prefix}{name}");
                         if self.model.get(&stored).is_none() {
                             self.unwritten.borrow_mut().push((stored.clone(), default.clone()));
                         }
-                        (stored, None)
+                        (stored, None, ty.clone())
                     }
                 };
-                Slot { name: name.clone(), stored, index, default: default.clone(), flow: *flow, ty: ty.clone() }
+                Slot { name: name.clone(), stored, index, default: default.clone(), flow: *flow, ty: ty.clone(), held }
             })
             .collect();
         if segment.is_some() {
@@ -2328,8 +2334,10 @@ impl<'m> Scope<'m> {
                 ),
                 crate::env::STORED,
             );
+            s.store(self.model, v);
+        } else {
+            s.write(self.model, v);
         }
-        s.write(self.model, v);
         self.wrote.push(s.key());
     }
 
