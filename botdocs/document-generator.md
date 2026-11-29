@@ -28,13 +28,18 @@ Besides elements and literal values it writes:
   sometimes scaled: `padding = space0 * 2`
 - `for i in 0 .. n` around an element, whose dimensions may grow with it,
   `10px + i * 4px`, and whose text may interpolate it
-- `if model.flagN { … } else { … }` on boolean model slots
+- `if model.sN { … } else { … }` on boolean model slots
+- controls: a box with an `id` (indexed by the `for` it is in), a `bind`
+  and a `role`, as a knob or slider dragged over a level, a tab of a row
+  writing its choice, a toggle, a counter with an `alt_value`, or a cell of
+  a list slot stepped round three states, `bind = model.sN[j]`; with
+  `pressed` and `hovered` in its elevation and border
 - finishes as theme roles, scaled roles, `let`s and `{ albedo, material }`
   records
 
 `GENERATED` in `src/lib.rs` is the allow-list of properties. What is left
-out needs more than a value to be valid: a control's `id`, `bind` and
-`role` need one another, `at`, `pin` and the other placement properties a
+out needs more than a value to be valid, or is written only as part of a
+control: `at`, `pin` and the other placement properties a
 parent that places, and `field` and `columns` a slot and data. Components,
 `use`, palettes and type annotations are not generated yet.
 
@@ -55,7 +60,13 @@ the generator, each where it applies:
 
 `tests/complete.rs` holds every generated document to loading in complete
 mode and drawing a frame, with fixed metrics and with the bundled fonts,
-with nothing said: 300 small seeds and 20 of 400 elements. A seed that
+with nothing said: 300 small seeds and 20 of 400 elements. It then works
+every control in the frame three rounds over -- an `Activate` and an
+`AltActivate` on what is clicked, a `SetValue` of 0.3, 1 and 0 on what is
+dragged -- drawing after each round, so what a gesture writes is held to
+its slot's type and everything reading it still reads. The small seeds
+must work a control over a thousand times between them, so the property
+cannot pass by having nothing to press. A seed that
 fails is a bug in the generator, or in the language, and the panic prints
 the document.
 
