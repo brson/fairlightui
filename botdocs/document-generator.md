@@ -88,6 +88,39 @@ The viewer's `--check --complete` is the wider check, drawing both schemes:
 for f in /tmp/gen/*.fui; do timeout 20 target/debug/fairlightui-view --check --complete $f; done
 ```
 
+## Cost
+
+```sh
+cargo run --release -p fairlightui-gen --example cost
+```
+
+prints what a document costs to load (parse, check, the model) and to draw
+(evaluate, build, lay out with the bundled fonts, flatten), the median of
+five seeds at each size, depth up to 8. On the sandbox's CPU, at commit
+`ca9a795`:
+
+| nodes | bytes | commands | load us | frame us | us/node |
+| --- | --- | --- | --- | --- | --- |
+| 50 | 8638 | 58 | 2172 | 328 | 6.56 |
+| 200 | 38010 | 154 | 5665 | 1456 | 7.28 |
+| 1000 | 196547 | 458 | 25273 | 10206 | 10.21 |
+| 4000 | 799290 | 1575 | 114076 | 74069 | 18.52 |
+
+A frame is not linear in the document: per node it nearly triples from 50
+to 4000. Commands stay few because most of a big document is outside the
+scene and culled; layout pays for it all the same. A profile of the run
+(`perf record -g`, release with line tables) puts the time in:
+
+- taffy's flexbox, about 10% inclusive, which nests measuring passes and is
+  the likeliest source of the growth, as the large documents nest deeper;
+- `Props::recovered` and `Props::find`, about 11%: a property read finds
+  its entry by walking the element's entries;
+- `Env::lookup`, about 7%, a linear scan comparing names as strings;
+- cloning `Env`'s locals, `Vec<(String, Value)>`, about 7%: every scope a
+  `for`, an instance or a body opens copies every binding above it.
+
+None of that is mended yet; this is where to start.
+
 ## Wild documents, and soundness
 
 `Config::wild` (`--wild`) is how often a value is made wrong on purpose:
