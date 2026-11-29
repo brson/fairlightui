@@ -26,11 +26,19 @@ pub struct Config {
     pub nodes: usize,
     /// How deep the containers nest, at most.
     pub depth: usize,
+    /// How often a value is made wrong on purpose: for another property's
+    /// want, an argument of another kind, a slot of another kind passed.
+    ///
+    /// At 0 every document is meant to load completely. Above it, a
+    /// document may be refused, and what is not refused is meant to draw
+    /// with nothing said all the same, which is what holds the checker to
+    /// its promise.
+    pub wild: f64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { nodes: 40, depth: 5 }
+        Config { nodes: 40, depth: 5, wild: 0.0 }
     }
 }
 
@@ -46,6 +54,7 @@ pub fn generate(seed: u64, config: &Config) -> String {
         props: Vec::new(),
         comps: Vec::new(),
         fresh: 0,
+        wild: config.wild,
     };
     let mut defs = String::new();
     // A component is worth writing only where there is room to use it.
@@ -203,11 +212,18 @@ struct Gen {
     /// The components written so far, which what follows may use.
     comps: Vec<Comp>,
     fresh: usize,
+    /// See [`Config::wild`].
+    wild: f64,
 }
 
 impl Gen {
     fn chance(&mut self, p: f64) -> bool {
         self.rng.random_bool(p)
+    }
+
+    /// Whether to make this value wrong.
+    fn wild(&mut self) -> bool {
+        self.wild > 0.0 && self.chance(self.wild)
     }
 
     fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
@@ -317,13 +333,22 @@ impl Gen {
         // schema cannot say "one of these", so it is written here.
         let stroked = spec.name == "path" && self.chance(0.5);
         let mut painted = false;
+        let generated: Vec<PropSpec> =
+            specs.iter().filter(|q| GENERATED.contains(&q.name) && !matches!(q.want, Want::Refused(_))).copied().collect();
         for p in specs {
             let required = matches!(p.default, schema::Default_::Required { .. }) || (stroked && p.name == Prop::Stroke);
             let refused = matches!(p.want, Want::Refused(_));
             if refused || !GENERATED.contains(&p.name) || !allowed(p.name) || !(required || self.chance(0.15)) {
                 continue;
             }
-            let v = self.value(&p);
+            let v = match self.wild() {
+                // Another property's value, under this one's name.
+                true => {
+                    let q = *self.pick(&generated);
+                    self.value(&q)
+                }
+                false => self.value(&p),
+            };
             writeln!(out, "{pad}  {} = {v}", p.name).unwrap();
             painted |= matches!(p.name, Prop::Fill | Prop::Stroke);
         }
@@ -507,7 +532,11 @@ impl Gen {
             }
             3 => {
                 let s = self.slot(Slot::Count);
-                lines.push(format!("bind = model.{s}; value = model.{s} + 1; role = button; label = \"{label}\""));
+                let value = match self.wild() {
+                    true => self.of_kind(Kind::Word),
+                    false => format!("model.{s} + 1"),
+                };
+                lines.push(format!("bind = model.{s}; value = {value}; role = button; label = \"{label}\""));
                 if self.chance(0.5) {
                     lines.push("alt_value = 0".into());
                 }
@@ -562,6 +591,11 @@ impl Gen {
         };
         self.lets.push((name.clone(), value));
         name
+    }
+
+    fn other_kind(&mut self, kind: Kind) -> Kind {
+        let others: Vec<Kind> = [Kind::Space, Kind::Finish, Kind::Word, Kind::Flag].into_iter().filter(|k| *k != kind).collect();
+        *self.pick(&others)
     }
 
     /// A value of `kind`, for a prop: a literal, or what the caller has.
@@ -669,6 +703,7 @@ impl Gen {
         writeln!(out, "{pad}  id = {id}").unwrap();
         for (p, kind) in props {
             if self.chance(0.6) {
+                let kind = if self.wild() { self.other_kind(kind) } else { kind };
                 let v = self.of_kind(kind);
                 writeln!(out, "{pad}  {p} = {v}").unwrap();
             }
@@ -676,6 +711,7 @@ impl Gen {
         // A slot not passed is the instance's own, kept under its id.
         for (s, kind) in slots {
             if self.chance(0.5) {
+                let kind = if self.wild() { *self.pick(&[Slot::Flag, Slot::Level, Slot::Count, Slot::Cells(4)]) } else { kind };
                 let mine = self.slot(kind);
                 writeln!(out, "{pad}  {s} = model.{mine}").unwrap();
             }

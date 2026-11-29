@@ -17,6 +17,9 @@ struct Cli {
     /// How deep the containers nest, at most.
     #[arg(long, default_value_t = 5)]
     depth: usize,
+    /// How often a value is made wrong on purpose, from 0 to 1.
+    #[arg(long, default_value_t = 0.0)]
+    wild: f64,
     /// How many documents, seeded one after another.
     #[arg(long, default_value_t = 1)]
     count: u64,
@@ -27,7 +30,7 @@ struct Cli {
 
 fn main() -> AnyResult<()> {
     let cli = Cli::parse();
-    let config = fairlightui_gen::Config { nodes: cli.nodes, depth: cli.depth };
+    let config = fairlightui_gen::Config { nodes: cli.nodes, depth: cli.depth, wild: cli.wild };
     let seeds = cli.seed..cli.seed + cli.count;
     match &cli.out {
         None => {

@@ -88,6 +88,34 @@ The viewer's `--check --complete` is the wider check, drawing both schemes:
 for f in /tmp/gen/*.fui; do timeout 20 target/debug/fairlightui-view --check --complete $f; done
 ```
 
+## Wild documents, and soundness
+
+`Config::wild` (`--wild`) is how often a value is made wrong on purpose:
+another property's value under this one's name (`content = 4px`), a prop
+argument of another kind, a slot of another kind passed, a payload that
+is a string. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
+
+- **soundness**: what a complete load accepts draws, and works its
+  controls, with nothing said. Between a fifth and four fifths of the
+  seeds must be accepted, so both sides are reached.
+- **totality**: a lenient load of anything panics nowhere -- not loading
+  it, not drawing it, not working its controls.
+
+A longer hunt, in release, is a matter of two variables:
+
+```sh
+FUI_GEN_SEEDS=8000 FUI_GEN_WILD=0.02 cargo test --release -p fairlightui-gen --test sound -- --nocapture
+```
+
+Above about 0.025 fewer than a fifth are accepted and the band assertion
+fails; that is the rate being too high, not a finding. A finding prints the
+seed, the document and what was said.
+
+What complete mode does not promise, and so the property does not ask:
+an index past a list's end, a duplicate `key`, and the length of a list
+that reaches a pair, edges or corners through a `let`, which its type does
+not carry. The generator writes none of these.
+
 ## What it has found
 
 - **A wrapping hang.** A box whose padding is wider than it offered its text
@@ -96,3 +124,14 @@ for f in /tmp/gen/*.fui; do timeout 20 target/debug/fairlightui-view --check --c
   The limit is now clamped at zero (`fairlightui-text/src/wrap.rs`). The
   property test draws with the bundled fonts because the fixed metrics never
   reach the wrapper.
+- **Settings with no named default panicked a lenient load.** `direction`,
+  `align_self` and `overflow` default to what the layout or the element
+  says, and a value that would not read asked `Props::setting` for a
+  default it did not have. Found by totality on the first run.
+- **Percentages where only pixels go.** The checker took `padding = 20pct`
+  and `radius = 20pct`, and any list through a `let` for a pair, edges or
+  corners without looking at its elements.
+- **List literals of the wrong length** for a pair, edges or corners:
+  `size = (1px, 0px, 1px, 5px)`.
+- **Counts that are not counts**: `lines = 0.6`, `steps = 1`, `seed = 2.5`
+  as literals are now refused at load, by the readers' own functions.
