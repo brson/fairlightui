@@ -20,6 +20,7 @@ Read in this order:
 - [Design](fairlightui-design.md) -- the toolkit's architecture and the reasoning behind it
 - [Progress](fairlightui-progress.md) -- what works, what does not, and what is next
 - [Bibliography](fairlightui-bibliography.md)
+- [The document generator](document-generator.md) -- `.fui` documents grown from a seed, for benchmarks and testing the language
 
 ## Running and building
 

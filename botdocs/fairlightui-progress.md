@@ -85,6 +85,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-web` | 660 | 3 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
 | `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
 | `fairlightui-icons` | 320 | 9 | Lucide icons as stroked paths; the table is data, not source |
+| `fairlightui-gen` | 470 | 3 | `.fui` documents grown from a seed by walking the schema, and the property that each loads completely (see [the generator](document-generator.md)) |
 | `fairlightui-cli` | 350 | 3 | `fairlightui docs`, the website generator (see [the website](website.md)) |
 | `fairlightui` | 3 | 0 | an empty facade |
 

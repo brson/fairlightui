@@ -1,0 +1,20 @@
+[package]
+name = "fairlightui-gen"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+description = "Generated .fui documents, for benchmarking and for testing the language"
+
+[dependencies]
+rmx.workspace = true
+fairlightui-icons.path = "../fairlightui-icons"
+fairlightui-lang.path = "../fairlightui-lang"
+
+[dev-dependencies]
+fairlightui-core.path = "../fairlightui-core"
+fairlightui-text.path = "../fairlightui-text"
+
+[[bin]]
+name = "fairlightui-gen"
+path = "src/main.rs"

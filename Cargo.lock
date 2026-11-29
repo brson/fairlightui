@@ -1389,6 +1389,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-gen"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-core",
+ "fairlightui-icons",
+ "fairlightui-lang",
+ "fairlightui-text",
+ "rustmax 0.0.13",
+]
+
+[[package]]
 name = "fairlightui-gpu"
 version = "0.1.0"
 dependencies = [
