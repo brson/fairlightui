@@ -149,8 +149,9 @@ pub struct Document {
     /// What the stroke in progress began from and wrote, so each control it
     /// crosses that held the first value gets the second.
     stroke: Option<(Value, Value)>,
-    /// Whether to refuse what would otherwise have been repaired.
-    strict: bool,
+    /// Whether to refuse what would otherwise have been repaired, and how
+    /// much the check pass asks.
+    mode: Mode,
     /// The host's window, in the scene's pixels, if it has one; what a scene
     /// that says `fill` is laid out in.
     window: Option<Size>,
@@ -163,6 +164,26 @@ pub struct Document {
 }
 
 
+/// How much a load forgives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// Repair what can be repaired, say so, and draw: what a viewer wants.
+    Lax,
+    /// Refuse anything that would have been repaired, at load and in every
+    /// frame: what a test wants.
+    Strict,
+    /// Strict, and the check pass holds every expression to a type it can
+    /// work out, where otherwise it is silent about one it cannot.
+    ///
+    /// Strict loading refuses what was seen to be wrong, and the check pass
+    /// sees a type only where it can work one out; an expression it cannot
+    /// type is checked only on the branches a frame takes. Complete loading
+    /// closes that: what loads completely and draws a frame is wrong, if at
+    /// all, only in ways no type says -- an index past the end, a duplicate
+    /// key.
+    Complete,
+}
+
 impl Document {
     /// Load a document, drawing as much of it as was understood.
     ///
@@ -172,7 +193,7 @@ impl Document {
     ///
     /// What it uses, and the prelude, are read from [`Disk`].
     pub fn parse(path: impl Into<String>, src: impl Into<String>) -> Result<Document, String> {
-        Self::load(Rc::new(Disk), path, src, false)
+        Self::load(Rc::new(Disk), path, src, Mode::Lax)
     }
 
     /// The same, reading what it uses and the prelude from `files`, against
@@ -182,7 +203,7 @@ impl Document {
         path: impl Into<String>,
         src: impl Into<String>,
     ) -> Result<Document, String> {
-        Self::load(files, path, src, false)
+        Self::load(files, path, src, Mode::Lax)
     }
 
     /// The same, refusing anything it would otherwise have repaired.
@@ -194,14 +215,25 @@ impl Document {
         path: impl Into<String>,
         src: impl Into<String>,
     ) -> Result<Document, String> {
-        Self::load(Rc::new(Disk), path, src, true)
+        Self::load(Rc::new(Disk), path, src, Mode::Strict)
+    }
+
+    /// The same, and holding every expression to a type known at load.
+    ///
+    /// What validating a document wants, a generated one most of all: see
+    /// [`Mode::Complete`].
+    pub fn parse_complete(
+        path: impl Into<String>,
+        src: impl Into<String>,
+    ) -> Result<Document, String> {
+        Self::load(Rc::new(Disk), path, src, Mode::Complete)
     }
 
     fn load(
         files: Rc<dyn Files>,
         path: impl Into<String>,
         src: impl Into<String>,
-        strict: bool,
+        mode: Mode,
     ) -> Result<Document, String> {
         let path = path.into();
         let src = src.into();
@@ -233,7 +265,7 @@ impl Document {
             carving: RefCell::new(Vec::new()),
             pending: None,
             stroke: None,
-            strict,
+            mode,
             window: None,
             inset: Edges::ZERO,
             warnings: RefCell::new(Warnings::default()),
@@ -272,7 +304,7 @@ impl Document {
 
     /// In strict mode, everything repaired so far is a failure instead.
     fn refuse_repairs(&self) -> Result<(), String> {
-        if !self.strict {
+        if self.mode == Mode::Lax {
             return Ok(());
         }
         match self.take_warnings() {
@@ -282,22 +314,27 @@ impl Document {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Document, String> {
-        Self::open_with(Rc::new(Disk), path.as_ref(), false)
+        Self::open_with(Rc::new(Disk), path.as_ref(), Mode::Lax)
     }
 
     /// The same, refusing anything it would otherwise have repaired.
     pub fn open_strict(path: impl AsRef<Path>) -> Result<Document, String> {
-        Self::open_with(Rc::new(Disk), path.as_ref(), true)
+        Self::open_with(Rc::new(Disk), path.as_ref(), Mode::Strict)
+    }
+
+    /// The same, and holding every expression to a type known at load.
+    pub fn open_complete(path: impl AsRef<Path>) -> Result<Document, String> {
+        Self::open_with(Rc::new(Disk), path.as_ref(), Mode::Complete)
     }
 
     /// Open the document at `path` in `files`.
     pub fn open_in(files: Rc<dyn Files>, path: impl AsRef<Path>) -> Result<Document, String> {
-        Self::open_with(files, path.as_ref(), false)
+        Self::open_with(files, path.as_ref(), Mode::Lax)
     }
 
-    fn open_with(files: Rc<dyn Files>, path: &Path, strict: bool) -> Result<Document, String> {
+    fn open_with(files: Rc<dyn Files>, path: &Path, mode: Mode) -> Result<Document, String> {
         let src = files.read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::load(files, path.display().to_string(), src, strict)
+        Self::load(files, path.display().to_string(), src, mode)
     }
 
     /// The seed rig: the document's `lighting` block at `t = 0`, against the
@@ -548,7 +585,7 @@ impl Document {
                 .filter(|(_, j)| !self.modules[*j].defs)
                 .map(|(alias, j)| (alias.as_str(), &components[*j]))
                 .collect();
-            for d in crate::check::document(&m.ast, &uses, defs, &shared) {
+            for d in crate::check::document(&m.ast, &uses, defs, &shared, self.mode == Mode::Complete) {
                 self.warn(d.lowered());
             }
         }
@@ -2410,7 +2447,7 @@ impl Hosted {
         // last thing said, and a file that was fine, was saved and is still
         // fine compares equal to itself. Nor is a parse failure a frame
         // failure; the old document keeps drawing perfectly well.
-        let opened = Document::open_with(self.doc.source.clone(), Path::new(&path), self.doc.strict);
+        let opened = Document::open_with(self.doc.source.clone(), Path::new(&path), self.doc.mode);
         match opened {
             Ok(mut doc) => {
                 prepare(&self.doc, &mut doc);

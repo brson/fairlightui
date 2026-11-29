@@ -17,9 +17,10 @@ use fairlightui_view::{Args, FLAGS, SceneFile};
 
 /// `--check` on a file: say what is wrong with it, or that nothing is, and
 /// return the exit status. Neither kind of file needs a window or a GPU.
-fn check(path: &str) -> i32 {
+fn check(path: &str, complete: bool) -> i32 {
     let said = if path.ends_with(".fui") {
-        fairlightui_view::document::check(std::path::Path::new(path))
+        let mode = if complete { fairlightui_lang::Mode::Complete } else { fairlightui_lang::Mode::Lax };
+        fairlightui_view::document::check(std::path::Path::new(path), mode)
     } else {
         fairlightui_view::scenefile::read(path).err().map(|e| format!("{path}: {e}\n")).into_iter().collect()
     };
@@ -47,7 +48,7 @@ fn main() {
     if args.check
         && let Some(path) = &args.scene
     {
-        std::process::exit(check(path));
+        std::process::exit(check(path, args.complete));
     }
     match args.scene.take() {
         // `.fui` is what you write, `.flui` is what the renderer eats. One is

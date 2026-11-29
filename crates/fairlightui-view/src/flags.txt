@@ -5,6 +5,8 @@
   --dump FILE       write the scene as a .flui file, exit
   --check           load the scene and build one frame, say what is wrong with
                     it and exit, non-zero if anything was; no window, no GPU
+  --complete        with --check, also refuse any expression whose type cannot
+                    be worked out at load, and refuse what would be repaired
   --caps            report the graphics adapters, exit
   --pixels          draw the scene at 1:1 and enlarge it, nearest-neighbour,
                     rather than drawing it again at the zoom; the zoom is in

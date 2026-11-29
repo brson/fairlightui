@@ -35,6 +35,8 @@
 //! end of anyone reading its output. Every rule below is written so that
 //! [`Ty::Unknown`] on either side is silence.
 
+use std::cell::Cell;
+
 use crate::ast::{self, Expr, ExprKind, Item};
 use crate::diag::{Diag, Span};
 use crate::env::{FUNCTIONS, measured_args, measured_fraction, mixed_args};
@@ -57,6 +59,13 @@ pub enum Ty {
     Ident(String),
     /// `bevel(2px)`, `vertical(own)`, `linear(90deg)`.
     Tagged(String, Vec<Ty>),
+    /// A string whose text is known, which is what lets `model[p.slot]`
+    /// over a table of slot names say which slots it reads.
+    Lit(String),
+    /// One of these, each a word, a call or a string of known text: what a
+    /// list of `[sans, mono]` or a table of `{ p = flat }, { p = dome }`
+    /// holds, so that each is still checked where it lands.
+    Either(Vec<Ty>),
     /// Not decidable here, and never the subject of a diagnostic.
     Unknown,
 }
@@ -78,7 +87,12 @@ impl Ty {
             Ty::Num(UnitOf::Known(Unit::None)) => "a bare number".into(),
             Ty::Num(UnitOf::Known(u)) => format!("a number in {}", u.as_str()),
             Ty::Num(UnitOf::Unknown) => "a number".into(),
-            Ty::Str => "a string".into(),
+            Ty::Str | Ty::Lit(_) => "a string".into(),
+            Ty::Either(ts) if ts.iter().all(Ty::is_text) => "a string".into(),
+            Ty::Either(ts) => {
+                let each: Vec<String> = ts.iter().map(Ty::describe).collect();
+                format!("one of {}", each.join(", "))
+            }
             Ty::Bool => "true or false".into(),
             Ty::Colour => "a colour".into(),
             Ty::Finish => "a finish".into(),
@@ -91,6 +105,64 @@ impl Ty {
         }
     }
 
+    /// What a value of this type is called, in the words
+    /// [`crate::value::Value::kind`] uses, so that this pass and the
+    /// evaluator say one thing of one mistake.
+    fn kind(&self) -> &'static str {
+        match self {
+            Ty::Num(_) => "a number",
+            Ty::Str | Ty::Lit(_) => "a string",
+            Ty::Either(ts) => ts[0].kind(),
+            Ty::Bool => "a boolean",
+            Ty::Colour => "a colour",
+            Ty::Finish => "a finish",
+            Ty::Range => "a range",
+            Ty::List(_) => "a list",
+            Ty::Record(_) => "a record",
+            Ty::Ident(_) => "a name",
+            Ty::Tagged(..) => "a call",
+            Ty::Unknown => "something this pass cannot work out",
+        }
+    }
+
+    /// Whether this pass cannot say what this is, or what a number of it is
+    /// measured in, or what a list of it holds.
+    fn undecided(&self) -> bool {
+        match self {
+            Ty::Unknown | Ty::Num(UnitOf::Unknown) => true,
+            Ty::List(t) => t.undecided(),
+            Ty::Record(fs) => fs.iter().any(|(_, t)| t.undecided()),
+            _ => false,
+        }
+    }
+
+    /// Whether this is a string, of known text or not.
+    fn is_text(&self) -> bool {
+        match self {
+            Ty::Str | Ty::Lit(_) => true,
+            Ty::Either(ts) => ts.iter().all(Ty::is_text),
+            _ => false,
+        }
+    }
+
+    /// The members of a union, or this alone.
+    fn members(&self) -> Vec<Ty> {
+        match self {
+            Ty::Either(ts) => ts.clone(),
+            t => vec![t.clone()],
+        }
+    }
+
+    /// The same, forgetting which text a string has.
+    fn widened(&self) -> Ty {
+        match self {
+            t if t.is_text() => Ty::Str,
+            Ty::List(t) => Ty::List(Box::new(t.widened())),
+            Ty::Record(fs) => Ty::Record(fs.iter().map(|(k, t)| (k.clone(), t.widened())).collect()),
+            t => t.clone(),
+        }
+    }
+
     /// The type both of these are, or `Unknown` where they disagree.
     fn join(self, other: Ty) -> Ty {
         match (self, other) {
@@ -98,6 +170,37 @@ impl Ty {
             // Two numbers of different units are still a number, and which
             // unit is then nobody's business but the position's.
             (Ty::Num(_), Ty::Num(_)) => Ty::Num(UnitOf::Unknown),
+            (a, b) if a.is_text() && b.is_text() && (a == Ty::Str || b == Ty::Str) => Ty::Str,
+            (Ty::List(a), Ty::List(b)) => match (*a, *b) {
+                // An empty list is a list of anything.
+                (Ty::Unknown, t) | (t, Ty::Unknown) => Ty::List(Box::new(t)),
+                (a, b) => Ty::List(Box::new(a.join(b))),
+            },
+            // Records of the same fields are a record of each field's join.
+            (Ty::Record(a), Ty::Record(b))
+                if a.len() == b.len() && a.iter().all(|(k, _)| b.iter().any(|(j, _)| j == k)) =>
+            {
+                Ty::Record(
+                    a.into_iter()
+                        .map(|(k, t)| {
+                            let u = b.iter().find(|(j, _)| *j == k).map(|(_, u)| u.clone()).expect("the same fields");
+                            (k, t.join(u))
+                        })
+                        .collect(),
+                )
+            }
+            // Otherwise, one of the two: `[sans, mono]`, `edge = ogee` and
+            // `edge = none` in one table. A number is left out, since a
+            // quantity is one quantity or none, as an unknown is.
+            (a, b) if ![&a, &b].iter().any(|t| matches!(t, Ty::Num(_) | Ty::Unknown)) => {
+                let mut all = a.members();
+                for t in b.members() {
+                    if !all.contains(&t) {
+                        all.push(t);
+                    }
+                }
+                Ty::Either(all)
+            }
             _ => Ty::Unknown,
         }
     }
@@ -114,6 +217,12 @@ pub struct Scope<'a> {
     inputs: &'a [&'a str],
     /// The theme's entries, which the prelude declares.
     theme: &'a [String],
+    /// Whether an expression this pass cannot type is itself a complaint;
+    /// see [`crate::doc::Mode::Complete`].
+    complete: bool,
+    /// How many undecided expressions have been accounted for, so that one
+    /// is said where it starts and not again at everything built on it.
+    undecided: Cell<usize>,
 }
 
 /// A component as an instance of it is checked: what it is, and the type of
@@ -179,21 +288,57 @@ impl<'a> Scope<'a> {
 // ---------------------------------------------------------------------------
 
 /// The type of an expression, without being told what is wanted.
+///
+/// In a complete check, an expression whose type is undecided, and none of
+/// whose parts already said so, is said to be. Nor is one in which anything
+/// else was said, since a mistake leaves its type undecided too.
 pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
+    let (before, said) = (scope.undecided.get(), out.len());
+    let ty = synth_inner(scope, e, out);
+    if scope.complete && ty.undecided() && scope.undecided.get() == before && out.len() == said {
+        out.push(undecided(e, &ty));
+        scope.undecided.set(before + 1);
+    }
+    ty
+}
+
+/// The complaint of a complete check about an expression it cannot type.
+fn undecided(e: &Expr, ty: &Ty) -> Diag {
+    let why = match (&e.kind, ty) {
+        (ExprKind::Cond(..), _) => "its two arms are of different types",
+        (ExprKind::List(xs), _) if xs.is_empty() => "an empty list holds nothing that says what it holds",
+        (ExprKind::List(_), _) => "its elements are of different types",
+        (ExprKind::Index(base, _), _) if matches!(&base.kind, ExprKind::Name(m) if m == "model") => {
+            "a slot named by a computed string could be any slot, and the slots are of different types"
+        }
+        (_, Ty::Num(UnitOf::Unknown)) => "it is a number, but what it is measured in depends on what it is given",
+        _ => "its type depends on what it is given",
+    };
+    Diag::new(e.span, "this pass cannot work out what this is before it runs")
+        .about(ty.describe())
+        .note(why)
+        .note("a complete check holds every expression to a type known at load")
+}
+
+/// An expression's type, where [`synth`] adds what a complete check says.
+fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
     match &e.kind {
         ExprKind::Num(_, u) => Ty::num(*u),
         ExprKind::Bool(_) => Ty::Bool,
         ExprKind::Hex(_) => Ty::Colour,
 
-        ExprKind::Str { holes, .. } => {
+        ExprKind::Str { parts, holes } => {
             for h in holes {
                 synth(scope, h, out);
             }
-            Ty::Str
+            match holes.is_empty() {
+                true => Ty::Lit(parts.concat()),
+                false => Ty::Str,
+            }
         }
 
         ExprKind::Name(n) => match scope.get(n) {
-            Some(t) => t.clone(),
+            Some(t) => inherited(scope, t),
             None if n == "t" => Ty::num(Unit::None),
             None if n == "window" => {
                 let px = || Ty::num(Unit::Px);
@@ -225,7 +370,7 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 }
                 if root == "model" {
                     return match scope.model.iter().find(|(k, _)| k == name) {
-                        Some((_, t)) => t.clone(),
+                        Some((_, t)) => inherited(scope, t),
                         None => {
                             out.push(
                                 Diag::new(e.span, format!("no model slot named `{name}`"))
@@ -257,21 +402,71 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 // rather than promising something the evaluator will refuse.
                 Ty::Finish if name == "albedo" || name == "emission" => Ty::Colour,
                 Ty::Range if name == "lo" || name == "hi" => Ty::num(Unit::None),
-                _ => Ty::Unknown,
+                Ty::Unknown => Ty::Unknown,
+                // A field of one of several records is that field of each.
+                Ty::Either(ts) => {
+                    let each: Option<Vec<Ty>> = ts
+                        .iter()
+                        .map(|t| match t {
+                            Ty::Record(fs) => fs.iter().find(|(k, _)| k == name).map(|(_, t)| t.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    match each {
+                        Some(each) => each.into_iter().reduce(Ty::join).expect("a union has members"),
+                        None => Ty::Unknown,
+                    }
+                }
+                // The evaluator's sentence, so a branch that runs says it once.
+                other => refused(scope, out, Diag::new(e.span, format!("no field `{name}` on {}", other.kind()))),
             }
         }
 
         ExprKind::Index(base, idx) => {
-            synth(scope, idx, out);
+            let i = synth(scope, idx, out);
+            if !i.is_text() {
+                mixed(scope, out, idx.span, &i);
+            }
             if let ExprKind::Name(root) = &base.kind
                 && root == "model"
                 && scope.get(root).is_none()
             {
+                if !(i.is_text() || matches!(i, Ty::Unknown | Ty::Either(_))) {
+                    return refused(scope, out, Diag::new(idx.span, "a model slot is named by a string").about(i.describe()));
+                }
+                // Named by strings of known text, it is one of those slots.
+                let named: Vec<String> = i.members().into_iter().filter_map(|t| match t {
+                    Ty::Lit(n) => Some(n),
+                    _ => None,
+                }).collect();
+                if !named.is_empty() && named.len() == i.members().len() {
+                    let mut held: Option<Ty> = None;
+                    for n in &named {
+                        match scope.model.iter().find(|(k, _)| k == n) {
+                            Some((_, t)) => held = Some(match held {
+                                None => inherited(scope, t),
+                                Some(h) => h.join(inherited(scope, t)),
+                            }),
+                            None => {
+                                return refused(scope, out, Diag::new(idx.span, format!("no model slot named `{n}`"))
+                                    .about("not a slot this document declares")
+                                    .did_you_mean(n, scope.model.iter().map(|(k, _)| k.as_str())));
+                            }
+                        }
+                    }
+                    return held.expect("named one at least");
+                }
                 return scope.any_slot();
+            }
+            if !matches!(i, Ty::Num(_) | Ty::Unknown | Ty::Either(_)) {
+                out.push(Diag::new(idx.span, format!("expected an index, found {}", i.kind())).about(i.describe()));
             }
             match synth(scope, base, out) {
                 Ty::List(t) => *t,
-                _ => Ty::Unknown,
+                // A bare name subscripted is an id: `cfg[i]`.
+                Ty::Ident(n) => Ty::Ident(n),
+                Ty::Unknown | Ty::Either(_) => Ty::Unknown,
+                other => refused(scope, out, Diag::new(e.span, format!("cannot index {}", other.kind())).about(other.describe())),
             }
         }
 
@@ -297,20 +492,65 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
 
         ExprKind::Unary(op, x) => {
             let t = synth(scope, x, out);
-            match *op {
-                "-" => t,
-                _ => Ty::Bool,
+            match (*op, &t) {
+                ("-", Ty::Num(_) | Ty::Unknown) => t,
+                ("not", Ty::Bool | Ty::Unknown) => Ty::Bool,
+                (_, Ty::Either(_)) => Ty::Unknown,
+                _ => refused(scope, out, Diag::new(e.span, format!("cannot apply `{op}` to {}", t.kind())).about(t.describe())),
             }
         }
 
         ExprKind::Binary(op, a, b) => binary(scope, op, a, b, e.span, out),
 
         ExprKind::Cond(c, a, b) => {
-            synth(scope, c, out);
+            condition(scope, c, e.span, out);
             let a = synth(scope, a, out);
             let b = synth(scope, b, out);
             a.join(b)
         }
+    }
+}
+
+/// The type of a binding read where it is used, which a complete check has
+/// already said of where it was bound, if it is undecided.
+fn inherited(scope: &Scope<'_>, t: &Ty) -> Ty {
+    if t.undecided() {
+        scope.undecided.set(scope.undecided.get() + 1);
+    }
+    t.clone()
+}
+
+/// Say `d`, and type what it is said of as undecided, without a complete
+/// check saying that too.
+fn refused(scope: &Scope<'_>, out: &mut Vec<Diag>, d: Diag) -> Ty {
+    out.push(d);
+    scope.undecided.set(scope.undecided.get() + 1);
+    Ty::Unknown
+}
+
+/// In a complete check, say that `ty`, one of several types, is where only
+/// one will do: an operand, a condition, an index or a sequence. Not a
+/// mistake for certain, since the one it is when it runs may be the one.
+fn mixed(scope: &Scope<'_>, out: &mut Vec<Diag>, span: Span, ty: &Ty) {
+    if scope.complete && matches!(ty, Ty::Either(_)) {
+        out.push(
+            Diag::new(span, "this is one of several types, and only one will do here")
+                .about(ty.describe())
+                .note("a complete check holds every expression to a type known at load"),
+        );
+        scope.undecided.set(scope.undecided.get() + 1);
+    }
+}
+
+/// A condition, of an `if` item or expression, which is true or false.
+///
+/// `span` is where the evaluator says it, which is the whole `if` for an
+/// expression and the condition for an item.
+fn condition(scope: &Scope<'_>, c: &Expr, span: Span, out: &mut Vec<Diag>) {
+    let t = synth(scope, c, out);
+    mixed(scope, out, c.span, &t);
+    if !matches!(t, Ty::Bool | Ty::Unknown | Ty::Either(_)) {
+        out.push(Diag::new(span, format!("a condition is true or false, not {}", t.kind())).about(t.describe()));
     }
 }
 
@@ -431,24 +671,55 @@ fn binary(
     out: &mut Vec<Diag>,
 ) -> Ty {
     let (x, y) = (synth(scope, a, out), synth(scope, b, out));
+    let cannot = |x: &Ty, y: &Ty| Diag::new(span, format!("cannot apply `{op}` to {} and {}", x.kind(), y.kind()));
 
     match op {
-        "and" | "or" => return Ty::Bool,
+        "and" | "or" => {
+            for (side, t) in [(a, &x), (b, &y)] {
+                mixed(scope, out, side.span, t);
+                if !matches!(t, Ty::Bool | Ty::Unknown | Ty::Either(_)) {
+                    out.push(Diag::new(side.span, format!("expected true or false, found {}", t.kind())).about(t.describe()));
+                }
+            }
+            return Ty::Bool;
+        }
         "==" | "!=" if !matches!((&x, &y), (Ty::Num(_), Ty::Num(_))) => return Ty::Bool,
         // Scaling a finish or a colour turns its light down and is not
         // arithmetic on a number.
-        "*" if matches!(x, Ty::Finish) || matches!(y, Ty::Finish) => return Ty::Finish,
-        "*" if matches!(x, Ty::Colour) || matches!(y, Ty::Colour) => return Ty::Colour,
-        "+" if x == Ty::Str && y == Ty::Str => return Ty::Str,
+        "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, Ty::Num(_) | Ty::Unknown) | (Ty::Num(_) | Ty::Unknown, Ty::Finish | Ty::Colour)) => {
+            return if x == Ty::Finish || y == Ty::Finish { Ty::Finish } else { Ty::Colour };
+        }
+        "+" if x.is_text() && y.is_text() => return Ty::Str,
+        // `vertical(own - 48px)`: a travel of the control's own length less a
+        // thumb's, the one sum a name is in.
+        "-" if x == Ty::Ident("own".into()) && matches!(y, Ty::Num(UnitOf::Known(Unit::Px)) | Ty::Unknown) => {
+            return Ty::Unknown;
+        }
         _ => {}
     }
 
     let ordering = matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=");
-    let (Ty::Num(ux), Ty::Num(uy)) = (x, y) else {
-        // One of them is not a number and this pass cannot say which rule was
-        // meant; the evaluator will, at the value.
-        return if ordering { Ty::Bool } else { Ty::Unknown };
+    let (Ty::Num(ux), Ty::Num(uy)) = (&x, &y) else {
+        // One of several may be a number when it runs, and a complete check
+        // says this is undecided rather than that it is wrong.
+        if [&x, &y].iter().any(|t| matches!(t, Ty::Unknown | Ty::Either(_))) {
+            if ordering {
+                mixed(scope, out, a.span, &x);
+                mixed(scope, out, b.span, &y);
+            }
+            return if ordering { Ty::Bool } else { Ty::Unknown };
+        }
+        // The evaluator's sentence, so a branch that runs says it once.
+        let d = cannot(&x, &y).about(x.describe()).and(b.span, y.describe());
+        return match ordering {
+            true => {
+                out.push(d);
+                Ty::Bool
+            }
+            false => refused(scope, out, d),
+        };
     };
+    let (ux, uy) = (*ux, *uy);
     // One quantity in two units is one quantity, and the right side is
     // converted to the left's, as `env::binary` does: `10deg - 1rad` is in
     // degrees.
@@ -538,7 +809,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // Both arms of a conditional are in the position the whole is, so a
         // bad one is refused where it is written rather than at the `if`.
         (ExprKind::Cond(c, a, b), _) => {
-            synth(scope, c, out);
+            condition(scope, c, e.span, out);
             check(scope, a, want, name, out);
             check(scope, b, want, name, out);
         }
@@ -725,10 +996,17 @@ fn tagged(
     // complains of an argument at the call. This does too, in its words, so
     // the two count as one complaint; the argument is pointed at beside it.
     for (a, (arg_want, subject)) in args.iter().zip(wants.iter()) {
-        // `own` is the one length only the layout knows.
+        // `own` is the one length only the layout knows, and a travel may be
+        // it less a length.
         if let ExprKind::Name(n) = &a.kind
             && n == "own"
         {
+            continue;
+        }
+        if let ExprKind::Binary("-", own, less) = &a.kind
+            && matches!(&own.kind, ExprKind::Name(n) if n == "own")
+        {
+            check(scope, less, arg_want, subject, out);
             continue;
         }
         let ty = synth(scope, a, out);
@@ -769,6 +1047,22 @@ fn is_edges(fields: &[(String, Ty)]) -> bool {
 pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), Diag> {
     if matches!(ty, Ty::Unknown) {
         return Ok(());
+    }
+    // One of several is each of them where it lands.
+    if let Ty::Either(ts) = ty {
+        return ts.iter().try_for_each(|t| satisfies(want, t, subject, span));
+    }
+    // A string of known text is a string, except where its text is matched
+    // against the words a setting has.
+    if let Ty::Lit(text) = ty {
+        return match want {
+            Want::OneOf(names) if !names.contains(&text.as_str()) => Err(Diag::new(
+                span,
+                format!("{subject} is one of {}, and this is \"{text}\"", names.join(", ")),
+            )
+            .about("not one of this property's settings")),
+            _ => satisfies(want, &Ty::Str, subject, span),
+        };
     }
     let no = |wanted: &str| {
         Err(Diag::new(span, format!("{subject} is {wanted}, and this is {}", ty.describe()))
@@ -894,6 +1188,7 @@ pub fn document(
     uses: &[(&str, &Component<'_>)],
     defs: &[(&str, Ty)],
     shared: &Shared<'_>,
+    complete: bool,
 ) -> Vec<Diag> {
     let mut out = Vec::new();
 
@@ -902,14 +1197,16 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, ..) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme };
-        let t = synth(&scope, init, &mut out);
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
+        // What a slot holds changes, so the text of the string it starts
+        // as says nothing of the string it holds.
+        let t = synth(&scope, init, &mut out).widened();
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
         ast.model.iter().filter(|(.., f)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
     // The prelude's palette is beneath every file's own names.
     for name in shared.palette {
         scope.push(name, Ty::Finish);
@@ -960,10 +1257,11 @@ pub fn document(
             }
         }
     }
-    // A prop is a `let` its caller may override, typed by its default.
+    // A prop is a `let` its caller may override, typed by its default, less
+    // the text of a string, which a caller may give otherwise.
     for (name, e, _) in &ast.props {
         unbound_yet(&scope, e, &later, &mut out);
-        let t = synth(&scope, e, &mut out);
+        let t = synth(&scope, e, &mut out).widened();
         scope.push(name, t);
     }
     for (name, e) in &ast.lets {
@@ -1025,7 +1323,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
     for name in shared.palette {
         scope.push(name, Ty::Finish);
     }
@@ -1052,12 +1350,12 @@ pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) ->
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
     let slots: Vec<(String, Ty)> =
-        ast.model.iter().map(|(name, init, ..)| (name.clone(), synth(&unbound, init, &mut quiet))).collect();
+        ast.model.iter().map(|(name, init, ..)| (name.clone(), synth(&unbound, init, &mut quiet).widened())).collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
         for name in shared.palette {
             scope.push(name, Ty::Finish);
         }
@@ -1068,7 +1366,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
             scope.push(name, Ty::Finish);
         }
         for (name, e, _) in &ast.props {
-            let t = synth(&scope, e, &mut quiet);
+            let t = synth(&scope, e, &mut quiet).widened();
             scope.push(name, t.clone());
             props.push((name.clone(), t));
         }
@@ -1281,8 +1579,11 @@ impl Uses<'_> {
 /// the default has, each of a type that fits; a finish has the fields a
 /// finish answers to.
 fn fits(got: &Ty, declared: &Ty) -> bool {
+    let (got, declared) = (&got.widened(), &declared.widened());
     match (got, declared) {
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
+        (Ty::Either(ts), _) => ts.iter().all(|t| fits(t, declared)),
+        (_, Ty::Either(ts)) => ts.iter().any(|t| fits(got, t)),
         (Ty::Num(UnitOf::Known(a)), Ty::Num(UnitOf::Known(b))) => a.same_quantity(*b),
         (Ty::Num(_), Ty::Num(_)) => true,
         (Ty::Ident(_), Ty::Ident(_)) | (Ty::Tagged(..), Ty::Tagged(..)) => true,
@@ -1359,15 +1660,21 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
             // Both arms, which is the whole point: a page behind an `if` is
             // checked at load rather than when the tab is clicked.
             Item::If { cond, then, otherwise } => {
-                synth(scope, cond, out);
+                condition(scope, cond, cond.span, out);
                 items(scope, then, parent, out);
                 items(scope, otherwise, parent, out);
             }
-            Item::For { index, binding, seq, key, body, .. } => {
-                let each = match synth(scope, seq, out) {
+            Item::For { index, binding, seq, key, body, span } => {
+                let ty = synth(scope, seq, out);
+                mixed(scope, out, seq.span, &ty);
+                let each = match ty {
                     Ty::List(t) => *t,
                     Ty::Range => Ty::num(Unit::None),
-                    _ => Ty::Unknown,
+                    Ty::Unknown | Ty::Either(_) => Ty::Unknown,
+                    other => {
+                        // The evaluator's sentence, at the evaluator's span.
+                        refused(scope, out, Diag::new(*span, format!("`for` needs a list or a range, found {}", other.kind())))
+                    }
                 };
                 let inner = scope.mark();
                 if let Some(i) = index {
@@ -1402,7 +1709,7 @@ fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, out: &mut Vec<Di
         _ => Vec::new(),
     };
     if e.name == "field" {
-        if held != Ty::Str {
+        if !held.is_text() {
             out.push(
                 Diag::new(bind.value.span, format!("a `field` writes text, and this slot holds {}", held.describe()))
                     .about(held.describe())

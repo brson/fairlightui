@@ -1526,12 +1526,19 @@ Warning: `finish` takes a finish, and this is a bare colour
 What it knows comes from the document: a slot is typed by its initial value,
 `theme` is a closed table, `let`s are inferred in order, and a `for` over a
 literal table of records types its binding, so `p.rnage` is caught without the
-loop running. It checks:
+loop running. A table of unlike things is one of them: `[sans, mono]` is one
+of two words, and `{ e = ogee }, { e = none }` a record whose `e` is one of a
+record and a word, each checked where it lands. A string's text is known where
+it is written and cannot change, so `model[p.slot]` over a table of slot names
+is typed as those slots; a slot's or a prop's string can change, so its text
+is not kept. It checks:
 
 - every element's properties against the schema; a required one missing; one written twice
 - an element name neither built in nor used
 - rig and material fields, and the theme's roles
 - units in arithmetic, and the wants of tagged values
+- operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list or a range, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
+- what a bound control's slot holds: a bare number for one that is adjusted, a string for a `field`, the payload's type for a button
 - component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot
 - a palette name only one scheme gives
 - a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error
@@ -1546,6 +1553,17 @@ the argument underlined beside it. **`Ty::Unknown` is
 load-bearing**: a checker that reports what it is not sure of is worse than
 none, so every rule goes quiet on it, and the checked-in documents load with
 nothing said (`strict_says_nothing_about_the_checked_in_documents`).
+
+**A complete check** is the other answer, for validating rather than editing:
+it reports every expression it cannot type, where it first becomes
+undecided and not again at what is built on it, and every union of types
+used where only one will do. What it cannot type: an `if` whose arms differ,
+a list whose elements do, a number whose unit depends on its arguments, a
+slot named by a computed string among slots of different types, and an empty
+list, which says nothing of what it holds. A document that loads completely
+and draws a frame is wrong, if at all, only in ways no type says: an index
+past the end, a duplicate `key`, a controller writing a slot a value of
+another type.
 
 ### What a mistake costs
 
@@ -1571,9 +1589,11 @@ so a row of three with a broken middle has the same three rects. It carries no
 
 **Strict loading** -- `Document::parse_strict` and `open_strict` -- turns
 every scope back into a refusal and reports all of them. The tests use it; the
-viewer does not. **`--check`** loads the document, builds one frame at
-`t = 0`, prints every warning and error and exits non-zero if there was any,
-or prints `fine`. It needs no window and no GPU.
+viewer does not. **Complete loading** -- `parse_complete` and `open_complete`,
+`Mode::Complete` -- is strict loading with a complete check. **`--check`**
+loads the document, builds one frame at `t = 0`, prints every warning and
+error and exits non-zero if there was any, or prints `fine`; with
+`--complete` it loads completely. It needs no window and no GPU.
 
 ### The shape of a diagnostic
 

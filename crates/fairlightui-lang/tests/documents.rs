@@ -3015,3 +3015,87 @@ fn an_adjusted_control_on_a_slot_with_no_number_is_refused_when_drawn() {
     let said = doc.take_warnings().concat();
     assert!(said.contains("so its slot holds a bare number, and this holds true or false"), "{said}");
 }
+
+/// What a complete load and frame of `src` said, if anything.
+fn completely(src: &str) -> String {
+    match Document::parse_complete("t.fui", src) {
+        Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default(),
+        Err(e) => e,
+    }
+}
+
+fn in_scene(lets: &str, body: &str) -> String {
+    format!("model {{ on = false; n = 2; k = \"on\" }}\n{lets}\nscene {{ size = (40px, 40px); {body} }}")
+}
+
+/// A mistake whose types are known is said at load, in the evaluator's
+/// words, whether or not the frame takes the branch it is on.
+#[test]
+fn the_check_pass_refuses_operations_on_the_wrong_kind() {
+    for (lets, body, says) in [
+        ("", "if model.n { stack { w = 1px } }", "a condition is true or false, not a number"),
+        ("", "stack { w = if 5 { 1px } else { 2px } }", "a condition is true or false, not a number"),
+        ("", "for x in 5 { stack { w = 1px } }", "`for` needs a list or a range, found a number"),
+        ("", "if model.on { stack { visible = not 5 } }", "cannot apply `not` to a number"),
+        ("", "if model.on { stack { visible = model.on and 1 } }", "expected true or false, found a number"),
+        ("", "if model.on { stack { w = 1px + true } }", "cannot apply `+` to a number and a boolean"),
+        ("let s = \"a\"", "if model.on { stack { visible = s .< \"b\" } }", "cannot apply `<` to a string and a string"),
+        ("let n = 5", "if model.on { stack { w = n.w } }", "no field `w` on a number"),
+        ("let n = 5", "if model.on { stack { w = n[0] } }", "cannot index a number"),
+        ("let xs = [1px]", "if model.on { stack { w = xs[\"a\"] } }", "expected an index, found a string"),
+        ("let p = { s = \"of\" }", "if model.on { stack { visible = model[p.s] } }", "no model slot named `of`"),
+    ] {
+        let said = strictly(&in_scene(lets, body));
+        assert!(said.contains(says), "{body}\n{said}");
+    }
+}
+
+/// Lists and tables of unlike things type as what each element is, so a
+/// complete check can follow them.
+#[test]
+fn a_complete_check_follows_tables_and_unions() {
+    for (lets, body) in [
+        ("", "for f in [sans, mono] { text { content = \"x\"; face = f } }"),
+        ("let ogee = { cove = 4px, round = 6px, meet = 40pct }\nlet swept = { cove = 4px, round = 6px, meet = 40pct, plateau_radius = 4px }",
+         "for o in [{ e = ogee, p = bevel(2px) }, { e = swept, p = dome }, { e = none, p = flat }] { stack { w = 10px; h = 10px; profile = edge(o.e); dim = 0.5 }\n stack { w = 10px; h = 10px; profile = o.p } }"),
+        ("let rows = [{ slot = \"on\", name = \"ON\" }]",
+         "for r in rows { stack { id = b; bind = model[r.slot]; value = not model[r.slot]; label = r.name } }"),
+        ("let rows = [{ slot = \"on\" }, { slot = \"k\" }]", "for r in rows { text { content = \"{model[r.slot]}\" } }"),
+    ] {
+        assert_eq!(completely(&in_scene(lets, body)), "", "{body}");
+    }
+}
+
+/// What a complete check cannot type, it refuses, where strict loading
+/// would let it through to be found, or not, by the branch a frame takes.
+#[test]
+fn a_complete_check_refuses_what_it_cannot_type() {
+    for (lets, body, why) in [
+        ("let w = if model.on { 1px } else { \"x\" }", "stack { w = 2px }", "its two arms are of different types"),
+        ("let x = if model.on { 1px } else { 2 }", "stack { w = 2px }", "its two arms are of different types"),
+        ("let xs = [1px, \"a\"]", "stack { w = 2px }", "its elements are of different types"),
+        ("let xs = []", "stack { w = 2px }", "an empty list holds nothing that says what it holds"),
+        ("", "stack { visible = model[model.k] }", "a slot named by a computed string could be any slot"),
+    ] {
+        let src = in_scene(lets, body);
+        assert_eq!(strictly(&src), "", "strict says nothing of\n{src}");
+        let said = completely(&src);
+        assert!(said.contains(why), "{src}\n{said}");
+    }
+    // A union where only one type will do is refused too, and not as a
+    // mistake, since the one it is when it runs may be the one.
+    let src = in_scene("let x = if model.on { \"no\" } else { true }", "if x { stack { w = 1px } }");
+    assert!(completely(&src).contains("this is one of several types, and only one will do here"), "{}", completely(&src));
+    assert_eq!(strictly(&src), "");
+}
+
+/// The documents this crate checks in are complete.
+#[test]
+fn a_complete_check_says_nothing_about_the_checked_in_documents() {
+    for name in ["swatches.fui", "compressor.fui", SHOWCASE].into_iter().chain(SHEETS) {
+        let path = format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"));
+        let doc = Document::open_complete(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}

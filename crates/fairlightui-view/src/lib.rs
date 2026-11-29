@@ -79,6 +79,8 @@ pub struct Args {
     /// `--check`: load the scene, build one frame, say what is wrong with it
     /// and exit, non-zero if anything was. No window and no GPU.
     pub check: bool,
+    /// `--complete`: `--check` loads with [`fairlightui_lang::Mode::Complete`].
+    pub complete: bool,
     pub caps: bool,
     /// Multiple of the scene's natural size. Ignored when `size` is given.
     pub zoom: f32,
@@ -183,6 +185,7 @@ impl Default for Args {
             png: None,
             dump: None,
             check: false,
+            complete: false,
             caps: false,
             zoom: DEFAULT_ZOOM,
             size: None,
@@ -252,6 +255,7 @@ impl Args {
                 "--png" => a.png = Some(value(&arg, &mut it)?),
                 "--dump" => a.dump = Some(value(&arg, &mut it)?),
                 "--check" => a.check = true,
+                "--complete" => a.complete = true,
                 "--timing" => a.timing = true,
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,

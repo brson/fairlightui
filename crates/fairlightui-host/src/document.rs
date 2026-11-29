@@ -57,8 +57,16 @@ impl DocumentApp {
 /// can get wrong -- a finish of the wrong kind, a component given a prop it
 /// cannot use -- is found evaluating it. A first frame in every scheme, since
 /// a palette entry for one is read only in it.
-pub fn check(path: &std::path::Path) -> Vec<String> {
-    let doc = match Document::open(path) {
+///
+/// `mode` is how the document is loaded: a complete load says more, and
+/// refuses at the first frame that repairs anything.
+pub fn check(path: &std::path::Path, mode: fairlightui_lang::Mode) -> Vec<String> {
+    let opened = match mode {
+        fairlightui_lang::Mode::Lax => Document::open(path),
+        fairlightui_lang::Mode::Strict => Document::open_strict(path),
+        fairlightui_lang::Mode::Complete => Document::open_complete(path),
+    };
+    let doc = match opened {
         Ok(doc) => doc,
         Err(e) => return vec![e],
     };
