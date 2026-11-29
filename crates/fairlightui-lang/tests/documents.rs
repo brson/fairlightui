@@ -3160,7 +3160,7 @@ scene { size = (40px, 40px) }
 
 /// A host writing a slot is held to the type written on it.
 #[test]
-#[should_panic(expected = "`items` holds a list, and this is a bare number")]
+#[should_panic(expected = "`items` holds `[str]`, and this is `number`")]
 fn a_host_writes_a_typed_slot_its_type() {
     let mut doc = Document::parse_strict("t.fui", "model { items: [str] = [] }\nscene { size = (40px, 40px) }").unwrap();
     doc.model.set("items", Value::List(vec![Value::Str("ok".into())].into()));
@@ -3197,7 +3197,7 @@ fn an_icon_weight_is_grid_units_or_pixels() {
 /// A slot with no type written on it holds the type it starts as, and a host
 /// is held to that as to a written one.
 #[test]
-#[should_panic(expected = "`gain` holds a bare number, and this is a string")]
+#[should_panic(expected = "`gain` holds `number`, and this is `str`")]
 fn a_host_writes_an_untyped_slot_the_type_it_starts_as() {
     let mut doc = Document::parse_strict("t.fui", "model { gain = 0.5 }\nscene { size = (40px, 40px) }").unwrap();
     doc.model.set("gain", Value::num(0.7));
@@ -3225,4 +3225,25 @@ fn a_functions_numbers_are_numbers() {
         let src = format!("scene {{ size = (40px, 40px); let x = {call} }}");
         assert_eq!(strictly(&src), "", "{call}");
     }
+}
+
+/// Loaded to be edited, a host's write of the wrong type is said once and
+/// stored, so an edit to a slot's type cannot crash a host that was right
+/// before it; what reads the slot repairs it as it would anything else.
+#[test]
+fn a_lenient_host_write_of_the_wrong_type_is_said_and_stored() {
+    let mut doc = Document::parse("t.fui", "model { count = 0 }\nscene { size = (40px, 40px); text { content = \"{model.count}\" } }").unwrap();
+    doc.model.set("count", Value::Str("seven".into()));
+    doc.model.set("count", Value::Str("seven".into()));
+    assert!(matches!(doc.model.get("count"), Some(Value::Str(s)) if s.as_str() == "seven"));
+    let said = doc.take_warnings().concat();
+    assert_eq!(said.matches("`count` holds `number`, and this is `str`").count(), 1, "{said}");
+    doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+
+    // A slot whose type the edit changed, written as before.
+    let old = Document::parse("t.fui", "model { items = [\"a\"] }\nscene { size = (40px, 40px) }").unwrap();
+    let mut new = Document::parse("t.fui", "model { items: [{ name: str }] = [] }\nscene { size = (40px, 40px) }").unwrap();
+    new.model.carry(&old.model);
+    new.model.set("items", Value::List(vec![Value::Str("b".into())].into()));
+    assert!(new.take_warnings().concat().contains("`items` holds `[{ name: str }]`, and this is `[str]`"));
 }

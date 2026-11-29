@@ -274,6 +274,7 @@ impl Document {
         };
         // What the check pass said goes with a failure, since it is often
         // the cause, said where it is written rather than where it failed.
+        doc.model.set_strict(mode != Mode::Lax);
         doc.prepare().map_err(|e| doc.take_warnings().concat() + &e)?;
         doc.refuse_repairs()?;
         Ok(doc)
@@ -419,7 +420,9 @@ impl Document {
     /// Each distinct one is offered once, however many frames it survives, so
     /// a host can print them straight out.
     pub fn take_warnings(&self) -> Vec<String> {
-        self.warnings.borrow_mut().take()
+        let mut said = self.warnings.borrow_mut().take();
+        said.extend(self.model.take_mistyped());
+        said
     }
 
     /// The slot a control writes, for an application routing its own intents.
@@ -2302,14 +2305,15 @@ impl<'m> Scope<'m> {
         if s.flow == ast::Flow::In {
             panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path());
         }
-        if let Some(t) = &s.ty {
-            assert!(
-                crate::check::conforms(&v, t),
-                "`{}`'s `{name}` holds {}, and its controller wrote {}",
+        if let Some(t) = &s.ty
+            && !crate::check::conforms(&v, t)
+        {
+            self.model.mistyped(format!(
+                "`{}`'s `{name}` holds `{}`, and its controller wrote `{}`",
                 self.path(),
-                t.describe(),
-                v.described()
-            );
+                t.written(),
+                crate::check::Ty::of(&v).widened().written()
+            ));
         }
         s.write(self.model, v);
         self.wrote.push(s.key());

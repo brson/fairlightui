@@ -140,6 +140,50 @@ impl Ty {
         }
     }
 
+    /// The type as a binding would be written with it, `[{ name: str }]`,
+    /// which says what a list or a record holds where `describe` cannot.
+    pub(crate) fn written(&self) -> String {
+        match self {
+            Ty::Num(UnitOf::Known(Unit::None)) => "number".into(),
+            Ty::Num(UnitOf::Known(u)) => u.as_str().into(),
+            Ty::Num(UnitOf::Unknown) => "number in some unit".into(),
+            Ty::Str => "str".into(),
+            Ty::Lit(t) => format!("\"{t}\""),
+            Ty::Bool => "bool".into(),
+            Ty::Colour => "colour".into(),
+            Ty::Finish => "finish".into(),
+            Ty::Range => "range".into(),
+            Ty::List(t) => format!("[{}]", t.written()),
+            Ty::Record(fs) => {
+                let each: Vec<String> = fs.iter().map(|(k, t)| format!("{k}: {}", t.written())).collect();
+                format!("{{ {} }}", each.join(", "))
+            }
+            Ty::Ident(n) => n.clone(),
+            Ty::Word => "some word".into(),
+            Ty::Tagged(n, _) => format!("{n}(…)"),
+            Ty::Either(ts) => ts.iter().map(Ty::written).collect::<Vec<_>>().join(" | "),
+            Ty::Unknown => "anything".into(),
+        }
+    }
+
+    /// The type of a value, as precisely as the value says it.
+    pub(crate) fn of(v: &crate::value::Value) -> Ty {
+        use crate::value::Value;
+        match v {
+            Value::Num(_, u) => Ty::num(*u),
+            Value::Str(s) => Ty::Lit(s.as_str().to_string()),
+            Value::Bool(_) => Ty::Bool,
+            Value::Colour(_) => Ty::Colour,
+            Value::Finish(_) => Ty::Finish,
+            Value::Range(..) => Ty::Range,
+            Value::List(xs) => Ty::List(Box::new(xs.iter().map(Ty::of).reduce(Ty::join).unwrap_or(Ty::Unknown).widened())),
+            Value::Record(fs) => Ty::Record(fs.iter().map(|(k, v)| (k.clone(), Ty::of(v).widened())).collect()),
+            Value::Name(n) | Value::Indexed(n, _) => Ty::Ident(n.to_string()),
+            Value::Call(n, _) => Ty::Tagged(n.to_string(), Vec::new()),
+            Value::Nil => Ty::Unknown,
+        }
+    }
+
     /// Whether this is a string, of known text or not.
     fn is_text(&self) -> bool {
         match self {
@@ -159,7 +203,7 @@ impl Ty {
 
     /// The same, forgetting which text a string has and which word a word
     /// is: what a binding that may change holds, typed by what it starts as.
-    fn widened(&self) -> Ty {
+    pub(crate) fn widened(&self) -> Ty {
         match self {
             t if t.is_text() => Ty::Str,
             Ty::Ident(_) => Ty::Word,

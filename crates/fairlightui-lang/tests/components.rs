@@ -1296,7 +1296,7 @@ fn a_typed_prop_holds_its_callers_to_its_words() {
 
 /// A controller writing a typed slot is held to its type.
 #[test]
-#[should_panic(expected = "`c`'s `n` holds a bare number, and its controller wrote a string")]
+#[should_panic(expected = "`c`'s `n` holds `number`, and its controller wrote `str`")]
 fn a_controller_writes_a_typed_slot_its_type() {
     struct Wrong;
     impl Controller for Wrong {
@@ -1311,4 +1311,25 @@ fn a_controller_writes_a_typed_slot_its_type() {
     let mut h = Hosted::new(open(&main));
     h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Wrong));
     frame_texts(&mut h);
+}
+
+/// Loaded to be edited, a controller's write of the wrong type is said and
+/// stored rather than a panic.
+#[test]
+fn a_lenient_controller_write_of_the_wrong_type_is_said() {
+    struct Wrong;
+    impl Controller for Wrong {
+        fn start(&mut self, scope: &mut Scope<'_>) {
+            scope.set("n", Value::Str("one".into()));
+        }
+    }
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"c.fui\" as c\nscene { size = (100px, 100px); c { id = c } }\n"),
+        ("c.fui", "model { n: number = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
+    ]);
+    let mut h = Hosted::new(Document::open(&main).unwrap());
+    h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Wrong));
+    assert_eq!(frame_texts(&mut h), ["one"]);
+    let said = h.doc.take_warnings().concat();
+    assert!(said.contains("`c`'s `n` holds `number`, and its controller wrote `str`"), "{said}");
 }

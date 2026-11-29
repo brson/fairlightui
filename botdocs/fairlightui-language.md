@@ -976,11 +976,15 @@ what the type says, and the document is checked with it: `it.nmae` over
 `model.items` is found with nothing in the list.
 
 **Every slot holds one type**, written on it or worked out from its initial
-value, less the text of a string and which word a word is. A host's
-`Model::set` and a controller's `Scope::set` panic on a value not of it,
-since the document was checked against that type and a host writing another
-is a bug in the host: `gain = 0.5` takes `0.7` and refuses `"loud"`. A
-reload keeps a slot's value only if its new type still takes it.
+value, less the text of a string and which word a word is, and a host's
+`Model::set` and a controller's `Scope::set` are held to it: `gain = 0.5`
+takes `0.7` and not `"loud"`. Loaded strictly, a write of the wrong type
+panics, since the document was checked against that type and a host writing
+another is a bug in the host. Loaded to be edited, it is said once, among the
+document's warnings, and stored, and whatever reads it repairs it: there an
+edit to a slot's type can make a host that was right wrong, and a save must
+not crash it. A reload keeps a slot's value only if its new type still
+takes it.
 
 | type | what it is |
 | --- | --- |

@@ -1,6 +1,6 @@
 //! Scopes, the model, and expression evaluation.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -26,6 +26,14 @@ pub struct Model {
     /// The type each slot holds, written on it or worked out from what it
     /// starts as, which every write is held to.
     types: Vec<(String, Ty)>,
+    /// Whether a write of the wrong type panics, as it does for a document
+    /// loaded strictly, or is said and stored, as it is for one loaded to be
+    /// edited: there an edit to a slot's type can make a host that was right
+    /// wrong, and a save must not crash it.
+    strict: bool,
+    /// What was said of writes of the wrong type, each once, and what of it
+    /// the document has not yet handed over.
+    mistyped: RefCell<(Vec<String>, Vec<String>)>,
 }
 
 impl Model {
@@ -46,9 +54,15 @@ impl Model {
     /// Panics, too, on a value not of the slot's type, written or worked
     /// out: the document was checked against that type, and a host writing
     /// another is a bug in the host.
+    ///
+    /// Leniently loaded, the value is stored anyway and the mistake said
+    /// once, as any other repair is: whatever reads it then reads a value of
+    /// the wrong type, and repairs that where it is read.
     pub fn set(&mut self, name: &str, v: Value) {
-        if let Some((_, t)) = self.types.iter().find(|(k, _)| k == name) {
-            assert!(conforms(&v, t), "`{name}` holds {}, and this is {}", t.describe(), v.described());
+        if let Some((_, t)) = self.types.iter().find(|(k, _)| k == name)
+            && !conforms(&v, t)
+        {
+            self.mistyped(format!("`{name}` holds `{}`, and this is `{}`", t.written(), Ty::of(&v).widened().written()));
         }
         match self.slots.iter_mut().find(|(k, _)| k == name) {
             Some(slot) => slot.1 = v,
@@ -67,6 +81,28 @@ impl Model {
             Some(slot) => slot.1 = v,
             None => self.slots.push((name.to_string(), v)),
         }
+    }
+
+    /// A write not of its slot's type: a panic, strictly, and otherwise said
+    /// once.
+    pub(crate) fn mistyped(&self, what: String) {
+        if self.strict {
+            panic!("{what}");
+        }
+        let mut m = self.mistyped.borrow_mut();
+        if !m.0.contains(&what) {
+            m.0.push(what.clone());
+            m.1.push(format!("Warning: {what}\n  = note: storing it, and whatever reads it repairs it\n"));
+        }
+    }
+
+    /// What was said of writes of the wrong type since this was last asked.
+    pub(crate) fn take_mistyped(&self) -> Vec<String> {
+        std::mem::take(&mut self.mistyped.borrow_mut().1)
+    }
+
+    pub(crate) fn set_strict(&mut self, strict: bool) {
+        self.strict = strict;
     }
 
     /// Hold a slot to a type: what the check pass took it to hold.
