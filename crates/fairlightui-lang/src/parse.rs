@@ -649,8 +649,9 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
     }
 
     // `( … )`, `[ … ]`, `{ … }`.
+    // Each group's span is its token's, which covers both of its brackets
+    // whether or not anything is between them.
     if let Some(inner) = s.branch(Sigil::ParenOpen) {
-        let ispan = span_of(&inner);
         let parts = split::split_commas(inner, 1);
         let mut out = Vec::new();
         for g in parts {
@@ -666,19 +667,17 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
         // language spells as a list because nothing distinguishes them.
         return Ok(match out.len() {
             1 => out.pop().expect("checked by the caller"),
-            _ => Expr::new(ExprKind::List(out), span.to(ispan)),
+            _ => Expr::new(ExprKind::List(out), span),
         });
     }
     if let Some(inner) = s.branch(Sigil::BracketOpen) {
-        let ispan = span_of(&inner);
         let mut out = Vec::new();
         for g in values_of(s.db, s.text, inner)? {
             out.push(g);
         }
-        return Ok(Expr::new(ExprKind::List(out), span.to(ispan)));
+        return Ok(Expr::new(ExprKind::List(out), span));
     }
     if let Some(inner) = s.branch(Sigil::BraceOpen) {
-        let ispan = span_of(&inner);
         let mut fields = Vec::new();
         for m in members_of(s.db, s.text, inner)? {
             match m {
@@ -699,7 +698,7 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
                 }
             }
         }
-        return Ok(Expr::new(ExprKind::Record(fields), span.to(ispan)));
+        return Ok(Expr::new(ExprKind::Record(fields), span));
     }
 
     // `if c { a } else { b }` in a value position.
@@ -728,10 +727,10 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
 
     // A name, a call, or a bare word the receiving property interprets.
     if let Some((name, nspan)) = s.name() {
+        let group = s.here();
         if let Some(inner) = s.glued_branch(Sigil::ParenOpen) {
-            let ispan = span_of(&inner);
             let args = values_of(s.db, s.text, inner)?;
-            return Ok(Expr::new(ExprKind::Call(name, args), nspan.to(ispan)));
+            return Ok(Expr::new(ExprKind::Call(name, args), nspan.to(group)));
         }
         return Ok(match name.as_str() {
             "true" => Expr::new(ExprKind::Bool(true), nspan),
