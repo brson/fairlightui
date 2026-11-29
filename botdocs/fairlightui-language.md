@@ -1582,6 +1582,7 @@ is not kept. It checks:
 - units in arithmetic, and the wants of tagged values
 - operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list or a range, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
 - what a bound control's slot holds: a bare number for one that is adjusted, a string for a `field`, the payload's type for a button
+- a name in a string's hole that names nothing: `"{lable}"` would show the word "lable"
 - component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot
 - a palette name only one scheme gives
 - a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error

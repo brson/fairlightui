@@ -336,7 +336,18 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
 
         ExprKind::Str { parts, holes } => {
             for h in holes {
-                synth(scope, h, out);
+                let t = synth(scope, h, out);
+                // A bare word is what an unbound name evaluates to, and in a
+                // string it shows as itself: `"{lable}"` says "lable".
+                if let (ExprKind::Name(n), Ty::Ident(_)) = (&h.kind, &t)
+                    && scope.get(n).is_none()
+                {
+                    out.push(
+                        Diag::new(h.span, format!("`{n}` names nothing here"))
+                            .about("not a binding in scope")
+                            .note("in a string it would show as the word itself"),
+                    );
+                }
             }
             match holes.is_empty() {
                 true => Ty::Lit(parts.concat()),

@@ -3203,3 +3203,12 @@ fn a_host_writes_an_untyped_slot_the_type_it_starts_as() {
     doc.model.set("gain", Value::num(0.7));
     doc.model.set("gain", Value::Str("loud".into()));
 }
+
+/// A name in a string's hole that names nothing is a misspelling, since it
+/// would show as the word itself; a binding holding a word is not.
+#[test]
+fn a_hole_names_something() {
+    let said = strictly("let label = \"A\"\nscene { size = (40px, 40px); text { content = \"{lable}\" } }");
+    assert!(said.contains("`lable` names nothing here"), "{said}");
+    assert_eq!(completely("scene { size = (40px, 40px); for f in [sans, mono] { text { content = \"{f}\"; face = f } } }"), "");
+}

@@ -189,9 +189,12 @@ scene { size = (100px, 100px); leaf { } }
         ),
         ("leaf.fui", "scene { size = (10px, 10px); text { content = \"{secret}\" } }"),
     ]);
-    // A bare name nobody bound interpolates as the name itself, which is what
-    // shows the caller's `let` did not reach it.
-    assert_eq!(texts(&open(&main)), ["secret"]);
+    // The caller's `let` is not in scope, so the name is bound to nothing,
+    // and drawn leniently it is the word itself.
+    let doc = Document::open(&main).unwrap();
+    assert_eq!(texts(&doc), ["secret"]);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("`secret` names nothing here") && said.contains("leaf.fui"), "{said}");
 }
 
 #[test]
