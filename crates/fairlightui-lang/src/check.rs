@@ -769,11 +769,10 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         },
         Want::Angle => number(&[Unit::Deg, Unit::Rad], "an angle"),
         Want::Duration => number(&[Unit::Ms, Unit::S], "a time"),
-        // What `props::string` takes, and no less: a bare name reads as its
-        // own text, which is how `label = MAIN` works, and a number is
-        // formatted, which is how a readout is built without `format`.
+        // Text is a string and only a string: a number is made one with
+        // `"{n}"`, `format`, `fixed` or `signed`, and a word is quoted.
         Want::Str => match ty {
-            Ty::Str | Ty::Ident(_) | Ty::Num(_) => Ok(()),
+            Ty::Str => Ok(()),
             _ => no("a string"),
         },
         Want::Bool => match ty {

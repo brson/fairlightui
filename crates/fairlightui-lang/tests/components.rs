@@ -187,10 +187,10 @@ let secret = "caller's"
 scene { size = (100px, 100px); leaf { } }
 "#,
         ),
-        ("leaf.fui", "scene { size = (10px, 10px); text { content = secret } }"),
+        ("leaf.fui", "scene { size = (10px, 10px); text { content = \"{secret}\" } }"),
     ]);
-    // A bare name nobody bound is the name itself, which is what shows the
-    // caller's `let` did not reach it.
+    // A bare name nobody bound interpolates as the name itself, which is what
+    // shows the caller's `let` did not reach it.
     assert_eq!(texts(&open(&main)), ["secret"]);
 }
 

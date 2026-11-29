@@ -2042,6 +2042,25 @@ fn a_meter_may_read_a_slot_without_being_a_control() {
     assert!(s.display.semantics.is_empty(), "a meter is not a control: {:?}", s.display.semantics);
 }
 
+/// Text is a string: a number or a bare word is refused, at load and by the
+/// reader, and is made text by interpolating it or formatting it.
+#[test]
+fn text_is_a_string_and_only_a_string() {
+    for (value, got) in [("5", "a bare number"), ("5px", "a number in px"), ("MAIN", "`MAIN`")] {
+        let src = format!("scene {{ size = (40px, 40px); text {{ content = {value} }} }}");
+        let e = match Document::parse_strict("t.fui", src.as_str()) {
+            Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).err().expect("refused"),
+            Err(e) => e,
+        };
+        assert!(e.contains(&format!("`content` is a string, and this is {got}")), "{e}");
+    }
+    for value in ["\"{5}\"", "\"{MAIN}\"", "format(5, \"ms\")", "fixed(5, 1)", "signed(5, 1)"] {
+        let src = format!("scene {{ size = (40px, 40px); text {{ content = {value} }} }}");
+        let doc = Document::parse_strict("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    }
+}
+
 /// The check pass accepts everything the property readers accept.
 ///
 /// A false positive is the worst thing this pass can do -- and under
@@ -2050,9 +2069,6 @@ fn a_meter_may_read_a_slot_without_being_a_control() {
 #[test]
 fn the_check_pass_refuses_nothing_the_readers_take() {
     for src in [
-        // `props::string` formats a number, and reads a bare name as its text.
-        r#"scene { size = (40px, 40px); text { content = 5 } }"#,
-        r#"scene { size = (40px, 40px); text { content = MAIN } }"#,
         // `props::identifier` takes a string as readily as a name.
         r#"scene { size = (40px, 40px); stack { id = "foo" } }"#,
         // A setting matched by text, which is what a `for` over names is.

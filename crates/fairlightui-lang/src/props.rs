@@ -683,10 +683,6 @@ impl Props {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::Str(s) => Ok(Some(s.clone())),
-                // A bare name reads as its own text, so `text = MAIN` works and
-                // a `for` over a list of names needs no quoting.
-                Value::Name(n) => Ok(Some(Str::from(n.to_string()))),
-                Value::Num(v, _) => Ok(Some(Str::from(format_num(*v)))),
                 _ => Err(self.wrong(e, "a string")),
             },
         }

@@ -313,7 +313,7 @@ scene {
 
 | property | takes | default |
 | --- | --- | --- |
-| `content` | a string (a bare name or a number reads as its own text) | required |
+| `content` | a string; a number is made one with `"{n}"`, `format`, `fixed` or `signed` | required |
 | `size` | a length: the type size, never the box | 12px |
 | `weight` | 100 to 900; mono stops at 700 | 400 |
 | `tracking` | a length | 0px |
