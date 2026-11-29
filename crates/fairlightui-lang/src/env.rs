@@ -108,6 +108,10 @@ impl Model {
         std::mem::take(&mut self.mistakes.borrow_mut().1)
     }
 
+    pub(crate) fn is_strict(&self) -> bool {
+        self.strict
+    }
+
     pub(crate) fn set_strict(&mut self, strict: bool) {
         self.strict = strict;
     }

@@ -1521,12 +1521,16 @@ hosted.control("board.fui", |path| Box::new(Board::new(/* ... */)));
 
 Each gets a `Scope`, which reads and writes the instance's slots by the
 component's short names (`get`, `set`), names its controls
-(`id("cells").indexed(i)`), and knows its path. A read of a name the
-component does not declare, or a write to an `in` slot, panics: the file says
-everything its controller touches. A write to an undeclared name panics too
-when loaded strictly, and loaded to be edited is said once and dropped, since
-an edit to the file may have renamed the slot, and a save must not crash the
-host. Instances talk through the slots they are passed -- the
+(`id("cells").indexed(i)`), and knows its path. The file says everything its
+controller touches: a read of a name the component does not declare panics,
+and so, when loaded strictly, does a write to one, or to an `in` slot.
+
+Loaded to be edited, an edit to the file can make a controller that was right
+wrong -- a slot renamed, made an input, or holding another type -- and a save
+must not crash the host. So there a write to an undeclared name or an input
+is said once and dropped, and a controller that panics, as one reading a
+renamed slot does, is said, stopped, and made again by the next reload, when
+the fix is being tried. The rest of the document goes on drawing. Instances talk through the slots they are passed -- the
 nonogram's NEW button writes `model.fresh`, the board is passed it as its
 `in fresh`, and its controller hears `changed("fresh")`. What a controller
 writes in answer is delivered in rounds, and controllers still answering each

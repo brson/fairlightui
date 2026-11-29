@@ -1354,3 +1354,62 @@ fn a_lenient_controller_write_to_no_slot_is_said() {
     let said = h.doc.take_warnings().concat();
     assert!(said.contains("`c` has no model slot `count`; it has n"), "{said}");
 }
+
+/// Loaded to be edited, a controller that panics -- here reading a slot an
+/// edit renamed -- is said and stopped, and the rest of the document goes on;
+/// the next reload makes it again.
+#[test]
+fn a_lenient_controller_that_panics_is_stopped_until_a_reload() {
+    struct Reads {
+        starts: Rc<RefCell<u32>>,
+    }
+    impl Controller for Reads {
+        fn start(&mut self, scope: &mut Scope<'_>) {
+            *self.starts.borrow_mut() += 1;
+            let n = scope.get("n").as_num().expect("`n` is a number");
+            scope.set("shown", Value::num(n + 1.0));
+        }
+    }
+    let leaf = |n: &str| format!("model {{ {n} = 1; shown = 0 }}\nscene {{ size = (40px, 20px); text {{ content = \"{{model.shown}}\" }} }}\n");
+    let (dir, main) = files(&[
+        ("main.fui", "use \"c.fui\" as c\nscene { size = (100px, 100px); column { c { id = a }\n text { content = \"still\" } } }\n"),
+        ("c.fui", leaf("count").as_str()),
+    ]);
+    let starts = Rc::new(RefCell::new(0));
+    let mut h = Hosted::new(Document::open(&main).unwrap());
+    let made = starts.clone();
+    h.control(dir.path().join("c.fui"), move |_| Box::new(Reads { starts: made.clone() }));
+    assert_eq!(frame_texts(&mut h), ["0", "still"]);
+    let said = h.doc.take_warnings().concat();
+    assert!(said.contains("the controller of `a` panicked: `a` has no model slot `n`; it has count, shown"), "{said}");
+    assert!(said.contains("it is stopped until the document is next reloaded"), "{said}");
+    frame_texts(&mut h);
+    assert_eq!(*starts.borrow(), 1, "a stopped controller is not run again");
+
+    // The edit is put right, and the reload makes the controller again.
+    std::fs::write(dir.path().join("c.fui"), leaf("n")).unwrap();
+    h.reload(Document::open(&main).unwrap()).unwrap();
+    assert_eq!(frame_texts(&mut h), ["2", "still"]);
+    assert_eq!(*starts.borrow(), 2);
+}
+
+/// Loaded to be edited, a controller's write to a slot an edit made an
+/// input is said and dropped.
+#[test]
+fn a_lenient_controller_write_to_an_input_is_said_and_dropped() {
+    struct Writes;
+    impl Controller for Writes {
+        fn start(&mut self, scope: &mut Scope<'_>) {
+            scope.set("n", Value::num(3.0));
+        }
+    }
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"c.fui\" as c\nmodel { x = 1 }\nscene { size = (100px, 100px); c { id = c; n = model.x } }\n"),
+        ("c.fui", "model { in n = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
+    ]);
+    let mut h = Hosted::new(Document::open(&main).unwrap());
+    h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Writes));
+    assert_eq!(frame_texts(&mut h), ["1"]);
+    let said = h.doc.take_warnings().concat();
+    assert!(said.contains("`n` is an input of `c`, so its controller may not write it"), "{said}");
+}

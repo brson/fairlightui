@@ -331,9 +331,12 @@ a slot set to the value it already holds tells nobody.
 | `id("hit")`, `id("cells").indexed(i)` | the id of a control inside the instance |
 | `path()` | the instance's path: `board`, `row[1]/right` |
 
-`get` panics on a name the component does not declare, and so does `set` when
-loaded strictly; loaded to be edited, `set` says it and drops the write. So
-the component's `model` block is the whole of what its controller touches.
+`get` panics on a name the component does not declare, and so does `set`, or
+`set` on an `in` slot, when loaded strictly. Loaded to be edited, `set` says
+it and drops the write, and a controller that panics is said and stopped
+until the next reload makes it again, so an edit to the file cannot crash the
+host. So the component's `model` block is the whole of what its controller
+touches.
 Controllers answering each other run round by round until nothing changes,
 and panic after 32 rounds. `Hosted::reload` keeps them, and they write their
 state into the fresh model, which is why the nonogram keeps its game across

@@ -2298,10 +2298,10 @@ impl<'m> Scope<'m> {
 
     /// Write a slot.
     ///
-    /// A name the component does not declare panics when loaded strictly,
-    /// and is said and dropped when loaded to be edited, where an edit may
-    /// have renamed it. Panics on an `in` slot, which is its caller's to
-    /// write.
+    /// A name the component does not declare, or an `in` slot, which is its
+    /// caller's to write, panics when loaded strictly, and is said and
+    /// dropped when loaded to be edited, where an edit may have renamed it or
+    /// made it an input.
     pub fn set(&mut self, name: &str, v: Value) {
         let Some(s) = self.slots.iter().find(|s| s.name == name) else {
             let names: Vec<&str> = self.slots.iter().map(|s| s.name.as_str()).collect();
@@ -2311,7 +2311,10 @@ impl<'m> Scope<'m> {
             );
         };
         if s.flow == ast::Flow::In {
-            panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path());
+            return self.model.mistake(
+                format!("`{name}` is an input of `{}`, so its controller may not write it", self.path()),
+                "dropping the write, since an input is its caller's to write",
+            );
         }
         if let Some(t) = &s.ty
             && !crate::check::conforms(&v, t)
@@ -2351,6 +2354,11 @@ type Factory = Box<dyn FnMut(&str) -> Box<dyn Controller>>;
 struct Controlled {
     /// Ending in `/`.
     path: String,
+    /// The component file it is for, which is which factory makes another.
+    key: PathBuf,
+    /// Whether it panicked in a document loaded to be edited, which stops it
+    /// until the next reload makes it again.
+    stopped: bool,
     /// Kept while the instance is not drawn, so a board behind an `if` still
     /// hears that the size it was passed has changed.
     slots: Vec<Slot>,
@@ -2392,6 +2400,10 @@ pub struct Hosted {
     reported: Option<String>,
     /// What to say, raised where it is decided and drained by `take_notices`.
     notices: Vec<Notice>,
+    /// Whether a reload has yet to start the controllers again, which the
+    /// next frame does once it knows where the new document keeps their
+    /// slots.
+    restart: bool,
 }
 
 impl Hosted {
@@ -2404,6 +2416,7 @@ impl Hosted {
             factories: Vec::new(),
             controllers: Vec::new(),
             generation: 0,
+            restart: false,
             reported: None,
             notices: Vec::new(),
         }
@@ -2438,8 +2451,8 @@ impl Hosted {
     }
 
     /// Replace the document with a reloaded one, keeping the controllers,
-    /// which write their instances' state into its fresh model, and the
-    /// scheme the host asked for.
+    /// which write their instances' state into its fresh model before its
+    /// first frame is drawn, and the scheme the host asked for.
     ///
     /// Refused, with the old document kept, when the new one will not draw
     /// in that scheme.
@@ -2455,8 +2468,18 @@ impl Hosted {
         // A new document's frame errors start from nothing.
         self.reported = None;
         self.generation += 1;
-        let all: Vec<usize> = (0..self.controllers.len()).collect();
-        self.step(|h, wrote| h.start(&all, wrote));
+        // A controller an edit stopped is made again, since the reload is
+        // the fix being tried, and what it held when it panicked is not to be
+        // trusted.
+        for c in self.controllers.iter_mut().filter(|c| c.stopped) {
+            let (_, make) = self.factories.iter_mut().find(|(k, _)| *k == c.key).expect("it was made by one");
+            c.controller = make(c.path.trim_end_matches('/'));
+            c.stopped = false;
+        }
+        // Started by the next frame, not here: the controllers' slots are
+        // still the old document's, and a slot an edit renamed is where the
+        // new one does not keep it.
+        self.restart = true;
         Ok(())
     }
 
@@ -2623,7 +2646,11 @@ impl Hosted {
             };
             let controller = make(s.path.trim_end_matches('/'));
             new.push(self.controllers.len());
-            self.controllers.push(Controlled { path: s.path, slots: s.slots, controller });
+            self.controllers.push(Controlled { path: s.path, key: key.clone(), stopped: false, slots: s.slots, controller });
+        }
+        if self.restart {
+            self.restart = false;
+            new = (0..self.controllers.len()).collect();
         }
         if new.is_empty() {
             return false;
@@ -2666,16 +2693,43 @@ impl Hosted {
     }
 
     /// Run controller `i` against its scope, noting what it writes as its.
+    ///
+    /// A controller is written against the document, and an edit to the
+    /// document -- a slot renamed, or holding another type -- can make one
+    /// that was right panic. Loaded strictly that panic is the host's; loaded
+    /// to be edited it is said, and the controller stopped until the next
+    /// reload, so a save does not crash the host.
     fn with(
         &mut self,
         i: usize,
         wrote: &mut Vec<(usize, String)>,
         f: impl FnOnce(&mut dyn Controller, &mut Scope<'_>),
     ) {
+        let strict = self.doc.model.is_strict();
         let c = &mut self.controllers[i];
+        if c.stopped {
+            return;
+        }
         let mut mine = Vec::new();
         let mut scope = Scope { model: &mut self.doc.model, prefix: &c.path, slots: &c.slots, wrote: &mut mine };
-        f(c.controller.as_mut(), &mut scope);
+        if strict {
+            f(c.controller.as_mut(), &mut scope);
+        } else {
+            let controller = c.controller.as_mut();
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(controller, &mut scope)));
+            if let Err(payload) = ran {
+                let why = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "a panic that says nothing".to_string());
+                c.stopped = true;
+                self.doc.model.mistake(
+                    format!("the controller of `{}` panicked: {why}", c.path.trim_end_matches('/')),
+                    "it is stopped until the document is next reloaded",
+                );
+            }
+        }
         wrote.extend(mine.into_iter().map(|k| (i, k)));
     }
 
