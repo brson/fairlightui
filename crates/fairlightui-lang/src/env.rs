@@ -16,6 +16,12 @@ use crate::diag::{Diag, Span};
 use crate::unit::Unit;
 use crate::value::{Value, format_num};
 
+/// What a lenient load does with a write of the wrong type.
+pub(crate) const STORED: &str = "storing it, and whatever reads it repairs it";
+
+/// What a lenient load does with a write to a slot it does not have.
+pub(crate) const DROPPED: &str = "dropping the write, since a slot the document does not declare is drawn by nothing";
+
 /// The state a document owns, or the state an application binds it against.
 ///
 /// A flat map of slot name to value. The document is the single writer through
@@ -31,9 +37,9 @@ pub struct Model {
     /// edited: there an edit to a slot's type can make a host that was right
     /// wrong, and a save must not crash it.
     strict: bool,
-    /// What was said of writes of the wrong type, each once, and what of it
-    /// the document has not yet handed over.
-    mistyped: RefCell<(Vec<String>, Vec<String>)>,
+    /// What was said of writes the document does not take, each once, and
+    /// what of it the document has not yet handed over.
+    mistakes: RefCell<(Vec<String>, Vec<String>)>,
 }
 
 impl Model {
@@ -47,9 +53,10 @@ impl Model {
 
     /// Write a slot the model has.
     ///
-    /// Panics on a name it does not have, as `Scope::set` does: a host
-    /// writing a slot the document never declared is a misspelling, and
-    /// adding it would draw nothing and say nothing.
+    /// A name it does not have is a misspelling, or a slot an edit to the
+    /// document renamed or removed, and adding it would draw nothing and say
+    /// nothing. Loaded strictly that panics, as `Scope::set` does; loaded to
+    /// be edited it is said once and the write dropped.
     ///
     /// Panics, too, on a value not of the slot's type, written or worked
     /// out: the document was checked against that type, and a host writing
@@ -62,13 +69,13 @@ impl Model {
         if let Some((_, t)) = self.types.iter().find(|(k, _)| k == name)
             && !conforms(&v, t)
         {
-            self.mistyped(format!("`{name}` holds `{}`, and this is `{}`", t.written(), Ty::of(&v).widened().written()));
+            self.mistake(format!("`{name}` holds `{}`, and this is `{}`", t.written(), Ty::of(&v).widened().written()), STORED);
         }
         match self.slots.iter_mut().find(|(k, _)| k == name) {
             Some(slot) => slot.1 = v,
             None => {
                 let names: Vec<&str> = self.names().collect();
-                panic!("the model has no slot `{name}`; it has {}", names.join(", "))
+                self.mistake(format!("the model has no slot `{name}`; it has {}", names.join(", ")), DROPPED);
             }
         }
     }
@@ -83,22 +90,22 @@ impl Model {
         }
     }
 
-    /// A write not of its slot's type: a panic, strictly, and otherwise said
-    /// once.
-    pub(crate) fn mistyped(&self, what: String) {
+    /// A host's or a controller's write the document does not take: a
+    /// panic, strictly, and otherwise said once, with what was done instead.
+    pub(crate) fn mistake(&self, what: String, instead: &str) {
         if self.strict {
             panic!("{what}");
         }
-        let mut m = self.mistyped.borrow_mut();
+        let mut m = self.mistakes.borrow_mut();
         if !m.0.contains(&what) {
             m.0.push(what.clone());
-            m.1.push(format!("Warning: {what}\n  = note: storing it, and whatever reads it repairs it\n"));
+            m.1.push(format!("Warning: {what}\n  = note: {instead}\n"));
         }
     }
 
-    /// What was said of writes of the wrong type since this was last asked.
-    pub(crate) fn take_mistyped(&self) -> Vec<String> {
-        std::mem::take(&mut self.mistyped.borrow_mut().1)
+    /// What was said of writes since this was last asked.
+    pub(crate) fn take_mistakes(&self) -> Vec<String> {
+        std::mem::take(&mut self.mistakes.borrow_mut().1)
     }
 
     pub(crate) fn set_strict(&mut self, strict: bool) {
@@ -133,6 +140,10 @@ impl Model {
     /// checked against the list where it is bound, so either is a binding
     /// that outlived its frame.
     pub fn set_element(&mut self, name: &str, i: usize, v: Value) {
+        if self.get(name).is_none() {
+            let names: Vec<&str> = self.names().collect();
+            return self.mistake(format!("the model has no slot `{name}`; it has {}", names.join(", ")), DROPPED);
+        }
         let Some(Value::List(xs)) = self.get(name) else {
             panic!("`{name}` is no longer a list, though something is bound to its element {i}");
         };

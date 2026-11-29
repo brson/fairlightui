@@ -238,7 +238,7 @@ before each frame.
 | --- | --- |
 | `Document::open(path)` | parse, with every component it `use`s; `Err` is the rendered diagnostic |
 | `Document::open_strict(path)` | the same, refusing what it would otherwise repair; for tests |
-| `doc.model.get(name)` / `.set(name, v)` | a slot; `set` panics on a slot the document does not declare |
+| `doc.model.get(name)` / `.set(name, v)` | a slot; `set` on one the document does not declare, or with a value not of its type, panics when loaded strictly and is a warning when loaded to be edited |
 | `Value::num`, `Value::Bool`, `Value::List`, `Value::Str` | what a slot holds; `as_num`, `as_bool` read it |
 | `Hosted::frame(t, metrics)` | the scene; a failed frame returns the last good one |
 | `Hosted::error()` | why the last frame failed, if it did |
@@ -331,8 +331,9 @@ a slot set to the value it already holds tells nobody.
 | `id("hit")`, `id("cells").indexed(i)` | the id of a control inside the instance |
 | `path()` | the instance's path: `board`, `row[1]/right` |
 
-`get` and `set` panic on a name the component does not declare, so the
-component's `model` block is the whole of what its controller touches.
+`get` panics on a name the component does not declare, and so does `set` when
+loaded strictly; loaded to be edited, `set` says it and drops the write. So
+the component's `model` block is the whole of what its controller touches.
 Controllers answering each other run round by round until nothing changes,
 and panic after 32 rounds. `Hosted::reload` keeps them, and they write their
 state into the fresh model, which is why the nonogram keeps its game across

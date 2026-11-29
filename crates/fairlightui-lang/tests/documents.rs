@@ -3247,3 +3247,26 @@ fn a_lenient_host_write_of_the_wrong_type_is_said_and_stored() {
     new.model.set("items", Value::List(vec![Value::Str("b".into())].into()));
     assert!(new.take_warnings().concat().contains("`items` holds `[{ name: str }]`, and this is `[str]`"));
 }
+
+/// Loaded to be edited, a host's write to a slot the document does not have
+/// is said once and dropped, since an edit may have renamed it; loaded
+/// strictly it is a misspelling, and panics.
+#[test]
+fn a_lenient_host_write_to_no_slot_is_said_and_dropped() {
+    let src = "model { gain = 0.5 }\nscene { size = (40px, 40px) }";
+    let mut doc = Document::parse("t.fui", src).unwrap();
+    doc.model.set("gian", Value::num(0.7));
+    doc.model.set("gian", Value::num(0.8));
+    doc.model.set_element("cells", 0, Value::num(1.0));
+    assert!(doc.model.get("gian").is_none());
+    let said = doc.take_warnings().concat();
+    assert_eq!(said.matches("the model has no slot `gian`; it has gain").count(), 1, "{said}");
+    assert!(said.contains("the model has no slot `cells`"), "{said}");
+    doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+
+    let strict = std::panic::catch_unwind(|| {
+        let mut doc = Document::parse_strict("t.fui", src).unwrap();
+        doc.model.set("gian", Value::num(0.7));
+    });
+    assert!(strict.is_err());
+}

@@ -1333,3 +1333,24 @@ fn a_lenient_controller_write_of_the_wrong_type_is_said() {
     let said = h.doc.take_warnings().concat();
     assert!(said.contains("`c`'s `n` holds `number`, and its controller wrote `str`"), "{said}");
 }
+
+/// Loaded to be edited, a controller's write to a slot its component does
+/// not declare is said and dropped.
+#[test]
+fn a_lenient_controller_write_to_no_slot_is_said() {
+    struct Renamed;
+    impl Controller for Renamed {
+        fn start(&mut self, scope: &mut Scope<'_>) {
+            scope.set("count", Value::num(3.0));
+        }
+    }
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"c.fui\" as c\nscene { size = (100px, 100px); c { id = c } }\n"),
+        ("c.fui", "model { n = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
+    ]);
+    let mut h = Hosted::new(Document::open(&main).unwrap());
+    h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Renamed));
+    assert_eq!(frame_texts(&mut h), ["0"]);
+    let said = h.doc.take_warnings().concat();
+    assert!(said.contains("`c` has no model slot `count`; it has n"), "{said}");
+}

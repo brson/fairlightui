@@ -421,7 +421,7 @@ impl Document {
     /// a host can print them straight out.
     pub fn take_warnings(&self) -> Vec<String> {
         let mut said = self.warnings.borrow_mut().take();
-        said.extend(self.model.take_mistyped());
+        said.extend(self.model.take_mistakes());
         said
     }
 
@@ -2298,22 +2298,33 @@ impl<'m> Scope<'m> {
 
     /// Write a slot.
     ///
-    /// Panics on a name the component does not declare, and on an `in` slot,
-    /// which is its caller's to write.
+    /// A name the component does not declare panics when loaded strictly,
+    /// and is said and dropped when loaded to be edited, where an edit may
+    /// have renamed it. Panics on an `in` slot, which is its caller's to
+    /// write.
     pub fn set(&mut self, name: &str, v: Value) {
-        let s = self.declared(name);
+        let Some(s) = self.slots.iter().find(|s| s.name == name) else {
+            let names: Vec<&str> = self.slots.iter().map(|s| s.name.as_str()).collect();
+            return self.model.mistake(
+                format!("`{}` has no model slot `{name}`; it has {}", self.path(), names.join(", ")),
+                crate::env::DROPPED,
+            );
+        };
         if s.flow == ast::Flow::In {
             panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path());
         }
         if let Some(t) = &s.ty
             && !crate::check::conforms(&v, t)
         {
-            self.model.mistyped(format!(
-                "`{}`'s `{name}` holds `{}`, and its controller wrote `{}`",
-                self.path(),
-                t.written(),
-                crate::check::Ty::of(&v).widened().written()
-            ));
+            self.model.mistake(
+                format!(
+                    "`{}`'s `{name}` holds `{}`, and its controller wrote `{}`",
+                    self.path(),
+                    t.written(),
+                    crate::check::Ty::of(&v).widened().written()
+                ),
+                crate::env::STORED,
+            );
         }
         s.write(self.model, v);
         self.wrote.push(s.key());
