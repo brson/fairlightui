@@ -1646,10 +1646,19 @@ impl Document {
         let payload = payload_of("value")?;
         let alt_payload = payload_of("alt_value")?;
         let active = payload.as_ref().map(|p| held.equals(p)).unwrap_or(false);
+        let position = match held {
+            Value::Num(v, Unit::None) => Some(v),
+            _ => None,
+        };
+        // A control that writes no payload of its own is adjusted, and what
+        // adjusting it writes is a bare number from 0 to 1.
+        if payload.is_none() && alt_payload.is_none() && e.name != "field" && position.is_none() {
+            return Err(Diag::new(prop.value.span, adjusted_holds(&held.described())).about(held.described()).help(ADJUSTED_HELP));
+        }
         Ok(Bound {
             slot: Some(slot),
             index,
-            value: held.as_num().unwrap_or(0.0),
+            value: position,
             payload,
             alt_payload,
             active,
@@ -1795,6 +1804,15 @@ impl Document {
         }
     }
 }
+
+/// What a control with no payload of its own says of a slot that holds
+/// something other than a bare number, in `check::bound`'s words too.
+pub(crate) fn adjusted_holds(held: &str) -> String {
+    format!("`bind` makes this a control adjusted from 0 to 1, so its slot holds a bare number, and this holds {held}")
+}
+
+pub(crate) const ADJUSTED_HELP: &str =
+    "a control that writes a value of its own, as a button does, says it with `value` on a `row`, `column` or `stack`";
 
 /// A `theme` block entry for a name the theme does not have.
 ///

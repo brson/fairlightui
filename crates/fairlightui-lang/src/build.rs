@@ -31,8 +31,9 @@ pub struct Bound {
     pub slot: Option<String>,
     /// The element of the slot it is bound to, when the slot is a list.
     pub index: Option<usize>,
-    /// The control's position in its range, 0 to 1.
-    pub value: f32,
+    /// The control's position in its range, 0 to 1, when its slot holds a
+    /// number. Always, for a control that is adjusted rather than activated.
+    pub value: Option<f32>,
     /// What an activation writes, for a button.
     pub payload: Option<Value>,
     /// What a right click writes, for a button that has a second meaning.
@@ -322,10 +323,16 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
         // position, which is all it knows. A button has no position: what it
         // holds is the payload it writes, so it says a value only if told to,
         // as the widget says none.
-        match p.opt_str(Prop::Readout) {
-            Some(text) => sem = sem.value(b.value, text.to_string()),
-            None if !activated => sem = sem.value(b.value, crate::value::format_num(b.value)),
-            None => {}
+        match (p.opt_str(Prop::Readout), b.value) {
+            (Some(text), Some(v)) => sem = sem.value(v, text.to_string()),
+            (Some(_), None) => {
+                return Err(Diag::new(
+                    p.span_of(Prop::Readout).unwrap_or(p.span),
+                    "a `readout` says where a control is, and this one's slot holds no number",
+                ));
+            }
+            (None, Some(v)) if !activated => sem = sem.value(v, crate::value::format_num(v)),
+            (None, _) => {}
         }
     }
     Ok(sem)

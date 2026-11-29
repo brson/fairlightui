@@ -1054,6 +1054,14 @@ milliseconds are labels or mappings in the document (`range` on a uilib
 control), never stored. A box with a `bind` must have an `id`, and one without
 is a placeholder. A cancelled gesture puts back the value it started from.
 
+**The slot holds what the control writes.** A control with no `value` or
+`alt_value` is adjusted, and its slot holds a bare number: bound to anything
+else it is refused, at load where the slot's type is known and when drawn
+where it is not, rather than drawn at 0. A `field`'s slot holds a string. A
+button's slot holds its payload's type, so `value = 2` on a slot that starts
+`false` is refused. A `readout` says where a control is, so it needs a slot
+that holds a number.
+
 **`id` is identity, `bind` is storage.** The id is what a gesture holds onto
 across frames, `Id::new` hashed FNV-1a; `cfg[i]` is
 `Id::new("cfg").indexed(i)`, and inside a component instance with `id = board`

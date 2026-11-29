@@ -2956,3 +2956,62 @@ fn an_empty_field_shows_its_placeholder_until_it_is_focused() {
     assert_eq!(texts_of(&s), [""], "typed into, it holds what is typed, which is nothing");
     assert_eq!(carets(&s).len(), 1);
 }
+
+/// What strictly loading and drawing `src` said, if anything.
+fn strictly(src: &str) -> String {
+    match Document::parse_strict("t.fui", src) {
+        Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default(),
+        Err(e) => e,
+    }
+}
+
+/// A bound control's slot holds what the control writes into it: a bare
+/// number for one that is adjusted, text for a field, and the payload's type
+/// for one that writes a `value`.
+#[test]
+fn a_bound_slot_holds_what_its_control_writes() {
+    let doc = |model: &str, element: &str| format!("model {{ {model} }}\nscene {{ size = (40px, 40px); {element} }}");
+    for (model, element) in [
+        ("x = 0.5", "stack { id = s; bind = model.x; role = slider }"),
+        ("x = \"\"", "field { id = f; bind = model.x }"),
+        ("x = false", "stack { id = b; bind = model.x; value = not model.x; role = button }"),
+        ("xs = [1, 2]", "stack { id = b; bind = model.xs[0]; value = 3; alt_value = 0; role = button }"),
+    ] {
+        assert_eq!(strictly(&doc(model, element)), "", "{element}");
+    }
+    for (model, element, says) in [
+        (
+            "x = false",
+            "stack { id = s; bind = model.x; role = slider }",
+            "`bind` makes this a control adjusted from 0 to 1, so its slot holds a bare number, and this holds true or false",
+        ),
+        (
+            "x = 10px",
+            "stack { id = s; bind = model.x; role = slider }",
+            "so its slot holds a bare number, and this holds a number in px",
+        ),
+        ("x = 0", "field { id = f; bind = model.x }", "a `field` writes text, and this slot holds a bare number"),
+        (
+            "x = false",
+            "stack { id = b; bind = model.x; value = 2; role = button }",
+            "here the slot holds true or false and `value` is a bare number",
+        ),
+    ] {
+        let said = strictly(&doc(model, element));
+        assert!(said.contains(says), "{element}\n{said}");
+    }
+}
+
+/// A slider bound to a slot that holds no number is not drawn at 0, as it
+/// once was, but refused, and in a lax load stands as a placeholder.
+#[test]
+fn an_adjusted_control_on_a_slot_with_no_number_is_refused_when_drawn() {
+    // The slot's type is undecidable at load, so only the frame can say.
+    let src = "model { a = false, b = 0.5 }\nlet k = \"a\"\n\
+               scene { size = (40px, 40px); stack { id = s; bind = model[k]; role = slider } }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let s = scene(&doc, 0.0);
+    assert!(s.display.semantics.is_empty(), "{:?}", s.display.semantics);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("so its slot holds a bare number, and this holds true or false"), "{said}");
+}

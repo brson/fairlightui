@@ -1348,6 +1348,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                         element_props(scope, &e.name, e.span, &e.props, out);
                         if let Some(p) = e.props.iter().find(|p| p.name == "bind") {
                             writes_input(scope, &p.value, "a control bound to it writes it", out);
+                            bound(scope, e, p, out);
                         }
                     }
                 }
@@ -1383,6 +1384,54 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
         }
     }
     scope.truncate(mark);
+}
+
+/// What a bound control's slot holds, against what the control writes to it.
+///
+/// A `field` writes text; a box with a `value` or `alt_value` writes that,
+/// so the slot holds the payload's type; anything else is adjusted, and
+/// writes a bare number from 0 to 1.
+fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, out: &mut Vec<Diag>) {
+    let mut quiet = Vec::new();
+    let held = synth(scope, &bind.value, &mut quiet);
+    if held == Ty::Unknown {
+        return;
+    }
+    let payloads: Vec<&ast::Prop> = match e.name.as_str() {
+        "row" | "column" | "stack" => e.props.iter().filter(|p| p.name == "value" || p.name == "alt_value").collect(),
+        _ => Vec::new(),
+    };
+    if e.name == "field" {
+        if held != Ty::Str {
+            out.push(
+                Diag::new(bind.value.span, format!("a `field` writes text, and this slot holds {}", held.describe()))
+                    .about(held.describe())
+                    .note("a field holds text: start the slot as a string, `name = \"\"`"),
+            );
+        }
+    } else if payloads.is_empty() {
+        if !matches!(held, Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) {
+            out.push(
+                Diag::new(bind.value.span, crate::doc::adjusted_holds(&held.describe()))
+                    .about(held.describe())
+                    .help(crate::doc::ADJUSTED_HELP),
+            );
+        }
+    } else {
+        for p in payloads {
+            let written = synth(scope, &p.value, &mut quiet);
+            if !(fits(&written, &held) && fits(&held, &written)) {
+                out.push(
+                    Diag::new(p.value.span, format!(
+                        "this control writes its `{}` into its slot, so the two hold one type, and here the slot holds {} and `{}` is {}",
+                        p.name, held.describe(), p.name, written.describe()
+                    ))
+                    .about(written.describe())
+                    .and(bind.value.span, held.describe()),
+                );
+            }
+        }
+    }
 }
 
 /// An instance's arguments, against the interface of the component it is of.
