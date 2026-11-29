@@ -891,6 +891,17 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             check(scope, b, want, name, out);
         }
 
+        // A count written as a number is known where it is written, and which
+        // numbers are counts is `build.rs`'s to say, for the reader too.
+        (ExprKind::Num(n, Unit::None), Want::Ratio) if matches!(name, "steps" | "lines" | "seed") => {
+            let refused = match name {
+                "steps" => crate::build::steps_count(*n, e.span).err(),
+                "lines" => crate::build::lines_count(*n, e.span).err(),
+                _ => crate::build::seed_of(*n, e.span).err(),
+            };
+            out.extend(refused);
+        }
+
         // A bare name is only a word once something says which words there are.
         (ExprKind::Name(n), Want::OneOf(names)) if scope.get(n).is_none() => {
             if !names.contains(&n.as_str()) {
@@ -985,6 +996,21 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             for x in xs {
                 check(scope, x, &each, name, out);
             }
+            // How many a literal holds is known here, and the readers' words
+            // for too many or too few are `props.rs`'s.
+            let n = xs.len();
+            let refused = match want {
+                Want::Pair if n != 2 => Some(Diag::new(e.span, format!("`{name}` is two lengths, and this is a list")).about("a list")),
+                Want::Edges if !matches!(n, 1 | 2 | 4) => {
+                    Some(Diag::new(e.span, format!("`{name}` takes one, two or four lengths, given {n}")))
+                }
+                Want::Corners if n != 4 => Some(
+                    Diag::new(e.span, format!("`{name}` takes one length or four, given {n}"))
+                        .note("four go round from the top left: `(12px, 2px, 12px, 2px)`"),
+                ),
+                _ => None,
+            };
+            out.extend(refused);
         }
         (ExprKind::List(xs), Want::Outline) => {
             if let [width, finish] = &xs[..] {
@@ -1228,13 +1254,17 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Record(fields) if is_edges(fields) => Ok(()),
             _ => no(EDGES_RECORD),
         },
-        Want::Edges | Want::Pair | Want::Corners => match ty {
-            Ty::List(_) => Ok(()),
-            Ty::Num(UnitOf::Unknown) => Ok(()),
-            Ty::Num(UnitOf::Known(u)) if *u == Unit::Px || *u == Unit::Pct => Ok(()),
-            Ty::Num(_) => no("a length"),
-            _ => no("one or more lengths"),
-        },
+        // Each of them, whether one or a list, is what a list literal's
+        // elements are held to above: a pair's may be a percentage of the
+        // parent, and an edge's or a corner's are pixels.
+        Want::Edges | Want::Pair | Want::Corners => {
+            let each = if *want == Want::Pair { Want::Dim } else { Want::Length };
+            match ty {
+                Ty::List(t) => satisfies(&each, t, subject, span),
+                Ty::Num(_) => satisfies(&each, ty, subject, span),
+                _ => no("one or more lengths"),
+            }
+        }
         Want::List => match ty {
             Ty::List(_) => Ok(()),
             _ => no("a list"),

@@ -3270,3 +3270,69 @@ fn a_lenient_host_write_to_no_slot_is_said_and_dropped() {
     });
     assert!(strict.is_err());
 }
+
+/// A setting whose default only the layout knows, written wrong, is said and
+/// left to the layout, as any setting written wrong is left to its default.
+#[test]
+fn a_layout_setting_that_will_not_read_is_left_to_the_layout() {
+    let src = "let gap = 4px\nscene { size = (40px, 40px); row { direction = gap; stack { align_self = 5; size = 4px }; text { content = \"x\"; overflow = 2 } } }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    scene(&doc, 0.0);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("`direction` is a name, and this is a number in px"), "{said}");
+    assert!(said.contains("`align_self` is a name, and this is a bare number"), "{said}");
+    assert!(said.contains("`overflow` is a name, and this is a bare number"), "{said}");
+}
+
+/// An edge or a corner is pixels, written alone or in a list, inline or
+/// through a `let`, as the readers hold it; only a pair, a size, may be a
+/// percentage of the parent.
+#[test]
+fn an_edge_or_a_corner_is_pixels_and_a_pair_may_be_a_percentage() {
+    for (lets, prop) in [
+        ("", "padding = 20pct"),
+        ("let e = (20pct, 10pct)", "padding = e"),
+        ("", "radius = 20pct"),
+        ("let e = (2pct, 2pct, 20pct, 2pct)", "radius = e"),
+    ] {
+        let src = format!("{lets}\nscene {{ size = (40px, 40px); stack {{ size = 20px; {prop} }} }}");
+        let e = Document::parse_strict("t.fui", src.as_str()).err().unwrap_or_else(|| panic!("{prop} was taken"));
+        assert!(e.contains("is a length, and this is a number in pct"), "{prop}: {e}");
+    }
+    let src = "let s = (50pct, 10px)\nscene { size = (40px, 40px); stack { size = s; stack { size = (20pct, 4px) } } }";
+    let doc = Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    scene(&doc, 0.0);
+}
+
+/// A list literal for a pair, edges or corners holds as many as the reader
+/// takes, which is known where it is written.
+#[test]
+fn a_literal_pair_edges_or_corners_holds_as_many_as_it_takes() {
+    for (prop, said) in [
+        ("size = (1px, 0px, 1px, 5px)", "`size` is two lengths, and this is a list"),
+        ("padding = (1px, 2px, 3px)", "`padding` takes one, two or four lengths, given 3"),
+        ("radius = (1px, 2px)", "`radius` takes one length or four, given 2"),
+    ] {
+        let src = format!("scene {{ size = (40px, 40px); stack {{ size = 20px; stack {{ {prop} }} }} }}");
+        let e = Document::parse_strict("t.fui", src.as_str()).err().unwrap_or_else(|| panic!("{prop} was taken"));
+        assert!(e.contains(said), "{prop}: {e}");
+    }
+}
+
+/// A count written as a literal is checked at load, in the reader's words.
+#[test]
+fn a_literal_count_that_is_not_one_is_refused_at_load() {
+    for (prop, said) in [
+        ("lines = 0.6", "`lines` is a count of lines, and 0.6 is not one"),
+        ("steps = 1", "`steps` is how many positions a control stops at, and 1 is not one"),
+        ("seed = 2.5", "`seed` picks a texture's variant, and 2.5 is not one"),
+    ] {
+        let src = format!("model {{ v = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
+        let e = Document::parse_strict("t.fui", src.as_str()).err().unwrap_or_else(|| panic!("{prop} was taken"));
+        assert!(e.contains(said), "{prop}: {e}");
+    }
+    for prop in ["lines = 2", "steps = 0", "steps = 5", "seed = 3"] {
+        let src = format!("model {{ v = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
+        Document::parse_strict("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{prop}: {e}"));
+    }
+}

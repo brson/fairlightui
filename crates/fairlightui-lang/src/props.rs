@@ -577,6 +577,16 @@ impl Props {
         })
     }
 
+    /// A setting, if one is written and reads: for a property whose default
+    /// only the layout or the element knows, `direction`, `align_self` and
+    /// `overflow`, and which a value that will not read leaves to it.
+    pub fn opt_setting(&self, name: Prop) -> Option<&'static str> {
+        self.expect(name, |r| match r {
+            Read::Setting(v) => Some(v),
+            _ => None,
+        })
+    }
+
     /// A setting, falling back to the schema's default.
     pub fn setting(&self, name: Prop) -> &'static str {
         match (self.recovered(name), self.declared(name).default) {
@@ -1185,13 +1195,12 @@ impl Props {
     // setting" error that lists them, are `Want::OneOf`'s.
 
     pub fn align(&self, name: Prop) -> Align {
-        match self.setting(name) {
-            "stretch" => Align::Stretch,
-            "start" => Align::Start,
-            "center" => Align::Center,
-            "end" => Align::End,
-            other => unreachable!("`{other}` passed `Want::OneOf(ALIGNS)`"),
-        }
+        align_of(self.setting(name))
+    }
+
+    /// An alignment, if one is written and reads.
+    pub fn opt_align(&self, name: Prop) -> Option<Align> {
+        self.opt_setting(name).map(align_of)
     }
 
     pub fn justify(&self, name: Prop) -> Justify {
@@ -1215,7 +1224,7 @@ impl Props {
 
     /// `None` where the document did not say, so the caller decides.
     pub fn opt_overflow(&self, name: Prop) -> Option<Overflow> {
-        self.has(name).then(|| match self.setting(name) {
+        self.opt_setting(name).map(|v| match v {
             "clip" => Overflow::Clip,
             "elide" => Overflow::Elide,
             other => unreachable!("`{other}` passed `Want::OneOf(OVERFLOWS)`"),
@@ -1451,6 +1460,16 @@ pub fn scoped_id(v: &Value, prefix: &str, this: This) -> Option<Id> {
         Value::Str(s) => Some(Id::new(&format!("{prefix}{s}"))),
         Value::Indexed(n, i) => Some(Id::new(&format!("{prefix}{n}")).indexed(*i)),
         _ => None,
+    }
+}
+
+fn align_of(setting: &str) -> Align {
+    match setting {
+        "stretch" => Align::Stretch,
+        "start" => Align::Start,
+        "center" => Align::Center,
+        "end" => Align::End,
+        other => unreachable!("`{other}` passed `Want::OneOf(ALIGNS)`"),
     }
 }
 

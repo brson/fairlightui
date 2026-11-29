@@ -261,8 +261,8 @@ fn placement(p: &Props, s: &mut Style, boxy: bool) {
     if let Some(d) = p.opt_dim(Prop::Basis) {
         s.basis = d;
     }
-    if p.has(Prop::AlignSelf) {
-        s.align_self = Some(p.align(Prop::AlignSelf));
+    if let Some(a) = p.opt_align(Prop::AlignSelf) {
+        s.align_self = Some(a);
     }
     if let Some(r) = p.opt_f32(Prop::Aspect) {
         s.aspect = Some(r);
@@ -346,14 +346,28 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
 pub fn steps_of(p: &Props) -> Result<Option<u32>, Diag> {
     match p.opt_f32(Prop::Steps) {
         None => Ok(None),
-        Some(0.0) => Ok(None),
-        Some(n) if n >= 2.0 && n.fract() == 0.0 && n <= u32::MAX as f32 => Ok(Some(n as u32)),
-        Some(n) => Err(Diag::new(
-            p.span_of(Prop::Steps).unwrap_or(p.span),
-            format!("`steps` is how many positions a control stops at, and {n} is not one"),
-        )
-        .note("a whole number, 2 or more; 0 for a control that does not step")),
+        Some(n) => steps_count(n, p.span_of(Prop::Steps).unwrap_or(p.span)),
     }
+}
+
+/// What a `steps` of `n`, written at `span`, stops at, which the check pass
+/// asks of a literal too.
+pub fn steps_count(n: f32, span: Span) -> Result<Option<u32>, Diag> {
+    match n {
+        0.0 => Ok(None),
+        n if n >= 2.0 && n.fract() == 0.0 && n <= u32::MAX as f32 => Ok(Some(n as u32)),
+        n => Err(Diag::new(span, format!("`steps` is how many positions a control stops at, and {n} is not one"))
+            .note("a whole number, 2 or more; 0 for a control that does not step")),
+    }
+}
+
+/// The cap a `lines` of `n`, written at `span`, puts on wrapped text, which
+/// the check pass asks of a literal too.
+pub fn lines_count(n: f32, span: Span) -> Result<u16, Diag> {
+    if n >= 1.0 && n.fract() == 0.0 && n <= u16::MAX as f32 {
+        return Ok(n as u16);
+    }
+    Err(Diag::new(span, format!("`lines` is a count of lines, and {n} is not one")).note("a whole number, 1 or more"))
 }
 
 /// The texture seed a `seed` of `n` restarts from, written at `span`.
@@ -414,7 +428,8 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
     // A row or a column runs as its name says unless its `direction` says
     // otherwise; a stack has no direction to say.
     let line = matches!(p.element.as_str(), "row" | "column");
-    let direction = if line && p.has(Prop::Direction) { p.setting(Prop::Direction) } else { p.element.as_str() };
+    let written = if line { p.opt_setting(Prop::Direction) } else { None };
+    let direction = written.unwrap_or(p.element.as_str());
     let layout = match direction {
         "row" => Layout::Row,
         "column" => Layout::Column,
@@ -551,14 +566,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
     // reader can tell something was cut: it always ends in an ellipsis.
     let max_lines = match p.opt_f32(Prop::Lines) {
         None => None,
-        Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= u16::MAX as f32 => Some(n as u16),
-        Some(n) => {
-            return Err(Diag::new(
-                p.span_of(Prop::Lines).unwrap_or(p.span),
-                format!("`lines` is a count of lines, and {n} is not one"),
-            )
-            .note("a whole number, 1 or more"));
-        }
+        Some(n) => Some(lines_count(n, p.span_of(Prop::Lines).unwrap_or(p.span))?),
     };
     // `wrap` is the flag every element has; on a container it lets the row
     // wrap, and on `text` it lets the text. A cap on lines says the text has
