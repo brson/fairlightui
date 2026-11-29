@@ -177,8 +177,11 @@ impl<'a> Ruler<'a> {
     /// The greedy fit: each line is as long as `limit` allows.
     fn fit(&self, limit: f32) -> Vec<Range<usize>> {
         // A hair over, so a line measured at exactly its own width fits it
-        // whatever rounding the float sums took on the way.
-        let limit = limit + 1e-3;
+        // whatever rounding the float sums took on the way. A box whose
+        // padding is wider than it offers less than nothing, and is offered
+        // nothing: under a negative limit even a hanging space, which costs
+        // no width, would not fit, and the line would never advance.
+        let limit = limit.max(0.0) + 1e-3;
         let mut lines = Vec::new();
         let mut start = 0;
         let mut fitted: Option<usize> = None;
@@ -392,6 +395,20 @@ mod tests {
             "{} vs {w}",
             t.lines[0].width
         );
+    }
+
+    #[test]
+    fn a_line_narrower_than_a_letter_still_ends() {
+        // Narrower than any letter, down to a negative width, a box whose
+        // padding is wider than it: every word is cut to a cluster a line,
+        // and the last cut reaches the end of the text.
+        for w in [-6.0, 0.0, 1.0, width_of("l") + 0.5] {
+            assert_eq!(
+                lines(&spec("low cut"), Available::Definite(w)).concat(),
+                "low cut",
+                "at {w}"
+            );
+        }
     }
 
     #[test]
