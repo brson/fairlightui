@@ -583,6 +583,20 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     }
 
     let tys: Vec<Ty> = args.iter().map(|a| synth(scope, a, out)).collect();
+    // Which arguments are numbers, in the evaluator's sentence for one that
+    // is not. `format` takes anything, `fill` repeats anything a number of
+    // times, and `sin` and `cos` take an angle, said below.
+    let numeric = |i: usize| match name {
+        "format" | "sin" | "cos" => false,
+        "fill" => i == 1,
+        _ => true,
+    };
+    for (_, (a, t)) in args.iter().zip(&tys).enumerate().filter(|(i, _)| numeric(*i)) {
+        mixed(scope, out, a.span, t);
+        if !matches!(t, Ty::Num(_) | Ty::Unknown | Ty::Either(_)) {
+            out.push(Diag::new(a.span, format!("expected a number, found {}", t.kind())).about(t.describe()));
+        }
+    }
     let mut arity = |want: usize| {
         if tys.len() != want {
             out.push(

@@ -1579,7 +1579,7 @@ is not kept. It checks:
 - every element's properties against the schema; a required one missing; one written twice
 - an element name neither built in nor used
 - rig and material fields, and the theme's roles
-- units in arithmetic, and the wants of tagged values
+- units in arithmetic and in a function's arguments, a function's numbers being numbers, and the wants of tagged values
 - operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list or a range, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
 - what a bound control's slot holds: a bare number for one that is adjusted, a string for a `field`, the payload's type for a button
 - a name in a string's hole that names nothing: `"{lable}"` would show the word "lable"

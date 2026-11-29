@@ -3212,3 +3212,17 @@ fn a_hole_names_something() {
     assert!(said.contains("`lable` names nothing here"), "{said}");
     assert_eq!(completely("scene { size = (40px, 40px); for f in [sans, mono] { text { content = \"{f}\"; face = f } } }"), "");
 }
+
+/// A function's numbers are numbers, said at load in the evaluator's words.
+#[test]
+fn a_functions_numbers_are_numbers() {
+    for call in ["lerp(\"a\", 0, 1)", "max(true, 1)", "round(\"2\")", "fill(0, \"many\")", "fixed(\"x\", 1)", "signed(1, false)"] {
+        let src = format!("model {{ on = false }}\nscene {{ size = (40px, 40px); if model.on {{ let x = {call} }} }}");
+        let said = strictly(&src);
+        assert!(said.contains("expected a number, found"), "{call}\n{said}");
+    }
+    for call in ["format(1, true, \"x\")", "fill(\"x\", 3)", "lerp(0, 1, 0.5)"] {
+        let src = format!("scene {{ size = (40px, 40px); let x = {call} }}");
+        assert_eq!(strictly(&src), "", "{call}");
+    }
+}
