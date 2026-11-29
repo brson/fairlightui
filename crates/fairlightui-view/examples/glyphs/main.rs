@@ -263,9 +263,12 @@ mod tests {
         gesture(g, ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
     }
 
+    /// Every tab and finish draws without a complaint, and the document is
+    /// complete: everything in it has a type known at load, and the libraries
+    /// write `items` the type it says.
     #[test]
     fn every_tab_and_finish_draws_without_a_complaint() {
-        let mut doc = Document::open_strict(path()).unwrap_or_else(|e| panic!("{e}"));
+        let mut doc = Document::open_complete(path()).unwrap_or_else(|e| panic!("{e}"));
         let libraries = Libraries::new();
         libraries.start(&mut doc.model, |_| None);
         for tab in [0.0, 1.0] {

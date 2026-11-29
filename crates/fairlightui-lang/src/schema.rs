@@ -181,6 +181,9 @@ pub enum Want {
     Angle,
     /// A time, however it is written: `150ms` or `0.15s`.
     Duration,
+    /// An icon's line: grid units, `2`, which grow with the icon, or pixels,
+    /// `1.5px`, which do not.
+    LineWeight,
     /// `none`, `spring(time)` or `spring(time, bounce)`.
     Motion,
     /// One or two of [`Want::Dim`], for `size`, `at` and `pin_x`.
@@ -548,7 +551,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop(Prop::Name, Want::Str, Default_::Required { say: "needs a `name`", because: "the name is which of the Lucide icons it draws" }),
             // A bare number is grid units, of the icon's 24; a length is
             // pixels whatever size it is drawn. The element tells them apart.
-            prop(Prop::Weight, Want::Payload, Default_::None),
+            prop(Prop::Weight, Want::LineWeight, Default_::None),
         ],
         &[prop(Prop::Size, Want::Length, Default_::Length(24.0))],
     ),
@@ -750,6 +753,7 @@ mod tests {
     fn sample(w: Want) -> &'static str {
         match w {
             Want::Ratio | Want::Payload => "0.5",
+            Want::LineWeight => "2",
             Want::Length | Want::Dim | Want::Edges | Want::Corners => "4px",
             Want::Angle => "30deg",
             Want::Duration => "150ms",

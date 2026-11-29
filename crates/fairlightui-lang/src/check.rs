@@ -1049,6 +1049,10 @@ fn tagged(
 /// "a profile's width" for an argument of a tagged call. The counterpart of
 /// `props::Props::read`, which asks the same question of a value.
 /// `Ty::Unknown` fits everything, on purpose.
+/// What an icon's `weight` is, said of anything else, by this pass and the
+/// reader alike.
+pub const LINE_WEIGHT: &str = "an icon's `weight` is grid units, `2`, or pixels, `1.5px`";
+
 /// What an edge property is, said of a record that is not the four edges;
 /// `props` says it in the same words, so the two are one warning.
 pub const EDGES_RECORD: &str = "edge lengths, or a record of `left`, `top`, `right` and `bottom`";
@@ -1204,6 +1208,11 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         Want::Refused(why) => Err(Diag::new(span, *why).about("not painted this way")),
         // The document's business, not the element's.
         Want::Slot | Want::Payload => Ok(()),
+        // The reader's sentence, so a branch that runs says it once.
+        Want::LineWeight => match ty {
+            Ty::Num(UnitOf::Known(Unit::None | Unit::Px) | UnitOf::Unknown) => Ok(()),
+            _ => Err(Diag::new(span, LINE_WEIGHT).about(ty.describe())),
+        },
     }
 }
 

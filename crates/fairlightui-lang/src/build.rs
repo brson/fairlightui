@@ -784,7 +784,7 @@ fn icon(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<N
         Some(_) => {
             return Err(Diag::new(
                 p.span_of(Prop::Weight).unwrap_or(p.span),
-                "an icon's `weight` is grid units, `2`, or pixels, `1.5px`",
+                crate::check::LINE_WEIGHT,
             ));
         }
     }

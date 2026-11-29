@@ -3179,3 +3179,17 @@ fn a_reload_keeps_what_the_new_type_takes() {
     assert_eq!(new.model.get("a").and_then(Value::as_num), Some(5.0));
     assert!(matches!(new.model.get("b"), Some(Value::Str(s)) if s.as_str() == "x"));
 }
+
+/// An icon's `weight` is grid units or pixels, which the check pass holds it
+/// to, in the reader's words, on a branch no frame takes.
+#[test]
+fn an_icon_weight_is_grid_units_or_pixels() {
+    let icon = |w: &str| format!("model {{ on = false }}\nscene {{ size = (40px, 40px); if model.on {{ icon {{ name = \"rocket\"; size = 24px; weight = {w} }} }} }}");
+    for w in ["2", "1.5px", "if model.on { 2px } else { 2 }"] {
+        assert_eq!(completely(&icon(w)), "", "{w}");
+    }
+    for w in ["2deg", "\"thin\"", "true"] {
+        let said = strictly(&icon(w));
+        assert!(said.contains("an icon's `weight` is grid units, `2`, or pixels, `1.5px`"), "{w}\n{said}");
+    }
+}

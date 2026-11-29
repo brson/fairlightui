@@ -484,7 +484,9 @@ impl Props {
                 panic!("`{name}` is {want:?}, which is read by its own accessor")
             }
             // The document's, not the element's.
-            Want::Slot | Want::Payload => return Ok(self.raw(name).map(|v| Read::Raw(v.clone()))),
+            // An icon's line is read by `build::icon`, which says which of
+            // its two forms it is.
+            Want::Slot | Want::Payload | Want::LineWeight => return Ok(self.raw(name).map(|v| Read::Raw(v.clone()))),
             Want::Refused(why) => match self.find(name) {
                 Some(e) => return Err(Diag::new(e.span, why).about("not painted this way")),
                 None => return Ok(None),

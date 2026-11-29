@@ -2,11 +2,13 @@
 // emoji `char` drawn by the emoji face to fill the same box.
 //
 //     glyph { name = "rocket"; px = 48px; tone = ink; weight = 2 }
+//     glyph { name = "rocket"; px = 48px; tone = ink; weight = 1.5; pixels }
 //     glyph { is_emoji; char = "\u{1F680}"; px = 48px; tone = ink }
 //
 // `tone` is its finish and `cut` its elevation, so a negative one engraves it
-// into whatever it sits on. `weight` is the icon's line: grid units, or a
-// length for pixels; an emoji has no line.
+// into whatever it sits on. `weight` is the icon's line, in grid units, so it
+// grows with the icon, or with `pixels` in pixels, so it holds still at any
+// size; an emoji has no line.
 
 props {
   is_emoji = false
@@ -15,7 +17,8 @@ props {
   px = 48px
   tone = theme.text_label
   cut = 0px
-  weight = 2
+  weight: number = 2
+  pixels = false
 }
 
 scene {
@@ -29,6 +32,6 @@ scene {
       align = center; valign = center; finish = tone; elevation = cut
     }
   } else {
-    icon { name = name; size = px; weight = weight; finish = tone; elevation = cut }
+    icon { name = name; size = px; weight = if pixels { weight * 1px } else { weight }; finish = tone; elevation = cut }
   }
 }

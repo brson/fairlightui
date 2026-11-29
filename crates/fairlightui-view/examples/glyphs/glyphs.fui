@@ -77,7 +77,6 @@ let tone = tones[model.finish]
 let cut = if model.finish == 3 { -1.5px } else { 0px }
 let icon_px = 16px + model.size * 32px
 let line = 0.5 + model.weight * 2.5
-let stroke_w = if model.pixels { line * 1px } else { line }
 let last_page = max(model.pages - 1, 1)
 let what = if is_emoji { "emoji, Twemoji 14, CC-BY 4.0" } else { "icons, Lucide 1.72, ISC" }
 
@@ -143,7 +142,7 @@ scene {
 
                     stack {
                       size = (48px, 48px)
-                      glyph { is_emoji = is_emoji; name = it.name; char = it.char; px = icon_px; tone = tone; cut = cut; weight = stroke_w }
+                      glyph { is_emoji = is_emoji; name = it.name; char = it.char; px = icon_px; tone = tone; cut = cut; weight = line; pixels = model.pixels }
                     }
                     text { content = it.label; w = 62px; h = 10px; size = 6px; align = center; valign = center; overflow = elide }
                   }
@@ -163,14 +162,14 @@ scene {
           text { content = model.picked_label; h = 14px; size = 10px; align = center; valign = center; overflow = elide }
           row {
             h = 150px; justify = center; align = center
-            glyph { is_emoji = is_emoji; name = model.picked_name; char = model.picked_char; px = 140px; tone = tone; cut = cut; weight = stroke_w }
+            glyph { is_emoji = is_emoji; name = model.picked_name; char = model.picked_char; px = 140px; tone = tone; cut = cut; weight = line; pixels = model.pixels }
           }
           // The sizes a UI uses, where a line weight that suits 140 pixels
           // is too thin or too heavy.
           row {
             h = 52px; gap = 10px; justify = center; align = end
             for px in [12, 16, 24, 32, 48] {
-              glyph { is_emoji = is_emoji; name = model.picked_name; char = model.picked_char; px = px * 1px; tone = tone; cut = cut; weight = stroke_w }
+              glyph { is_emoji = is_emoji; name = model.picked_name; char = model.picked_char; px = px * 1px; tone = tone; cut = cut; weight = line; pixels = model.pixels }
             }
           }
           row {
