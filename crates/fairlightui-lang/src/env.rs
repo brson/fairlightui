@@ -1,6 +1,7 @@
 //! Scopes, the model, and expression evaluation.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -29,6 +30,11 @@ pub(crate) const DROPPED: &str = "dropping the write, since a slot the document 
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     slots: Vec<(String, Value)>,
+    /// Where each slot is in `slots`. Slots are only ever added, and a
+    /// model holds every instance's own state as well as the document's, so
+    /// a document of many instances would otherwise walk thousands of names
+    /// for every slot an element reads.
+    index: HashMap<String, usize>,
     /// The type each slot holds, written on it or worked out from what it
     /// starts as, which every write is held to.
     types: Vec<(String, Ty)>,
@@ -48,7 +54,11 @@ impl Model {
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.slots.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+        self.index.get(name).map(|&i| &self.slots[i].1)
+    }
+
+    fn slot_mut(&mut self, name: &str) -> Option<&mut Value> {
+        self.index.get(name).map(|&i| &mut self.slots[i].1)
     }
 
     /// Write a slot the model has.
@@ -71,8 +81,8 @@ impl Model {
         {
             self.mistake(format!("`{name}` holds `{}`, and this is `{}`", t.written(), Ty::of(&v).widened().written()), STORED);
         }
-        match self.slots.iter_mut().find(|(k, _)| k == name) {
-            Some(slot) => slot.1 = v,
+        match self.slot_mut(name) {
+            Some(slot) => *slot = v,
             None => {
                 let names: Vec<&str> = self.names().collect();
                 self.mistake(format!("the model has no slot `{name}`; it has {}", names.join(", ")), DROPPED);
@@ -84,9 +94,12 @@ impl Model {
     /// document's own declarations, and an instance's slot on its first
     /// write.
     pub(crate) fn store(&mut self, name: &str, v: Value) {
-        match self.slots.iter_mut().find(|(k, _)| k == name) {
-            Some(slot) => slot.1 = v,
-            None => self.slots.push((name.to_string(), v)),
+        match self.slot_mut(name) {
+            Some(slot) => *slot = v,
+            None => {
+                self.index.insert(name.to_string(), self.slots.len());
+                self.slots.push((name.to_string(), v));
+            }
         }
     }
 
@@ -135,10 +148,8 @@ impl Model {
     pub fn carry(&mut self, old: &Model) {
         for (k, v) in &old.slots {
             let fits = self.types.iter().find(|(n, _)| n == k).is_none_or(|(_, t)| conforms(v, t));
-            if let Some(slot) = self.slots.iter_mut().find(|(n, _)| n == k)
-                && fits
-            {
-                slot.1 = v.clone();
+            if fits && let Some(slot) = self.slot_mut(k) {
+                *slot = v.clone();
             }
         }
     }
@@ -188,15 +199,50 @@ impl Model {
     }
 }
 
-/// Lexical scope: document-level bindings plus whatever a `for` or `let` has
-/// pushed. A `Vec` because these are a handful of names deep and a map would
-/// cost more than it saves.
+/// A file's bindings, frozen once it has bound them all.
+#[derive(Default)]
+struct File {
+    names: Vec<(String, Value)>,
+    /// Where each name is in `names`, for a file with enough of them that
+    /// hashing a name costs less than walking past the rest: most files bind
+    /// a dozen, and a generated one may bind hundreds.
+    index: Option<HashMap<String, usize>>,
+}
+
+impl File {
+    /// Past this many, a name is found by its hash.
+    const INDEXED: usize = 32;
+
+    fn new(names: Vec<(String, Value)>) -> Self {
+        // A later name shadows an earlier one of the same spelling, as on the
+        // stack, which inserting in order does.
+        let index = (names.len() > Self::INDEXED)
+            .then(|| names.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect());
+        File { names, index }
+    }
+
+    fn get(&self, name: &str) -> Option<&Value> {
+        match &self.index {
+            Some(index) => index.get(name).map(|&i| &self.names[i].1),
+            None => self.names.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v),
+        }
+    }
+}
+
+/// Lexical scope: a file's bindings, and whatever a `for` or `let` has
+/// pushed in a block since.
 #[derive(Clone)]
 pub struct Env<'a> {
     pub model: &'a Model,
     /// Seconds since the host started. See [`eval`]'s reading of `t`.
     pub t: f64,
+    /// What blocks have bound, innermost last: a `Vec` because these are a
+    /// handful of names deep and a map would cost more than it saves.
     locals: Vec<(String, Value)>,
+    /// What the file bound, its palette, props and `let`s, once all are:
+    /// read by every element beneath, and shared by an instance's body
+    /// rather than copied.
+    file: Rc<File>,
     /// Which component instance this is evaluating, if any.
     pub instance: Rc<Instance<'a>>,
     /// The theme in force: the prelude's entries with the document's
@@ -364,6 +410,7 @@ impl<'a> Env<'a> {
             model,
             t,
             locals: Vec::new(),
+            file: Rc::default(),
             instance: Rc::new(Instance::default()),
             theme: Rc::default(),
             shared: Rc::default(),
@@ -383,6 +430,7 @@ impl<'a> Env<'a> {
             model: self.model,
             t: self.t,
             locals: Vec::new(),
+            file: Rc::default(),
             instance: Rc::new(instance),
             theme: self.theme.clone(),
             shared: self.shared.clone(),
@@ -392,6 +440,17 @@ impl<'a> Env<'a> {
             window_read: self.window_read.clone(),
             path: self.path,
         }
+    }
+
+    /// Make everything bound so far the file's, which a block's `mark` and
+    /// `truncate` then never reach.
+    ///
+    /// Done once, when a file has bound its names in order, each seeing
+    /// those above it; a later name of the same spelling shadows an earlier,
+    /// as it does on the stack.
+    pub fn freeze(&mut self) {
+        assert!(self.file.names.is_empty(), "a scope's file is bound once");
+        self.file = Rc::new(File::new(std::mem::take(&mut self.locals)));
     }
 
     pub fn push(&mut self, name: &str, v: Value) {
@@ -415,16 +474,17 @@ impl<'a> Env<'a> {
     fn lookup(&self, name: &str) -> Option<Value> {
         // Innermost first, so a `for` binding shadows a document `let`, and
         // anything a file binds shadows the prelude's palette.
-        self.locals
-            .iter()
-            .rev()
-            .chain(self.shared.iter().rev())
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.clone())
+        if let Some((_, v)) = self.locals.iter().rev().find(|(k, _)| k == name) {
+            return Some(v.clone());
+        }
+        if let Some(v) = self.file.get(name) {
+            return Some(v.clone());
+        }
+        self.shared.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone())
     }
 
     pub fn local_names(&self) -> Vec<String> {
-        self.locals.iter().map(|(k, _)| k.clone()).collect()
+        self.file.names.iter().chain(&self.locals).map(|(k, _)| k.clone()).collect()
     }
 
     /// The name a model slot is stored under, and the element of it the slot

@@ -27,11 +27,15 @@ impl Builder {
     }
 
     /// Clear and rebuild the tree, returning it once `f` has run.
+    ///
+    /// What the last build allocated is kept, so a builder kept from frame
+    /// to frame builds a large tree without growing into it again.
     pub fn build(&mut self, root: Node, f: impl FnOnce(&mut Builder)) -> &Tree {
         self.tree.clear();
         self.stack.clear();
         self.kids.clear();
         self.scope = None;
+        self.seed = None;
 
         let id = self.alloc(root, Key::ROOT);
         self.tree.root = Some(id);

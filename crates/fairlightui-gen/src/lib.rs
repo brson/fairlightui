@@ -576,7 +576,9 @@ impl Gen {
             .map(|(n, _)| n.clone())
             .chain(self.props.iter().filter(|(_, k)| *k == kind).map(|(n, _)| n.clone()))
             .collect();
-        if !old.is_empty() && self.chance(0.6) {
+        // A file binds a few of each, however long it is, as one written by
+        // hand does: past eight, an old one is used.
+        if !old.is_empty() && (lets >= 8 || self.chance(0.6)) {
             return self.pick(&old).clone();
         }
         let name = format!("{prefix}{lets}");

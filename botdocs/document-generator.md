@@ -91,35 +91,70 @@ for f in /tmp/gen/*.fui; do timeout 20 target/debug/fairlightui-view --check --c
 ## Cost
 
 ```sh
-cargo run --release -p fairlightui-gen --example cost
+cargo run --release -p fairlightui-gen --example cost [NODES...]
 ```
 
 prints what a document costs to load (parse, check, the model) and to draw
-(evaluate, build, lay out with the bundled fonts, flatten), the median of
-five seeds at each size, depth up to 8. On the sandbox's CPU, at commit
-`ca9a795`:
+(evaluate, build, lay out with the bundled fonts, flatten): for each size,
+five seeds, each frame the fastest of its repetitions, and the median over
+the seeds. `DEPTH` sets how deep containers nest, 8 by default. `us/node`
+is per *generated* element, and a `for` makes more nodes of one, more so
+in a larger document, so it overstates how a frame grows: per node of the
+built tree, both build and layout are close to linear (below).
+
+Timings on the sandbox vary by a fifth from run to run, and
+`perf stat -e instructions:u` on two builds is the steadier comparison.
+After the mending below:
 
 | nodes | bytes | commands | load us | frame us | us/node |
 | --- | --- | --- | --- | --- | --- |
-| 50 | 8638 | 58 | 2172 | 328 | 6.56 |
-| 200 | 38010 | 154 | 5665 | 1456 | 7.28 |
-| 1000 | 196547 | 458 | 25273 | 10206 | 10.21 |
-| 4000 | 799290 | 1575 | 114076 | 74069 | 18.52 |
+| 50 | 8638 | 58 | 1969 | 183 | 3.66 |
+| 200 | 37319 | 122 | 4863 | 1179 | 5.90 |
+| 1000 | 194614 | 556 | 18003 | 4684 | 4.68 |
+| 4000 | 786141 | 1624 | 87824 | 34013 | 8.50 |
+| 16000 | 3133939 | 6105 | 352241 | 158782 | 9.92 |
 
-A frame is not linear in the document: per node it nearly triples from 50
-to 4000. Commands stay few because most of a big document is outside the
-scene and culled; layout pays for it all the same. A profile of the run
-(`perf record -g`, release with line tables) puts the time in:
+Per node of the built tree a frame is about 2.5 us of build and 2.5 us of
+layout from four thousand nodes to thirty-six thousand, rising a little
+with size, as the tree outgrows the cache; flatten is a tenth of either.
 
-- taffy's flexbox, about 10% inclusive, which nests measuring passes and is
-  the likeliest source of the growth, as the large documents nest deeper;
-- `Props::recovered` and `Props::find`, about 11%: a property read finds
-  its entry by walking the element's entries;
-- `Env::lookup`, about 7%, a linear scan comparing names as strings;
-- cloning `Env`'s locals, `Vec<(String, Value)>`, about 7%: every scope a
-  `for`, an instance or a body opens copies every binding above it.
+### What was mended
 
-None of that is mended yet; this is where to start.
+Measured with the frame split into build, layout and flatten, and a
+profile with frame pointers (`RUSTFLAGS="-C force-frame-pointers=yes"`,
+`perf record --call-graph fp`), since DWARF unwinding lost the callers:
+
+- **A file's bindings were a list on the scope's stack.** Every name read
+  walked all of them, comparing strings, and every instance copied them all
+  to build its caller's body. A file's palette, props and `let`s are now
+  frozen into a shared table once bound (`Env::freeze`), indexed by hash
+  past 32 names. That took a generated frame of 4000 nodes from 74 ms to
+  about 41: the generator then bound some five hundred `let`s, which it no
+  longer does (eight of each kind at most), but a file with many bindings
+  pays the same.
+- **The model was a list.** Every slot read walked every slot, and every
+  instance's own state is a slot, so a document of many stateful instances
+  paid per read for all of them. It has an index now.
+- **The tree was regrown every frame.** The document keeps its `Builder`,
+  whose tree keeps its allocation; regrowing a tree of tens of thousands of
+  nodes copied it a dozen times a frame.
+- **Every element copied the material table** into its property bag. The
+  table is shared.
+- **An unwritten property was read in full** to find it absent; it is
+  answered before the reader now. An element is asked some forty.
+- **Unbound controls were found by a walk over the bindings** for each
+  control, quadratic in controls; a set now. It cost little at these sizes.
+
+Against the commit before, on the same documents: 9% fewer instructions
+over a whole run at 1000 nodes, 11% at 4000 and 20% at 16000, generation
+and loading included. The authored grid of `uilib` sliders in
+`fairlightui-view`'s `scale` example draws 10 to 20% faster at 128 to 2048
+sliders.
+
+What is left is spread thin: taffy's flexbox, about a third of a frame and
+linear; reading properties, about a tenth; text measurement inside layout,
+under a tenth. Tried and dropped: an index of an element's properties by
+name, which measured no faster than the walk over its few entries.
 
 ## Wild documents, and soundness
 

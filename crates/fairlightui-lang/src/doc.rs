@@ -129,7 +129,8 @@ pub struct Document {
     /// The prelude's table plus the document's own. Static, unlike the rig:
     /// a material id is baked into the display list, so the table is identity
     /// rather than value and there is nothing sensible for a frame to vary.
-    materials: MaterialTable,
+    /// Shared with every element's property bag, which reads names from it.
+    materials: Rc<MaterialTable>,
     /// The rig at `t = 0` against the model's initial values.
     ///
     /// The rig a frame is drawn with is evaluated per frame like everything
@@ -146,6 +147,10 @@ pub struct Document {
     /// Every node built with a `carve`, where it was written and in which
     /// module, for saying which ids named no node once the scene is built.
     carving: RefCell<Vec<(fairlightui_core::node::NodeId, Span, usize)>>,
+    /// What builds each frame's tree, kept so the next frame reuses what the
+    /// last allocated: a tree of thousands of nodes otherwise regrows, and
+    /// copies itself, a dozen times a frame.
+    builder: RefCell<Builder>,
     /// The value a gesture started from, so `Cancel` can restore it.
     pending: Option<(Id, Value)>,
     /// What the stroke in progress began from and wrote, so each control it
@@ -261,10 +266,11 @@ impl Document {
             // a prelude that must give every field.
             prelude_rig: Default::default(),
             lighting: Lighting::default(),
-            materials: MaterialTable::new(),
+            materials: Rc::new(MaterialTable::new()),
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
             carving: RefCell::new(Vec::new()),
+            builder: RefCell::new(Builder::new()),
             pending: None,
             stroke: None,
             mode,
@@ -528,10 +534,11 @@ impl Document {
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
-            match self.materials.find(name) {
-                Some(id) => self.materials.set(id, m),
+            let materials = Rc::make_mut(&mut self.materials);
+            match materials.find(name) {
+                Some(id) => materials.set(id, m),
                 None => {
-                    self.materials.push(m);
+                    materials.push(m);
                 }
             }
         }
@@ -703,6 +710,7 @@ impl Document {
             let v = eval(e, env)?;
             env.push(name, v);
         }
+        env.freeze();
         Ok(())
     }
 
@@ -1001,7 +1009,7 @@ impl Document {
         // something a document can drive.
         let lighting = self.rig(&env);
 
-        let mut builder = Builder::new();
+        let mut builder = self.builder.borrow_mut();
         let mut root = Node::new(build::scene_style(&root_props));
         if let Some(f) = root_props.opt_finish(Prop::Finish) {
             root = Node::fill(build::scene_style(&root_props), f);
@@ -1024,7 +1032,7 @@ impl Document {
         let mut list = display::flatten(tree, &solved);
         self.fields(tree, &solved, &mut list, metrics, &env);
         self.clock_read.set(env.clock_read.get());
-        Ok(fairlightui_core::scene::Scene::new(list, self.materials.clone(), lighting))
+        Ok(fairlightui_core::scene::Scene::new(list, (*self.materials).clone(), lighting))
     }
 
     /// Every `field`'s text measured, which is not possible until it is laid
@@ -1135,14 +1143,15 @@ impl Document {
     /// The role, label and value survive. A read-only knob is not mute; it is
     /// a knob nobody bound, and it should still announce what it is showing.
     fn strip_unbound(&self, tree: &mut fairlightui_core::node::Tree) {
-        let bound = self.bindings.borrow();
+        // A set, since a scene of thousands of controls asks it of each.
+        let bound: std::collections::HashSet<Id> = self.bindings.borrow().iter().map(|(k, _)| *k).collect();
         for i in 0..tree.len() {
             let node = tree.node_mut(fairlightui_core::node::NodeId(i as u32));
             let Some(id) = node.id else { continue };
             if node.semantics.actions.is_empty() {
                 continue;
             }
-            if !bound.iter().any(|(k, _)| *k == id) {
+            if !bound.contains(&id) {
                 node.semantics.actions = fairlightui_core::semantics::Actions::NONE;
             }
         }

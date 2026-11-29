@@ -135,7 +135,7 @@ pub struct Props {
     spec: Option<&'static crate::schema::ElementSpec>,
     pub span: Span,
     used: RefCell<Vec<bool>>,
-    materials: MaterialTable,
+    materials: Rc<MaterialTable>,
     /// The theme in force, which is what an element with no finish of its
     /// own is drawn in.
     theme: Rc<Vec<(String, Value)>>,
@@ -185,7 +185,7 @@ impl Props {
         element: impl Into<String>,
         span: Span,
         entries: Vec<Entry>,
-        materials: MaterialTable,
+        materials: Rc<MaterialTable>,
     ) -> Self {
         let used = RefCell::new(vec![false; entries.len()]);
         let element = element.into();
@@ -361,6 +361,13 @@ impl Props {
     /// `gap` is something they can see where a blank window is not. `--strict`
     /// turns it back into a refusal; see `Document::parse_strict`.
     fn recovered(&self, name: Prop) -> Option<Read> {
+        // Most of what an element is asked it does not say, and a property
+        // not written reads as absent whatever its want: asked some forty
+        // times an element, that is worth answering before the reader.
+        if !self.has(name) {
+            let _ = self.declared(name);
+            return None;
+        }
         match self.read_declared(name) {
             Ok(r) => r,
             Err(d) => {
@@ -1496,7 +1503,7 @@ mod tests {
                 span: Span::default(),
             })
             .collect();
-        Props::new("stack", Span::default(), entries, standard_materials())
+        Props::new("stack", Span::default(), entries, Rc::new(standard_materials()))
     }
 
     #[test]
