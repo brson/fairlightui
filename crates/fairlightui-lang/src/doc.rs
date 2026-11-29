@@ -80,6 +80,8 @@ struct Module {
     uses: Vec<(String, usize)>,
     /// Each model slot's initial value, which is an instance's own slot's
     /// value until something writes it, and which way it flows.
+    /// Each slot's name, initial value, flow, and the type the check pass
+    /// took it to hold, once it has.
     defaults: Vec<(String, Value, ast::Flow, Option<crate::check::Ty>)>,
     /// The `lighting`, `palette` and `theme` blocks as each scheme sees them,
     /// by `Scheme::index`.
@@ -537,14 +539,15 @@ impl Document {
         // slot holds until it is written.
         for mi in 0..self.modules.len() {
             let mut defaults = Vec::new();
-            for (name, init, _, flow, ty) in &self.modules[mi].ast.model {
+            for (name, init, _, flow, _) in &self.modules[mi].ast.model {
                 let v = eval(init, &env).map_err(|d| self.render(mi, &d))?;
-                defaults.push((name.clone(), v, *flow, ty.as_ref().map(crate::check::declared)));
+                // Typed once the check pass has worked out what each holds.
+                defaults.push((name.clone(), v, *flow, None));
             }
             self.modules[mi].defaults = defaults;
         }
-        for (name, v, _, ty) in self.modules[0].defaults.clone() {
-            self.model.declare(&name, v, ty);
+        for (name, v, ..) in self.modules[0].defaults.clone() {
+            self.model.store(&name, v);
         }
 
         // The roles are the same in every scheme, which `prelude_values`
@@ -590,6 +593,20 @@ impl Document {
             }
         }
         self.current.set(0);
+
+        // Every slot holds the type the check pass took it to, written or
+        // not, so what a host or a controller writes is held to that.
+        let slot_types: Vec<Vec<crate::check::Ty>> =
+            components.iter().map(|c| c.slots.iter().map(|(_, t)| t.clone()).collect()).collect();
+        drop(components);
+        for (m, types) in self.modules.iter_mut().zip(slot_types) {
+            for (d, t) in m.defaults.iter_mut().zip(types) {
+                d.3 = Some(t);
+            }
+        }
+        for (name, _, _, ty) in &self.modules[0].defaults {
+            self.model.hold(name, ty.clone().expect("set above"));
+        }
 
         // Every scheme's, so that a mistake in a block for the one not in
         // force is a load error and not a surprise when the host switches.
@@ -2288,7 +2305,7 @@ impl<'m> Scope<'m> {
         if let Some(t) = &s.ty {
             assert!(
                 crate::check::conforms(&v, t),
-                "`{}`'s `{name}` is declared {}, and its controller wrote {}",
+                "`{}`'s `{name}` holds {}, and its controller wrote {}",
                 self.path(),
                 t.describe(),
                 v.described()

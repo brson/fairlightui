@@ -23,8 +23,8 @@ use crate::value::{Value, format_num};
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     slots: Vec<(String, Value)>,
-    /// The type written on each slot that says one, which every write is
-    /// held to.
+    /// The type each slot holds, written on it or worked out from what it
+    /// starts as, which every write is held to.
     types: Vec<(String, Ty)>,
 }
 
@@ -43,12 +43,12 @@ impl Model {
     /// writing a slot the document never declared is a misspelling, and
     /// adding it would draw nothing and say nothing.
     ///
-    /// Panics, too, on a value not of the type the slot's declaration says:
-    /// the document was checked against that type, and a host writing
+    /// Panics, too, on a value not of the slot's type, written or worked
+    /// out: the document was checked against that type, and a host writing
     /// another is a bug in the host.
     pub fn set(&mut self, name: &str, v: Value) {
         if let Some((_, t)) = self.types.iter().find(|(k, _)| k == name) {
-            assert!(conforms(&v, t), "`{name}` is declared {}, and this is {}", t.describe(), v.described());
+            assert!(conforms(&v, t), "`{name}` holds {}, and this is {}", t.describe(), v.described());
         }
         match self.slots.iter_mut().find(|(k, _)| k == name) {
             Some(slot) => slot.1 = v,
@@ -69,13 +69,10 @@ impl Model {
         }
     }
 
-    /// A document's own slot, with the type written on it, if any.
-    pub(crate) fn declare(&mut self, name: &str, v: Value, ty: Option<Ty>) {
-        self.store(name, v);
+    /// Hold a slot to a type: what the check pass took it to hold.
+    pub(crate) fn hold(&mut self, name: &str, ty: Ty) {
         self.types.retain(|(k, _)| k != name);
-        if let Some(t) = ty {
-            self.types.push((name.to_string(), t));
-        }
+        self.types.push((name.to_string(), ty));
     }
 
     /// Take the value of every slot `old` has that this model also has.
@@ -223,7 +220,8 @@ pub struct Slot {
     /// What it reads as before anything has written it.
     pub default: Value,
     pub flow: crate::ast::Flow,
-    /// The type written on it, which a controller's writes are held to.
+    /// The type it holds, written or worked out, which a controller's writes
+    /// are held to.
     pub ty: Option<Ty>,
 }
 

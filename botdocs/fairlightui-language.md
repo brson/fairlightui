@@ -973,10 +973,14 @@ model {
 
 The value is checked against it element by element, so `[]` is a list of
 what the type says, and the document is checked with it: `it.nmae` over
-`model.items` is found with nothing in the list. A host's `Model::set` and a
-controller's `Scope::set` panic on a value not of it, since the document was
-checked against that type and a host writing another is a bug in the host;
-a reload keeps a slot's value only if its new type still takes it.
+`model.items` is found with nothing in the list.
+
+**Every slot holds one type**, written on it or worked out from its initial
+value, less the text of a string and which word a word is. A host's
+`Model::set` and a controller's `Scope::set` panic on a value not of it,
+since the document was checked against that type and a host writing another
+is a bug in the host: `gain = 0.5` takes `0.7` and refuses `"loud"`. A
+reload keeps a slot's value only if its new type still takes it.
 
 | type | what it is |
 | --- | --- |
@@ -1603,8 +1607,7 @@ list, which says nothing of what it holds, and a word a prop or slot is typed
 by its default as, landing where a setting is wanted, since a caller may give
 any word. The last two are what a binding's type is for. A document that
 loads completely and draws a frame is wrong, if at all, only in ways no type
-says: an index past the end, a duplicate `key`, a controller writing a slot
-with no type written on it a value of another type.
+says: an index past the end, a duplicate `key`.
 
 ### What a mistake costs
 

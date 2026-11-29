@@ -1293,7 +1293,7 @@ fn a_typed_prop_holds_its_callers_to_its_words() {
 
 /// A controller writing a typed slot is held to its type.
 #[test]
-#[should_panic(expected = "`c`'s `n` is declared a bare number, and its controller wrote a string")]
+#[should_panic(expected = "`c`'s `n` holds a bare number, and its controller wrote a string")]
 fn a_controller_writes_a_typed_slot_its_type() {
     struct Wrong;
     impl Controller for Wrong {

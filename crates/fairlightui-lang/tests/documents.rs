@@ -3160,7 +3160,7 @@ scene { size = (40px, 40px) }
 
 /// A host writing a slot is held to the type written on it.
 #[test]
-#[should_panic(expected = "`items` is declared a list, and this is a bare number")]
+#[should_panic(expected = "`items` holds a list, and this is a bare number")]
 fn a_host_writes_a_typed_slot_its_type() {
     let mut doc = Document::parse_strict("t.fui", "model { items: [str] = [] }\nscene { size = (40px, 40px) }").unwrap();
     doc.model.set("items", Value::List(vec![Value::Str("ok".into())].into()));
@@ -3192,4 +3192,14 @@ fn an_icon_weight_is_grid_units_or_pixels() {
         let said = strictly(&icon(w));
         assert!(said.contains("an icon's `weight` is grid units, `2`, or pixels, `1.5px`"), "{w}\n{said}");
     }
+}
+
+/// A slot with no type written on it holds the type it starts as, and a host
+/// is held to that as to a written one.
+#[test]
+#[should_panic(expected = "`gain` holds a bare number, and this is a string")]
+fn a_host_writes_an_untyped_slot_the_type_it_starts_as() {
+    let mut doc = Document::parse_strict("t.fui", "model { gain = 0.5 }\nscene { size = (40px, 40px) }").unwrap();
+    doc.model.set("gain", Value::num(0.7));
+    doc.model.set("gain", Value::Str("loud".into()));
 }
