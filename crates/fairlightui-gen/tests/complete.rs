@@ -55,6 +55,15 @@ fn small_documents_load_completely() {
     assert!(worked > 1000, "the controls were worked {worked} times");
 }
 
+/// Large enough for components, and for instances of them.
+#[test]
+fn medium_documents_load_completely() {
+    let config = Config { nodes: 60, depth: 5 };
+    for seed in 0..200 {
+        let _ = holds(seed, &config);
+    }
+}
+
 #[test]
 fn large_documents_load_completely() {
     let config = Config { nodes: 400, depth: 8 };

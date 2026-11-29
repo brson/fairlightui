@@ -34,14 +34,23 @@ Besides elements and literal values it writes:
   writing its choice, a toggle, a counter with an `alt_value`, or a cell of
   a list slot stepped round three states, `bind = model.sN[j]`; with
   `pressed` and `hovered` in its elevation and border
+- up to three components in the file, above the scene, once a document has
+  20 elements to spend. Each is grown in a scope of its own -- its `let`s,
+  its model, and props of a space, a finish, a word or a flag, which its
+  body uses where those are wanted -- and may end its root with `children`.
+  An instance has an `id`, some of its props, some of its slots passed a
+  caller's slot of the same kind (the rest are its own state), placement,
+  and a body when the component takes one. A later component may use an
+  earlier one.
 - finishes as theme roles, scaled roles, `let`s and `{ albedo, material }`
   records
 
 `GENERATED` in `src/lib.rs` is the allow-list of properties. What is left
 out needs more than a value to be valid, or is written only as part of a
 control: `at`, `pin` and the other placement properties a
-parent that places, and `field` and `columns` a slot and data. Components,
-`use`, palettes and type annotations are not generated yet.
+parent that places, and `field` and `columns` a slot and data. Files and
+`use`, palettes, `in` and `out` slots, and annotations other than a
+finish prop's are not generated yet.
 
 ## The rules it knows that the schema does not
 
@@ -55,12 +64,15 @@ the generator, each where it applies:
 - a `path` has a `fill` or a `stroke`
 - path data uses only `M`, `L`, `Q`, `C` and `Z`
 - a percentage is written `50pct`
+- a finish prop is annotated `: finish`, since a record default would type
+  it as that record and a theme's finish passed for it would be refused
 
 ## The property
 
 `tests/complete.rs` holds every generated document to loading in complete
 mode and drawing a frame, with fixed metrics and with the bundled fonts,
-with nothing said: 300 small seeds and 20 of 400 elements. It then works
+with nothing said: 300 small seeds, 200 of 60 elements, which have
+components, and 20 of 400. It then works
 every control in the frame three rounds over -- an `Activate` and an
 `AltActivate` on what is clicked, a `SetValue` of 0.3, 1 and 0 on what is
 dragged -- drawing after each round, so what a gesture writes is held to
