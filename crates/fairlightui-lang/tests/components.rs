@@ -1170,3 +1170,98 @@ fn a_name_read_before_the_file_binds_it_is_said_where_it_is_read() {
     let s = said("defs hue { let orange = #ff8a65 }\ntheme { bg_panel = { albedo = hue.orange * 0.15 } }\nscene { size = (1px, 1px) }");
     assert!(s.contains("`hue` is not bound yet here") && s.contains("cannot read them"), "{s}");
 }
+
+/// A toggle as uilib writes one: what it writes into its slot and compares
+/// with it is generic, so either may be any type, as long as both are the
+/// same.
+const TOGGLE: &str = r#"
+props { label = "ON"; value = true; active = model.slot == value }
+model { slot = false }
+scene {
+  size = (40px, 20px)
+  stack {
+    id = hit; bind = model.slot; value = value; role = button; label = label
+    text { content = "{value}" }
+  }
+}
+"#;
+
+/// What the strict load of `main.fui` against `toggle.fui` said, if anything.
+fn said(main: &str, toggle: &str) -> String {
+    let (_dir, main) = files(&[("main.fui", main), ("toggle.fui", toggle)]);
+    match Document::open_strict(&main) {
+        Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default(),
+        Err(e) => e,
+    }
+}
+
+fn using(model: &str, instance: &str) -> String {
+    format!("use \"toggle.fui\" as toggle\nmodel {{ {model} }}\nscene {{ size = (100px, 100px); {instance} }}\n")
+}
+
+#[test]
+fn an_argument_is_held_to_its_parameters_type() {
+    let said = said(&using("x = false", "toggle { id = tg; slot = model.x; label = 5px }"), TOGGLE);
+    assert!(said.contains("`toggle`'s `label` is a string, and this is a number in px"), "{said}");
+
+    // A slot the component uses at a type of its own is held to it.
+    let counter = "model { n = 0 }\nscene { size = (40px, 20px); stack { id = hit; bind = model.n; value = model.n + 1 } }\n";
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"counter.fui\" as counter\nmodel { x = false }\nscene { size = (100px, 100px); counter { id = c; n = model.x } }\n"),
+        ("counter.fui", counter),
+    ]);
+    let e = Document::open_strict(&main).err().expect("refused");
+    assert!(e.contains("`counter`'s `n` holds a bare number, and this slot holds true or false"), "{e}");
+}
+
+#[test]
+fn a_generic_pair_may_be_any_type_but_one_type() {
+    for (model, instance) in [
+        ("x = false", "toggle { id = tg; slot = model.x; value = true }"),
+        ("x = 0", "toggle { id = tg; slot = model.x; value = 2 }"),
+        ("x = \"a\"", "toggle { id = tg; slot = model.x; value = \"b\" }"),
+        ("xs = [false, true]", "toggle { id = tg; slot = model.xs[1]; value = false }"),
+    ] {
+        let said = said(&using(model, instance), TOGGLE);
+        assert_eq!(said, "", "{instance}");
+    }
+
+    let said = self::said(&using("x = 0", "toggle { id = tg; slot = model.x; value = true }"), TOGGLE);
+    assert!(
+        said.contains("`toggle`'s `value` and `slot` hold one type, and here `value` is true or false and `slot` holds a bare number"),
+        "{said}"
+    );
+    // A slot not passed is the instance's own, and holds its initial value's type.
+    let said = self::said(&using("x = 0", "toggle { id = tg; value = 2 }"), TOGGLE);
+    assert!(said.contains("`value` is a bare number and `slot` holds true or false"), "{said}");
+}
+
+#[test]
+fn a_parameter_used_at_a_type_is_not_generic() {
+    // The same toggle, but writing one more than it was given: `value` is a
+    // number now, and so is the slot it is written to.
+    let counting = TOGGLE
+        .replace("value = value;", "value = value + 1;")
+        .replace("value = true;", "value = 1;")
+        .replace("slot = false", "slot = 0");
+    let said = said(&using("x = false", "toggle { id = tg; slot = model.x; value = true }"), &counting);
+    assert!(said.contains("`toggle`'s `value` is a bare number, and this is true or false"), "{said}");
+    assert!(said.contains("`toggle`'s `slot` holds a bare number, and this slot holds true or false"), "{said}");
+}
+
+#[test]
+fn a_record_argument_has_the_fields_of_its_default() {
+    let card = "props { p = { w = 10px, label = \"x\" } }\nscene { size = (40px, 20px); text { content = p.label; w = p.w } }\n";
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"card.fui\" as card\nscene { size = (100px, 100px); card { p = { w = 20px } } }\n"),
+        ("card.fui", card),
+    ]);
+    let e = Document::open_strict(&main).err().expect("refused");
+    assert!(e.contains("`card`'s `p` is a record, and this is a record"), "{e}");
+
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"card.fui\" as card\nscene { size = (100px, 100px); card { p = { w = 20px, label = \"y\", more = 1 } } }\n"),
+        ("card.fui", card),
+    ]);
+    open(&main);
+}

@@ -1152,6 +1152,23 @@ place: passed one -- `slot = model.fresh`, `slot = model[p.slot]`,
 passed one, it is the instance's own, starting at its default. A model slot is
 never passed a plain value.
 
+**An argument is typed by its parameter's default.** A prop's type is its
+default's, a slot's its initial value's, and an argument is held to it: a
+number of the same quantity, a record with at least the default's fields,
+and so on. The component's body was checked against that type, so this is
+what makes the check sound across the boundary.
+
+**A parameter only written, compared or interpolated is generic.** There is
+no trait system, so a generic parameter is opaque: the body may do with it
+only what every value supports. That is to write it into a slot through a
+control -- `bind = model.slot; value = value` on a `row`, `column` or `stack`
+-- to compare it, `model.slot == value`, or to interpolate it, `"{value}"`.
+The first two say the parameters involved hold one type, so each instance is
+held to giving them one: `uilib/switch.fui` takes a bool slot and a bool
+`value` as readily as a number and a number, and refuses a number and a
+bool. A parameter not passed counts at its default's type. Any other use
+makes it, and every parameter it was grouped with, concrete.
+
 | an instance takes | |
 | --- | --- |
 | `id` | scopes the ids and state inside it |
@@ -1507,7 +1524,7 @@ loop running. It checks:
 - an element name neither built in nor used
 - rig and material fields, and the theme's roles
 - units in arithmetic, and the wants of tagged values
-- component arguments: one the component does not take, a slot passed a plain value, a write to an `in` slot
+- component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot
 - a palette name only one scheme gives
 - a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error
 - a `stack` with children, in a `row` or `column`, that neither gives itself nor is given a length on an axis -- a box of no size with its contents hanging off its corner; the cross axis only when the parent's `align` is not `stretch`, and nothing when it is placed by `pin`, `pin_x` or `at` or the `align` is computed

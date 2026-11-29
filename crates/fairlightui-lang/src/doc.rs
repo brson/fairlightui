@@ -529,18 +529,26 @@ impl Document {
         // document that loaded yesterday loads today. Recovery is the
         // readers' business: a property that will not read is dropped there.
         let mut exported = vec![None; self.modules.len()];
-        for mi in 0..self.modules.len() {
+        let defs: Vec<Vec<(String, crate::check::Ty)>> =
+            (0..self.modules.len()).map(|mi| defs_types(&self.modules, mi, &shared, &mut exported)).collect();
+        let defs: Vec<Vec<(&str, crate::check::Ty)>> =
+            defs.iter().map(|ds| ds.iter().map(|(a, t)| (a.as_str(), t.clone())).collect()).collect();
+        let components: Vec<crate::check::Component<'_>> = self
+            .modules
+            .iter()
+            .zip(&defs)
+            .map(|(m, defs)| crate::check::interface(&m.ast, defs, &shared))
+            .collect();
+        for (mi, defs) in defs.iter().enumerate() {
             self.current.set(mi);
             let m = &self.modules[mi];
-            let uses: Vec<(&str, &ast::Document)> = m
+            let uses: Vec<(&str, &crate::check::Component<'_>)> = m
                 .uses
                 .iter()
                 .filter(|(_, j)| !self.modules[*j].defs)
-                .map(|(alias, j)| (alias.as_str(), &self.modules[*j].ast))
+                .map(|(alias, j)| (alias.as_str(), &components[*j]))
                 .collect();
-            let defs = defs_types(&self.modules, mi, &shared, &mut exported);
-            let defs: Vec<(&str, crate::check::Ty)> = defs.iter().map(|(a, t)| (a.as_str(), t.clone())).collect();
-            for d in crate::check::document(&m.ast, &uses, &defs, &shared) {
+            for d in crate::check::document(&m.ast, &uses, defs, &shared) {
                 self.warn(d.lowered());
             }
         }

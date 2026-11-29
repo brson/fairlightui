@@ -108,12 +108,32 @@ pub struct Scope<'a> {
     model: &'a [(String, Ty)],
     locals: Vec<(String, Ty)>,
     /// The components in scope, by the element name each is used as.
-    uses: &'a [(&'a str, &'a ast::Document)],
+    uses: &'a [(&'a str, &'a Component<'a>)],
     /// The document's model slots marked `in`, which nothing inside it may
     /// write.
     inputs: &'a [&'a str],
     /// The theme's entries, which the prelude declares.
     theme: &'a [String],
+}
+
+/// A component as an instance of it is checked: what it is, and the type of
+/// each argument it takes.
+pub struct Component<'a> {
+    pub ast: &'a ast::Document,
+    /// Each prop, typed by its default.
+    pub props: Vec<(String, Ty)>,
+    /// Each model slot, typed by its initial value.
+    pub slots: Vec<(String, Ty)>,
+    /// The props and slots that are generic, in the groups that share a
+    /// type; see [`generics`].
+    pub generic: Vec<Vec<Param>>,
+}
+
+/// One of a component's parameters: a prop or a model slot, by index.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Param {
+    Prop(usize),
+    Slot(usize),
 }
 
 /// What every file can name without declaring it: the prelude's theme
@@ -871,7 +891,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
 /// definitions, by the name they are read through, as [`exports`] types them.
 pub fn document(
     ast: &ast::Document,
-    uses: &[(&str, &ast::Document)],
+    uses: &[(&str, &Component<'_>)],
     defs: &[(&str, Ty)],
     shared: &Shared<'_>,
 ) -> Vec<Diag> {
@@ -1027,6 +1047,255 @@ pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) ->
     Ty::Record(fields)
 }
 
+/// What a component takes, typed as `document` types it in its own scope.
+///
+/// Says nothing: `document` checks the same module and says it there.
+pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
+    let mut quiet = Vec::new();
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme };
+    let slots: Vec<(String, Ty)> =
+        ast.model.iter().map(|(name, init, ..)| (name.clone(), synth(&unbound, init, &mut quiet))).collect();
+    let mut props = Vec::new();
+    {
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme };
+        for name in shared.palette {
+            scope.push(name, Ty::Finish);
+        }
+        for (name, t) in defs {
+            scope.push(name, t.clone());
+        }
+        for (name, _) in std::iter::once(&ast.shared).chain(&ast.schemes).flat_map(|b| &b.palette) {
+            scope.push(name, Ty::Finish);
+        }
+        for (name, e, _) in &ast.props {
+            let t = synth(&scope, e, &mut quiet);
+            scope.push(name, t.clone());
+            props.push((name.clone(), t));
+        }
+    }
+    let generic = generics(ast);
+    Component { ast, props, slots, generic }
+}
+
+/// Which of a component's props and slots are generic, grouped by the type
+/// each group shares.
+///
+/// There is no trait system, so a generic parameter has to be opaque: the
+/// body may do with it only what every value supports. That is three things,
+/// and a parameter is generic when every use of it is one of them:
+///
+/// - written by a control: `bind = model.slot` on a box whose `value` (and
+///   `alt_value`, if it says one) is a parameter, the payload it writes;
+/// - compared: `model.slot == value`, either side a parameter;
+/// - interpolated: `"{value}"`, which displays any value.
+///
+/// The first two say that the parameters involved hold one type, and put them
+/// in one group. Any other use -- arithmetic, a field, a property, an
+/// argument to another component -- makes the parameter and its group
+/// concrete, typed by its default as any other.
+fn generics(ast: &ast::Document) -> Vec<Vec<Param>> {
+    let mut u = Uses {
+        ast,
+        params: (0..ast.props.len()).map(Param::Prop).chain((0..ast.model.len()).map(Param::Slot)).collect(),
+        parent: Vec::new(),
+        concrete: Vec::new(),
+    };
+    u.parent = (0..u.params.len()).collect();
+    u.concrete = vec![false; u.params.len()];
+
+    for (_, e, _) in &ast.props {
+        u.expr(e);
+    }
+    for (_, e, ..) in &ast.model {
+        u.expr(e);
+    }
+    for (_, e) in &ast.lets {
+        u.expr(e);
+    }
+    for b in std::iter::once(&ast.shared).chain(&ast.schemes) {
+        b.palette.iter().for_each(|(_, e)| u.expr(e));
+        b.lighting.iter().chain(&b.theme).for_each(|p| u.expr(&p.value));
+    }
+    for (_, props, _) in &ast.materials {
+        props.iter().for_each(|p| u.expr(&p.value));
+    }
+    if let Some(scene) = &ast.scene {
+        scene.props.iter().for_each(|p| u.expr(&p.value));
+        u.items(&scene.body);
+    }
+
+    let n = u.params.len();
+    let mut groups: Vec<(usize, Vec<Param>)> = Vec::new();
+    let roots: Vec<usize> = (0..n).map(|i| u.find(i)).collect();
+    for i in 0..n {
+        let root = roots[i];
+        if (0..n).any(|j| roots[j] == root && u.concrete[j]) {
+            continue;
+        }
+        match groups.iter_mut().find(|(r, _)| *r == root) {
+            Some((_, g)) => g.push(u.params[i]),
+            None => groups.push((root, vec![u.params[i]])),
+        }
+    }
+    groups.into_iter().map(|(_, g)| g).collect()
+}
+
+/// The walk [`generics`] makes over a component, recording each use of a
+/// parameter.
+struct Uses<'a> {
+    ast: &'a ast::Document,
+    params: Vec<Param>,
+    /// A union-find over `params`: the parameters that hold one type.
+    parent: Vec<usize>,
+    /// Whether a parameter was used at a type of its own.
+    concrete: Vec<bool>,
+}
+
+impl Uses<'_> {
+    fn find(&mut self, mut i: usize) -> usize {
+        while self.parent[i] != i {
+            self.parent[i] = self.parent[self.parent[i]];
+            i = self.parent[i];
+        }
+        i
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.find(a), self.find(b));
+        self.parent[a] = b;
+    }
+
+    /// The parameter `e` is the whole of, if any.
+    fn param(&self, e: &Expr) -> Option<usize> {
+        let p = match &e.kind {
+            ExprKind::Name(n) => Param::Prop(self.ast.props.iter().position(|(k, ..)| k == n)?),
+            ExprKind::Field(base, n) if matches!(&base.kind, ExprKind::Name(m) if m == "model") => {
+                Param::Slot(self.ast.model.iter().position(|(k, ..)| k == n)?)
+            }
+            _ => return None,
+        };
+        self.params.iter().position(|q| *q == p)
+    }
+
+    /// Every parameter `e` uses, at a type of its own unless the use is one
+    /// every value supports.
+    fn expr(&mut self, e: &Expr) {
+        if let Some(i) = self.param(e) {
+            self.concrete[i] = true;
+            return;
+        }
+        match &e.kind {
+            ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) | ExprKind::Name(_) => {}
+            ExprKind::Str { holes, .. } => {
+                for h in holes {
+                    if self.param(h).is_none() {
+                        self.expr(h);
+                    }
+                }
+            }
+            ExprKind::Binary(op, a, b) if *op == "==" || *op == "!=" => match (self.param(a), self.param(b)) {
+                (Some(i), Some(j)) => self.join(i, j),
+                _ => {
+                    self.expr(a);
+                    self.expr(b);
+                }
+            },
+            // A slot chosen by a computed name could be any of them.
+            ExprKind::Index(base, idx) if matches!(&base.kind, ExprKind::Name(m) if m == "model") => {
+                for (i, p) in self.params.iter().enumerate() {
+                    if matches!(p, Param::Slot(_)) {
+                        self.concrete[i] = true;
+                    }
+                }
+                self.expr(idx);
+            }
+            ExprKind::Field(x, _) | ExprKind::Unary(_, x) => self.expr(x),
+            ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Call(_, xs) | ExprKind::List(xs) => xs.iter().for_each(|x| self.expr(x)),
+            ExprKind::Record(fs) => fs.iter().for_each(|(_, x)| self.expr(x)),
+            ExprKind::Cond(c, a, b) => {
+                self.expr(c);
+                self.expr(a);
+                self.expr(b);
+            }
+        }
+    }
+
+    fn items(&mut self, body: &[Item]) {
+        for item in body {
+            match item {
+                Item::Element(e) => {
+                    self.element(e);
+                    self.items(&e.body);
+                }
+                Item::Let(_, e) => self.expr(e),
+                Item::If { cond, then, otherwise } => {
+                    self.expr(cond);
+                    self.items(then);
+                    self.items(otherwise);
+                }
+                Item::For { seq, key, body, .. } => {
+                    self.expr(seq);
+                    if let Some(k) = key {
+                        self.expr(k);
+                    }
+                    self.items(body);
+                }
+                Item::Children(_) => {}
+            }
+        }
+    }
+
+    /// An element's properties, where a box that writes a parameter into a
+    /// slot parameter is the one use that is not an expression's.
+    fn element(&mut self, e: &ast::Element) {
+        let get = |name: &str| e.props.iter().find(|p| p.name == name).map(|p| &p.value);
+        let boxed = matches!(e.name.as_str(), "row" | "column" | "stack");
+        let slot = get("bind").and_then(|b| self.param(b)).filter(|i| matches!(self.params[*i], Param::Slot(_)));
+        let payloads: Vec<Option<usize>> = ["value", "alt_value"].iter().filter_map(|n| get(n)).map(|v| self.param(v)).collect();
+        let written = boxed && slot.is_some() && !payloads.is_empty() && payloads.iter().all(Option::is_some);
+        for p in &e.props {
+            let opaque = written && matches!(p.name.as_str(), "bind" | "value" | "alt_value");
+            if !opaque {
+                self.expr(&p.value);
+            }
+        }
+        if written {
+            let slot = slot.expect("written");
+            for i in payloads.into_iter().flatten() {
+                self.join(slot, i);
+            }
+        }
+    }
+}
+
+/// Whether an argument of type `got` can stand where the component declared
+/// `declared`.
+///
+/// Sound rather than lenient: an argument is held to its parameter's type,
+/// since the component's body was checked against that type and may do with
+/// it anything that type allows. A record argument has at least the fields
+/// the default has, each of a type that fits; a finish has the fields a
+/// finish answers to.
+fn fits(got: &Ty, declared: &Ty) -> bool {
+    match (got, declared) {
+        (Ty::Unknown, _) | (_, Ty::Unknown) => true,
+        (Ty::Num(UnitOf::Known(a)), Ty::Num(UnitOf::Known(b))) => a.same_quantity(*b),
+        (Ty::Num(_), Ty::Num(_)) => true,
+        (Ty::Ident(_), Ty::Ident(_)) | (Ty::Tagged(..), Ty::Tagged(..)) => true,
+        (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
+        (Ty::Finish, Ty::Record(fs)) => fs.iter().all(|(k, _)| k == "albedo" || k == "emission"),
+        (Ty::Record(a), Ty::Record(b)) => {
+            b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
+        }
+        (Ty::List(a), Ty::List(b)) => fits(a, b),
+        (a, b) => a == b,
+    }
+}
+
 /// The fields of a block that is not an element: the rig, and a material.
 ///
 /// Neither has a `Props`, so neither went through the walk that checks an
@@ -1119,11 +1388,32 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
 /// An instance's arguments, against the interface of the component it is of.
 ///
 /// The sentences are `doc.rs`'s, so the two count as one complaint.
-fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut Vec<Diag>) {
+fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut Vec<Diag>) {
+    let index = |of: &[(String, Ty)], name: &str| of.iter().position(|(n, _)| n == name);
+    let generic = |p: Param| comp.generic.iter().any(|g| g.contains(&p));
+    // What each generic parameter was given, for holding each group to one type.
+    let mut given: Vec<(Param, Ty, Span)> = Vec::new();
     for p in &e.props {
-        if p.name == "id" || comp.props.iter().any(|(n, ..)| *n == p.name) {
+        if p.name == "id" {
             synth(scope, &p.value, out);
-        } else if comp.model.iter().any(|(n, ..)| *n == p.name) {
+        } else if let Some(i) = index(&comp.props, &p.name) {
+            let declared = &comp.props[i].1;
+            let got = synth(scope, &p.value, out);
+            if generic(Param::Prop(i)) {
+                given.push((Param::Prop(i), got, p.value.span));
+            } else if !fits(&got, declared) {
+                out.push(
+                    Diag::new(p.value.span, format!(
+                        "`{}`'s `{}` is {}, and this is {}",
+                        e.name, p.name, declared.describe(), got.describe()
+                    ))
+                    .about(got.describe())
+                    .note("a prop is typed by its default"),
+                );
+            }
+        } else if let Some(i) = index(&comp.slots, &p.name) {
+            let declared = &comp.slots[i].1;
+            let ast = comp.ast;
             // One element of a list is a place too: `slot = model.muted[i]`.
             let whole = match &p.value.kind {
                 ExprKind::Index(base, _) if is_slot(base) => base,
@@ -1131,8 +1421,20 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
             };
             match is_slot(whole) {
                 true => {
-                    synth(scope, &p.value, out);
-                    let flow = comp.model.iter().find(|(n, ..)| *n == p.name).map(|(.., f)| *f);
+                    let got = synth(scope, &p.value, out);
+                    if generic(Param::Slot(i)) {
+                        given.push((Param::Slot(i), got, p.value.span));
+                    } else if !fits(&got, declared) {
+                        out.push(
+                            Diag::new(p.value.span, format!(
+                                "`{}`'s `{}` holds {}, and this slot holds {}",
+                                e.name, p.name, declared.describe(), got.describe()
+                            ))
+                            .about(got.describe())
+                            .note("a model slot is typed by its initial value"),
+                        );
+                    }
+                    let flow = ast.model.iter().find(|(n, ..)| *n == p.name).map(|(.., f)| *f);
                     if flow.is_some_and(ast::Flow::writes) {
                         let why = format!("`{}`'s `{}` writes it", e.name, p.name);
                         writes_input(scope, &p.value, &why, out);
@@ -1153,7 +1455,51 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &ast::Document, out: &mut
             // reads alongside placement.
             check(scope, &p.value, &Want::Ratio, "seed", out);
         } else {
-            out.push(crate::doc::not_an_argument(e, comp, p));
+            out.push(crate::doc::not_an_argument(e, comp.ast, p));
+        }
+    }
+
+    // A generic group holds one type, which is whatever its first member is
+    // given here, or its default.
+    let name = |p: Param| match p {
+        Param::Prop(i) => &comp.props[i].0,
+        Param::Slot(i) => &comp.slots[i].0,
+    };
+    let default = |p: Param| match p {
+        Param::Prop(i) => comp.props[i].1.clone(),
+        Param::Slot(i) => comp.slots[i].1.clone(),
+    };
+    for group in &comp.generic {
+        let at: Vec<(Param, Ty, Option<Span>)> = group
+            .iter()
+            .map(|&p| match given.iter().find(|(q, ..)| *q == p) {
+                Some((_, t, span)) => (p, t.clone(), Some(*span)),
+                None => (p, default(p), None),
+            })
+            .collect();
+        let Some((first, ty, first_span)) = at.iter().find(|(_, t, _)| *t != Ty::Unknown) else { continue };
+        for (p, t, span) in &at {
+            if p == first || fits(t, ty) && fits(ty, t) {
+                continue;
+            }
+            // Said at whichever of the two was passed here, the later first.
+            let Some((span, held)) = span.map(|s| (s, t)).or(first_span.map(|s| (s, ty))) else { continue };
+            let says = |p: Param, t: &Ty| match p {
+                Param::Prop(_) => format!("`{}` is {}", name(p), t.describe()),
+                Param::Slot(_) => format!("`{}` holds {}", name(p), t.describe()),
+            };
+            out.push(
+                Diag::new(span, format!(
+                    "`{}`'s `{}` and `{}` hold one type, and here {} and {}",
+                    e.name, name(*first), name(*p), says(*first, ty), says(*p, t)
+                ))
+                .about(held.describe())
+                .note(format!(
+                    "`{}` writes one into the other or compares them, so either may be anything, but both the same",
+                    e.name
+                )),
+            );
+            break;
         }
     }
 }
