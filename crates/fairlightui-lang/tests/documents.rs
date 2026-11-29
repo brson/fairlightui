@@ -2054,7 +2054,7 @@ fn text_is_a_string_and_only_a_string() {
         };
         assert!(e.contains(&format!("`content` is a string, and this is {got}")), "{e}");
     }
-    for value in ["\"{5}\"", "\"{MAIN}\"", "format(5, \"ms\")", "fixed(5, 1)", "signed(5, 1)"] {
+    for value in ["\"{5}\"", "format(5, \"ms\")", "fixed(5, 1)", "signed(5, 1)"] {
         let src = format!("scene {{ size = (40px, 40px); text {{ content = {value} }} }}");
         let doc = Document::parse_strict("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{src}\n{e}"));
         doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{src}\n{e}"));

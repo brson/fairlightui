@@ -2253,7 +2253,7 @@ mod tests {
         let theme: Vec<String> = dark.theme.iter().map(|p| p.name.clone()).collect();
         let palette: Vec<String> = dark.palette.iter().map(|(n, _)| n.clone()).collect();
         let shared = Shared { theme: &theme, palette: &palette };
-        document(&ast, &[], &[], &shared).iter().map(|d| d.render("t.fui", src)).collect()
+        document(&ast, &[], &[], &shared, false).iter().map(|d| d.render("t.fui", src)).collect()
     }
 
     fn one(src: &str) -> String {

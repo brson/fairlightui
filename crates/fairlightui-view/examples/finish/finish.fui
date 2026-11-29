@@ -89,7 +89,7 @@ model {
   preset = -1
   // Where a momentary switch writes its name, read and cleared the same way.
   act = ""
-  finish = { albedo = #8a99a8, material = edited }
+  finish: finish = { albedo = #8a99a8, material = edited }
   // The finish as a `.fui` would write it, and what is wrong with it.
   spelled = ""
   caption = ""

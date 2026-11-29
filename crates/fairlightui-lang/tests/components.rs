@@ -947,7 +947,12 @@ scene { size = (100px, 100px); pair { } }
         ),
         ("leaf.fui", "scene { size = (10px, 10px); text { content = \"leaf\" } }"),
     ]);
-    assert_eq!(texts(&open(&main)), ["leaf", "L secret"]);
+    // The hole names nothing the component sees, which loaded to be edited
+    // is said and shown as the word.
+    let mut doc = Document::open(&main).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(texts(&doc), ["leaf", "L secret"]);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("`secret` names nothing here"), "{said}");
 }
 
 #[test]

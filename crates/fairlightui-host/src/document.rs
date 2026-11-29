@@ -253,7 +253,7 @@ mod tests {
              scene { size = (20px, 20px); finish = face }",
         )
         .unwrap();
-        let said = check(&path);
+        let said = check(&path, fairlightui_lang::Mode::Strict);
         assert!(!said.is_empty(), "the light scheme's mistake went unsaid");
     }
 

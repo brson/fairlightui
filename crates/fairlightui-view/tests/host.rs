@@ -68,7 +68,7 @@ fn an_unknown_flag_is_refused_rather_than_opened_as_a_file() {
 
 #[test]
 fn check_says_what_is_wrong_with_a_document_and_nothing_about_a_good_one() {
-    use fairlightui_view::document::check;
+    let check = |p: &std::path::Path| fairlightui_view::document::check(p, fairlightui_lang::Mode::Strict);
     let dir = tempfile::tempdir().expect("a temporary directory");
     let good = dir.path().join("good.fui");
     std::fs::write(&good, "scene { size = (10px, 10px); finish = theme.bg_panel }").unwrap();

@@ -727,7 +727,8 @@ mod tests {
         frame(&e);
         let h = e.hosted.borrow();
         assert_eq!(h.error(), None);
-        assert!(h.doc.take_warnings().is_empty());
+        let said = h.doc.take_warnings();
+        assert!(said.is_empty(), "{}", said.concat());
     }
 
     #[test]
