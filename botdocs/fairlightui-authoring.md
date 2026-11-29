@@ -169,6 +169,22 @@ If the albedo you want is over the ceiling, the element almost certainly
 wants to glow. That is not a workaround: a saturated cyan indicator is not
 paint.
 
+**Paint from `#e2` to `#f3` is softened on the way out.** The ceiling is what
+a surface may reflect; the SDR tone curve is the identity only below its knee,
+0.76 linear, which is `#e2`. A colour whose brightest channel is above that
+passes the ceiling but goes through the curve's shoulder: that channel is
+compressed toward diffuse white, which itself lands at 0.88, and the others
+are pulled toward it. So a flat, specular-free patch renders:
+
+| authored | `#e0e0e0` | `#e8e8e8` | `#f0f0f0` | `#f3f3f3` | `#f33535` | `#35daf3` |
+| --- | --- | --- | --- | --- | --- | --- |
+| rendered | `#e0e0e0` | `#e7e7e7` | `#ececec` | `#ededed` | `#ed3838` | `#38d5ed` |
+
+This is the room the curve keeps above white paint for a glow, not an error,
+and nothing reports it. Where a colour has to arrive exactly, as on a swatch
+being matched, keep every channel at `#e2` or below. The knee is
+`START_COMPRESSION` in `fairlightui-core`'s `output.rs`.
+
 **There is no floor.** `{ albedo = #000000 }` is piano black, and renders as
 black. For reference, in sRGB:
 
