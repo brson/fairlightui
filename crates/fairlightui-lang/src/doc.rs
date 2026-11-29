@@ -80,7 +80,7 @@ struct Module {
     uses: Vec<(String, usize)>,
     /// Each model slot's initial value, which is an instance's own slot's
     /// value until something writes it, and which way it flows.
-    defaults: Vec<(String, Value, ast::Flow)>,
+    defaults: Vec<(String, Value, ast::Flow, Option<crate::check::Ty>)>,
     /// The `lighting`, `palette` and `theme` blocks as each scheme sees them,
     /// by `Scheme::index`.
     views: [ast::Blocks; 2],
@@ -537,14 +537,14 @@ impl Document {
         // slot holds until it is written.
         for mi in 0..self.modules.len() {
             let mut defaults = Vec::new();
-            for (name, init, _, flow) in &self.modules[mi].ast.model {
+            for (name, init, _, flow, ty) in &self.modules[mi].ast.model {
                 let v = eval(init, &env).map_err(|d| self.render(mi, &d))?;
-                defaults.push((name.clone(), v, *flow));
+                defaults.push((name.clone(), v, *flow, ty.as_ref().map(crate::check::declared)));
             }
             self.modules[mi].defaults = defaults;
         }
-        for (name, v, _) in self.modules[0].defaults.clone() {
-            self.model.store(&name, v);
+        for (name, v, _, ty) in self.modules[0].defaults.clone() {
+            self.model.declare(&name, v, ty);
         }
 
         // The roles are the same in every scheme, which `prelude_values`
@@ -672,7 +672,7 @@ impl Document {
         // Props after the palette, so a default may name a finish, and before
         // the `let`s, which may build on them. What the caller gave is used
         // as given, and its default is not evaluated.
-        for (name, e, _) in &ast.props {
+        for (name, e, ..) in &ast.props {
             let v = match given.iter().find(|(k, _)| k == name) {
                 Some((_, v)) => v.clone(),
                 None => eval(e, env)?,
@@ -1513,7 +1513,7 @@ impl Document {
         let slots: Vec<Slot> = comp
             .defaults
             .iter()
-            .map(|(name, default, flow)| {
+            .map(|(name, default, flow, ty)| {
                 let (stored, index) = match passed.iter().find(|(k, ..)| k == name) {
                     Some((_, s, i)) => (s.clone(), *i),
                     None => {
@@ -1524,7 +1524,7 @@ impl Document {
                         (stored, None)
                     }
                 };
-                Slot { name: name.clone(), stored, index, default: default.clone(), flow: *flow }
+                Slot { name: name.clone(), stored, index, default: default.clone(), flow: *flow, ty: ty.clone() }
             })
             .collect();
         if segment.is_some() {
@@ -2062,7 +2062,7 @@ fn add_module(
     // A prop with a placement name would be read two ways at every instance:
     // as the argument the component asked for, and as where its caller put
     // it. Placement is the caller's, and needs no declaring.
-    if let Some((name, _, span)) = modules[here].ast.props.iter().find(|(n, ..)| schema::places(n)) {
+    if let Some((name, _, span, _)) = modules[here].ast.props.iter().find(|(n, ..)| schema::places(n)) {
         return Err(fail(Diag::new(*span, format!("`{name}` is placement, which a caller gives any instance"))
             .note("the component's root says its own size and the caller's replaces it; read nothing back, and declare no prop for it")));
     }
@@ -2153,10 +2153,10 @@ fn not_definitions(ast: &ast::Document) -> Option<(&'static str, Span)> {
     if let Some(s) = &ast.scene {
         return Some(("`scene`", s.span));
     }
-    if let Some((_, _, span, _)) = ast.model.first() {
+    if let Some((_, _, span, ..)) = ast.model.first() {
         return Some(("`model`", *span));
     }
-    if let Some((_, _, span)) = ast.props.first() {
+    if let Some((_, _, span, _)) = ast.props.first() {
         return Some(("`props`", *span));
     }
     if let Some(c) = ast.locals.iter().find(|c| c.kind == ast::LocalKind::Component) {
@@ -2284,6 +2284,15 @@ impl<'m> Scope<'m> {
         let s = self.declared(name);
         if s.flow == ast::Flow::In {
             panic!("`{name}` is an input of `{}`, so its controller may not write it", self.path());
+        }
+        if let Some(t) = &s.ty {
+            assert!(
+                crate::check::conforms(&v, t),
+                "`{}`'s `{name}` is declared {}, and its controller wrote {}",
+                self.path(),
+                t.describe(),
+                v.described()
+            );
         }
         s.write(self.model, v);
         self.wrote.push(s.key());

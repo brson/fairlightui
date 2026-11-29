@@ -17,11 +17,12 @@ pub struct Document {
     pub materials: Vec<(String, Vec<Prop>, Span)>,
     /// The state the document owns, with its initial value. Used as a
     /// component, these are the slots a caller may bind, and which way each
-    /// carries state.
-    pub model: Vec<(String, Expr, Span, Flow)>,
+    /// carries state. Each may say its type.
+    pub model: Vec<(String, Expr, Span, Flow, Option<TypeExpr>)>,
     /// The values a caller may pass when this is used as a component, with
-    /// what they are when it is not. Each is a `let` the caller may override.
-    pub props: Vec<(String, Expr, Span)>,
+    /// what they are when it is not. Each is a `let` the caller may override,
+    /// and may say its type.
+    pub props: Vec<(String, Expr, Span, Option<TypeExpr>)>,
     /// The components this document uses.
     pub uses: Vec<Use>,
     /// The components and definitions written inside it, in order, since
@@ -127,6 +128,34 @@ pub struct Prop {
     pub name_span: Span,
     /// `in` or `out` before the name, which only a `model` slot may say.
     pub flow: Option<(Flow, Span)>,
+    /// `name: type = value`, which only a model slot or a prop may say.
+    pub ty: Option<TypeExpr>,
+}
+
+/// A type written on a binding: `items: [{ name: str, char: str }] = []`.
+///
+/// What it may say is what the check pass can: a string, a flag, a colour, a
+/// finish, a range, a number in a unit, a list, a record, and one of several,
+/// which with words is a set of settings: `align: start | center | end`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeExpr {
+    pub kind: TypeKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeKind {
+    /// `str`, `bool`, `colour`, `finish`, `range`, `number`, or a unit,
+    /// `px`; or, being none of those, a word: `center`.
+    Name(String),
+    /// `"left"`: a string of this text.
+    Lit(String),
+    /// `[T]`.
+    List(Box<TypeExpr>),
+    /// `{ name: T, … }`: a record with at least these fields.
+    Record(Vec<(String, TypeExpr)>),
+    /// `T | U`.
+    Either(Vec<TypeExpr>),
 }
 
 /// Which way a component's model slot carries state between the instance and

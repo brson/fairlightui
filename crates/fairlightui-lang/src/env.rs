@@ -11,6 +11,7 @@ use fairlightui_core::texture::SEED_MASK;
 use fairlightui_core::text::Str;
 
 use crate::ast::{Expr, ExprKind};
+use crate::check::{Ty, conforms};
 use crate::diag::{Diag, Span};
 use crate::unit::Unit;
 use crate::value::{Value, format_num};
@@ -22,6 +23,9 @@ use crate::value::{Value, format_num};
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     slots: Vec<(String, Value)>,
+    /// The type written on each slot that says one, which every write is
+    /// held to.
+    types: Vec<(String, Ty)>,
 }
 
 impl Model {
@@ -38,7 +42,14 @@ impl Model {
     /// Panics on a name it does not have, as `Scope::set` does: a host
     /// writing a slot the document never declared is a misspelling, and
     /// adding it would draw nothing and say nothing.
+    ///
+    /// Panics, too, on a value not of the type the slot's declaration says:
+    /// the document was checked against that type, and a host writing
+    /// another is a bug in the host.
     pub fn set(&mut self, name: &str, v: Value) {
+        if let Some((_, t)) = self.types.iter().find(|(k, _)| k == name) {
+            assert!(conforms(&v, t), "`{name}` is declared {}, and this is {}", t.describe(), v.described());
+        }
         match self.slots.iter_mut().find(|(k, _)| k == name) {
             Some(slot) => slot.1 = v,
             None => {
@@ -58,13 +69,26 @@ impl Model {
         }
     }
 
+    /// A document's own slot, with the type written on it, if any.
+    pub(crate) fn declare(&mut self, name: &str, v: Value, ty: Option<Ty>) {
+        self.store(name, v);
+        self.types.retain(|(k, _)| k != name);
+        if let Some(t) = ty {
+            self.types.push((name.to_string(), t));
+        }
+    }
+
     /// Take the value of every slot `old` has that this model also has.
     ///
     /// What a host keeps across a reload, so a save leaves the faders where
-    /// they were; a slot only one of them has is left as it is.
+    /// they were; a slot only one of them has is left as it is, and so is one
+    /// whose declared type the edit changed to one the old value is not of.
     pub fn carry(&mut self, old: &Model) {
         for (k, v) in &old.slots {
-            if let Some(slot) = self.slots.iter_mut().find(|(n, _)| n == k) {
+            let fits = self.types.iter().find(|(n, _)| n == k).is_none_or(|(_, t)| conforms(v, t));
+            if let Some(slot) = self.slots.iter_mut().find(|(n, _)| n == k)
+                && fits
+            {
                 slot.1 = v.clone();
             }
         }
@@ -199,6 +223,8 @@ pub struct Slot {
     /// What it reads as before anything has written it.
     pub default: Value,
     pub flow: crate::ast::Flow,
+    /// The type written on it, which a controller's writes are held to.
+    pub ty: Option<Ty>,
 }
 
 impl Slot {

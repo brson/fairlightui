@@ -189,6 +189,7 @@ which kind:
 | `for … { … }`, `if … { … }` | a repeat, a branch |
 | `children` | where a component puts its caller's body (§9) |
 | `in name = v`, `out name = v` | a model slot's direction, inside `model` only (§9) |
+| `name: type = v` | a model slot's or a prop's type, where its value cannot say it: `items: [{ name: str }] = []` |
 
 Members are separated by a newline, a `;` or a `,`, at every level and inside
 every kind of brace. Nothing is separated by adjacency, so

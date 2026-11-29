@@ -1265,3 +1265,47 @@ fn a_record_argument_has_the_fields_of_its_default() {
     ]);
     open(&main);
 }
+
+/// A prop that says which words it takes is held to them by every caller,
+/// and is not generic, even where every use of it would allow it.
+#[test]
+fn a_typed_prop_holds_its_callers_to_its_words() {
+    let bar = "props { align: start | center | end = center }\nscene { size = (40px, 20px); row { align = align } }\n";
+    let main = |align: &str| format!("use \"bar.fui\" as bar\nscene {{ size = (100px, 100px); bar {{ align = {align} }} }}\n");
+    let said = |align: &str| {
+        let (_dir, main) = files(&[("main.fui", main(align).as_str()), ("bar.fui", bar)]);
+        Document::open_complete(&main).err().unwrap_or_default()
+    };
+    assert_eq!(said("end"), "");
+    let typo = said("cneter");
+    assert!(typo.contains("`bar`'s `align` is one of `start`, `center`, `end`, and this is `cneter`"), "{typo}");
+    // Untyped, a word prop could be any word, and a complete check says so
+    // where the component uses it as a setting.
+    let (_dir, main) = files(&[("main.fui", main("end").as_str()), ("bar.fui", &bar.replace("align: start | center | end = center", "align = center"))]);
+    let e = Document::open_complete(&main).err().expect("refused");
+    assert!(e.contains("`align` is one of its settings, and this could be any word"), "{e}");
+
+    // A typed toggle's value is its type, not generic.
+    let typed = TOGGLE.replace("value = true;", "value: bool = true;");
+    let said = self::said(&using("x = 0", "toggle { id = tg; slot = model.x; value = true }"), &typed);
+    assert!(said.contains("`toggle`'s `slot` holds true or false, and this slot holds a bare number"), "{said}");
+}
+
+/// A controller writing a typed slot is held to its type.
+#[test]
+#[should_panic(expected = "`c`'s `n` is declared a bare number, and its controller wrote a string")]
+fn a_controller_writes_a_typed_slot_its_type() {
+    struct Wrong;
+    impl Controller for Wrong {
+        fn start(&mut self, scope: &mut Scope<'_>) {
+            scope.set("n", Value::Str("one".into()));
+        }
+    }
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"c.fui\" as c\nscene { size = (100px, 100px); c { id = c } }\n"),
+        ("c.fui", "model { n: number = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
+    ]);
+    let mut h = Hosted::new(open(&main));
+    h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Wrong));
+    frame_texts(&mut h);
+}

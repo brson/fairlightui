@@ -57,6 +57,9 @@ pub enum Ty {
     /// A bare name that resolved to nothing, carried so the position it lands
     /// in can say whether it is a word.
     Ident(String),
+    /// Some word, which one not known: what a prop or slot whose default is
+    /// a word holds, since a caller may give it another.
+    Word,
     /// `bevel(2px)`, `vertical(own)`, `linear(90deg)`.
     Tagged(String, Vec<Ty>),
     /// A string whose text is known, which is what lets `model[p.slot]`
@@ -82,7 +85,7 @@ impl Ty {
         Ty::Num(UnitOf::Known(u))
     }
 
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Ty::Num(UnitOf::Known(Unit::None)) => "a bare number".into(),
             Ty::Num(UnitOf::Known(u)) => format!("a number in {}", u.as_str()),
@@ -100,6 +103,7 @@ impl Ty {
             Ty::List(_) => "a list".into(),
             Ty::Record(_) => "a record".into(),
             Ty::Ident(n) => format!("`{n}`"),
+            Ty::Word => "a word".into(),
             Ty::Tagged(n, _) => format!("`{n}(…)`"),
             Ty::Unknown => "something this pass cannot work out".into(),
         }
@@ -119,7 +123,7 @@ impl Ty {
             Ty::Range => "a range",
             Ty::List(_) => "a list",
             Ty::Record(_) => "a record",
-            Ty::Ident(_) => "a name",
+            Ty::Ident(_) | Ty::Word => "a name",
             Ty::Tagged(..) => "a call",
             Ty::Unknown => "something this pass cannot work out",
         }
@@ -153,10 +157,13 @@ impl Ty {
         }
     }
 
-    /// The same, forgetting which text a string has.
+    /// The same, forgetting which text a string has and which word a word
+    /// is: what a binding that may change holds, typed by what it starts as.
     fn widened(&self) -> Ty {
         match self {
             t if t.is_text() => Ty::Str,
+            Ty::Ident(_) => Ty::Word,
+            Ty::Either(ts) if ts.iter().all(|t| matches!(t, Ty::Ident(_))) => Ty::Word,
             Ty::List(t) => Ty::List(Box::new(t.widened())),
             Ty::Record(fs) => Ty::Record(fs.iter().map(|(k, t)| (k.clone(), t.widened())).collect()),
             t => t.clone(),
@@ -465,6 +472,7 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 Ty::List(t) => *t,
                 // A bare name subscripted is an id: `cfg[i]`.
                 Ty::Ident(n) => Ty::Ident(n),
+                Ty::Word => Ty::Word,
                 Ty::Unknown | Ty::Either(_) => Ty::Unknown,
                 other => refused(scope, out, Diag::new(e.span, format!("cannot index {}", other.kind())).about(other.describe())),
             }
@@ -931,6 +939,13 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             let ty = synth(scope, e, out);
             if let Err(d) = satisfies(want, &ty, &format!("`{name}`"), e.span) {
                 out.push(d);
+            } else if scope.complete && matches!(want, Want::OneOf(_)) && ty.members().contains(&Ty::Word) {
+                out.push(
+                    Diag::new(e.span, format!("`{name}` is one of its settings, and this could be any word"))
+                        .about("a word")
+                        .note("a prop or slot typed by its default holds whichever word it is given")
+                        .help("say which words in its type: `align: start | center | end = center`"),
+                );
             }
         }
     }
@@ -1047,6 +1062,25 @@ fn is_edges(fields: &[(String, Ty)]) -> bool {
 pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), Diag> {
     if matches!(ty, Ty::Unknown) {
         return Ok(());
+    }
+    // Some word is any of them, so only a position that takes no word at all
+    // refuses it; a complete check asks which, in `check`.
+    if *ty == Ty::Word {
+        return match want {
+            Want::OneOf(_)
+            | Want::Ident
+            | Want::Material
+            | Want::Profile
+            | Want::Travel
+            | Want::Grain
+            | Want::Motion
+            | Want::Dim
+            | Want::Pair
+            | Want::Edge
+            | Want::Slot
+            | Want::Payload => Ok(()),
+            _ => Err(Diag::new(span, format!("{subject} takes no word, and this is one")).about("a word")),
+        };
     }
     // One of several is each of them where it lands.
     if let Ty::Either(ts) = ty {
@@ -1196,15 +1230,13 @@ pub fn document(
     // which is what makes everything downstream of `model.x` decidable.
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
-    for (name, init, ..) in &ast.model {
+    for (name, init, _, _, ty) in &ast.model {
         let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
-        // What a slot holds changes, so the text of the string it starts
-        // as says nothing of the string it holds.
-        let t = synth(&scope, init, &mut out).widened();
+        let t = binding_type(&scope, name, init, ty.as_ref(), &mut out);
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
-        ast.model.iter().filter(|(.., f)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
+        ast.model.iter().filter(|(_, _, _, f, _)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
     let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
     // The prelude's palette is beneath every file's own names.
@@ -1257,11 +1289,11 @@ pub fn document(
             }
         }
     }
-    // A prop is a `let` its caller may override, typed by its default, less
-    // the text of a string, which a caller may give otherwise.
-    for (name, e, _) in &ast.props {
+    // A prop is a `let` its caller may override, typed by what is written on
+    // it or by its default.
+    for (name, e, _, ty) in &ast.props {
         unbound_yet(&scope, e, &later, &mut out);
-        let t = synth(&scope, e, &mut out).widened();
+        let t = binding_type(&scope, name, e, ty.as_ref(), &mut out);
         scope.push(name, t);
     }
     for (name, e) in &ast.lets {
@@ -1345,14 +1377,122 @@ pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) ->
     Ty::Record(fields)
 }
 
+/// The type written on a binding. A type names no binding, so this needs no
+/// scope.
+pub fn declared(t: &ast::TypeExpr) -> Ty {
+    match &t.kind {
+        ast::TypeKind::Name(n) => match n.as_str() {
+            "str" => Ty::Str,
+            "bool" => Ty::Bool,
+            "colour" => Ty::Colour,
+            "finish" => Ty::Finish,
+            "range" => Ty::Range,
+            "number" => Ty::num(Unit::None),
+            n => match Unit::from_suffix(n) {
+                Some(u) => Ty::num(u),
+                None => Ty::Ident(n.to_string()),
+            },
+        },
+        ast::TypeKind::Lit(text) => Ty::Lit(text.clone()),
+        ast::TypeKind::List(each) => Ty::List(Box::new(declared(each))),
+        ast::TypeKind::Record(fs) => Ty::Record(fs.iter().map(|(k, t)| (k.clone(), declared(t))).collect()),
+        ast::TypeKind::Either(ts) => {
+            let mut all: Vec<Ty> = Vec::new();
+            for t in ts.iter().flat_map(|t| declared(t).members()) {
+                if !all.contains(&t) {
+                    all.push(t);
+                }
+            }
+            match all.len() {
+                1 => all.pop().expect("one"),
+                _ => Ty::Either(all),
+            }
+        }
+    }
+}
+
+/// Whether a value is of a type, for holding a host's or a controller's
+/// writes to a declared slot.
+pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
+    use crate::value::Value;
+    match (v, t) {
+        (_, Ty::Unknown) => true,
+        (_, Ty::Either(ts)) => ts.iter().any(|t| conforms(v, t)),
+        (Value::Num(_, u), Ty::Num(UnitOf::Known(w))) => u.same_quantity(*w),
+        (Value::Num(..), Ty::Num(UnitOf::Unknown)) => true,
+        (Value::Str(_), Ty::Str) => true,
+        (Value::Str(s), Ty::Lit(text)) => s.as_str() == text,
+        (Value::Bool(_), Ty::Bool) => true,
+        (Value::Colour(_), Ty::Colour) => true,
+        (Value::Finish(_) | Value::Record(_), Ty::Finish) => true,
+        (Value::Range(..), Ty::Range) => true,
+        (Value::List(xs), Ty::List(each)) => xs.iter().all(|x| conforms(x, each)),
+        (Value::Record(fs), Ty::Record(wanted)) => wanted
+            .iter()
+            .all(|(k, t)| fs.iter().find(|(j, _)| j == k).is_some_and(|(_, x)| conforms(x, t))),
+        (Value::Name(n), Ty::Ident(m)) => **n == **m,
+        (Value::Name(_), Ty::Word) => true,
+        (Value::Call(f, _), Ty::Tagged(g, _)) => **f == **g,
+        _ => false,
+    }
+}
+
+/// The type of a binding: what is written on it, against which its value is
+/// checked, or else its value's, forgetting the text of a string and which
+/// word a word is, since what the binding holds may change.
+fn binding_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: Option<&ast::TypeExpr>, out: &mut Vec<Diag>) -> Ty {
+    match ty {
+        Some(t) => {
+            let want = declared(t);
+            against(scope, value, &want, name, out);
+            want
+        }
+        None => synth(scope, value, out).widened(),
+    }
+}
+
+/// A value against the type written on its binding, element by element and
+/// field by field, so that `[]` is a list of what the type says.
+fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Diag>) {
+    match (&e.kind, want) {
+        (ExprKind::List(xs), Ty::List(each)) => xs.iter().for_each(|x| against(scope, x, each, name, out)),
+        (ExprKind::Record(fs), Ty::Record(wanted)) => {
+            for (k, t) in wanted {
+                match fs.iter().find(|(j, _)| j == k) {
+                    Some((_, x)) => against(scope, x, t, name, out),
+                    None => out.push(
+                        Diag::new(e.span, format!("`{name}`'s type has a field `{k}`, and this record has none"))
+                            .about("a record without it"),
+                    ),
+                }
+            }
+            for (_, x) in fs.iter().filter(|(j, _)| !wanted.iter().any(|(k, _)| k == j)) {
+                synth(scope, x, out);
+            }
+        }
+        _ => {
+            let got = synth(scope, e, out);
+            if !fits(&got, want) {
+                out.push(
+                    Diag::new(e.span, format!("`{name}` is {}, as its type says, and this is {}", want.describe(), got.describe()))
+                        .about(got.describe()),
+                );
+            }
+        }
+    }
+}
+
 /// What a component takes, typed as `document` types it in its own scope.
 ///
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
     let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
-    let slots: Vec<(String, Ty)> =
-        ast.model.iter().map(|(name, init, ..)| (name.clone(), synth(&unbound, init, &mut quiet).widened())).collect();
+    let slots: Vec<(String, Ty)> = ast
+        .model
+        .iter()
+        .map(|(name, init, _, _, ty)| (name.clone(), binding_type(&unbound, name, init, ty.as_ref(), &mut quiet)))
+        .collect();
     let mut props = Vec::new();
     {
         let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
@@ -1365,8 +1505,8 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
         for (name, _) in std::iter::once(&ast.shared).chain(&ast.schemes).flat_map(|b| &b.palette) {
             scope.push(name, Ty::Finish);
         }
-        for (name, e, _) in &ast.props {
-            let t = synth(&scope, e, &mut quiet).widened();
+        for (name, e, _, ty) in &ast.props {
+            let t = binding_type(&scope, name, e, ty.as_ref(), &mut quiet);
             scope.push(name, t.clone());
             props.push((name.clone(), t));
         }
@@ -1399,9 +1539,17 @@ fn generics(ast: &ast::Document) -> Vec<Vec<Param>> {
         concrete: Vec::new(),
     };
     u.parent = (0..u.params.len()).collect();
-    u.concrete = vec![false; u.params.len()];
+    // A parameter whose type is written is that type.
+    u.concrete = u
+        .params
+        .iter()
+        .map(|p| match *p {
+            Param::Prop(i) => ast.props[i].3.is_some(),
+            Param::Slot(i) => ast.model[i].4.is_some(),
+        })
+        .collect();
 
-    for (_, e, _) in &ast.props {
+    for (_, e, ..) in &ast.props {
         u.expr(e);
     }
     for (_, e, ..) in &ast.model {
@@ -1579,14 +1727,19 @@ impl Uses<'_> {
 /// the default has, each of a type that fits; a finish has the fields a
 /// finish answers to.
 fn fits(got: &Ty, declared: &Ty) -> bool {
-    let (got, declared) = (&got.widened(), &declared.widened());
     match (got, declared) {
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
         (Ty::Either(ts), _) => ts.iter().all(|t| fits(t, declared)),
         (_, Ty::Either(ts)) => ts.iter().any(|t| fits(got, t)),
         (Ty::Num(UnitOf::Known(a)), Ty::Num(UnitOf::Known(b))) => a.same_quantity(*b),
         (Ty::Num(_), Ty::Num(_)) => true,
-        (Ty::Ident(_), Ty::Ident(_)) | (Ty::Tagged(..), Ty::Tagged(..)) => true,
+        // A string of unknown text is not one of a set of texts, and some
+        // word is not one of a set of words.
+        (Ty::Str | Ty::Lit(_), Ty::Str) => true,
+        (Ty::Lit(a), Ty::Lit(b)) => a == b,
+        (Ty::Ident(a), Ty::Ident(b)) => a == b,
+        (Ty::Ident(_) | Ty::Word, Ty::Word) => true,
+        (Ty::Tagged(..), Ty::Tagged(..)) => true,
         (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
         (Ty::Finish, Ty::Record(fs)) => fs.iter().all(|(k, _)| k == "albedo" || k == "emission"),
         (Ty::Record(a), Ty::Record(b)) => {
@@ -1727,7 +1880,8 @@ fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, out: &mut Vec<Di
     } else {
         for p in payloads {
             let written = synth(scope, &p.value, &mut quiet);
-            if !(fits(&written, &held) && fits(&held, &written)) {
+            let (written, held) = (&written.widened(), &held.widened());
+            if !(fits(written, held) && fits(held, written)) {
                 out.push(
                     Diag::new(p.value.span, format!(
                         "this control writes its `{}` into its slot, so the two hold one type, and here the slot holds {} and `{}` is {}",
@@ -1790,7 +1944,7 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
                             .note("a model slot is typed by its initial value"),
                         );
                     }
-                    let flow = ast.model.iter().find(|(n, ..)| *n == p.name).map(|(.., f)| *f);
+                    let flow = ast.model.iter().find(|(n, ..)| *n == p.name).map(|(_, _, _, f, _)| *f);
                     if flow.is_some_and(ast::Flow::writes) {
                         let why = format!("`{}`'s `{}` writes it", e.name, p.name);
                         writes_input(scope, &p.value, &why, out);
@@ -1835,7 +1989,8 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
             .collect();
         let Some((first, ty, first_span)) = at.iter().find(|(_, t, _)| *t != Ty::Unknown) else { continue };
         for (p, t, span) in &at {
-            if p == first || fits(t, ty) && fits(ty, t) {
+            let (wt, wty) = (t.widened(), ty.widened());
+            if p == first || fits(&wt, &wty) && fits(&wty, &wt) {
                 continue;
             }
             // Said at whichever of the two was passed here, the later first.

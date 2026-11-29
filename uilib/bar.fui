@@ -15,7 +15,7 @@
 
 props {
   gap = 5px
-  align = center
+  align: stretch | start | center | end = center
 }
 
 scene {

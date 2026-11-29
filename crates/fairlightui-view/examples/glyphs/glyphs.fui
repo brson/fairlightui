@@ -61,7 +61,7 @@ model {
   page = 0
   first = 0
   on_page = 0
-  items = []
+  items: [{ name: str, char: str, label: str }] = []
   picked_name = "audio-waveform"
   picked_char = ""
   picked_label = "audio-waveform"

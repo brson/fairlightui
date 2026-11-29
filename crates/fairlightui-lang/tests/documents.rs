@@ -3099,3 +3099,83 @@ fn a_complete_check_says_nothing_about_the_checked_in_documents() {
         doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
+
+/// A model slot or a prop may say its type, which its value is checked
+/// against and which the document is checked with: what an empty list a
+/// host fills needs, since it says nothing of what it holds.
+#[test]
+fn a_slot_says_its_type() {
+    let doc = |items: &str, use_: &str| {
+        format!("model {{ {items} }}\nscene {{ size = (40px, 40px); for it in model.items {{ text {{ content = {use_} }} }} }}")
+    };
+    let typed = "items: [{ name: str, char: str }] = []";
+    assert_eq!(completely(&doc(typed, "it.name")), "");
+    // Typed, a misspelt field is found with nothing in the list.
+    let said = strictly(&doc(typed, "it.nmae"));
+    assert!(said.contains("no field `nmae` here"), "{said}");
+    // Untyped, a complete check asks.
+    assert!(completely(&doc("items = []", "it.name")).contains("an empty list holds nothing"));
+
+    // What it starts as is held to it, element by element.
+    for (slot, says) in [
+        ("x: px = 5", "`x` is a number in px, as its type says, and this is a bare number"),
+        ("items: [{ name: str }] = [{ name = 5 }]", "`items` is a string, as its type says, and this is a bare number"),
+        ("items: [{ name: str }] = [{ char = \"a\" }]", "`items`'s type has a field `name`, and this record has none"),
+        ("side: left | right = middle", "`side` is one of `left`, `right`, as its type says, and this is `middle`"),
+    ] {
+        let said = strictly(&format!("model {{ {slot} }}\nscene {{ size = (40px, 40px) }}"));
+        assert!(said.contains(says), "{slot}\n{said}");
+    }
+}
+
+/// The type syntax: names, units, words, strings, lists, records and
+/// alternatives, and only on a model slot or a prop.
+#[test]
+fn a_type_is_written_on_a_slot_or_a_prop() {
+    let src = r#"
+model {
+  a: number = 1
+  in b: px | pct = 4px
+  c: [str] = ["x"]
+  d: { w: px, on: bool } = { w = 1px, on = true }
+  e: "one" | "two" = "one"
+  f: colour = #ffffff
+  g: [{ k: [deg] }] = [{ k = [1deg, 2rad] }]
+}
+props { align: start | center | end = center }
+scene { size = (40px, 40px) }
+"#;
+    assert_eq!(completely(src), "");
+    for (src, says) in [
+        ("scene { size = (40px, 40px); stack { w: px = 1px } }", "a type is written on a model slot or a prop, and this is in `stack`"),
+        ("let x = { w: px = 1px }\nscene { size = (40px, 40px) }", "a type is written on a model slot or a prop, and this is a record's field"),
+        ("model { x: = 1 }\nscene { size = (40px, 40px) }", "a type is a name, a string, `[T]` or `{ name: T }`"),
+        ("model { x: [str, str] = [] }\nscene { size = (40px, 40px) }", "a list type is `[T]`"),
+        ("model { x: str }\nscene { size = (40px, 40px) }", "`x: …` is followed by its value"),
+    ] {
+        let said = strictly(src);
+        assert!(said.contains(says), "{src}\n{said}");
+    }
+}
+
+/// A host writing a slot is held to the type written on it.
+#[test]
+#[should_panic(expected = "`items` is declared a list, and this is a bare number")]
+fn a_host_writes_a_typed_slot_its_type() {
+    let mut doc = Document::parse_strict("t.fui", "model { items: [str] = [] }\nscene { size = (40px, 40px) }").unwrap();
+    doc.model.set("items", Value::List(vec![Value::Str("ok".into())].into()));
+    doc.model.set("items", Value::num(1.0));
+}
+
+/// A reload keeps a slot's value only if the slot's type still takes it.
+#[test]
+fn a_reload_keeps_what_the_new_type_takes() {
+    let old = Document::parse_strict("t.fui", "model { a = 1; b = 2 }\nscene { size = (40px, 40px) }").unwrap();
+    let mut old_model = old.model.clone();
+    old_model.set("a", Value::num(5.0));
+    old_model.set("b", Value::num(6.0));
+    let mut new = Document::parse_strict("t.fui", "model { a: number = 1; b: str = \"x\" }\nscene { size = (40px, 40px) }").unwrap();
+    new.model.carry(&old_model);
+    assert_eq!(new.model.get("a").and_then(Value::as_num), Some(5.0));
+    assert!(matches!(new.model.get("b"), Some(Value::Str(s)) if s.as_str() == "x"));
+}

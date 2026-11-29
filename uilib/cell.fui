@@ -19,8 +19,8 @@ props {
   across = false
   pad = 8px
   gap = 6px
-  align = stretch
-  justify = start
+  align: stretch | start | center | end = stretch
+  justify: start | center | end | space_between = start
 }
 
 scene {

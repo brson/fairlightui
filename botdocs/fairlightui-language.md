@@ -125,12 +125,17 @@ component := 'component' IDENT '{' (top sep)* '}'
 defs      := 'defs' IDENT '{' (top sep)* '}'
 let       := 'let' IDENT '=' expr
 member    := prop | flag | element | let | for | if | 'children'
-prop      := ('in' | 'out')? IDENT '=' expr     // `in` and `out` only inside `model`
+prop      := ('in' | 'out')? IDENT (':' type)? '=' expr
+                                                // `in` and `out` only inside `model`,
+                                                // a type only inside `model` or `props`
 flag      := IDENT                              // the same as `IDENT = true`
 element   := IDENT '{' (member sep)* '}'
 for       := 'for' pattern 'in' expr ('key' expr)? '{' (member sep)* '}'
 if        := 'if' expr '{' (member sep)* '}' ('else' ('{' (member sep)* '}' | if))?
 pattern   := IDENT | '(' IDENT ',' IDENT ')'
+
+type      := tatom ('|' tatom)*
+tatom     := IDENT | STRING | '[' type ']' | '{' (IDENT ':' type sep)* '}'
 
 expr      := range
 range     := binary ('..' binary)?
@@ -941,7 +946,7 @@ built, embedded in it.
 ### `model`
 
 The state the document owns, with its initial values; each slot's type comes
-from its value. Initial values are evaluated once, before anything else is in
+from its value, unless it says one, below. Initial values are evaluated once, before anything else is in
 scope, so they are literals or arithmetic on them -- `fill(0, 100)` -- never a
 read of the palette or a `let`.
 
@@ -955,6 +960,37 @@ model {
 
 scene { size = (100px, 60px) }
 ```
+
+**A slot may say its type**, `name: type = value`, where its value cannot:
+
+```fui
+model {
+  items: [{ name: str, char: str }] = []
+  align: start | center | end = center
+  in level: db = -12db
+}
+```
+
+The value is checked against it element by element, so `[]` is a list of
+what the type says, and the document is checked with it: `it.nmae` over
+`model.items` is found with nothing in the list. A host's `Model::set` and a
+controller's `Scope::set` panic on a value not of it, since the document was
+checked against that type and a host writing another is a bug in the host;
+a reload keeps a slot's value only if its new type still takes it.
+
+| type | what it is |
+| --- | --- |
+| `str`, `bool`, `colour`, `finish`, `range` | those kinds |
+| `number` | a bare number |
+| `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
+| any other name | that word: `center` |
+| `"left"` | a string of that text |
+| `[T]` | a list of `T` |
+| `{ name: T, … }` | a record with at least those fields |
+| `T \| U` | either: `start \| center \| end` is a setting's words |
+
+A slot needs a type only where its value does not say one: an empty list, or
+a word or string that is one of a set. A complete check asks for one there.
 
 A document with a `model` is self-contained: the viewer loads it and gestures
 work with no Rust. One without is a picture, still laid out and hit-tested.
@@ -1160,8 +1196,10 @@ place: passed one -- `slot = model.fresh`, `slot = model[p.slot]`,
 passed one, it is the instance's own, starting at its default. A model slot is
 never passed a plain value.
 
-**An argument is typed by its parameter's default.** A prop's type is its
-default's, a slot's its initial value's, and an argument is held to it: a
+**An argument is typed by its parameter's type**: what is written on it,
+`align: start | center | end = center`, as on a model slot, or else its
+default's, a slot's its initial value's, less the text of a string and which
+word a word is, since a caller may give another. An argument is held to it: a
 number of the same quantity, a record with at least the default's fields,
 and so on. The component's body was checked against that type, so this is
 what makes the check sound across the boundary.
@@ -1175,7 +1213,8 @@ The first two say the parameters involved hold one type, so each instance is
 held to giving them one: `uilib/switch.fui` takes a bool slot and a bool
 `value` as readily as a number and a number, and refuses a number and a
 bool. A parameter not passed counts at its default's type. Any other use
-makes it, and every parameter it was grouped with, concrete.
+makes it, and every parameter it was grouped with, concrete, as does writing
+its type.
 
 | an instance takes | |
 | --- | --- |
@@ -1559,11 +1598,13 @@ it reports every expression it cannot type, where it first becomes
 undecided and not again at what is built on it, and every union of types
 used where only one will do. What it cannot type: an `if` whose arms differ,
 a list whose elements do, a number whose unit depends on its arguments, a
-slot named by a computed string among slots of different types, and an empty
-list, which says nothing of what it holds. A document that loads completely
-and draws a frame is wrong, if at all, only in ways no type says: an index
-past the end, a duplicate `key`, a controller writing a slot a value of
-another type.
+slot named by a computed string among slots of different types, an empty
+list, which says nothing of what it holds, and a word a prop or slot is typed
+by its default as, landing where a setting is wanted, since a caller may give
+any word. The last two are what a binding's type is for. A document that
+loads completely and draws a frame is wrong, if at all, only in ways no type
+says: an index past the end, a duplicate `key`, a controller writing a slot
+with no type written on it a value of another type.
 
 ### What a mistake costs
 

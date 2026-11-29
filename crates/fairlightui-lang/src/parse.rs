@@ -38,7 +38,7 @@ use bct::text::Text;
 use bct::{source_map, split};
 use salsa::Database as Db;
 
-use crate::ast::{Blocks, Document, Element, Expr, ExprKind, Flow, Item, Prop, Scene, Scheme};
+use crate::ast::{Blocks, Document, Element, Expr, ExprKind, Flow, Item, Prop, Scene, Scheme, TypeExpr, TypeKind};
 use crate::diag::{Diag, Span};
 use crate::unit::Unit;
 
@@ -179,14 +179,26 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
             let flow = if name == "in" { Flow::In } else { Flow::Out };
             let bad = || Diag::new(span, format!("`{name}` marks a model slot: `{name} slot = value`"));
             let (slot, slot_span) = s.name().ok_or_else(bad)?;
+            let ty = if s.eat(Sigil::Colon) { Some(type_expr(&mut s)?) } else { None };
             s.want(Sigil::Equals, &format!("`{name} {slot}` is followed by its initial value: `{name} {slot} = …`"))?;
             let value = expr(&mut s)?;
             s.expect_end(&format!("`{name} {slot} = …`"))?;
-            return Ok(Member::Prop(Prop { name: slot, value, name_span: slot_span, flow: Some((flow, name_span)) }));
+            return Ok(Member::Prop(Prop { name: slot, value, name_span: slot_span, flow: Some((flow, name_span)), ty }));
         }
         "if" => return if_member(&mut s, span),
         _ => {}
     }
+
+    // `name: type = value`, which a model slot or a prop may say.
+    let ty = if s.eat(Sigil::Colon) {
+        let ty = type_expr(&mut s)?;
+        if !s.at(Sigil::Equals) {
+            return Err(Diag::new(s.here(), format!("`{name}: …` is followed by its value: `{name}: type = value`")));
+        }
+        Some(ty)
+    } else {
+        None
+    };
 
     // `name = value`
     if s.eat(Sigil::Equals) {
@@ -196,7 +208,7 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
         s.expect_end(&format!("`{name} = …`")).map_err(|d| {
             d.note("a newline, a `;` or a `,` separates one member from the next")
         })?;
-        return Ok(Member::Prop(Prop { name, value, name_span, flow: None }));
+        return Ok(Member::Prop(Prop { name, value, name_span, flow: None, ty }));
     }
 
     // `name word { … }`
@@ -218,11 +230,76 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
     // `name`
     if s.at_end() {
         let value = Expr::new(ExprKind::Bool(true), name_span);
-        return Ok(Member::Prop(Prop { name, value, name_span, flow: None }));
+        return Ok(Member::Prop(Prop { name, value, name_span, flow: None, ty: None }));
     }
 
     Err(Diag::new(s.here(), format!("`{name}` is not a property, an element or a flag"))
         .note("a property is `name = value`, an element is `name { … }`, a flag is a name alone"))
+}
+
+/// A type: one or more alternatives, `T | U`.
+fn type_expr(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
+    let mut all = vec![type_atom(s)?];
+    while s.eat(Sigil::Pipe) {
+        all.push(type_atom(s)?);
+    }
+    Ok(match all.len() {
+        1 => all.pop().expect("one"),
+        _ => {
+            let span = all[0].span.to(all[all.len() - 1].span);
+            TypeExpr { kind: TypeKind::Either(all), span }
+        }
+    })
+}
+
+/// One alternative of a type: a name, a string, `[T]` or `{ name: T, … }`.
+fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
+    let span = s.here();
+    if let Some((name, span)) = s.name() {
+        return Ok(TypeExpr { kind: TypeKind::Name(name), span });
+    }
+    if let Some((raw, span)) = s.string() {
+        return match string(&raw, span)?.kind {
+            ExprKind::Str { parts, holes } if holes.is_empty() => Ok(TypeExpr { kind: TypeKind::Lit(parts.concat()), span }),
+            _ => Err(Diag::new(span, "a string in a type is one text, with nothing interpolated")),
+        };
+    }
+    let groups = |inner| -> Vec<Vec<TreeToken<'_>>> {
+        split::nonempty_groups(split::split_lines(s.db, inner))
+            .into_iter()
+            .flat_map(|line| split::split_commas(line, 1))
+            .map(|g| g.tokens)
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+    if let Some(inner) = s.branch(Sigil::BracketOpen) {
+        let mut one = groups(inner);
+        if one.len() != 1 {
+            return Err(Diag::new(span, "a list type is `[T]`, the type of every element"));
+        }
+        let toks = one.pop().expect("one");
+        let mut sub = Stream::new(s.db, toks, s.text, span);
+        let each = type_expr(&mut sub)?;
+        sub.expect_end("a list's element type")?;
+        return Ok(TypeExpr { kind: TypeKind::List(Box::new(each)), span });
+    }
+    if let Some(inner) = s.branch(Sigil::BraceOpen) {
+        let mut fields = Vec::new();
+        for toks in groups(inner) {
+            let fspan = span_of(&toks);
+            let mut sub = Stream::new(s.db, toks, s.text, fspan);
+            let bad = || Diag::new(fspan, "a record type's fields are `name: type`");
+            let (name, _) = sub.name().ok_or_else(bad)?;
+            if !sub.eat(Sigil::Colon) {
+                return Err(bad());
+            }
+            fields.push((name, type_expr(&mut sub)?));
+            sub.expect_end("a field's type")?;
+        }
+        return Ok(TypeExpr { kind: TypeKind::Record(fields), span });
+    }
+    Err(Diag::new(span, "a type is a name, a string, `[T]` or `{ name: T }`")
+        .note("`str`, `bool`, `colour`, `finish`, `range`, `number`, a unit such as `px`, or a word such as `center`"))
 }
 
 fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
@@ -310,6 +387,9 @@ fn element(name: String, span: Span, body: Vec<Member>) -> Result<Element, Diag>
                 let word = if flow == Flow::In { "in" } else { "out" };
                 return Err(Diag::new(at, format!("`{word}` marks a component's model slot, and this is in `{name}`"))
                     .note("it is written inside `model { … }`: `in fresh = 0`, `out solved = false`"));
+            }
+            Member::Prop(Prop { ty: Some(ty), .. }) if name != "model" && name != "props" => {
+                return Err(Diag::new(ty.span, format!("a type is written on a model slot or a prop, and this is in `{name}`")));
             }
             Member::Prop(p) => props.push(p),
             other => items.push(item(other)?),
@@ -408,12 +488,12 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                 "model" => {
                     for p in block_props(e)? {
                         let flow = p.flow.map(|(f, _)| f).unwrap_or(Flow::Both);
-                        doc.model.push((p.name, p.value, p.name_span, flow));
+                        doc.model.push((p.name, p.value, p.name_span, flow, p.ty));
                     }
                 }
                 "props" => {
                     for p in block_props(e)? {
-                        doc.props.push((p.name, p.value, p.name_span));
+                        doc.props.push((p.name, p.value, p.name_span, p.ty));
                     }
                 }
                 "materials" => {
@@ -430,7 +510,7 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
                         };
                         let props = fields
                             .into_iter()
-                            .map(|(name, value)| Prop { name, value, name_span: span, flow: None })
+                            .map(|(name, value)| Prop { name, value, name_span: span, flow: None, ty: None })
                             .collect();
                         doc.materials.push((p.name, props, span));
                     }
@@ -681,6 +761,9 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
         let mut fields = Vec::new();
         for m in members_of(s.db, s.text, inner)? {
             match m {
+                Member::Prop(Prop { ty: Some(ty), .. }) => {
+                    return Err(Diag::new(ty.span, "a type is written on a model slot or a prop, and this is a record's field"));
+                }
                 Member::Prop(p) => fields.push((p.name, p.value)),
                 Member::Element(e) | Member::Qualified(_, _, e) => {
                     return Err(Diag::new(e.span, format!("`{}` is a field here", e.name))
