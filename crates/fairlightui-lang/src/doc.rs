@@ -146,7 +146,8 @@ struct Said {
     carving: RefCell<Vec<(fairlightui_core::node::NodeId, Span, usize)>>,
     /// The instances that have ids.
     instances: RefCell<Vec<Seen>>,
-    /// Instance slots that were read at their default and not yet stored.
+    /// Every instance's own slots and their defaults, which an intent stores
+    /// where they are not stored yet.
     unwritten: RefCell<Vec<(String, Value)>>,
     /// Each definitions module's names as a record, by module, once the
     /// pass has evaluated it, and what evaluating it read. They may read the
@@ -363,8 +364,9 @@ pub struct Document {
     source: Rc<dyn Files>,
     /// Which of each file's schemed blocks are in force.
     scheme: Scheme,
-    /// Instance slots that were read at their default and not yet stored,
-    /// stored before the next intent is applied so it finds them.
+    /// The last frame's instances' own slots and their defaults, those
+    /// not stored yet stored before the next intent is applied so it finds
+    /// them.
     unwritten: RefCell<Vec<(String, Value)>>,
     /// The last frame's instances that have ids.
     instances: RefCell<Vec<Seen>>,
@@ -2196,10 +2198,11 @@ impl<'p> Pass<'p> {
                         (s.clone(), *i, held)
                     }
                     None => {
+                        // Said whether it is stored yet or not, which an
+                        // intent finds out, and which storing it would
+                        // otherwise make every reader of it ask again.
                         let stored = format!("{prefix}{name}");
-                        if !env.is_stored(&stored) {
-                            self.said.unwritten.borrow_mut().push((stored.clone(), default.clone()));
-                        }
+                        self.said.unwritten.borrow_mut().push((stored.clone(), default.clone()));
                         (stored, None, ty.clone())
                     }
                 };

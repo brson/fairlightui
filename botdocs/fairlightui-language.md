@@ -1600,7 +1600,10 @@ it. What a read is to an element:
   built in -- is the element's input `hop` callers up, if bound before the
   element began, and asked again there through `instance.children`;
 - the model is read as narrowly as it was asked: a slot whole, one element
-  of a list, a list's length, or whether a slot is there;
+  of a list, a list's length, or whether a slot is there; and an instance's
+  slot as the value it reads as, the stored one or else its default
+  (`Defaulted`, and the default carried in `Element` and `Shape`), since the
+  first intent stores every instance's defaults, which changes no value;
 - a name read in a scope the element cannot reach, or every name there is,
   for a suggestion, makes the frame opaque: it cannot be asked again.
 

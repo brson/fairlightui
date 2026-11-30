@@ -34,14 +34,19 @@ Besides elements and literal values it writes:
   writing its choice, a toggle, a counter with an `alt_value`, or a cell of
   a list slot stepped round three states, `bind = model.sN[j]`; with
   `pressed` and `hovered` in its elevation and border
-- up to three components in the file, above the scene, once a document has
+- one to four components in the file, above the scene, once a document has
   20 elements to spend. Each is grown in a scope of its own -- its `let`s,
   its model, and props of a space, a finish, a word or a flag, which its
   body uses where those are wanted -- and may end its root with `children`.
   An instance has an `id`, some of its props, some of its slots passed a
   caller's slot of the same kind (the rest are its own state), placement,
   and a body when the component takes one. A later component may use an
-  earlier one.
+  earlier one. Half the components put their caller's body somewhere, and
+  an instance of one of them stands in for two of five containers, given a
+  body as a container is (one to four items), as a panel or a card would
+  be: so much of a document is built in some caller's scope, inside some
+  instance, as an application's is. An instance in place of a leaf is given
+  at most two items.
 - finishes as theme roles, scaled roles, `let`s and `{ albedo, material }`
   records
 
@@ -202,15 +207,19 @@ written:
 
 | document | nodes | still | drag | hover | clock | opaque |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1000 generated | 1609 | 99.9 | 93.9 | 99.6 | 99.9 | 0 |
-| 4000 generated | 6918 | 100.0 | 95.1 | 99.9 | 100.0 | 0 |
-| compressor | 118 | 99.2 | 91.5 | 93.2 | 81.4 | 2 |
-| mixer | 134 | 99.3 | 79.1 | 94.0 | 99.3 | 5 |
+| 1000 generated | 2224 | 100.0 | 95.7 | 97.2 | 100.0 | 0 |
+| 4000 generated | 9136 | 100.0 | 98.0 | 98.1 | 100.0 | 0 |
+| compressor | 118 | 99.2 | 90.7 | 90.7 | 78.8 | 0 |
+| mixer | 134 | 99.3 | 91.8 | 91.8 | 99.3 | 0 |
 | nonogram | 198 | 99.5 | 0.0 | 98.5 | 98.5 | 0 |
-| showcase | 86 | 98.8 | 98.8 | 95.3 | 98.8 | 26 |
-| typography | 87 | 98.9 | 81.6 | 86.2 | 88.5 | 21 |
-| library | 179 | 99.4 | 93.9 | 95.0 | 99.4 | 40 |
-| appear | 141 | 99.3 | 68.4 | 96.5 | 99.1 | 0 |
+| showcase | 86 | 98.8 | 98.8 | 94.2 | 98.8 | 0 |
+| typography | 87 | 98.9 | 79.3 | 79.3 | 87.4 | 0 |
+| library | 179 | 99.4 | 92.7 | 92.7 | 99.4 | 0 |
+| appear | 141 | 99.3 | 57.9 | 94.7 | 99.1 | 0 |
+
+The generated rows are of documents made of components (see above); before
+the generator wrote them so, a generated 4000 was 6918 nodes and kept 88.7%
+of them over a drag.
 
 `still` misses only the scene's own node, which no element builds. The
 nonogram's 0 is right: the control it moves is OPTIONS, and a top-level
@@ -228,6 +237,18 @@ needed to, and no longer do:
   (`Read::Element`), `place` reads only a list's length (`Read::Shape`) and
   `stored` only whether a slot is there (`Read::Stored`). `mixer`'s drag
   went from keeping 72% of its nodes to 92%.
+- **Storing an instance's defaults changed what read them.** An instance's
+  own slot reads as its default until it is stored, and the first intent
+  stores every such slot so that it can find what it changes. Each instance
+  asked whether its slots were stored, and each reader read the stored
+  value, both of which that changed, though no value did: the first drag of
+  a generated 4000 built again everything around any instance with state of
+  its own, keeping 71.5% of its nodes. An instance now says every one of its
+  own slots, stored or not, for the intent to store those not yet stored,
+  and a slot, its element or its length is read as the value it has, the
+  stored one or else the default (`Read::Defaulted`, and the default carried
+  in `Read::Element` and `Read::Shape`). That drag keeps 98.0%. Later drags
+  were never affected, since the defaults are stored by then.
 
 Tracing off costs nothing measurable: the instructions of `cost 4000` are
 the same within half a percent.
@@ -239,6 +260,14 @@ sandbox, so roughly):
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | 3.9 ms | 0.65 ms | 4.6 ms | 1.6 ms | 11 ms | 12 ms |
 | 4000 | 16.9 ms | 7.4 ms | 18.8 ms | 9.7 ms | 49 ms | 57 ms |
+
+and of the documents made of components, which are larger for the same
+count of elements (9136 nodes at 4000 rather than 6918):
+
+| nodes | still off | still on | drag off | drag on | cold off | cold on |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1000 | 4.1 ms | 0.85 ms | 4.4 ms | 2.1 ms | 13 ms | 16 ms |
+| 4000 | 20.3 ms | 7.0 ms | 21.3 ms | 9.9 ms | 56 ms | 67 ms |
 
 Over the whole run, loads included, 19.6 billion instructions against 13.4.
 A cold frame pays for the tracing. What is left of a kept frame at 4000:

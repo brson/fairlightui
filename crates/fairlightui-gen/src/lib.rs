@@ -58,7 +58,7 @@ pub fn generate(seed: u64, config: &Config) -> String {
     };
     let mut defs = String::new();
     // A component is worth writing only where there is room to use it.
-    let comps = if config.nodes >= 20 { g.rng.random_range(0..=3) } else { 0 };
+    let comps = if config.nodes >= 20 { g.rng.random_range(1..=4) } else { 0 };
     for _ in 0..comps {
         g.component(config.depth.max(1), &mut defs);
     }
@@ -299,6 +299,16 @@ impl Gen {
 
     fn element(&mut self, indent: usize, depth: usize, in_line: bool, out: &mut String) {
         let container = depth > 0 && self.left > 1 && self.chance(0.4);
+        // A container is as often a component's instance holding the body
+        // it is given, as a panel or a card is, so that much of a document
+        // is built in the scope of an instance's caller.
+        let wraps = self.comps.iter().any(|c| c.children) && self.loops.len() < 2;
+        if container && wraps && self.chance(0.4) {
+            self.left = self.left.saturating_sub(1);
+            let wrappers: Vec<usize> = (0..self.comps.len()).filter(|&c| self.comps[c].children).collect();
+            let c = *self.pick(&wrappers);
+            return self.instance(indent, depth, Some(c), out);
+        }
         if container {
             let name = *self.pick(&["row", "column", "stack"]);
             return self.container(name, indent, depth, in_line, out);
@@ -307,7 +317,7 @@ impl Gen {
         // A control's id is indexed by the `for` it is in, and only by one,
         // and so is an instance's.
         if self.loops.len() < 2 && !self.comps.is_empty() && self.chance(0.15) {
-            return self.instance(indent, depth, out);
+            return self.instance(indent, depth, None, out);
         }
         if self.loops.len() < 2 && self.chance(0.2) {
             return self.control(indent, out);
@@ -660,7 +670,7 @@ impl Gen {
         let mut body = String::new();
         let root = *self.pick(&["row", "column"]);
         // The caller's body goes last in the root, when it goes anywhere.
-        let children = self.chance(0.4);
+        let children = self.chance(0.5);
         let shape = if children { Root::Children } else { Root::Inner };
         self.root(root, 2, depth.min(3), false, shape, &mut body);
         self.left = left.saturating_sub(budget - self.left);
@@ -696,12 +706,18 @@ impl Gen {
         self.comps.push(Comp { name, props, slots: model, children });
     }
 
-    /// An instance of one of the components above, given an id, some of its
-    /// props, some of its slots as places of the caller's, and perhaps a
-    /// body.
-    fn instance(&mut self, indent: usize, depth: usize, out: &mut String) {
+    /// An instance of one of the components above, or of `wrap` if given,
+    /// with an id, some of its props, some of its slots as places of the
+    /// caller's, and perhaps a body.
+    ///
+    /// A component given `wrap` puts its caller's body somewhere, and is
+    /// given one as a container is.
+    fn instance(&mut self, indent: usize, depth: usize, wrap: Option<usize>, out: &mut String) {
         let pad = "  ".repeat(indent);
-        let c = self.rng.random_range(0..self.comps.len());
+        let c = match wrap {
+            Some(c) => c,
+            None => self.rng.random_range(0..self.comps.len()),
+        };
         let (name, props, slots, children) = {
             let c = &self.comps[c];
             (c.name.clone(), c.props.clone(), c.slots.clone(), c.children)
@@ -737,11 +753,15 @@ impl Gen {
             writeln!(out, "{pad}  margin = {m}").unwrap();
         }
         if children && depth > 0 {
-            for _ in 0..self.rng.random_range(0..=2) {
+            let count = match wrap {
+                Some(_) => self.rng.random_range(1..=4),
+                None => self.rng.random_range(0..=2),
+            };
+            for _ in 0..count {
                 if self.left == 0 {
                     break;
                 }
-                self.element(indent + 1, depth - 1, true, out);
+                self.item(indent + 1, depth - 1, true, out);
             }
         }
         writeln!(out, "{pad}}}").unwrap();

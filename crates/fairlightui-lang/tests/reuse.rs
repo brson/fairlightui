@@ -181,3 +181,38 @@ scene {
     // other four rows, and what is in them, are not.
     assert_eq!((after.elements, after.kept), (13, 8), "{after:?}");
 }
+
+#[test]
+fn storing_an_instances_defaults_changes_nothing_that_read_them() {
+    // The first intent stores every instance's own slots at their defaults,
+    // which is where they were already read.
+    let mut doc = open(
+        r#"
+model { level = 0.5 }
+component meter {
+  model { on = false; cells = [1, 2] }
+  scene {
+    size = (100px, 40px)
+    column {
+      row { text { content = "{model.on}" } }
+      for c in model.cells { row { text { content = "{c}" } } }
+      for i in 0 .. 2 { row { text { content = "{model.cells[i]}" } } }
+    }
+  }
+}
+scene {
+  size = (200px, 100px)
+  column {
+    row { stack { size = (20px, 20px); id = knob; bind = model.level; role = slider; travel = horizontal(80px) } }
+    meter { id = m }
+  }
+}
+"#,
+    );
+    draw(&doc, 0.0);
+    doc.apply(fairlightui_core::ui::Action::SetValue { id: fairlightui_core::node::Id::new("knob"), normalized: 0.9 });
+    let after = draw(&doc, 0.0);
+    // The outer column, the knob's row and the knob are built again; the
+    // meter and everything in it are not.
+    assert_eq!((after.elements, after.kept), (15, 12), "{after:?}");
+}

@@ -468,6 +468,7 @@ enum Question<'q> {
     Element(&'q str, usize),
     Shape(&'q str),
     Stored(&'q str),
+    Defaulted(&'q str),
     Held(&'q str),
     Clock,
     Viewport,
@@ -499,6 +500,7 @@ impl<'q> Question<'q> {
             | Question::Model(n)
             | Question::Shape(n)
             | Question::Stored(n)
+            | Question::Defaulted(n)
             | Question::Held(n) => n.hash(&mut h),
             Question::Element(n, i) => (n, i).hash(&mut h),
             Question::Pointer(id) => id.hash(&mut h),
@@ -536,12 +538,18 @@ pub enum Read {
     /// What the model holds at a place.
     Model(String, Option<Value>),
     /// Element `i` of what the model holds at a place, where that is a list
-    /// that long.
-    Element(String, usize, Option<Value>),
-    /// Whether the model holds a list at a place, and how long.
-    Shape(String, Shape),
+    /// that long, and the default the place reads as until it is stored, if
+    /// it is an instance's own.
+    Element(String, usize, Option<Value>, Option<Value>),
+    /// Whether the model holds a list at a place, and how long, with the
+    /// place's default as for an element.
+    Shape(String, Shape, Option<Value>),
     /// Whether the model has a place.
     Stored(String, bool),
+    /// What an instance's own slot holds, which is its default, the second,
+    /// until it is stored: read as the value, so that storing the default
+    /// changes nothing.
+    Defaulted(String, Value, Value),
     /// The type the model holds a place to.
     Held(String, Option<Ty>),
     Clock(f64),
@@ -571,9 +579,10 @@ impl Read {
             Read::Scoped { name, hop, .. } => Question::Scoped(name, *hop),
             Read::Unscoped { name, hop, .. } => Question::Unscoped(name, *hop),
             Read::Model(at, _) => Question::Model(at),
-            Read::Element(at, i, _) => Question::Element(at, *i),
-            Read::Shape(at, _) => Question::Shape(at),
+            Read::Element(at, i, ..) => Question::Element(at, *i),
+            Read::Shape(at, ..) => Question::Shape(at),
             Read::Stored(at, _) => Question::Stored(at),
+            Read::Defaulted(at, ..) => Question::Defaulted(at),
             Read::Held(at, _) => Question::Held(at),
             Read::Clock(_) => Question::Clock,
             Read::Viewport(..) => Question::Viewport,
@@ -857,9 +866,12 @@ impl<'a> Env<'a> {
                     && self.find_shared(name) == shared.as_ref()
             }
             Read::Model(at, v) => self.inputs.model.get(at) == v.as_ref(),
-            Read::Element(at, i, v) => self.inputs.model.get(at).and_then(|x| x.index(*i)) == *v,
-            Read::Shape(at, shape) => Shape::of(self.inputs.model.get(at)) == *shape,
+            Read::Element(at, i, v, default) => {
+                self.inputs.model.get(at).or(default.as_ref()).and_then(|x| x.index(*i)) == *v
+            }
+            Read::Shape(at, shape, default) => Shape::of(self.inputs.model.get(at).or(default.as_ref())) == *shape,
             Read::Stored(at, there) => self.inputs.model.get(at).is_some() == *there,
+            Read::Defaulted(at, v, default) => self.inputs.model.get(at).unwrap_or(default) == v,
             Read::Held(at, t) => self.inputs.model.held(at) == t.as_ref(),
             Read::Clock(t) => self.inputs.t.to_bits() == t.to_bits(),
             Read::Viewport(w, i) => (self.window, self.inset) == (*w, *i),
@@ -917,14 +929,17 @@ impl<'a> Env<'a> {
                 Read::Model(at, _) => {
                     let _ = self.model_slot(at);
                 }
-                Read::Element(at, i, _) => {
-                    let _ = self.model_element(at, *i);
+                Read::Element(at, i, _, default) => {
+                    let _ = self.model_element(at, *i, default.as_ref());
                 }
-                Read::Shape(at, _) => {
-                    let _ = self.model_shape(at);
+                Read::Shape(at, _, default) => {
+                    let _ = self.model_shape(at, default.as_ref());
                 }
                 Read::Stored(at, _) => {
                     let _ = self.has_stored(at);
+                }
+                Read::Defaulted(at, _, default) => {
+                    let _ = self.defaulted(at, default);
                 }
                 Read::Held(at, _) => {
                     let _ = self.held(at);
@@ -1040,11 +1055,6 @@ impl<'a> Env<'a> {
         held
     }
 
-    /// Whether the model has a slot stored as `stored` yet.
-    pub fn is_stored(&self, stored: &str) -> bool {
-        self.has_stored(stored)
-    }
-
     fn has_stored(&self, at: &str) -> bool {
         let there = self.inputs.model.get(at).is_some();
         self.read_everywhere(Question::Stored(at), || Read::Stored(at.to_string(), there));
@@ -1053,16 +1063,16 @@ impl<'a> Env<'a> {
 
     /// Element `i` of what the model holds at `at`, if it holds a list that
     /// long, read as that element alone.
-    fn model_element(&self, at: &str, i: usize) -> Option<Value> {
-        let v = self.inputs.model.get(at).and_then(|x| x.index(i));
-        self.read_everywhere(Question::Element(at, i), || Read::Element(at.to_string(), i, v.clone()));
+    fn model_element(&self, at: &str, i: usize, default: Option<&Value>) -> Option<Value> {
+        let v = self.inputs.model.get(at).or(default).and_then(|x| x.index(i));
+        self.read_everywhere(Question::Element(at, i), || Read::Element(at.to_string(), i, v.clone(), default.cloned()));
         v
     }
 
     /// Whether the model holds a list at `at`, and how long.
-    fn model_shape(&self, at: &str) -> Shape {
-        let shape = Shape::of(self.inputs.model.get(at));
-        self.read_everywhere(Question::Shape(at), || Read::Shape(at.to_string(), shape));
+    fn model_shape(&self, at: &str, default: Option<&Value>) -> Shape {
+        let shape = Shape::of(self.inputs.model.get(at).or(default));
+        self.read_everywhere(Question::Shape(at), || Read::Shape(at.to_string(), shape, default.cloned()));
         shape
     }
 
@@ -1070,6 +1080,16 @@ impl<'a> Env<'a> {
     fn model_slot(&self, stored: &str) -> Option<&'a Value> {
         let v = self.inputs.model.get(stored);
         self.read_everywhere(Question::Model(stored), || Read::Model(stored.to_string(), v.cloned()));
+        v
+    }
+
+    /// What the model holds at `at`, or `default` where it holds nothing yet.
+    fn defaulted<'d>(&self, at: &str, default: &'d Value) -> &'d Value
+    where
+        'a: 'd,
+    {
+        let v = self.inputs.model.get(at).unwrap_or(default);
+        self.read_everywhere(Question::Defaulted(at), || Read::Defaulted(at.to_string(), v.clone(), default.clone()));
         v
     }
 
@@ -1223,42 +1243,47 @@ impl<'a> Env<'a> {
                 let s = slots.iter().find(|s| s.name == name)?;
                 // A slot passed one element of a list reads that element.
                 if let Some(i) = s.index
-                    && let Some(v) = self.model_element(&s.stored, i)
+                    && let Some(v) = self.model_element(&s.stored, i, None)
                 {
                     return Some(v);
                 }
-                Some(s.read_from(self.model_slot(&s.stored)).clone())
+                match s.index {
+                    None => Some(self.defaulted(&s.stored, &s.default).clone()),
+                    Some(_) => Some(s.read_from(self.model_slot(&s.stored)).clone()),
+                }
             }
         }
     }
 
     /// Element `i` of the list a model slot holds, by the name this scope
-    /// knows it by, read as that element alone: `None` where the slot is not
-    /// a stored list that long, which reading it whole says how.
+    /// knows it by, read as that element alone: `None` where the slot does
+    /// not hold a list that long, which reading it whole says how.
+    ///
+    /// An instance's slot not stored yet holds its default.
     pub fn slot_element(&self, name: &str, i: usize) -> Option<Value> {
-        let at = match &self.instance.slots {
-            None => name,
+        let (at, default) = match &self.instance.slots {
+            None => (name, None),
             Some(slots) => match slots.iter().find(|s| s.name == name)? {
-                s if s.index.is_none() => &s.stored,
+                s if s.index.is_none() => (s.stored.as_str(), Some(&s.default)),
                 // One element of a list already.
                 _ => return None,
             },
         };
-        self.model_element(at, i)
+        self.model_element(at, i, default)
     }
 
     /// How many elements the list a model slot holds has, by the name this
-    /// scope knows it by: `None` where it is not a stored list, which
+    /// scope knows it by: `None` where it does not hold a list, which
     /// reading it whole says how.
     pub fn slot_len(&self, name: &str) -> Option<usize> {
-        let at = match &self.instance.slots {
-            None => name,
+        let (at, default) = match &self.instance.slots {
+            None => (name, None),
             Some(slots) => match slots.iter().find(|s| s.name == name)? {
-                s if s.index.is_none() => &s.stored,
+                s if s.index.is_none() => (s.stored.as_str(), Some(&s.default)),
                 _ => return None,
             },
         };
-        match self.model_shape(at) {
+        match self.model_shape(at, default) {
             Shape::List(n) => Some(n),
             Shape::Absent | Shape::Other => None,
         }
