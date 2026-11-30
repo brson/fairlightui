@@ -410,7 +410,7 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
             None if n == "pressed" || n == "hovered" => Ty::Bool,
             // A name that resolved to nothing is not yet wrong: `dome` and
             // `matte_plastic` are how a property is told which word it got.
-            None => Ty::Ident(n.clone()),
+            None => Ty::Ident(n.to_string()),
         },
 
         ExprKind::Field(base, name) => {
@@ -1435,7 +1435,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
     match &e.kind {
         ExprKind::Name(n) => {
             if scope.get(n).is_none()
-                && let Some((_, what, why)) = later.iter().find(|(k, ..)| k == n)
+                && let Some((_, what, why)) = later.iter().find(|(k, ..)| *k == n.as_str())
             {
                 out.push(Diag::new(e.span, format!("`{n}` is not bound yet here")).about(format!("{what}, bound later")).note(*why));
             }
@@ -1722,7 +1722,7 @@ impl Uses<'_> {
     /// The parameter `e` is the whole of, if any.
     fn param(&self, e: &Expr) -> Option<usize> {
         let p = match &e.kind {
-            ExprKind::Name(n) => Param::Prop(self.ast.props.iter().position(|(k, ..)| k == n)?),
+            ExprKind::Name(n) => Param::Prop(self.ast.props.iter().position(|(k, ..)| k == n.as_str())?),
             ExprKind::Field(base, n) if matches!(&base.kind, ExprKind::Name(m) if m == "model") => {
                 Param::Slot(self.ast.model.iter().position(|(k, ..)| k == n)?)
             }

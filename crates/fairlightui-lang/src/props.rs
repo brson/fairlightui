@@ -21,7 +21,7 @@ use fairlightui_core::semantics::{Control, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
 
 use crate::diag::{Diag, Span};
-use crate::schema::{Default_, Prop, PropSpec, Want};
+use crate::schema::{Default_, Prop, PropSpec, Table, Want};
 use crate::unit::Unit;
 use crate::value::{Value, format_num};
 
@@ -113,34 +113,37 @@ impl Read {
 }
 
 /// One evaluated property.
+///
+/// Only a name the language has: one it does not is the check pass's to
+/// report, and no reader could ask for it.
 pub struct Entry {
-    pub name: String,
-    /// The same name interned, where it is one the language has. A document
-    /// can write anything, so this is how "no such property" survives: a
-    /// `None` is a name to complain about rather than one to look up.
-    pub prop: Option<Prop>,
+    pub prop: Prop,
     pub value: Value,
-    /// The property's name, for "no such property".
-    pub name_span: Span,
     /// The value, for "that is not a number".
     pub span: Span,
 }
 
+/// Which properties a bag holds, one bit each.
+const _: () = assert!(Prop::ALL.len() <= u128::BITS as usize);
+
 pub struct Props {
     pub entries: Vec<Entry>,
+    /// Bit `p` is set where `entries` holds `p`, which answers the question
+    /// a builder asks most -- whether a property was written at all, when
+    /// mostly it was not -- without looking.
+    written: u128,
     /// The element's own name and span, for errors about the element itself.
-    pub element: String,
-    /// What this element accepts, where it is an element. A palette entry and
-    /// a rig field go through here too and have no spec of their own yet.
-    spec: Option<&'static crate::schema::ElementSpec>,
+    pub element: &'static str,
+    /// What this element accepts, where it is an element: a theme or a
+    /// palette entry is read through a bag too, for its finish, and has none.
+    table: Option<&'static Table>,
     pub span: Span,
-    used: RefCell<Vec<bool>>,
     materials: Rc<MaterialTable>,
     /// The theme in force, which is what an element with no finish of its
     /// own is drawn in.
     theme: Rc<Vec<(String, Value)>>,
     /// Prepended to every id, inside a component instance.
-    prefix: String,
+    prefix: Option<Rc<str>>,
     /// What `self` is as an id here.
     this: This,
     /// Complaints the getters repaired instead of raising. The document drains
@@ -152,8 +155,8 @@ pub struct Props {
 impl Props {
     /// Prefix every id read from this bag, which is how an instance keeps
     /// its controls' ids apart from every other instance's.
-    pub fn scoped(mut self, prefix: &str, this: This) -> Self {
-        self.prefix = prefix.to_string();
+    pub fn scoped(mut self, prefix: Rc<str>, this: This) -> Self {
+        self.prefix = Some(prefix);
         self.this = this;
         self
     }
@@ -181,24 +184,25 @@ impl Props {
         }
     }
 
-    pub fn new(
-        element: impl Into<String>,
-        span: Span,
-        entries: Vec<Entry>,
-        materials: Rc<MaterialTable>,
-    ) -> Self {
-        let used = RefCell::new(vec![false; entries.len()]);
-        let element = element.into();
-        let spec = crate::schema::element_spec(&element);
+    pub fn new(element: &str, span: Span, entries: Vec<Entry>, materials: Rc<MaterialTable>) -> Self {
+        let table = crate::schema::element_table(element)
+            .unwrap_or_else(|| panic!("`{element}` is built, so it is an element"));
+        let written = entries.iter().fold(0, |w, e| w | 1 << e.prop as u32);
+        Props { entries, written, table: Some(table), ..Props::bare(table.spec.name, span, materials) }
+    }
+
+    /// A bag with nothing in it and no schema, for reading a finish written
+    /// outside an element: a theme or palette entry, which `what` names.
+    pub fn bare(what: &'static str, span: Span, materials: Rc<MaterialTable>) -> Self {
         Props {
-            entries,
-            element,
-            spec,
+            entries: Vec::new(),
+            written: 0,
+            element: what,
+            table: None,
             span,
-            used,
             materials,
             theme: Rc::default(),
-            prefix: String::new(),
+            prefix: None,
             this: This::Root,
             warnings: RefCell::new(Vec::new()),
         }
@@ -214,10 +218,20 @@ impl Props {
         std::mem::take(&mut self.warnings.borrow_mut())
     }
 
+    fn prefix(&self) -> &str {
+        self.prefix.as_deref().unwrap_or("")
+    }
+
+    /// What this element's schema is.
+    pub fn spec(&self) -> &'static crate::schema::ElementSpec {
+        self.table.expect("a bag read by a builder is an element's").spec
+    }
+
     fn find(&self, name: Prop) -> Option<&Entry> {
-        let i = self.entries.iter().position(|e| e.prop == Some(name))?;
-        self.used.borrow_mut()[i] = true;
-        Some(&self.entries[i])
+        if !self.has(name) {
+            return None;
+        }
+        self.entries.iter().find(|e| e.prop == name)
     }
 
     /// Whether this element's schema declares a property at all.
@@ -227,17 +241,11 @@ impl Props {
     /// four of them do not -- asks this first, since reading one the schema
     /// does not declare is a bug rather than a diagnostic.
     pub fn declares(&self, name: Prop) -> bool {
-        self.spec.is_some_and(|s| s.prop(name).is_some())
+        self.table.is_some_and(|t| t.prop(name).is_some())
     }
 
     pub fn has(&self, name: Prop) -> bool {
-        self.entries.iter().any(|e| e.prop == Some(name))
-    }
-
-    /// Mark a property read without interpreting it, for ones handled outside
-    /// the element itself -- `bind` and `value` belong to the document.
-    pub fn claim(&self, name: Prop) {
-        let _ = self.find(name);
+        self.written & 1 << name as u32 != 0
     }
 
     pub fn raw(&self, name: Prop) -> Option<&Value> {
@@ -245,7 +253,7 @@ impl Props {
     }
 
     pub fn span_of(&self, name: Prop) -> Option<Span> {
-        self.entries.iter().find(|e| e.prop == Some(name)).map(|e| e.span)
+        self.find(name).map(|e| e.span)
     }
 
     // -- optional, by declared want ------------------------------------------
@@ -514,7 +522,7 @@ impl Props {
     /// it means the two have drifted. So it says so and stops, rather than
     /// inventing a default and drawing something nobody asked for.
     fn declared(&self, name: Prop) -> PropSpec {
-        self.spec.and_then(|s| s.prop(name)).unwrap_or_else(|| {
+        self.table.and_then(|t| t.prop(name)).unwrap_or_else(|| {
             panic!("`{}` reads `{name}`, which its schema does not declare", self.element)
         })
     }
@@ -572,14 +580,14 @@ impl Props {
     ) -> Result<Option<&'static str>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         let text = match &e.value {
-            Value::Name(n) => n.to_string(),
-            Value::Str(s) => s.as_str().to_string(),
+            Value::Name(n) => &**n,
+            Value::Str(s) => s.as_str(),
             _ => return Err(self.wrong(e, "a name")),
         };
         names.iter().find(|n| **n == text).copied().map(Some).ok_or_else(|| {
             Diag::new(e.span, format!("`{name}` has no setting `{text}`"))
                 .about("not one of this property's settings")
-                .did_you_mean(&text, names.iter().copied())
+                .did_you_mean(text, names.iter().copied())
                 .note(format!("available: {}", names.join(" ")))
         })
     }
@@ -609,7 +617,7 @@ impl Props {
     /// complaint by where it points and what it says -- so agreeing is what
     /// makes the two one rather than two.
     fn wrong(&self, e: &Entry, want: &str) -> Diag {
-        Diag::new(e.span, format!("`{}` is {want}, and this is {}", e.name, e.value.described()))
+        Diag::new(e.span, format!("`{}` is {want}, and this is {}", e.prop, e.value.described()))
             .about(e.value.described())
     }
 
@@ -957,11 +965,11 @@ impl Props {
     /// the same words wherever it was written.
     pub fn material_value(&self, v: &Value, span: Span) -> Result<Option<MaterialId>, Diag> {
         let text = match v {
-            Value::Name(n) => n.to_string(),
-            Value::Str(s) => s.as_str().to_string(),
+            Value::Name(n) => &**n,
+            Value::Str(s) => s.as_str(),
             _ => return Err(Diag::new(span, format!("expected a material name, found {}", v.kind()))),
         };
-        if let Some(m) = self.materials.find(&text) {
+        if let Some(m) = self.materials.find(text) {
             return Ok(Some(m));
         }
         // A name that matches nothing describes the wrong surface, not a wrong
@@ -1095,7 +1103,7 @@ impl Props {
 
     fn identifier(&self, name: Prop) -> Result<Option<Id>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        match scoped_id(&e.value, &self.prefix, self.this) {
+        match scoped_id(&e.value, self.prefix(), self.this) {
             Some(id) => Ok(Some(id)),
             None => Err(self.wrong(e, "a name")),
         }
@@ -1126,7 +1134,7 @@ impl Props {
             for (key, value) in fields.iter() {
                 match key.as_str() {
                     "by" => {
-                        by = Some(scoped_id(value, &self.prefix, self.this).ok_or_else(|| {
+                        by = Some(scoped_id(value, self.prefix(), self.this).ok_or_else(|| {
                             argument(span, "a carve's `by`", "the id of the node to cut out", value)
                         })?);
                     }
@@ -1495,13 +1503,7 @@ mod tests {
     fn props(entries: Vec<(&str, Value)>) -> Props {
         let entries = entries
             .into_iter()
-            .map(|(n, v)| Entry {
-                prop: Prop::from_name(n),
-                name: n.to_string(),
-                value: v,
-                name_span: Span::default(),
-                span: Span::default(),
-            })
+            .filter_map(|(n, v)| Some(Entry { prop: Prop::from_name(n)?, value: v, span: Span::default() }))
             .collect();
         Props::new("stack", Span::default(), entries, Rc::new(standard_materials()))
     }

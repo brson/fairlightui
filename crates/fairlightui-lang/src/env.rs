@@ -315,7 +315,7 @@ impl Path {
 pub struct Instance<'a> {
     /// Prepended to every id and every own slot: `""` at the top, `board/`
     /// inside an instance whose id is `board`.
-    pub prefix: String,
+    pub prefix: std::rc::Rc<str>,
     /// What `id = self` is inside it.
     pub this: crate::props::This,
     /// The component's model slots, by the name the component uses, when this
@@ -558,8 +558,9 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
         ExprKind::Bool(b) => Ok(Value::Bool(*b)),
         ExprKind::Hex(v) => Ok(Value::Colour(Color::hex(*v))),
 
+        ExprKind::Str { parts, holes } if holes.is_empty() => Ok(Value::Str(Str::Shared(parts[0].clone()))),
         ExprKind::Str { parts, holes } => {
-            let mut s = String::from(&parts[0]);
+            let mut s = String::from(&*parts[0]);
             for (hole, part) in holes.iter().zip(&parts[1..]) {
                 s.push_str(&eval(hole, env)?.display());
                 s.push_str(part);
@@ -608,7 +609,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             // decides: `dome`, `own`, `center`, `matte_plastic`. Undefined
             // variables therefore cannot be caught here -- they surface where
             // the name fails to mean anything, which is the property.
-            Ok(Value::Name(Arc::from(n.as_str())))
+            Ok(Value::Name(n.0.clone()))
         }
 
         ExprKind::Field(base, name) => {

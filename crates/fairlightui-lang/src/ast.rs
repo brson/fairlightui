@@ -3,8 +3,55 @@
 //! Every node carries a span, which is what lets an error name a character in
 //! the file rather than an offset in a re-parsed string.
 
+use std::sync::Arc;
+
 use crate::diag::Span;
 use crate::unit::Unit;
+
+/// A name as an expression holds it.
+///
+/// Shared, because a bare name evaluates to itself, `Value::Name`, more often
+/// than to anything bound: `center`, `dome`, a material. Every element of
+/// every frame does that, and a count is cheaper than a copy.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Word(pub Arc<str>);
+
+impl Word {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Word {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for Word {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for Word {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl std::fmt::Display for Word {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<String> for Word {
+    fn from(s: String) -> Word {
+        Word(Arc::from(s))
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Document {
@@ -228,16 +275,17 @@ pub struct Expr {
 pub enum ExprKind {
     Num(f32, Unit),
     /// A string, possibly with `{expr}` interpolations spliced between the
-    /// literal parts. `parts.len()` is always `holes.len() + 1`.
-    Str { parts: Vec<String>, holes: Vec<Expr> },
+    /// literal parts. `parts.len()` is always `holes.len() + 1`. Shared, so
+    /// that one with no holes evaluates without a copy.
+    Str { parts: Vec<Arc<str>>, holes: Vec<Expr> },
     Bool(bool),
     Hex(u32),
     /// A bare identifier: a variable, or a name like `dome` or `own` whose
     /// meaning is decided by the property that receives it.
-    Name(String),
+    Name(Word),
     Field(Box<Expr>, String),
     Index(Box<Expr>, Box<Expr>),
-    Call(String, Vec<Expr>),
+    Call(Word, Vec<Expr>),
     List(Vec<Expr>),
     Record(Vec<(String, Expr)>),
     Range(Box<Expr>, Box<Expr>),

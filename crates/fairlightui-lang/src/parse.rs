@@ -813,12 +813,12 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
         let group = s.here();
         if let Some(inner) = s.glued_branch(Sigil::ParenOpen) {
             let args = values_of(s.db, s.text, inner)?;
-            return Ok(Expr::new(ExprKind::Call(name, args), nspan.to(group)));
+            return Ok(Expr::new(ExprKind::Call(name.into(), args), nspan.to(group)));
         }
         return Ok(match name.as_str() {
             "true" => Expr::new(ExprKind::Bool(true), nspan),
             "false" => Expr::new(ExprKind::Bool(false), nspan),
-            _ => Expr::new(ExprKind::Name(name), nspan),
+            _ => Expr::new(ExprKind::Name(name.into()), nspan),
         });
     }
 
@@ -943,6 +943,7 @@ fn string(raw: &str, span: Span) -> Result<Expr, Diag> {
             _ => parts.last_mut().expect("checked by the caller").push(c),
         }
     }
+    let parts = parts.into_iter().map(std::sync::Arc::from).collect();
     Ok(Expr::new(ExprKind::Str { parts, holes }, span))
 }
 
@@ -1236,7 +1237,7 @@ mod tests {
             ExprKind::Num(v, u) => format!("{v}{}", u.as_str()),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Hex(h) => format!("#{h:06x}"),
-            ExprKind::Name(n) => n.clone(),
+            ExprKind::Name(n) => n.to_string(),
             ExprKind::Str { parts, holes } => {
                 let mut s = format!("\"{}", parts[0]);
                 for (h, p) in holes.iter().zip(&parts[1..]) {
@@ -1390,7 +1391,7 @@ mod tests {
         let doc = parse(src).expect("it parses");
         let Item::Element(t) = &doc.scene.as_ref().unwrap().body[0] else { panic!() };
         let ExprKind::Str { parts, holes } = &t.props[0].value.kind else { panic!() };
-        assert_eq!(parts, &["x ", " y"]);
+        assert_eq!(parts.iter().map(|p| &**p).collect::<Vec<_>>(), ["x ", " y"]);
         assert_eq!(holes.len(), 1);
 
         // The hole is parsed on its own and measures from zero; without being
@@ -1405,7 +1406,7 @@ mod tests {
         let doc = parse(src).expect("it parses");
         let Item::Element(t) = &doc.scene.as_ref().unwrap().body[0] else { panic!() };
         let ExprKind::Str { parts, .. } = &t.props[0].value.kind else { panic!() };
-        assert_eq!(parts[0], "a\nb\"c");
+        assert_eq!(&*parts[0], "a\nb\"c");
     }
 
     #[test]
@@ -1414,7 +1415,7 @@ mod tests {
         let doc = parse(src).expect("it parses");
         let Item::Element(t) = &doc.scene.as_ref().unwrap().body[0] else { panic!() };
         let ExprKind::Str { parts, .. } = &t.props[0].value.kind else { panic!() };
-        assert_eq!(parts[0], "q\u{302}\u{1F1EF}\u{1F1F5}!");
+        assert_eq!(&*parts[0], "q\u{302}\u{1F1EF}\u{1F1F5}!");
     }
 
     #[test]

@@ -695,6 +695,46 @@ pub fn element_spec(name: &str) -> Option<&'static ElementSpec> {
     }
 }
 
+/// One element's answers to [`ElementSpec::prop`], worked out once.
+///
+/// A builder asks its element some forty properties a frame, and each
+/// question walks the element's `reads` and `overrides`; this makes each
+/// answer one indexed load instead.
+pub struct Table {
+    pub spec: &'static ElementSpec,
+    /// Where each [`Prop`] sits in `props`, or [`NOT_COMMON`] where the
+    /// element does not have it.
+    at: [u8; Prop::ALL.len()],
+    props: Vec<PropSpec>,
+}
+
+impl Table {
+    fn of(spec: &'static ElementSpec) -> Table {
+        let props = spec.props();
+        let mut at = [NOT_COMMON; Prop::ALL.len()];
+        // The first wins, as in `ElementSpec::prop`, where a common property
+        // shadows an own one of the same name.
+        for (i, p) in props.iter().enumerate().rev() {
+            at[p.name as usize] = u8::try_from(i).expect("an element has fewer than 255 properties");
+        }
+        Table { spec, at, props }
+    }
+
+    /// What the schema says one property of this element is.
+    pub fn prop(&self, name: Prop) -> Option<PropSpec> {
+        let i = self.at[name as usize];
+        (i != NOT_COMMON).then(|| self.props[i as usize])
+    }
+}
+
+static TABLES: std::sync::LazyLock<Vec<Table>> =
+    std::sync::LazyLock::new(|| std::iter::once(&SCENE).chain(ELEMENTS).map(Table::of).collect());
+
+/// The table for an element, by name, or for the scene.
+pub fn element_table(name: &str) -> Option<&'static Table> {
+    TABLES.iter().find(|t| t.spec.name == name)
+}
+
 impl ElementSpec {
     /// Every property this element understands: the common ones, with its own
     /// overrides applied, plus the ones only it has.
@@ -891,6 +931,16 @@ mod tests {
                 i == NOT_COMMON || COMMON[i as usize].name == *p,
                 "`{p}` indexes a different property"
             );
+        }
+    }
+
+    #[test]
+    fn an_elements_table_answers_as_its_spec_does() {
+        for spec in std::iter::once(&SCENE).chain(ELEMENTS) {
+            let table = element_table(spec.name).expect("every element has a table");
+            for p in Prop::ALL {
+                assert_eq!(table.prop(*p), spec.prop(*p), "`{}` and `{p}`", spec.name);
+            }
         }
     }
 

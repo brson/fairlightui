@@ -673,7 +673,7 @@ impl Document {
                     continue;
                 };
                 let v = eval(&p.value, env)?;
-                let props = self.props("theme", p.value.span, &[], env)?;
+                let props = Props::bare("theme", p.value.span, self.materials.clone());
                 let f = props.finish_value(&v, p.value.span, &p.name)?;
                 self.drain(&props);
                 theme[at].1 = Value::Finish(f);
@@ -695,7 +695,7 @@ impl Document {
             // Resolved here rather than at each use so that a colour outside
             // the physical range is reported once, where it is written.
             let v = eval(e, env)?;
-            let props = self.props("palette", e.span, &[], env)?;
+            let props = Props::bare("palette", e.span, self.materials.clone());
             let f = props.finish_value(&v, e.span, name)?;
             self.drain(&props);
             env.push(name, Value::Finish(f));
@@ -895,7 +895,7 @@ impl Document {
             for p in &view.theme {
                 let f = (|| {
                     let v = eval(&p.value, &env)?;
-                    let props = self.props("theme", p.value.span, &[], &env)?;
+                    let props = Props::bare("theme", p.value.span, self.materials.clone());
                     let f = props.finish_value(&v, p.value.span, &p.name)?;
                     self.drain(&props);
                     Ok(f)
@@ -909,7 +909,7 @@ impl Document {
             for (name, e) in &view.palette {
                 let f = (|| {
                     let v = eval(e, &env)?;
-                    let props = self.props("palette", e.span, &[], &env)?;
+                    let props = Props::bare("palette", e.span, self.materials.clone());
                     let f = props.finish_value(&v, e.span, name)?;
                     self.drain(&props);
                     Ok(f)
@@ -1425,7 +1425,7 @@ impl Document {
                             slot: slot.clone(),
                             payload: bound.payload.clone(),
                             alt_payload: bound.alt_payload.clone(),
-                            instance,
+                            instance: instance.to_string(),
                             index: bound.index,
                             // A widget declares no `steps`; its own build
                             // reads the rest of what it has.
@@ -1522,7 +1522,7 @@ impl Document {
             .filter(|n| !passed.iter().any(|(k, ..)| k == n))
             .collect();
         let prefix = match &segment {
-            Some(s) => format!("{}{s}/", env.instance.prefix),
+            Some(s) => Rc::from(format!("{}{s}/", env.instance.prefix)),
             None => env.instance.prefix.clone(),
         };
         let needs = if !own.is_empty() {
@@ -1567,7 +1567,7 @@ impl Document {
             })
             .collect();
         if segment.is_some() {
-            self.instances.borrow_mut().push(Seen { path: prefix.clone(), module: m, slots: slots.clone() });
+            self.instances.borrow_mut().push(Seen { path: prefix.to_string(), module: m, slots: slots.clone() });
         }
         // The component's own elements and the caller's body inside it each
         // step on from the instance's place, or from its `seed`, apart.
@@ -1755,21 +1755,17 @@ impl Document {
     ) -> Result<Props, Diag> {
         let mut entries = Vec::with_capacity(props.len());
         for p in props {
-            entries.push(Entry {
-                prop: Prop::from_name(&p.name),
-                name: p.name.clone(),
-                value: eval(&p.value, env)?,
-                name_span: p.name_span,
-                span: p.value.span,
-            });
+            // A name the language does not have is still evaluated, since
+            // one that will not evaluate takes the element with it as any
+            // other does; that it names nothing is the check pass's to say.
+            let value = eval(&p.value, env)?;
+            if let Some(prop) = Prop::from_name(&p.name) {
+                entries.push(Entry { prop, value, span: p.value.span });
+            }
         }
-        let out = Props::new(element, span, entries, self.materials.clone())
-            .scoped(&env.instance.prefix, env.instance.this)
-            .themed(env.theme.clone());
-        // `bind` is the document's business rather than the element's, so it
-        // is marked read before the element ever sees the bag.
-        out.claim(Prop::Bind);
-        Ok(out)
+        Ok(Props::new(element, span, entries, self.materials.clone())
+            .scoped(env.instance.prefix.clone(), env.instance.this)
+            .themed(env.theme.clone()))
     }
 
     /// What a control's binding holds now.

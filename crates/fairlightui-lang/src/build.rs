@@ -104,7 +104,7 @@ pub const ELEMENTS: &[&str] = &[
 /// to be a surface that could exist. The reporter obeys the language it
 /// reports on.
 pub fn placeholder(p: Option<&Props>) -> Node {
-    let spec = p.and_then(|p| crate::schema::element_spec(&p.element));
+    let spec = p.map(|p| p.spec());
     let mut style = match (p, spec) {
         // A widget lays itself out and declares none of the box vocabulary,
         // so there is nothing of its own to inherit -- and reading `w` off it
@@ -427,9 +427,9 @@ fn border_of(p: &Props) -> Result<Option<Border>, Diag> {
 fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Result<NodeId, Diag> {
     // A row or a column runs as its name says unless its `direction` says
     // otherwise; a stack has no direction to say.
-    let line = matches!(p.element.as_str(), "row" | "column");
+    let line = matches!(p.element, "row" | "column");
     let written = if line { p.opt_setting(Prop::Direction) } else { None };
-    let direction = written.unwrap_or(p.element.as_str());
+    let direction = written.unwrap_or(p.element);
     let layout = match direction {
         "row" => Layout::Row,
         "column" => Layout::Column,
@@ -441,9 +441,6 @@ fn structural(b: &mut Builder, p: &Props, bound: &Bound, kids: Kids<'_>) -> Resu
         "horizontal" => Some(ScrollAxis::Horizontal),
         _ => None,
     };
-    // The payloads were resolved by the document, as they are for a `button`.
-    p.claim(Prop::Value);
-    p.claim(Prop::AltValue);
     let mut node = Node::new(style);
     // A `finish` is what makes a layout box a painted one, and a `border`
     // does too: a band with nothing inside it is a frame, which is a thing
