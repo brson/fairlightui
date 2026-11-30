@@ -83,22 +83,31 @@ scene { size = (100px, 100px); column { bar { }; bar { } } }
 }
 
 #[test]
-fn what_builds_a_callers_children_cannot_be_kept_and_what_holds_it_can() {
-    // Counted, so every element is built and asked after.
-    let doc = open_as(
+fn what_builds_a_callers_children_is_asked_again_in_the_callers_scope() {
+    // The panel's column builds its caller's row, in its caller's scope,
+    // which the column reaches through the instance it is in.
+    let mut doc = open(
         r#"
-component panel { scene { size = (10px, 10px); column { gap = 2px; children } } }
-scene { size = (100px, 100px); row { panel { text { content = "inside" } } } }
+model { title = "one"; inside = "a" }
+component panel {
+  props { title = "" }
+  scene { size = (10px, 10px); stack { column { gap = 2px; children }; text { content = title } } }
+}
+let word = "{model.inside}!"
+scene { size = (100px, 100px); panel { title = model.title; row { text { content = word } } } }
 "#,
-        Reuse::Count,
     );
     draw(&doc, 0.0);
-    let again = draw(&doc, 0.0);
-    // The panel's column built its caller's text, in its caller's scope.
-    assert_eq!(again.opaque, 1, "{again:?}");
-    // The row holds all of it, and is asked from where it begins, in the
-    // scope the text was written in.
-    assert_eq!(again.kept, again.elements, "{again:?}");
+    // The title is read by the panel and its stack, not by the column, so
+    // the column is kept with the caller's row in it.
+    doc.model.set("title", Value::Str("two".into()));
+    let titled = draw(&doc, 0.0);
+    assert_eq!((titled.elements, titled.kept, titled.opaque), (6, 3, 0), "{titled:?}");
+    // What the caller's row reads, a name its file binds, the column reads
+    // too, and asks again in the caller's scope.
+    doc.model.set("inside", Value::Str("b".into()));
+    let inside = draw(&doc, 0.0);
+    assert_eq!((inside.elements, inside.kept), (6, 0), "{inside:?}");
 }
 
 #[test]
@@ -145,4 +154,30 @@ scene {
     doc.model.set("b", Value::num(2.0));
     let after = draw(&doc, 0.0);
     assert_eq!((after.elements, after.kept), (6, 2), "{after:?}");
+}
+
+#[test]
+fn an_element_of_a_list_is_read_as_that_element() {
+    let mut doc = open(
+        r#"
+model { cells = [1, 2, 3] }
+scene {
+  size = (200px, 100px)
+  column {
+    for i in 0 .. 3 {
+      row { text { content = "{model.cells[i]}" } }
+    }
+    for i in 0 .. 3 {
+      row { stack { id = cell[i]; bind = model.cells[i]; value = 9; w = 4px; h = 4px } }
+    }
+  }
+}
+"#,
+    );
+    draw(&doc, 0.0);
+    doc.model.set("cells", Value::List(vec![Value::num(1.0), Value::num(5.0), Value::num(3.0)].into()));
+    let after = draw(&doc, 0.0);
+    // The column and the two rows that read element 1 are built again; the
+    // other four rows, and what is in them, are not.
+    assert_eq!((after.elements, after.kept), (13, 8), "{after:?}");
 }

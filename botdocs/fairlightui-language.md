@@ -1596,8 +1596,12 @@ it. What a read is to an element:
 - the model (by where a slot is stored, `Model` and `Held`), the clock, the
   viewport, the host's window, the pointer on an id, the scheme and the
   theme are read by everything open;
-- a name read in a scope from outside the element that is not the one it
-  began in -- what an instance's `children` are -- or every name there is,
+- a name read in a caller's scope -- what an instance's `children` are
+  built in -- is the element's input `hop` callers up, if bound before the
+  element began, and asked again there through `instance.children`;
+- the model is read as narrowly as it was asked: a slot whole, one element
+  of a list, a list's length, or whether a slot is there;
+- a name read in a scope the element cannot reach, or every name there is,
   for a suggestion, makes the frame opaque: it cannot be asked again.
 
 A definitions module is evaluated once a pass, so what evaluating it read

@@ -338,8 +338,26 @@ struct Frame {
     /// once however often it is asked, which keeps what a container read --
     /// everything inside it read -- about as long as what it read once.
     asked: rustc_hash::FxHashMap<u64, u32>,
+    /// The scopes of the callers whose bodies are this element's
+    /// `children`, nearest first, and how much of each was bound when it
+    /// began: an instance holds its caller's scope, so an element can ask
+    /// again what it read there.
+    callers: Vec<Caller>,
     opaque: bool,
 }
+
+/// A caller's scope an element can reach through the instance it is in.
+struct Caller {
+    scope: u64,
+    bound: usize,
+    file: Rc<File>,
+}
+
+/// Which scope a name was read in, as the element it is an input of asks
+/// it again: its own, `Some(0)`, or the scope of its `k`th caller,
+/// `Some(k)`. A name no scope bound read in a scope made inside the element
+/// is `None`, and so is one in a scope it cannot ask, which makes it opaque.
+pub type Hop = Option<u8>;
 
 /// Where a read was made, as an element asks whether it is its own.
 #[derive(Clone, Copy, Debug)]
@@ -358,9 +376,8 @@ enum Where {
 enum Whose {
     /// Made from what the element made: not its input.
     Own,
-    /// Its input; for a name no scope bound, whether it was read in the
-    /// element's own scope.
-    Input { scoped: bool },
+    /// Its input, read where `hop` says.
+    Input { hop: Hop },
     /// Of a scope from outside it that it cannot ask again.
     Foreign,
 }
@@ -368,37 +385,46 @@ enum Whose {
 impl Frame {
     /// What a read made `at` is to this element.
     fn whose(&self, at: Where) -> Whose {
-        match at {
-            Where::Input => Whose::Input { scoped: false },
-            Where::Bound { scope, at, file } if scope == self.scope => {
-                let before = match at {
-                    Some(i) => i < self.bound,
-                    None => std::ptr::eq(file, Rc::as_ptr(&self.file)),
+        let (scope, bound, file) = match at {
+            Where::Input => return Whose::Input { hop: None },
+            Where::Bound { scope, at, file } => (scope, Some(at), file),
+            Where::Unbound { scope } => (scope, None, std::ptr::null()),
+        };
+        // Its own scope, or a caller's, and how much of it was bound when
+        // the element began.
+        let asked = std::iter::once((self.scope, self.bound, &self.file))
+            .chain(self.callers.iter().map(|c| (c.scope, c.bound, &c.file)))
+            .enumerate()
+            .find(|(_, (s, ..))| *s == scope);
+        match (asked, bound) {
+            (Some((k, (_, before, its_file))), Some(at)) => {
+                let bound_before = match at {
+                    Some(i) => i < before,
+                    None => std::ptr::eq(file, Rc::as_ptr(its_file)),
                 };
-                if before { Whose::Input { scoped: true } } else { Whose::Own }
+                if bound_before { Whose::Input { hop: Some(k as u8) } } else { Whose::Own }
             }
-            Where::Unbound { scope } if scope == self.scope => Whose::Input { scoped: true },
+            (Some((k, _)), None) => Whose::Input { hop: Some(k as u8) },
             // A scope made inside this element.
-            Where::Bound { scope, .. } | Where::Unbound { scope } if scope > self.born => match at {
-                Where::Bound { .. } => Whose::Own,
-                _ => Whose::Input { scoped: false },
-            },
-            Where::Bound { .. } | Where::Unbound { .. } => Whose::Foreign,
+            (None, Some(_)) if scope > self.born => Whose::Own,
+            (None, None) if scope > self.born => Whose::Input { hop: None },
+            (None, _) => Whose::Foreign,
         }
     }
 
     /// Write down the read `make` makes, made `at`, unless it is this
     /// element's own or `q` is written down already.
-    fn note(&mut self, q: Question<'_>, base: u64, at: Where, make: impl FnOnce(bool) -> Rc<Read>) {
-        let scoped = match self.whose(at) {
+    fn note(&mut self, q: Question<'_>, base: u64, at: Where, make: impl FnOnce(Hop) -> Rc<Read>) {
+        let hop = match self.whose(at) {
             Whose::Own => return,
-            Whose::Input { scoped } => scoped,
+            Whose::Input { hop } => hop,
+            // Written down all the same, for the elements around it.
             Whose::Foreign => {
                 self.opaque = true;
-                false
+                None
             }
         };
-        let q = q.scoped(scoped);
+        let q = q.at(hop);
         use std::collections::hash_map::Entry;
         match self.asked.entry(q.hash(base)) {
             Entry::Occupied(e) if q.asks(&self.reads[*e.get() as usize]) => return,
@@ -409,18 +435,39 @@ impl Frame {
                 e.insert(self.reads.len() as u32);
             }
         }
-        self.reads.push(make(scoped));
+        self.reads.push(make(hop));
         self.bases.push(base);
         self.wheres.push(at);
+    }
+}
+
+/// What the model holds at a place, as much as says what its elements are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Absent,
+    List(usize),
+    Other,
+}
+
+impl Shape {
+    fn of(v: Option<&Value>) -> Shape {
+        match v {
+            None => Shape::Absent,
+            Some(Value::List(xs)) => Shape::List(xs.len()),
+            Some(_) => Shape::Other,
+        }
     }
 }
 
 /// What a [`Read`] asked, without the answer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Question<'q> {
-    Scoped(&'q str),
-    Unscoped(&'q str, bool),
+    Scoped(&'q str, Hop),
+    Unscoped(&'q str, Hop),
     Model(&'q str),
+    Element(&'q str, usize),
+    Shape(&'q str),
+    Stored(&'q str),
     Held(&'q str),
     Clock,
     Viewport,
@@ -431,23 +478,29 @@ enum Question<'q> {
 }
 
 impl<'q> Question<'q> {
-    /// The question as an element asks it whose own scope the reader's is,
-    /// or is not: which only a name no scope bound depends on.
-    fn scoped(self, scoped: bool) -> Question<'q> {
+    /// The question as an element asks it to which the reader's scope is
+    /// `hop` away: which only a name depends on.
+    fn at(self, hop: Hop) -> Question<'q> {
         match self {
-            Question::Unscoped(n, _) => Question::Unscoped(n, scoped),
+            Question::Scoped(n, _) => Question::Scoped(n, hop),
+            Question::Unscoped(n, _) => Question::Unscoped(n, hop),
             other => other,
         }
     }
 
-    /// A hash of the question but for whether a name no scope bound was
-    /// read in the asking element's own scope.
+    /// A hash of the question but for which scope a name was read in.
     fn base(self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = rustc_hash::FxHasher::default();
         std::mem::discriminant(&self).hash(&mut h);
         match self {
-            Question::Scoped(n) | Question::Unscoped(n, _) | Question::Model(n) | Question::Held(n) => n.hash(&mut h),
+            Question::Scoped(n, _)
+            | Question::Unscoped(n, _)
+            | Question::Model(n)
+            | Question::Shape(n)
+            | Question::Stored(n)
+            | Question::Held(n) => n.hash(&mut h),
+            Question::Element(n, i) => (n, i).hash(&mut h),
             Question::Pointer(id) => id.hash(&mut h),
             Question::Clock | Question::Viewport | Question::Host | Question::Scheme | Question::Theme => {}
         }
@@ -457,7 +510,9 @@ impl<'q> Question<'q> {
     /// The question's hash, from its [`Question::base`].
     fn hash(self, base: u64) -> u64 {
         match self {
-            Question::Unscoped(_, true) => base ^ 0x9e37_79b9_7f4a_7c15,
+            Question::Scoped(_, hop) | Question::Unscoped(_, hop) => {
+                base ^ (hop.map_or(0, |k| k as u64 + 1)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            }
             _ => base,
         }
     }
@@ -471,14 +526,22 @@ impl<'q> Question<'q> {
 /// One question an element asked of what was outside it, and the answer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Read {
-    /// A name its scope bound before it began.
-    Scoped(String, Value),
+    /// A name bound before the element began, in its own scope or a
+    /// caller's, as `hop` says.
+    Scoped { name: String, value: Value, hop: Hop },
     /// A name no scope the reader saw bound: the prelude's palette's, or
-    /// nothing's. `scoped` is whether the reader was the element's own
-    /// scope, so that a name bound there since would have been found.
-    Unscoped { name: String, shared: Option<Value>, scoped: bool },
+    /// nothing's. `hop` says which scope that was, where the element can
+    /// ask it, so that a name bound there since would be found.
+    Unscoped { name: String, shared: Option<Value>, hop: Hop },
     /// What the model holds at a place.
     Model(String, Option<Value>),
+    /// Element `i` of what the model holds at a place, where that is a list
+    /// that long.
+    Element(String, usize, Option<Value>),
+    /// Whether the model holds a list at a place, and how long.
+    Shape(String, Shape),
+    /// Whether the model has a place.
+    Stored(String, bool),
     /// The type the model holds a place to.
     Held(String, Option<Ty>),
     Clock(f64),
@@ -490,11 +553,14 @@ pub enum Read {
 }
 
 impl Read {
-    /// The same read, made where `scoped` says.
-    fn scoped(self: &Rc<Read>, scoped: bool) -> Rc<Read> {
+    /// The same read, made where `hop` says.
+    fn at(self: &Rc<Read>, hop: Hop) -> Rc<Read> {
         match &**self {
-            Read::Unscoped { name, shared, scoped: was } if *was != scoped => {
-                Rc::new(Read::Unscoped { name: name.clone(), shared: shared.clone(), scoped })
+            Read::Scoped { name, value, hop: was } if *was != hop => {
+                Rc::new(Read::Scoped { name: name.clone(), value: value.clone(), hop })
+            }
+            Read::Unscoped { name, shared, hop: was } if *was != hop => {
+                Rc::new(Read::Unscoped { name: name.clone(), shared: shared.clone(), hop })
             }
             _ => self.clone(),
         }
@@ -502,9 +568,12 @@ impl Read {
 
     fn question(&self) -> Question<'_> {
         match self {
-            Read::Scoped(n, _) => Question::Scoped(n),
-            Read::Unscoped { name, scoped, .. } => Question::Unscoped(name, *scoped),
+            Read::Scoped { name, hop, .. } => Question::Scoped(name, *hop),
+            Read::Unscoped { name, hop, .. } => Question::Unscoped(name, *hop),
             Read::Model(at, _) => Question::Model(at),
+            Read::Element(at, i, _) => Question::Element(at, *i),
+            Read::Shape(at, _) => Question::Shape(at),
+            Read::Stored(at, _) => Question::Stored(at),
             Read::Held(at, _) => Question::Held(at),
             Read::Clock(_) => Question::Clock,
             Read::Viewport(..) => Question::Viewport,
@@ -712,7 +781,7 @@ impl<'a> Env<'a> {
     /// was made outside it is its input.
     pub fn open(&self) {
         let Some(trace) = self.trace else { return };
-        let frame = match trace.spare.borrow_mut().pop() {
+        let mut frame = match trace.spare.borrow_mut().pop() {
             Some(f) => Frame { scope: self.scope, bound: self.locals.len(), file: self.file.clone(), born: trace.scopes.get(), ..f },
             None => Frame {
                 scope: self.scope,
@@ -723,9 +792,15 @@ impl<'a> Env<'a> {
                 bases: Vec::new(),
                 wheres: Vec::new(),
                 asked: Default::default(),
+                callers: Vec::new(),
                 opaque: false,
             },
         };
+        let mut at = self;
+        while let Some((_, caller)) = &at.instance.children {
+            frame.callers.push(Caller { scope: caller.scope, bound: caller.locals.len(), file: caller.file.clone() });
+            at = caller;
+        }
         trace.open.borrow_mut().push(frame);
     }
 
@@ -737,13 +812,14 @@ impl<'a> Env<'a> {
         let mut f = open.pop().expect("an element closed is one opened");
         if let Some(around) = open.last_mut() {
             for ((r, &base), &at) in f.reads.iter().zip(&f.bases).zip(&f.wheres) {
-                around.note(r.question(), base, at, |scoped| r.scoped(scoped));
+                around.note(r.question(), base, at, |hop| r.at(hop));
             }
         }
         let closed = Closed { reads: f.reads.drain(..).collect(), opaque: f.opaque };
         f.bases.clear();
         f.wheres.clear();
         f.asked.clear();
+        f.callers.clear();
         f.opaque = false;
         trace.spare.borrow_mut().push(f);
         Some(closed)
@@ -754,12 +830,18 @@ impl<'a> Env<'a> {
         self.trace.is_some()
     }
 
-    /// Say that this scope, an instance's, has built its caller's body,
-    /// which is in a scope its elements cannot ask again.
-    pub fn built_children(&self) {
-        let Some(trace) = self.trace else { return };
-        for f in trace.open.borrow_mut().iter_mut().filter(|f| f.born >= self.scope) {
-            f.opaque = true;
+    /// Whether an element is open on the build, which one built now is
+    /// inside.
+    pub fn inside_element(&self) -> bool {
+        self.trace.is_some_and(|t| !t.open.borrow().is_empty())
+    }
+
+    /// The scope of this one's `k`th caller, whose body its instance's
+    /// `children` are: itself, for 0.
+    fn caller(&self, k: u8) -> Option<&Env<'a>> {
+        match k {
+            0 => Some(self),
+            _ => self.instance.children.as_ref()?.1.caller(k - 1),
         }
     }
 
@@ -767,11 +849,17 @@ impl<'a> Env<'a> {
     /// where the element that asked them begins this time.
     pub fn still(&self, reads: &[Rc<Read>]) -> bool {
         reads.iter().all(|r| match &**r {
-            Read::Scoped(n, v) => self.find_scoped(n) == Some(v),
-            Read::Unscoped { name, shared, scoped } => {
-                (!scoped || self.find_scoped(name).is_none()) && self.find_shared(name) == shared.as_ref()
+            Read::Scoped { name, value, hop } => {
+                hop.and_then(|k| self.caller(k)).is_some_and(|e| e.find_scoped(name) == Some(value))
+            }
+            Read::Unscoped { name, shared, hop } => {
+                hop.map_or(true, |k| self.caller(k).is_some_and(|e| e.find_scoped(name).is_none()))
+                    && self.find_shared(name) == shared.as_ref()
             }
             Read::Model(at, v) => self.inputs.model.get(at) == v.as_ref(),
+            Read::Element(at, i, v) => self.inputs.model.get(at).and_then(|x| x.index(*i)) == *v,
+            Read::Shape(at, shape) => Shape::of(self.inputs.model.get(at)) == *shape,
+            Read::Stored(at, there) => self.inputs.model.get(at).is_some() == *there,
             Read::Held(at, t) => self.inputs.model.held(at) == t.as_ref(),
             Read::Clock(t) => self.inputs.t.to_bits() == t.to_bits(),
             Read::Viewport(w, i) => (self.window, self.inset) == (*w, *i),
@@ -797,10 +885,10 @@ impl<'a> Env<'a> {
                 // Read in the evaluation's own scope, which is inside every
                 // element open now.
                 Read::Unscoped { .. } => Where::Unbound { scope: u64::MAX },
-                Read::Scoped(..) => unreachable!("a scope of its own binds nothing before it begins"),
+                Read::Scoped { .. } => unreachable!("a scope of its own binds nothing before it begins"),
                 _ => Where::Input,
             };
-            f.note(r.question(), r.question().base(), at, |scoped| r.scoped(scoped));
+            f.note(r.question(), r.question().base(), at, |hop| r.at(hop));
         }
     }
 
@@ -814,19 +902,29 @@ impl<'a> Env<'a> {
     pub fn reask(&self, reads: &[Rc<Read>]) {
         for r in reads {
             match &**r {
-                Read::Scoped(name, _) | Read::Unscoped { name, scoped: true, .. } => {
-                    let _ = self.lookup(name);
+                Read::Scoped { name, hop: Some(k), .. } | Read::Unscoped { name, hop: Some(k), .. } => {
+                    let _ = self.caller(*k).expect("asked there to keep it").lookup(name);
                 }
+                Read::Scoped { hop: None, .. } => unreachable!("an element that read where it cannot ask is not kept"),
                 // Read in a scope inside the kept element, and so inside
                 // every element around it.
-                Read::Unscoped { scoped: false, .. } => {
+                Read::Unscoped { hop: None, .. } => {
                     let Some(trace) = self.trace else { return };
                     if let Some(f) = trace.open.borrow_mut().last_mut() {
-                        f.note(r.question(), r.question().base(), Where::Unbound { scope: u64::MAX }, |scoped| r.scoped(scoped));
+                        f.note(r.question(), r.question().base(), Where::Unbound { scope: u64::MAX }, |hop| r.at(hop));
                     }
                 }
                 Read::Model(at, _) => {
                     let _ = self.model_slot(at);
+                }
+                Read::Element(at, i, _) => {
+                    let _ = self.model_element(at, *i);
+                }
+                Read::Shape(at, _) => {
+                    let _ = self.model_shape(at);
+                }
+                Read::Stored(at, _) => {
+                    let _ = self.has_stored(at);
                 }
                 Read::Held(at, _) => {
                     let _ = self.held(at);
@@ -890,8 +988,8 @@ impl<'a> Env<'a> {
     fn note_scoped(&self, trace: &Trace, name: &str, at: Option<usize>, v: &Value) {
         if let Some(f) = trace.open.borrow_mut().last_mut() {
             let at = Where::Bound { scope: self.scope, at, file: Rc::as_ptr(&self.file) };
-            let q = Question::Scoped(name);
-            f.note(q, q.base(), at, |_| Rc::new(Read::Scoped(name.to_string(), v.clone())));
+            let q = Question::Scoped(name, None);
+            f.note(q, q.base(), at, |hop| Rc::new(Read::Scoped { name: name.to_string(), value: v.clone(), hop }));
         }
     }
 
@@ -906,9 +1004,9 @@ impl<'a> Env<'a> {
     #[inline(never)]
     fn note_unscoped(&self, trace: &Trace, name: &str, shared: Option<&Value>) {
         if let Some(f) = trace.open.borrow_mut().last_mut() {
-            let q = Question::Unscoped(name, false);
-            f.note(q, q.base(), Where::Unbound { scope: self.scope }, |scoped| {
-                Rc::new(Read::Unscoped { name: name.to_string(), shared: shared.cloned(), scoped })
+            let q = Question::Unscoped(name, None);
+            f.note(q, q.base(), Where::Unbound { scope: self.scope }, |hop| {
+                Rc::new(Read::Unscoped { name: name.to_string(), shared: shared.cloned(), hop })
             });
         }
     }
@@ -944,7 +1042,28 @@ impl<'a> Env<'a> {
 
     /// Whether the model has a slot stored as `stored` yet.
     pub fn is_stored(&self, stored: &str) -> bool {
-        self.model_slot(stored).is_some()
+        self.has_stored(stored)
+    }
+
+    fn has_stored(&self, at: &str) -> bool {
+        let there = self.inputs.model.get(at).is_some();
+        self.read_everywhere(Question::Stored(at), || Read::Stored(at.to_string(), there));
+        there
+    }
+
+    /// Element `i` of what the model holds at `at`, if it holds a list that
+    /// long, read as that element alone.
+    fn model_element(&self, at: &str, i: usize) -> Option<Value> {
+        let v = self.inputs.model.get(at).and_then(|x| x.index(i));
+        self.read_everywhere(Question::Element(at, i), || Read::Element(at.to_string(), i, v.clone()));
+        v
+    }
+
+    /// Whether the model holds a list at `at`, and how long.
+    fn model_shape(&self, at: &str) -> Shape {
+        let shape = Shape::of(self.inputs.model.get(at));
+        self.read_everywhere(Question::Shape(at), || Read::Shape(at.to_string(), shape));
+        shape
     }
 
     /// What the model holds at `stored`, read as an input.
@@ -1091,7 +1210,7 @@ impl<'a> Env<'a> {
     /// this instance keeps it.
     pub fn stored(&self, name: &str) -> Option<(String, Option<usize>)> {
         match &self.instance.slots {
-            None => self.model_slot(name).map(|_| (name.to_string(), None)),
+            None => self.has_stored(name).then(|| (name.to_string(), None)),
             Some(slots) => slots.iter().find(|s| s.name == name).map(|s| (s.stored.clone(), s.index)),
         }
     }
@@ -1102,8 +1221,46 @@ impl<'a> Env<'a> {
             None => self.model_slot(name).cloned(),
             Some(slots) => {
                 let s = slots.iter().find(|s| s.name == name)?;
+                // A slot passed one element of a list reads that element.
+                if let Some(i) = s.index
+                    && let Some(v) = self.model_element(&s.stored, i)
+                {
+                    return Some(v);
+                }
                 Some(s.read_from(self.model_slot(&s.stored)).clone())
             }
+        }
+    }
+
+    /// Element `i` of the list a model slot holds, by the name this scope
+    /// knows it by, read as that element alone: `None` where the slot is not
+    /// a stored list that long, which reading it whole says how.
+    pub fn slot_element(&self, name: &str, i: usize) -> Option<Value> {
+        let at = match &self.instance.slots {
+            None => name,
+            Some(slots) => match slots.iter().find(|s| s.name == name)? {
+                s if s.index.is_none() => &s.stored,
+                // One element of a list already.
+                _ => return None,
+            },
+        };
+        self.model_element(at, i)
+    }
+
+    /// How many elements the list a model slot holds has, by the name this
+    /// scope knows it by: `None` where it is not a stored list, which
+    /// reading it whole says how.
+    pub fn slot_len(&self, name: &str) -> Option<usize> {
+        let at = match &self.instance.slots {
+            None => name,
+            Some(slots) => match slots.iter().find(|s| s.name == name)? {
+                s if s.index.is_none() => &s.stored,
+                _ => return None,
+            },
+        };
+        match self.model_shape(at) {
+            Shape::List(n) => Some(n),
+            Shape::Absent | Shape::Other => None,
         }
     }
 
@@ -1265,6 +1422,16 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                     Diag::new(idx.span, format!("no model slot named `{name}`"))
                         .did_you_mean(name.as_str(), env.slot_names())
                 });
+            }
+            // An element of a slot's list is read as that element, so a
+            // change to another does not reach what reads this one.
+            if let ExprKind::Field(root, name) = &base.kind
+                && matches!(&root.kind, ExprKind::Name(r) if r == "model")
+                && env.lookup("model").is_none()
+                && let Some(n) = i.as_num()
+                && let Some(v) = env.slot_element(name, n as usize)
+            {
+                return Ok(v);
             }
             let b = eval(base, env)?;
             let n = i

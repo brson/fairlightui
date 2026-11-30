@@ -214,15 +214,20 @@ written:
 
 `still` misses only the scene's own node, which no element builds. The
 nonogram's 0 is right: the control it moves is OPTIONS, and a top-level
-`if model.options` swaps the whole screen. Two things lose more than they
-need to:
+`if model.options` swaps the whole screen. Two things lost more than they
+needed to, and no longer do:
 
-- **A component's `children` are opaque.** They are built in the caller's
-  scope, which the element building them cannot ask again, so every element
-  between the instance and its `children` is built every frame: `library`'s
-  40 and `showcase`'s 26.
-- **An element of a list is read as the whole list.** `model.cols[c]` traces
-  `cols`, so changing one element rebuilds every reader of every other.
+- **A component's `children` were opaque.** They are built in the caller's
+  scope, which the elements around `children` inside the component could not
+  ask again, so each of them was built whenever the instance was:
+  `library`'s 40 and `showcase`'s 26. Each frame now knows the scopes of the
+  callers it can reach through its instance (`instance.children`), and a
+  name read in one is asked again there, `hop` callers up.
+- **An element of a list was read as the whole list.** `model.cols[c]`, an
+  indexed `bind` and a slot passed one element now read that element
+  (`Read::Element`), `place` reads only a list's length (`Read::Shape`) and
+  `stored` only whether a slot is there (`Read::Stored`). `mixer`'s drag
+  went from keeping 72% of its nodes to 92%.
 
 Tracing off costs nothing measurable: the instructions of `cost 4000` are
 the same within half a percent.

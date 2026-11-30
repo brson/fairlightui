@@ -1800,7 +1800,6 @@ impl<'p> Pass<'p> {
                 ast::Item::Children(_) => {
                     let instance = env.instance.clone();
                     if let Some((body, caller)) = &instance.children {
-                        env.built_children();
                         let mut caller = caller.clone();
                         let was = self.said.current.replace(caller.instance.module);
                         self.items(body, b, &mut caller);
@@ -1830,9 +1829,10 @@ impl<'p> Pass<'p> {
         }
         // A leaf is kept with the element around it, which reads what it
         // reads, and not on its own: it costs less to build again than to
-        // keep a record of, and most elements are leaves.
+        // keep a record of, and most elements are leaves. One at the top of
+        // the scene has nothing around it, and is its own.
         let component = self.prog.modules[env.instance.module].uses.iter().any(|(alias, _)| *alias == e.name);
-        if e.body.is_empty() && !component {
+        if e.body.is_empty() && !component && env.inside_element() {
             let mut stats = self.said.stats.get();
             stats.elements += 1;
             self.said.stats.set(stats);
@@ -2280,12 +2280,17 @@ impl<'p> Pass<'p> {
                 Some(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
                 _ => return Err(Diag::new(ix.span, format!("an element is numbered from 0, found {}", i.described()))),
             };
-            let len = match env.slot(&name) {
-                Some(Value::List(xs)) => xs.len(),
-                Some(other) => {
-                    return Err(Diag::new(base.span, format!("`{name}` holds {}, which has no elements", other.described())));
-                }
-                None => unreachable!("`place` found `{name}`"),
+            // Its length alone, where it is a stored list, so the element
+            // bound does not read every other.
+            let len = match env.slot_len(&name) {
+                Some(n) => n,
+                None => match env.slot(&name) {
+                    Some(Value::List(xs)) => xs.len(),
+                    Some(other) => {
+                        return Err(Diag::new(base.span, format!("`{name}` holds {}, which has no elements", other.described())));
+                    }
+                    None => unreachable!("`place` found `{name}`"),
+                },
             };
             if i >= len {
                 return Err(Diag::new(ix.span, format!("element {i} is past the end of `{name}`, which holds {len}")));
@@ -2341,10 +2346,12 @@ impl<'p> Pass<'p> {
         })?;
         // A slot that is already an element reads as that element; one named
         // with an index here reads as the list, and is indexed.
-        let held = env.slot(&name).expect("a slot `place` found");
         let held = match (&prop.value.kind, index) {
-            (ast::ExprKind::Index(base, _), Some(i)) if is_slot(base) => held.index(i).expect("an element `place` found"),
-            _ => held,
+            (ast::ExprKind::Index(base, _), Some(i)) if is_slot(base) => match env.slot_element(&name, i) {
+                Some(v) => v,
+                None => env.slot(&name).and_then(|l| l.index(i)).expect("an element `place` found"),
+            },
+            _ => env.slot(&name).expect("a slot `place` found"),
         };
 
         // `value` on an activatable control is the payload an activation
