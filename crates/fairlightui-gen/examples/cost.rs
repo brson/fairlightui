@@ -9,8 +9,8 @@
 //! kept; `still`, one drawn again with nothing changed; and `drag`, one drawn
 //! after a control was moved, as each frame of a drag is. `DEPTH` sets how
 //! deep containers nest, 8 by default, and `REUSE` whether a frame copies
-//! what the last built rather than building it again: `off`, the default,
-//! `count`, or `on`.
+//! what the last built rather than building it again: `on`, as a document
+//! does by default, `count`, or `off`.
 //!
 //! Each size is several seeds, since one document can be all text or all
 //! rows; a seed's frame is the fastest of its repetitions, and what is
@@ -44,7 +44,8 @@ fn main() {
     let sizes = if sizes.is_empty() { vec![50, 200, 1000, 4000] } else { sizes };
     let depth = std::env::var("DEPTH").map_or(8, |d| d.parse().expect("DEPTH is a count"));
     let reuse = match std::env::var("REUSE").as_deref() {
-        Err(_) | Ok("off") => Reuse::Off,
+        Err(_) => Reuse::default(),
+        Ok("off") => Reuse::Off,
         Ok("count") => Reuse::Count,
         Ok("on") => Reuse::On,
         Ok(other) => panic!("REUSE is off, count or on, not {other}"),

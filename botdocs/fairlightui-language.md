@@ -1609,7 +1609,7 @@ tracing them. `Pass::element` keeps a record of each element for the next
 pass, in build order (`Memo`): its context and reads, its range of the
 tree's nodes, and its range of each of the pass's `Said` lists.
 
-Under `Reuse::On` an element whose record still holds is not built.
+Under `Reuse::On`, a document's default, an element whose record still holds is not built.
 `Pass::keep` splices its nodes from the builder's last tree
 (`Builder::splice`, which keeps the tree before as well as the tree being
 built), says again what it said, carries its record and those of everything

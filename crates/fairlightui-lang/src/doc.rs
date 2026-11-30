@@ -173,7 +173,6 @@ struct Said {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Reuse {
     /// Every frame is built whole, and nothing is traced.
-    #[default]
     Off,
     /// Every frame is built whole, and each element's reads are traced and
     /// asked again of the next, which counts what it need not have built:
@@ -181,7 +180,8 @@ pub enum Reuse {
     Count,
     /// An element whose every read has the answer it had last frame, where
     /// it begins in the same place, is not built: what it built and said
-    /// then is copied.
+    /// then is copied. What a document does unless told otherwise.
+    #[default]
     On,
     /// As `On`, and each frame is built again whole, without reuse, and must
     /// come out the same: panics otherwise, naming the element.
@@ -520,7 +520,7 @@ impl Document {
             lighting: Lighting::default(),
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
-            reuse: Reuse::Off,
+            reuse: Reuse::default(),
             memo: RefCell::default(),
             reuse_stats: Cell::default(),
             builder: RefCell::new(Builder::new()),

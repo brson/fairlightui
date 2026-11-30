@@ -176,7 +176,7 @@ Under `Document::set_reuse(Reuse::Count)` every element's reads from outside
 itself are traced, and the next frame asks them again where the element
 begins (see "What a frame is a function of" in `fairlightui-language.md`);
 `Document::reuse()` says how much of the frame the last could have given.
-Under `Reuse::On` an element whose reads all have last frame's answers is
+Under `Reuse::On`, a document's default, an element whose reads all have last frame's answers is
 not built: its nodes are spliced from last frame's tree, what it said is
 said again, and its reads asked again for the elements around it.
 `Reuse::Verify` is `On` with each frame then built again whole, without
