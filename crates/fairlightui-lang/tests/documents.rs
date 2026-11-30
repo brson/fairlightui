@@ -3336,3 +3336,29 @@ fn a_literal_count_that_is_not_one_is_refused_at_load() {
         Document::parse_strict("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{prop}: {e}"));
     }
 }
+
+/// A string whose text the check pass cannot know is not a setting a
+/// complete load can vouch for, though a lenient one tries it.
+#[test]
+fn a_complete_load_refuses_a_setting_of_unknown_text() {
+    let said = completely(&in_scene("let w = \"left\"", "text { content = \"x\"; align = \"{w}\" }"));
+    assert!(said.contains("`align` is one of its settings, and this could be any string"), "{said}");
+    assert_eq!(completely(&in_scene("", "text { content = \"x\"; align = \"left\" }")), "");
+}
+
+/// A slot an instance passes of its own reads as that instance's default
+/// until it is stored, not as the default of the component it is passed to:
+/// here a flag, which has no element to bind.
+#[test]
+fn a_passed_slot_reads_as_its_callers_default() {
+    let src = "component inner {\n  model { cells = fill(0, 3) }\n  scene { size = (40px, 20px); row { stack { size = (10px, 10px); id = c; bind = model.cells[1]; value = 1; role = button } } }\n}\n\
+               component outer {\n  model { on = false }\n  scene { size = (40px, 20px); row { inner { id = i; cells = model.on } } }\n}\n\
+               scene { size = (100px, 100px); outer { id = o } }";
+    let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let _ = scene(&doc, 0.0);
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("`cells` holds true or false, which has no elements"), "{said}");
+    // Nothing is bound to write an element of the flag once it is stored.
+    doc.apply(Action::Activate { id: Id::new("o/i/c") });
+    let _ = scene(&doc, 0.0);
+}

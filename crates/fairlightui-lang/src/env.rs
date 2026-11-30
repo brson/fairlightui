@@ -546,10 +546,10 @@ pub enum Read {
     Shape(String, Shape, Option<Value>),
     /// Whether the model has a place.
     Stored(String, bool),
-    /// What an instance's own slot holds, which is its default, the second,
-    /// until it is stored: read as the value, so that storing the default
-    /// changes nothing.
-    Defaulted(String, Value, Value),
+    /// What an instance's slot holds, which is its place's default, the
+    /// second, until it is stored: read as the value, so that storing the
+    /// default changes nothing.
+    Defaulted(String, Value, Option<Value>),
     /// The type the model holds a place to.
     Held(String, Option<Ty>),
     Clock(f64),
@@ -661,8 +661,11 @@ pub struct Slot {
     /// The element of the stored list this slot is, when the caller passed
     /// one: `slot = model.muted[i]`.
     pub index: Option<usize>,
-    /// What it reads as before anything has written it.
-    pub default: Value,
+    /// What the place it is stored in holds, whole, before anything has
+    /// written it: the component's default for a slot of the instance's own,
+    /// and the caller's for a slot of an instance the caller passed. A slot of
+    /// the file's model is stored when the file loads, and has none.
+    pub default: Option<Value>,
     pub flow: crate::ast::Flow,
     /// The type it holds, written or worked out, which a controller's writes
     /// are held to.
@@ -684,7 +687,7 @@ impl Slot {
 
     /// What the slot holds, given what the model holds where it is stored.
     fn read_from<'v>(&'v self, stored: Option<&'v Value>) -> &'v Value {
-        let Some(v) = stored else { return &self.default };
+        let v = stored.or(self.default.as_ref()).expect("a slot of the file's model is stored when it loads");
         let Some(i) = self.index else { return v };
         match v {
             Value::List(xs) => xs.get(i).unwrap_or_else(|| {
@@ -871,7 +874,7 @@ impl<'a> Env<'a> {
             }
             Read::Shape(at, shape, default) => Shape::of(self.inputs.model.get(at).or(default.as_ref())) == *shape,
             Read::Stored(at, there) => self.inputs.model.get(at).is_some() == *there,
-            Read::Defaulted(at, v, default) => self.inputs.model.get(at).unwrap_or(default) == v,
+            Read::Defaulted(at, v, default) => self.inputs.model.get(at).or(default.as_ref()) == Some(v),
             Read::Held(at, t) => self.inputs.model.held(at) == t.as_ref(),
             Read::Clock(t) => self.inputs.t.to_bits() == t.to_bits(),
             Read::Viewport(w, i) => (self.window, self.inset) == (*w, *i),
@@ -939,7 +942,7 @@ impl<'a> Env<'a> {
                     let _ = self.has_stored(at);
                 }
                 Read::Defaulted(at, _, default) => {
-                    let _ = self.defaulted(at, default);
+                    let _ = self.defaulted(at, default.as_ref());
                 }
                 Read::Held(at, _) => {
                     let _ = self.held(at);
@@ -1084,12 +1087,12 @@ impl<'a> Env<'a> {
     }
 
     /// What the model holds at `at`, or `default` where it holds nothing yet.
-    fn defaulted<'d>(&self, at: &str, default: &'d Value) -> &'d Value
+    fn defaulted<'d>(&self, at: &str, default: Option<&'d Value>) -> &'d Value
     where
         'a: 'd,
     {
-        let v = self.inputs.model.get(at).unwrap_or(default);
-        self.read_everywhere(Question::Defaulted(at), || Read::Defaulted(at.to_string(), v.clone(), default.clone()));
+        let v = self.inputs.model.get(at).or(default).expect("a slot of the file's model is stored when it loads");
+        self.read_everywhere(Question::Defaulted(at), || Read::Defaulted(at.to_string(), v.clone(), default.cloned()));
         v
     }
 
@@ -1248,7 +1251,7 @@ impl<'a> Env<'a> {
                     return Some(v);
                 }
                 match s.index {
-                    None => Some(self.defaulted(&s.stored, &s.default).clone()),
+                    None => Some(self.defaulted(&s.stored, s.default.as_ref()).clone()),
                     Some(_) => Some(s.read_from(self.model_slot(&s.stored)).clone()),
                 }
             }
@@ -1264,7 +1267,7 @@ impl<'a> Env<'a> {
         let (at, default) = match &self.instance.slots {
             None => (name, None),
             Some(slots) => match slots.iter().find(|s| s.name == name)? {
-                s if s.index.is_none() => (s.stored.as_str(), Some(&s.default)),
+                s if s.index.is_none() => (s.stored.as_str(), s.default.as_ref()),
                 // One element of a list already.
                 _ => return None,
             },
@@ -1279,7 +1282,7 @@ impl<'a> Env<'a> {
         let (at, default) = match &self.instance.slots {
             None => (name, None),
             Some(slots) => match slots.iter().find(|s| s.name == name)? {
-                s if s.index.is_none() => (s.stored.as_str(), Some(&s.default)),
+                s if s.index.is_none() => (s.stored.as_str(), s.default.as_ref()),
                 _ => return None,
             },
         };

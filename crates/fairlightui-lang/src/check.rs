@@ -1041,6 +1041,12 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
                         .note("a prop or slot typed by its default holds whichever word it is given")
                         .help("say which words in its type: `align: start | center | end = center`"),
                 );
+            } else if scope.complete && matches!(want, Want::OneOf(_)) && ty.members().contains(&Ty::Str) {
+                out.push(
+                    Diag::new(e.span, format!("`{name}` is one of its settings, and this could be any string"))
+                        .about("a string")
+                        .note("a string's text is known only where it is written whole, as \"center\""),
+                );
             }
         }
     }

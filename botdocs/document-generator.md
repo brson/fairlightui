@@ -342,8 +342,9 @@ name, which measured no faster than the walk over its few entries.
 
 `Config::wild` (`--wild`) is how often a value is made wrong on purpose:
 another property's value under this one's name (`content = 4px`), a prop
-argument of another kind, a slot of another kind passed, a payload that
-is a string. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
+argument of another kind, a slot of another type passed (a flag, a number
+or a list for another of these; never another range or length of the same,
+which no type says), a payload that is a string. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
 
 - **soundness**: what a complete load accepts draws, and works its
   controls, with nothing said. Between a fifth and four fifths of the
@@ -385,3 +386,18 @@ not carry. The generator writes none of these.
   `size = (1px, 0px, 1px, 5px)`.
 - **Counts that are not counts**: `lines = 0.6`, `steps = 1`, `seed = 2.5`
   as literals are now refused at load, by the readers' own functions.
+- **A setting of unknown text.** `align = "{word0}"` was taken by a
+  complete load, since a string of text the checker does not know may be
+  any setting, and said at draw when it was none. A complete load now
+  refuses it, as it does a word prop that could be any word.
+- **A passed slot read as the wrong default.** A slot an instance passed
+  of its own, not stored yet, read as the default of the component it was
+  passed to, not its own. A flag passed where a list was declared read as
+  the list, so the element bound to it was bound, and writing it panicked a
+  lenient load once the flag was stored. `Slot::default` is now the default
+  of the place the slot is stored in. A complete load was not affected,
+  since it refuses the mismatch.
+- **Not findings:** a 4-cell list passed for a 10-cell slot was once the
+  generator's wild "slot of another kind", and so a complete load drew an
+  index past the end, which it does not promise against. The swap now
+  changes the type. 20000 seeds hold both properties.

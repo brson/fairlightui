@@ -2189,13 +2189,16 @@ impl<'p> Pass<'p> {
             .defaults
             .iter()
             .map(|(name, default, flow, ty)| {
-                let (stored, index, held) = match passed.iter().find(|(k, ..)| k == name) {
+                let (stored, index, held, default) = match passed.iter().find(|(k, ..)| k == name) {
                     Some((_, s, i)) => {
-                        let held = match &env.instance.slots {
-                            Some(slots) => slots.iter().find(|c| c.stored == *s).and_then(|c| c.held.clone()),
-                            None => env.held(s),
+                        let (held, default) = match &env.instance.slots {
+                            Some(slots) => {
+                                let c = slots.iter().find(|c| c.stored == *s).expect("a place passed is a caller's slot's");
+                                (c.held.clone(), c.default.clone())
+                            }
+                            None => (env.held(s), None),
                         };
-                        (s.clone(), *i, held)
+                        (s.clone(), *i, held, default)
                     }
                     None => {
                         // Said whether it is stored yet or not, which an
@@ -2203,10 +2206,10 @@ impl<'p> Pass<'p> {
                         // otherwise make every reader of it ask again.
                         let stored = format!("{prefix}{name}");
                         self.said.unwritten.borrow_mut().push((stored.clone(), default.clone()));
-                        (stored, None, ty.clone())
+                        (stored, None, ty.clone(), Some(default.clone()))
                     }
                 };
-                Slot { name: name.clone(), stored, index, default: default.clone(), flow: *flow, ty: ty.clone(), held }
+                Slot { name: name.clone(), stored, index, default, flow: *flow, ty: ty.clone(), held }
             })
             .collect();
         if segment.is_some() {

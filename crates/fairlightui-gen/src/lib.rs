@@ -740,7 +740,19 @@ impl Gen {
         // A slot not passed is the instance's own, kept under its id.
         for (s, kind) in slots {
             if self.chance(0.5) {
-                let kind = if self.wild() { *self.pick(&[Slot::Flag, Slot::Level, Slot::Count, Slot::Cells(4)]) } else { kind };
+                // A slot of another type: one of the same type but another
+                // range or length is a mistake no type says, which a complete
+                // load is not held to.
+                let kind = match self.wild() {
+                    true => {
+                        let others: Vec<Slot> = [Slot::Flag, Slot::Level, Slot::Cells(4)]
+                            .into_iter()
+                            .filter(|o| o.ty() != kind.ty())
+                            .collect();
+                        *self.pick(&others)
+                    }
+                    false => kind,
+                };
                 let mine = self.slot(kind);
                 writeln!(out, "{pad}  {s} = model.{mine}").unwrap();
             }
@@ -806,6 +818,16 @@ enum Slot {
 }
 
 impl Slot {
+    /// The type it holds: a flag, a number or a list, whatever its range or
+    /// length.
+    fn ty(self) -> u8 {
+        match self {
+            Slot::Flag => 0,
+            Slot::Level | Slot::Choice(_) | Slot::Count => 1,
+            Slot::Cells(_) => 2,
+        }
+    }
+
     fn initial(self) -> String {
         match self {
             Slot::Flag => "false".into(),
