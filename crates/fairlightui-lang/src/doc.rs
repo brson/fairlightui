@@ -161,54 +161,88 @@ struct Said {
     stats: Cell<ReuseStats>,
     /// How many elements open on the build would have been kept.
     keeping: Cell<usize>,
+    /// How long each list was when the tree was built, before what is
+    /// decided over the whole of it.
+    built: Cell<Option<Marks>>,
 }
 
-/// How a document checks which of a frame's elements it could have kept
-/// from the last frame rather than built again.
-///
-/// Every frame is built whole whatever this says; this is what says how
-/// much of it need not have been, and proves it.
+/// Whether a document builds again what it built the frame before, and
+/// how it makes sure.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Reuse {
-    /// Nothing is traced.
+    /// Every frame is built whole, and nothing is traced.
     #[default]
     Off,
-    /// Each element's reads are traced, and asked again of the next frame,
-    /// and what would have been kept is counted: see [`Document::reuse`].
+    /// Every frame is built whole, and each element's reads are traced and
+    /// asked again of the next, which counts what it need not have built:
+    /// see [`Document::reuse`].
     Count,
-    /// As `Count`, and each element that would have been kept is built
-    /// anyway and must have built what it built before, nodes and all it
-    /// said: panics otherwise, naming it.
+    /// An element whose every read has the answer it had last frame, where
+    /// it begins in the same place, is not built: what it built and said
+    /// then is copied.
+    On,
+    /// As `On`, and each frame is built again whole, without reuse, and must
+    /// come out the same: panics otherwise, naming the element.
     Verify,
 }
 
-/// How much of a frame the last frame could have given it.
+impl Reuse {
+    fn keeps(self) -> bool {
+        matches!(self, Reuse::On | Reuse::Verify)
+    }
+}
+
+/// How much of a frame the last frame gave it, or could have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct ReuseStats {
-    /// Elements built.
+    /// Elements in the frame.
     pub elements: usize,
     /// Those whose reads all had the answers they had last frame, where they
-    /// began in the same place.
+    /// began in the same place: copied rather than built, or, under
+    /// [`Reuse::Count`], that need not have been built.
     pub kept: usize,
-    /// Those that read what cannot be asked again, and so could not be.
+    /// Those built that read what cannot be asked again, and so cannot be
+    /// kept.
     pub opaque: usize,
     /// Nodes in the frame's tree.
     pub nodes: usize,
-    /// Nodes under the outermost elements that would have been kept, which
-    /// would not have been built.
+    /// Nodes under the outermost elements kept.
     pub kept_nodes: usize,
 }
 
-/// What each element of a frame was built from and what it built, by key.
-type Memo = rustc_hash::FxHashMap<fairlightui_core::node::Key, Built>;
+/// What a frame's elements were built from, and what each built and said,
+/// in the order they were built, for the next frame to ask after.
+#[derive(Default)]
+struct Memo {
+    built: Vec<Built>,
+    /// Where each element is in `built`, by its key.
+    at: rustc_hash::FxHashMap<fairlightui_core::node::Key, usize>,
+    /// What the frame's pass said, which each element's `said` is a slice
+    /// of.
+    bindings: Vec<(Id, Binding)>,
+    carving: Vec<(NodeId, Span, usize)>,
+    instances: Vec<Seen>,
+    unwritten: Vec<(String, Value)>,
+    warnings: Vec<(usize, Diag)>,
+}
 
 /// One element of a frame, as the next frame asks after it.
+#[derive(Clone)]
 struct Built {
-    context: Context,
-    reads: Vec<Read>,
+    key: fairlightui_core::node::Key,
+    context: Rc<Context>,
+    reads: Rc<[Read]>,
     opaque: bool,
-    /// What it built, kept only to verify.
-    output: Option<Output>,
+    /// Its nodes in the frame's tree.
+    nodes: std::ops::Range<usize>,
+    /// What it said: the pass's lists from the first marks to the second.
+    said: (Marks, Marks),
+    /// What would key a node built after it with no key of its own.
+    scope_after: Option<(fairlightui_core::node::Key, u64)>,
+    /// How many of the elements after it in `Memo::built` are inside it.
+    inside: usize,
+    /// Where it is written, for saying which element differed.
+    span: Span,
 }
 
 /// Where an element began: what it is a function of besides what it read.
@@ -226,26 +260,28 @@ struct Context {
     seed: Option<u32>,
 }
 
-/// Everything one element built and said.
-#[derive(PartialEq, Debug)]
-struct Output {
-    run: fairlightui_core::node::Run,
-    bindings: Vec<(Id, Binding)>,
-    /// Counted from the element's first node.
-    carving: Vec<(u32, Span, usize)>,
-    instances: Vec<Seen>,
-    unwritten: Vec<(String, Value)>,
-    warnings: Vec<(usize, Diag)>,
-}
-
 /// How long each of a pass's lists was, at some point of it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Marks {
     bindings: usize,
     carving: usize,
     instances: usize,
     unwritten: usize,
     warnings: usize,
+}
+
+impl Marks {
+    /// These marks, made at `from` in one pass, as they are in another
+    /// where what followed `from` follows `to`.
+    fn moved(self, from: Marks, to: Marks) -> Marks {
+        Marks {
+            bindings: self.bindings - from.bindings + to.bindings,
+            carving: self.carving - from.carving + to.carving,
+            instances: self.instances - from.instances + to.instances,
+            unwritten: self.unwritten - from.unwritten + to.unwritten,
+            warnings: self.warnings - from.warnings + to.warnings,
+        }
+    }
 }
 
 impl Said {
@@ -262,6 +298,7 @@ impl Said {
             memo: RefCell::default(),
             stats: Cell::default(),
             keeping: Cell::new(0),
+            built: Cell::new(None),
         }
     }
 
@@ -275,19 +312,18 @@ impl Said {
         }
     }
 
-    /// What was built from node `from` on and said since `at`.
-    fn output(&self, tree: &Tree, from: usize, at: Marks) -> Output {
-        Output {
-            run: tree.run(from),
-            bindings: self.bindings.borrow()[at.bindings..].to_vec(),
-            carving: self.carving.borrow()[at.carving..]
-                .iter()
-                .map(|&(n, span, m)| (n.0 - from as u32, span, m))
-                .collect(),
-            instances: self.instances.borrow()[at.instances..].to_vec(),
-            unwritten: self.unwritten.borrow()[at.unwritten..].to_vec(),
-            warnings: self.warnings.borrow()[at.warnings..].to_vec(),
-        }
+    /// Say again what element `at` of `last` said, its nodes now from
+    /// node `base`.
+    fn replay(&self, last: &Memo, at: &Built, base: usize) {
+        let (from, to) = at.said;
+        self.bindings.borrow_mut().extend_from_slice(&last.bindings[from.bindings..to.bindings]);
+        let shift = |n: NodeId| NodeId((n.0 as usize - at.nodes.start + base) as u32);
+        self.carving
+            .borrow_mut()
+            .extend(last.carving[from.carving..to.carving].iter().map(|&(n, span, m)| (shift(n), span, m)));
+        self.instances.borrow_mut().extend_from_slice(&last.instances[from.instances..to.instances]);
+        self.unwritten.borrow_mut().extend_from_slice(&last.unwritten[from.unwritten..to.unwritten]);
+        self.warnings.borrow_mut().extend_from_slice(&last.warnings[from.warnings..to.warnings]);
     }
 }
 
@@ -638,8 +674,8 @@ impl Document {
     fn pass_after<R>(&self, reuse: Reuse, last: Option<&Memo>, f: impl FnOnce(&Pass<'_>) -> R) -> (R, Said) {
         let said = Said::new(self.prog.modules.len());
         let r = f(&Pass { prog: &self.prog, said: &said, reuse, last });
-        for (m, d) in said.warnings.take() {
-            self.warn_in(m, d);
+        for (m, d) in said.warnings.borrow().iter() {
+            self.warn_in(*m, d.clone());
         }
         (r, said)
     }
@@ -968,7 +1004,7 @@ impl Document {
     /// last rather than built again.
     pub fn set_reuse(&mut self, reuse: Reuse) {
         self.reuse = reuse;
-        self.memo.get_mut().clear();
+        *self.memo.get_mut() = Memo::default();
         self.reuse_stats.set(ReuseStats::default());
     }
 
@@ -999,11 +1035,26 @@ impl Document {
         let last = (self.reuse != Reuse::Off).then_some(&*kept);
         let (scene, said) = self.pass_after(self.reuse, last, |pass| self.try_scene(pass, inputs, metrics));
         drop(kept);
+        if self.reuse == Reuse::Verify && scene.is_ok() {
+            self.verify_reuse(inputs, &said);
+        }
         if self.reuse != Reuse::Off {
             let mut stats = said.stats.get();
             stats.nodes = self.builder.borrow().tree().len();
             self.reuse_stats.set(stats);
-            *self.memo.borrow_mut() = said.memo.take();
+            // A frame that failed may have built nothing, or not all of it.
+            let memo = match scene {
+                Ok(_) => Memo {
+                    bindings: said.bindings.borrow().clone(),
+                    carving: said.carving.borrow().clone(),
+                    instances: said.instances.borrow().clone(),
+                    unwritten: said.unwritten.borrow().clone(),
+                    warnings: said.warnings.borrow().clone(),
+                    ..said.memo.take()
+                },
+                Err(_) => Memo::default(),
+            };
+            *self.memo.borrow_mut() = memo;
         }
         *self.bindings.borrow_mut() = said.bindings.into_inner();
         *self.instances.borrow_mut() = said.instances.into_inner();
@@ -1021,6 +1072,38 @@ impl Document {
         inputs: Inputs<'_>,
         metrics: &mut dyn TextMeasure,
     ) -> Result<fairlightui_core::scene::Scene, Diag> {
+        let mut builder = self.builder.borrow_mut();
+        let (env, lighting, Size { w, h }) = self.build_scene(pass, inputs, &mut builder)?;
+        // Decided over the whole tree, and undone once it is drawn: the next
+        // frame copies what this one's elements built, which is not this.
+        let unbound = pass.strip_unbound(builder.tree_mut());
+        let uncut = pass.drop_unnamed_carves(builder.tree_mut());
+
+        let tree = builder.tree();
+        let solved = self.layout.borrow_mut().solve(tree, Size::new(w, h), metrics);
+        let mut list = display::flatten(tree, &solved);
+        self.fields(tree, &solved, &mut list, metrics, &env);
+        self.clock_read.set(env.reads_clock());
+
+        let tree = builder.tree_mut();
+        for (n, actions) in unbound {
+            tree.node_mut(n).semantics.actions = actions;
+        }
+        for (n, carve) in uncut {
+            tree.node_mut(n).carve = carve;
+        }
+        Ok(fairlightui_core::scene::Scene::new(list, (*self.prog.materials).clone(), lighting))
+    }
+
+    /// Build the frame's tree with `builder`: the scene's scope, its rig and
+    /// its root, and everything in it, before anything is decided over the
+    /// whole.
+    fn build_scene<'a>(
+        &'a self,
+        pass: &'a Pass<'_>,
+        inputs: Inputs<'a>,
+        builder: &mut Builder,
+    ) -> Result<(Env<'a>, Lighting, Size), Diag> {
         let scene = self.prog.modules[0]
             .ast
             .scene
@@ -1048,13 +1131,11 @@ impl Document {
         }
         // The body is built after, so whatever it reads is the viewport.
         env.set_viewport(viewport, inset);
-        let Size { w, h } = viewport;
         // The rig is evaluated in this scope like everything else, so a
         // lighting field may read the model and the shading chain becomes
         // something a document can drive.
         let lighting = pass.rig(&env);
 
-        let mut builder = self.builder.borrow_mut();
         let mut root = Node::new(build::scene_style(&root_props));
         if let Some(f) = root_props.opt_finish(Prop::Finish) {
             root = Node::fill(build::scene_style(&root_props), f);
@@ -1069,15 +1150,43 @@ impl Document {
         pass.drain(&root_props);
 
         builder.build(root, |b| pass.items(&scene.body, b, &mut env));
-        pass.strip_unbound(builder.tree_mut());
-        pass.drop_unnamed_carves(builder.tree_mut());
+        pass.said.built.set(Some(pass.said.marks()));
+        Ok((env, lighting, viewport))
+    }
 
-        let tree = builder.tree();
-        let solved = self.layout.borrow_mut().solve(tree, Size::new(w, h), metrics);
-        let mut list = display::flatten(tree, &solved);
-        self.fields(tree, &solved, &mut list, metrics, &env);
-        self.clock_read.set(env.reads_clock());
-        Ok(fairlightui_core::scene::Scene::new(list, (*self.prog.materials).clone(), lighting))
+    /// Build the frame `said` was the pass for again, whole and without
+    /// reuse, and panic unless it is what that pass built and said, naming
+    /// the element where they part.
+    fn verify_reuse(&self, inputs: Inputs<'_>, said: &Said) {
+        let (whole, again) = self.pass(|pass| {
+            let mut b = Builder::new();
+            self.build_scene(pass, inputs, &mut b).expect("the frame built once builds again");
+            b
+        });
+        let kept = self.builder.borrow();
+        let (kept_run, whole_run) = (kept.tree().run(0), whole.tree().run(0));
+        let memo = said.memo.borrow();
+        let element = |n: usize| {
+            memo.built.iter().rev().find(|b| b.nodes.contains(&n)).map_or_else(
+                || "the scene itself".to_string(),
+                |b| self.render(b.context.running, &Diag::new(b.span, "this element was kept, and built whole is otherwise")),
+            )
+        };
+        if let Some(n) = kept_run.first_difference(&whole_run) {
+            panic!(
+                "a frame built with what the last kept is not the frame built whole, from node {n}:\n{}\nkept:  {:?}\nwhole: {:?}",
+                element(n),
+                kept.tree().node(NodeId(n as u32)),
+                (n < whole.tree().len()).then(|| whole.tree().node(NodeId(n as u32))),
+            );
+        }
+        let end = said.built.get().expect("a frame that drew was built");
+        let same = |what: &str, a: bool| assert!(a, "a frame built with what the last kept said other {what} than the frame built whole");
+        same("bindings", said.bindings.borrow()[..end.bindings] == again.bindings.borrow()[..]);
+        same("carves", said.carving.borrow()[..end.carving] == again.carving.borrow()[..]);
+        same("instances", said.instances.borrow()[..end.instances] == again.instances.borrow()[..]);
+        same("unwritten slots", said.unwritten.borrow()[..end.unwritten] == again.unwritten.borrow()[..]);
+        same("warnings", said.warnings.borrow()[..end.warnings] == again.warnings.borrow()[..]);
     }
 
     /// Every `field`'s text measured, which is not possible until it is laid
@@ -1530,29 +1639,37 @@ impl<'p> Pass<'p> {
     ///
     /// The role, label and value survive. A read-only knob is not mute; it is
     /// a knob nobody bound, and it should still announce what it is showing.
-    fn strip_unbound(&self, tree: &mut fairlightui_core::node::Tree) {
+    ///
+    /// Says what each node it changed had, for undoing.
+    fn strip_unbound(&self, tree: &mut Tree) -> Vec<(NodeId, fairlightui_core::semantics::Actions)> {
         // A set, since a scene of thousands of controls asks it of each.
         let bound: rustc_hash::FxHashSet<Id> = self.said.bindings.borrow().iter().map(|(k, _)| *k).collect();
+        let mut undo = Vec::new();
         for i in 0..tree.len() {
-            let node = tree.node_mut(fairlightui_core::node::NodeId(i as u32));
+            let n = NodeId(i as u32);
+            let node = tree.node_mut(n);
             let Some(id) = node.id else { continue };
             if node.semantics.actions.is_empty() {
                 continue;
             }
             if !bound.contains(&id) {
-                node.semantics.actions = fairlightui_core::semantics::Actions::NONE;
+                undo.push((n, std::mem::replace(&mut node.semantics.actions, fairlightui_core::semantics::Actions::NONE)));
             }
         }
+        undo
     }
 
     /// A carve whose `by` names no node in the scene is reported and dropped.
     ///
     /// Decided here, over the finished tree, because the node named may be
     /// built after the one it cuts, or inside a branch not taken this frame.
-    fn drop_unnamed_carves(&self, tree: &mut fairlightui_core::node::Tree) {
+    ///
+    /// Says what each node it changed had, for undoing.
+    fn drop_unnamed_carves(&self, tree: &mut Tree) -> Vec<(NodeId, Arc<[fairlightui_core::relief::Carve]>)> {
         let carving = self.said.carving.borrow();
+        let mut undo = Vec::new();
         if carving.is_empty() {
-            return;
+            return undo;
         }
         let ids: rustc_hash::FxHashSet<Id> =
             (0..tree.len()).filter_map(|i| tree.node(fairlightui_core::node::NodeId(i as u32)).id).collect();
@@ -1562,7 +1679,8 @@ impl<'p> Pass<'p> {
             if node.carve.iter().all(|c| ids.contains(&c.by)) {
                 continue;
             }
-            node.carve = node.carve.iter().filter(|c| ids.contains(&c.by)).copied().collect();
+            let kept = node.carve.iter().filter(|c| ids.contains(&c.by)).copied().collect();
+            undo.push((n, std::mem::replace(&mut node.carve, kept)));
             self.said.current.set(module);
             self.damaged(
                 Diag::new(span, "a carve's `by` names no node in the scene")
@@ -1572,6 +1690,7 @@ impl<'p> Pass<'p> {
             );
         }
         self.said.current.set(running);
+        undo
     }
 
     /// Walk a block, which is where `let`, `if` and `for` live.
@@ -1706,28 +1825,40 @@ impl<'p> Pass<'p> {
             seed: b.seed(),
         };
         let key = env.path.key;
-        let old = self.last.and_then(|m| m.get(&key));
-        let kept = old.is_some_and(|o| !o.opaque && o.context == context && env.still(&o.reads));
+        let last = self.last.and_then(|m| Some((m, *m.at.get(&key)?)));
+        let kept = last.is_some_and(|(m, i)| {
+            let was = &m.built[i];
+            !was.opaque && *was.context == context && env.still(&was.reads)
+        });
+        if kept && self.reuse.keeps() {
+            let (m, i) = last.expect("kept from somewhere");
+            return self.keep(m, i, b, env);
+        }
         let outermost = kept && self.said.keeping.get() == 0;
         self.said.keeping.set(self.said.keeping.get() + kept as usize);
 
-        let (from, at) = (b.tree().len(), self.said.marks());
+        let (from, marks) = (b.tree().len(), self.said.marks());
+        // In the order built, so what is inside it follows it.
+        let at = {
+            let mut memo = self.said.memo.borrow_mut();
+            memo.built.push(Built {
+                key,
+                context: Rc::new(context),
+                reads: Rc::from([]),
+                opaque: false,
+                nodes: from..from,
+                said: (marks, marks),
+                scope_after: None,
+                inside: 0,
+                span: e.span,
+            });
+            memo.built.len() - 1
+        };
         env.open();
         self.build_element(e, b, env);
         let frame = env.close().expect("a traced scope opens and closes a frame");
         self.said.keeping.set(self.said.keeping.get() - kept as usize);
 
-        let output = (self.reuse == Reuse::Verify).then(|| self.said.output(b.tree(), from, at));
-        if kept
-            && let (Some(was), Some(now)) = (old.and_then(|o| o.output.as_ref()), &output)
-            && was != now
-        {
-            panic!(
-                "`{}` at {:?} read what it read the last frame, from where it began then, and built something else\n\
-                 it read: {:#?}\nlast frame it built: {was:#?}\nthis frame: {now:#?}",
-                e.name, e.span, frame.reads
-            );
-        }
         let mut stats = self.said.stats.get();
         stats.elements += 1;
         stats.kept += kept as usize;
@@ -1736,7 +1867,49 @@ impl<'p> Pass<'p> {
             stats.kept_nodes += b.tree().len() - from;
         }
         self.said.stats.set(stats);
-        self.said.memo.borrow_mut().insert(key, Built { context, reads: frame.reads, opaque: frame.opaque, output });
+        let mut memo = self.said.memo.borrow_mut();
+        let inside = memo.built.len() - at - 1;
+        let built = &mut memo.built[at];
+        built.reads = Rc::from(frame.reads);
+        built.opaque = frame.opaque;
+        built.nodes = from..b.tree().len();
+        built.said.1 = self.said.marks();
+        built.scope_after = b.key_scope();
+        built.inside = inside;
+        memo.at.insert(key, at);
+    }
+
+    /// Put element `at` of the last frame in this one as it was: its nodes,
+    /// what it said, what is known of everything inside it, and what it read
+    /// from outside itself, which the elements around it read too.
+    fn keep(&self, last: &Memo, at: usize, b: &mut Builder, env: &Env<'_>) {
+        let was = &last.built[at];
+        let base = b.tree().len();
+        b.splice(was.nodes.clone());
+        b.set_key_scope(was.scope_after);
+        let marks = self.said.marks();
+        self.said.replay(last, was, base);
+
+        let mut memo = self.said.memo.borrow_mut();
+        for inner in &last.built[at..=at + was.inside] {
+            let start = inner.nodes.start - was.nodes.start + base;
+            let moved = Built {
+                nodes: start..start + inner.nodes.len(),
+                said: (inner.said.0.moved(was.said.0, marks), inner.said.1.moved(was.said.0, marks)),
+                ..inner.clone()
+            };
+            let n = memo.built.len();
+            memo.at.insert(moved.key, n);
+            memo.built.push(moved);
+        }
+        drop(memo);
+        env.reask(&was.reads);
+
+        let mut stats = self.said.stats.get();
+        stats.elements += 1 + was.inside;
+        stats.kept += 1 + was.inside;
+        stats.kept_nodes += was.nodes.len();
+        self.said.stats.set(stats);
     }
 
     /// Build one element, or a placeholder where it could not be built.

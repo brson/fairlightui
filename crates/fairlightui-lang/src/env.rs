@@ -313,10 +313,67 @@ pub struct Frame {
     /// inside it.
     born: u64,
     pub reads: Vec<Read>,
+    /// Where in `reads` each question asked is, by a hash of the question.
+    /// Within one pass a question has one answer, so it is written down
+    /// once however often it is asked, which keeps what a container read --
+    /// everything inside it read -- about as long as what it read once.
+    asked: rustc_hash::FxHashMap<u64, u32>,
     /// Whether it read something that cannot be asked again where it began:
     /// a name in a scope from outside it that is not the one it began in, as
     /// a component's `children` are, or every name there is, for a message.
     pub opaque: bool,
+}
+
+impl Frame {
+    /// Write down the read `make` makes, unless `q` is written down already.
+    fn note(&mut self, q: Question<'_>, make: impl FnOnce() -> Read) {
+        use std::collections::hash_map::Entry;
+        match self.asked.entry(q.hash()) {
+            Entry::Occupied(e) if q.asks(&self.reads[*e.get() as usize]) => {}
+            // Another question of the same hash: written down again rather
+            // than in place of it, which only costs the asking.
+            Entry::Occupied(_) => self.reads.push(make()),
+            Entry::Vacant(e) => {
+                e.insert(self.reads.len() as u32);
+                self.reads.push(make());
+            }
+        }
+    }
+}
+
+/// What a [`Read`] asked, without the answer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Question<'q> {
+    Scoped(&'q str),
+    Unscoped(&'q str, bool),
+    Model(&'q str),
+    Held(&'q str),
+    Clock,
+    Viewport,
+    Host,
+    Pointer(Id),
+    Scheme,
+    Theme,
+}
+
+impl Question<'_> {
+    fn hash(self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        std::mem::discriminant(&self).hash(&mut h);
+        match self {
+            Question::Scoped(n) | Question::Model(n) | Question::Held(n) => n.hash(&mut h),
+            Question::Unscoped(n, scoped) => (n, scoped).hash(&mut h),
+            Question::Pointer(id) => id.hash(&mut h),
+            Question::Clock | Question::Viewport | Question::Host | Question::Scheme | Question::Theme => {}
+        }
+        h.finish()
+    }
+
+    /// Whether `r` answers this question.
+    fn asks(self, r: &Read) -> bool {
+        self == r.question()
+    }
 }
 
 /// One question an element asked of what was outside it, and the answer.
@@ -338,6 +395,23 @@ pub enum Read {
     Pointer(Id, (bool, bool)),
     Scheme(Scheme),
     Theme(Rc<Vec<(String, Value)>>),
+}
+
+impl Read {
+    fn question(&self) -> Question<'_> {
+        match self {
+            Read::Scoped(n, _) => Question::Scoped(n),
+            Read::Unscoped { name, scoped, .. } => Question::Unscoped(name, *scoped),
+            Read::Model(at, _) => Question::Model(at),
+            Read::Held(at, _) => Question::Held(at),
+            Read::Clock(_) => Question::Clock,
+            Read::Viewport(..) => Question::Viewport,
+            Read::Host(_) => Question::Host,
+            Read::Pointer(id, _) => Question::Pointer(*id),
+            Read::Scheme(_) => Question::Scheme,
+            Read::Theme(_) => Question::Theme,
+        }
+    }
 }
 
 /// Where in a document an element is: every item index, `for` repetition,
@@ -542,6 +616,7 @@ impl<'a> Env<'a> {
             file: self.file.clone(),
             born: trace.scopes.get(),
             reads: Vec::new(),
+            asked: Default::default(),
             opaque: false,
         });
     }
@@ -592,29 +667,75 @@ impl<'a> Env<'a> {
         let Some(trace) = self.trace else { return };
         for f in trace.open.borrow_mut().iter_mut() {
             f.opaque |= frame.opaque;
-            f.reads.extend(frame.reads.iter().map(|r| match r {
-                Read::Unscoped { name, shared, .. } => Read::Unscoped { name: name.clone(), shared: shared.clone(), scoped: false },
-                other => other.clone(),
-            }));
+            for r in &frame.reads {
+                match r {
+                    Read::Unscoped { name, shared, .. } => f.note(Question::Unscoped(name, false), || Read::Unscoped {
+                        name: name.clone(),
+                        shared: shared.clone(),
+                        scoped: false,
+                    }),
+                    other => f.note(other.question(), || other.clone()),
+                }
+            }
+        }
+    }
+
+    /// Ask again, here, what an element kept from the last frame asked when
+    /// it was built, for the elements around it, which read it too.
+    ///
+    /// Through the readers, not by copying the reads: whether a name bound
+    /// outside the kept element is from outside an element around it too is
+    /// that element's question, and reading the clock or the window is what
+    /// tells a host the frame moves with them.
+    pub fn reask(&self, reads: &[Read]) {
+        for r in reads {
+            match r {
+                Read::Scoped(name, _) | Read::Unscoped { name, scoped: true, .. } => {
+                    let _ = self.lookup(name);
+                }
+                // Read in a scope inside the kept element, and so inside
+                // every element around it.
+                Read::Unscoped { scoped: false, .. } => self.read_everywhere(r.question(), || r.clone()),
+                Read::Model(at, _) => {
+                    let _ = self.model_slot(at);
+                }
+                Read::Held(at, _) => {
+                    let _ = self.held(at);
+                }
+                Read::Clock(_) => {
+                    let _ = self.t();
+                }
+                Read::Viewport(..) => {
+                    let _ = self.viewport();
+                }
+                Read::Host(_) => {
+                    let _ = self.host();
+                }
+                Read::Pointer(id, _) => {
+                    let _ = self.pointer(*id);
+                }
+                Read::Scheme(_) => {
+                    let _ = self.scheme();
+                }
+                Read::Theme(_) => {
+                    let _ = self.theme();
+                }
+            }
         }
     }
 
     /// Write down a read every open element made from outside itself.
     #[inline]
-    fn read_everywhere(&self, read: impl FnOnce() -> Read) {
+    fn read_everywhere(&self, q: Question<'_>, read: impl Fn() -> Read) {
         if let Some(trace) = self.trace {
-            Self::note_everywhere(trace, read());
+            Self::note_everywhere(trace, q, &read);
         }
     }
 
     #[inline(never)]
-    fn note_everywhere(trace: &Trace, read: Read) {
-        let mut open = trace.open.borrow_mut();
-        if open.is_empty() {
-            return;
-        }
-        for f in open.iter_mut() {
-            f.reads.push(read.clone());
+    fn note_everywhere(trace: &Trace, q: Question<'_>, read: &dyn Fn() -> Read) {
+        for f in trace.open.borrow_mut().iter_mut() {
+            f.note(q, read);
         }
     }
 
@@ -649,7 +770,7 @@ impl<'a> Env<'a> {
                     // around it.
                     break;
                 }
-                f.reads.push(Read::Scoped(name.to_string(), v.clone()));
+                f.note(Question::Scoped(name), || Read::Scoped(name.to_string(), v.clone()));
             } else if self.scope > f.born {
                 // A scope made inside this element, and so inside every one
                 // around it.
@@ -673,7 +794,11 @@ impl<'a> Env<'a> {
         for f in trace.open.borrow_mut().iter_mut().rev() {
             if self.scope == f.scope || self.scope > f.born {
                 let scoped = self.scope == f.scope;
-                f.reads.push(Read::Unscoped { name: name.to_string(), shared: shared.cloned(), scoped });
+                f.note(Question::Unscoped(name, scoped), || Read::Unscoped {
+                    name: name.to_string(),
+                    shared: shared.cloned(),
+                    scoped,
+                });
             } else {
                 f.opaque = true;
             }
@@ -705,7 +830,7 @@ impl<'a> Env<'a> {
     /// one.
     pub fn held(&self, stored: &str) -> Option<Ty> {
         let held = self.inputs.model.held(stored).cloned();
-        self.read_everywhere(|| Read::Held(stored.to_string(), held.clone()));
+        self.read_everywhere(Question::Held(stored), || Read::Held(stored.to_string(), held.clone()));
         held
     }
 
@@ -717,7 +842,7 @@ impl<'a> Env<'a> {
     /// What the model holds at `stored`, read as an input.
     fn model_slot(&self, stored: &str) -> Option<&'a Value> {
         let v = self.inputs.model.get(stored);
-        self.read_everywhere(|| Read::Model(stored.to_string(), v.cloned()));
+        self.read_everywhere(Question::Model(stored), || Read::Model(stored.to_string(), v.cloned()));
         v
     }
 
@@ -725,7 +850,7 @@ impl<'a> Env<'a> {
     /// the clock.
     pub fn t(&self) -> f64 {
         self.clock_read.set(true);
-        self.read_everywhere(|| Read::Clock(self.inputs.t));
+        self.read_everywhere(Question::Clock, || Read::Clock(self.inputs.t));
         self.inputs.t
     }
 
@@ -736,20 +861,20 @@ impl<'a> Env<'a> {
     }
 
     pub fn scheme(&self) -> Scheme {
-        self.read_everywhere(|| Read::Scheme(self.inputs.scheme));
+        self.read_everywhere(Question::Scheme, || Read::Scheme(self.inputs.scheme));
         self.inputs.scheme
     }
 
     /// The host's window and its insets, if it has one.
     pub fn host(&self) -> Option<(Size, Edges)> {
-        self.read_everywhere(|| Read::Host(self.inputs.host));
+        self.read_everywhere(Question::Host, || Read::Host(self.inputs.host));
         self.inputs.host
     }
 
     /// Whether the pointer is over `id`, and whether it is holding it down.
     pub fn pointer(&self, id: Id) -> (bool, bool) {
         let at = (self.inputs.hover == Some(id), self.inputs.pressed.contains(&id));
-        self.read_everywhere(|| Read::Pointer(id, at));
+        self.read_everywhere(Question::Pointer(id), || Read::Pointer(id, at));
         at
     }
 
@@ -757,7 +882,7 @@ impl<'a> Env<'a> {
     /// as having read them.
     pub fn viewport(&self) -> (Size, Edges) {
         self.window_read.set(true);
-        self.read_everywhere(|| Read::Viewport(self.window, self.inset));
+        self.read_everywhere(Question::Viewport, || Read::Viewport(self.window, self.inset));
         (self.window, self.inset)
     }
 
@@ -773,7 +898,7 @@ impl<'a> Env<'a> {
 
     /// The theme in force.
     pub fn theme(&self) -> &Rc<Vec<(String, Value)>> {
-        self.read_everywhere(|| Read::Theme(self.theme.clone()));
+        self.read_everywhere(Question::Theme, || Read::Theme(self.theme.clone()));
         &self.theme
     }
 

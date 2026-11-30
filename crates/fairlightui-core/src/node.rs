@@ -939,6 +939,12 @@ impl Run {
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
+
+    /// The first node at which this run and `other` differ, or the shorter's
+    /// end, if they do.
+    pub fn first_difference(&self, other: &Run) -> Option<usize> {
+        (0..self.len().max(other.len())).find(|&i| self.nodes.get(i) != other.nodes.get(i))
+    }
 }
 
 impl Tree {

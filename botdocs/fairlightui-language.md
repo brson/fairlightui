@@ -1598,9 +1598,20 @@ is kept with it and replayed into whoever uses it after. An element's
 `Context` -- its path, the instance it is in, the module running, and the
 key scope and seed the builder would give a node with none of its own --
 must be the same too. `Env::still` asks a frame's reads again, without
-tracing them; `Pass::element` keeps each element's frame by key for the next
-pass, and under `Reuse::Verify` what it built: its `Run` of nodes, with
-links counted from the first, and the slices of the pass's `Said` it added.
+tracing them. `Pass::element` keeps a record of each element for the next
+pass, in build order (`Memo`): its context and reads, its range of the
+tree's nodes, and its range of each of the pass's `Said` lists.
+
+Under `Reuse::On` an element whose record still holds is not built.
+`Pass::keep` splices its nodes from the builder's last tree
+(`Builder::splice`, which keeps the tree before as well as the tree being
+built), says again what it said, carries its record and those of everything
+inside it forward with their ranges moved, and asks its reads again through
+`Env::reask`, so the elements around it read them too -- and a kept element
+that read the clock still tells the host the frame moves with it. What is
+decided over the whole tree, the actions of unbound controls and carves that
+name nothing, is undone once the frame is drawn, so the last tree is what
+its elements built.
 
 ### The element table
 

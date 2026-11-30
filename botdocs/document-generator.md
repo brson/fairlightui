@@ -172,18 +172,23 @@ large lever is not rebuilding what did not change.
 
 ### What a frame could keep
 
-The first step towards building incrementally measures what it would save
-without saving it. Under `Document::set_reuse(Reuse::Count)` every element's
-reads from outside itself are traced, and the next frame asks them again
-where the element begins (see "What a frame is a function of" in
-`fairlightui-language.md`); `Document::reuse()` says how much of the frame
-the last could have given. `Reuse::Verify` builds each element that would
-have been kept anyway and panics unless it built the same nodes and said the
-same things. Every frame `exercise` draws is verified, across rounds that
-work the controls, move the pointer, switch the scheme and resize the
-window; breaking the tracing of model reads, of the pointer, of scoped
-names, of the theme, or the replay of a definitions module, each fails it.
-Ten times the usual seeds, 5100 documents, verify clean.
+Under `Document::set_reuse(Reuse::Count)` every element's reads from outside
+itself are traced, and the next frame asks them again where the element
+begins (see "What a frame is a function of" in `fairlightui-language.md`);
+`Document::reuse()` says how much of the frame the last could have given.
+Under `Reuse::On` an element whose reads all have last frame's answers is
+not built: its nodes are spliced from last frame's tree, what it said is
+said again, and its reads asked again for the elements around it.
+`Reuse::Verify` is `On` with each frame then built again whole, without
+reuse, which must come out node for node and list for list the same, or it
+panics naming the element. Every frame `exercise` draws is verified, across
+rounds that work the controls, move the pointer, switch the scheme and
+resize the window. Each of these, broken, fails it or the tests in
+`fairlightui-lang/tests/reuse.rs`: tracing model reads, the pointer, scoped
+names or the theme; the replay of a definitions module; replaying a kept
+element's bindings; asking its reads again for what holds it; carrying the
+records of what is inside it forward. Ten times the usual seeds, 5100
+documents, and every document in the repository verify clean.
 
 ```sh
 cargo run --release -p fairlightui-gen --example reuse [NODES... | FILE...]
@@ -221,6 +226,24 @@ need to:
 
 Tracing off costs nothing measurable: the instructions of `cost 4000` are
 the same within half a percent.
+
+With `REUSE=on`, `cost` measures it (best of the repetitions, on a busy
+sandbox, so roughly):
+
+| nodes | still off | still on | drag off | drag on | cold off | cold on |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1000 | 3.9 ms | 0.65 ms | 4.6 ms | 1.6 ms | 11 ms | 12 ms |
+| 4000 | 16.9 ms | 7.4 ms | 18.8 ms | 9.7 ms | 49 ms | 57 ms |
+
+Over the whole run, loads included, 19.6 billion instructions against 13.4.
+A cold frame pays for the tracing. What is left of a kept frame at 4000:
+layout (35%: the diff visits every node, and taffy), flatten (8%), copying
+kept nodes, which are 672 bytes each (about 11%), and carrying the records
+of what was kept forward (about 9%). A frame's records are a list in build
+order, so what is inside an element follows it and is carried by copying a
+slice; each element writes each question it asks down once a pass, keyed by
+the question, or a container's record would hold everything inside it asked,
+as often as it was asked.
 
 ### What was mended before
 

@@ -10,6 +10,9 @@ use crate::node::{Entry, Key, Node, NodeId, Tree};
 #[derive(Default)]
 pub struct Builder {
     tree: Tree,
+    /// The tree the build before built, which [`Builder::splice`] copies
+    /// from.
+    last: Tree,
     stack: Vec<NodeId>,
     /// How many children each open node on `stack` has so far.
     kids: Vec<u64>,
@@ -31,6 +34,7 @@ impl Builder {
     /// What the last build allocated is kept, so a builder kept from frame
     /// to frame builds a large tree without growing into it again.
     pub fn build(&mut self, root: Node, f: impl FnOnce(&mut Builder)) -> &Tree {
+        std::mem::swap(&mut self.tree, &mut self.last);
         self.tree.clear();
         self.stack.clear();
         self.kids.clear();
@@ -82,6 +86,45 @@ impl Builder {
         let r = f(self);
         self.scope = outer;
         r
+    }
+
+    /// Say what keys a node built from here on with no key of its own, as
+    /// [`Builder::key_scope`] said it, for a caller that put nodes in the
+    /// tree another way than building them.
+    pub fn set_key_scope(&mut self, scope: Option<(Key, u64)>) {
+        self.scope = scope;
+    }
+
+    /// Append nodes `from` of the build before's tree under the open parent,
+    /// as they were built there, and say how many are at the run's top.
+    ///
+    /// For a caller that knows what it would build is what it built: `from`
+    /// is everything one part of it built then, which, built depth-first, is
+    /// a run whose links stay inside it but for its last top node's to the
+    /// sibling that followed it. Each node keeps its key and seed, and the
+    /// open parent counts the run's top nodes as children, as building them
+    /// would have.
+    pub fn splice(&mut self, from: std::ops::Range<usize>) -> usize {
+        let (start, end) = (from.start as u32, from.end as u32);
+        let base = self.tree.entries.len() as u32;
+        let shift = |n: Option<NodeId>| n.filter(|n| (start..end).contains(&n.0)).map(|n| NodeId(n.0 - start + base));
+        self.tree.entries.extend(self.last.entries[from.clone()].iter().map(|e| Entry {
+            node: e.node.clone(),
+            first_child: shift(e.first_child),
+            last_child: shift(e.last_child),
+            next_sibling: shift(e.next_sibling),
+        }));
+        // The top nodes are the first and its siblings; the last's sibling
+        // was outside the run, and is not the parent's here.
+        let mut tops = 0;
+        let mut at = (from.end > from.start).then_some(NodeId(base));
+        while let Some(id) = at {
+            at = self.tree.entries[id.0 as usize].next_sibling.take();
+            self.attach(id);
+            *self.kids.last_mut().expect("Builder::splice called outside build") += 1;
+            tops += 1;
+        }
+        tops
     }
 
     /// The tree built by the last call to [`Builder::build`].
@@ -207,6 +250,35 @@ mod tests {
     }
 
     #[test]
+    fn a_run_spliced_from_the_last_build_is_what_building_it_again_makes() {
+        let middle = |b: &mut Builder| {
+            b.child(n().seed(3), |b| {
+                b.leaf(n());
+                b.child(n(), |b| {
+                    b.leaf(n().id(crate::node::Id::new("deep")));
+                });
+            });
+        };
+        let whole = |b: &mut Builder, splice: bool| {
+            b.child(n(), |b| {
+                b.leaf(n());
+                if splice {
+                    // The middle child's run: nodes 3 to 6.
+                    assert_eq!(b.splice(3..7), 1);
+                } else {
+                    middle(b);
+                }
+                b.leaf(n());
+            });
+        };
+        let mut b = Builder::new();
+        let built = b.build(n(), |b| whole(b, false)).run(0);
+        assert_eq!(b.tree().node(NodeId(3)).seed, Some(3), "the run is where the test says");
+        let spliced = b.build(n(), |b| whole(b, true)).run(0);
+        assert_eq!(spliced, built);
+    }
+
+    #[test]
     fn every_node_is_keyed_and_no_two_alike() {
         let mut b = Builder::new();
         let tree = b.build(n(), |b| {
@@ -325,9 +397,13 @@ mod tests {
         let cap = b.tree().entries.capacity();
         assert!(cap >= 65);
 
-        b.build(n(), |b| {
-            b.leaf(n());
-        });
+        // Two trees take turns, the last kept to splice from, so the buffer
+        // comes round again every other build.
+        for _ in 0..2 {
+            b.build(n(), |b| {
+                b.leaf(n());
+            });
+        }
         assert_eq!(b.tree().len(), 2);
         // The point of the arena: a smaller frame must not shrink the buffer.
         assert_eq!(b.tree().entries.capacity(), cap);

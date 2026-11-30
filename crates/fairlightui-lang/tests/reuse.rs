@@ -4,9 +4,15 @@
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::{Document, Reuse, ReuseStats, Value};
 
+/// `src`, drawn reusing what it can, and each frame built again whole and
+/// held to it.
 fn open(src: &str) -> Document {
+    open_as(src, Reuse::Verify)
+}
+
+fn open_as(src: &str, reuse: Reuse) -> Document {
     let mut doc = Document::parse_strict("main.fui", src).unwrap_or_else(|e| panic!("{e}"));
-    doc.set_reuse(Reuse::Verify);
+    doc.set_reuse(reuse);
     doc
 }
 
@@ -78,11 +84,13 @@ scene { size = (100px, 100px); column { bar { }; bar { } } }
 
 #[test]
 fn what_builds_a_callers_children_cannot_be_kept_and_what_holds_it_can() {
-    let doc = open(
+    // Counted, so every element is built and asked after.
+    let doc = open_as(
         r#"
 component panel { scene { size = (10px, 10px); column { gap = 2px; children } } }
 scene { size = (100px, 100px); row { panel { text { content = "inside" } } } }
 "#,
+        Reuse::Count,
     );
     draw(&doc, 0.0);
     let again = draw(&doc, 0.0);
@@ -91,4 +99,50 @@ scene { size = (100px, 100px); row { panel { text { content = "inside" } } } }
     // The row, the instance and the text are each asked from where they
     // begin; the column is not.
     assert_eq!(again.kept, again.elements - 1, "{again:?}");
+}
+
+#[test]
+fn what_a_kept_element_read_is_read_by_what_holds_it() {
+    let mut doc = open(
+        r#"
+model { a = 1; b = 1 }
+scene {
+  size = (200px, 100px)
+  column { gap = model.a * 1px; text { content = "{model.b}" } }
+}
+"#,
+    );
+    draw(&doc, 0.0);
+    // The column is built again, around the text it keeps.
+    doc.model.set("a", Value::num(2.0));
+    let around = draw(&doc, 0.0);
+    assert_eq!((around.elements, around.kept), (2, 1), "{around:?}");
+    // The column read `b` through the text it kept, and is built again
+    // when it changes, though it read nothing else that did.
+    doc.model.set("b", Value::num(2.0));
+    let inside = draw(&doc, 0.0);
+    assert_eq!((inside.elements, inside.kept), (2, 0), "{inside:?}");
+}
+
+#[test]
+fn an_element_kept_inside_a_kept_one_is_known_the_frame_after() {
+    let mut doc = open(
+        r#"
+model { a = 1; b = 1 }
+scene {
+  size = (200px, 100px)
+  column {
+    text { content = "{model.a}" }
+    row { stack { w = 4px; h = 4px }; text { content = "{model.b}" } }
+  }
+}
+"#,
+    );
+    draw(&doc, 0.0);
+    draw(&doc, 0.0);
+    // The row was kept whole last frame, and what is inside it with it, so
+    // a change to `b` still keeps its `stack`.
+    doc.model.set("b", Value::num(2.0));
+    let after = draw(&doc, 0.0);
+    assert_eq!((after.elements, after.kept), (5, 2), "{after:?}");
 }

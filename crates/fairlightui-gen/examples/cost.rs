@@ -8,7 +8,9 @@
 //! Three frames are timed: `cold`, a document's first, with nothing of it
 //! kept; `still`, one drawn again with nothing changed; and `drag`, one drawn
 //! after a control was moved, as each frame of a drag is. `DEPTH` sets how
-//! deep containers nest, 8 by default.
+//! deep containers nest, 8 by default, and `REUSE` whether a frame copies
+//! what the last built rather than building it again: `off`, the default,
+//! `count`, or `on`.
 //!
 //! Each size is several seeds, since one document can be all text or all
 //! rows; a seed's frame is the fastest of its repetitions, and what is
@@ -19,7 +21,7 @@ use std::time::Instant;
 use fairlightui_core::semantics::Actions;
 use fairlightui_core::ui::Action;
 use fairlightui_gen::{Config, generate};
-use fairlightui_lang::Document;
+use fairlightui_lang::{Document, Reuse};
 
 const SEEDS: u64 = 5;
 
@@ -41,6 +43,12 @@ fn main() {
     let sizes: Vec<usize> = std::env::args().skip(1).map(|a| a.parse().expect("a size is a count")).collect();
     let sizes = if sizes.is_empty() { vec![50, 200, 1000, 4000] } else { sizes };
     let depth = std::env::var("DEPTH").map_or(8, |d| d.parse().expect("DEPTH is a count"));
+    let reuse = match std::env::var("REUSE").as_deref() {
+        Err(_) | Ok("off") => Reuse::Off,
+        Ok("count") => Reuse::Count,
+        Ok("on") => Reuse::On,
+        Ok(other) => panic!("REUSE is off, count or on, not {other}"),
+    };
     for nodes in sizes {
         let config = Config { nodes, depth, wild: 0.0 };
         let (mut loads, mut colds, mut stills, mut drags, mut bytes, mut cmds) =
@@ -55,6 +63,7 @@ fn main() {
             std::hint::black_box(warm.scene(0.0, &mut metrics).unwrap_or_else(|e| panic!("{e}")));
             let t0 = Instant::now();
             let mut doc = Document::parse("gen.fui", src.as_str()).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            doc.set_reuse(reuse);
             loads.push(us(t0));
             let t0 = Instant::now();
             let first = doc.scene(0.0, &mut metrics).unwrap_or_else(|e| panic!("{e}"));
