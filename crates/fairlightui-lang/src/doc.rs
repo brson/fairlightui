@@ -25,7 +25,7 @@ use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files::{Disk, Files};
-use crate::env::{Env, Frame, Inputs, Instance, Model, Read, Slot, Trace, eval};
+use crate::env::{Closed, Env, Inputs, Instance, Model, Read, Slot, Trace, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
@@ -152,7 +152,7 @@ struct Said {
     /// pass has evaluated it, and what evaluating it read. They may read the
     /// clock and the window, so a document's scope made again starts them
     /// over.
-    defined: RefCell<Vec<Option<(Value, Option<Frame>)>>>,
+    defined: RefCell<Vec<Option<(Value, Option<Closed>)>>>,
     /// What each element read, while the pass is tracing.
     trace: Trace,
     /// What each element was built from, and built, by its key.
@@ -161,6 +161,8 @@ struct Said {
     stats: Cell<ReuseStats>,
     /// How many elements open on the build would have been kept.
     keeping: Cell<usize>,
+    /// What an element has read before it is built, shared.
+    nothing_read: Rc<[Rc<Read>]>,
     /// How long each list was when the tree was built, before what is
     /// decided over the whole of it.
     built: Cell<Option<Marks>>,
@@ -231,7 +233,7 @@ struct Memo {
 struct Built {
     key: fairlightui_core::node::Key,
     context: Rc<Context>,
-    reads: Rc<[Read]>,
+    reads: Rc<[Rc<Read>]>,
     opaque: bool,
     /// Its nodes in the frame's tree.
     nodes: std::ops::Range<usize>,
@@ -298,6 +300,7 @@ impl Said {
             memo: RefCell::default(),
             stats: Cell::default(),
             keeping: Cell::new(0),
+            nothing_read: Rc::from([]),
             built: Cell::new(None),
         }
     }
@@ -673,6 +676,12 @@ impl Document {
     /// The same, for a frame checking what `last` could have given it.
     fn pass_after<R>(&self, reuse: Reuse, last: Option<&Memo>, f: impl FnOnce(&Pass<'_>) -> R) -> (R, Said) {
         let said = Said::new(self.prog.modules.len());
+        if let Some(last) = last {
+            // About as many elements as the last frame had.
+            let mut memo = said.memo.borrow_mut();
+            memo.built.reserve(last.built.len());
+            memo.at.reserve(last.built.len());
+        }
         let r = f(&Pass { prog: &self.prog, said: &said, reuse, last });
         for (m, d) in said.warnings.borrow().iter() {
             self.warn_in(*m, d.clone());
@@ -1844,7 +1853,8 @@ impl<'p> Pass<'p> {
             memo.built.push(Built {
                 key,
                 context: Rc::new(context),
-                reads: Rc::from([]),
+                // Read once it is built.
+                reads: self.said.nothing_read.clone(),
                 opaque: false,
                 nodes: from..from,
                 said: (marks, marks),
@@ -1870,7 +1880,7 @@ impl<'p> Pass<'p> {
         let mut memo = self.said.memo.borrow_mut();
         let inside = memo.built.len() - at - 1;
         let built = &mut memo.built[at];
-        built.reads = Rc::from(frame.reads);
+        built.reads = frame.reads;
         built.opaque = frame.opaque;
         built.nodes = from..b.tree().len();
         built.said.1 = self.said.marks();

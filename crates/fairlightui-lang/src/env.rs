@@ -281,8 +281,9 @@ pub struct Env<'a> {
 /// An element's subtree is a function of what it reads that was not made
 /// inside it -- the names bound before it began, the prelude's palette, and
 /// the frame's inputs -- and of where it is. Each element open on the build
-/// is a [`Frame`] here, and each read made while it is open goes to every
-/// frame it is from outside of. A later frame can ask the same questions of
+/// is a [`Frame`] here. A read goes to the innermost, if it is from outside
+/// that; when an element closes, what it read goes on to the element around
+/// it, if from outside that too. A later frame can ask the same questions of
 /// the scope the element begins in, by [`Env::still`], and an element whose
 /// answers are all the same would build the same nodes.
 #[derive(Default)]
@@ -290,6 +291,8 @@ pub struct Trace {
     /// The last scope id given out.
     scopes: Cell<u64>,
     open: RefCell<Vec<Frame>>,
+    /// Frames closed, kept for what they allocated.
+    spare: RefCell<Vec<Frame>>,
 }
 
 impl Trace {
@@ -299,8 +302,17 @@ impl Trace {
     }
 }
 
+/// What an element read from outside itself, once it is built.
+pub struct Closed {
+    pub reads: Rc<[Rc<Read>]>,
+    /// Whether it read something that cannot be asked again where it began:
+    /// a name in a scope from outside it that is not the one it began in, as
+    /// a component's `children` are, or every name there is, for a message.
+    pub opaque: bool,
+}
+
 /// One element open on the build, and what it has read.
-pub struct Frame {
+struct Frame {
     /// The scope it began in.
     scope: u64,
     /// How many names that scope had bound when it began: one bound since
@@ -312,32 +324,94 @@ pub struct Frame {
     /// The last scope id given out when it began: a scope made since is
     /// inside it.
     born: u64,
-    pub reads: Vec<Read>,
+    /// Shared, since what an element reads from outside the element around
+    /// it is read by that too, as it is.
+    reads: Vec<Rc<Read>>,
+    /// The hash of each of `reads`' question, but for where it was read,
+    /// which is the same for every element it goes to.
+    bases: Vec<u64>,
+    /// Where each of `reads` was read, for the element around this one to
+    /// say whether it is from outside that too.
+    wheres: Vec<Where>,
     /// Where in `reads` each question asked is, by a hash of the question.
     /// Within one pass a question has one answer, so it is written down
     /// once however often it is asked, which keeps what a container read --
     /// everything inside it read -- about as long as what it read once.
     asked: rustc_hash::FxHashMap<u64, u32>,
-    /// Whether it read something that cannot be asked again where it began:
-    /// a name in a scope from outside it that is not the one it began in, as
-    /// a component's `children` are, or every name there is, for a message.
-    pub opaque: bool,
+    opaque: bool,
+}
+
+/// Where a read was made, as an element asks whether it is its own.
+#[derive(Clone, Copy, Debug)]
+enum Where {
+    /// Of the frame's inputs, from outside every element.
+    Input,
+    /// A name bound in scope `scope`: at `at` of its blocks, or in `file`.
+    /// The pointer is only compared, with the file of an element open the
+    /// whole time, which holds it.
+    Bound { scope: u64, at: Option<usize>, file: *const File },
+    /// A name no scope the reader saw bound, read in scope `scope`.
+    Unbound { scope: u64 },
+}
+
+/// What a read is to one element.
+enum Whose {
+    /// Made from what the element made: not its input.
+    Own,
+    /// Its input; for a name no scope bound, whether it was read in the
+    /// element's own scope.
+    Input { scoped: bool },
+    /// Of a scope from outside it that it cannot ask again.
+    Foreign,
 }
 
 impl Frame {
-    /// Write down the read `make` makes, unless `q` is written down already.
-    fn note(&mut self, q: Question<'_>, make: impl FnOnce() -> Read) {
+    /// What a read made `at` is to this element.
+    fn whose(&self, at: Where) -> Whose {
+        match at {
+            Where::Input => Whose::Input { scoped: false },
+            Where::Bound { scope, at, file } if scope == self.scope => {
+                let before = match at {
+                    Some(i) => i < self.bound,
+                    None => std::ptr::eq(file, Rc::as_ptr(&self.file)),
+                };
+                if before { Whose::Input { scoped: true } } else { Whose::Own }
+            }
+            Where::Unbound { scope } if scope == self.scope => Whose::Input { scoped: true },
+            // A scope made inside this element.
+            Where::Bound { scope, .. } | Where::Unbound { scope } if scope > self.born => match at {
+                Where::Bound { .. } => Whose::Own,
+                _ => Whose::Input { scoped: false },
+            },
+            Where::Bound { .. } | Where::Unbound { .. } => Whose::Foreign,
+        }
+    }
+
+    /// Write down the read `make` makes, made `at`, unless it is this
+    /// element's own or `q` is written down already.
+    fn note(&mut self, q: Question<'_>, base: u64, at: Where, make: impl FnOnce(bool) -> Rc<Read>) {
+        let scoped = match self.whose(at) {
+            Whose::Own => return,
+            Whose::Input { scoped } => scoped,
+            Whose::Foreign => {
+                self.opaque = true;
+                false
+            }
+        };
+        let q = q.scoped(scoped);
         use std::collections::hash_map::Entry;
-        match self.asked.entry(q.hash()) {
-            Entry::Occupied(e) if q.asks(&self.reads[*e.get() as usize]) => {}
+        match self.asked.entry(q.hash(base)) {
+            Entry::Occupied(e) if q.asks(&self.reads[*e.get() as usize]) => return,
             // Another question of the same hash: written down again rather
             // than in place of it, which only costs the asking.
-            Entry::Occupied(_) => self.reads.push(make()),
+            Entry::Occupied(_) => {}
             Entry::Vacant(e) => {
                 e.insert(self.reads.len() as u32);
-                self.reads.push(make());
             }
         }
+        self.reads.push(make(scoped));
+        self.bases.push(base);
+        self.wheres.push(at);
     }
 }
 
@@ -356,18 +430,36 @@ enum Question<'q> {
     Theme,
 }
 
-impl Question<'_> {
-    fn hash(self) -> u64 {
+impl<'q> Question<'q> {
+    /// The question as an element asks it whose own scope the reader's is,
+    /// or is not: which only a name no scope bound depends on.
+    fn scoped(self, scoped: bool) -> Question<'q> {
+        match self {
+            Question::Unscoped(n, _) => Question::Unscoped(n, scoped),
+            other => other,
+        }
+    }
+
+    /// A hash of the question but for whether a name no scope bound was
+    /// read in the asking element's own scope.
+    fn base(self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = rustc_hash::FxHasher::default();
         std::mem::discriminant(&self).hash(&mut h);
         match self {
-            Question::Scoped(n) | Question::Model(n) | Question::Held(n) => n.hash(&mut h),
-            Question::Unscoped(n, scoped) => (n, scoped).hash(&mut h),
+            Question::Scoped(n) | Question::Unscoped(n, _) | Question::Model(n) | Question::Held(n) => n.hash(&mut h),
             Question::Pointer(id) => id.hash(&mut h),
             Question::Clock | Question::Viewport | Question::Host | Question::Scheme | Question::Theme => {}
         }
         h.finish()
+    }
+
+    /// The question's hash, from its [`Question::base`].
+    fn hash(self, base: u64) -> u64 {
+        match self {
+            Question::Unscoped(_, true) => base ^ 0x9e37_79b9_7f4a_7c15,
+            _ => base,
+        }
     }
 
     /// Whether `r` answers this question.
@@ -398,6 +490,16 @@ pub enum Read {
 }
 
 impl Read {
+    /// The same read, made where `scoped` says.
+    fn scoped(self: &Rc<Read>, scoped: bool) -> Rc<Read> {
+        match &**self {
+            Read::Unscoped { name, shared, scoped: was } if *was != scoped => {
+                Rc::new(Read::Unscoped { name: name.clone(), shared: shared.clone(), scoped })
+            }
+            _ => self.clone(),
+        }
+    }
+
     fn question(&self) -> Question<'_> {
         match self {
             Read::Scoped(n, _) => Question::Scoped(n),
@@ -610,21 +712,41 @@ impl<'a> Env<'a> {
     /// was made outside it is its input.
     pub fn open(&self) {
         let Some(trace) = self.trace else { return };
-        trace.open.borrow_mut().push(Frame {
-            scope: self.scope,
-            bound: self.locals.len(),
-            file: self.file.clone(),
-            born: trace.scopes.get(),
-            reads: Vec::new(),
-            asked: Default::default(),
-            opaque: false,
-        });
+        let frame = match trace.spare.borrow_mut().pop() {
+            Some(f) => Frame { scope: self.scope, bound: self.locals.len(), file: self.file.clone(), born: trace.scopes.get(), ..f },
+            None => Frame {
+                scope: self.scope,
+                bound: self.locals.len(),
+                file: self.file.clone(),
+                born: trace.scopes.get(),
+                reads: Vec::new(),
+                bases: Vec::new(),
+                wheres: Vec::new(),
+                asked: Default::default(),
+                opaque: false,
+            },
+        };
+        trace.open.borrow_mut().push(frame);
     }
 
-    /// End the element [`Env::open`] began, and say what it read.
-    pub fn close(&self) -> Option<Frame> {
+    /// End the element [`Env::open`] began, and say what it read; what of
+    /// that is from outside the element around it is that element's too.
+    pub fn close(&self) -> Option<Closed> {
         let trace = self.trace?;
-        Some(trace.open.borrow_mut().pop().expect("an element closed is one opened"))
+        let mut open = trace.open.borrow_mut();
+        let mut f = open.pop().expect("an element closed is one opened");
+        if let Some(around) = open.last_mut() {
+            for ((r, &base), &at) in f.reads.iter().zip(&f.bases).zip(&f.wheres) {
+                around.note(r.question(), base, at, |scoped| r.scoped(scoped));
+            }
+        }
+        let closed = Closed { reads: f.reads.drain(..).collect(), opaque: f.opaque };
+        f.bases.clear();
+        f.wheres.clear();
+        f.asked.clear();
+        f.opaque = false;
+        trace.spare.borrow_mut().push(f);
+        Some(closed)
     }
 
     /// Whether this pass is tracing.
@@ -643,8 +765,8 @@ impl<'a> Env<'a> {
 
     /// Whether every question in `reads` has the same answer here, which is
     /// where the element that asked them begins this time.
-    pub fn still(&self, reads: &[Read]) -> bool {
-        reads.iter().all(|r| match r {
+    pub fn still(&self, reads: &[Rc<Read>]) -> bool {
+        reads.iter().all(|r| match &**r {
             Read::Scoped(n, v) => self.find_scoped(n) == Some(v),
             Read::Unscoped { name, shared, scoped } => {
                 (!scoped || self.find_scoped(name).is_none()) && self.find_shared(name) == shared.as_ref()
@@ -663,20 +785,22 @@ impl<'a> Env<'a> {
     /// Write down, for every open element, what an evaluation made once a
     /// pass and kept read, in a scope of its own: whoever uses what it made
     /// read it too.
-    pub fn replay(&self, frame: &Frame) {
+    pub fn replay(&self, closed: &Closed) {
         let Some(trace) = self.trace else { return };
-        for f in trace.open.borrow_mut().iter_mut() {
-            f.opaque |= frame.opaque;
-            for r in &frame.reads {
-                match r {
-                    Read::Unscoped { name, shared, .. } => f.note(Question::Unscoped(name, false), || Read::Unscoped {
-                        name: name.clone(),
-                        shared: shared.clone(),
-                        scoped: false,
-                    }),
-                    other => f.note(other.question(), || other.clone()),
-                }
-            }
+        if closed.opaque {
+            self.read_unanswerable();
+        }
+        let mut open = trace.open.borrow_mut();
+        let Some(f) = open.last_mut() else { return };
+        for r in closed.reads.iter() {
+            let at = match &**r {
+                // Read in the evaluation's own scope, which is inside every
+                // element open now.
+                Read::Unscoped { .. } => Where::Unbound { scope: u64::MAX },
+                Read::Scoped(..) => unreachable!("a scope of its own binds nothing before it begins"),
+                _ => Where::Input,
+            };
+            f.note(r.question(), r.question().base(), at, |scoped| r.scoped(scoped));
         }
     }
 
@@ -687,15 +811,20 @@ impl<'a> Env<'a> {
     /// outside the kept element is from outside an element around it too is
     /// that element's question, and reading the clock or the window is what
     /// tells a host the frame moves with them.
-    pub fn reask(&self, reads: &[Read]) {
+    pub fn reask(&self, reads: &[Rc<Read>]) {
         for r in reads {
-            match r {
+            match &**r {
                 Read::Scoped(name, _) | Read::Unscoped { name, scoped: true, .. } => {
                     let _ = self.lookup(name);
                 }
                 // Read in a scope inside the kept element, and so inside
                 // every element around it.
-                Read::Unscoped { scoped: false, .. } => self.read_everywhere(r.question(), || r.clone()),
+                Read::Unscoped { scoped: false, .. } => {
+                    let Some(trace) = self.trace else { return };
+                    if let Some(f) = trace.open.borrow_mut().last_mut() {
+                        f.note(r.question(), r.question().base(), Where::Unbound { scope: u64::MAX }, |scoped| r.scoped(scoped));
+                    }
+                }
                 Read::Model(at, _) => {
                     let _ = self.model_slot(at);
                 }
@@ -724,7 +853,7 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// Write down a read every open element made from outside itself.
+    /// Write down a read of the frame's inputs.
     #[inline]
     fn read_everywhere(&self, q: Question<'_>, read: impl Fn() -> Read) {
         if let Some(trace) = self.trace {
@@ -734,8 +863,8 @@ impl<'a> Env<'a> {
 
     #[inline(never)]
     fn note_everywhere(trace: &Trace, q: Question<'_>, read: &dyn Fn() -> Read) {
-        for f in trace.open.borrow_mut().iter_mut() {
-            f.note(q, read);
+        if let Some(f) = trace.open.borrow_mut().last_mut() {
+            f.note(q, q.base(), Where::Input, |_| Rc::new(read()));
         }
     }
 
@@ -759,25 +888,10 @@ impl<'a> Env<'a> {
 
     #[inline(never)]
     fn note_scoped(&self, trace: &Trace, name: &str, at: Option<usize>, v: &Value) {
-        for f in trace.open.borrow_mut().iter_mut().rev() {
-            if self.scope == f.scope {
-                let before = match at {
-                    Some(i) => i < f.bound,
-                    None => Rc::ptr_eq(&self.file, &f.file),
-                };
-                if !before {
-                    // Bound inside this element, and so inside every one
-                    // around it.
-                    break;
-                }
-                f.note(Question::Scoped(name), || Read::Scoped(name.to_string(), v.clone()));
-            } else if self.scope > f.born {
-                // A scope made inside this element, and so inside every one
-                // around it.
-                break;
-            } else {
-                f.opaque = true;
-            }
+        if let Some(f) = trace.open.borrow_mut().last_mut() {
+            let at = Where::Bound { scope: self.scope, at, file: Rc::as_ptr(&self.file) };
+            let q = Question::Scoped(name);
+            f.note(q, q.base(), at, |_| Rc::new(Read::Scoped(name.to_string(), v.clone())));
         }
     }
 
@@ -791,17 +905,11 @@ impl<'a> Env<'a> {
 
     #[inline(never)]
     fn note_unscoped(&self, trace: &Trace, name: &str, shared: Option<&Value>) {
-        for f in trace.open.borrow_mut().iter_mut().rev() {
-            if self.scope == f.scope || self.scope > f.born {
-                let scoped = self.scope == f.scope;
-                f.note(Question::Unscoped(name, scoped), || Read::Unscoped {
-                    name: name.to_string(),
-                    shared: shared.cloned(),
-                    scoped,
-                });
-            } else {
-                f.opaque = true;
-            }
+        if let Some(f) = trace.open.borrow_mut().last_mut() {
+            let q = Question::Unscoped(name, false);
+            f.note(q, q.base(), Where::Unbound { scope: self.scope }, |scoped| {
+                Rc::new(Read::Unscoped { name: name.to_string(), shared: shared.cloned(), scoped })
+            });
         }
     }
 

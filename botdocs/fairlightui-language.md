@@ -1577,8 +1577,12 @@ nodes. The focused field's text and caret are drawn after the build, in
 `Document::fields`, and are not a pass's.
 
 The logging is `env::Trace`, on while `Document::set_reuse` says to check.
-Each element open on the build is a `Frame`, and a read goes to each frame
-it is from outside of:
+Each element open on the build is a `Frame`. A read goes to the innermost,
+with where it was made; when an element closes, each read of its own that is
+from outside the element around it goes on to that one, which asks the same
+questions of where it was made. An element writes a question down once a
+pass, keyed by the question, and shares the read with the elements around
+it. What a read is to an element:
 
 - a name its own scope bound before it began -- the scope it began in, a
   local below the count it began at, or the file -- is `Read::Scoped`; one

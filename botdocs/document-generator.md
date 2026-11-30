@@ -245,6 +245,15 @@ slice; each element writes each question it asks down once a pass, keyed by
 the question, or a container's record would hold everything inside it asked,
 as often as it was asked.
 
+A first frame pays for the tracing and keeps nothing. Five first frames of
+4000 generated elements took 986 million instructions with reuse off and,
+at first, 1384 million with it on: 40% more. A read went to every element
+open, hashed and checked at each. Now it goes to the innermost, and an
+element passes its reads on to the one around it when it closes, each once;
+a read is shared rather than copied as it goes, and the hash of its question
+is worked out once. That is 1237 million, 25% more. What is left is mostly
+the passing on, and the reads themselves.
+
 ### What was mended before
 
 Measured with the frame split into build, layout and flatten, and a
