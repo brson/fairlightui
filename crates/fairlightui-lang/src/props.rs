@@ -368,14 +368,21 @@ impl Props {
     /// property costs the author the picture they were editing, and a missing
     /// `gap` is something they can see where a blank window is not. `--strict`
     /// turns it back into a refusal; see `Document::parse_strict`.
+    #[inline]
     fn recovered(&self, name: Prop) -> Option<Read> {
         // Most of what an element is asked it does not say, and a property
         // not written reads as absent whatever its want: asked some forty
-        // times an element, that is worth answering before the reader.
+        // times an element, that is worth answering before the reader --
+        // and before the call to it, whose frame is most of a kilobyte.
         if !self.has(name) {
             let _ = self.declared(name);
             return None;
         }
+        self.recovered_written(name)
+    }
+
+    #[inline(never)]
+    fn recovered_written(&self, name: Prop) -> Option<Read> {
         match self.read_declared(name) {
             Ok(r) => r,
             Err(d) => {
@@ -521,10 +528,17 @@ impl Props {
     /// vocabulary is written down, and `build.rs` asking for something outside
     /// it means the two have drifted. So it says so and stops, rather than
     /// inventing a default and drawing something nobody asked for.
+    #[inline]
     fn declared(&self, name: Prop) -> PropSpec {
-        self.table.and_then(|t| t.prop(name)).unwrap_or_else(|| {
-            panic!("`{}` reads `{name}`, which its schema does not declare", self.element)
-        })
+        match self.table.and_then(|t| t.prop(name)) {
+            Some(p) => p,
+            None => self.undeclared(name),
+        }
+    }
+
+    #[cold]
+    fn undeclared(&self, name: Prop) -> ! {
+        panic!("`{}` reads `{name}`, which its schema does not declare", self.element)
     }
 
     /// A bare number, falling back to the schema's default.

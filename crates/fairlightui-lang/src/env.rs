@@ -552,13 +552,26 @@ pub fn measured_fraction(name: &str, unit: Unit) -> String {
     format!("`{name}`'s fraction is a bare number, and this is {}", unit.quantity())
 }
 
+/// What an expression is, here.
+///
+/// A literal is answered at the call. Most of what a document writes is one,
+/// and the general case has a frame of most of a kilobyte, which is more
+/// work to set up than a literal is to read.
+#[inline]
 pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
     match &e.kind {
         ExprKind::Num(v, u) => Ok(Value::Num(*v, *u)),
         ExprKind::Bool(b) => Ok(Value::Bool(*b)),
         ExprKind::Hex(v) => Ok(Value::Colour(Color::hex(*v))),
-
         ExprKind::Str { parts, holes } if holes.is_empty() => Ok(Value::Str(Str::Shared(parts[0].clone()))),
+        _ => compound(e, env),
+    }
+}
+
+#[inline(never)]
+fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
+    match &e.kind {
+        ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) => unreachable!("a literal is `eval`'s"),
         ExprKind::Str { parts, holes } => {
             let mut s = String::from(&*parts[0]);
             for (hole, part) in holes.iter().zip(&parts[1..]) {

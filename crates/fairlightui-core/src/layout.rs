@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use taffy::{AvailableSpace, TaffyTree};
 
 use crate::geom::{Rect, Size};
-use crate::node::{Anchor, Dim, Key, Layout as NodeLayout, Node, NodeId, Paint, Position, ScrollAxis, Tree};
+use crate::node::{Anchor, Dim, Key, Layout as NodeLayout, Node, NodeId, Paint, Position, ScrollAxis, Style, Tree};
 use crate::text::{Available, Overflow, TextMeasure, TextSpec};
 
 /// Absolute rectangles for every node in a tree, indexed by [`NodeId`].
@@ -88,6 +88,10 @@ struct Kept {
     /// This frame's node of the key, for measuring its text.
     node: NodeId,
     children: Vec<tf::NodeId>,
+    /// What its style was made from, compared rather than taffy's own: the
+    /// conversion and taffy's larger style cost more than the comparison.
+    style: Style,
+    parent: Option<NodeLayout>,
     /// What its text was measured as, which taffy cannot see change.
     text: Option<TextSpec>,
     pass: u64,
@@ -170,7 +174,6 @@ impl Retained {
             let tid = self.sync(tree, c, taffy_ids, Some(node.style.layout));
             self.scratch.push(tid);
         }
-        let style = to_taffy(node, parent);
         let text = match &node.paint {
             Paint::Text { spec, .. } => Some(spec),
             _ => None,
@@ -180,8 +183,10 @@ impl Retained {
                 assert!(k.pass != self.pass, "two nodes in one tree are keyed {key:?}");
                 k.pass = self.pass;
                 k.node = id;
-                if self.taffy.style(k.id).expect("kept") != &style {
-                    self.taffy.set_style(k.id, style).expect("kept");
+                if k.style != node.style || k.parent != parent {
+                    self.taffy.set_style(k.id, to_taffy(node, parent)).expect("kept");
+                    k.style = node.style.clone();
+                    k.parent = parent;
                 }
                 let kids = &self.scratch[start..];
                 if k.children != kids {
@@ -195,12 +200,20 @@ impl Retained {
                 k.id
             }
             None => {
-                let tid = self.taffy.new_leaf_with_context(style, key).expect("taffy leaf");
+                let tid = self.taffy.new_leaf_with_context(to_taffy(node, parent), key).expect("taffy leaf");
                 let kids = &self.scratch[start..];
                 if !kids.is_empty() {
                     self.taffy.set_children(tid, kids).expect("a new node");
                 }
-                let kept = Kept { id: tid, node: id, children: kids.to_vec(), text: text.cloned(), pass: self.pass };
+                let kept = Kept {
+                    id: tid,
+                    node: id,
+                    children: kids.to_vec(),
+                    style: node.style.clone(),
+                    parent,
+                    text: text.cloned(),
+                    pass: self.pass,
+                };
                 self.kept.insert(key, kept);
                 tid
             }

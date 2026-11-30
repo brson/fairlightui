@@ -147,6 +147,29 @@ dimensions that follow a level (`10px + model.s3 * 40px`) and some texts
 that read one (`"{round(model.s3 * 100)}"`). Breaking each of the three
 updates -- styles, children, text -- fails it.
 
+### Reading properties
+
+Profiled at 4000 elements, build was three quarters of a frame and reading
+properties a quarter of that: a builder asks each element some forty
+properties, nearly all unwritten, and each question searched the bag's
+entries and walked the schema. Now a bag holds a bitset of what it was
+written, an element's schema answers are a table indexed by `Prop` worked
+out once (`schema::Table`), and the not-written answer is inlined ahead of
+the reader, whose frame is most of a kilobyte; `eval` answers a literal the
+same way before its general case. The bag no longer allocates per element
+(its used flags were read by nothing, and each entry's name copy only by a
+message that can name the `Prop`), a bare name and a string with no holes
+evaluate by sharing an `Arc<str>` held in the AST, and the kept layout
+compares a node's own `Style` rather than converting it to taffy's first.
+
+Over a whole run of `cost 1000 4000`, 24.6 to 19.4 billion instructions,
+21% fewer, with load unchanged; `still` and `drag` at 4000 from about 22 ms
+to 16, and at 1000 from 5 to 3.5. What is left is spread thin: evaluating
+about a fifth of the frame, the builders' own code and reading a fifth,
+the layout diff a seventh, and moves of large values throughout (a `Node`
+is 672 bytes, a `Value` 64, since a `Finish` sits in it whole). The next
+large lever is not rebuilding what did not change.
+
 ### What was mended before
 
 Measured with the frame split into build, layout and flatten, and a
