@@ -25,14 +25,14 @@ use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files::{Disk, Files};
-use crate::env::{Env, Inputs, Instance, Model, Slot, eval};
+use crate::env::{Env, Frame, Inputs, Instance, Model, Read, Slot, Trace, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
 use crate::value::Value;
 
 /// What a control's id was bound to, so an intent can be applied.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
     pub slot: String,
     /// What an `Activate` writes. `None` for a continuous control, whose
@@ -52,7 +52,7 @@ pub struct Binding {
 }
 
 /// An instance a frame drew, as its controller needs to know it.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct Seen {
     /// Ending in `/`: `board/`.
     path: String,
@@ -149,9 +149,103 @@ struct Said {
     /// Instance slots that were read at their default and not yet stored.
     unwritten: RefCell<Vec<(String, Value)>>,
     /// Each definitions module's names as a record, by module, once the
-    /// pass has evaluated it. They may read the clock and the window, so a
-    /// document's scope made again starts them over.
-    defined: RefCell<Vec<Option<Value>>>,
+    /// pass has evaluated it, and what evaluating it read. They may read the
+    /// clock and the window, so a document's scope made again starts them
+    /// over.
+    defined: RefCell<Vec<Option<(Value, Option<Frame>)>>>,
+    /// What each element read, while the pass is tracing.
+    trace: Trace,
+    /// What each element was built from, and built, by its key.
+    memo: RefCell<Memo>,
+    /// How much of this frame the last could have given.
+    stats: Cell<ReuseStats>,
+    /// How many elements open on the build would have been kept.
+    keeping: Cell<usize>,
+}
+
+/// How a document checks which of a frame's elements it could have kept
+/// from the last frame rather than built again.
+///
+/// Every frame is built whole whatever this says; this is what says how
+/// much of it need not have been, and proves it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Reuse {
+    /// Nothing is traced.
+    #[default]
+    Off,
+    /// Each element's reads are traced, and asked again of the next frame,
+    /// and what would have been kept is counted: see [`Document::reuse`].
+    Count,
+    /// As `Count`, and each element that would have been kept is built
+    /// anyway and must have built what it built before, nodes and all it
+    /// said: panics otherwise, naming it.
+    Verify,
+}
+
+/// How much of a frame the last frame could have given it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ReuseStats {
+    /// Elements built.
+    pub elements: usize,
+    /// Those whose reads all had the answers they had last frame, where they
+    /// began in the same place.
+    pub kept: usize,
+    /// Those that read what cannot be asked again, and so could not be.
+    pub opaque: usize,
+    /// Nodes in the frame's tree.
+    pub nodes: usize,
+    /// Nodes under the outermost elements that would have been kept, which
+    /// would not have been built.
+    pub kept_nodes: usize,
+}
+
+/// What each element of a frame was built from and what it built, by key.
+type Memo = rustc_hash::FxHashMap<fairlightui_core::node::Key, Built>;
+
+/// One element of a frame, as the next frame asks after it.
+struct Built {
+    context: Context,
+    reads: Vec<Read>,
+    opaque: bool,
+    /// What it built, kept only to verify.
+    output: Option<Output>,
+}
+
+/// Where an element began: what it is a function of besides what it read.
+#[derive(PartialEq, Debug)]
+struct Context {
+    path: crate::env::Path,
+    prefix: Rc<str>,
+    this: This,
+    module: usize,
+    slots: Option<Vec<Slot>>,
+    /// The module a warning is in.
+    running: usize,
+    /// What a node built with no key or seed of its own takes.
+    key_scope: Option<(fairlightui_core::node::Key, u64)>,
+    seed: Option<u32>,
+}
+
+/// Everything one element built and said.
+#[derive(PartialEq, Debug)]
+struct Output {
+    run: fairlightui_core::node::Run,
+    bindings: Vec<(Id, Binding)>,
+    /// Counted from the element's first node.
+    carving: Vec<(u32, Span, usize)>,
+    instances: Vec<Seen>,
+    unwritten: Vec<(String, Value)>,
+    warnings: Vec<(usize, Diag)>,
+}
+
+/// How long each of a pass's lists was, at some point of it.
+#[derive(Clone, Copy)]
+struct Marks {
+    bindings: usize,
+    carving: usize,
+    instances: usize,
+    unwritten: usize,
+    warnings: usize,
 }
 
 impl Said {
@@ -163,7 +257,36 @@ impl Said {
             carving: RefCell::default(),
             instances: RefCell::default(),
             unwritten: RefCell::default(),
-            defined: RefCell::new(vec![None; modules]),
+            defined: RefCell::new((0..modules).map(|_| None).collect()),
+            trace: Trace::default(),
+            memo: RefCell::default(),
+            stats: Cell::default(),
+            keeping: Cell::new(0),
+        }
+    }
+
+    fn marks(&self) -> Marks {
+        Marks {
+            bindings: self.bindings.borrow().len(),
+            carving: self.carving.borrow().len(),
+            instances: self.instances.borrow().len(),
+            unwritten: self.unwritten.borrow().len(),
+            warnings: self.warnings.borrow().len(),
+        }
+    }
+
+    /// What was built from node `from` on and said since `at`.
+    fn output(&self, tree: &Tree, from: usize, at: Marks) -> Output {
+        Output {
+            run: tree.run(from),
+            bindings: self.bindings.borrow()[at.bindings..].to_vec(),
+            carving: self.carving.borrow()[at.carving..]
+                .iter()
+                .map(|&(n, span, m)| (n.0 - from as u32, span, m))
+                .collect(),
+            instances: self.instances.borrow()[at.instances..].to_vec(),
+            unwritten: self.unwritten.borrow()[at.unwritten..].to_vec(),
+            warnings: self.warnings.borrow()[at.warnings..].to_vec(),
         }
     }
 }
@@ -175,6 +298,10 @@ impl Said {
 struct Pass<'p> {
     prog: &'p Program,
     said: &'p Said,
+    /// How this pass checks what the last frame could have given it.
+    reuse: Reuse,
+    /// The last frame's elements, when this is a frame and checking.
+    last: Option<&'p Memo>,
 }
 
 /// What the prelude says under one scheme.
@@ -215,6 +342,12 @@ pub struct Document {
     /// The document's own state, when it declares a `model` block. An
     /// application that owns its state binds against that instead.
     pub model: Model,
+    /// How frames check what the last could have given them.
+    reuse: Reuse,
+    /// The last frame's elements, as the next asks after them.
+    memo: RefCell<Memo>,
+    /// How much of the last frame the one before could have given.
+    reuse_stats: Cell<ReuseStats>,
     /// The last frame's bindings, read by `apply`. `RefCell` because
     /// `scene` takes `&self`, which is the same shape `SceneFile` uses.
     bindings: RefCell<Vec<(Id, Binding)>>,
@@ -343,6 +476,9 @@ impl Document {
             lighting: Lighting::default(),
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
+            reuse: Reuse::Off,
+            memo: RefCell::default(),
+            reuse_stats: Cell::default(),
             builder: RefCell::new(Builder::new()),
             layout: RefCell::new(layout::Retained::new()),
             pending: None,
@@ -495,8 +631,13 @@ impl Document {
 
     /// Run `f` as one pass over the program, keeping what it warned of.
     fn pass<R>(&self, f: impl FnOnce(&Pass<'_>) -> R) -> (R, Said) {
+        self.pass_after(Reuse::Off, None, f)
+    }
+
+    /// The same, for a frame checking what `last` could have given it.
+    fn pass_after<R>(&self, reuse: Reuse, last: Option<&Memo>, f: impl FnOnce(&Pass<'_>) -> R) -> (R, Said) {
         let said = Said::new(self.prog.modules.len());
-        let r = f(&Pass { prog: &self.prog, said: &said });
+        let r = f(&Pass { prog: &self.prog, said: &said, reuse, last });
         for (m, d) in said.warnings.take() {
             self.warn_in(m, d);
         }
@@ -823,6 +964,20 @@ impl Document {
         Ok(PreludeScheme { theme, palette, fields, normalize })
     }
 
+    /// Check, from the next frame on, what each frame could have kept of the
+    /// last rather than built again.
+    pub fn set_reuse(&mut self, reuse: Reuse) {
+        self.reuse = reuse;
+        self.memo.get_mut().clear();
+        self.reuse_stats.set(ReuseStats::default());
+    }
+
+    /// How much of the last frame the one before it could have given, while
+    /// [`Document::set_reuse`] says to check.
+    pub fn reuse(&self) -> ReuseStats {
+        self.reuse_stats.get()
+    }
+
     /// Whether the last frame read the clock, `t`, and so whether the next
     /// one at a later time could look different with nothing else changed.
     pub fn reads_clock(&self) -> bool {
@@ -840,7 +995,16 @@ impl Document {
             hover: pointer.0,
             pressed: &pointer.1,
         };
-        let (scene, said) = self.pass(|pass| self.try_scene(pass, inputs, metrics));
+        let kept = self.memo.borrow();
+        let last = (self.reuse != Reuse::Off).then_some(&*kept);
+        let (scene, said) = self.pass_after(self.reuse, last, |pass| self.try_scene(pass, inputs, metrics));
+        drop(kept);
+        if self.reuse != Reuse::Off {
+            let mut stats = said.stats.get();
+            stats.nodes = self.builder.borrow().tree().len();
+            self.reuse_stats.set(stats);
+            *self.memo.borrow_mut() = said.memo.take();
+        }
         *self.bindings.borrow_mut() = said.bindings.into_inner();
         *self.instances.borrow_mut() = said.instances.into_inner();
         self.unwritten.borrow_mut().extend(said.unwritten.into_inner());
@@ -1120,7 +1284,7 @@ impl<'p> Pass<'p> {
         let ast = &self.prog.modules[module].ast;
         let view = self.prog.view(module, env.scheme());
         if module == 0 {
-            *self.said.defined.borrow_mut() = vec![None; self.prog.modules.len()];
+            *self.said.defined.borrow_mut() = (0..self.prog.modules.len()).map(|_| None).collect();
         }
         // The document's theme, before its palette so a palette entry may
         // build on it, and in order so an entry may build on one above it.
@@ -1193,10 +1357,16 @@ impl<'p> Pass<'p> {
     /// Ones that will not evaluate are reported against their file and leave
     /// the record without them, so it is each use that says what is missing.
     fn defined(&self, m: usize, env: &Env<'_>) -> Value {
-        if let Some(v) = &self.said.defined.borrow()[m] {
+        if let Some((v, read)) = &self.said.defined.borrow()[m] {
+            if let Some(read) = read {
+                env.replay(read);
+            }
             return v.clone();
         }
         let mut inner = env.instance(Instance { module: m, slots: Some(Vec::new()), ..Instance::default() });
+        // Kept for the pass, so an element that uses it after the first
+        // reads what the first did in making it.
+        inner.open();
         let was = self.said.current.replace(m);
         if let Err(d) = self.bind_document(&mut inner, m, &[]) {
             self.damaged(d, "leaving out it and every name after it");
@@ -1207,7 +1377,8 @@ impl<'p> Pass<'p> {
         let fields: Vec<(String, Value)> =
             names.filter_map(|n| inner.get(n).map(|v| (n.clone(), v))).collect();
         let v = Value::Record(fields.into());
-        self.said.defined.borrow_mut()[m] = Some(v.clone());
+        let read = inner.close();
+        self.said.defined.borrow_mut()[m] = Some((v.clone(), read));
         v
     }
 
@@ -1231,7 +1402,11 @@ impl<'p> Pass<'p> {
         inputs: Inputs<'a>,
         guess: (Size, Edges),
     ) -> Result<(Env<'a>, Props, (Size, Edges)), Diag> {
+        let said: &'p Said = self.said;
         let mut env = Env::new(inputs);
+        if self.reuse != Reuse::Off {
+            env = env.traced(&said.trace);
+        }
         env.set_viewport(guess.0, guess.1);
         self.bind_document(&mut env, 0, &[])?;
         let props = self.props("scene", scene.span, &scene.props, &env)?;
@@ -1492,6 +1667,7 @@ impl<'p> Pass<'p> {
                 ast::Item::Children(_) => {
                     let instance = env.instance.clone();
                     if let Some((body, caller)) = &instance.children {
+                        env.built_children();
                         let mut caller = caller.clone();
                         let was = self.said.current.replace(caller.instance.module);
                         self.items(body, b, &mut caller);
@@ -1509,13 +1685,67 @@ impl<'p> Pass<'p> {
         self.warn(d.lowered().note(instead));
     }
 
+    /// Build one element, and, while tracing, say whether the last frame
+    /// could have given it.
+    ///
+    /// It could have where it begins in the same place as it did and every
+    /// read it made from outside itself has the answer it had. Under
+    /// [`Reuse::Verify`] it must then build what it built.
+    fn element<'a>(&'a self, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
+        if !env.tracing() {
+            return self.build_element(e, b, env);
+        }
+        let context = Context {
+            path: env.path,
+            prefix: env.instance.prefix.clone(),
+            this: env.instance.this,
+            module: env.instance.module,
+            slots: env.instance.slots.clone(),
+            running: self.said.current.get(),
+            key_scope: b.key_scope(),
+            seed: b.seed(),
+        };
+        let key = env.path.key;
+        let old = self.last.and_then(|m| m.get(&key));
+        let kept = old.is_some_and(|o| !o.opaque && o.context == context && env.still(&o.reads));
+        let outermost = kept && self.said.keeping.get() == 0;
+        self.said.keeping.set(self.said.keeping.get() + kept as usize);
+
+        let (from, at) = (b.tree().len(), self.said.marks());
+        env.open();
+        self.build_element(e, b, env);
+        let frame = env.close().expect("a traced scope opens and closes a frame");
+        self.said.keeping.set(self.said.keeping.get() - kept as usize);
+
+        let output = (self.reuse == Reuse::Verify).then(|| self.said.output(b.tree(), from, at));
+        if kept
+            && let (Some(was), Some(now)) = (old.and_then(|o| o.output.as_ref()), &output)
+            && was != now
+        {
+            panic!(
+                "`{}` at {:?} read what it read the last frame, from where it began then, and built something else\n\
+                 it read: {:#?}\nlast frame it built: {was:#?}\nthis frame: {now:#?}",
+                e.name, e.span, frame.reads
+            );
+        }
+        let mut stats = self.said.stats.get();
+        stats.elements += 1;
+        stats.kept += kept as usize;
+        stats.opaque += frame.opaque as usize;
+        if outermost {
+            stats.kept_nodes += b.tree().len() - from;
+        }
+        self.said.stats.set(stats);
+        self.said.memo.borrow_mut().insert(key, Built { context, reads: frame.reads, opaque: frame.opaque, output });
+    }
+
     /// Build one element, or a placeholder where it could not be built.
     ///
     /// Element-scope damage: what is lost is this subtree and not the frame.
     /// The placeholder takes the element's own layout properties where there
     /// are any, so the hole is the size and in the place the element would
     /// have been -- see `build::placeholder`.
-    fn element<'a>(&'a self, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
+    fn build_element<'a>(&'a self, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
         let uses = &self.prog.modules[env.instance.module].uses;
         if let Some(&(_, m)) = uses.iter().find(|(alias, _)| *alias == e.name) {
             if self.prog.modules[m].defs {

@@ -170,6 +170,58 @@ the layout diff a seventh, and moves of large values throughout (a `Node`
 is 672 bytes, a `Value` 64, since a `Finish` sits in it whole). The next
 large lever is not rebuilding what did not change.
 
+### What a frame could keep
+
+The first step towards building incrementally measures what it would save
+without saving it. Under `Document::set_reuse(Reuse::Count)` every element's
+reads from outside itself are traced, and the next frame asks them again
+where the element begins (see "What a frame is a function of" in
+`fairlightui-language.md`); `Document::reuse()` says how much of the frame
+the last could have given. `Reuse::Verify` builds each element that would
+have been kept anyway and panics unless it built the same nodes and said the
+same things. Every frame `exercise` draws is verified, across rounds that
+work the controls, move the pointer, switch the scheme and resize the
+window; breaking the tracing of model reads, of the pointer, of scoped
+names, of the theme, or the replay of a definitions module, each fails it.
+Ten times the usual seeds, 5100 documents, verify clean.
+
+```sh
+cargo run --release -p fairlightui-gen --example reuse [NODES... | FILE...]
+```
+
+prints, for generated sizes or document files, the share of a frame's nodes
+under elements that would have been kept: drawn again with nothing changed,
+after a control was moved, after the pointer moved onto it, and a second
+later. Generated documents and the repository's own, at the time it was
+written:
+
+| document | nodes | still | drag | hover | clock | opaque |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1000 generated | 1609 | 99.9 | 93.9 | 99.6 | 99.9 | 0 |
+| 4000 generated | 6918 | 100.0 | 95.1 | 99.9 | 100.0 | 0 |
+| compressor | 118 | 99.2 | 91.5 | 93.2 | 81.4 | 2 |
+| mixer | 134 | 99.3 | 79.1 | 94.0 | 99.3 | 5 |
+| nonogram | 198 | 99.5 | 0.0 | 98.5 | 98.5 | 0 |
+| showcase | 86 | 98.8 | 98.8 | 95.3 | 98.8 | 26 |
+| typography | 87 | 98.9 | 81.6 | 86.2 | 88.5 | 21 |
+| library | 179 | 99.4 | 93.9 | 95.0 | 99.4 | 40 |
+| appear | 141 | 99.3 | 68.4 | 96.5 | 99.1 | 0 |
+
+`still` misses only the scene's own node, which no element builds. The
+nonogram's 0 is right: the control it moves is OPTIONS, and a top-level
+`if model.options` swaps the whole screen. Two things lose more than they
+need to:
+
+- **A component's `children` are opaque.** They are built in the caller's
+  scope, which the element building them cannot ask again, so every element
+  between the instance and its `children` is built every frame: `library`'s
+  40 and `showcase`'s 26.
+- **An element of a list is read as the whole list.** `model.cols[c]` traces
+  `cols`, so changing one element rebuilds every reader of every other.
+
+Tracing off costs nothing measurable: the instructions of `cost 4000` are
+the same within half a percent.
+
 ### What was mended before
 
 Measured with the frame split into build, layout and flatten, and a

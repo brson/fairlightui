@@ -919,6 +919,46 @@ impl Tree {
     }
 }
 
+/// The nodes a tree has gained since some point of a depth-first build, as
+/// they stand, with their links counted from the first.
+///
+/// What one element built, once it is built, is the nodes it added: built
+/// depth-first, they are contiguous, and none of their links leaves them.
+/// Two runs are equal when they are the same nodes in the same shape,
+/// wherever in a tree each was built.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Run {
+    nodes: Vec<(Node, [Option<u32>; 3])>,
+}
+
+impl Run {
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+}
+
+impl Tree {
+    /// Every node from `from` on, as a [`Run`].
+    pub fn run(&self, from: usize) -> Run {
+        let base = from as u32;
+        let rel = |n: Option<NodeId>| {
+            n.map(|n| {
+                assert!(n.0 >= base && (n.0 as usize) < self.entries.len(), "a run's link leaves it");
+                n.0 - base
+            })
+        };
+        let nodes = self.entries[from..]
+            .iter()
+            .map(|e| (e.node.clone(), [rel(e.first_child), rel(e.last_child), rel(e.next_sibling)]))
+            .collect();
+        Run { nodes }
+    }
+}
+
 pub struct ChildIter<'a> {
     tree: &'a Tree,
     next: Option<NodeId>,

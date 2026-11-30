@@ -222,6 +222,7 @@ impl File {
         File { names, index }
     }
 
+    #[inline]
     fn get(&self, name: &str) -> Option<&Value> {
         match &self.index {
             Some(index) => index.get(name).map(|&i| &self.names[i].1),
@@ -267,6 +268,76 @@ pub struct Env<'a> {
     window_read: Rc<Cell<bool>>,
     /// Where in the document this is. See [`Path`].
     pub path: Path,
+    /// Where what this scope reads is written down, while a pass is
+    /// tracing what each element reads.
+    trace: Option<&'a Trace>,
+    /// Which scope this is, while tracing: each instance's is its own, and
+    /// a copy of a scope is the same scope.
+    scope: u64,
+}
+
+/// What the elements a pass is building have read from outside themselves.
+///
+/// An element's subtree is a function of what it reads that was not made
+/// inside it -- the names bound before it began, the prelude's palette, and
+/// the frame's inputs -- and of where it is. Each element open on the build
+/// is a [`Frame`] here, and each read made while it is open goes to every
+/// frame it is from outside of. A later frame can ask the same questions of
+/// the scope the element begins in, by [`Env::still`], and an element whose
+/// answers are all the same would build the same nodes.
+#[derive(Default)]
+pub struct Trace {
+    /// The last scope id given out.
+    scopes: Cell<u64>,
+    open: RefCell<Vec<Frame>>,
+}
+
+impl Trace {
+    fn fresh(&self) -> u64 {
+        self.scopes.set(self.scopes.get() + 1);
+        self.scopes.get()
+    }
+}
+
+/// One element open on the build, and what it has read.
+pub struct Frame {
+    /// The scope it began in.
+    scope: u64,
+    /// How many names that scope had bound when it began: one bound since
+    /// is the element's own.
+    bound: usize,
+    /// That scope's file, which is the element's own if the scope was not
+    /// yet frozen when it began.
+    file: Rc<File>,
+    /// The last scope id given out when it began: a scope made since is
+    /// inside it.
+    born: u64,
+    pub reads: Vec<Read>,
+    /// Whether it read something that cannot be asked again where it began:
+    /// a name in a scope from outside it that is not the one it began in, as
+    /// a component's `children` are, or every name there is, for a message.
+    pub opaque: bool,
+}
+
+/// One question an element asked of what was outside it, and the answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Read {
+    /// A name its scope bound before it began.
+    Scoped(String, Value),
+    /// A name no scope the reader saw bound: the prelude's palette's, or
+    /// nothing's. `scoped` is whether the reader was the element's own
+    /// scope, so that a name bound there since would have been found.
+    Unscoped { name: String, shared: Option<Value>, scoped: bool },
+    /// What the model holds at a place.
+    Model(String, Option<Value>),
+    /// The type the model holds a place to.
+    Held(String, Option<Ty>),
+    Clock(f64),
+    Viewport(Size, Edges),
+    Host(Option<(Size, Edges)>),
+    Pointer(Id, (bool, bool)),
+    Scheme(Scheme),
+    Theme(Rc<Vec<(String, Value)>>),
 }
 
 /// Where in a document an element is: every item index, `for` repetition,
@@ -328,7 +399,7 @@ pub struct Instance<'a> {
 }
 
 /// One of a component's model slots, as one instance resolves it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Slot {
     pub name: String,
     /// The name in the model.
@@ -354,7 +425,12 @@ pub struct Slot {
 impl Slot {
     /// What the slot holds in `model`.
     pub fn read<'v>(&'v self, model: &'v Model) -> &'v Value {
-        let Some(v) = model.get(&self.stored) else { return &self.default };
+        self.read_from(model.get(&self.stored))
+    }
+
+    /// What the slot holds, given what the model holds where it is stored.
+    fn read_from<'v>(&'v self, stored: Option<&'v Value>) -> &'v Value {
+        let Some(v) = stored else { return &self.default };
         let Some(i) = self.index else { return v };
         match v {
             Value::List(xs) => xs.get(i).unwrap_or_else(|| {
@@ -446,6 +522,161 @@ impl<'a> Env<'a> {
             inset: Edges::ZERO,
             window_read: Rc::default(),
             path: Path::default(),
+            trace: None,
+            scope: 0,
+        }
+    }
+
+    /// This scope, writing down what each element built in it reads.
+    pub fn traced(self, trace: &'a Trace) -> Self {
+        Env { trace: Some(trace), scope: trace.fresh(), ..self }
+    }
+
+    /// Begin an element: what is read from here until [`Env::close`] that
+    /// was made outside it is its input.
+    pub fn open(&self) {
+        let Some(trace) = self.trace else { return };
+        trace.open.borrow_mut().push(Frame {
+            scope: self.scope,
+            bound: self.locals.len(),
+            file: self.file.clone(),
+            born: trace.scopes.get(),
+            reads: Vec::new(),
+            opaque: false,
+        });
+    }
+
+    /// End the element [`Env::open`] began, and say what it read.
+    pub fn close(&self) -> Option<Frame> {
+        let trace = self.trace?;
+        Some(trace.open.borrow_mut().pop().expect("an element closed is one opened"))
+    }
+
+    /// Whether this pass is tracing.
+    pub fn tracing(&self) -> bool {
+        self.trace.is_some()
+    }
+
+    /// Say that this scope, an instance's, has built its caller's body,
+    /// which is in a scope its elements cannot ask again.
+    pub fn built_children(&self) {
+        let Some(trace) = self.trace else { return };
+        for f in trace.open.borrow_mut().iter_mut().filter(|f| f.born >= self.scope) {
+            f.opaque = true;
+        }
+    }
+
+    /// Whether every question in `reads` has the same answer here, which is
+    /// where the element that asked them begins this time.
+    pub fn still(&self, reads: &[Read]) -> bool {
+        reads.iter().all(|r| match r {
+            Read::Scoped(n, v) => self.find_scoped(n) == Some(v),
+            Read::Unscoped { name, shared, scoped } => {
+                (!scoped || self.find_scoped(name).is_none()) && self.find_shared(name) == shared.as_ref()
+            }
+            Read::Model(at, v) => self.inputs.model.get(at) == v.as_ref(),
+            Read::Held(at, t) => self.inputs.model.held(at) == t.as_ref(),
+            Read::Clock(t) => self.inputs.t.to_bits() == t.to_bits(),
+            Read::Viewport(w, i) => (self.window, self.inset) == (*w, *i),
+            Read::Host(h) => self.inputs.host == *h,
+            Read::Pointer(id, at) => (self.inputs.hover == Some(*id), self.inputs.pressed.contains(id)) == *at,
+            Read::Scheme(s) => self.inputs.scheme == *s,
+            Read::Theme(t) => Rc::ptr_eq(t, &self.theme) || **t == *self.theme,
+        })
+    }
+
+    /// Write down, for every open element, what an evaluation made once a
+    /// pass and kept read, in a scope of its own: whoever uses what it made
+    /// read it too.
+    pub fn replay(&self, frame: &Frame) {
+        let Some(trace) = self.trace else { return };
+        for f in trace.open.borrow_mut().iter_mut() {
+            f.opaque |= frame.opaque;
+            f.reads.extend(frame.reads.iter().map(|r| match r {
+                Read::Unscoped { name, shared, .. } => Read::Unscoped { name: name.clone(), shared: shared.clone(), scoped: false },
+                other => other.clone(),
+            }));
+        }
+    }
+
+    /// Write down a read every open element made from outside itself.
+    #[inline]
+    fn read_everywhere(&self, read: impl FnOnce() -> Read) {
+        if let Some(trace) = self.trace {
+            Self::note_everywhere(trace, read());
+        }
+    }
+
+    #[inline(never)]
+    fn note_everywhere(trace: &Trace, read: Read) {
+        let mut open = trace.open.borrow_mut();
+        if open.is_empty() {
+            return;
+        }
+        for f in open.iter_mut() {
+            f.reads.push(read.clone());
+        }
+    }
+
+    /// Write down that every open element asked something no later frame
+    /// can ask again.
+    fn read_unanswerable(&self) {
+        let Some(trace) = self.trace else { return };
+        for f in trace.open.borrow_mut().iter_mut() {
+            f.opaque = true;
+        }
+    }
+
+    /// Write down a name this scope bound, at `at` in its blocks or in its
+    /// file, for each open element it was bound before.
+    #[inline]
+    fn read_scoped(&self, name: &str, at: Option<usize>, v: &Value) {
+        if let Some(trace) = self.trace {
+            self.note_scoped(trace, name, at, v);
+        }
+    }
+
+    #[inline(never)]
+    fn note_scoped(&self, trace: &Trace, name: &str, at: Option<usize>, v: &Value) {
+        for f in trace.open.borrow_mut().iter_mut().rev() {
+            if self.scope == f.scope {
+                let before = match at {
+                    Some(i) => i < f.bound,
+                    None => Rc::ptr_eq(&self.file, &f.file),
+                };
+                if !before {
+                    // Bound inside this element, and so inside every one
+                    // around it.
+                    break;
+                }
+                f.reads.push(Read::Scoped(name.to_string(), v.clone()));
+            } else if self.scope > f.born {
+                // A scope made inside this element, and so inside every one
+                // around it.
+                break;
+            } else {
+                f.opaque = true;
+            }
+        }
+    }
+
+    /// Write down a name no scope the reader sees bound.
+    #[inline]
+    fn read_unscoped(&self, name: &str, shared: Option<&Value>) {
+        if let Some(trace) = self.trace {
+            self.note_unscoped(trace, name, shared);
+        }
+    }
+
+    #[inline(never)]
+    fn note_unscoped(&self, trace: &Trace, name: &str, shared: Option<&Value>) {
+        for f in trace.open.borrow_mut().iter_mut().rev() {
+            if self.scope == f.scope || self.scope > f.born {
+                let scoped = self.scope == f.scope;
+                f.reads.push(Read::Unscoped { name: name.to_string(), shared: shared.cloned(), scoped });
+            } else {
+                f.opaque = true;
+            }
         }
     }
 
@@ -465,30 +696,36 @@ impl<'a> Env<'a> {
             inset: self.inset,
             window_read: self.window_read.clone(),
             path: self.path,
+            trace: self.trace,
+            scope: self.trace.map_or(0, |t| t.fresh()),
         }
     }
 
-    /// Make everything bound so far the file's, which a block's `mark` and
-    /// `truncate` then never reach.
-    ///
-    /// Done once, when a file has bound its names in order, each seeing
-    /// those above it; a later name of the same spelling shadows an earlier,
-    /// as it does on the stack.
     /// The type the model holds the slot stored as `stored` to, if it has
     /// one.
     pub fn held(&self, stored: &str) -> Option<Ty> {
-        self.inputs.model.held(stored).cloned()
+        let held = self.inputs.model.held(stored).cloned();
+        self.read_everywhere(|| Read::Held(stored.to_string(), held.clone()));
+        held
     }
 
     /// Whether the model has a slot stored as `stored` yet.
     pub fn is_stored(&self, stored: &str) -> bool {
-        self.inputs.model.get(stored).is_some()
+        self.model_slot(stored).is_some()
+    }
+
+    /// What the model holds at `stored`, read as an input.
+    fn model_slot(&self, stored: &str) -> Option<&'a Value> {
+        let v = self.inputs.model.get(stored);
+        self.read_everywhere(|| Read::Model(stored.to_string(), v.cloned()));
+        v
     }
 
     /// Seconds since the host started, which marks the frame as moving with
     /// the clock.
     pub fn t(&self) -> f64 {
         self.clock_read.set(true);
+        self.read_everywhere(|| Read::Clock(self.inputs.t));
         self.inputs.t
     }
 
@@ -499,23 +736,28 @@ impl<'a> Env<'a> {
     }
 
     pub fn scheme(&self) -> Scheme {
+        self.read_everywhere(|| Read::Scheme(self.inputs.scheme));
         self.inputs.scheme
     }
 
     /// The host's window and its insets, if it has one.
     pub fn host(&self) -> Option<(Size, Edges)> {
+        self.read_everywhere(|| Read::Host(self.inputs.host));
         self.inputs.host
     }
 
     /// Whether the pointer is over `id`, and whether it is holding it down.
     pub fn pointer(&self, id: Id) -> (bool, bool) {
-        (self.inputs.hover == Some(id), self.inputs.pressed.contains(&id))
+        let at = (self.inputs.hover == Some(id), self.inputs.pressed.contains(&id));
+        self.read_everywhere(|| Read::Pointer(id, at));
+        at
     }
 
     /// The viewport `window` reads as, and its insets, which marks the scope
     /// as having read them.
     pub fn viewport(&self) -> (Size, Edges) {
         self.window_read.set(true);
+        self.read_everywhere(|| Read::Viewport(self.window, self.inset));
         (self.window, self.inset)
     }
 
@@ -531,6 +773,7 @@ impl<'a> Env<'a> {
 
     /// The theme in force.
     pub fn theme(&self) -> &Rc<Vec<(String, Value)>> {
+        self.read_everywhere(|| Read::Theme(self.theme.clone()));
         &self.theme
     }
 
@@ -543,6 +786,12 @@ impl<'a> Env<'a> {
         self.shared = shared;
     }
 
+    /// Make everything bound so far the file's, which a block's `mark` and
+    /// `truncate` then never reach.
+    ///
+    /// Done once, when a file has bound its names in order, each seeing
+    /// those above it; a later name of the same spelling shadows an earlier,
+    /// as it does on the stack.
     pub fn freeze(&mut self) {
         assert!(self.file.names.is_empty(), "a scope's file is bound once");
         self.file = Rc::new(File::new(std::mem::take(&mut self.locals)));
@@ -569,16 +818,36 @@ impl<'a> Env<'a> {
     fn lookup(&self, name: &str) -> Option<Value> {
         // Innermost first, so a `for` binding shadows a document `let`, and
         // anything a file binds shadows the prelude's palette.
-        if let Some((_, v)) = self.locals.iter().rev().find(|(k, _)| k == name) {
+        if let Some(at) = self.locals.iter().rposition(|(k, _)| k == name) {
+            let v = &self.locals[at].1;
+            self.read_scoped(name, Some(at), v);
             return Some(v.clone());
         }
         if let Some(v) = self.file.get(name) {
+            self.read_scoped(name, None, v);
             return Some(v.clone());
         }
-        self.shared.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+        let shared = self.find_shared(name);
+        self.read_unscoped(name, shared);
+        shared.cloned()
+    }
+
+    /// What `name` is bound to by this scope's file or its blocks, read as
+    /// nothing.
+    fn find_scoped(&self, name: &str) -> Option<&Value> {
+        match self.locals.iter().rev().find(|(k, _)| k == name) {
+            Some((_, v)) => Some(v),
+            None => self.file.get(name),
+        }
+    }
+
+    /// What `name` is in the prelude's palette, read as nothing.
+    fn find_shared(&self, name: &str) -> Option<&Value> {
+        self.shared.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v)
     }
 
     pub fn local_names(&self) -> Vec<String> {
+        self.read_unanswerable();
         self.file.names.iter().chain(&self.locals).map(|(k, _)| k.clone()).collect()
     }
 
@@ -589,7 +858,7 @@ impl<'a> Env<'a> {
     /// this instance keeps it.
     pub fn stored(&self, name: &str) -> Option<(String, Option<usize>)> {
         match &self.instance.slots {
-            None => self.inputs.model.get(name).map(|_| (name.to_string(), None)),
+            None => self.model_slot(name).map(|_| (name.to_string(), None)),
             Some(slots) => slots.iter().find(|s| s.name == name).map(|s| (s.stored.clone(), s.index)),
         }
     }
@@ -597,15 +866,17 @@ impl<'a> Env<'a> {
     /// What a model slot holds, by the name this scope knows it by.
     pub fn slot(&self, name: &str) -> Option<Value> {
         match &self.instance.slots {
-            None => self.inputs.model.get(name).cloned(),
+            None => self.model_slot(name).cloned(),
             Some(slots) => {
-                slots.iter().find(|s| s.name == name).map(|s| s.read(self.inputs.model).clone())
+                let s = slots.iter().find(|s| s.name == name)?;
+                Some(s.read_from(self.model_slot(&s.stored)).clone())
             }
         }
     }
 
     /// Every slot this scope can name, for a suggestion.
     pub fn slot_names(&self) -> Vec<&str> {
+        self.read_unanswerable();
         match &self.instance.slots {
             None => self.inputs.model.names().collect(),
             Some(slots) => slots.iter().map(|s| s.name.as_str()).collect(),

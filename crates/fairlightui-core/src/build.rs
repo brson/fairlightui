@@ -58,6 +58,18 @@ impl Builder {
         std::mem::replace(&mut self.seed, seed)
     }
 
+    /// The seed a node built now with none of its own would take.
+    pub fn seed(&self) -> Option<u32> {
+        self.seed
+    }
+
+    /// What keys a node built now with no key of its own, and how many it
+    /// has keyed: with [`Builder::seed`], everything a node built here takes
+    /// from what was built before it.
+    pub fn key_scope(&self) -> Option<(Key, u64)> {
+        self.scope
+    }
+
     /// Build inside `f` with every node that has no key of its own keyed from
     /// `base`, in the order they are built, and return what `f` did.
     ///

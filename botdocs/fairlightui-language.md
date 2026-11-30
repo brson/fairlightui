@@ -1576,6 +1576,32 @@ by construction, and replaying a `Said` is replaying all it did besides its
 nodes. The focused field's text and caret are drawn after the build, in
 `Document::fields`, and are not a pass's.
 
+The logging is `env::Trace`, on while `Document::set_reuse` says to check.
+Each element open on the build is a `Frame`, and a read goes to each frame
+it is from outside of:
+
+- a name its own scope bound before it began -- the scope it began in, a
+  local below the count it began at, or the file -- is `Read::Scoped`; one
+  bound since, or in a scope made inside it, is its own and not traced;
+- a name no scope the reader sees bound is `Read::Unscoped`, with the
+  prelude palette's value if it has one, and whether the reader was the
+  element's own scope, where a name bound since would be found;
+- the model (by where a slot is stored, `Model` and `Held`), the clock, the
+  viewport, the host's window, the pointer on an id, the scheme and the
+  theme are read by everything open;
+- a name read in a scope from outside the element that is not the one it
+  began in -- what an instance's `children` are -- or every name there is,
+  for a suggestion, makes the frame opaque: it cannot be asked again.
+
+A definitions module is evaluated once a pass, so what evaluating it read
+is kept with it and replayed into whoever uses it after. An element's
+`Context` -- its path, the instance it is in, the module running, and the
+key scope and seed the builder would give a node with none of its own --
+must be the same too. `Env::still` asks a frame's reads again, without
+tracing them; `Pass::element` keeps each element's frame by key for the next
+pass, and under `Reuse::Verify` what it built: its `Run` of nodes, with
+links counted from the first, and the slices of the pass's `Said` it added.
+
 ### The element table
 
 `build::lookup` matches the seven names to constructors:

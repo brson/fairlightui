@@ -45,6 +45,33 @@ pub enum Value {
     Nil,
 }
 
+/// Whether two values are the same value, written the same way.
+///
+/// Structural, and stricter than the language's own [`Value::equals`]: `200`
+/// is not `200px` here either, but neither is `90deg` the same as its value
+/// in radians, nor a record the same as one with its fields in another
+/// order. It is what asks whether something a frame read has changed since
+/// the last, where anything that could draw differently is a change.
+impl PartialEq for Value {
+    fn eq(&self, other: &Value) -> bool {
+        match (self, other) {
+            (Value::Num(a, u), Value::Num(b, v)) => a.to_bits() == b.to_bits() && u == v,
+            (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Colour(a), Value::Colour(b)) => a == b,
+            (Value::Finish(a), Value::Finish(b)) => a == b,
+            (Value::Range(a, b), Value::Range(c, d)) => a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits(),
+            (Value::List(a), Value::List(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
+            (Value::Record(a), Value::Record(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
+            (Value::Name(a), Value::Name(b)) => a == b,
+            (Value::Indexed(a, i), Value::Indexed(b, j)) => a == b && i == j,
+            (Value::Call(f, a), Value::Call(g, b)) => f == g && (Arc::ptr_eq(a, b) || a[..] == b[..]),
+            (Value::Nil, Value::Nil) => true,
+            _ => false,
+        }
+    }
+}
+
 impl Value {
     pub fn num(v: f32) -> Value {
         Value::Num(v, Unit::None)

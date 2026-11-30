@@ -4,8 +4,9 @@
 use fairlightui_core::scene::Scene;
 use fairlightui_core::semantics::Actions;
 use fairlightui_core::text::FixedMetrics;
-use fairlightui_core::ui::Action;
-use fairlightui_lang::Document;
+use fairlightui_core::geom::Size;
+use fairlightui_core::ui::{Action, Scheme};
+use fairlightui_lang::{Document, Reuse};
 
 /// How many rounds a document's controls are worked.
 pub const ROUNDS: usize = 3;
@@ -53,18 +54,36 @@ pub fn work(doc: &mut Document, scene: &Scene, round: usize) -> usize {
 /// The frame after is held to the first frame of the document loaded again
 /// with what the controls wrote: a frame laid out from what the last ones
 /// kept is laid out as one from nothing.
+///
+/// Every frame is checked under [`Reuse::Verify`], so an element that read
+/// what it read the frame before must build what it built: between rounds
+/// the pointer moves over the controls, the scheme and the window change,
+/// and one frame is drawn again with nothing changed.
 pub fn exercise(doc: &mut Document, src: &str, about: &str) -> usize {
     let fail = |e: &str| -> ! { panic!("{about}\n{e}") };
+    doc.set_reuse(Reuse::Verify);
     draw_shaped(doc).unwrap_or_else(|e| fail(&e));
     let mut worked = 0;
     for round in 0..ROUNDS {
         let scene = draw(doc).unwrap_or_else(|e| fail(&e));
+        if round == 0 {
+            draw(doc).unwrap_or_else(|e| fail(&e));
+        }
         let said = doc.take_warnings();
         if !said.is_empty() {
             fail(&format!("after {round} rounds:\n{}", said.concat()));
         }
         worked += work(doc, &scene, round);
+        let ids: Vec<_> = scene.display.semantics.iter().filter_map(|e| e.id).collect();
+        let at = |k: usize| (!ids.is_empty()).then(|| ids[(round * 7 + k) % ids.len()]);
+        doc.pointer(at(0), &at(3).into_iter().collect::<Vec<_>>());
+        // The scheme and the window change and change back.
+        let scheme = [Scheme::Light, Scheme::Dark, Scheme::Dark][round];
+        doc.set_scheme(scheme).unwrap_or_else(|e| fail(&e));
+        doc.set_window([Some(Size::new(900.0, 700.0)), Some(Size::new(500.0, 400.0)), None][round]);
     }
+    // A fresh document has nothing under the pointer.
+    doc.pointer(None, &[]);
     let said = doc.take_warnings();
     if !said.is_empty() {
         fail(&format!("working the controls:\n{}", said.concat()));
