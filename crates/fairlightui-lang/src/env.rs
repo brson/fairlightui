@@ -1,7 +1,7 @@
 //! Scopes, the model, and expression evaluation.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ pub struct Model {
     /// model holds every instance's own state as well as the document's, so
     /// a document of many instances would otherwise walk thousands of names
     /// for every slot an element reads.
-    index: HashMap<String, usize>,
+    index: FxHashMap<String, usize>,
     /// The type each slot holds, written on it or worked out from what it
     /// starts as, which every write is held to.
     types: Vec<(String, Ty)>,
@@ -206,7 +206,7 @@ struct File {
     /// Where each name is in `names`, for a file with enough of them that
     /// hashing a name costs less than walking past the rest: most files bind
     /// a dozen, and a generated one may bind hundreds.
-    index: Option<HashMap<String, usize>>,
+    index: Option<FxHashMap<String, usize>>,
 }
 
 impl File {

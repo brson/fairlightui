@@ -59,7 +59,7 @@
 //! events and the assertion is on the `Vec<Action>` that comes back.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::display::{DisplayList, ScrollRegion, SemanticEntry};
 use crate::edit::TextEdit;
@@ -314,7 +314,7 @@ pub struct Ui {
     alt_press: Option<Id>,
     /// How far each scrolled node is scrolled, by its key, as last set:
     /// a list built since may hold it to less.
-    scrolls: HashMap<Key, f32>,
+    scrolls: FxHashMap<Key, f32>,
     coasts: Vec<Coast>,
     /// Counts every change to a scroll, so a host can tell one happened.
     moves: u64,
@@ -367,7 +367,7 @@ impl Default for Ui {
             others: Vec::new(),
             alt_click: Click::new().button(Button::Right),
             alt_press: None,
-            scrolls: HashMap::new(),
+            scrolls: FxHashMap::default(),
             coasts: Vec::new(),
             moves: 0,
             focus: None,

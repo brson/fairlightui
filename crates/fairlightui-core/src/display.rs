@@ -32,7 +32,7 @@
 //! display, and whether surfaces are lit is a property of the design.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -834,10 +834,10 @@ pub fn flatten(tree: &Tree, layout: &Layout) -> DisplayList {
 ///
 /// A carve names a node that may be drawn after the one it cuts, so the
 /// names are found before anything is emitted.
-fn carvers(tree: &Tree) -> HashMap<Id, NodeId> {
+fn carvers(tree: &Tree) -> FxHashMap<Id, NodeId> {
     let ids = || (0..tree.len() as u32).map(NodeId);
     if ids().all(|n| tree.node(n).carve.is_empty()) {
-        return HashMap::new();
+        return FxHashMap::default();
     }
     ids().filter_map(|n| tree.node(n).id.map(|id| (id, n))).collect()
 }
@@ -848,7 +848,7 @@ fn carvers(tree: &Tree) -> HashMap<Id, NodeId> {
 ///
 /// If no node in the tree has the id it names. A document reports that
 /// itself and drops the carve before the tree gets here.
-fn cut_of(tree: &Tree, layout: &Layout, carvers: &HashMap<Id, NodeId>, carve: &Carve) -> Cut {
+fn cut_of(tree: &Tree, layout: &Layout, carvers: &FxHashMap<Id, NodeId>, carve: &Carve) -> Cut {
     let n = *carvers.get(&carve.by).unwrap_or_else(|| panic!("a carve names {:?}, which no node has", carve.by));
     let rect = layout.rect(n);
     let radius = match &tree.node(n).paint {
@@ -888,7 +888,7 @@ struct From {
 fn emit(
     tree: &Tree,
     layout: &Layout,
-    carvers: &HashMap<Id, NodeId>,
+    carvers: &FxHashMap<Id, NodeId>,
     id: NodeId,
     parent: From,
     clips: Clips,

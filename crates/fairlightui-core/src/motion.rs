@@ -36,7 +36,7 @@
 //! is not a page of things arriving.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::color::{Brush, Color};
 use crate::display::{Cmd, DisplayList};
@@ -276,7 +276,7 @@ impl Track {
 /// with no motion in it comes back as it went in.
 #[derive(Default)]
 pub struct Animator {
-    tracks: HashMap<Key, Track>,
+    tracks: FxHashMap<Key, Track>,
     moving: bool,
     /// Whether it has drawn anything yet, and whether the next list is to be
     /// drawn as it is.

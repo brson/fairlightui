@@ -1148,7 +1148,7 @@ impl Document {
     /// a knob nobody bound, and it should still announce what it is showing.
     fn strip_unbound(&self, tree: &mut fairlightui_core::node::Tree) {
         // A set, since a scene of thousands of controls asks it of each.
-        let bound: std::collections::HashSet<Id> = self.bindings.borrow().iter().map(|(k, _)| *k).collect();
+        let bound: rustc_hash::FxHashSet<Id> = self.bindings.borrow().iter().map(|(k, _)| *k).collect();
         for i in 0..tree.len() {
             let node = tree.node_mut(fairlightui_core::node::NodeId(i as u32));
             let Some(id) = node.id else { continue };
@@ -1170,7 +1170,7 @@ impl Document {
         if carving.is_empty() {
             return;
         }
-        let ids: std::collections::HashSet<Id> =
+        let ids: rustc_hash::FxHashSet<Id> =
             (0..tree.len()).filter_map(|i| tree.node(fairlightui_core::node::NodeId(i as u32)).id).collect();
         let running = self.current.get();
         for &(n, span, module) in carving.iter() {

@@ -23,3 +23,8 @@ taffy = { version = "0.15", default-features = false, features = ["std", "taffy_
 # `rmx` is behind the `serde` feature here and is a large tree; the version
 # is rustmax's.
 unicode-segmentation = "1.13"
+# FxHash, for the maps a frame looks things up in, whose keys are the
+# toolkit's own and no adversary's, so SipHash's resistance buys nothing and
+# costs a share of the frame. Direct for the same reason as the above; the
+# version is rustmax's.
+rustc-hash = "2.1.3"

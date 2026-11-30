@@ -9,8 +9,7 @@
 
 use taffy::prelude as tf;
 use taffy::prelude::TaffyAuto as _;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use rustc_hash::FxHashMap;
 
 use taffy::{AvailableSpace, TaffyTree};
 
@@ -23,7 +22,7 @@ use crate::text::{Available, Overflow, TextMeasure, TextSpec};
 pub struct Layout {
     rects: Vec<Rect>,
     viewport: Size,
-    extents: HashMap<NodeId, Size>,
+    extents: FxHashMap<NodeId, Size>,
 }
 
 impl Layout {
@@ -72,7 +71,7 @@ pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layo
 /// then answers the rest from what it kept.
 pub struct Retained {
     taffy: TaffyTree<Key>,
-    kept: HashMap<Key, Kept, BuildHasherDefault<KeyHash>>,
+    kept: FxHashMap<Key, Kept>,
     /// Each node's children's taffy ids as a solve finds them, a stack the
     /// nodes being synced share, so finding them unchanged allocates nothing.
     scratch: Vec<tf::NodeId>,
@@ -107,13 +106,13 @@ impl Retained {
         // here would make our geometry disagree with the sources being
         // ported.
         taffy.disable_rounding();
-        Retained { taffy, kept: HashMap::default(), scratch: Vec::new(), pass: 0, measurer: None }
+        Retained { taffy, kept: FxHashMap::default(), scratch: Vec::new(), pass: 0, measurer: None }
     }
 
     /// Solve `tree` into `viewport`, as [`solve`] does, laying out again only
     /// what changed since the last solve.
     pub fn solve(&mut self, tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layout {
-        let mut out = Layout { rects: vec![Rect::ZERO; tree.len()], viewport, extents: HashMap::new() };
+        let mut out = Layout { rects: vec![Rect::ZERO; tree.len()], viewport, extents: FxHashMap::default() };
         let Some(root) = tree.root() else {
             return out;
         };
@@ -209,25 +208,6 @@ impl Retained {
         self.scratch.truncate(start);
         taffy_ids[id.0 as usize] = Some(tid);
         tid
-    }
-}
-
-/// Hashes a [`Key`] as itself: a key is already splitmix64's finaliser over
-/// its place, as evenly spread as hashing it again would make it.
-#[derive(Default)]
-struct KeyHash(u64);
-
-impl Hasher for KeyHash {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, _: &[u8]) {
-        unreachable!("only a key is hashed this way, and a key is one u64")
-    }
-
-    fn write_u64(&mut self, n: u64) {
-        self.0 = n;
     }
 }
 
