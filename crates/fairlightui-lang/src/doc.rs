@@ -199,12 +199,14 @@ impl Reuse {
 pub struct ReuseStats {
     /// Elements in the frame.
     pub elements: usize,
-    /// Those whose reads all had the answers they had last frame, where they
-    /// began in the same place: copied rather than built, or, under
-    /// [`Reuse::Count`], that need not have been built.
+    /// Those inside the outermost elements whose reads all had the answers
+    /// they had last frame, where they began in the same place: copied
+    /// rather than built, or, under [`Reuse::Count`], that need not have
+    /// been built.
     pub kept: usize,
     /// Those built that read what cannot be asked again, and so cannot be
-    /// kept.
+    /// kept. A leaf, an element with nothing inside it, is kept only with
+    /// the element around it, and is not counted.
     pub opaque: usize,
     /// Nodes in the frame's tree.
     pub nodes: usize,
@@ -243,6 +245,9 @@ struct Built {
     scope_after: Option<(fairlightui_core::node::Key, u64)>,
     /// How many of the elements after it in `Memo::built` are inside it.
     inside: usize,
+    /// How many elements it is, itself, those inside it, and the leaves
+    /// among them, which have no record of their own.
+    elements: usize,
     /// Where it is written, for saying which element differed.
     span: Span,
 }
@@ -1823,6 +1828,16 @@ impl<'p> Pass<'p> {
         if !env.tracing() {
             return self.build_element(e, b, env);
         }
+        // A leaf is kept with the element around it, which reads what it
+        // reads, and not on its own: it costs less to build again than to
+        // keep a record of, and most elements are leaves.
+        let component = self.prog.modules[env.instance.module].uses.iter().any(|(alias, _)| *alias == e.name);
+        if e.body.is_empty() && !component {
+            let mut stats = self.said.stats.get();
+            stats.elements += 1;
+            self.said.stats.set(stats);
+            return self.build_element(e, b, env);
+        }
         let context = Context {
             path: env.path,
             prefix: env.instance.prefix.clone(),
@@ -1846,7 +1861,7 @@ impl<'p> Pass<'p> {
         let outermost = kept && self.said.keeping.get() == 0;
         self.said.keeping.set(self.said.keeping.get() + kept as usize);
 
-        let (from, marks) = (b.tree().len(), self.said.marks());
+        let (from, marks, before) = (b.tree().len(), self.said.marks(), self.said.stats.get().elements);
         // In the order built, so what is inside it follows it.
         let at = {
             let mut memo = self.said.memo.borrow_mut();
@@ -1860,6 +1875,7 @@ impl<'p> Pass<'p> {
                 said: (marks, marks),
                 scope_after: None,
                 inside: 0,
+                elements: 0,
                 span: e.span,
             });
             memo.built.len() - 1
@@ -1871,9 +1887,10 @@ impl<'p> Pass<'p> {
 
         let mut stats = self.said.stats.get();
         stats.elements += 1;
-        stats.kept += kept as usize;
+        let elements = stats.elements - before;
         stats.opaque += frame.opaque as usize;
         if outermost {
+            stats.kept += elements;
             stats.kept_nodes += b.tree().len() - from;
         }
         self.said.stats.set(stats);
@@ -1886,6 +1903,7 @@ impl<'p> Pass<'p> {
         built.said.1 = self.said.marks();
         built.scope_after = b.key_scope();
         built.inside = inside;
+        built.elements = elements;
         memo.at.insert(key, at);
     }
 
@@ -1916,8 +1934,8 @@ impl<'p> Pass<'p> {
         env.reask(&was.reads);
 
         let mut stats = self.said.stats.get();
-        stats.elements += 1 + was.inside;
-        stats.kept += 1 + was.inside;
+        stats.elements += was.elements;
+        stats.kept += was.elements;
         stats.kept_nodes += was.nodes.len();
         self.said.stats.set(stats);
     }

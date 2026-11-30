@@ -251,8 +251,20 @@ at first, 1384 million with it on: 40% more. A read went to every element
 open, hashed and checked at each. Now it goes to the innermost, and an
 element passes its reads on to the one around it when it closes, each once;
 a read is shared rather than copied as it goes, and the hash of its question
-is worked out once. That is 1237 million, 25% more. What is left is mostly
-the passing on, and the reads themselves.
+is worked out once. That is 1237 million, 25% more.
+
+Then leaves stopped being traced on their own. An element with nothing in
+it, and not a component's instance, has no frame and no record: its reads
+are the element around it's, and it is kept only with that. Most elements
+are leaves, so most of the opening, closing and passing on went: a first
+frame is 1155 million, 16.5% more than with reuse off, and a still frame 64
+million rather than 71. A rebuilt container now rebuilds its leaves rather
+than copying them, so a drag keeps less of a generated 4000 (89% of its
+nodes rather than 95%; mixer 72 rather than 79, appear 58 rather than 68),
+but the whole of `REUSE=on cost 1000 4000` takes fewer instructions (12.92
+billion against 13.10), and a drag at 4000 takes about 6.7 ms. `kept` now
+counts the elements inside the outermost kept ones, leaves included, under
+`Count` as under `On`.
 
 ### What was mended before
 

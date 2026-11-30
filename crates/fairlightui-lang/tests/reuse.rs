@@ -96,9 +96,9 @@ scene { size = (100px, 100px); row { panel { text { content = "inside" } } } }
     let again = draw(&doc, 0.0);
     // The panel's column built its caller's text, in its caller's scope.
     assert_eq!(again.opaque, 1, "{again:?}");
-    // The row, the instance and the text are each asked from where they
-    // begin; the column is not.
-    assert_eq!(again.kept, again.elements - 1, "{again:?}");
+    // The row holds all of it, and is asked from where it begins, in the
+    // scope the text was written in.
+    assert_eq!(again.kept, again.elements, "{again:?}");
 }
 
 #[test]
@@ -108,20 +108,20 @@ fn what_a_kept_element_read_is_read_by_what_holds_it() {
 model { a = 1; b = 1 }
 scene {
   size = (200px, 100px)
-  column { gap = model.a * 1px; text { content = "{model.b}" } }
+  column { gap = model.a * 1px; row { text { content = "{model.b}" } } }
 }
 "#,
     );
     draw(&doc, 0.0);
-    // The column is built again, around the text it keeps.
+    // The column is built again, around the row it keeps.
     doc.model.set("a", Value::num(2.0));
     let around = draw(&doc, 0.0);
-    assert_eq!((around.elements, around.kept), (2, 1), "{around:?}");
-    // The column read `b` through the text it kept, and is built again
-    // when it changes, though it read nothing else that did.
+    assert_eq!((around.elements, around.kept), (3, 2), "{around:?}");
+    // The column read `b` through the row it kept, and is built again when
+    // it changes, though it read nothing else that did.
     doc.model.set("b", Value::num(2.0));
     let inside = draw(&doc, 0.0);
-    assert_eq!((inside.elements, inside.kept), (2, 0), "{inside:?}");
+    assert_eq!((inside.elements, inside.kept), (3, 0), "{inside:?}");
 }
 
 #[test]
@@ -133,16 +133,16 @@ scene {
   size = (200px, 100px)
   column {
     text { content = "{model.a}" }
-    row { stack { w = 4px; h = 4px }; text { content = "{model.b}" } }
+    row { row { stack { w = 4px; h = 4px } }; text { content = "{model.b}" } }
   }
 }
 "#,
     );
     draw(&doc, 0.0);
     draw(&doc, 0.0);
-    // The row was kept whole last frame, and what is inside it with it, so
-    // a change to `b` still keeps its `stack`.
+    // The outer row was kept whole last frame, and what is inside it with
+    // it, so a change to `b` still keeps the inner row and its `stack`.
     doc.model.set("b", Value::num(2.0));
     let after = draw(&doc, 0.0);
-    assert_eq!((after.elements, after.kept), (5, 2), "{after:?}");
+    assert_eq!((after.elements, after.kept), (6, 2), "{after:?}");
 }

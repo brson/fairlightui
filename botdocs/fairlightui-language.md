@@ -1577,7 +1577,10 @@ nodes. The focused field's text and caret are drawn after the build, in
 `Document::fields`, and are not a pass's.
 
 The logging is `env::Trace`, on while `Document::set_reuse` says to check.
-Each element open on the build is a `Frame`. A read goes to the innermost,
+Each element open on the build is a `Frame`, but for a leaf -- an element
+with nothing inside it that is not a component's instance -- which is kept
+only with the element around it, whose reads its are. A read goes to the
+innermost,
 with where it was made; when an element closes, each read of its own that is
 from outside the element around it goes on to that one, which asks the same
 questions of where it was made. An element writes a question down once a
