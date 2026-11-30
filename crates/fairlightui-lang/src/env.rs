@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use fairlightui_core::color::Color;
 use fairlightui_core::geom::Size;
-use fairlightui_core::node::{Edges, Key};
+use fairlightui_core::node::{Edges, Id, Key};
+use fairlightui_core::ui::Scheme;
 use fairlightui_core::texture::SEED_MASK;
 use fairlightui_core::text::Str;
 
@@ -233,9 +234,8 @@ impl File {
 /// pushed in a block since.
 #[derive(Clone)]
 pub struct Env<'a> {
-    pub model: &'a Model,
-    /// Seconds since the host started. See [`eval`]'s reading of `t`.
-    pub t: f64,
+    /// What the frame is drawn from, read only through the methods below.
+    inputs: Inputs<'a>,
     /// What blocks have bound, innermost last: a `Vec` because these are a
     /// handful of names deep and a map would cost more than it saves.
     locals: Vec<(String, Value)>,
@@ -249,22 +249,22 @@ pub struct Env<'a> {
     /// replacements, which every instance in it sees. A component asks for
     /// `theme.bg_inset` as a role, and the document it is used in says what
     /// that role looks like.
-    pub theme: Rc<Vec<(String, Value)>>,
+    theme: Rc<Vec<(String, Value)>>,
     /// The prelude's palette, in every module's scope beneath its own names.
-    pub shared: Rc<Vec<(String, Value)>>,
+    shared: Rc<Vec<(String, Value)>>,
     /// Set when anything evaluated here read `t`, shared with every instance
     /// scope made from this one, so a host can tell a frame that moves with
     /// the clock from one that will look the same until something changes.
-    pub clock_read: Rc<Cell<bool>>,
+    clock_read: Rc<Cell<bool>>,
     /// The size `window` reads as: the viewport the scene is laid out in.
     /// Not a number until the frame knows it; see `Document::scene`.
-    pub window: Size,
+    window: Size,
     /// What `window.inset` reads as: how far in from each edge of the
     /// window the system draws over it. Nothing unless the scene fills it.
-    pub inset: Edges,
+    inset: Edges,
     /// Set when anything evaluated here read `window`, so a frame that
     /// guessed it knows whether the guess mattered.
-    pub window_read: Rc<Cell<bool>>,
+    window_read: Rc<Cell<bool>>,
     /// Where in the document this is. See [`Path`].
     pub path: Path,
 }
@@ -404,11 +404,38 @@ impl Slot {
     }
 }
 
+/// What a frame is drawn from that is not the document.
+///
+/// Everything an evaluation reads that can differ from one frame to the next
+/// is in here, and reached only through [`Env`]: whatever a frame's picture
+/// depends on is something an `Env` was asked for.
+#[derive(Clone, Copy)]
+pub struct Inputs<'a> {
+    pub model: &'a Model,
+    /// Seconds since the host started. See [`eval`]'s reading of `t`.
+    pub t: f64,
+    pub scheme: Scheme,
+    /// The host's window, in the scene's pixels, and how far in from each
+    /// edge the system draws over it, if the host has a window.
+    pub host: Option<(Size, Edges)>,
+    /// The control under the pointer, as the host's router last said.
+    pub hover: Option<Id>,
+    /// The controls held down.
+    pub pressed: &'a [Id],
+}
+
+impl<'a> Inputs<'a> {
+    /// `model` at `t`, in the default scheme, with no window and no pointer:
+    /// what a document is evaluated against at load.
+    pub fn at(model: &'a Model, t: f64) -> Self {
+        Inputs { model, t, scheme: Scheme::default(), host: None, hover: None, pressed: &[] }
+    }
+}
+
 impl<'a> Env<'a> {
-    pub fn new(model: &'a Model, t: f64) -> Self {
+    pub fn new(inputs: Inputs<'a>) -> Self {
         Env {
-            model,
-            t,
+            inputs,
             locals: Vec::new(),
             file: Rc::default(),
             instance: Rc::new(Instance::default()),
@@ -427,8 +454,7 @@ impl<'a> Env<'a> {
     /// prelude's palette.
     pub fn instance(&self, instance: Instance<'a>) -> Self {
         Env {
-            model: self.model,
-            t: self.t,
+            inputs: self.inputs,
             locals: Vec::new(),
             file: Rc::default(),
             instance: Rc::new(instance),
@@ -448,6 +474,75 @@ impl<'a> Env<'a> {
     /// Done once, when a file has bound its names in order, each seeing
     /// those above it; a later name of the same spelling shadows an earlier,
     /// as it does on the stack.
+    /// The type the model holds the slot stored as `stored` to, if it has
+    /// one.
+    pub fn held(&self, stored: &str) -> Option<Ty> {
+        self.inputs.model.held(stored).cloned()
+    }
+
+    /// Whether the model has a slot stored as `stored` yet.
+    pub fn is_stored(&self, stored: &str) -> bool {
+        self.inputs.model.get(stored).is_some()
+    }
+
+    /// Seconds since the host started, which marks the frame as moving with
+    /// the clock.
+    pub fn t(&self) -> f64 {
+        self.clock_read.set(true);
+        self.inputs.t
+    }
+
+    /// Whether anything evaluated in this scope, or one made from it, read
+    /// the clock.
+    pub fn reads_clock(&self) -> bool {
+        self.clock_read.get()
+    }
+
+    pub fn scheme(&self) -> Scheme {
+        self.inputs.scheme
+    }
+
+    /// The host's window and its insets, if it has one.
+    pub fn host(&self) -> Option<(Size, Edges)> {
+        self.inputs.host
+    }
+
+    /// Whether the pointer is over `id`, and whether it is holding it down.
+    pub fn pointer(&self, id: Id) -> (bool, bool) {
+        (self.inputs.hover == Some(id), self.inputs.pressed.contains(&id))
+    }
+
+    /// The viewport `window` reads as, and its insets, which marks the scope
+    /// as having read them.
+    pub fn viewport(&self) -> (Size, Edges) {
+        self.window_read.set(true);
+        (self.window, self.inset)
+    }
+
+    /// Whether anything evaluated here read the viewport.
+    pub fn reads_window(&self) -> bool {
+        self.window_read.get()
+    }
+
+    /// Say what `window` reads as from here on.
+    pub fn set_viewport(&mut self, window: Size, inset: Edges) {
+        (self.window, self.inset) = (window, inset);
+    }
+
+    /// The theme in force.
+    pub fn theme(&self) -> &Rc<Vec<(String, Value)>> {
+        &self.theme
+    }
+
+    pub fn set_theme(&mut self, theme: Rc<Vec<(String, Value)>>) {
+        self.theme = theme;
+    }
+
+    /// Put the prelude's palette beneath every name this scope binds.
+    pub fn set_shared(&mut self, shared: Rc<Vec<(String, Value)>>) {
+        self.shared = shared;
+    }
+
     pub fn freeze(&mut self) {
         assert!(self.file.names.is_empty(), "a scope's file is bound once");
         self.file = Rc::new(File::new(std::mem::take(&mut self.locals)));
@@ -494,7 +589,7 @@ impl<'a> Env<'a> {
     /// this instance keeps it.
     pub fn stored(&self, name: &str) -> Option<(String, Option<usize>)> {
         match &self.instance.slots {
-            None => self.model.get(name).map(|_| (name.to_string(), None)),
+            None => self.inputs.model.get(name).map(|_| (name.to_string(), None)),
             Some(slots) => slots.iter().find(|s| s.name == name).map(|s| (s.stored.clone(), s.index)),
         }
     }
@@ -502,9 +597,9 @@ impl<'a> Env<'a> {
     /// What a model slot holds, by the name this scope knows it by.
     pub fn slot(&self, name: &str) -> Option<Value> {
         match &self.instance.slots {
-            None => self.model.get(name).cloned(),
+            None => self.inputs.model.get(name).cloned(),
             Some(slots) => {
-                slots.iter().find(|s| s.name == name).map(|s| s.read(self.model).clone())
+                slots.iter().find(|s| s.name == name).map(|s| s.read(self.inputs.model).clone())
             }
         }
     }
@@ -512,7 +607,7 @@ impl<'a> Env<'a> {
     /// Every slot this scope can name, for a suggestion.
     pub fn slot_names(&self) -> Vec<&str> {
         match &self.instance.slots {
-            None => self.model.names().collect(),
+            None => self.inputs.model.names().collect(),
             Some(slots) => slots.iter().map(|s| s.name.as_str()).collect(),
         }
     }
@@ -586,21 +681,19 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 return Ok(v);
             }
             if n == "t" {
-                env.clock_read.set(true);
                 // A document's numbers are `f32`, so this is where the clock
                 // loses precision: a step of a millisecond after two hours
                 // or so, eight after a day. Enough for `sin(t)` to make a meter
                 // move, which is what `t` is for; anything that has to keep
                 // time is Rust, computed into the model.
-                return Ok(Value::num(env.t as f32));
+                return Ok(Value::num(env.t() as f32));
             }
             // The viewport, in the scene's pixels: the host's window when the
             // scene says `fill`, and its `size` otherwise; and what of it the
             // system draws over.
             if n == "window" {
-                env.window_read.set(true);
+                let (window, i) = env.viewport();
                 let px = |v: f32| Value::Num(v, Unit::Px);
-                let i = env.inset;
                 let inset = Value::Record(Arc::from([
                     ("left".to_string(), px(i.left)),
                     ("top".to_string(), px(i.top)),
@@ -608,8 +701,8 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                     ("bottom".to_string(), px(i.bottom)),
                 ]));
                 return Ok(Value::Record(Arc::from([
-                    ("w".to_string(), px(env.window.w)),
-                    ("h".to_string(), px(env.window.h)),
+                    ("w".to_string(), px(window.w)),
+                    ("h".to_string(), px(window.h)),
                     ("inset".to_string(), inset),
                 ])));
             }
@@ -630,11 +723,11 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             // they are resolved before the base is evaluated.
             if let ExprKind::Name(root) = &base.kind {
                 if root == "theme" && env.lookup("theme").is_none() {
-                    if let Some((_, v)) = env.theme.iter().find(|(k, _)| k == name) {
+                    if let Some((_, v)) = env.theme().iter().find(|(k, _)| k == name) {
                         return Ok(v.clone());
                     }
                     return Err(Diag::new(e.span, format!("the theme has no `{name}`"))
-                        .did_you_mean(name, env.theme.iter().map(|(k, _)| k.as_str())));
+                        .did_you_mean(name, env.theme().iter().map(|(k, _)| k.as_str())));
                 }
                 if root == "model" && env.lookup("model").is_none() {
                     return env.slot(name).ok_or_else(|| {
@@ -1036,14 +1129,14 @@ mod tests {
     fn ev(src: &str) -> Value {
         let e = parse_expr(src).unwrap();
         let m = Model::default();
-        let env = Env::new(&m, 0.0);
+        let env = Env::new(Inputs::at(&m, 0.0));
         eval(&e, &env).unwrap_or_else(|d| panic!("{}", d.render("t", src)))
     }
 
     fn err(src: &str) -> Diag {
         let e = parse_expr(src).unwrap();
         let m = Model::default();
-        let env = Env::new(&m, 0.0);
+        let env = Env::new(Inputs::at(&m, 0.0));
         eval(&e, &env).unwrap_err()
     }
 
@@ -1152,7 +1245,7 @@ mod tests {
         m.store("attack", Value::num(0.1));
         let src = "model.attak";
         let e = parse_expr(src).unwrap();
-        let env = Env::new(&m, 0.0);
+        let env = Env::new(Inputs::at(&m, 0.0));
         let d = eval(&e, &env).unwrap_err();
         assert!(d.message.contains("no model slot named `attak`"), "{}", d.message);
         assert!(d.helps.iter().any(|h| h.contains("attack")), "{:?}", d.helps);
@@ -1161,7 +1254,7 @@ mod tests {
     #[test]
     fn the_clock_is_in_scope_everywhere() {
         let m = Model::default();
-        let env = Env::new(&m, 2.0);
+        let env = Env::new(Inputs::at(&m, 2.0));
         let e = parse_expr("t * 3").unwrap();
         assert_eq!(eval(&e, &env).unwrap().as_num(), Some(6.0));
     }
@@ -1176,7 +1269,7 @@ mod tests {
     #[test]
     fn a_shadowed_binding_wins() {
         let m = Model::default();
-        let mut env = Env::new(&m, 0.0);
+        let mut env = Env::new(Inputs::at(&m, 0.0));
         env.push("x", Value::num(1.0));
         env.push("x", Value::num(2.0));
         let e = parse_expr("x").unwrap();

@@ -1548,6 +1548,34 @@ other after 32 rounds panic, naming the slots. A controller is made when its
 instance is first drawn and lives as long as the `Hosted`, across the instance
 going away and across reloads. The Rust side is [demos](fairlightui-demos.md)'s.
 
+### What a frame is a function of
+
+Inside `doc.rs`, a `Document` is three parts:
+
+- a `Program`, what loading made: the modules, the prelude's theme, palette
+  and rig per scheme, and the material table;
+- the frame state: the model, the pointer, the focus, the window and its
+  insets, the scheme;
+- what the last frame said, which `apply` and `binding_of` read.
+
+What evaluates and builds a frame is a `Pass`, which holds only `&Program`
+and a `Said`, where everything it produces goes: warnings and the module each
+is in, bindings, carves, instances seen, instance slots read at their
+default. Everything else it reads, it reads from its `Env`. The frame state
+reaches the `Env` as an `Inputs` -- model, `t`, scheme, the host's window,
+the pointer -- and the `Env` hands it out only through methods: `t()`,
+`viewport()`, `host()`, `pointer(id)`, `scheme()`, `theme()`, `slot`,
+`stored`, `held`, `is_stored`. So whatever a frame's picture depends on is
+something an `Env` was asked for, and the compiler holds the build code to
+that: a `Pass` has no `Document` to reach past it with. Each pass's `Said` is
+taken by the document when the pass ends; the warnings are rendered then.
+
+This is the ground for building incrementally: an element's subtree is a
+function of the reads its `Env` answered, so logging them there is complete
+by construction, and replaying a `Said` is replaying all it did besides its
+nodes. The focused field's text and caret are drawn after the build, in
+`Document::fields`, and are not a pass's.
+
 ### The element table
 
 `build::lookup` matches the seven names to constructors:

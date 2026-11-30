@@ -25,7 +25,7 @@ use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files::{Disk, Files};
-use crate::env::{Env, Instance, Model, Slot, eval};
+use crate::env::{Env, Inputs, Instance, Model, Slot, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
@@ -88,17 +88,20 @@ struct Module {
     views: [ast::Blocks; 2],
 }
 
-/// A parsed document, ready to evaluate.
-pub struct Document {
+/// What a document is once it is loaded: everything a frame is drawn from
+/// that no frame changes.
+///
+/// Split from [`Document`] so that what evaluates a frame, [`Pass`], can
+/// reach this and its [`Env`] and nothing else. Whatever else a frame's
+/// picture depends on -- the model, the clock, the pointer, the window, the
+/// scheme -- is an [`Inputs`] the `Env` was given, so it is something an
+/// `Env` was asked for.
+struct Program {
     /// The document first, then every component it uses, each once, then the
     /// prelude.
     modules: Vec<Module>,
     /// Which of `modules` is the prelude.
     prelude: usize,
-    /// Where `modules` were read from, and where a reload reads them again.
-    source: Rc<dyn Files>,
-    /// Which of each file's schemed blocks are in force.
-    scheme: Scheme,
     /// The prelude's theme: every role there is, as the prelude says it looks
     /// in each scheme. Evaluated once per scheme, at load, since the prelude
     /// reads neither the model nor the clock.
@@ -107,8 +110,88 @@ pub struct Document {
     prelude_palette: [Rc<Vec<(String, Value)>>; 2],
     /// The prelude's rig, which the document's `lighting` block overrides.
     prelude_rig: [Lighting; 2],
+    /// The prelude's table plus the document's own. Static, unlike the rig:
+    /// a material id is baked into the display list, so the table is identity
+    /// rather than value and there is nothing sensible for a frame to vary.
+    /// Shared with every element's property bag, which reads names from it.
+    materials: Rc<MaterialTable>,
+}
+
+impl Program {
+    /// The `lighting`, `palette` and `theme` of `module` in `scheme`.
+    fn view(&self, module: usize, scheme: Scheme) -> &ast::Blocks {
+        &self.modules[module].views[scheme.index()]
+    }
+
+    /// Every role the theme has, as the prelude declares them, which is the
+    /// same in every scheme.
+    fn theme_names(&self) -> Vec<String> {
+        self.modules[self.prelude].views[0].theme.iter().map(|p| p.name.clone()).collect()
+    }
+}
+
+/// What one evaluation of a document said, besides what it built.
+///
+/// Everything a [`Pass`] produces goes here, so what a pass did is this and
+/// its tree; the document takes what it keeps once the pass is over.
+struct Said {
     /// The module whose code is running, which is the one a warning is in.
     current: Cell<usize>,
+    /// What was repaired rather than raised, and in which module.
+    warnings: RefCell<Vec<(usize, Diag)>>,
+    /// Every control's binding, by id.
+    bindings: RefCell<Vec<(Id, Binding)>>,
+    /// Every node built with a `carve`, where it was written and in which
+    /// module, for saying which ids named no node once the scene is built.
+    carving: RefCell<Vec<(fairlightui_core::node::NodeId, Span, usize)>>,
+    /// The instances that have ids.
+    instances: RefCell<Vec<Seen>>,
+    /// Instance slots that were read at their default and not yet stored.
+    unwritten: RefCell<Vec<(String, Value)>>,
+    /// Each definitions module's names as a record, by module, once the
+    /// pass has evaluated it. They may read the clock and the window, so a
+    /// document's scope made again starts them over.
+    defined: RefCell<Vec<Option<Value>>>,
+}
+
+impl Said {
+    fn new(modules: usize) -> Said {
+        Said {
+            current: Cell::new(0),
+            warnings: RefCell::default(),
+            bindings: RefCell::default(),
+            carving: RefCell::default(),
+            instances: RefCell::default(),
+            unwritten: RefCell::default(),
+            defined: RefCell::new(vec![None; modules]),
+        }
+    }
+}
+
+/// One evaluation of a program: what reads the document and builds a frame.
+///
+/// It holds the program and where to say things, and is given everything
+/// else in an [`Env`].
+struct Pass<'p> {
+    prog: &'p Program,
+    said: &'p Said,
+}
+
+/// What the prelude says under one scheme.
+struct PreludeScheme {
+    theme: Vec<(String, Value)>,
+    palette: Vec<(String, Value)>,
+    fields: Vec<(Prop, RigValue)>,
+    normalize: bool,
+}
+
+/// A parsed document, ready to evaluate.
+pub struct Document {
+    prog: Program,
+    /// Where `modules` were read from, and where a reload reads them again.
+    source: Rc<dyn Files>,
+    /// Which of each file's schemed blocks are in force.
+    scheme: Scheme,
     /// Instance slots that were read at their default and not yet stored,
     /// stored before the next intent is applied so it finds them.
     unwritten: RefCell<Vec<(String, Value)>>,
@@ -120,17 +203,8 @@ pub struct Document {
     /// The field that has the keyboard and the edit it is in, as the host's
     /// router last said, which it is drawn holding.
     focus: RefCell<Option<(Id, TextEdit)>>,
-    /// Each definitions module's names as a record, by module, once a pass
-    /// over the document has evaluated it. They may read the clock and the
-    /// window, so a pass starts them over.
-    defined: RefCell<Vec<Option<Value>>>,
     /// Whether the last frame read `t`.
     clock_read: Cell<bool>,
-    /// The prelude's table plus the document's own. Static, unlike the rig:
-    /// a material id is baked into the display list, so the table is identity
-    /// rather than value and there is nothing sensible for a frame to vary.
-    /// Shared with every element's property bag, which reads names from it.
-    materials: Rc<MaterialTable>,
     /// The rig at `t = 0` against the model's initial values.
     ///
     /// The rig a frame is drawn with is evaluated per frame like everything
@@ -141,12 +215,9 @@ pub struct Document {
     /// The document's own state, when it declares a `model` block. An
     /// application that owns its state binds against that instead.
     pub model: Model,
-    /// Filled in during evaluation, read by `apply`. `RefCell` because
+    /// The last frame's bindings, read by `apply`. `RefCell` because
     /// `scene` takes `&self`, which is the same shape `SceneFile` uses.
     bindings: RefCell<Vec<(Id, Binding)>>,
-    /// Every node built with a `carve`, where it was written and in which
-    /// module, for saying which ids named no node once the scene is built.
-    carving: RefCell<Vec<(fairlightui_core::node::NodeId, Span, usize)>>,
     /// What builds each frame's tree, kept so the next frame reuses what the
     /// last allocated: a tree of thousands of nodes otherwise regrows, and
     /// copies itself, a dozen times a frame.
@@ -252,27 +323,26 @@ impl Document {
         let prelude = load_prelude(&*files, &mut modules)?;
 
         let mut doc = Document {
-            modules,
-            current: Cell::new(0),
+            prog: Program {
+                modules,
+                prelude,
+                prelude_theme: Default::default(),
+                prelude_palette: Default::default(),
+                // Both rigs are set by `prepare` before anything reads them,
+                // from a prelude that must give every field.
+                prelude_rig: Default::default(),
+                materials: Rc::new(MaterialTable::new()),
+            },
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
             pointer: RefCell::new((None, Vec::new())),
             focus: RefCell::new(None),
-            defined: RefCell::new(Vec::new()),
             clock_read: Cell::new(false),
-            prelude,
             source: files,
             scheme: Scheme::default(),
-            prelude_theme: Default::default(),
-            prelude_palette: Default::default(),
-            // Both rigs are set by `prepare` before anything reads them, from
-            // a prelude that must give every field.
-            prelude_rig: Default::default(),
             lighting: Lighting::default(),
-            materials: Rc::new(MaterialTable::new()),
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
-            carving: RefCell::new(Vec::new()),
             builder: RefCell::new(Builder::new()),
             layout: RefCell::new(layout::Retained::new()),
             pending: None,
@@ -299,7 +369,7 @@ impl Document {
     /// Every file this document was read from, itself first, which is what a
     /// host watching for edits watches.
     pub fn files(&self) -> impl Iterator<Item = &str> {
-        self.modules.iter().filter(|m| m.outer.is_none()).map(|m| m.path.as_str())
+        self.prog.modules.iter().filter(|m| m.outer.is_none()).map(|m| m.path.as_str())
     }
 
     /// When each of `files` was last modified, for a host to compare against
@@ -311,7 +381,7 @@ impl Document {
 
     /// Render `d` against the module it is in.
     fn render(&self, module: usize, d: &Diag) -> String {
-        let m = &self.modules[module];
+        let m = &self.prog.modules[module];
         d.render(&m.path, &m.src)
     }
 
@@ -361,7 +431,7 @@ impl Document {
     }
 
     pub fn materials(&self) -> &MaterialTable {
-        &self.materials
+        &self.prog.materials
     }
 
     /// The host's window, in the scene's pixels, from the next frame on:
@@ -412,15 +482,32 @@ impl Document {
         Ok(())
     }
 
-    /// The `lighting`, `palette` and `theme` of `module` in the scheme in
-    /// force.
-    fn view(&self, module: usize) -> &ast::Blocks {
-        &self.modules[module].views[self.scheme.index()]
+    /// Keep what module `module` said was repaired, to be offered once.
+    fn warn_in(&self, module: usize, d: Diag) {
+        let m = &self.prog.modules[module];
+        self.warnings.borrow_mut().push(&d, &m.path, &m.src);
     }
 
-    fn warn(&self, d: Diag) {
-        let m = &self.modules[self.current.get()];
-        self.warnings.borrow_mut().push(&d, &m.path, &m.src);
+    /// Something in module `module` was repaired, and how.
+    fn damaged_in(&self, module: usize, d: Diag, instead: &str) {
+        self.warn_in(module, d.lowered().note(instead));
+    }
+
+    /// Run `f` as one pass over the program, keeping what it warned of.
+    fn pass<R>(&self, f: impl FnOnce(&Pass<'_>) -> R) -> (R, Said) {
+        let said = Said::new(self.prog.modules.len());
+        let r = f(&Pass { prog: &self.prog, said: &said });
+        for (m, d) in said.warnings.take() {
+            self.warn_in(m, d);
+        }
+        (r, said)
+    }
+
+    /// What this document reads, for a pass that is not a frame: the model
+    /// as it stands at `t`, in the scheme in force, with no window or
+    /// pointer.
+    fn inputs_at(&self, t: f64) -> Inputs<'_> {
+        Inputs { scheme: self.scheme, ..Inputs::at(&self.model, t) }
     }
 
     /// Rendered warnings raised since the last call.
@@ -448,7 +535,7 @@ impl Document {
     /// rather than a frame that fails much later.
     fn prepare(&mut self) -> Result<(), String> {
         let empty = Model::new();
-        let env = Env::new(&empty, 0.0);
+        let env = Env::new(Inputs::at(&empty, 0.0));
 
         // One table for the scene, so every module's materials go in it, the
         // prelude's first. A name already in the table is replaced where it
@@ -456,20 +543,19 @@ impl Document {
         // own entry 0, and a document's `matte_plastic` the prelude's. A name
         // two files other than the prelude both define is one of them
         // misnamed.
-        let prelude = self.prelude;
+        let prelude = self.prog.prelude;
         let mut defined: Vec<(String, usize)> = Vec::new();
-        let order = std::iter::once(prelude).chain((0..self.modules.len()).filter(|m| *m != prelude));
+        let order = std::iter::once(prelude).chain((0..self.prog.modules.len()).filter(|m| *m != prelude));
         let all: Vec<_> = order
-            .flat_map(|mi| self.modules[mi].ast.materials.iter().map(move |x| (mi, x.clone())))
+            .flat_map(|mi| self.prog.modules[mi].ast.materials.iter().map(move |x| (mi, x.clone())))
             .collect();
         for (mi, (name, props, span)) in &all {
             let mi = *mi;
-            self.current.set(mi);
             let clash = defined.iter().find(|(n, m)| n == name && *m != mi && *m != prelude);
             if let Some((_, other)) = clash {
-                let d = Diag::new(*span, format!("`{name}` is a material of `{}` as well", self.modules[*other].path))
+                let d = Diag::new(*span, format!("`{name}` is a material of `{}` as well", self.prog.modules[*other].path))
                     .note("one table serves the whole scene, so two files cannot share a material name");
-                self.damaged(d, "using the one defined first");
+                self.damaged_in(mi, d, "using the one defined first");
                 continue;
             }
             defined.push((name.clone(), mi));
@@ -487,27 +573,27 @@ impl Document {
                 let field = Prop::from_name(&p.name)
                     .filter(|f| schema::MATERIAL.iter().any(|s| s.name == *f));
                 let Some(field) = field else {
-                    self.damaged(unknown_material_field(p), "leaving the field at its default");
+                    self.damaged_in(mi, unknown_material_field(p), "leaving the field at its default");
                     continue;
                 };
                 let v = match eval(&p.value, &env) {
                     Ok(v) => v,
                     Err(d) => {
-                        self.damaged(d, "leaving the field at its default");
+                        self.damaged_in(mi, d, "leaving the field at its default");
                         continue;
                     }
                 };
                 if field == Prop::Grain {
                     match grain_of(&v, p.value.span) {
                         Ok(g) => m.grain = g,
-                        Err(d) => self.damaged(d, "leaving the grain as it was"),
+                        Err(d) => self.damaged_in(mi, d, "leaving the grain as it was"),
                     }
                     continue;
                 }
                 if field == Prop::Texture {
                     match pattern_of(&v, p.value.span) {
                         Ok(t) => m.texture.pattern = t,
-                        Err(d) => self.damaged(d, "leaving the material untextured"),
+                        Err(d) => self.damaged_in(mi, d, "leaving the material untextured"),
                     }
                     continue;
                 }
@@ -515,7 +601,7 @@ impl Document {
                 let x = match rig_number(want, &v, field, p.value.span) {
                     Ok(x) => x,
                     Err(d) => {
-                        self.damaged(d, "leaving the field at its default");
+                        self.damaged_in(mi, d, "leaving the field at its default");
                         continue;
                     }
                 };
@@ -538,7 +624,7 @@ impl Document {
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
-            let materials = Rc::make_mut(&mut self.materials);
+            let materials = Rc::make_mut(&mut self.prog.materials);
             match materials.find(name) {
                 Some(id) => materials.set(id, m),
                 None => {
@@ -551,25 +637,25 @@ impl Document {
         // Every module's slots have their initial values, which for the
         // document is its state and for a component is what an instance's own
         // slot holds until it is written.
-        for mi in 0..self.modules.len() {
+        for mi in 0..self.prog.modules.len() {
             let mut defaults = Vec::new();
-            for (name, init, _, flow, _) in &self.modules[mi].ast.model {
+            for (name, init, _, flow, _) in &self.prog.modules[mi].ast.model {
                 let v = eval(init, &env).map_err(|d| self.render(mi, &d))?;
                 // Typed once the check pass has worked out what each holds.
                 defaults.push((name.clone(), v, *flow, None));
             }
-            self.modules[mi].defaults = defaults;
+            self.prog.modules[mi].defaults = defaults;
         }
-        for (name, v, ..) in self.modules[0].defaults.clone() {
+        for (name, v, ..) in self.prog.modules[0].defaults.clone() {
             self.model.store(&name, v);
         }
 
         // The roles are the same in every scheme, which `prelude_values`
         // made sure of, and a palette name either scheme gives is one a file
         // may read.
-        let theme_names = self.theme_names();
+        let theme_names = self.prog.theme_names();
         let mut palette_names: Vec<String> = Vec::new();
-        for v in &self.modules[prelude].views {
+        for v in &self.prog.modules[prelude].views {
             for (n, _) in &v.palette {
                 if !palette_names.contains(n) {
                     palette_names.push(n.clone());
@@ -582,43 +668,42 @@ impl Document {
         // Reporting only: these are warnings whatever they are about, so a
         // document that loaded yesterday loads today. Recovery is the
         // readers' business: a property that will not read is dropped there.
-        let mut exported = vec![None; self.modules.len()];
+        let mut exported = vec![None; self.prog.modules.len()];
         let defs: Vec<Vec<(String, crate::check::Ty)>> =
-            (0..self.modules.len()).map(|mi| defs_types(&self.modules, mi, &shared, &mut exported)).collect();
+            (0..self.prog.modules.len()).map(|mi| defs_types(&self.prog.modules, mi, &shared, &mut exported)).collect();
         let defs: Vec<Vec<(&str, crate::check::Ty)>> =
             defs.iter().map(|ds| ds.iter().map(|(a, t)| (a.as_str(), t.clone())).collect()).collect();
         let components: Vec<crate::check::Component<'_>> = self
+            .prog
             .modules
             .iter()
             .zip(&defs)
             .map(|(m, defs)| crate::check::interface(&m.ast, defs, &shared))
             .collect();
         for (mi, defs) in defs.iter().enumerate() {
-            self.current.set(mi);
-            let m = &self.modules[mi];
+            let m = &self.prog.modules[mi];
             let uses: Vec<(&str, &crate::check::Component<'_>)> = m
                 .uses
                 .iter()
-                .filter(|(_, j)| !self.modules[*j].defs)
+                .filter(|(_, j)| !self.prog.modules[*j].defs)
                 .map(|(alias, j)| (alias.as_str(), &components[*j]))
                 .collect();
             for d in crate::check::document(&m.ast, &uses, defs, &shared, self.mode == Mode::Complete) {
-                self.warn(d.lowered());
+                self.warn_in(mi, d.lowered());
             }
         }
-        self.current.set(0);
 
         // Every slot holds the type the check pass took it to, written or
         // not, so what a host or a controller writes is held to that.
         let slot_types: Vec<Vec<crate::check::Ty>> =
             components.iter().map(|c| c.slots.iter().map(|(_, t)| t.clone()).collect()).collect();
         drop(components);
-        for (m, types) in self.modules.iter_mut().zip(slot_types) {
+        for (m, types) in self.prog.modules.iter_mut().zip(slot_types) {
             for (d, t) in m.defaults.iter_mut().zip(types) {
                 d.3 = Some(t);
             }
         }
-        for (name, _, _, ty) in &self.modules[0].defaults {
+        for (name, _, _, ty) in &self.prog.modules[0].defaults {
             self.model.hold(name, ty.clone().expect("set above"));
         }
 
@@ -639,225 +724,12 @@ impl Document {
     /// The same three steps a frame takes, in the same order, so that what is
     /// checked at load is what will run later.
     fn seed(&self) -> Result<Lighting, String> {
-        let mut env = Env::new(&self.model, 0.0);
-        self.bind_document(&mut env, 0, &[]).map_err(|d| self.render(0, &d))?;
-        Ok(self.rig(&env))
-    }
-
-    /// Push the palette and the document's `let`s into a frame's scope.
-    ///
-    /// The palette binds first, so a `let` may build on a named colour, and
-    /// the `let`s bind in order, so a later one may use an earlier.
-    fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
-        let ast = &self.modules[module].ast;
-        let view = self.view(module);
-        if module == 0 {
-            *self.defined.borrow_mut() = vec![None; self.modules.len()];
-        }
-        // The document's theme, before its palette so a palette entry may
-        // build on it, and in order so an entry may build on one above it.
-        // A component's is for opening it alone: one picture has one theme,
-        // and it is the document's, as its rig is.
-        //
-        // It starts from the prelude's, and replaces entries without adding
-        // any. The prelude's palette is bound here too, beneath every name a
-        // file binds, and reaches instances with the theme.
-        if module == 0 {
-            let at = self.scheme.index();
-            env.theme = self.prelude_theme[at].clone();
-            env.shared = self.prelude_palette[at].clone();
-            let mut theme = (*self.prelude_theme[at]).clone();
-            for p in &view.theme {
-                let Some(at) = theme.iter().position(|(k, _)| *k == p.name) else {
-                    self.damaged(unknown_theme_entry(p, &self.theme_names()), "leaving the theme as it was");
-                    continue;
-                };
-                let v = eval(&p.value, env)?;
-                let props = Props::bare("theme", p.value.span, self.materials.clone());
-                let f = props.finish_value(&v, p.value.span, &p.name)?;
-                self.drain(&props);
-                theme[at].1 = Value::Finish(f);
-                env.theme = Rc::new(theme.clone());
-            }
-        }
-        // Definitions before anything of the file's own, which may read them
-        // by name: `sizes.label`.
-        for (alias, j) in &self.modules[module].uses {
-            if self.modules[*j].defs {
-                let v = self.defined(*j, env);
-                env.push(alias, v);
-            }
-        }
-        for (name, e) in &view.palette {
-            // A palette entry is a finish, because a palette is a table of
-            // surfaces: the panel colour and the plastic it is made of are one
-            // decision, and an accent is a dark window with a lamp behind it.
-            // Resolved here rather than at each use so that a colour outside
-            // the physical range is reported once, where it is written.
-            let v = eval(e, env)?;
-            let props = Props::bare("palette", e.span, self.materials.clone());
-            let f = props.finish_value(&v, e.span, name)?;
-            self.drain(&props);
-            env.push(name, Value::Finish(f));
-        }
-        // Props after the palette, so a default may name a finish, and before
-        // the `let`s, which may build on them. What the caller gave is used
-        // as given, and its default is not evaluated.
-        for (name, e, ..) in &ast.props {
-            let v = match given.iter().find(|(k, _)| k == name) {
-                Some((_, v)) => v.clone(),
-                None => eval(e, env)?,
-            };
-            env.push(name, v);
-        }
-        for (name, e) in &ast.lets {
-            let v = eval(e, env)?;
-            env.push(name, v);
-        }
-        env.freeze();
-        Ok(())
-    }
-
-    /// The definitions module `m`'s names, as a record, evaluated once a pass.
-    ///
-    /// In a scope of their own, as an instance's is: the theme, the clock and
-    /// the window, and no model, since definitions belong to no instance.
-    /// Ones that will not evaluate are reported against their file and leave
-    /// the record without them, so it is each use that says what is missing.
-    fn defined(&self, m: usize, env: &Env<'_>) -> Value {
-        if let Some(v) = &self.defined.borrow()[m] {
-            return v.clone();
-        }
-        let mut inner = env.instance(Instance { module: m, slots: Some(Vec::new()), ..Instance::default() });
-        let was = self.current.replace(m);
-        if let Err(d) = self.bind_document(&mut inner, m, &[]) {
-            self.damaged(d, "leaving out it and every name after it");
-        }
-        self.current.set(was);
-        let ast = &self.modules[m].ast;
-        let names = self.view(m).palette.iter().map(|(n, _)| n).chain(ast.lets.iter().map(|(n, _)| n));
-        let fields: Vec<(String, Value)> =
-            names.filter_map(|n| inner.get(n).map(|v| (n.clone(), v))).collect();
-        let v = Value::Record(fields.into());
-        self.defined.borrow_mut()[m] = Some(v.clone());
-        v
-    }
-
-    /// A scene's own size, which is a length in pixels: a fraction of the
-    /// parent is meaningless when there is no parent.
-    fn viewport_px(d: Dim, span: Span) -> Result<f32, Diag> {
-        match d {
-            Dim::Px(v) if !(v > 0.0) => Err(Diag::new(span, "a `scene`'s size is more than nothing")
-                .note("one made from `window` is nothing until the scene has a size: `window` is the viewport")),
-            Dim::Px(v) => Ok(v),
-            _ => Err(Diag::new(span, "a `scene`'s size is in pixels")),
-        }
-    }
-
-    /// The document's scope for a frame with `window` reading as `guess`,
-    /// the scene's own properties evaluated in it, and the viewport and
-    /// insets they and the host's window make.
-    fn scene_scope<'a>(
-        &'a self,
-        scene: &'a ast::Scene,
-        t: f64,
-        guess: (Size, Edges),
-    ) -> Result<(Env<'a>, Props, (Size, Edges)), Diag> {
-        let mut env = Env::new(&self.model, t);
-        (env.window, env.inset) = guess;
-        self.bind_document(&mut env, 0, &[])?;
-        let props = self.props("scene", scene.span, &scene.props, &env)?;
-        // The scene is an element like any other, so the size it declares is a
-        // property rather than a header. `scene 840 x 340` was a special form
-        // in the grammar and is `size = (840px, 340px)` now.
-        let size = match props.opt_pair(Prop::Size) {
-            Some((w, h)) => Size::new(Self::viewport_px(w, scene.span)?, Self::viewport_px(h, scene.span)?),
-            None => {
-                return Err(Diag::new(scene.span, "a `scene` declares its `size`")
-                    .note("`scene { size = (840px, 340px) }`"));
-            }
-        };
-        let window = match (props.flag(Prop::Fill), self.window) {
-            (true, Some(window)) => (window, self.inset),
-            _ => (size, Edges::ZERO),
-        };
-        Ok((env, props, window))
-    }
-
-    /// The rig a frame is lit by.
-    ///
-    /// Evaluated per frame against the same scope the tree gets, so a field
-    /// may read the model: `key_intensity = if model.key { 1.05 } else { 0 }`
-    /// is a switch on the shading chain, written in the document rather than
-    /// built into the host. That is a *read*, so the model still has exactly
-    /// one writer.
-    ///
-    /// It costs one expression per field written, a frame, against a hundred
-    /// and sixty microseconds of layout, and every consumer already treats the
-    /// rig as per-frame data: it travels on the `Scene`, and the host rescales
-    /// its lengths for the fit on every frame it draws.
-    ///
-    /// The vocabulary and the types are `schema::LIGHTING`'s; what is here is
-    /// only which field each name lands in. A rig is not an element and has no
-    /// `Props`, so the reading is its own -- but the *answers* are the
-    /// schema's, so a rig field and an element property are wrong in the same
-    /// words and are counted as one complaint when the check pass has already
-    /// said it.
-    fn rig(&self, env: &Env<'_>) -> Lighting {
-        let mut rig = self.prelude_rig[self.scheme.index()];
-        let (fields, normalize) = self.rig_fields(0, env);
-        for (prop, x) in fields {
-            set_rig_field(&mut rig, prop, x);
-        }
-        match normalize {
-            true => rig.normalized(),
-            false => rig,
-        }
-    }
-
-    /// The fields module `module`'s `lighting` block sets, and whether it
-    /// asks to normalize.
-    fn rig_fields(&self, module: usize, env: &Env<'_>) -> (Vec<(Prop, RigValue)>, bool) {
-        let mut fields = Vec::new();
-        let mut normalize = false;
-        for p in &self.view(module).lighting {
-            let field = Prop::from_name(&p.name);
-            let Some(spec) = field.and_then(|f| schema::LIGHTING.iter().find(|s| s.name == f))
-            else {
-                self.damaged(unknown_rig_field(p), "lighting the frame as if it were not there");
-                continue;
-            };
-            let v = match eval(&p.value, env) {
-                Ok(v) => v,
-                Err(d) => {
-                    self.damaged(d, "leaving this field at its default");
-                    continue;
-                }
-            };
-            if spec.name == Prop::Normalize {
-                // Rebalance the key and the ambient so a flat surface returns
-                // its albedo unchanged, which is what lets a palette be picked
-                // by eye. The prelude's rig already is, so on a rig written in
-                // absolute numbers this only confirms it -- but a rig that
-                // reads the model is not fixed, and then it is the difference
-                // between switching the key off and going dark, and switching
-                // it off while the ambient takes over the exposure. A document
-                // that wants to *show* what a layer contributes leaves it out.
-                match v.as_bool() {
-                    Some(on) => normalize = on,
-                    None => self.damaged(
-                        Diag::new(p.value.span, format!("`normalize` is true or false, and this is {}", v.described())),
-                        "leaving the rig as written",
-                    ),
-                }
-                continue;
-            }
-            match rig_value(spec.want, &v, spec.name, p.value.span) {
-                Ok(x) => fields.push((spec.name, x)),
-                Err(d) => self.damaged(d, "leaving this field at its default"),
-            }
-        }
-        (fields, normalize)
+        let (rig, _) = self.pass(|pass| {
+            let mut env = Env::new(self.inputs_at(0.0));
+            pass.bind_document(&mut env, 0, &[])?;
+            Ok(pass.rig(&env))
+        });
+        rig.map_err(|d| self.render(0, &d))
     }
 
     /// The prelude's theme, palette and rig, evaluated once for each scheme.
@@ -866,12 +738,12 @@ impl Document {
     /// document's and can read none of their state. A mistake in it is
     /// rendered against the prelude's own file.
     fn prelude_values(&mut self) -> Result<(), String> {
-        let pm = self.prelude;
-        let path = self.modules[pm].path.clone();
+        let pm = self.prog.prelude;
+        let path = self.prog.modules[pm].path.clone();
 
         // A role only one scheme gives would be a role a component could ask
         // for and, in the other, not get.
-        let [dark, light] = &self.modules[pm].views;
+        let [dark, light] = &self.prog.modules[pm].views;
         let names = |b: &ast::Blocks| b.theme.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
         let (d, l) = (names(dark), names(light));
         let odd: Vec<String> = d
@@ -885,42 +757,8 @@ impl Document {
         }
 
         for scheme in Scheme::ALL {
-            self.scheme = scheme;
-            self.current.set(pm);
-            let empty = Model::new();
-            let mut env = Env::new(&empty, 0.0);
-            let view = self.view(pm);
-
-            let mut theme = Vec::new();
-            for p in &view.theme {
-                let f = (|| {
-                    let v = eval(&p.value, &env)?;
-                    let props = Props::bare("theme", p.value.span, self.materials.clone());
-                    let f = props.finish_value(&v, p.value.span, &p.name)?;
-                    self.drain(&props);
-                    Ok(f)
-                })()
-                .map_err(|d: Diag| self.render(pm, &d))?;
-                theme.push((p.name.clone(), Value::Finish(f)));
-                env.theme = Rc::new(theme.clone());
-            }
-
-            let mut palette = Vec::new();
-            for (name, e) in &view.palette {
-                let f = (|| {
-                    let v = eval(e, &env)?;
-                    let props = Props::bare("palette", e.span, self.materials.clone());
-                    let f = props.finish_value(&v, e.span, name)?;
-                    self.drain(&props);
-                    Ok(f)
-                })()
-                .map_err(|d: Diag| self.render(pm, &d))?;
-                palette.push((name.clone(), Value::Finish(f)));
-                env.push(name, Value::Finish(f));
-            }
-
-            // Every field, so that no rig value comes from anywhere but a file.
-            let (fields, normalize) = self.rig_fields(pm, &env);
+            let (found, _) = self.pass(|pass| self.prelude_scheme(pass, scheme));
+            let PreludeScheme { theme, palette, fields, normalize } = found?;
             let missing: Vec<&str> = schema::LIGHTING
                 .iter()
                 .filter(|s| s.name != Prop::Normalize && !fields.iter().any(|(p, _)| *p == s.name))
@@ -937,19 +775,52 @@ impl Document {
                 set_rig_field(&mut rig, prop, x);
             }
             let at = scheme.index();
-            self.prelude_rig[at] = if normalize { rig.normalized() } else { rig };
-            self.prelude_theme[at] = Rc::new(theme);
-            self.prelude_palette[at] = Rc::new(palette);
+            self.prog.prelude_rig[at] = if normalize { rig.normalized() } else { rig };
+            self.prog.prelude_theme[at] = Rc::new(theme);
+            self.prog.prelude_palette[at] = Rc::new(palette);
         }
-        self.scheme = Scheme::default();
-        self.current.set(0);
         Ok(())
     }
 
-    /// Every role the theme has, as the prelude declares them, which is the
-    /// same in every scheme.
-    fn theme_names(&self) -> Vec<String> {
-        self.modules[self.prelude].views[0].theme.iter().map(|p| p.name.clone()).collect()
+    /// The prelude's theme, palette and rig fields under `scheme`.
+    fn prelude_scheme(&self, pass: &Pass<'_>, scheme: Scheme) -> Result<PreludeScheme, String> {
+        let pm = self.prog.prelude;
+        pass.said.current.set(pm);
+        let empty = Model::new();
+        let mut env = Env::new(Inputs { scheme, ..Inputs::at(&empty, 0.0) });
+        let view = self.prog.view(pm, scheme);
+
+        let mut theme = Vec::new();
+        for p in &view.theme {
+            let f = (|| {
+                let v = eval(&p.value, &env)?;
+                let props = Props::bare("theme", p.value.span, self.prog.materials.clone());
+                let f = props.finish_value(&v, p.value.span, &p.name)?;
+                pass.drain(&props);
+                Ok(f)
+            })()
+            .map_err(|d: Diag| self.render(pm, &d))?;
+            theme.push((p.name.clone(), Value::Finish(f)));
+            env.set_theme(Rc::new(theme.clone()));
+        }
+
+        let mut palette = Vec::new();
+        for (name, e) in &view.palette {
+            let f = (|| {
+                let v = eval(e, &env)?;
+                let props = Props::bare("palette", e.span, self.prog.materials.clone());
+                let f = props.finish_value(&v, e.span, name)?;
+                pass.drain(&props);
+                Ok(f)
+            })()
+            .map_err(|d: Diag| self.render(pm, &d))?;
+            palette.push((name.clone(), Value::Finish(f)));
+            env.push(name, Value::Finish(f));
+        }
+
+        // Every field, so that no rig value comes from anywhere but a file.
+        let (fields, normalize) = pass.rig_fields(pm, &env);
+        Ok(PreludeScheme { theme, palette, fields, normalize })
     }
 
     /// Whether the last frame read the clock, `t`, and so whether the next
@@ -960,8 +831,20 @@ impl Document {
 
     /// Build one frame.
     pub fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Result<fairlightui_core::scene::Scene, String> {
-        self.current.set(0);
-        let scene = self.try_scene(t, metrics).map_err(|d| self.render(0, &d))?;
+        let pointer = self.pointer.borrow();
+        let inputs = Inputs {
+            model: &self.model,
+            t,
+            scheme: self.scheme,
+            host: self.window.map(|w| (w, self.inset)),
+            hover: pointer.0,
+            pressed: &pointer.1,
+        };
+        let (scene, said) = self.pass(|pass| self.try_scene(pass, inputs, metrics));
+        *self.bindings.borrow_mut() = said.bindings.into_inner();
+        *self.instances.borrow_mut() = said.instances.into_inner();
+        self.unwritten.borrow_mut().extend(said.unwritten.into_inner());
+        let scene = scene.map_err(|d| self.render(0, &d))?;
         // A frame that repaired something did not draw what was written, so
         // under `--strict` it did not draw.
         self.refuse_repairs()?;
@@ -970,14 +853,11 @@ impl Document {
 
     fn try_scene(
         &self,
-        t: f64,
+        pass: &Pass<'_>,
+        inputs: Inputs<'_>,
         metrics: &mut dyn TextMeasure,
     ) -> Result<fairlightui_core::scene::Scene, Diag> {
-        self.bindings.borrow_mut().clear();
-        self.instances.borrow_mut().clear();
-        self.carving.borrow_mut().clear();
-
-        let scene = self.modules[0]
+        let scene = self.prog.modules[0]
             .ast
             .scene
             .as_ref()
@@ -992,13 +872,10 @@ impl Document {
         // count or a range takes without complaint. A `size` made from
         // `window` comes out as nothing from that guess, or different the
         // second time; both are refused. The insets are guessed with it.
-        let guess = match self.window {
-            Some(window) => (window, self.inset),
-            None => (Size::new(0.0, 0.0), Edges::ZERO),
-        };
-        let (mut env, mut root_props, (viewport, inset)) = self.scene_scope(scene, t, guess)?;
-        if env.window_read.get() && (viewport, inset) != guess {
-            let again = self.scene_scope(scene, t, (viewport, inset))?;
+        let guess = inputs.host.unwrap_or((Size::new(0.0, 0.0), Edges::ZERO));
+        let (mut env, mut root_props, (viewport, inset)) = pass.scene_scope(scene, inputs, guess)?;
+        if env.reads_window() && (viewport, inset) != guess {
+            let again = pass.scene_scope(scene, inputs, (viewport, inset))?;
             if again.2.0 != viewport {
                 return Err(Diag::new(scene.span, "a `scene`'s size reads `window`, which is its size")
                     .note("`window` is the viewport, so the size it defaults to cannot be made from it"));
@@ -1006,12 +883,12 @@ impl Document {
             (env, root_props, _) = again;
         }
         // The body is built after, so whatever it reads is the viewport.
-        (env.window, env.inset) = (viewport, inset);
+        env.set_viewport(viewport, inset);
         let Size { w, h } = viewport;
         // The rig is evaluated in this scope like everything else, so a
         // lighting field may read the model and the shading chain becomes
         // something a document can drive.
-        let lighting = self.rig(&env);
+        let lighting = pass.rig(&env);
 
         let mut builder = self.builder.borrow_mut();
         let mut root = Node::new(build::scene_style(&root_props));
@@ -1025,18 +902,18 @@ impl Document {
         root.appear = root_props.opt_appear(Prop::Appear);
         // A scene's bag was never checked, so `albeedo = theme.bg_panel` loaded
         // clean and the backdrop was quietly not what was asked for.
-        self.drain(&root_props);
+        pass.drain(&root_props);
 
-        builder.build(root, |b| self.items(&scene.body, b, &mut env));
-        self.strip_unbound(builder.tree_mut());
-        self.drop_unnamed_carves(builder.tree_mut());
+        builder.build(root, |b| pass.items(&scene.body, b, &mut env));
+        pass.strip_unbound(builder.tree_mut());
+        pass.drop_unnamed_carves(builder.tree_mut());
 
         let tree = builder.tree();
         let solved = self.layout.borrow_mut().solve(tree, Size::new(w, h), metrics);
         let mut list = display::flatten(tree, &solved);
         self.fields(tree, &solved, &mut list, metrics, &env);
-        self.clock_read.set(env.clock_read.get());
-        Ok(fairlightui_core::scene::Scene::new(list, (*self.materials).clone(), lighting))
+        self.clock_read.set(env.reads_clock());
+        Ok(fairlightui_core::scene::Scene::new(list, (*self.prog.materials).clone(), lighting))
     }
 
     /// Every `field`'s text measured, which is not possible until it is laid
@@ -1050,7 +927,7 @@ impl Document {
     /// does not until the caret passes the left edge.
     fn fields(&self, tree: &Tree, layout: &layout::Layout, list: &mut DisplayList, metrics: &mut dyn TextMeasure, env: &Env<'_>) {
         let focus = self.focus.borrow();
-        let theme = |name: &str| match env.theme.iter().find(|(k, _)| k == name) {
+        let theme = |name: &str| match env.theme().iter().find(|(k, _)| k == name) {
             Some((_, Value::Finish(f))) => *f,
             _ => panic!("the prelude's theme has `{name}`"),
         };
@@ -1119,6 +996,338 @@ impl Document {
         }
     }
 
+    /// What a control's binding holds now.
+    fn read(&self, b: &Binding) -> Option<Value> {
+        let v = self.model.get(&b.slot)?;
+        match b.index {
+            Some(i) => v.index(i),
+            None => Some(v.clone()),
+        }
+    }
+
+    /// Write through a control's binding: the slot, or one element of it.
+    ///
+    /// An element is checked against the list when the control is built, and
+    /// the list only changes length when the controller deals a new board, so
+    /// an element past the end is a binding that outlived its frame.
+    fn write(&mut self, b: &Binding, v: Value) {
+        match b.index {
+            None => self.model.store(&b.slot, v),
+            Some(i) => self.model.set_element(&b.slot, i, v),
+        }
+    }
+
+    /// Say which control is under the pointer and which are held down, for
+    /// the frames that follow to draw them so.
+    pub fn pointer(&self, hover: Option<Id>, pressed: &[Id]) {
+        *self.pointer.borrow_mut() = (hover, pressed.to_vec());
+    }
+
+    /// Say which field has the keyboard and the edit it is in, for the
+    /// frames that follow to draw it holding that, with its selection and
+    /// its caret.
+    pub fn focus(&self, focused: Option<(Id, &TextEdit)>) {
+        *self.focus.borrow_mut() = focused.map(|(id, e)| (id, e.clone()));
+    }
+
+    /// Apply one intent. This is the whole of `update` for a self-contained
+    /// document.
+    pub fn apply(&mut self, action: Action) {
+        // An instance's own slot reads as its default until it is stored, and
+        // an intent needs to find what it is changing.
+        for (k, v) in std::mem::take(self.unwritten.get_mut()) {
+            if self.model.get(&k).is_none() {
+                self.model.store(&k, v);
+            }
+        }
+        let binding = |id: Id| -> Option<Binding> {
+            self.bindings.borrow().iter().find(|(k, _)| *k == id).map(|(_, b)| b.clone())
+        };
+        match action {
+            Action::Begin { id } => {
+                if let Some(b) = binding(id) {
+                    self.pending = self.read(&b).map(|v| (id, v));
+                }
+            }
+            Action::SetValue { id, normalized } => {
+                if let Some(b) = binding(id) {
+                    // A stepped control stops on its steps, so what a drag
+                    // writes is the nearest of them and the thumb snaps.
+                    let v = match b.steps {
+                        Some(n) => {
+                            let last = (n - 1) as f32;
+                            (normalized.clamp(0.0, 1.0) * last).round() / last
+                        }
+                        None => normalized,
+                    };
+                    self.write(&b, Value::Num(v, Unit::None));
+                }
+            }
+            Action::End { id } => {
+                if self.pending.as_ref().map(|(k, _)| *k) == Some(id) {
+                    self.pending = None;
+                }
+                self.stroke = None;
+            }
+            Action::Cancel { id } => {
+                if let Some((k, v)) = self.pending.take()
+                    && k == id
+                    && let Some(b) = binding(id)
+                {
+                    self.write(&b, v);
+                }
+            }
+            Action::Activate { id } | Action::AltActivate { id } => {
+                let alt = matches!(action, Action::AltActivate { .. });
+                if let Some(b) = binding(id)
+                    && let Some(v) = if alt { b.alt_payload.clone() } else { b.payload.clone() }
+                {
+                    // Kept for a stroke, which only a stroked control begins,
+                    // and dropped at the `End` every gesture finishes with.
+                    self.stroke = self.read(&b).map(|from| (from, v.clone()));
+                    self.write(&b, v);
+                }
+            }
+            Action::StrokeOver { id } => {
+                if let Some((from, to)) = self.stroke.clone()
+                    && let Some(b) = binding(id)
+                    && self.read(&b).is_some_and(|v| v.equals(&from))
+                {
+                    self.write(&b, to);
+                }
+            }
+            Action::SetText { id, text } => {
+                if let Some(b) = binding(id) {
+                    self.write(&b, Value::Str(text));
+                }
+            }
+        }
+    }
+}
+
+impl<'p> Pass<'p> {
+    /// Say that something was repaired rather than raised, in the module
+    /// whose code is running.
+    fn warn(&self, d: Diag) {
+        self.said.warnings.borrow_mut().push((self.said.current.get(), d));
+    }
+
+    /// Push the palette and the document's `let`s into a frame's scope.
+    ///
+    /// The palette binds first, so a `let` may build on a named colour, and
+    /// the `let`s bind in order, so a later one may use an earlier.
+    fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
+        let ast = &self.prog.modules[module].ast;
+        let view = self.prog.view(module, env.scheme());
+        if module == 0 {
+            *self.said.defined.borrow_mut() = vec![None; self.prog.modules.len()];
+        }
+        // The document's theme, before its palette so a palette entry may
+        // build on it, and in order so an entry may build on one above it.
+        // A component's is for opening it alone: one picture has one theme,
+        // and it is the document's, as its rig is.
+        //
+        // It starts from the prelude's, and replaces entries without adding
+        // any. The prelude's palette is bound here too, beneath every name a
+        // file binds, and reaches instances with the theme.
+        if module == 0 {
+            let at = env.scheme().index();
+            env.set_theme(self.prog.prelude_theme[at].clone());
+            env.set_shared(self.prog.prelude_palette[at].clone());
+            let mut theme = (*self.prog.prelude_theme[at]).clone();
+            for p in &view.theme {
+                let Some(at) = theme.iter().position(|(k, _)| *k == p.name) else {
+                    self.damaged(unknown_theme_entry(p, &self.prog.theme_names()), "leaving the theme as it was");
+                    continue;
+                };
+                let v = eval(&p.value, env)?;
+                let props = Props::bare("theme", p.value.span, self.prog.materials.clone());
+                let f = props.finish_value(&v, p.value.span, &p.name)?;
+                self.drain(&props);
+                theme[at].1 = Value::Finish(f);
+                env.set_theme(Rc::new(theme.clone()));
+            }
+        }
+        // Definitions before anything of the file's own, which may read them
+        // by name: `sizes.label`.
+        for (alias, j) in &self.prog.modules[module].uses {
+            if self.prog.modules[*j].defs {
+                let v = self.defined(*j, env);
+                env.push(alias, v);
+            }
+        }
+        for (name, e) in &view.palette {
+            // A palette entry is a finish, because a palette is a table of
+            // surfaces: the panel colour and the plastic it is made of are one
+            // decision, and an accent is a dark window with a lamp behind it.
+            // Resolved here rather than at each use so that a colour outside
+            // the physical range is reported once, where it is written.
+            let v = eval(e, env)?;
+            let props = Props::bare("palette", e.span, self.prog.materials.clone());
+            let f = props.finish_value(&v, e.span, name)?;
+            self.drain(&props);
+            env.push(name, Value::Finish(f));
+        }
+        // Props after the palette, so a default may name a finish, and before
+        // the `let`s, which may build on them. What the caller gave is used
+        // as given, and its default is not evaluated.
+        for (name, e, ..) in &ast.props {
+            let v = match given.iter().find(|(k, _)| k == name) {
+                Some((_, v)) => v.clone(),
+                None => eval(e, env)?,
+            };
+            env.push(name, v);
+        }
+        for (name, e) in &ast.lets {
+            let v = eval(e, env)?;
+            env.push(name, v);
+        }
+        env.freeze();
+        Ok(())
+    }
+
+    /// The definitions module `m`'s names, as a record, evaluated once a pass.
+    ///
+    /// In a scope of their own, as an instance's is: the theme, the clock and
+    /// the window, and no model, since definitions belong to no instance.
+    /// Ones that will not evaluate are reported against their file and leave
+    /// the record without them, so it is each use that says what is missing.
+    fn defined(&self, m: usize, env: &Env<'_>) -> Value {
+        if let Some(v) = &self.said.defined.borrow()[m] {
+            return v.clone();
+        }
+        let mut inner = env.instance(Instance { module: m, slots: Some(Vec::new()), ..Instance::default() });
+        let was = self.said.current.replace(m);
+        if let Err(d) = self.bind_document(&mut inner, m, &[]) {
+            self.damaged(d, "leaving out it and every name after it");
+        }
+        self.said.current.set(was);
+        let ast = &self.prog.modules[m].ast;
+        let names = self.prog.view(m, env.scheme()).palette.iter().map(|(n, _)| n).chain(ast.lets.iter().map(|(n, _)| n));
+        let fields: Vec<(String, Value)> =
+            names.filter_map(|n| inner.get(n).map(|v| (n.clone(), v))).collect();
+        let v = Value::Record(fields.into());
+        self.said.defined.borrow_mut()[m] = Some(v.clone());
+        v
+    }
+
+    /// A scene's own size, which is a length in pixels: a fraction of the
+    /// parent is meaningless when there is no parent.
+    fn viewport_px(d: Dim, span: Span) -> Result<f32, Diag> {
+        match d {
+            Dim::Px(v) if !(v > 0.0) => Err(Diag::new(span, "a `scene`'s size is more than nothing")
+                .note("one made from `window` is nothing until the scene has a size: `window` is the viewport")),
+            Dim::Px(v) => Ok(v),
+            _ => Err(Diag::new(span, "a `scene`'s size is in pixels")),
+        }
+    }
+
+    /// The document's scope for a frame with `window` reading as `guess`,
+    /// the scene's own properties evaluated in it, and the viewport and
+    /// insets they and the host's window make.
+    fn scene_scope<'a>(
+        &'a self,
+        scene: &'a ast::Scene,
+        inputs: Inputs<'a>,
+        guess: (Size, Edges),
+    ) -> Result<(Env<'a>, Props, (Size, Edges)), Diag> {
+        let mut env = Env::new(inputs);
+        env.set_viewport(guess.0, guess.1);
+        self.bind_document(&mut env, 0, &[])?;
+        let props = self.props("scene", scene.span, &scene.props, &env)?;
+        // The scene is an element like any other, so the size it declares is a
+        // property rather than a header. `scene 840 x 340` was a special form
+        // in the grammar and is `size = (840px, 340px)` now.
+        let size = match props.opt_pair(Prop::Size) {
+            Some((w, h)) => Size::new(Self::viewport_px(w, scene.span)?, Self::viewport_px(h, scene.span)?),
+            None => {
+                return Err(Diag::new(scene.span, "a `scene` declares its `size`")
+                    .note("`scene { size = (840px, 340px) }`"));
+            }
+        };
+        let window = match (props.flag(Prop::Fill), env.host()) {
+            (true, Some(host)) => host,
+            _ => (size, Edges::ZERO),
+        };
+        Ok((env, props, window))
+    }
+
+    /// The rig a frame is lit by.
+    ///
+    /// Evaluated per frame against the same scope the tree gets, so a field
+    /// may read the model: `key_intensity = if model.key { 1.05 } else { 0 }`
+    /// is a switch on the shading chain, written in the document rather than
+    /// built into the host. That is a *read*, so the model still has exactly
+    /// one writer.
+    ///
+    /// It costs one expression per field written, a frame, against a hundred
+    /// and sixty microseconds of layout, and every consumer already treats the
+    /// rig as per-frame data: it travels on the `Scene`, and the host rescales
+    /// its lengths for the fit on every frame it draws.
+    ///
+    /// The vocabulary and the types are `schema::LIGHTING`'s; what is here is
+    /// only which field each name lands in. A rig is not an element and has no
+    /// `Props`, so the reading is its own -- but the *answers* are the
+    /// schema's, so a rig field and an element property are wrong in the same
+    /// words and are counted as one complaint when the check pass has already
+    /// said it.
+    fn rig(&self, env: &Env<'_>) -> Lighting {
+        let mut rig = self.prog.prelude_rig[env.scheme().index()];
+        let (fields, normalize) = self.rig_fields(0, env);
+        for (prop, x) in fields {
+            set_rig_field(&mut rig, prop, x);
+        }
+        match normalize {
+            true => rig.normalized(),
+            false => rig,
+        }
+    }
+
+    /// The fields module `module`'s `lighting` block sets, and whether it
+    /// asks to normalize.
+    fn rig_fields(&self, module: usize, env: &Env<'_>) -> (Vec<(Prop, RigValue)>, bool) {
+        let mut fields = Vec::new();
+        let mut normalize = false;
+        for p in &self.prog.view(module, env.scheme()).lighting {
+            let field = Prop::from_name(&p.name);
+            let Some(spec) = field.and_then(|f| schema::LIGHTING.iter().find(|s| s.name == f))
+            else {
+                self.damaged(unknown_rig_field(p), "lighting the frame as if it were not there");
+                continue;
+            };
+            let v = match eval(&p.value, env) {
+                Ok(v) => v,
+                Err(d) => {
+                    self.damaged(d, "leaving this field at its default");
+                    continue;
+                }
+            };
+            if spec.name == Prop::Normalize {
+                // Rebalance the key and the ambient so a flat surface returns
+                // its albedo unchanged, which is what lets a palette be picked
+                // by eye. The prelude's rig already is, so on a rig written in
+                // absolute numbers this only confirms it -- but a rig that
+                // reads the model is not fixed, and then it is the difference
+                // between switching the key off and going dark, and switching
+                // it off while the ambient takes over the exposure. A document
+                // that wants to *show* what a layer contributes leaves it out.
+                match v.as_bool() {
+                    Some(on) => normalize = on,
+                    None => self.damaged(
+                        Diag::new(p.value.span, format!("`normalize` is true or false, and this is {}", v.described())),
+                        "leaving the rig as written",
+                    ),
+                }
+                continue;
+            }
+            match rig_value(spec.want, &v, spec.name, p.value.span) {
+                Ok(x) => fields.push((spec.name, x)),
+                Err(d) => self.damaged(d, "leaving this field at its default"),
+            }
+        }
+        (fields, normalize)
+    }
+
     /// What a `for`'s `key` names one repetition as, refused if an earlier
     /// repetition of the same `for` (whose keys are `seen`) took it.
     fn repetition_key(&self, k: &ast::Expr, env: &Env<'_>, seen: &[u64]) -> Result<u64, Diag> {
@@ -1148,7 +1357,7 @@ impl Document {
     /// a knob nobody bound, and it should still announce what it is showing.
     fn strip_unbound(&self, tree: &mut fairlightui_core::node::Tree) {
         // A set, since a scene of thousands of controls asks it of each.
-        let bound: rustc_hash::FxHashSet<Id> = self.bindings.borrow().iter().map(|(k, _)| *k).collect();
+        let bound: rustc_hash::FxHashSet<Id> = self.said.bindings.borrow().iter().map(|(k, _)| *k).collect();
         for i in 0..tree.len() {
             let node = tree.node_mut(fairlightui_core::node::NodeId(i as u32));
             let Some(id) = node.id else { continue };
@@ -1166,20 +1375,20 @@ impl Document {
     /// Decided here, over the finished tree, because the node named may be
     /// built after the one it cuts, or inside a branch not taken this frame.
     fn drop_unnamed_carves(&self, tree: &mut fairlightui_core::node::Tree) {
-        let carving = self.carving.borrow();
+        let carving = self.said.carving.borrow();
         if carving.is_empty() {
             return;
         }
         let ids: rustc_hash::FxHashSet<Id> =
             (0..tree.len()).filter_map(|i| tree.node(fairlightui_core::node::NodeId(i as u32)).id).collect();
-        let running = self.current.get();
+        let running = self.said.current.get();
         for &(n, span, module) in carving.iter() {
             let node = tree.node_mut(n);
             if node.carve.iter().all(|c| ids.contains(&c.by)) {
                 continue;
             }
             node.carve = node.carve.iter().filter(|c| ids.contains(&c.by)).copied().collect();
-            self.current.set(module);
+            self.said.current.set(module);
             self.damaged(
                 Diag::new(span, "a carve's `by` names no node in the scene")
                     .about("nothing has this id")
@@ -1187,7 +1396,7 @@ impl Document {
                 "leaving that one uncut",
             );
         }
-        self.current.set(running);
+        self.said.current.set(running);
     }
 
     /// Walk a block, which is where `let`, `if` and `for` live.
@@ -1284,9 +1493,9 @@ impl Document {
                     let instance = env.instance.clone();
                     if let Some((body, caller)) = &instance.children {
                         let mut caller = caller.clone();
-                        let was = self.current.replace(caller.instance.module);
+                        let was = self.said.current.replace(caller.instance.module);
                         self.items(body, b, &mut caller);
-                        self.current.set(was);
+                        self.said.current.set(was);
                     }
                 }
             }
@@ -1307,9 +1516,9 @@ impl Document {
     /// are any, so the hole is the size and in the place the element would
     /// have been -- see `build::placeholder`.
     fn element<'a>(&'a self, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
-        let uses = &self.modules[env.instance.module].uses;
+        let uses = &self.prog.modules[env.instance.module].uses;
         if let Some(&(_, m)) = uses.iter().find(|(alias, _)| *alias == e.name) {
-            if self.modules[m].defs {
+            if self.prog.modules[m].defs {
                 self.damaged(
                     Diag::new(e.span, format!("`{}` is definitions, which draw nothing", e.name))
                         .about("not an element")
@@ -1354,10 +1563,10 @@ impl Document {
             && let Ok(v) = eval(&p.value, env)
             && let Some(id) = crate::props::scoped_id(&v, &env.instance.prefix, env.instance.this)
         {
-            let (hover, pressed) = &*self.pointer.borrow();
-            bound.pressed = pressed.contains(&id);
-            env.push("pressed", Value::Bool(bound.pressed));
-            env.push("hovered", Value::Bool(*hover == Some(id)));
+            let (hovered, pressed) = env.pointer(id);
+            bound.pressed = pressed;
+            env.push("pressed", Value::Bool(pressed));
+            env.push("hovered", Value::Bool(hovered));
         }
 
         // Nothing to read the placeholder's own box off yet: a property whose
@@ -1409,7 +1618,7 @@ impl Document {
             // display list is a slot nothing can write.
             Ok(n) => {
                 if let Some(span) = props.span_of(Prop::Carve) {
-                    self.carving.borrow_mut().push((n, span, self.current.get()));
+                    self.said.carving.borrow_mut().push((n, span, self.said.current.get()));
                 }
                 // `bind` is claimed on every element, since the document
                 // resolves it rather than the element -- but only an element
@@ -1419,7 +1628,7 @@ impl Document {
                     && props.declares(Prop::Id)
                     && let Some(id) = props.opt_id(Prop::Id)
                 {
-                    self.bindings.borrow_mut().push((
+                    self.said.bindings.borrow_mut().push((
                         id,
                         Binding {
                             slot: slot.clone(),
@@ -1454,7 +1663,7 @@ impl Document {
     /// its props and its `let`s, with its model slots resolved to where this
     /// instance keeps them.
     fn instance<'a>(&'a self, m: usize, e: &'a ast::Element, b: &mut Builder, env: &mut Env<'a>) {
-        let comp = &self.modules[m];
+        let comp = &self.prog.modules[m];
         let ast = &comp.ast;
         let mut segment = None;
         let mut this = This::Unnamed;
@@ -1551,14 +1760,14 @@ impl Document {
                     Some((_, s, i)) => {
                         let held = match &env.instance.slots {
                             Some(slots) => slots.iter().find(|c| c.stored == *s).and_then(|c| c.held.clone()),
-                            None => self.model.held(s).cloned(),
+                            None => env.held(s),
                         };
                         (s.clone(), *i, held)
                     }
                     None => {
                         let stored = format!("{prefix}{name}");
-                        if self.model.get(&stored).is_none() {
-                            self.unwritten.borrow_mut().push((stored.clone(), default.clone()));
+                        if !env.is_stored(&stored) {
+                            self.said.unwritten.borrow_mut().push((stored.clone(), default.clone()));
                         }
                         (stored, None, ty.clone())
                     }
@@ -1567,7 +1776,7 @@ impl Document {
             })
             .collect();
         if segment.is_some() {
-            self.instances.borrow_mut().push(Seen { path: prefix.to_string(), module: m, slots: slots.clone() });
+            self.said.instances.borrow_mut().push(Seen { path: prefix.to_string(), module: m, slots: slots.clone() });
         }
         // The component's own elements and the caller's body inside it each
         // step on from the instance's place, or from its `seed`, apart.
@@ -1583,7 +1792,7 @@ impl Document {
         });
         inner.path = base.then(1);
 
-        let was = self.current.replace(m);
+        let was = self.said.current.replace(m);
         let first = b.tree().len();
         match self.bind_document(&mut inner, m, &given) {
             Ok(()) => {
@@ -1595,7 +1804,7 @@ impl Document {
                 b.leaf(build::placeholder(None));
             }
         }
-        self.current.set(was);
+        self.said.current.set(was);
 
         // The first node the instance made is its root, since nothing made
         // before it is in it; the root's siblings made since are the others
@@ -1763,117 +1972,9 @@ impl Document {
                 entries.push(Entry { prop, value, span: p.value.span });
             }
         }
-        Ok(Props::new(element, span, entries, self.materials.clone())
+        Ok(Props::new(element, span, entries, self.prog.materials.clone())
             .scoped(env.instance.prefix.clone(), env.instance.this)
-            .themed(env.theme.clone()))
-    }
-
-    /// What a control's binding holds now.
-    fn read(&self, b: &Binding) -> Option<Value> {
-        let v = self.model.get(&b.slot)?;
-        match b.index {
-            Some(i) => v.index(i),
-            None => Some(v.clone()),
-        }
-    }
-
-    /// Write through a control's binding: the slot, or one element of it.
-    ///
-    /// An element is checked against the list when the control is built, and
-    /// the list only changes length when the controller deals a new board, so
-    /// an element past the end is a binding that outlived its frame.
-    fn write(&mut self, b: &Binding, v: Value) {
-        match b.index {
-            None => self.model.store(&b.slot, v),
-            Some(i) => self.model.set_element(&b.slot, i, v),
-        }
-    }
-
-    /// Say which control is under the pointer and which are held down, for
-    /// the frames that follow to draw them so.
-    pub fn pointer(&self, hover: Option<Id>, pressed: &[Id]) {
-        *self.pointer.borrow_mut() = (hover, pressed.to_vec());
-    }
-
-    /// Say which field has the keyboard and the edit it is in, for the
-    /// frames that follow to draw it holding that, with its selection and
-    /// its caret.
-    pub fn focus(&self, focused: Option<(Id, &TextEdit)>) {
-        *self.focus.borrow_mut() = focused.map(|(id, e)| (id, e.clone()));
-    }
-
-    /// Apply one intent. This is the whole of `update` for a self-contained
-    /// document.
-    pub fn apply(&mut self, action: Action) {
-        // An instance's own slot reads as its default until it is stored, and
-        // an intent needs to find what it is changing.
-        for (k, v) in std::mem::take(self.unwritten.get_mut()) {
-            if self.model.get(&k).is_none() {
-                self.model.store(&k, v);
-            }
-        }
-        let binding = |id: Id| -> Option<Binding> {
-            self.bindings.borrow().iter().find(|(k, _)| *k == id).map(|(_, b)| b.clone())
-        };
-        match action {
-            Action::Begin { id } => {
-                if let Some(b) = binding(id) {
-                    self.pending = self.read(&b).map(|v| (id, v));
-                }
-            }
-            Action::SetValue { id, normalized } => {
-                if let Some(b) = binding(id) {
-                    // A stepped control stops on its steps, so what a drag
-                    // writes is the nearest of them and the thumb snaps.
-                    let v = match b.steps {
-                        Some(n) => {
-                            let last = (n - 1) as f32;
-                            (normalized.clamp(0.0, 1.0) * last).round() / last
-                        }
-                        None => normalized,
-                    };
-                    self.write(&b, Value::Num(v, Unit::None));
-                }
-            }
-            Action::End { id } => {
-                if self.pending.as_ref().map(|(k, _)| *k) == Some(id) {
-                    self.pending = None;
-                }
-                self.stroke = None;
-            }
-            Action::Cancel { id } => {
-                if let Some((k, v)) = self.pending.take()
-                    && k == id
-                    && let Some(b) = binding(id)
-                {
-                    self.write(&b, v);
-                }
-            }
-            Action::Activate { id } | Action::AltActivate { id } => {
-                let alt = matches!(action, Action::AltActivate { .. });
-                if let Some(b) = binding(id)
-                    && let Some(v) = if alt { b.alt_payload.clone() } else { b.payload.clone() }
-                {
-                    // Kept for a stroke, which only a stroked control begins,
-                    // and dropped at the `End` every gesture finishes with.
-                    self.stroke = self.read(&b).map(|from| (from, v.clone()));
-                    self.write(&b, v);
-                }
-            }
-            Action::StrokeOver { id } => {
-                if let Some((from, to)) = self.stroke.clone()
-                    && let Some(b) = binding(id)
-                    && self.read(&b).is_some_and(|v| v.equals(&from))
-                {
-                    self.write(&b, to);
-                }
-            }
-            Action::SetText { id, text } => {
-                if let Some(b) = binding(id) {
-                    self.write(&b, Value::Str(text));
-                }
-            }
-        }
+            .themed(env.theme().clone()))
     }
 }
 
@@ -2657,7 +2758,7 @@ impl Hosted {
                 c.slots = s.slots;
                 continue;
             }
-            let key = &self.doc.modules[s.module].key;
+            let key = &self.doc.prog.modules[s.module].key;
             let Some((_, make)) = self.factories.iter_mut().find(|(k, _)| k == key) else {
                 continue;
             };
