@@ -59,6 +59,10 @@ impl fairlightui_core::text::TextMeasure for Counting<'_> {
         self.distinct.insert((spec.text.to_string(), spec.font.size.to_bits()));
         self.inner.measure(spec, w)
     }
+
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
 }
 
 fn main() {

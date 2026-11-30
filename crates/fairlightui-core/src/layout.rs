@@ -1,19 +1,22 @@
 //! Layout, via taffy.
 //!
 //! The scene tree is translated into a taffy tree, solved, and read back as
-//! absolute rectangles indexed by [`NodeId`]. Taffy is an implementation
+//! absolute rectangles indexed by [`NodeId`]. The taffy tree is kept from
+//! one solve to the next by a [`Retained`], so a frame lays out again only
+//! what changed since the last. Taffy is an implementation
 //! detail: nothing outside this module names a taffy type, so replacing it
 //! later touches one file.
 
 use taffy::prelude as tf;
 use taffy::prelude::TaffyAuto as _;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use taffy::{AvailableSpace, TaffyTree};
 
 use crate::geom::{Rect, Size};
-use crate::node::{Anchor, Dim, Layout as NodeLayout, Node, NodeId, Paint, Position, ScrollAxis, Tree};
-use crate::text::{Available, Overflow, TextMeasure};
+use crate::node::{Anchor, Dim, Key, Layout as NodeLayout, Node, NodeId, Paint, Position, ScrollAxis, Tree};
+use crate::text::{Available, Overflow, TextMeasure, TextSpec};
 
 /// Absolute rectangles for every node in a tree, indexed by [`NodeId`].
 #[derive(Clone, Debug, Default)]
@@ -53,48 +56,179 @@ impl Layout {
 }
 
 /// Solve `tree` into `viewport`, measuring text with `measure`.
+///
+/// Once: a host drawing frame after frame keeps a [`Retained`], which this
+/// is a fresh one of.
 pub fn solve(tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layout {
-    let mut out = Layout { rects: vec![Rect::ZERO; tree.len()], viewport, extents: HashMap::new() };
-    let Some(root) = tree.root() else {
-        return out;
-    };
+    Retained::new().solve(tree, viewport, measure)
+}
 
-    let mut taffy: TaffyTree<NodeId> = TaffyTree::with_capacity(tree.len());
-    // Slint works in fractional logical pixels and so do we; rounding here
-    // would make our geometry disagree with the sources being ported.
-    taffy.disable_rounding();
+/// A solver that keeps its taffy tree from one solve to the next, so what
+/// did not change is not laid out again.
+///
+/// A tree is built afresh each frame, but most of it is what it was: a node
+/// is the same node as last frame's of the same [`Key`], and only one whose
+/// style, children or text changed is marked dirty, with its ancestors. Taffy
+/// then answers the rest from what it kept.
+pub struct Retained {
+    taffy: TaffyTree<Key>,
+    kept: HashMap<Key, Kept, BuildHasherDefault<KeyHash>>,
+    /// Each node's children's taffy ids as a solve finds them, a stack the
+    /// nodes being synced share, so finding them unchanged allocates nothing.
+    scratch: Vec<tf::NodeId>,
+    /// Which solve this is, so a node not reached by this one is known to be
+    /// gone, and two nodes of one key are caught.
+    pass: u64,
+    /// The [`TextMeasure::identity`] the kept text was measured by.
+    measurer: Option<u64>,
+}
 
-    // taffy needs children before parents, so build post-order.
-    let mut taffy_ids: Vec<Option<tf::NodeId>> = vec![None; tree.len()];
-    let taffy_root = build_subtree(tree, root, &mut taffy, &mut taffy_ids, None);
+/// One node as the taffy tree has it.
+struct Kept {
+    id: tf::NodeId,
+    /// This frame's node of the key, for measuring its text.
+    node: NodeId,
+    children: Vec<tf::NodeId>,
+    /// What its text was measured as, which taffy cannot see change.
+    text: Option<TextSpec>,
+    pass: u64,
+}
 
-    let space = tf::Size {
-        width: AvailableSpace::Definite(viewport.w),
-        height: AvailableSpace::Definite(viewport.h),
-    };
-    let result = taffy.compute_layout_with_measure(
-        taffy_root,
-        space,
-        |inputs, _taffy_id, context, style| {
-            let context = context.map(|c| *c);
-            taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |known, available| {
-                measure_node(tree, measure, known, available, context)
-            })
-        },
-    );
-    // The only documented failure is an invalid node id, which cannot happen
-    // for a tree we just built.
-    debug_assert!(result.is_ok(), "taffy rejected a tree we built: {result:?}");
-
-    // The root has no parent, so an anchor on it resolves against the viewport.
-    read_back(tree, root, &taffy, &taffy_ids, Rect::from_size(viewport), &mut out.rects);
-    for i in 0..tree.len() as u32 {
-        let id = NodeId(i);
-        if tree.node(id).style.scroll.is_some() {
-            out.extents.insert(id, extent(tree, &out.rects, id));
-        }
+impl Default for Retained {
+    fn default() -> Self {
+        Retained::new()
     }
-    out
+}
+
+impl Retained {
+    pub fn new() -> Self {
+        let mut taffy = TaffyTree::new();
+        // Slint works in fractional logical pixels and so do we; rounding
+        // here would make our geometry disagree with the sources being
+        // ported.
+        taffy.disable_rounding();
+        Retained { taffy, kept: HashMap::default(), scratch: Vec::new(), pass: 0, measurer: None }
+    }
+
+    /// Solve `tree` into `viewport`, as [`solve`] does, laying out again only
+    /// what changed since the last solve.
+    pub fn solve(&mut self, tree: &Tree, viewport: Size, measure: &mut dyn TextMeasure) -> Layout {
+        let mut out = Layout { rects: vec![Rect::ZERO; tree.len()], viewport, extents: HashMap::new() };
+        let Some(root) = tree.root() else {
+            return out;
+        };
+        // Text another measurer measured is not this one's, and taffy keeps
+        // its sizes in every ancestor's cache, so all of it goes.
+        if self.measurer != Some(measure.identity()) {
+            self.taffy.clear();
+            self.kept.clear();
+            self.measurer = Some(measure.identity());
+        }
+        self.pass += 1;
+        let mut taffy_ids: Vec<Option<tf::NodeId>> = vec![None; tree.len()];
+        let taffy_root = self.sync(tree, root, &mut taffy_ids, None);
+        let pass = self.pass;
+        let taffy = &mut self.taffy;
+        self.kept.retain(|_, k| {
+            if k.pass != pass {
+                taffy.remove(k.id).expect("a kept node is in the tree");
+            }
+            k.pass == pass
+        });
+
+        let space = tf::Size {
+            width: AvailableSpace::Definite(viewport.w),
+            height: AvailableSpace::Definite(viewport.h),
+        };
+        let kept = &self.kept;
+        let result = self.taffy.compute_layout_with_measure(taffy_root, space, |inputs, _taffy_id, context, style| {
+            let node = context.map(|key| kept[key].node);
+            taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |known, available| {
+                measure_node(tree, measure, known, available, node)
+            })
+        });
+        // The only documented failure is an invalid node id, which cannot
+        // happen for a tree kept in step with the one being solved.
+        debug_assert!(result.is_ok(), "taffy rejected a tree we built: {result:?}");
+
+        read_back(tree, root, &self.taffy, &taffy_ids, Rect::from_size(viewport), &mut out.rects);
+        for i in 0..tree.len() as u32 {
+            let id = NodeId(i);
+            if tree.node(id).style.scroll.is_some() {
+                out.extents.insert(id, extent(tree, &out.rects, id));
+            }
+        }
+        out
+    }
+
+    /// Bring the taffy node of `id`'s key, and those of its descendants, up
+    /// to `id`, marking dirty only what differs.
+    fn sync(&mut self, tree: &Tree, id: NodeId, taffy_ids: &mut [Option<tf::NodeId>], parent: Option<NodeLayout>) -> tf::NodeId {
+        let node = tree.node(id);
+        let key = node.key.expect("a built node is keyed");
+        let start = self.scratch.len();
+        for c in tree.children(id) {
+            let tid = self.sync(tree, c, taffy_ids, Some(node.style.layout));
+            self.scratch.push(tid);
+        }
+        let style = to_taffy(node, parent);
+        let text = match &node.paint {
+            Paint::Text { spec, .. } => Some(spec),
+            _ => None,
+        };
+        let tid = match self.kept.get_mut(&key) {
+            Some(k) => {
+                assert!(k.pass != self.pass, "two nodes in one tree are keyed {key:?}");
+                k.pass = self.pass;
+                k.node = id;
+                if self.taffy.style(k.id).expect("kept") != &style {
+                    self.taffy.set_style(k.id, style).expect("kept");
+                }
+                let kids = &self.scratch[start..];
+                if k.children != kids {
+                    self.taffy.set_children(k.id, kids).expect("kept");
+                    k.children = kids.to_vec();
+                }
+                if k.text.as_ref() != text {
+                    self.taffy.mark_dirty(k.id).expect("kept");
+                    k.text = text.cloned();
+                }
+                k.id
+            }
+            None => {
+                let tid = self.taffy.new_leaf_with_context(style, key).expect("taffy leaf");
+                let kids = &self.scratch[start..];
+                if !kids.is_empty() {
+                    self.taffy.set_children(tid, kids).expect("a new node");
+                }
+                let kept = Kept { id: tid, node: id, children: kids.to_vec(), text: text.cloned(), pass: self.pass };
+                self.kept.insert(key, kept);
+                tid
+            }
+        };
+        self.scratch.truncate(start);
+        taffy_ids[id.0 as usize] = Some(tid);
+        tid
+    }
+}
+
+/// Hashes a [`Key`] as itself: a key is already splitmix64's finaliser over
+/// its place, as evenly spread as hashing it again would make it.
+#[derive(Default)]
+struct KeyHash(u64);
+
+impl Hasher for KeyHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only a key is hashed this way, and a key is one u64")
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
 }
 
 /// A scrolled node's content's size; see [`Layout::extent`].
@@ -115,30 +249,6 @@ fn extent(tree: &Tree, rects: &[Rect], id: NodeId) -> Size {
         (far.0 + pad.right - rect.x).max(rect.w),
         (far.1 + pad.bottom - rect.y).max(rect.h),
     )
-}
-
-fn build_subtree(
-    tree: &Tree,
-    id: NodeId,
-    taffy: &mut TaffyTree<NodeId>,
-    taffy_ids: &mut [Option<tf::NodeId>],
-    parent: Option<NodeLayout>,
-) -> tf::NodeId {
-    let node = tree.node(id);
-
-    let kids: Vec<tf::NodeId> = tree
-        .children(id)
-        .map(|c| build_subtree(tree, c, taffy, taffy_ids, Some(node.style.layout)))
-        .collect();
-
-    let style = to_taffy(node, parent);
-    let tid = if kids.is_empty() {
-        taffy.new_leaf_with_context(style, id).expect("taffy leaf")
-    } else {
-        taffy.new_with_children(style, &kids).expect("taffy branch")
-    };
-    taffy_ids[id.0 as usize] = Some(tid);
-    tid
 }
 
 fn measure_node(
@@ -311,10 +421,10 @@ fn opt_inset(v: Option<Dim>) -> tf::LengthPercentageAuto {
     }
 }
 
-fn read_back(
+fn read_back<C>(
     tree: &Tree,
     id: NodeId,
-    taffy: &TaffyTree<NodeId>,
+    taffy: &TaffyTree<C>,
     taffy_ids: &[Option<tf::NodeId>],
     parent: Rect,
     out: &mut [Rect],
@@ -498,6 +608,55 @@ mod tests {
         let l = solve_with(tree, 100.0, 100.0);
         let kids: Vec<_> = tree.children(tree.root().unwrap()).collect();
         assert_eq!(l.rect(kids[0]), l.rect(kids[1]));
+    }
+
+    /// Every rect of `tree` as laid out by `l`.
+    fn rects(tree: &Tree, l: &Layout) -> Vec<Rect> {
+        (0..tree.len() as u32).map(|i| l.rect(NodeId(i))).collect()
+    }
+
+    /// A tree of one of several shapes, for a retained solver to follow from
+    /// one to the next: a row of boxes and texts whose count, sizes, text and
+    /// direction each step changes.
+    fn shaped(b: &mut Builder, step: usize) -> &Tree {
+        let root = if step % 4 == 3 { Style::row() } else { Style::column() };
+        b.build(Node::new(root.align(Align::Start).gap(step as f32).fill()), |b| {
+            for i in 0..(2 + step % 3) {
+                b.child(Node::new(Style::row().gap(2.0)), |b| {
+                    b.leaf(Node::new(Style::stack().size(10.0 + (i * step) as f32, 8.0)));
+                    let text = if (i + step) % 2 == 0 { "ABCD" } else { "AB" };
+                    b.leaf(Node::text(Style::stack(), TextSpec::new(text, Font::new(10.0)), crate::color::Color::WHITE));
+                });
+            }
+        })
+    }
+
+    #[test]
+    fn a_retained_solve_is_a_fresh_one() {
+        let mut retained = Retained::new();
+        let mut b = Builder::new();
+        // Back and forth, so a node comes back after it was gone.
+        for step in [0, 1, 2, 3, 2, 1, 0, 0, 3, 5] {
+            let tree = shaped(&mut b, step);
+            let mut m = FixedMetrics::default();
+            let kept = retained.solve(tree, Size::new(200.0, 100.0), &mut m);
+            let fresh = solve_with(tree, 200.0, 100.0);
+            assert_eq!(rects(tree, &kept), rects(tree, &fresh), "at step {step}");
+        }
+    }
+
+    /// Text measured by one measurer is not what another measures it as.
+    #[test]
+    fn a_retained_solve_measures_again_with_another_measurer() {
+        let mut retained = Retained::new();
+        let mut b = Builder::new();
+        for ratio in [0.5, 1.0, 0.5] {
+            let tree = shaped(&mut b, 0);
+            let mut m = FixedMetrics { advance_ratio: ratio, ..FixedMetrics::default() };
+            let kept = retained.solve(tree, Size::new(200.0, 100.0), &mut m);
+            let fresh = solve(tree, Size::new(200.0, 100.0), &mut FixedMetrics { advance_ratio: ratio, ..FixedMetrics::default() });
+            assert_eq!(rects(tree, &kept), rects(tree, &fresh), "at {ratio}");
+        }
     }
 
     #[test]

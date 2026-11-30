@@ -237,6 +237,13 @@ pub enum Available {
 pub trait TextMeasure {
     /// Measure `spec` against the width `available`.
     fn measure(&mut self, spec: &TextSpec, available: Available) -> Size;
+
+    /// Which measurements this gives: two measurers of one identity measure
+    /// every text alike, so what one measured the other may reuse.
+    ///
+    /// A layout kept from frame to frame keeps its text's sizes too, and lays
+    /// all of it out again when the identity changes.
+    fn identity(&self) -> u64;
 }
 
 /// A deterministic stand-in for a real font stack.
@@ -263,6 +270,12 @@ impl Default for FixedMetrics {
 }
 
 impl TextMeasure for FixedMetrics {
+    /// The two ratios, which are all it measures by, with the top bit clear,
+    /// which `fairlightui-text`'s shaper's never is.
+    fn identity(&self) -> u64 {
+        (u64::from(self.advance_ratio.to_bits()) << 32 | u64::from(self.line_height_ratio.to_bits())) & !(1 << 63)
+    }
+
     fn measure(&mut self, spec: &TextSpec, available: Available) -> Size {
         let size = spec.font.size;
         let line_h = size * self.line_height_ratio;

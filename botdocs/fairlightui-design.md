@@ -198,8 +198,17 @@ cheap:
 
 What remains, cheapest first, none needing an architectural change:
 
-1. **Retain taffy's tree and `mark_dirty`.** taffy is built for this; we throw
-   its cached measurements away every build.
+1. **Retain taffy's tree and `mark_dirty`.** Done: `layout::Retained`, kept
+   by the document from frame to frame, matches this frame's nodes to the
+   last's by `Key` and sets on taffy only the styles, children and texts that
+   changed, so taffy marks dirty only those and their ancestors and answers
+   the rest from its cache. A measurer's `TextMeasure::identity` says when
+   kept text sizes are not this measurer's, and the tree starts over. On
+   generated documents of 4000 and 16000 elements a frame after a drag, or
+   with nothing changed, is about 40% cheaper; a document's first frame
+   costs what it did. taffy's own work is then a few percent of a frame, and
+   the diff that finds what changed is most of what layout costs: the
+   frame is now mostly the evaluator's (`botdocs/document-generator.md`).
 2. **Virtualize long lists.**
 3. Diff the display list and patch GPU buffers.
 4. Damage rectangles — the worst fit, since deferred lighting means a rig

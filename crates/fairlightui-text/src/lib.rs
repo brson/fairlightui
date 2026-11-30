@@ -389,6 +389,10 @@ pub struct Shaper {
     pub emoji: Font,
     pub emoji_tables: &'static emoji::EmojiTables,
     cache: MeasureCache,
+    /// See [`TextMeasure::identity`]: one per shaper made, with the top bit
+    /// set. The faces are not replaced once it is made, as the cache of what
+    /// it has measured already assumes.
+    identity: u64,
 }
 
 /// Selectors and joiners that continue an emoji sequence. After an emoji they
@@ -418,6 +422,10 @@ impl Shaper {
             emoji: bundled::emoji(),
             emoji_tables: bundled::emoji_tables(),
             cache: MeasureCache::default(),
+            identity: {
+                static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                1 << 63 | MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
         }
     }
 
@@ -606,6 +614,10 @@ impl Shaper {
 }
 
 impl TextMeasure for Shaper {
+    fn identity(&self) -> u64 {
+        self.identity
+    }
+
     fn measure(&mut self, spec: &TextSpec, available: Available) -> Size {
         if let Some(hit) = self.cache.get(spec, available) {
             return hit;

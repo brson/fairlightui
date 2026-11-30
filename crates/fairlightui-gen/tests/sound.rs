@@ -31,7 +31,7 @@ fn sound(seed: u64, config: &Config) -> bool {
     let src = generate(seed, config);
     match Document::parse_complete("gen.fui", src.as_str()) {
         Ok(mut doc) => {
-            common::exercise(&mut doc, &format!("seed {seed}, {config:?}, accepted completely:\n{src}"));
+            common::exercise(&mut doc, &src, &format!("seed {seed}, {config:?}, accepted completely:\n{src}"));
             true
         }
         Err(_) => false,

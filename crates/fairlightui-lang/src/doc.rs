@@ -151,6 +151,9 @@ pub struct Document {
     /// last allocated: a tree of thousands of nodes otherwise regrows, and
     /// copies itself, a dozen times a frame.
     builder: RefCell<Builder>,
+    /// What lays each frame's tree out, kept so a node that did not change
+    /// is not laid out again.
+    layout: RefCell<layout::Retained>,
     /// The value a gesture started from, so `Cancel` can restore it.
     pending: Option<(Id, Value)>,
     /// What the stroke in progress began from and wrote, so each control it
@@ -271,6 +274,7 @@ impl Document {
             bindings: RefCell::new(Vec::new()),
             carving: RefCell::new(Vec::new()),
             builder: RefCell::new(Builder::new()),
+            layout: RefCell::new(layout::Retained::new()),
             pending: None,
             stroke: None,
             mode,
@@ -1028,7 +1032,7 @@ impl Document {
         self.drop_unnamed_carves(builder.tree_mut());
 
         let tree = builder.tree();
-        let solved = layout::solve(tree, Size::new(w, h), metrics);
+        let solved = self.layout.borrow_mut().solve(tree, Size::new(w, h), metrics);
         let mut list = display::flatten(tree, &solved);
         self.fields(tree, &solved, &mut list, metrics, &env);
         self.clock_read.set(env.clock_read.get());

@@ -428,6 +428,12 @@ impl Gen {
         {
             return format!("{}px + {i} * {}px", self.rng.random_range(1..=8) * 5, self.rng.random_range(1..=4) * 2);
         }
+        // One that follows a level a knob drags, so what is laid out changes
+        // from frame to frame.
+        if self.chance(0.1) {
+            let s = self.slot(Slot::Level);
+            return format!("{}px + model.{s} * {}px", self.rng.random_range(1..=8) * 5, self.rng.random_range(1..=8) * 5);
+        }
         match self.chance(0.8) {
             true => px(self.rng.random_range(1..=24) * 5),
             false => format!("{}pct", self.rng.random_range(1..=10) * 10),
@@ -464,6 +470,11 @@ impl Gen {
     }
 
     fn content(&mut self) -> String {
+        // A reading of a level a knob drags, whose text changes as it moves.
+        if self.chance(0.1) {
+            let s = self.slot(Slot::Level);
+            return format!("\"{} {{round(model.{s} * 100)}}\"", self.pick(WORDS));
+        }
         let word = match self.chance(0.25) {
             true => format!("{{{}}}", self.bind(Kind::Word)),
             false => self.pick(WORDS).to_string(),

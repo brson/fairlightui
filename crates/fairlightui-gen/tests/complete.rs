@@ -13,7 +13,7 @@ fn holds(seed: u64, config: &Config) -> usize {
     let src = generate(seed, config);
     let about = format!("seed {seed}, {config:?}:\n{src}");
     let mut doc = Document::parse_complete("gen.fui", src.as_str()).unwrap_or_else(|e| panic!("{about}\n{e}"));
-    common::exercise(&mut doc, &about)
+    common::exercise(&mut doc, &src, &about)
 }
 
 #[test]

@@ -45,11 +45,15 @@ pub fn work(doc: &mut Document, scene: &Scene, round: usize) -> usize {
     worked
 }
 
-/// Draw `doc` and work its controls [`ROUNDS`] times over, drawing after
-/// each round, and panic with `about` -- the seed and the document -- if a
-/// frame fails or anything is said. Says how many times a control was
-/// worked.
-pub fn exercise(doc: &mut Document, about: &str) -> usize {
+/// Draw `doc`, loaded from `src`, and work its controls [`ROUNDS`] times
+/// over, drawing after each round, and panic with `about` -- the seed and
+/// the document -- if a frame fails or anything is said. Says how many times
+/// a control was worked.
+///
+/// The frame after is held to the first frame of the document loaded again
+/// with what the controls wrote: a frame laid out from what the last ones
+/// kept is laid out as one from nothing.
+pub fn exercise(doc: &mut Document, src: &str, about: &str) -> usize {
     let fail = |e: &str| -> ! { panic!("{about}\n{e}") };
     draw_shaped(doc).unwrap_or_else(|e| fail(&e));
     let mut worked = 0;
@@ -64,6 +68,19 @@ pub fn exercise(doc: &mut Document, about: &str) -> usize {
     let said = doc.take_warnings();
     if !said.is_empty() {
         fail(&format!("working the controls:\n{}", said.concat()));
+    }
+    let mut fresh = Document::parse("gen.fui", src).unwrap_or_else(|e| fail(&e));
+    fresh.model = doc.model.clone();
+    let kept = draw(doc).unwrap_or_else(|e| fail(&e));
+    let anew = draw(&fresh).unwrap_or_else(|e| fail(&e));
+    if let Some(i) = (0..kept.display.cmds.len().max(anew.display.cmds.len()))
+        .find(|&i| kept.display.cmds.get(i) != anew.display.cmds.get(i))
+    {
+        fail(&format!(
+            "drawn from what was kept, command {i} is\n{:?}\nand drawn anew it is\n{:?}",
+            kept.display.cmds.get(i),
+            anew.display.cmds.get(i)
+        ));
     }
     worked
 }

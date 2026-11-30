@@ -95,30 +95,59 @@ cargo run --release -p fairlightui-gen --example cost [NODES...]
 ```
 
 prints what a document costs to load (parse, check, the model) and to draw
-(evaluate, build, lay out with the bundled fonts, flatten): for each size,
-five seeds, each frame the fastest of its repetitions, and the median over
-the seeds. `DEPTH` sets how deep containers nest, 8 by default. `us/node`
-is per *generated* element, and a `for` makes more nodes of one, more so
-in a larger document, so it overstates how a frame grows: per node of the
-built tree, both build and layout are close to linear (below).
+(evaluate, build, lay out with the bundled fonts, flatten), as three
+frames: `cold`, a document's first, with nothing kept; `still`, drawn again
+with nothing changed; and `drag`, drawn after a control was moved, as each
+frame of a drag is. For each size, five seeds, each frame the fastest of its
+repetitions, and the median over the seeds. `DEPTH` sets how deep
+containers nest, 8 by default.
 
-Timings on the sandbox vary by a fifth from run to run, and
-`perf stat -e instructions:u` on two builds is the steadier comparison.
-After the mending below:
+Timings on the sandbox vary by a fifth from run to run, and by twice that
+when it is busy, so compare two builds alternately, or by
+`perf stat -e instructions:u`. With the layout retained:
 
-| nodes | bytes | commands | load us | frame us | us/node |
-| --- | --- | --- | --- | --- | --- |
-| 50 | 8638 | 58 | 1969 | 183 | 3.66 |
-| 200 | 37319 | 122 | 4863 | 1179 | 5.90 |
-| 1000 | 194614 | 556 | 18003 | 4684 | 4.68 |
-| 4000 | 786141 | 1624 | 87824 | 34013 | 8.50 |
-| 16000 | 3133939 | 6105 | 352241 | 158782 | 9.92 |
+| nodes | bytes | commands | load us | cold us | still us | drag us |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 | 9247 | 20 | 1506 | 282 | 93 | 99 |
+| 200 | 39320 | 104 | 5580 | 1710 | 701 | 706 |
+| 1000 | 194438 | 428 | 28204 | 10275 | 4774 | 4559 |
+| 4000 | 778694 | 1339 | 108375 | 47411 | 24271 | 23928 |
+| 16000 | 3143233 | 4769 | 455831 | 192898 | 90728 | 105330 |
 
-Per node of the built tree a frame is about 2.5 us of build and 2.5 us of
-layout from four thousand nodes to thirty-six thousand, rising a little
-with size, as the tree outgrows the cache; flatten is a tenth of either.
+A node of the built tree costs about 2.5 us to build, cold or not. Laid out
+from nothing it cost about as much again; laid out from what was kept, the
+diff is most of it and taffy a few percent of the frame. A 16000-element
+document is about 30000 nodes.
 
-### What was mended
+### Retaining the layout
+
+A document keeps a `layout::Retained` and lays each frame out with it. Each
+node of this frame is matched to last frame's of the same `Key`; its taffy
+style is computed and set only if it differs, its children only if they
+differ, and a text leaf whose `TextSpec` changed is marked dirty, since
+taffy cannot see what a measure function reads. Nodes no frame reached are
+removed. taffy marks a changed node and its ancestors dirty and answers the
+rest from its cache. A change of measurer -- `TextMeasure::identity`, which
+`FixedMetrics` takes from its ratios and each `Shaper` is given when made --
+starts the tree over. `layout::solve` is a fresh `Retained`, so every
+one-off layout in the workspace runs the same code.
+
+Alternating against the commit before, on the same documents: `still` and
+`drag` 38% cheaper at 4000 elements (37 ms to 22-26) and 45% at 16000 (190
+to 97-111); `cold` the same within the noise, once the kept tree's map hashed
+a key as itself (a key is already splitmix64's) and the children of each node
+were gathered on one shared stack rather than a `Vec` each. Over a whole run
+of the example, 29 to 34% fewer instructions.
+
+The property holds it to a fresh layout: after the controls are worked, the
+frame drawn from what was kept must be command for command the first frame
+of the same document loaded again with the same model. For that to mean
+anything, layout must follow the model, so the generator writes some
+dimensions that follow a level (`10px + model.s3 * 40px`) and some texts
+that read one (`"{round(model.s3 * 100)}"`). Breaking each of the three
+updates -- styles, children, text -- fails it.
+
+### What was mended before
 
 Measured with the frame split into build, layout and flatten, and a
 profile with frame pointers (`RUSTFLAGS="-C force-frame-pointers=yes"`,
