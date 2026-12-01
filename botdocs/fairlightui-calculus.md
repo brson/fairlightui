@@ -41,7 +41,9 @@ u ::= none | px | pct | deg | rad | ms | s | db      units
 τ ::= num u | num ?                                   a number, its unit known or not
     | str | lit s                                     any string; the string s
     | word | ident n                                  any word; the word n
+    | indexed                                         an id: cell[i], which is no word
     | bool | colour | finish | range
+    | albedo                                          a finish's albedo: a colour, or a gradient
     | [τ]                                             a list of τ
     | { ℓ₁: τ₁, …, ℓₖ: τₖ }                           a record with at least these fields
     | n(τ₁, …, τₖ)                                    a tagged call: bevel(2px)
@@ -58,6 +60,15 @@ sound because a list value is immutable.
 
 `num ?` is a number whose unit the pass could not work out: a quantity is
 one quantity, so it is not a union of units but a `?` confined to numbers.
+`albedo` is the same kind of thing for a finish's albedo. A finish built --
+a theme role, a palette entry -- answers `.albedo` with a colour, a
+gradient's first (`Value::field`); a record a prop or a `let` holds as a
+finish answers with its field, which may be `linear(…)`. `finish` is the
+type of both, so `.albedo` of a theme role or a palette entry no later
+binding hides is `colour` (`Scope::built_finish`), and of anything else is
+`albedo`: a colour or a gradient, which is not known. It is not the union
+`colour ∪ linear(…)`, since a union says each member may occur, and a union
+would make normal mode report documents that work.
 
 ## Positions
 
@@ -86,6 +97,7 @@ rules are ordinary semantic subtyping:
 num u ≲ num u'       if u and u' are one quantity (deg, rad; ms, s)
 num _ ≲ num ?        num ? ≲ num _
 lit s ≲ str          str ≲ str          lit s ≲ lit s
+colour, albedo, linear(…) ≲ albedo      albedo ≲ colour   (could-be)
 ident n ≲ word       word ≲ word        ident n ≲ ident n
 finish ≲ finish      { … } ≲ finish
 { ℓᵢ: τᵢ } ≲ { ℓⱼ: σⱼ }   if every ℓⱼ is some ℓᵢ with τᵢ ≲ σⱼ
@@ -114,6 +126,7 @@ The could-be rules, all of them as of `299f38e`:
 | `str` | a setting, `Material` | only some strings |
 | `n(τ…)`, held in a `let` | `Profile`, `Travel`, `Grain`, `Motion` | the tag is checked; the arguments are not |
 | `{ … }` | `Carve` | fields are checked; a missing `by` may be there |
+| `albedo` | a colour's position, or scaled by `*` | a colour; not a gradient |
 
 `word ▷ Ident`, `str ▷ Ident`, `_ ▷ Slot` and `_ ▷ Payload` are not casts:
 every value of those types reads there.
@@ -234,8 +247,12 @@ or corners through a `let`. *Tested* by the soundness property in
 on purpose: 20000 seeds hold. Its findings so far were each a could-be rule
 complete mode did not refuse, or a semantics bug. *Open*: the generator
 writes only some of the language, so the property is as strong as its
-coverage; the could-be rules above are complete as far as `satisfies` goes,
-but `synth` has not been audited the same way.
+coverage. The could-be rules above are complete as far as `satisfies` and
+`synth` go, both audited by probing each rule; `fits`, which holds an
+instance's arguments, is not mode-aware, so `albedo ≲ colour` there is not
+refused by a complete load. And `albedo` exists only because a record
+standing for a finish and a finish built answer `.albedo` differently; making
+them answer alike, in the evaluator, would remove the type.
 
 **T2, no false positives.** If normal mode says a certain diagnostic at `e`,
 every run that evaluates `e` repairs there. This is success typing's promise

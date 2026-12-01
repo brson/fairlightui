@@ -3405,3 +3405,36 @@ fn a_complete_load_refuses_a_word_prop_where_only_some_words_go() {
     let said = completely(&src("m: lens | wibble = lens", material));
     assert!(said.contains("no material named `wibble`"), "{said}");
 }
+
+/// A bare name indexed is an id, `cell[0]`, and no longer the word it was, so
+/// it is not a setting or a material.
+#[test]
+fn an_indexed_name_is_an_id_and_no_word() {
+    for (body, says) in [
+        ("column { align = center[0]; stack { w = 4px; h = 4px } }", "`align` is a name, and this is an indexed id"),
+        ("stack { w = 4px; h = 4px; finish = { albedo = #808080, material = lens[1] } }", "this is an indexed id"),
+    ] {
+        let e = Document::parse_strict("t.fui", &in_scene("", body)).err().unwrap_or_else(|| panic!("`{body}` should be refused"));
+        assert!(e.contains(says), "`{body}`: {e}");
+    }
+    assert_eq!(completely(&in_scene("", "row { stack { id = cell[1]; w = 4px; h = 4px } }")), "");
+}
+
+/// A record standing for a finish answers `.albedo` with whatever its albedo
+/// is, a gradient included, which its type does not say: scaling one is fine
+/// leniently and refused by a complete load. A finish built, the theme's or a
+/// palette's, answers with a colour, a gradient's first.
+#[test]
+fn an_albedo_read_off_a_finish_could_be_a_gradient() {
+    let scaled = "stack { w = 4px; h = 4px; finish = { albedo = f.albedo * 0.5 } }";
+    let src = format!("component bar {{\n  props {{ f: finish = {{ albedo = linear(90deg, #202020, #404040) }} }}\n  scene {{ size = (20px, 20px); {scaled} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }} }}");
+    assert!(completely(&src).contains("this scales an albedo, which could be a gradient"), "{}", completely(&src));
+    // Passed on as an albedo, it is whichever it is.
+    assert_eq!(completely(&src.replace("f.albedo * 0.5", "f.albedo")), "");
+    let themed = "stack { w = 4px; h = 4px; finish = { albedo = theme.bg_panel.albedo * 0.5 } }";
+    assert_eq!(completely(&in_scene("", themed)), "");
+    let graded = format!("theme {{ bg_panel = {{ albedo = linear(90deg, #202020, #404040) }} }}\n{}", in_scene("", themed));
+    assert_eq!(completely(&graded), "");
+    let palette = "palette { g = { albedo = linear(90deg, #202020, #404040) } }\nscene { size = (40px, 40px); stack { w = 4px; h = 4px; finish = { albedo = g.albedo * 0.5 } } }";
+    assert_eq!(completely(palette), "");
+}

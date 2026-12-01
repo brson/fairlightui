@@ -200,6 +200,8 @@ pub enum Want {
     Colour,
     /// A name from the material table.
     Material,
+    /// A finish's albedo: a colour, or `linear(angle, from, to)`.
+    Albedo,
     /// `radial` or `linear(angle)`.
     Grain,
     /// One drawn surface. A bare colour is not one; see `props::opt_finish`.
@@ -617,7 +619,7 @@ pub const MATERIAL: &[PropSpec] = &[
 /// `finish = { material = ... }` is not. Written down once, that asymmetry has
 /// nowhere to hide.
 pub const FINISH: &[PropSpec] = &[
-    prop(Prop::Albedo, Want::Colour, Default_::None),
+    prop(Prop::Albedo, Want::Albedo, Default_::None),
     prop(Prop::Emission, Want::Colour, Default_::None),
     prop(Prop::Material, Want::Material, Default_::None),
 ];
@@ -801,7 +803,7 @@ mod tests {
             Want::Pair => "(4px, 4px)",
             Want::Str => "\"x\"",
             Want::Bool => "true",
-            Want::Colour => "#3f3f3f",
+            Want::Colour | Want::Albedo => "#3f3f3f",
             Want::Material => "matte_plastic",
             Want::Grain => "radial",
             Want::Finish => "theme.bg_panel",
