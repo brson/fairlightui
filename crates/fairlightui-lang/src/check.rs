@@ -268,6 +268,7 @@ pub struct Scope<'a> {
     inputs: &'a [&'a str],
     /// The theme's entries, which the prelude declares.
     theme: &'a [String],
+    materials: &'a [String],
     /// Whether an expression this pass cannot type is itself a complaint;
     /// see [`crate::doc::Mode::Complete`].
     complete: bool,
@@ -301,6 +302,8 @@ pub enum Param {
 pub struct Shared<'a> {
     pub theme: &'a [String],
     pub palette: &'a [String],
+    /// Every material a finish may name: the prelude's and every module's.
+    pub materials: &'a [String],
 }
 
 impl<'a> Scope<'a> {
@@ -962,6 +965,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 
         // A record where a finish is wanted is a finish written out.
         (ExprKind::Record(fs), Want::Finish) => {
+            out.extend(unknown_material(scope, &synth(scope, e, &mut Vec::new()), e.span));
             for (field, value) in fs {
                 match schema::FINISH.iter().find(|p| p.name.name() == field) {
                     Some(p) => check(scope, value, &p.want, field, out),
@@ -1032,24 +1036,79 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // Everything else: synthesize, and see whether it fits.
         _ => {
             let ty = synth(scope, e, out);
-            if let Err(d) = satisfies(want, &ty, &format!("`{name}`"), e.span) {
-                out.push(d);
-            } else if scope.complete && matches!(want, Want::OneOf(_)) && ty.members().contains(&Ty::Word) {
-                out.push(
-                    Diag::new(e.span, format!("`{name}` is one of its settings, and this could be any word"))
-                        .about("a word")
-                        .note("a prop or slot typed by its default holds whichever word it is given")
-                        .help("say which words in its type: `align: start | center | end = center`"),
-                );
-            } else if scope.complete && matches!(want, Want::OneOf(_)) && ty.members().contains(&Ty::Str) {
-                out.push(
-                    Diag::new(e.span, format!("`{name}` is one of its settings, and this could be any string"))
-                        .about("a string")
-                        .note("a string's text is known only where it is written whole, as \"center\""),
-                );
+            match satisfies(want, &ty, &format!("`{name}`"), e.span) {
+                Err(d) => out.push(d),
+                Ok(()) => out.extend(could_be(scope, want, &ty, name, e.span)),
             }
         }
     }
+}
+
+/// A material a finish of type `ty` names that the document has no such
+/// name for, which is certain.
+///
+/// Said of the finish, at `span`, as the reader says it, so that a frame
+/// saying it again is the same complaint: a value does not know where in a
+/// record it was written.
+fn unknown_material(scope: &Scope<'_>, ty: &Ty, span: Span) -> Option<Diag> {
+    let named = ty.members().into_iter().flat_map(|t| match t {
+        Ty::Record(fields) => fields.into_iter().filter(|(f, _)| f == "material").flat_map(|(_, t)| t.members()).collect(),
+        _ => Vec::new(),
+    });
+    let n = named.into_iter().find_map(|t| match t {
+        Ty::Ident(n) | Ty::Lit(n) if !scope.materials.contains(&n) => Some(n),
+        _ => None,
+    })?;
+    let names: Vec<&str> = scope.materials.iter().map(String::as_str).collect();
+    Some(crate::props::no_material(span, &n, &names))
+}
+
+/// What is wrong with a value `satisfies` lets through because it could be
+/// right: a finish naming a material there is none of, and, to a complete
+/// check, a word or a string of unknown text where only some are taken.
+fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> Option<Diag> {
+    let members = ty.members();
+    if *want == Want::Finish {
+        return unknown_material(scope, ty, span);
+    }
+    if !scope.complete {
+        return None;
+    }
+    // Where only some words are taken, and so some strings: `auto` for a
+    // length, `none` for an edge.
+    let some_words = matches!(
+        want,
+        Want::OneOf(_)
+            | Want::Material
+            | Want::Profile
+            | Want::Travel
+            | Want::Grain
+            | Want::Motion
+            | Want::Dim
+            | Want::Pair
+            | Want::Edge
+    );
+    let some_strings = matches!(want, Want::OneOf(_) | Want::Material);
+    let takes = match want {
+        Want::OneOf(_) => "is one of its settings",
+        _ => "takes only some",
+    };
+    if some_words && members.contains(&Ty::Word) {
+        return Some(
+            Diag::new(span, format!("`{name}` {takes}, and this could be any word"))
+                .about("a word")
+                .note("a prop or slot typed by its default holds whichever word it is given")
+                .help("say which words in its type: `align: start | center | end = center`"),
+        );
+    }
+    if some_strings && members.contains(&Ty::Str) {
+        return Some(
+            Diag::new(span, format!("`{name}` {takes}, and this could be any string"))
+                .about("a string")
+                .note("a string's text is known only where it is written whole, as \"center\""),
+        );
+    }
+    None
 }
 
 /// How a property's call forms read in a message.
@@ -1293,8 +1352,29 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Str => Ok(()),
             _ => no("a name"),
         },
+        // A record type names fields its values have at least, so a field a
+        // carve does not take is certain; one it needs and the type does not
+        // name may be there all the same.
         Want::Carve => match ty {
-            Ty::Record(_) | Ty::List(_) => Ok(()),
+            Ty::Record(fields) => fields.iter().try_for_each(|(field, t)| {
+                let want = match field.as_str() {
+                    "by" => Want::Ident,
+                    "gap" | "fillet" => Want::Length,
+                    "edge" => Want::Edge,
+                    other => {
+                        return Err(Diag::new(span, format!("a carve has no `{other}`"))
+                            .about("not a field of a carve")
+                            .did_you_mean(other, ["by", "gap", "edge", "fillet"])
+                            .note("a carve is `by`, and an optional `gap`, `edge` and `fillet`"));
+                    }
+                };
+                satisfies(&want, t, &format!("a carve's `{field}`"), span)
+            }),
+            Ty::List(t) => t.members().iter().try_for_each(|m| match m {
+                Ty::Record(_) => satisfies(want, m, subject, span),
+                Ty::Unknown => Ok(()),
+                m => Err(Diag::new(span, format!("a carve is a record, and this is {}", m.describe())).about(m.describe())),
+            }),
             _ => no("a record, or a list of them"),
         },
         Want::Edge => match ty {
@@ -1302,12 +1382,45 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Ident(n) if n == "none" => Ok(()),
             _ => no("a record or `none`"),
         },
-        Want::Profile | Want::Travel | Want::Grain | Want::Motion => match ty {
-            Ty::Ident(_) | Ty::Tagged(..) => Ok(()),
-            _ => no("a name or a call"),
-        },
+        // Which name or call is known where it was written, and held to the
+        // reader's here, wherever it came from.
+        Want::Profile | Want::Travel | Want::Grain | Want::Motion => {
+            let (names, tags): (&[&str], &[&str]) = match want {
+                Want::Profile => (&["flat", "dome"], &["bevel", "groove", "dome", "cylinder", "edge"]),
+                Want::Travel => (&[], &["vertical", "horizontal"]),
+                Want::Grain => (&["radial", "linear"], &["linear"]),
+                _ => (&["none"], &["spring"]),
+            };
+            let forms = || {
+                let calls = tags.iter().map(|t| format!("{t}(…)"));
+                names.iter().map(|n| n.to_string()).chain(calls).collect::<Vec<_>>().join(", ")
+            };
+            match ty {
+                Ty::Ident(n) if !names.contains(&n.as_str()) => Err(Diag::new(span, format!("{subject} is {}, and this is `{n}`", forms()))
+                    .about("not one of its forms")
+                    .did_you_mean(n, names.iter().chain(tags).copied())),
+                Ty::Tagged(t, _) if !tags.contains(&t.as_str()) => Err(Diag::new(span, format!("{subject} is {}, and this is `{t}(…)`", forms()))
+                    .about("not one of its forms")
+                    .did_you_mean(t, tags.iter().copied())),
+                Ty::Ident(_) | Ty::Tagged(..) => Ok(()),
+                _ => no("a name or a call"),
+            }
+        }
+        // A width and a finish, of which a list's element type is the join.
         Want::Outline => match ty {
-            Ty::List(_) => Ok(()),
+            Ty::List(t) => {
+                let members = t.members();
+                let width = |m: &Ty| matches!(m, Ty::Num(UnitOf::Known(Unit::Px) | UnitOf::Unknown));
+                let finish = |m: &Ty| matches!(m, Ty::Finish | Ty::Record(_));
+                let unknown = members.contains(&Ty::Unknown);
+                let fits = members.iter().all(|m| width(m) || finish(m) || *m == Ty::Unknown)
+                    && (unknown || members.iter().any(width))
+                    && (unknown || members.iter().any(finish));
+                match fits {
+                    true => Ok(()),
+                    false => no("a width and a finish"),
+                }
+            }
             _ => no("a width and a finish"),
         },
         Want::Refused(why) => Err(Diag::new(span, *why).about("not painted this way")),
@@ -1345,14 +1458,14 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, materials: shared.materials, complete, undecided: Cell::new(0) };
         let t = binding_type(&scope, name, init, ty.as_ref(), &mut out);
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
         ast.model.iter().filter(|(_, _, _, f, _)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, materials: shared.materials, complete, undecided: Cell::new(0) };
     // The prelude's palette is beneath every file's own names.
     for name in shared.palette {
         scope.push(name, Ty::Finish);
@@ -1469,7 +1582,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
     for name in shared.palette {
         scope.push(name, Ty::Finish);
     }
@@ -1601,7 +1714,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
@@ -1609,7 +1722,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
         .collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
         for name in shared.palette {
             scope.push(name, Ty::Finish);
         }
@@ -2299,7 +2412,8 @@ mod tests {
         let dark = pre.shared.resolved(&pre.schemes[crate::ast::Scheme::Dark.index()]);
         let theme: Vec<String> = dark.theme.iter().map(|p| p.name.clone()).collect();
         let palette: Vec<String> = dark.palette.iter().map(|(n, _)| n.clone()).collect();
-        let shared = Shared { theme: &theme, palette: &palette };
+        let materials: Vec<String> = pre.materials.iter().map(|(n, ..)| n.clone()).collect();
+        let shared = Shared { theme: &theme, palette: &palette, materials: &materials };
         document(&ast, &[], &[], &shared, false).iter().map(|d| d.render("t.fui", src)).collect()
     }
 

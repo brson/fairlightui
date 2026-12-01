@@ -991,18 +991,8 @@ impl Props {
         // Reporting it as absent rather than substituting an id here is what
         // keeps the fallback in one place: the finish gets the material it
         // would have had had nobody typed anything.
-        self.warn(
-            Diag::warning(span, format!("no material named `{text}`"))
-                .did_you_mean(&text, self.materials.iter().map(|m| m.name.as_str()))
-                .note(
-                    "shading it as though no `material` were given, so the rest of the \
-                     scene still shows",
-                )
-                .note(format!(
-                    "available: {}",
-                    self.materials.iter().map(|m| m.name.to_string()).collect::<Vec<_>>().join(" ")
-                )),
-        );
+        let names: Vec<&str> = self.materials.iter().map(|m| m.name.as_str()).collect();
+        self.warn(no_material(span, text, &names));
         Ok(None)
     }
 
@@ -1502,6 +1492,16 @@ fn align_of(setting: &str) -> Align {
     }
 }
 
+/// That a finish names a material the document has none of, among `names`:
+/// said by the check pass and by the reader in the same words, at the same
+/// span, so that they are one complaint.
+pub(crate) fn no_material(span: Span, text: &str, names: &[&str]) -> Diag {
+    Diag::warning(span, format!("no material named `{text}`"))
+        .did_you_mean(text, names.iter().copied())
+        .note("shading it as though no `material` were given, so the rest of the scene still shows")
+        .note(format!("available: {}", names.join(" ")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1741,3 +1741,4 @@ mod tests {
         assert!(p.take_warnings().is_empty());
     }
 }
+

@@ -174,7 +174,15 @@ enum Kind {
     Word,
     /// True or false, which only a component's prop is.
     Flag,
+    /// A material's name, which only a component's prop is, typed by every
+    /// material there is.
+    Look,
+    /// A profile's name, which only a component's prop is.
+    Form,
 }
+
+/// The profiles a profile's prop takes: those that are a bare name.
+const FORMS: &[&str] = &["flat", "dome"];
 
 /// What a container is besides one: the document's root, or a component's
 /// that puts its caller's body last.
@@ -415,10 +423,13 @@ impl Gen {
             Want::OneOf(set) => self.pick(set).to_string(),
             Want::Finish => self.finish(),
             Want::Outline => format!("({}, {})", px(self.rng.random_range(1..=2)), self.finish()),
-            Want::Profile => {
-                let profiles = ["flat", "dome", "dome(30deg)", "bevel(2px)", "groove(1px)", "cylinder(horizontal)"];
-                self.pick(&profiles).to_string()
-            }
+            Want::Profile => match self.prop_of(Kind::Form) {
+                Some(p) if self.chance(0.5) => p,
+                _ => {
+                    let profiles = ["flat", "dome", "dome(30deg)", "bevel(2px)", "groove(1px)", "cylinder(horizontal)"];
+                    self.pick(&profiles).to_string()
+                }
+            },
             Want::Motion => self.pick(MOTIONS).to_string(),
             Want::Str => match p.name {
                 Prop::Content => self.content(),
@@ -476,7 +487,11 @@ impl Gen {
         // No surface reflects more than 0.9 of what falls on it, which the
         // language holds an albedo to; 0xd0 is about 0.63 in every channel.
         let [r, g, b]: [u8; 3] = std::array::from_fn(|_| self.rng.random_range(0x10..=0xd0));
-        format!("{{ albedo = #{r:02x}{g:02x}{b:02x}, material = {} }}", self.pick(&self.vocab.materials))
+        let material = match self.prop_of(Kind::Look) {
+            Some(p) if self.chance(0.5) => p,
+            _ => self.pick(&self.vocab.materials).clone(),
+        };
+        format!("{{ albedo = #{r:02x}{g:02x}{b:02x}, material = {material} }}")
     }
 
     fn content(&mut self) -> String {
@@ -610,14 +625,17 @@ impl Gen {
                 false => format!("theme.{}", self.pick(&self.vocab.roles)),
             },
             Kind::Word => format!("\"{}\"", self.pick(WORDS)),
-            Kind::Flag => unreachable!("a flag is only ever a prop"),
+            Kind::Flag | Kind::Look | Kind::Form => unreachable!("only ever a prop"),
         };
         self.lets.push((name.clone(), value));
         name
     }
 
     fn other_kind(&mut self, kind: Kind) -> Kind {
-        let others: Vec<Kind> = [Kind::Space, Kind::Finish, Kind::Word, Kind::Flag].into_iter().filter(|k| *k != kind).collect();
+        let others: Vec<Kind> = [Kind::Space, Kind::Finish, Kind::Word, Kind::Flag, Kind::Look, Kind::Form]
+            .into_iter()
+            .filter(|k| *k != kind)
+            .collect();
         *self.pick(&others)
     }
 
@@ -634,7 +652,27 @@ impl Gen {
                 true => format!("model.{}", self.slot(Slot::Flag)),
                 false => self.chance(0.5).to_string(),
             },
+            // The caller's own prop of the kind, passed on, or a name.
+            Kind::Look | Kind::Form => match self.prop_of(kind) {
+                Some(p) if self.chance(0.3) => p,
+                _ => self.pick(&self.words(kind)).clone(),
+            },
         }
+    }
+
+    /// The names a prop of `kind` takes.
+    fn words(&self, kind: Kind) -> Vec<String> {
+        match kind {
+            Kind::Look => self.vocab.materials.clone(),
+            Kind::Form => FORMS.iter().map(|f| f.to_string()).collect(),
+            _ => unreachable!("only a material's or a profile's prop is one of some names"),
+        }
+    }
+
+    /// One of the props in scope of `kind`, if there is one.
+    fn prop_of(&mut self, kind: Kind) -> Option<String> {
+        let props: Vec<String> = self.props.iter().filter(|(_, k)| *k == kind).map(|(n, _)| n.clone()).collect();
+        (!props.is_empty()).then(|| self.pick(&props).clone())
     }
 
     /// A component, written into `out` above the scene, in a scope of its
@@ -645,7 +683,7 @@ impl Gen {
         let mut props = Vec::new();
         let mut decls = Vec::new();
         for i in 0..self.rng.random_range(0..=4) {
-            let kind = *self.pick(&[Kind::Space, Kind::Finish, Kind::Word, Kind::Flag]);
+            let kind = *self.pick(&[Kind::Space, Kind::Finish, Kind::Word, Kind::Flag, Kind::Look, Kind::Form]);
             let prop = format!("{}{i}", kind.prop());
             // A record default would type the prop as that record, which a
             // theme's finish is not, so a finish says what it is.
@@ -654,6 +692,18 @@ impl Gen {
                 Kind::Space => format!("{prop} = {}", px(self.rng.random_range(0..=8))),
                 Kind::Word => format!("{prop} = \"{}\"", self.pick(WORDS)),
                 Kind::Flag => format!("{prop} = {}", self.chance(0.5)),
+                // Typed by the names it takes; made wrong, untyped, and so
+                // any word, with the other kind's name for a default.
+                Kind::Look | Kind::Form => {
+                    let words = self.words(kind);
+                    match self.wild() {
+                        true => {
+                            let other = self.words(if kind == Kind::Look { Kind::Form } else { Kind::Look });
+                            format!("{prop} = {}", self.pick(&other))
+                        }
+                        false => format!("{prop}: {} = {}", words.join(" | "), self.pick(&words)),
+                    }
+                }
             };
             decls.push(decl);
             props.push((prop, kind));
@@ -787,7 +837,7 @@ impl Kind {
             Kind::Space => "space",
             Kind::Finish => "surface",
             Kind::Word => "word",
-            Kind::Flag => unreachable!("a flag is only ever a prop"),
+            Kind::Flag | Kind::Look | Kind::Form => unreachable!("only ever a prop"),
         }
     }
 
@@ -798,6 +848,8 @@ impl Kind {
             Kind::Finish => "tint",
             Kind::Word => "say",
             Kind::Flag => "lit",
+            Kind::Look => "look",
+            Kind::Form => "form",
         }
     }
 }

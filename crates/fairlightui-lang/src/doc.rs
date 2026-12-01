@@ -855,7 +855,8 @@ impl Document {
                 }
             }
         }
-        let shared = crate::check::Shared { theme: &theme_names, palette: &palette_names };
+        let material_names: Vec<String> = self.prog.materials.iter().map(|m| m.name.to_string()).collect();
+        let shared = crate::check::Shared { theme: &theme_names, palette: &palette_names, materials: &material_names };
 
         // What can be decided without running the document, decided once.
         // Reporting only: these are warnings whatever they are about, so a

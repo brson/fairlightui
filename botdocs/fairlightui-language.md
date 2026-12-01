@@ -1705,10 +1705,23 @@ used where only one will do. What it cannot type: an `if` whose arms differ,
 a list whose elements do, a number whose unit depends on its arguments, a
 slot named by a computed string among slots of different types, an empty
 list, which says nothing of what it holds, and a word a prop or slot is typed
-by its default as, landing where a setting is wanted, since a caller may give
-any word. The last two are what a binding's type is for. A document that
-loads completely and draws a frame is wrong, if at all, only in ways no type
-says: an index past the end, a duplicate `key`.
+by its default as, or a string of text not written whole, landing where only
+some words are taken -- a setting, a material, a profile, a travel, a grain,
+a motion, a length's `auto`, an edge's `none` -- since a caller may give any.
+The last are what a binding's type is for: `m: lens | matte_plastic = lens`.
+A document that loads completely and draws a frame is wrong, if at all, only
+in ways no type says: an index past the end, a duplicate `key`.
+
+Every check holds a value it can type to where it lands, wherever it came
+from, as a literal written there is held: a name or call held in a `let` to
+a profile's, a travel's, a grain's or a motion's forms; a material a finish
+names, literal or held, to the document's materials, said at the finish in
+the reader's own words (`props::no_material`) so that a lenient load says it
+once; a carve's fields to a carve's, and an outline's list to a width and a
+finish. Each is certain, so normal mode says it too. The rules `satisfies`
+lets through because a value *could* be right are exactly those a complete
+check refuses (`check::could_be`); in gradual terms, the casts left in what
+is meant to be the static fragment.
 
 ### What a mistake costs
 

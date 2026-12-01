@@ -1771,7 +1771,7 @@ fn a_carve_names_the_node_it_cuts_out() {
         ("carve = { by = knob, fillet = -1px }", "a carve's `fillet` is not negative"),
         ("carve = [{ by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }]", "a box has 9 carves, and the most is 8"),
         ("carve = { by = knob, depth = 2px }", "a carve has no `depth`"),
-        ("carve = { by = knob, edge = 2px }", "a side of an edge is a record or `none`"),
+        ("carve = { by = knob, edge = 2px }", "a carve's `edge` is a record or `none`"),
         ("carve = { by = nobody }", "a carve's `by` names no node in the scene"),
     ] {
         let src = format!(
@@ -3361,4 +3361,47 @@ fn a_passed_slot_reads_as_its_callers_default() {
     // Nothing is bound to write an element of the flag once it is stored.
     doc.apply(Action::Activate { id: Id::new("o/i/c") });
     let _ = scene(&doc, 0.0);
+}
+
+/// A name or a value a `let` holds is held where it lands to what that
+/// position takes, as one written there is: a material the document has,
+/// a profile's or a motion's forms, a carve's fields, an outline's width and
+/// finish. Each is certain, so a strict load refuses it.
+#[test]
+fn what_a_let_holds_is_held_to_where_it_lands() {
+    for (lets, body, says) in [
+        ("let m = \"wibble\"", "stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } }", "no material named `wibble`"),
+        ("let m = wibble", "stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } }", "no material named `wibble`"),
+        ("let f = { albedo = #808080, material = wibble }", "stack { w = 4px; h = 4px; finish = f }", "no material named `wibble`"),
+        ("let p = dome", "stack { w = 4px; h = 4px; transition = p }", "`transition` is none, spring(…), and this is `dome`"),
+        ("let p = wobble(2px)", "stack { w = 4px; h = 4px; profile = p }", "and this is `wobble(…)`"),
+        ("let c = { by = k, x = 1 }", "stack { w = 4px; h = 4px; carve = c }", "a carve has no `x`"),
+        ("let b = [1px, 2px]", "stack { w = 4px; h = 4px; border = b }", "`border` is a width and a finish"),
+    ] {
+        let src = in_scene(lets, body);
+        let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{lets}` should be refused"));
+        assert!(e.contains(says), "`{lets}`: {e}");
+    }
+}
+
+/// A prop typed by its default holds whichever word its caller gives, which
+/// a complete load cannot vouch for where only some words are taken; typed by
+/// the words it takes, it can.
+#[test]
+fn a_complete_load_refuses_a_word_prop_where_only_some_words_go() {
+    let src = |decl: &str, body: &str| {
+        format!("component bar {{\n  props {{ {decl} }}\n  scene {{ size = (20px, 20px); {body} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }} }}")
+    };
+    let material = "stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } }";
+    for (decl, body) in [
+        ("m = lens", material),
+        ("p = flat", "stack { w = 4px; h = 4px; profile = p }"),
+        ("d = auto", "stack { w = d; h = 4px }"),
+    ] {
+        let said = completely(&src(decl, body));
+        assert!(said.contains("takes only some, and this could be any word"), "`{decl}`: {said}");
+    }
+    assert_eq!(completely(&src("m: lens | matte_plastic = lens", material)), "");
+    let said = completely(&src("m: lens | wibble = lens", material));
+    assert!(said.contains("no material named `wibble`"), "{said}");
 }

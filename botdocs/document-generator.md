@@ -46,7 +46,10 @@ Besides elements and literal values it writes:
   body as a container is (one to four items), as a panel or a card would
   be: so much of a document is built in some caller's scope, inside some
   instance, as an application's is. An instance in place of a leaf is given
-  at most two items.
+  at most two items. Besides those, a prop may be a material's name, typed
+  by every material (`look0: default | … | lens = lens`) and used as a
+  finish's `material`, or a profile's, `form0: flat | dome = dome`, used as
+  `profile`; a caller passes a name, or its own such prop.
 - finishes as theme roles, scaled roles, `let`s and `{ albedo, material }`
   records
 
@@ -344,7 +347,9 @@ name, which measured no faster than the walk over its few entries.
 another property's value under this one's name (`content = 4px`), a prop
 argument of another kind, a slot of another type passed (a flag, a number
 or a list for another of these; never another range or length of the same,
-which no type says), a payload that is a string. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
+which no type says), a payload that is a string, and a material's or a
+profile's prop left untyped with the other's name for a default -- a word
+that could be any, which a complete load must refuse where it lands. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
 
 - **soundness**: what a complete load accepts draws, and works its
   controls, with nothing said. Between a fifth and four fifths of the
@@ -397,6 +402,15 @@ not carry. The generator writes none of these.
   lenient load once the flag was stored. `Slot::default` is now the default
   of the place the slot is stored in. A complete load was not affected,
   since it refuses the mismatch.
+- **Values a `let` or prop held were not held to where they landed.** A
+  complete load took a word prop as a material, a profile, a travel, a
+  motion, a length or a pair, and any name or call held in a `let` as a
+  profile's, a travel's, a grain's or a motion's (`transition = form2`, a
+  profile prop); no check at all looked at a material's name, or at the
+  fields of a carve or the list of an outline held in a `let`. Found by
+  probing each rule of `satisfies` that accepts what could be right, and the
+  generator's material and profile props, without which 3000 seeds missed
+  it; with them the sweep fails at seed 995 on the old checker.
 - **Not findings:** a 4-cell list passed for a 10-cell slot was once the
   generator's wild "slot of another kind", and so a complete load drew an
   index past the end, which it does not promise against. The swap now
