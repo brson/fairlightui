@@ -64,9 +64,6 @@ pub enum Ty {
     Tagged(String, Vec<Ty>),
     /// A bare name indexed, `cell[i]`: an id, and no word.
     Indexed,
-    /// A finish's albedo: a colour, unless the finish was given a gradient,
-    /// which a finish's type does not say.
-    Albedo,
     /// A string whose text is known, which is what lets `model[p.slot]`
     /// over a table of slot names say which slots it reads.
     Lit(String),
@@ -110,7 +107,6 @@ impl Ty {
             Ty::Ident(n) => format!("`{n}`"),
             Ty::Word => "a word".into(),
             Ty::Indexed => "an indexed id".into(),
-            Ty::Albedo => "a colour or a gradient".into(),
             Ty::Tagged(n, _) => format!("`{n}(…)`"),
             Ty::Unknown => "something this pass cannot work out".into(),
         }
@@ -131,7 +127,6 @@ impl Ty {
             Ty::List(_) => "a list",
             Ty::Record(_) => "a record",
             Ty::Ident(_) | Ty::Word | Ty::Indexed => "a name",
-            Ty::Albedo => "a colour",
             Ty::Tagged(..) => "a call",
             Ty::Unknown => "something this pass cannot work out",
         }
@@ -169,7 +164,6 @@ impl Ty {
             Ty::Ident(n) => n.clone(),
             Ty::Word => "some word".into(),
             Ty::Indexed => "some id[i]".into(),
-            Ty::Albedo => "colour | linear(…)".into(),
             Ty::Tagged(n, _) => format!("{n}(…)"),
             Ty::Either(ts) => ts.iter().map(Ty::written).collect::<Vec<_>>().join(" | "),
             Ty::Unknown => "anything".into(),
@@ -280,9 +274,6 @@ pub struct Scope<'a> {
     /// The theme's entries, which the prelude declares.
     theme: &'a [String],
     materials: &'a [String],
-    /// Which of `locals` are palette entries, which a finish is built from
-    /// once, where a prop or a `let` of a finish may hold a record.
-    built: Vec<usize>,
     /// Whether an expression this pass cannot type is itself a complaint;
     /// see [`crate::doc::Mode::Complete`].
     complete: bool,
@@ -333,21 +324,6 @@ impl<'a> Scope<'a> {
         self.locals.push((name.to_string(), t));
     }
 
-    /// Bind a palette entry, a finish built once and so never a record.
-    fn push_built(&mut self, name: &str) {
-        self.built.push(self.locals.len());
-        self.push(name, Ty::Finish);
-    }
-
-    /// Whether `e` is a finish built rather than a record standing for one:
-    /// a theme role, or a palette entry no later binding hides.
-    fn built_finish(&self, e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::Field(root, _) => matches!(&root.kind, ExprKind::Name(t) if t == "theme" && self.get(t).is_none()),
-            ExprKind::Name(n) => self.locals.iter().rposition(|(k, _)| **k == **n).is_some_and(|i| self.built.contains(&i)),
-            _ => false,
-        }
-    }
 
     fn mark(&self) -> usize {
         self.locals.len()
@@ -492,19 +468,15 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                         Ty::Unknown
                     }
                 },
-                // A finish answers to the terms it is made of. `material` is
-                // not among them at runtime, so this says nothing about it
-                // rather than promising something the evaluator will refuse.
-                // Its albedo may be a gradient.
-                // A finish built, as the theme's and a palette's are,
-                // answers with a colour, a gradient's first; a record a prop
-                // or a `let` holds as a finish answers with whatever its
-                // albedo is.
-                Ty::Finish if name == "albedo" => match scope.built_finish(base) {
-                    true => Ty::Colour,
-                    false => Ty::Albedo,
+                // A finish answers to the terms it is made of. Whatever is
+                // typed a finish holds one built, a record having been made
+                // one where it was bound, so its albedo is a colour, a
+                // gradient's first, and its material one of the table's.
+                Ty::Finish if name == "albedo" || name == "emission" => Ty::Colour,
+                Ty::Finish if name == "material" => match &scope.materials[..] {
+                    [one] => Ty::Ident(one.clone()),
+                    all => Ty::Either(all.iter().map(|m| Ty::Ident(m.clone())).collect()),
                 },
-                Ty::Finish if name == "emission" => Ty::Colour,
                 Ty::Range if name == "lo" || name == "hi" => Ty::num(Unit::None),
                 Ty::Unknown => Ty::Unknown,
                 // A field of one of several records is that field of each.
@@ -805,15 +777,7 @@ fn binary(
         "==" | "!=" if !matches!((&x, &y), (Ty::Num(_), Ty::Num(_))) => return Ty::Bool,
         // Scaling a finish or a colour turns its light down and is not
         // arithmetic on a number.
-        "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour | Ty::Albedo, Ty::Num(_) | Ty::Unknown) | (Ty::Num(_) | Ty::Unknown, Ty::Finish | Ty::Colour | Ty::Albedo)) => {
-            // A gradient is not scaled, and an albedo could be one.
-            if scope.complete && (x == Ty::Albedo || y == Ty::Albedo) {
-                out.push(
-                    Diag::new(span, "this scales an albedo, which could be a gradient, and a gradient is not scaled")
-                        .about("a colour or a gradient")
-                        .note("a finish's type does not say whether its albedo is a colour or `linear(…)`"),
-                );
-            }
+        "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, Ty::Num(_) | Ty::Unknown) | (Ty::Num(_) | Ty::Unknown, Ty::Finish | Ty::Colour)) => {
             return if x == Ty::Finish || y == Ty::Finish { Ty::Finish } else { Ty::Colour };
         }
         "+" if x.is_text() && y.is_text() => return Ty::Str,
@@ -1121,13 +1085,6 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
     if !scope.complete {
         return None;
     }
-    if *want == Want::Colour && members.contains(&Ty::Albedo) {
-        return Some(
-            Diag::new(span, format!("`{name}` is a colour, and this is an albedo, which could be a gradient"))
-                .about("a colour or a gradient")
-                .note("a finish's type does not say whether its albedo is a colour or `linear(…)`"),
-        );
-    }
     // Where only some words are taken, and so some strings: `auto` for a
     // length, `none` for an edge.
     let some_words = matches!(
@@ -1345,16 +1302,13 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Bool => Ok(()),
             _ => no("true or false"),
         },
-        // An albedo read off a finish is a colour unless it is a gradient,
-        // which only a complete check refuses.
         Want::Colour => match ty {
-            Ty::Colour | Ty::Albedo => Ok(()),
+            Ty::Colour => Ok(()),
             _ => no("a colour"),
         },
-        // A gradient held, as one read off a finish is, was checked where it
-        // was written.
+        // A gradient held was checked where it was written.
         Want::Albedo => match ty {
-            Ty::Colour | Ty::Albedo => Ok(()),
+            Ty::Colour => Ok(()),
             Ty::Tagged(t, _) if t == "linear" => Ok(()),
             _ => no("a colour or `linear(angle, from, to)`"),
         },
@@ -1522,17 +1476,17 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, materials: shared.materials, built: Vec::new(), complete, undecided: Cell::new(0) };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, materials: shared.materials, complete, undecided: Cell::new(0) };
         let t = binding_type(&scope, name, init, ty.as_ref(), &mut out);
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
         ast.model.iter().filter(|(_, _, _, f, _)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, materials: shared.materials, built: Vec::new(), complete, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, materials: shared.materials, complete, undecided: Cell::new(0) };
     // The prelude's palette is beneath every file's own names.
     for name in shared.palette {
-        scope.push_built(name);
+        scope.push(name, Ty::Finish);
     }
 
     // Every scheme's blocks after the shared ones, each checked once.
@@ -1564,7 +1518,7 @@ pub fn document(
     for (name, e) in blocks().flat_map(|b| &b.palette) {
         unbound_yet(&scope, e, &later, &mut out);
         check(&scope, e, &Want::Finish, name, &mut out);
-        scope.push_built(name);
+        scope.push(name, Ty::Finish);
     }
     // A name only some schemes give is one the others do not have, and a
     // file reading it works until the host switches.
@@ -1646,9 +1600,9 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, built: Vec::new(), complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
     for name in shared.palette {
-        scope.push_built(name);
+        scope.push(name, Ty::Finish);
     }
     for (name, t) in defs {
         scope.push(name, t.clone());
@@ -1778,7 +1732,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, built: Vec::new(), complete: false, undecided: Cell::new(0) };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
@@ -1786,15 +1740,15 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
         .collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, built: Vec::new(), complete: false, undecided: Cell::new(0) };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
         for name in shared.palette {
-            scope.push_built(name);
+            scope.push(name, Ty::Finish);
         }
         for (name, t) in defs {
             scope.push(name, t.clone());
         }
         for (name, _) in std::iter::once(&ast.shared).chain(&ast.schemes).flat_map(|b| &b.palette) {
-            scope.push_built(name);
+            scope.push(name, Ty::Finish);
         }
         for (name, e, _, ty) in &ast.props {
             let t = binding_type(&scope, name, e, ty.as_ref(), &mut quiet);
@@ -2031,12 +1985,8 @@ fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Ident(a), Ty::Ident(b)) => a == b,
         (Ty::Ident(_) | Ty::Word, Ty::Word) => true,
         (Ty::Tagged(..), Ty::Tagged(..)) => true,
-        (Ty::Colour | Ty::Albedo, Ty::Albedo) => true,
-        (Ty::Tagged(t, _), Ty::Albedo) => t == "linear",
-        // A colour unless it is a gradient, as where a property wants one.
-        (Ty::Albedo, Ty::Colour) => true,
         (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
-        (Ty::Finish, Ty::Record(fs)) => fs.iter().all(|(k, _)| k == "albedo" || k == "emission"),
+        (Ty::Finish, Ty::Record(fs)) => fs.iter().all(|(k, _)| matches!(k.as_str(), "albedo" | "emission" | "material")),
         (Ty::Record(a), Ty::Record(b)) => {
             b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
         }

@@ -3420,21 +3420,23 @@ fn an_indexed_name_is_an_id_and_no_word() {
     assert_eq!(completely(&in_scene("", "row { stack { id = cell[1]; w = 4px; h = 4px } }")), "");
 }
 
-/// A record standing for a finish answers `.albedo` with whatever its albedo
-/// is, a gradient included, which its type does not say: scaling one is fine
-/// leniently and refused by a complete load. A finish built, the theme's or a
-/// palette's, answers with a colour, a gradient's first.
+/// Whatever is typed a finish is one, a record a prop holds included: it is
+/// made a finish where it is bound, as a theme role and a palette entry are,
+/// so it answers `.albedo` with a colour, a gradient's first, and `.emission`
+/// and `.material` whether or not they were written, and it scales.
 #[test]
-fn an_albedo_read_off_a_finish_could_be_a_gradient() {
-    let scaled = "stack { w = 4px; h = 4px; finish = { albedo = f.albedo * 0.5 } }";
-    let src = format!("component bar {{\n  props {{ f: finish = {{ albedo = linear(90deg, #202020, #404040) }} }}\n  scene {{ size = (20px, 20px); {scaled} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }} }}");
-    assert!(completely(&src).contains("this scales an albedo, which could be a gradient"), "{}", completely(&src));
-    // Passed on as an albedo, it is whichever it is.
-    assert_eq!(completely(&src.replace("f.albedo * 0.5", "f.albedo")), "");
-    let themed = "stack { w = 4px; h = 4px; finish = { albedo = theme.bg_panel.albedo * 0.5 } }";
-    assert_eq!(completely(&in_scene("", themed)), "");
-    let graded = format!("theme {{ bg_panel = {{ albedo = linear(90deg, #202020, #404040) }} }}\n{}", in_scene("", themed));
-    assert_eq!(completely(&graded), "");
-    let palette = "palette { g = { albedo = linear(90deg, #202020, #404040) } }\nscene { size = (40px, 40px); stack { w = 4px; h = 4px; finish = { albedo = g.albedo * 0.5 } } }";
-    assert_eq!(completely(palette), "");
+fn a_record_a_finish_prop_holds_answers_as_a_finish() {
+    let body = "stack { w = 4px; h = 4px; finish = { albedo = f.albedo * 0.5; emission = f.emission; material = f.material } }
+      stack { w = 4px; h = 4px; finish = f * 0.5 }
+      stack { w = 4px; h = 4px; finish = g * 0.5 }";
+    let src = format!(
+        "component bar {{\n  props {{ f: finish = {{ albedo = linear(90deg, #202020, #404040) }}; g = theme.bg_panel }}\n  scene {{ size = (20px, 20px); {body} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }}\n  bar {{ f = {{ albedo = #808080; material = matte_plastic }}; g = {{ albedo = #303030 }} }} }}"
+    );
+    assert_eq!(completely(&src), "");
+    let doc = Document::parse("t.fui", src.as_str()).expect("loads");
+    assert!(doc.scene(0.0, &mut FixedMetrics::default()).is_ok());
+    // A record a `let` holds is a record until it lands where a finish goes.
+    let held = in_scene("let t = { albedo = #808080 }", "stack { w = 4px; h = 4px; finish = t * 0.5 }");
+    assert!(completely(&held).contains("cannot apply `*` to a record and a number"), "{}", completely(&held));
+    assert_eq!(completely(&in_scene("let t = { albedo = #808080 }", "stack { w = 4px; h = 4px; finish = t }")), "");
 }

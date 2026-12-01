@@ -128,10 +128,6 @@ impl Value {
     pub fn field(&self, name: &str) -> Option<Value> {
         match self {
             Value::Record(fs) => fs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()),
-            // A finish is three named things, so it answers to their names.
-            // This is what lets one colour be worn by several materials --
-            // `{albedo:theme.knob_surface.albedo material:m}` -- without a
-            // second kind of colour value to carry it.
             // A range answers to its two ends, so a component given one can
             // label a readout with them.
             Value::Range(lo, hi) => match name {
@@ -139,6 +135,11 @@ impl Value {
                 "hi" => Some(Value::num(*hi)),
                 _ => None,
             },
+            // A finish is three named things, so it answers to their names.
+            // This is what lets one colour be worn by several materials --
+            // `{albedo:theme.knob_surface.albedo material:m}` -- without a
+            // second kind of colour value to carry it. Its material is named
+            // by the document's table, so the evaluator answers for that.
             Value::Finish(f) => match name {
                 "albedo" => Some(Value::Colour(match f.albedo {
                     Brush::Solid(c) => c,

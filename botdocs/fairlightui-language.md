@@ -398,9 +398,13 @@ drawing it as #f38360 so the rest of the scene still shows
 ---'
 ```
 
-A finish answers to two of its fields: `.albedo` is its colour (a gradient's
-first) and `.emission` its light, which is how one colour is worn by several
-materials. `.material` does not read. **Scaling a finish scales its light and
+A finish answers to its three fields: `.albedo` is its colour (a gradient's
+first), `.emission` its light, black if none was written, and `.material` the
+name of what it is made of, which is how one colour is worn by several
+materials. A record is made a finish where it is bound to a name that is
+one: a theme role, a palette entry, or a prop declared `finish` or defaulted
+to one, so a record passed for such a prop answers as any finish does. A
+record a `let` holds stays a record until it lands where a finish goes. **Scaling a finish scales its light and
 leaves its paint**, so `theme.accent * 0.35` is the same lamp turned down
 behind the same window. A finish naming a material the table does not have is
 shaded as though it named none, with a warning.

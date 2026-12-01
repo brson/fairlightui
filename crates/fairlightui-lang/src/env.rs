@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use fairlightui_core::color::Color;
 use fairlightui_core::geom::Size;
+use fairlightui_core::material::MaterialTable;
 use fairlightui_core::node::{Edges, Id, Key};
 use fairlightui_core::ui::Scheme;
 use fairlightui_core::texture::SEED_MASK;
@@ -253,6 +254,9 @@ pub struct Env<'a> {
     theme: Rc<Vec<(String, Value)>>,
     /// The prelude's palette, in every module's scope beneath its own names.
     shared: Rc<Vec<(String, Value)>>,
+    /// The document's materials, which name what a finish's `material` is.
+    /// Static, so reading one is not a read a pass writes down.
+    materials: Option<Rc<MaterialTable>>,
     /// Set when anything evaluated here read `t`, shared with every instance
     /// scope made from this one, so a host can tell a frame that moves with
     /// the clock from one that will look the same until something changes.
@@ -774,6 +778,7 @@ impl<'a> Env<'a> {
             instance: Rc::new(Instance::default()),
             theme: Rc::default(),
             shared: Rc::default(),
+            materials: None,
             clock_read: Rc::default(),
             window: Size::new(f32::NAN, f32::NAN),
             inset: Edges::ZERO,
@@ -1040,6 +1045,7 @@ impl<'a> Env<'a> {
             instance: Rc::new(instance),
             theme: self.theme.clone(),
             shared: self.shared.clone(),
+            materials: self.materials.clone(),
             clock_read: self.clock_read.clone(),
             window: self.window,
             inset: self.inset,
@@ -1154,6 +1160,10 @@ impl<'a> Env<'a> {
 
     pub fn set_theme(&mut self, theme: Rc<Vec<(String, Value)>>) {
         self.theme = theme;
+    }
+
+    pub fn set_materials(&mut self, materials: Rc<MaterialTable>) {
+        self.materials = Some(materials);
     }
 
     /// Put the prelude's palette beneath every name this scope binds.
@@ -1426,6 +1436,12 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 }
             }
             let b = eval(base, env)?;
+            // A finish's material is held as an id, and answers with the
+            // name it was given by.
+            if let (Value::Finish(f), "material") = (&b, name.as_str()) {
+                let table = env.materials.as_ref().expect("a scope a finish is built in has the document's materials");
+                return Ok(Value::Name(Arc::from(table.get(f.material).name.as_str())));
+            }
             b.field(name).ok_or_else(|| {
                 let mut d = Diag::new(e.span, format!("no field `{name}` on {}", b.kind()));
                 if let Value::Record(fs) = &b {

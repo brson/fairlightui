@@ -83,6 +83,10 @@ struct Module {
     /// Each slot's name, initial value, flow, and the type the check pass
     /// took it to hold, once it has.
     defaults: Vec<(String, Value, ast::Flow, Option<crate::check::Ty>)>,
+    /// Which of its props the check pass typed a finish, each of which is
+    /// made one where it is bound, as a theme role and a palette entry are,
+    /// so that a record given for it answers as any finish does.
+    finishes: Vec<bool>,
     /// The `lighting`, `palette` and `theme` blocks as each scheme sees them,
     /// by `Scheme::index`.
     views: [ast::Blocks; 2],
@@ -891,7 +895,12 @@ impl Document {
         // not, so what a host or a controller writes is held to that.
         let slot_types: Vec<Vec<crate::check::Ty>> =
             components.iter().map(|c| c.slots.iter().map(|(_, t)| t.clone()).collect()).collect();
+        let finishes: Vec<Vec<bool>> =
+            components.iter().map(|c| c.props.iter().map(|(_, t)| *t == crate::check::Ty::Finish).collect()).collect();
         drop(components);
+        for (m, finishes) in self.prog.modules.iter_mut().zip(finishes) {
+            m.finishes = finishes;
+        }
         for (m, types) in self.prog.modules.iter_mut().zip(slot_types) {
             for (d, t) in m.defaults.iter_mut().zip(types) {
                 d.3 = Some(t);
@@ -982,6 +991,7 @@ impl Document {
         pass.said.current.set(pm);
         let empty = Model::new();
         let mut env = Env::new(Inputs { scheme, ..Inputs::at(&empty, 0.0) });
+        env.set_materials(self.prog.materials.clone());
         let view = self.prog.view(pm, scheme);
 
         let mut theme = Vec::new();
@@ -1424,6 +1434,7 @@ impl<'p> Pass<'p> {
             let at = env.scheme().index();
             env.set_theme(self.prog.prelude_theme[at].clone());
             env.set_shared(self.prog.prelude_palette[at].clone());
+            env.set_materials(self.prog.materials.clone());
             let mut theme = (*self.prog.prelude_theme[at]).clone();
             for p in &view.theme {
                 let Some(at) = theme.iter().position(|(k, _)| *k == p.name) else {
@@ -1461,10 +1472,19 @@ impl<'p> Pass<'p> {
         // Props after the palette, so a default may name a finish, and before
         // the `let`s, which may build on them. What the caller gave is used
         // as given, and its default is not evaluated.
-        for (name, e, ..) in &ast.props {
+        for (i, (name, e, ..)) in ast.props.iter().enumerate() {
             let v = match given.iter().find(|(k, _)| k == name) {
                 Some((_, v)) => v.clone(),
                 None => eval(e, env)?,
+            };
+            let v = match self.prog.modules[module].finishes[i] {
+                true => {
+                    let props = Props::bare("prop", e.span, self.prog.materials.clone());
+                    let f = props.finish_value(&v, e.span, name)?;
+                    self.drain(&props);
+                    Value::Finish(f)
+                }
+                false => v,
             };
             env.push(name, v);
         }
@@ -2631,6 +2651,7 @@ fn add_module(
         defs,
         uses: Vec::new(),
         defaults: Vec::new(),
+        finishes: Vec::new(),
         views,
     });
 
