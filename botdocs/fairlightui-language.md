@@ -1721,7 +1721,8 @@ once; a carve's fields to a carve's, and an outline's list to a width and a
 finish. Each is certain, so normal mode says it too. The rules `satisfies`
 lets through because a value *could* be right are exactly those a complete
 check refuses (`check::could_be`); in gradual terms, the casts left in what
-is meant to be the static fragment.
+is meant to be the static fragment. [The core calculus](fairlightui-calculus.md) writes
+all of this down as rules, with the theorems each mode is meant to satisfy.
 
 ### What a mistake costs
 

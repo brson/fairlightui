@@ -21,6 +21,7 @@ Read in this order:
 - [Progress](fairlightui-progress.md) -- what works, what does not, and what is next
 - [Bibliography](fairlightui-bibliography.md)
 - [The document generator](document-generator.md) -- `.fui` documents grown from a seed, for benchmarks and testing the language
+- [The core calculus](fairlightui-calculus.md) -- the check pass and the loading modes as a small type theory, and what is tested and what is open
 
 ## Running and building
 
