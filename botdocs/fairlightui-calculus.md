@@ -42,7 +42,7 @@ u ::= none | px | pct | deg | rad | ms | s | db      units
     | str | lit s                                     any string; the string s
     | word | ident n                                  any word; the word n
     | indexed                                         an id: cell[i], which is no word
-    | bool | colour | finish | range
+    | bool | colour | finish | material | range
     | [τ]                                             a list of τ
     | { ℓ₁: τ₁, …, ℓₖ: τₖ }                           a record with at least these fields
     | n(τ₁, …, τₖ)                                    a tagged call: bevel(2px)
@@ -68,9 +68,18 @@ the pass types `finish`, written so or defaulted to one (`Module::finishes`,
 coercion, the usual elaboration of subtyping: the one place a value changes
 form on its way into a type. So whatever is typed `finish` answers alike:
 `.albedo` is a colour, a gradient's first; `.emission` a colour, black if
-not written; `.material` the name of one of the table's materials; and `*`
+not written; `.material` its material; and `*`
 scales its light. A record a `let` holds is a record until it lands where a
 finish goes, so `t * 0.5` of one is refused.
+
+`material` denotes references to material definitions, `Value::Material`.
+A material's name is a binding, made where a file binds its materials
+(`Module::materials`), so `material = lens` is a variable, resolved where it
+is written, and a reference passed to a component is the caller's. A bare
+name bound to nothing is `ident n`, which no material position takes: it is
+certain, and said in the reader's words (`props::no_material`). A word is no
+material either, and neither is a string (`props::material_string`), so the
+`Material` position has no could-be rules.
 
 ## Positions
 
@@ -101,6 +110,7 @@ num _ ≲ num ?        num ? ≲ num _
 lit s ≲ str          str ≲ str          lit s ≲ lit s
 ident n ≲ word       word ≲ word        ident n ≲ ident n
 finish ≲ finish      { … } ≲ finish   (a coercion; see above)
+material ≲ material
 finish ≲ { ℓ: τ }    if every ℓ is albedo, emission or material
 { ℓᵢ: τᵢ } ≲ { ℓⱼ: σⱼ }   if every ℓⱼ is some ℓᵢ with τᵢ ≲ σⱼ
 [τ] ≲ [σ]            if τ ≲ σ
@@ -124,8 +134,8 @@ The could-be rules, all of them as of `299f38e`:
 | --- | --- | --- |
 | `?` | anything | whatever the value is |
 | `num ?` | a unit's position | a number in the unit |
-| `word` | a setting, `Material`, `Profile`, `Travel`, `Grain`, `Motion`, `Dim`, `Pair`, `Edge` | only some words |
-| `str` | a setting, `Material` | only some strings |
+| `word` | a setting, `Profile`, `Travel`, `Grain`, `Motion`, `Dim`, `Pair`, `Edge` | only some words |
+| `str` | a setting | only some strings |
 | `n(τ…)`, held in a `let` | `Profile`, `Travel`, `Grain`, `Motion` | the tag is checked; the arguments are not |
 | `{ … }` | `Carve` | fields are checked; a missing `by` may be there |
 
@@ -212,7 +222,7 @@ and what stands in:
 
 | scope | where | substitute |
 | --- | --- | --- |
-| value | a colour out of range; a material no table has | the repaired value; no material |
+| value | a colour out of range; a material named that none in scope is | the repaired value; no material |
 | field | a rig or material field that will not read | the field's default |
 | property | a property whose value `ω(v)` will not read (`Props::recovered`) | absent: the schema's default |
 | element | a required property missing; an unknown element; an expression that will not evaluate; a bound box with no `id` | a marked placeholder in its box |

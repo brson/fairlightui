@@ -58,3 +58,25 @@ fn a_bundle_has_the_prelude_and_never_reloads() {
     let hosted = Hosted::new(doc);
     assert!(!hosted.changed());
 }
+
+/// A material's name is resolved in the file it is written in: a component
+/// in a file of its own cannot name its user's material, and is handed it
+/// as a value instead.
+#[test]
+fn a_component_file_names_only_its_own_materials_and_the_preludes() {
+    let doc = |bar: &str, arg: &str| {
+        let mut b = Bundle::new();
+        b.insert("lib/bar.fui", bar.to_string());
+        let main = format!(
+            "use \"lib/bar.fui\" as bar\nmaterials {{ felt = {{ roughness = 0.95 }} }}\nscene {{ size = (40px, 40px); bar {{ {arg} }} }}"
+        );
+        let d = Document::parse_in(Rc::new(b), "demo.fui", main).unwrap_or_else(|e| panic!("{e}"));
+        d.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+        d.take_warnings().concat()
+    };
+    let naming = "scene { size = (20px, 20px); stack { w = 4px; h = 4px; finish = { albedo = #808080, material = felt } } }";
+    let said = doc(naming, "");
+    assert!(said.contains("no material named `felt`"), "{said}");
+    let handed = "props { m = lens }\nscene { size = (20px, 20px); stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } } }";
+    assert_eq!(doc(handed, "m = felt"), "");
+}

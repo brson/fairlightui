@@ -174,8 +174,8 @@ enum Kind {
     Word,
     /// True or false, which only a component's prop is.
     Flag,
-    /// A material's name, which only a component's prop is, typed by every
-    /// material there is.
+    /// A material, which only a component's prop is, typed a material by
+    /// what is written or by its default.
     Look,
     /// A profile's name, which only a component's prop is.
     Form,
@@ -692,8 +692,9 @@ impl Gen {
                 Kind::Space => format!("{prop} = {}", px(self.rng.random_range(0..=8))),
                 Kind::Word => format!("{prop} = \"{}\"", self.pick(WORDS)),
                 Kind::Flag => format!("{prop} = {}", self.chance(0.5)),
-                // Typed by the names it takes; made wrong, untyped, and so
-                // any word, with the other kind's name for a default.
+                // A profile's is typed by the names it takes, and a
+                // material's is a material, said or not; made wrong, either
+                // has the other kind's name for a default.
                 Kind::Look | Kind::Form => {
                     let words = self.words(kind);
                     match self.wild() {
@@ -701,6 +702,10 @@ impl Gen {
                             let other = self.words(if kind == Kind::Look { Kind::Form } else { Kind::Look });
                             format!("{prop} = {}", self.pick(&other))
                         }
+                        false if kind == Kind::Look => match self.chance(0.5) {
+                            true => format!("{prop}: material = {}", self.pick(&words)),
+                            false => format!("{prop} = {}", self.pick(&words)),
+                        },
                         false => format!("{prop}: {} = {}", words.join(" | "), self.pick(&words)),
                     }
                 }

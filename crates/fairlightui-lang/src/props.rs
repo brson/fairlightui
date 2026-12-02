@@ -978,22 +978,21 @@ impl Props {
     /// Shared so that a name that misses the table is repaired and reported by
     /// the same words wherever it was written.
     pub fn material_value(&self, v: &Value, span: Span) -> Result<Option<MaterialId>, Diag> {
-        let text = match v {
-            Value::Name(n) => &**n,
-            Value::Str(s) => s.as_str(),
-            _ => return Err(Diag::new(span, format!("expected a material name, found {}", v.kind()))),
-        };
-        if let Some(m) = self.materials.find(text) {
-            return Ok(Some(m));
+        match v {
+            Value::Material(m) => Ok(Some(*m)),
+            // A name that is bound to no material describes the wrong
+            // surface, not a wrong document: the element still has a shape, a
+            // colour and a place to be. Reporting it as absent rather than
+            // substituting an id here is what keeps the fallback in one
+            // place: the finish gets the material it would have had had
+            // nobody typed anything.
+            Value::Name(n) => {
+                self.warn(no_material(span, n));
+                Ok(None)
+            }
+            Value::Str(s) => Err(material_string(span, s.as_str())),
+            _ => Err(Diag::new(span, format!("expected a material, found {}", v.kind()))),
         }
-        // A name that matches nothing describes the wrong surface, not a wrong
-        // document: the element still has a shape, a colour and a place to be.
-        // Reporting it as absent rather than substituting an id here is what
-        // keeps the fallback in one place: the finish gets the material it
-        // would have had had nobody typed anything.
-        let names: Vec<&str> = self.materials.iter().map(|m| m.name.as_str()).collect();
-        self.warn(no_material(span, text, &names));
-        Ok(None)
     }
 
     /// `none`, `spring(150ms)` or `spring(300ms, 0.3)`.
@@ -1492,14 +1491,21 @@ fn align_of(setting: &str) -> Align {
     }
 }
 
-/// That a finish names a material the document has none of, among `names`:
-/// said by the check pass and by the reader in the same words, at the same
-/// span, so that they are one complaint.
-pub(crate) fn no_material(span: Span, text: &str, names: &[&str]) -> Diag {
+/// That a finish names a material none in scope is called: said by the
+/// check pass and by the reader in the same words, at the same span, so that
+/// they are one complaint. The check pass, which knows what is in scope, adds
+/// what is.
+pub(crate) fn no_material(span: Span, text: &str) -> Diag {
     Diag::warning(span, format!("no material named `{text}`"))
-        .did_you_mean(text, names.iter().copied())
         .note("shading it as though no `material` were given, so the rest of the scene still shows")
-        .note(format!("available: {}", names.join(" ")))
+}
+
+/// That a material was written as a string, which names nothing: a
+/// material's name is a binding, resolved where it is written.
+pub(crate) fn material_string(span: Span, text: &str) -> Diag {
+    Diag::new(span, "a material is named, not written as a string")
+        .about("a string")
+        .help(format!("write it bare: `material = {text}`"))
 }
 
 #[cfg(test)]
@@ -1703,16 +1709,24 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_material_falls_back_and_lists_the_real_ones() {
+    fn an_unknown_material_falls_back() {
         // A material is a finish's field rather than an element's property,
-        // so it is read the way a finish reads it.
+        // so it is read the way a finish reads it. A name bound to none
+        // reaches the reader as itself, and what is in scope is the check
+        // pass's to say.
         let p = props(vec![]);
         let got = p.material_value(&Value::Name("mat-plastic".into()), Span::default());
         assert_eq!(got.unwrap(), None, "a typo should not pick a surface");
         let ws = p.take_warnings();
         assert_eq!(ws.len(), 1, "{ws:?}");
-        assert!(ws[0].notes.iter().any(|n| n.contains("matte_plastic")), "{:?}", ws[0].notes);
-        assert!(ws[0].helps.iter().any(|h| h.contains("did you mean")), "{:?}", ws[0].helps);
+        assert_eq!(ws[0].message, "no material named `mat-plastic`");
+    }
+
+    #[test]
+    fn a_material_written_as_a_string_names_nothing() {
+        let p = props(vec![]);
+        let e = p.material_value(&Value::Str("lens".into()), Span::default()).unwrap_err();
+        assert!(e.helps.iter().any(|h| h.contains("`material = lens`")), "{e:?}");
     }
 
     #[test]

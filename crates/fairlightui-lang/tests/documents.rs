@@ -707,7 +707,7 @@ fn a_misspelled_material_is_repaired_and_reported() {
     assert!(w.contains("no material named `anodized_aluminium`"), "{w}");
     assert!(w.contains("did you mean `anodised_aluminium`"), "{w}");
     assert!(w.to_lowercase().contains("warning"), "{w}");
-    assert!(w.contains("available:"), "{w}");
+    assert!(w.contains("in scope:"), "{w}");
 }
 
 #[test]
@@ -3370,7 +3370,7 @@ fn a_passed_slot_reads_as_its_callers_default() {
 #[test]
 fn what_a_let_holds_is_held_to_where_it_lands() {
     for (lets, body, says) in [
-        ("let m = \"wibble\"", "stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } }", "no material named `wibble`"),
+        ("let m = \"lens\"", "stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } }", "a material is named, not written as a string"),
         ("let m = wibble", "stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } }", "no material named `wibble`"),
         ("let f = { albedo = #808080, material = wibble }", "stack { w = 4px; h = 4px; finish = f }", "no material named `wibble`"),
         ("let p = dome", "stack { w = 4px; h = 4px; transition = p }", "`transition` is none, spring(…), and this is `dome`"),
@@ -3392,18 +3392,41 @@ fn a_complete_load_refuses_a_word_prop_where_only_some_words_go() {
     let src = |decl: &str, body: &str| {
         format!("component bar {{\n  props {{ {decl} }}\n  scene {{ size = (20px, 20px); {body} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }} }}")
     };
-    let material = "stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } }";
     for (decl, body) in [
-        ("m = lens", material),
         ("p = flat", "stack { w = 4px; h = 4px; profile = p }"),
         ("d = auto", "stack { w = d; h = 4px }"),
     ] {
         let said = completely(&src(decl, body));
         assert!(said.contains("takes only some, and this could be any word"), "`{decl}`: {said}");
     }
-    assert_eq!(completely(&src("m: lens | matte_plastic = lens", material)), "");
-    let said = completely(&src("m: lens | wibble = lens", material));
-    assert!(said.contains("no material named `wibble`"), "{said}");
+    assert_eq!(completely(&src("p: flat | dome = flat", "stack { w = 4px; h = 4px; profile = p }")), "");
+}
+
+/// A material is a reference to its definition, resolved where its name is
+/// written: a component's prop holds whichever its caller gives, the
+/// caller's own included, and is typed a material.
+#[test]
+fn a_component_is_given_its_callers_material() {
+    let src = |decl: &str, arg: &str| {
+        format!(
+            "materials {{ felt = {{ roughness = 0.95 }} }}\n\
+             component bar {{\n  props {{ {decl} }}\n  scene {{ size = (20px, 20px); stack {{ w = 4px; h = 4px; finish = {{ albedo = #808080, material = m }} }}\n    text {{ content = m.name }} }}\n}}\n\
+             scene {{ size = (40px, 40px); bar {{ {arg} }} }}"
+        )
+    };
+    for (decl, arg) in [("m = lens", ""), ("m = lens", "m = felt"), ("m: material = lens", "m = felt")] {
+        assert_eq!(completely(&src(decl, arg)), "", "`{decl}`, `{arg}`");
+    }
+    let doc = Document::parse("t.fui", src("m = lens", "m = felt").as_str()).expect("loads");
+    let scene = doc.scene(0.0, &mut FixedMetrics::default()).expect("draws");
+    let felt = doc.materials().iter().position(|m| m.name.as_str() == "felt").expect("defined");
+    assert!(
+        scene.display.cmds.iter().any(|c| format!("{c:?}").contains(&format!("material: MaterialId({felt})"))),
+        "the caller's `felt` is what the component draws with"
+    );
+    // A word is not a material.
+    let said = completely(&src("m = wibble", ""));
+    assert!(said.contains("takes no word"), "{said}");
 }
 
 /// A bare name indexed is an id, `cell[0]`, and no longer the word it was, so
@@ -3412,7 +3435,7 @@ fn a_complete_load_refuses_a_word_prop_where_only_some_words_go() {
 fn an_indexed_name_is_an_id_and_no_word() {
     for (body, says) in [
         ("column { align = center[0]; stack { w = 4px; h = 4px } }", "`align` is a name, and this is an indexed id"),
-        ("stack { w = 4px; h = 4px; finish = { albedo = #808080, material = lens[1] } }", "this is an indexed id"),
+        ("stack { w = 4px; h = 4px; finish = { albedo = #808080, material = glass[1] } }", "this is an indexed id"),
     ] {
         let e = Document::parse_strict("t.fui", &in_scene("", body)).err().unwrap_or_else(|| panic!("`{body}` should be refused"));
         assert!(e.contains(says), "`{body}`: {e}");

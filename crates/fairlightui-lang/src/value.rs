@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::finish::Finish;
+use fairlightui_core::material::MaterialId;
 use fairlightui_core::text::Str;
 
 use crate::unit::Unit;
@@ -29,11 +30,15 @@ pub enum Value {
     /// what it is made of, and the light it makes. The unit of painting --
     /// every slot that paints takes one.
     Finish(Finish),
+    /// A material, as a reference to its definition: what a material's name
+    /// is bound to, resolved where it is written, so one passed to a
+    /// component is the caller's whatever the component calls it.
+    Material(MaterialId),
     Range(f32, f32),
     List(Arc<[Value]>),
     Record(Arc<[(String, Value)]>),
-    /// A bare identifier that named no binding: `dome`, `own`, `center`,
-    /// `matte_plastic`. What it means is the receiving property's business.
+    /// A bare identifier that named no binding: `dome`, `own`, `center`.
+    /// What it means is the receiving property's business.
     Name(Arc<str>),
     /// A bare name subscripted, which is only ever an id: the language doc
     /// defines `cfg[i]` as `Id::new("cfg").indexed(i)`. Kept distinct from a list
@@ -60,6 +65,7 @@ impl PartialEq for Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Colour(a), Value::Colour(b)) => a == b,
             (Value::Finish(a), Value::Finish(b)) => a == b,
+            (Value::Material(a), Value::Material(b)) => a == b,
             (Value::Range(a, b), Value::Range(c, d)) => a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits(),
             (Value::List(a), Value::List(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
             (Value::Record(a), Value::Record(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
@@ -102,6 +108,7 @@ impl Value {
             Value::Bool(_) => "a boolean",
             Value::Colour(_) => "a colour",
             Value::Finish(_) => "a finish",
+            Value::Material(_) => "a material",
             Value::Range(..) => "a range",
             Value::List(_) => "a list",
             Value::Record(_) => "a record",
@@ -138,14 +145,14 @@ impl Value {
             // A finish is three named things, so it answers to their names.
             // This is what lets one colour be worn by several materials --
             // `{albedo:theme.knob_surface.albedo material:m}` -- without a
-            // second kind of colour value to carry it. Its material is named
-            // by the document's table, so the evaluator answers for that.
+            // second kind of colour value to carry it.
             Value::Finish(f) => match name {
                 "albedo" => Some(Value::Colour(match f.albedo {
                     Brush::Solid(c) => c,
                     Brush::Linear { from, .. } => from,
                 })),
                 "emission" => Some(Value::Colour(f.emission)),
+                "material" => Some(Value::Material(f.material)),
                 _ => None,
             },
             _ => None,
@@ -181,6 +188,7 @@ impl Value {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
             (Value::Finish(a), Value::Finish(b)) => a == b,
+            (Value::Material(a), Value::Material(b)) => a == b,
             (Value::Range(a, b), Value::Range(c, d)) => a == c && b == d,
             // By name rather than position: `{ a = 1, b = 2 }` and
             // `{ b = 2, a = 1 }` are the same record.
@@ -231,6 +239,7 @@ impl Value {
                 format!("[{}]", parts.join(" "))
             }
             Value::Finish(_) => "<finish>".to_string(),
+            Value::Material(_) => "<material>".to_string(),
             Value::Record(_) => "<record>".to_string(),
             Value::Call(n, _) => format!("{n}(..)"),
             Value::Nil => String::new(),

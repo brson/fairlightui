@@ -24,8 +24,8 @@ palette {
 }
 
 let materials = [
-  "default", "matte_plastic", "anodised_aluminium"
-  "gloss_lacquer", "machined", "rubbery"
+  default, matte_plastic, anodised_aluminium
+  gloss_lacquer, machined, rubbery
 ]
 
 let profiles = [
@@ -60,7 +60,7 @@ scene {
             finish = { albedo = chip.albedo, material = m }
             elevation = 4px; profile = dome
           }
-          text { content = m; size = 6px; finish = theme.text_label }
+          text { content = m.name; size = 6px; finish = theme.text_label }
         }
       }
     }

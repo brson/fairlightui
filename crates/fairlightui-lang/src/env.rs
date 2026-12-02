@@ -254,7 +254,7 @@ pub struct Env<'a> {
     theme: Rc<Vec<(String, Value)>>,
     /// The prelude's palette, in every module's scope beneath its own names.
     shared: Rc<Vec<(String, Value)>>,
-    /// The document's materials, which name what a finish's `material` is.
+    /// The document's materials, which say what a material's name is.
     /// Static, so reading one is not a read a pass writes down.
     materials: Option<Rc<MaterialTable>>,
     /// Set when anything evaluated here read `t`, shared with every instance
@@ -1436,11 +1436,13 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 }
             }
             let b = eval(base, env)?;
-            // A finish's material is held as an id, and answers with the
-            // name it was given by.
-            if let (Value::Finish(f), "material") = (&b, name.as_str()) {
-                let table = env.materials.as_ref().expect("a scope a finish is built in has the document's materials");
-                return Ok(Value::Name(Arc::from(table.get(f.material).name.as_str())));
+            // A material answers with the name it was defined by, which only
+            // the table knows.
+            if let Value::Material(m) = &b
+                && name == "name"
+            {
+                let table = env.materials.as_ref().expect("a scope a material is bound in has the document's materials");
+                return Ok(Value::Str(table.get(*m).name.clone()));
             }
             b.field(name).ok_or_else(|| {
                 let mut d = Diag::new(e.span, format!("no field `{name}` on {}", b.kind()));

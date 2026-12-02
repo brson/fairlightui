@@ -1,8 +1,9 @@
 # Finishes and materials: a design note
 
 How a finish and a material should be typed and resolved, worked out after
-the albedo/gradient fix (`83d0c58`). Some of it is settled and some open;
-nothing past `83d0c58` is implemented.
+the albedo/gradient fix (`83d0c58`). Some of it is settled and some open.
+Step 1 of the order of work is implemented; *Where things stand* describes
+the language before it.
 
 ## Where things stand
 
@@ -86,10 +87,9 @@ overrides the theme roles that should wear it.
 
 ## Open
 
-1. **A material's name.** `swatches/library.fui` and `examples/swatches.fui`
-   loop over a list of material names as strings and print each as a label.
-   With references that is `[default, matte_plastic, …]` and `m.name`, a
-   field a material answers to. Recommended.
+1. **A material's name.** Done: a material answers `.name`, and the two
+   swatch lists are `[default, matte_plastic, …]` labelled with `m.name`.
+   The name is the table's, so the evaluator's scope keeps the table for it.
 2. **Model slots typed `finish`.** They still hold records. With materials as
    references, building a finish needs no table, so the model can convert
    one where it is stored, as a prop is converted where it is bound. A host
@@ -101,16 +101,28 @@ overrides the theme roles that should wear it.
 4. **A gradient through `.albedo`.** It is flattened to its first colour, as
    the language reference has always said. Kept unless a document needs the
    gradient.
-5. **A slot holding a material.** A model slot's value is the host's state;
-   a reference is an id into this document's table and means nothing outside
-   it. Either a slot may not be typed `material`, or the host sees a name.
+5. **A slot holding a material.** Settled, for now, by evaluation order: a
+   slot's initial value is evaluated with nothing bound, so `model { m = lens }`
+   holds the word `lens`, which is no material. A slot cannot hold one.
 
 ## Order of work
 
 1. The `material` type and reference values: binding definitions, resolving
    names in scope, the check pass's rules, dropping retuning and strings,
    `m.name`. Updates `prelude.rs`'s retuning test and the two swatch lists.
-2. Remove the table from `Env`; a finish carries the reference.
-3. Decide 2, 3 and 5, then the slot and `let` coercions.
+2. Decide 2 and 3, then the slot and `let` coercions.
+
+The table stays in `Env`, for `.name`; building a finish no longer reads a
+name, but still reads the table, for a metal's albedo check.
+
+## Decided while implementing step 1
+
+- **A component written inside a document sees the document's materials,**
+  as it sees what the document can `use`. One in a file of its own sees its
+  own and the prelude's.
+- **A file's own `default` shadows the prelude's by name,** but a finish that
+  names no material is the table's entry 0, the prelude's `default`.
+- **An unknown material is reported once per finish,** at the finish, where
+  the reader reports it, and not again at its field.
 
 Each step leaves the suite passing on its own.

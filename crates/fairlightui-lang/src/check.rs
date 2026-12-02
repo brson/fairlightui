@@ -64,6 +64,9 @@ pub enum Ty {
     Tagged(String, Vec<Ty>),
     /// A bare name indexed, `cell[i]`: an id, and no word.
     Indexed,
+    /// A material: a reference to a definition, which a material's name is
+    /// bound to.
+    Material,
     /// A string whose text is known, which is what lets `model[p.slot]`
     /// over a table of slot names say which slots it reads.
     Lit(String),
@@ -101,6 +104,7 @@ impl Ty {
             Ty::Bool => "true or false".into(),
             Ty::Colour => "a colour".into(),
             Ty::Finish => "a finish".into(),
+            Ty::Material => "a material".into(),
             Ty::Range => "a range".into(),
             Ty::List(_) => "a list".into(),
             Ty::Record(_) => "a record".into(),
@@ -123,6 +127,7 @@ impl Ty {
             Ty::Bool => "a boolean",
             Ty::Colour => "a colour",
             Ty::Finish => "a finish",
+            Ty::Material => "a material",
             Ty::Range => "a range",
             Ty::List(_) => "a list",
             Ty::Record(_) => "a record",
@@ -155,6 +160,7 @@ impl Ty {
             Ty::Bool => "bool".into(),
             Ty::Colour => "colour".into(),
             Ty::Finish => "finish".into(),
+            Ty::Material => "material".into(),
             Ty::Range => "range".into(),
             Ty::List(t) => format!("[{}]", t.written()),
             Ty::Record(fs) => {
@@ -179,6 +185,7 @@ impl Ty {
             Value::Bool(_) => Ty::Bool,
             Value::Colour(_) => Ty::Colour,
             Value::Finish(_) => Ty::Finish,
+            Value::Material(_) => Ty::Material,
             Value::Range(..) => Ty::Range,
             Value::List(xs) => Ty::List(Box::new(xs.iter().map(Ty::of).reduce(Ty::join).unwrap_or(Ty::Unknown).widened())),
             Value::Record(fs) => Ty::Record(fs.iter().map(|(k, v)| (k.clone(), Ty::of(v).widened())).collect()),
@@ -273,7 +280,6 @@ pub struct Scope<'a> {
     inputs: &'a [&'a str],
     /// The theme's entries, which the prelude declares.
     theme: &'a [String],
-    materials: &'a [String],
     /// Whether an expression this pass cannot type is itself a complaint;
     /// see [`crate::doc::Mode::Complete`].
     complete: bool,
@@ -307,7 +313,7 @@ pub enum Param {
 pub struct Shared<'a> {
     pub theme: &'a [String],
     pub palette: &'a [String],
-    /// Every material a finish may name: the prelude's and every module's.
+    /// The materials the module can name: the prelude's, then its own.
     pub materials: &'a [String],
 }
 
@@ -471,12 +477,10 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 // A finish answers to the terms it is made of. Whatever is
                 // typed a finish holds one built, a record having been made
                 // one where it was bound, so its albedo is a colour, a
-                // gradient's first, and its material one of the table's.
+                // gradient's first.
                 Ty::Finish if name == "albedo" || name == "emission" => Ty::Colour,
-                Ty::Finish if name == "material" => match &scope.materials[..] {
-                    [one] => Ty::Ident(one.clone()),
-                    all => Ty::Either(all.iter().map(|m| Ty::Ident(m.clone())).collect()),
-                },
+                Ty::Finish if name == "material" => Ty::Material,
+                Ty::Material if name == "name" => Ty::Str,
                 Ty::Range if name == "lo" || name == "hi" => Ty::num(Unit::None),
                 Ty::Unknown => Ty::Unknown,
                 // A field of one of several records is that field of each.
@@ -976,9 +980,14 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 
         // A record where a finish is wanted is a finish written out.
         (ExprKind::Record(fs), Want::Finish) => {
-            out.extend(unknown_material(scope, &synth(scope, e, &mut Vec::new()), e.span));
+            // Said of the whole finish, where the reader says it, and so not
+            // again of its field.
+            let unknown = unknown_material(scope, &synth(scope, e, &mut Vec::new()), e.span);
+            let said = unknown.is_some();
+            out.extend(unknown);
             for (field, value) in fs {
                 match schema::FINISH.iter().find(|p| p.name.name() == field) {
+                    Some(_) if said && field == "material" => {}
                     Some(p) => check(scope, value, &p.want, field, out),
                     None => out.push(
                         Diag::new(value.span, format!("a finish has no `{field}`"))
@@ -1062,16 +1071,40 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 /// saying it again is the same complaint: a value does not know where in a
 /// record it was written.
 fn unknown_material(scope: &Scope<'_>, ty: &Ty, span: Span) -> Option<Diag> {
-    let named = ty.members().into_iter().flat_map(|t| match t {
-        Ty::Record(fields) => fields.into_iter().filter(|(f, _)| f == "material").flat_map(|(_, t)| t.members()).collect(),
-        _ => Vec::new(),
-    });
-    let n = named.into_iter().find_map(|t| match t {
-        Ty::Ident(n) | Ty::Lit(n) if !scope.materials.contains(&n) => Some(n),
+    let named: Vec<Ty> = ty
+        .members()
+        .into_iter()
+        .flat_map(|t| match t {
+            Ty::Record(fields) => fields.into_iter().filter(|(f, _)| f == "material").map(|(_, t)| t).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    named.iter().find_map(|t| not_material(scope, t, span))
+}
+
+/// What is wrong with `ty` where a material goes, which nothing but a
+/// material is: a name bound to none is one there is none of, and a string
+/// names nothing. Said in the reader's words, so a frame saying it again is
+/// the same complaint.
+fn not_material(scope: &Scope<'_>, ty: &Ty, span: Span) -> Option<Diag> {
+    ty.members().into_iter().find_map(|t| match t {
+        Ty::Ident(n) => {
+            let mut names: Vec<&str> = Vec::new();
+            for (k, _) in scope.locals.iter().filter(|(_, t)| *t == Ty::Material) {
+                if !names.contains(&k.as_str()) {
+                    names.push(k);
+                }
+            }
+            Some(
+                crate::props::no_material(span, &n)
+                    .did_you_mean(&n, names.iter().copied())
+                    .note(format!("in scope: {}", names.join(" "))),
+            )
+        }
+        Ty::Lit(text) => Some(crate::props::material_string(span, &text)),
+        Ty::Str => Some(crate::props::material_string(span, "name")),
         _ => None,
-    })?;
-    let names: Vec<&str> = scope.materials.iter().map(String::as_str).collect();
-    Some(crate::props::no_material(span, &n, &names))
+    })
 }
 
 /// What is wrong with a value `satisfies` lets through because it could be
@@ -1082,6 +1115,9 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
     if *want == Want::Finish {
         return unknown_material(scope, ty, span);
     }
+    if *want == Want::Material {
+        return not_material(scope, ty, span);
+    }
     if !scope.complete {
         return None;
     }
@@ -1090,7 +1126,6 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
     let some_words = matches!(
         want,
         Want::OneOf(_)
-            | Want::Material
             | Want::Profile
             | Want::Travel
             | Want::Grain
@@ -1099,7 +1134,7 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
             | Want::Pair
             | Want::Edge
     );
-    let some_strings = matches!(want, Want::OneOf(_) | Want::Material);
+    let some_strings = matches!(want, Want::OneOf(_));
     let takes = match want {
         Want::OneOf(_) => "is one of its settings",
         _ => "takes only some",
@@ -1244,7 +1279,6 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         return match want {
             Want::OneOf(_)
             | Want::Ident
-            | Want::Material
             | Want::Profile
             | Want::Travel
             | Want::Grain
@@ -1351,8 +1385,10 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::List(_) => Ok(()),
             _ => no("a list"),
         },
+        // A name bound to nothing, or a string, is not one, which `could_be`
+        // says in the reader's words.
         Want::Material => match ty {
-            Ty::Ident(_) | Ty::Str => Ok(()),
+            Ty::Material | Ty::Ident(_) | Ty::Lit(_) | Ty::Str => Ok(()),
             _ => no("a material"),
         },
         // `props::identifier` takes a string as readily as a name, and an
@@ -1476,17 +1512,21 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, materials: shared.materials, complete, undecided: Cell::new(0) };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
         let t = binding_type(&scope, name, init, ty.as_ref(), &mut out);
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
         ast.model.iter().filter(|(_, _, _, f, _)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, materials: shared.materials, complete, undecided: Cell::new(0) };
-    // The prelude's palette is beneath every file's own names.
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
+    // The prelude's palette is beneath every file's own names, and its
+    // materials and the file's own are bound before anything made of them.
     for name in shared.palette {
         scope.push(name, Ty::Finish);
+    }
+    for name in shared.materials {
+        scope.push(name, Ty::Material);
     }
 
     // Every scheme's blocks after the shared ones, each checked once.
@@ -1600,9 +1640,12 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
     for name in shared.palette {
         scope.push(name, Ty::Finish);
+    }
+    for name in shared.materials {
+        scope.push(name, Ty::Material);
     }
     for (name, t) in defs {
         scope.push(name, t.clone());
@@ -1631,6 +1674,7 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "bool" => Ty::Bool,
             "colour" => Ty::Colour,
             "finish" => Ty::Finish,
+            "material" => Ty::Material,
             "range" => Ty::Range,
             "number" => Ty::num(Unit::None),
             n => match Unit::from_suffix(n) {
@@ -1670,6 +1714,7 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (Value::Bool(_), Ty::Bool) => true,
         (Value::Colour(_), Ty::Colour) => true,
         (Value::Finish(_) | Value::Record(_), Ty::Finish) => true,
+        (Value::Material(_), Ty::Material) => true,
         (Value::Range(..), Ty::Range) => true,
         (Value::List(xs), Ty::List(each)) => xs.iter().all(|x| conforms(x, each)),
         (Value::Record(fs), Ty::Record(wanted)) => wanted
@@ -1732,7 +1777,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
@@ -1740,9 +1785,12 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
         .collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, materials: shared.materials, complete: false, undecided: Cell::new(0) };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
         for name in shared.palette {
             scope.push(name, Ty::Finish);
+        }
+        for name in shared.materials {
+            scope.push(name, Ty::Material);
         }
         for (name, t) in defs {
             scope.push(name, t.clone());
@@ -1986,6 +2034,7 @@ fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Ident(_) | Ty::Word, Ty::Word) => true,
         (Ty::Tagged(..), Ty::Tagged(..)) => true,
         (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
+        (Ty::Material, Ty::Material) => true,
         (Ty::Finish, Ty::Record(fs)) => fs.iter().all(|(k, _)| matches!(k.as_str(), "albedo" | "emission" | "material")),
         (Ty::Record(a), Ty::Record(b)) => {
             b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))

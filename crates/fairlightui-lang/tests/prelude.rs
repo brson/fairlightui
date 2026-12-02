@@ -37,26 +37,23 @@ fn the_prelude_rig_is_what_a_document_with_none_is_lit_by() {
 }
 
 #[test]
-fn a_document_material_of_a_standard_name_replaces_it() {
-    // It used to be accepted and never used: lookup took the first entry of a
-    // name, which was the standard one. It is replaced where it stands now,
-    // so every finish naming it, the theme's included, is the document's.
+fn a_document_material_of_a_standard_name_shadows_it_there_only() {
+    // A name is resolved where it is written, so the document's
+    // `matte_plastic` is what the document names, and the prelude's theme,
+    // written in the prelude, keeps the prelude's.
     let d = doc(
         "materials { matte_plastic = { roughness = 0.2, specular = 0.9 } }\n\
-         scene { size = (10px, 10px); finish = theme.bg_panel }",
+         scene { size = (10px, 10px); finish = theme.bg_panel\n\
+           stack { w = 4px; h = 4px; finish = { albedo = #808080, material = matte_plastic } } }",
     );
     let standard = doc("scene { size = (10px, 10px) }");
-    let id = d.materials().find("matte_plastic").expect("still named");
-    assert_eq!(
-        Some(id),
-        standard.materials().find("matte_plastic"),
-        "it moved, and the theme's finishes with it would point elsewhere"
-    );
-    let m = d.materials().get(id);
+    let prelude = standard.materials().find("matte_plastic").expect("the prelude's");
+    let [theme, own] = faces(&d)[..] else { panic!("two faces") };
+    assert_eq!(theme.material, prelude, "the theme's surface is the prelude's plastic");
+    assert_ne!(own.material, prelude, "the document's names its own");
+    let m = d.materials().get(own.material);
     assert_eq!((m.roughness, m.specular), (0.2, 0.9));
-    assert_eq!(d.materials().len(), standard.materials().len(), "it was added rather than replaced");
-    // And the theme's surface made of it is the replacement.
-    assert_eq!(faces(&d)[0].material, id);
+    assert_eq!(d.materials().len(), standard.materials().len() + 1, "an entry for each definition");
 }
 
 #[test]

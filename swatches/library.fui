@@ -41,7 +41,7 @@ palette {
 }
 
 // The prelude's table, in its own order.
-let materials = ["default", "matte_plastic", "anodised_aluminium", "lens"]
+let materials = [default, matte_plastic, anodised_aluminium, lens]
 
 let roles = [
   { name = "bg_backdrop", f = theme.bg_backdrop }
@@ -163,7 +163,7 @@ scene {
               finish = { albedo = #808080, material = m }
               elevation = 4px; profile = dome
             }
-            text { content = m; size = 6px; w = chip; align = center; overflow = elide; shrink = 1 }
+            text { content = m.name; size = 6px; w = chip; align = center; overflow = elide; shrink = 1 }
           }
         }
       }

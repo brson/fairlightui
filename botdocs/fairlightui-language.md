@@ -366,7 +366,7 @@ paint, material and light of one surface. Its shape -- `elevation`, `profile`
 | --- | --- | --- |
 | `albedo` | a colour, or `linear(angle, from, to)` | reflectance: what the surface returns of the light on it, at most 0.9 |
 | `emission` | a colour | light the surface makes, with no ceiling |
-| `material` | a material name, or a string spelling one | what it is made of; `default` if absent |
+| `material` | a material, named bare | what it is made of; `default` if absent |
 
 ```text
 { albedo = #3f3f3f }                                   paint
@@ -399,15 +399,25 @@ drawing it as #f38360 so the rest of the scene still shows
 ```
 
 A finish answers to its three fields: `.albedo` is its colour (a gradient's
-first), `.emission` its light, black if none was written, and `.material` the
-name of what it is made of, which is how one colour is worn by several
-materials. A record is made a finish where it is bound to a name that is
+first), `.emission` its light, black if none was written, and `.material`
+what it is made of, which is how one colour is worn by several materials.
+A material answers `.name` with the name it was defined by. A record is made a finish where it is bound to a name that is
 one: a theme role, a palette entry, or a prop declared `finish` or defaulted
 to one, so a record passed for such a prop answers as any finish does. A
 record a `let` holds stays a record until it lands where a finish goes. **Scaling a finish scales its light and
 leaves its paint**, so `theme.accent * 0.35` is the same lamp turned down
-behind the same window. A finish naming a material the table does not have is
+behind the same window. A finish naming a material none in scope is called is
 shaded as though it named none, with a warning.
+
+A material's name is a binding, resolved where it is written, as a palette
+entry's is: the prelude's materials are beneath every file, a file's own
+`materials` are bound before its theme and palette, and a component written
+inside a document sees the document's. A component in a file of its own does
+not see its user's, and is handed one as a value instead: `chip { m = felt }`
+gives the component the caller's `felt`, whatever the component calls it, and
+its prop is typed `material`. A material is not a string, so
+`material = "lens"` is refused, and a word that is bound to none is no
+material.
 
 The physics -- what albedo, emission and the materials mean -- is the
 [authoring guide](fairlightui-authoring.md)'s.
@@ -815,8 +825,9 @@ ignored when it is used. What the fields mean is the
 
 ### `materials`
 
-Adds to the one material table the whole document shares, components
-included. An entry is a record:
+Defines materials, each bound to its name in this file. A name the prelude
+uses is shadowed here and nowhere else: the prelude's theme keeps the
+prelude's. An entry is a record:
 
 | field | takes | absent |
 | --- | --- | --- |
@@ -992,7 +1003,7 @@ takes it.
 
 | type | what it is |
 | --- | --- |
-| `str`, `bool`, `colour`, `finish`, `range` | those kinds |
+| `str`, `bool`, `colour`, `finish`, `material`, `range` | those kinds |
 | `number` | a bare number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | any other name | that word: `center` |
@@ -1265,7 +1276,8 @@ the component's type, and the type of the place it lands in.
 
 **What travels.** The component's palette, props and `let`s go with it;
 nothing of the caller's reaches in except through an argument, bar the theme,
-the prelude's palette and `t`. Its materials join the document's one table.
+the prelude's palette and `t`. Its materials are its own; the caller's reach
+it as arguments.
 Its `lighting`, its `theme` and its scene's `size` and `finish` are for opening
 it alone. A mistake in a component is reported against the component's file,
 and a host watching a document watches every file it uses.
@@ -1710,16 +1722,16 @@ a list whose elements do, a number whose unit depends on its arguments, a
 slot named by a computed string among slots of different types, an empty
 list, which says nothing of what it holds, and a word a prop or slot is typed
 by its default as, or a string of text not written whole, landing where only
-some words are taken -- a setting, a material, a profile, a travel, a grain,
-a motion, a length's `auto`, an edge's `none` -- since a caller may give any.
-The last are what a binding's type is for: `m: lens | matte_plastic = lens`.
+some words are taken -- a setting, a profile, a travel, a grain, a motion, a
+length's `auto`, an edge's `none` -- since a caller may give any. The last
+are what a binding's type is for: `p: flat | dome = flat`.
 A document that loads completely and draws a frame is wrong, if at all, only
 in ways no type says: an index past the end, a duplicate `key`.
 
 Every check holds a value it can type to where it lands, wherever it came
 from, as a literal written there is held: a name or call held in a `let` to
 a profile's, a travel's, a grain's or a motion's forms; a material a finish
-names, literal or held, to the document's materials, said at the finish in
+names, literal or held, to the materials in scope, said at the finish in
 the reader's own words (`props::no_material`) so that a lenient load says it
 once; a carve's fields to a carve's, and an outline's list to a width and a
 finish. Each is certain, so normal mode says it too. The rules `satisfies`
@@ -1871,7 +1883,6 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 - **Drawing a document that will not parse.** An unclosed brace or a member
   that will not read still refuses the whole file; bcts's brace matcher and
   line splitter already recover, and `parse.rs` reads neither.
-- **Namespaced materials**, so two libraries can both say `plastic`.
 - **uilib's controls as `id = self`**, so `lib_button { id = fresh }` is
   pressed as `fresh` rather than `fresh/hit`. It moves every id the library's
   tests and the demos press.
@@ -1880,8 +1891,7 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 - **The window following the scene's size**, and whether growing `size`
   should grow the window. The other way about, the scene following the
   window, is `fill`.
-- **Small ones from the check pass:** whether `theme.x.material` should read
-  as `.albedo` and `.emission` do; whether a bare `0` may take its position's
+- **Small ones from the check pass:** whether a bare `0` may take its position's
   unit (leaning no); how much to say about a table whose rows have different
   fields.
 - **A typed binding to a Rust struct**, as a derive checked at load. Nothing

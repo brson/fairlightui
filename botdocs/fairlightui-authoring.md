@@ -101,8 +101,9 @@ scene {
 
 A finish travels as one value because colour, material and light describe one
 *surface*; relief and dim are the element's, because they describe its box
-and compose down the tree. Globally there is one rig and one material table,
-both starting from the prelude.
+and compose down the tree. Globally there is one rig, starting from the
+prelude's; materials are named like palette entries, the prelude's beneath
+every file's own.
 
 **There is almost no scaling to reason about.** The prelude's rig is
 normalized so a flat, front-facing surface's diffuse response is its albedo,
@@ -137,7 +138,7 @@ paint or a lamp, so nothing that draws takes one bare. What draws takes a
 | --- | --- | --- |
 | `albedo` | reflectance: the fraction of the light falling on it that the surface returns | a colour, or `linear(angle, from, to)` |
 | `emission` | the light it makes, in multiples of diffuse white | a colour, often `#hue * strength` |
-| `material` | what it is made of (§4) | a name from the table; `default` if unsaid |
+| `material` | what it is made of (§4) | a material in scope, named bare; `default` if unsaid |
 
 They add: `radiance = albedo * irradiance + emission`.
 
@@ -406,8 +407,8 @@ The swatch sheet has a page for each.
 
 ## 4. Materials
 
-A finish's `material` names an entry in one table: the prelude's, plus any a
-document declares. **The prelude's, in full:**
+A finish's `material` names a material in scope: the prelude's, beneath any
+the file defines. **The prelude's, in full:**
 
 | name | roughness | metallic | specular | |
 | --- | --- | --- | --- | --- |
@@ -949,7 +950,7 @@ A document changes any of them with a block of the same name:
 
 | block in a document | does |
 | --- | --- |
-| `materials` | joins the table; a name already in it is replaced where it stands |
+| `materials` | defines the file's own; one of a prelude name shadows it in this file only |
 | `theme` | replaces roles, for every component too; adds none |
 | `palette` | adds finishes of the file's own |
 | `lighting` | overrides the fields it names and keeps the prelude's for the rest |

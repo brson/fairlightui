@@ -16,7 +16,7 @@ use fairlightui_core::layout;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
-use fairlightui_core::material::{Grain, Material, MaterialTable};
+use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
 use fairlightui_core::ui::Action;
@@ -87,6 +87,11 @@ struct Module {
     /// made one where it is bound, as a theme role and a palette entry are,
     /// so that a record given for it answers as any finish does.
     finishes: Vec<bool>,
+    /// The materials it can name, each bound to its entry in the table: a
+    /// component written inside a document's, then its own, a later one of
+    /// a name shadowing an earlier. The prelude's are beneath every module,
+    /// with its palette.
+    materials: Vec<(String, MaterialId)>,
     /// The `lighting`, `palette` and `theme` blocks as each scheme sees them,
     /// by `Scheme::index`.
     views: [ast::Blocks; 2],
@@ -734,28 +739,20 @@ impl Document {
         let empty = Model::new();
         let env = Env::new(Inputs::at(&empty, 0.0));
 
-        // One table for the scene, so every module's materials go in it, the
-        // prelude's first. A name already in the table is replaced where it
-        // stands, keeping its id: the prelude's `default` replaces the table's
-        // own entry 0, and a document's `matte_plastic` the prelude's. A name
-        // two files other than the prelude both define is one of them
-        // misnamed.
+        // One table for the scene, an entry for each definition in any
+        // module, the prelude's first. A name is resolved in the scope it is
+        // written in, so two files may each define `plastic` and get two
+        // entries, and a file's own shadows the prelude's in that file only.
+        // The prelude's `default` is the table's own entry 0, which a finish
+        // that names no material is made of.
         let prelude = self.prog.prelude;
-        let mut defined: Vec<(String, usize)> = Vec::new();
         let order = std::iter::once(prelude).chain((0..self.prog.modules.len()).filter(|m| *m != prelude));
         let all: Vec<_> = order
             .flat_map(|mi| self.prog.modules[mi].ast.materials.iter().map(move |x| (mi, x.clone())))
             .collect();
-        for (mi, (name, props, span)) in &all {
+        let mut own: Vec<Vec<(String, MaterialId)>> = vec![Vec::new(); self.prog.modules.len()];
+        for (mi, (name, props, _)) in &all {
             let mi = *mi;
-            let clash = defined.iter().find(|(n, m)| n == name && *m != mi && *m != prelude);
-            if let Some((_, other)) = clash {
-                let d = Diag::new(*span, format!("`{name}` is a material of `{}` as well", self.prog.modules[*other].path))
-                    .note("one table serves the whole scene, so two files cannot share a material name");
-                self.damaged_in(mi, d, "using the one defined first");
-                continue;
-            }
-            defined.push((name.clone(), mi));
             let mut m = Material {
                 name: Str::from(name.clone()),
                 roughness: 0.5,
@@ -822,12 +819,24 @@ impl Document {
                 }
             }
             let materials = Rc::make_mut(&mut self.prog.materials);
-            match materials.find(name) {
-                Some(id) => materials.set(id, m),
-                None => {
-                    materials.push(m);
+            let id = match mi == prelude && name == "default" {
+                true => {
+                    materials.set(MaterialId::DEFAULT, m);
+                    MaterialId::DEFAULT
                 }
-            }
+                false => materials.push(m),
+            };
+            own[mi].push((name.clone(), id));
+        }
+        // A component written inside a document is written after it, so the
+        // document's are worked out first.
+        for (mi, mut own) in own.into_iter().enumerate() {
+            let mut scope = match self.prog.modules[mi].outer {
+                Some(outer) => self.prog.modules[outer].materials.clone(),
+                None => Vec::new(),
+            };
+            scope.append(&mut own);
+            self.prog.modules[mi].materials = scope;
         }
         self.prelude_values()?;
 
@@ -859,8 +868,17 @@ impl Document {
                 }
             }
         }
-        let material_names: Vec<String> = self.prog.materials.iter().map(|m| m.name.to_string()).collect();
-        let shared = crate::check::Shared { theme: &theme_names, palette: &palette_names, materials: &material_names };
+        // The materials each module can name: the prelude's, beneath its own.
+        let material_names: Vec<Vec<String>> = (0..self.prog.modules.len())
+            .map(|mi| {
+                let below = if mi == prelude { &[][..] } else { &self.prog.modules[prelude].materials[..] };
+                below.iter().chain(&self.prog.modules[mi].materials).map(|(n, _)| n.clone()).collect()
+            })
+            .collect();
+        let shared: Vec<crate::check::Shared<'_>> = material_names
+            .iter()
+            .map(|materials| crate::check::Shared { theme: &theme_names, palette: &palette_names, materials })
+            .collect();
 
         // What can be decided without running the document, decided once.
         // Reporting only: these are warnings whatever they are about, so a
@@ -876,7 +894,8 @@ impl Document {
             .modules
             .iter()
             .zip(&defs)
-            .map(|(m, defs)| crate::check::interface(&m.ast, defs, &shared))
+            .zip(&shared)
+            .map(|((m, defs), shared)| crate::check::interface(&m.ast, defs, shared))
             .collect();
         for (mi, defs) in defs.iter().enumerate() {
             let m = &self.prog.modules[mi];
@@ -886,7 +905,7 @@ impl Document {
                 .filter(|(_, j)| !self.prog.modules[*j].defs)
                 .map(|(alias, j)| (alias.as_str(), &components[*j]))
                 .collect();
-            for d in crate::check::document(&m.ast, &uses, defs, &shared, self.mode == Mode::Complete) {
+            for d in crate::check::document(&m.ast, &uses, defs, &shared[mi], self.mode == Mode::Complete) {
                 self.warn_in(mi, d.lowered());
             }
         }
@@ -994,6 +1013,13 @@ impl Document {
         env.set_materials(self.prog.materials.clone());
         let view = self.prog.view(pm, scheme);
 
+        // Its materials are beneath every module, with its palette.
+        let mut palette = Vec::new();
+        for (name, id) in &self.prog.modules[pm].materials {
+            palette.push((name.clone(), Value::Material(*id)));
+            env.push(name, Value::Material(*id));
+        }
+
         let mut theme = Vec::new();
         for p in &view.theme {
             let f = (|| {
@@ -1008,7 +1034,6 @@ impl Document {
             env.set_theme(Rc::new(theme.clone()));
         }
 
-        let mut palette = Vec::new();
         for (name, e) in &view.palette {
             let f = (|| {
                 let v = eval(e, &env)?;
@@ -1419,6 +1444,10 @@ impl<'p> Pass<'p> {
     fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
         let ast = &self.prog.modules[module].ast;
         let view = self.prog.view(module, env.scheme());
+        // Its materials first, which its theme and palette are made of.
+        for (name, id) in &self.prog.modules[module].materials {
+            env.push(name, Value::Material(*id));
+        }
         if module == 0 {
             *self.said.defined.borrow_mut() = (0..self.prog.modules.len()).map(|_| None).collect();
         }
@@ -2652,6 +2681,7 @@ fn add_module(
         uses: Vec::new(),
         defaults: Vec::new(),
         finishes: Vec::new(),
+        materials: Vec::new(),
         views,
     });
 
@@ -2731,7 +2761,7 @@ fn add_module(
 fn defs_types(
     modules: &[Module],
     m: usize,
-    shared: &crate::check::Shared<'_>,
+    shared: &[crate::check::Shared<'_>],
     exported: &mut Vec<Option<crate::check::Ty>>,
 ) -> Vec<(String, crate::check::Ty)> {
     let mut out = Vec::new();
@@ -2742,7 +2772,7 @@ fn defs_types(
         if exported[*j].is_none() {
             let inner = defs_types(modules, *j, shared, exported);
             let inner: Vec<(&str, crate::check::Ty)> = inner.iter().map(|(a, t)| (a.as_str(), t.clone())).collect();
-            exported[*j] = Some(crate::check::exports(&modules[*j].ast, &inner, shared));
+            exported[*j] = Some(crate::check::exports(&modules[*j].ast, &inner, &shared[*j]));
         }
         out.push((alias.clone(), exported[*j].clone().expect("worked out above")));
     }
