@@ -3,7 +3,8 @@
 `fairlightui-android` draws an `App` into a NativeActivity's window with
 wgpu: Vulkan where the device has it, GLES where it does not. It is the
 fourth host, after the viewer's window, the plugin's and the web page's, and
-like them a thin window around `fairlightui-host`'s `Editor`. The crate docs
+like the viewer's and the plugin's a thin window around `fairlightui-host`'s
+`Front`, which builds the app's scenes on a thread of its own. The crate docs
 in `crates/fairlightui-android/src/lib.rs` say how an application uses it.
 
 It runs on the emulator, which draws in software, and on one phone, whose

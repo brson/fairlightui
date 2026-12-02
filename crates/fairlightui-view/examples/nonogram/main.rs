@@ -257,7 +257,7 @@ fn main() {
         Ok(_) => panic!("NONOGRAM_PICTURE is random, shapes, blobs, caves, truchet, mirror, pipes or circuit"),
     };
     assert!(pattern.offers(n, tier), "{pattern:?} is not offered at {tier:?} on {n}x{n}");
-    fairlightui_view::run(Nonogram::new(path, seed, n, tier, pattern));
+    fairlightui_view::run(move || Nonogram::new(path, seed, n, tier, pattern));
 }
 
 #[cfg(test)]

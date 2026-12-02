@@ -178,9 +178,13 @@ impl raw_window_handle::HasWindowHandle for Never {
     }
 }
 
-/// A `.fui` editor in a plugin window: made on the window's thread, since a
-/// document cannot leave the thread it was made on, and saying what is wrong
-/// with it to the plugin's log rather than to a stderr it may not have.
+/// A `.fui` editor in a plugin window: made on the thread it is built on,
+/// since a document cannot leave the thread it was made on, and saying what
+/// is wrong with it to the plugin's log rather than to a stderr it may not
+/// have.
+///
+/// One frame: a document standing still is drawn again only when its file
+/// changes, so a second would never come.
 #[test]
 fn a_document_draws_in_a_plugin_window_and_says_what_is_wrong_to_its_log() {
     use fairlightui_host::document::DocumentApp;
@@ -206,7 +210,7 @@ fn a_document_draws_in_a_plugin_window_and_says_what_is_wrong_to_its_log() {
     };
     let capture = fairlightui_baseview::Capture::new();
     let options = fairlightui_baseview::Options::new(120.0, 80.0)
-        .with_frames(2)
+        .with_frames(1)
         .with_log(log)
         .with_capture(capture.clone());
     let window = fairlightui_baseview::open_with(None::<&Never>, options, move || {

@@ -159,7 +159,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(Typography::new(path()));
+    fairlightui_view::run(|| Typography::new(path()));
 }
 
 #[cfg(test)]

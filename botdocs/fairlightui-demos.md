@@ -104,7 +104,7 @@ impl App for Mine {
 }
 
 fn main() {
-    fairlightui_view::run(Mine::default())
+    fairlightui_view::run(Mine::default)
 }
 ```
 
@@ -125,11 +125,19 @@ depending on `fairlightui-view`, and nothing else about it changes.
 
 ## 3. What the host does
 
-`run(app)` parses the process's arguments and hosts `app`. It refuses a
-positional path, since the program hosts its own scene. `run_with(args, app)`
-takes arguments already parsed, for a binary that looks at them first, as
-`fairlightui-view` looks at `Args::scene`. Call either before starting a
-thread of your own: on WSL it sets an environment variable to reach the GPU.
+`run(make)` parses the process's arguments and hosts the app `make` makes.
+It refuses a positional path, since the program hosts its own scene.
+`run_with(args, make)` takes arguments already parsed, for a binary that
+looks at them first, as `fairlightui-view` looks at `Args::scene`. Call
+either before starting a thread of your own: on WSL it sets an environment
+variable to reach the GPU.
+
+The app is made by a closure because, in a window, it lives on a thread of
+its own (`fairlightui_host::Front`): its scenes are built there, and the
+window's thread routes input, springs transitions and scrolls towards the
+scene last built, and draws, so none of them waits for a build. A document
+is not `Send`, so it is made where it lives. `--check`, `--dump` and `--png`
+make it on the calling thread, since they open no window.
 
 **It gives you:** every flag in the [reference](#10-reference);
 a window at the scene's natural size times `--zoom`; scaling and letterboxing
@@ -182,7 +190,7 @@ reload loop, and is what the viewer opens a `.fui` with:
 use fairlightui_view::document::DocumentApp;
 
 fn main() {
-    fairlightui_view::run(DocumentApp::open("panel.fui").unwrap_or_else(|e| panic!("{e}")))
+    fairlightui_view::run(|| DocumentApp::open("panel.fui").unwrap_or_else(|e| panic!("{e}")))
 }
 ```
 
@@ -427,18 +435,19 @@ list as text.
 `fairlightui-baseview` hosts the same apps in a window the program does not
 own: the child a CLAP host hands an editor. `fairlightui-web` hosts them in
 a page's `<canvas>`. Every host shares `fairlightui-host`, which has no
-window library: the `App` trait, the `Editor` that routes input to an app
-and builds its scene only when something it is built from changed, the
-scheduling of frames an app asks for, the animator and the glyph atlas.
-What differs is the window around it:
+window library: the `App` trait, the `Front` that builds an app's scenes on
+a thread of its own only when something they are built from changed and
+routes input to it, the scheduling of frames an app asks for, the animator
+and the glyph atlas. The web page, with no threads, uses the `Editor`,
+which does the same on one. What differs is the window around it:
 
 | | `fairlightui-view` | `fairlightui-baseview` | `fairlightui-web` |
 | --- | --- | --- | --- |
 | window | owned, with winit's event loop | a child of `parent`, or its own, driven by baseview's callbacks | a canvas the page owns, driven by animation frames |
-| a frame asked for by time | `ControlFlow::WaitUntil` | `request_redraw_after` | a timer, then an animation frame |
+| a frame asked for by time | the build thread's timer, then a user event | the build thread's timer, then a `WindowWaker` | a timer, then an animation frame |
 | `scheme` | the window system's, or `--scheme`, or the sidebar's | `Options::with_scheme`, dark by default: neither CLAP nor baseview reports one | the page's `prefers-color-scheme`, or what the page fixes |
 | `title` | the window's | unused: `Options::with_title`, which a parented window does not show | unused |
-| `wake` | asked, so a still document costs a file's timestamp | not asked: a timed frame and an expose arrive through the same callback | asked |
+| `wake` | asked, so a still document costs a file's timestamp | asked | asked |
 | `notices` | stderr; `--check` fails on a fault | `Options::with_log`, stderr by default | the browser's console |
 | graphics backends | all of them | the primary one only, since tearing down EGL broke the host's Wayland connection | WebGPU, or WebGL2 where there is none |
 | HDR | queried and followed | SDR always | SDR always |
@@ -452,8 +461,8 @@ let window = fairlightui_baseview::open(
 )?;
 ```
 
-`open` takes an app that is `Send`, since baseview builds the window on a
-thread of its own. `open_with` takes a closure that makes the app there
+`open` takes an app that is `Send`, since it is moved to the thread its
+scenes are built on. `open_with` takes a closure that makes the app there
 instead, for one that is not, such as a `DocumentApp`:
 
 ```rust
@@ -549,9 +558,9 @@ for `--release`:
 | item | what |
 | --- | --- |
 | `fairlightui_host::App` | the trait (§2), re-exported by every host |
-| `fairlightui_host::{Editor, Pane}` | what a host runs an app through: input, building, scheduling, the animator and glyphs |
-| `fairlightui_view::run(app)` | parse this process's arguments and host `app` |
-| `fairlightui_view::run_with(args, app)` | the same, arguments already parsed |
+| `fairlightui_host::{Front, Editor, Pane}` | what a host runs an app through: input, building, scheduling, the animator and glyphs; `Front` builds on a thread of its own |
+| `fairlightui_view::run(make)` | parse this process's arguments and host the app `make` makes |
+| `fairlightui_view::run_with(args, make)` | the same, arguments already parsed |
 | `fairlightui_view::Args::parse(prelude)` | parse, printing `prelude` and `FLAGS` on `--help` |
 | `fairlightui_view::Args::parse_from(iter, prelude)` | parse a list, `Err` on a bad flag |
 | `fairlightui_view::FLAGS` | the flags' help text |

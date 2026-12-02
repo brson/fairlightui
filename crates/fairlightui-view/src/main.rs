@@ -54,14 +54,13 @@ fn main() {
         // `.fui` is what you write, `.flui` is what the renderer eats. One is
         // a document that is evaluated every frame; the other is an already
         // flattened scene.
-        Some(path) if path.ends_with(".fui") => {
-            let app = DocumentApp::open(&path).unwrap_or_else(|e| {
+        Some(path) if path.ends_with(".fui") => fairlightui_view::run_with(args, move || {
+            DocumentApp::open(&path).unwrap_or_else(|e| {
                 eprintln!("{e}");
                 std::process::exit(1);
-            });
-            fairlightui_view::run_with(args, app)
-        }
-        Some(path) => fairlightui_view::run_with(args, SceneFile::open(&path)),
+            })
+        }),
+        Some(path) => fairlightui_view::run_with(args, move || SceneFile::open(&path)),
         None => {
             eprintln!("fairlightui-view: no file to look at\n\n{}\n{FLAGS}", include_str!("usage.txt"));
             std::process::exit(2);

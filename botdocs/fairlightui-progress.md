@@ -78,7 +78,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-gpu` | 5740 | 122 | the wgpu renderer and its one WGSL file |
 | `fairlightui-view` | 3700 | 156 | the window host, the viewer binary and its sidebar (`inspector.rs`, `sidebar.rs`, `inspector.fui`), the compressor fixture, the `.flui` scene file (version 17); examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
-| `fairlightui-host` | 1020 | 15 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, frame scheduling, the glyph atlas, `DocumentApp` |
+| `fairlightui-host` | 1020 | 15 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, the `Front` that builds an app's scenes on a thread of its own, frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-android` | 540 | 3 | the Android host: a NativeActivity, every finger a pointer, the window's insets, the system's dark mode, timing to logcat, and a swatch-library demo (see [Android](android.md)) |
 | `fairlightui-mobile` | 30 | 0 | the Android test app: `swatches/mobile.fui` in an APK of its own (see [Android](android.md)) |
@@ -266,20 +266,21 @@ pixels compare exactly. `gpu::dither_step` says which.
 
 `fairlightui-baseview` puts a wgpu surface on a baseview 0.4.2 window, from
 crates.io, standalone or parented into a host's. It runs the same `App`
-through the same `Editor` as the viewer, both from `fairlightui-host`: the
-scene is built only when something the app can see changed, the app is told
+through the same `Front` as the viewer, both from `fairlightui-host`, the
+app on a thread of its own so a build never holds up the host's UI thread:
+the scene is built only when something the app can see changed, the app is told
 the hover and press before each build, a frame `next_frame` asked for is not
 put off by the frames before it, and the animator and the glyph cache live
 across frames. It draws only when asked: `next_frame` answers `Now`, `After`
 or `Idle`, input that made an intent or moved the hover or press draws, a
 transition draws until it arrives, and host-side state wakes it with
 `Window::request_poll` or a `WindowWaker`. A `.fui` editor is a
-`DocumentApp` made on the window's thread with `open_with`, since a document
+`DocumentApp` made on its build thread with `open_with`, since a document
 is not `Send`, and its notices go to the plugin's log.
 
 ### The web page
 
-`fairlightui-web` runs the same `App` through the same `Editor` in a page's
+`fairlightui-web` runs the same `App` through the `Editor`, on one thread, in a page's
 canvas, with WebGPU where the browser can give an adapter and WebGL2 where it
 cannot, and the website's live demos are documents in it. It is SDR, has no
 keyboard (the toolkit has none yet), and builds a ~12 MB module, 3.6 MB
@@ -287,7 +288,7 @@ gzipped, most of it fonts. See [the web host](web.md).
 
 ### Android
 
-`fairlightui-android` runs the same `App` through the same `Editor` in a
+`fairlightui-android` runs the same `App` through the same `Front` in a
 NativeActivity, on winit's Android backend. Every finger is a pointer of its
 own, with a gesture of its own in the router; the surface is dropped when the activity goes into the background
 and made again when it comes back, keeping the device, the renderer and the

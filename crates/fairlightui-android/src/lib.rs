@@ -5,15 +5,16 @@
 //! Vulkan where the device has it and GLES where it does not, with a finger
 //! as its pointer and the system's dark mode as its scheme. Like the others
 //! it is the window around `fairlightui-host`'s
-//! [`Editor`](fairlightui_host::Editor).
+//! [`Front`](fairlightui_host::Front), which builds the app's scenes on a
+//! thread of its own.
 //!
-//! An application is a `cdylib` whose `android_main` hands its app to
-//! [`run`]:
+//! An application is a `cdylib` whose `android_main` hands [`run`] what
+//! makes its app, which is made on the thread it is built on:
 //!
 //! ```ignore
 //! #[unsafe(no_mangle)]
 //! fn android_main(android: fairlightui_android::AndroidApp) {
-//!     fairlightui_android::run(android, MyApp::new());
+//!     fairlightui_android::run(android, || MyApp::new());
 //! }
 //! ```
 //!

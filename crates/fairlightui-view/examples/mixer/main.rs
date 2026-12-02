@@ -144,7 +144,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(Mixer::new(path()));
+    fairlightui_view::run(|| Mixer::new(path()));
 }
 
 #[cfg(test)]

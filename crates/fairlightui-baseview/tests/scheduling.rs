@@ -88,7 +88,11 @@ fn an_idle_editor_draws_only_when_woken() {
 
     let while_idle = waking.join().expect("waking thread");
     assert_eq!(while_idle, 1, "frames drawn while idle");
-    assert_eq!(frames.load(Ordering::SeqCst), 2, "frames drawn in all");
+    // Woken, it asks for a scene every frame, and each is built while the
+    // one before it is drawn: the window closing after its second frame may
+    // leave a third built and never drawn.
+    let built = frames.load(Ordering::SeqCst);
+    assert!((2..=3).contains(&built), "{built} scenes built in all");
     assert!(start.elapsed() >= idle, "closed before it was woken");
 }
 

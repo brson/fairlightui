@@ -544,6 +544,21 @@ together. A ghost is invisible to the router, and the layout has already
 closed its space. The first list, and the first after `App::generation`
 changes (a reload, which can move every key), snaps.
 
+**Building and composing are on different threads.** The list is the
+boundary between them, so it is where the hosts cut. `fairlightui_host::Front`
+puts the app on a thread of its own, where it is told the intents, pointer,
+focus, scheme and window, keeps its own `next_frame` and `wake` timers, and
+evaluates, lays out and flattens. The window's thread keeps the router, the
+animator, the scroll offsets and the glyphs, takes the newest scene before
+each frame, and draws. A build publishes one scene and builds no other until
+it is taken, so a scene asked for every frame is built while the one before
+it is drawn, and a 15 ms build costs a frame of latency rather than a
+dropped frame of a transition or a scroll. What still waits on a build is
+anything the app draws: a hover, a press, a dragged value, typed text, and a
+document animated by its clock rather than by `transition`. The viewer, the
+plugin window and Android are built this way; the web page, which has no
+threads, keeps both halves on one in `Editor`.
+
 Consequences worth naming:
 
 - **Damage tracking would be a diff.** Compare frames; the union of changed

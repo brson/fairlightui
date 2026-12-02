@@ -24,7 +24,9 @@ mod app {
         for (path, text) in FILES {
             bundle.insert(path, *text);
         }
-        let doc = Document::open_in(Rc::new(bundle), DOCUMENT).unwrap_or_else(|e| panic!("{e}"));
-        fairlightui_android::run(android, DocumentApp::new(doc));
+        fairlightui_android::run(android, move || {
+            let doc = Document::open_in(Rc::new(bundle), DOCUMENT).unwrap_or_else(|e| panic!("{e}"));
+            DocumentApp::new(doc)
+        });
     }
 }

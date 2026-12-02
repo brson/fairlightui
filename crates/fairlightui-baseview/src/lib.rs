@@ -41,8 +41,8 @@
 //!
 //! **No winit.** Pulling `fairlightui-view` in would put winit, its Wayland
 //! stack and its X11 stack inside every plugin binary. What the hosts
-//! share -- the [`App`] trait, and the [`Editor`] that routes input to an app
-//! and builds its scene -- is in `fairlightui-host`, which has no window
+//! share -- the [`App`] trait, and the [`Front`] that runs an app on a thread
+//! of its own and routes input to it -- is in `fairlightui-host`, which has no window
 //! library, and this crate is the window around it.
 //!
 //! # Drop order
@@ -64,16 +64,20 @@
 //! refresh while a transition is on its way, and otherwise when
 //! [`App::next_frame`] says so.
 //!
-//! Drawing is not building. The scene is built again only for an intent, the
-//! pointer, or a frame `next_frame` asked for; an expose, a resize or a
-//! transition's frame draws the scene already built, through the
-//! [`Editor`]'s animator.
+//! Drawing is not building, and they are not done on the same thread. The
+//! app lives on a thread of its own, behind a [`Front`]: the scene is built
+//! there, for an intent, the pointer, or a frame `next_frame` asked for, and
+//! the window is woken to draw it when it is ready. The window's thread --
+//! which is often the host's own UI thread -- routes input, springs the
+//! animator towards the scene last built, and draws, so an expose, a resize
+//! or a transition's frame never waits on a build, and neither does the
+//! host.
 //!
 //! An editor whose state changes somewhere else -- host automation, a preset
 //! load on the host's thread -- wakes the window with [`Window::request_poll`]
 //! or a [`baseview::WindowWaker`] from [`Window::waker`], and is asked again.
-//! [`App::wake`] is not asked: a timed frame comes through the same callback
-//! as an expose, and skipping one would risk skipping the other.
+//! A timed frame is kept by the build thread, which asks [`App::wake`] when
+//! it comes due.
 //!
 //! Neither is safe from the audio thread: waking takes a lock or posts a
 //! platform message. A meter fed by the audio thread is therefore polled, by
@@ -90,7 +94,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH, Pointer};
 use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
-use fairlightui_host::Editor;
+use fairlightui_host::Front;
 
 pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
 
@@ -238,8 +242,7 @@ impl Options {
 /// [`Window::request_poll`] asks the editor's [`App::next_frame`] again,
 /// for state that changed on the host's side.
 ///
-/// `Send` because the app is moved to the thread baseview builds the window
-/// on, which on Windows and macOS is not the one that asked for it.
+/// `Send` because the app is moved to the thread it is built on.
 /// [`open_with`] makes an app there instead, for one that cannot move.
 pub fn open<A: App + Send + 'static>(
     parent: Option<&impl raw_window_handle::HasWindowHandle>,
@@ -249,12 +252,12 @@ pub fn open<A: App + Send + 'static>(
     open_with(parent, options, move || app)
 }
 
-/// Open an editor whose app is made on the window's own thread.
+/// Open an editor whose app is made on the thread it is built on.
 ///
 /// For an app that is not `Send`, such as a
 /// `fairlightui_host::document::DocumentApp`, whose document is not. `make`
-/// is called once, on the thread baseview builds the window on, before the
-/// first frame. Otherwise the same as [`open`].
+/// is called once, on the app's own thread, before the first frame.
+/// Otherwise the same as [`open`].
 pub fn open_with<A: App + 'static>(
     parent: Option<&impl raw_window_handle::HasWindowHandle>,
     options: Options,
@@ -311,22 +314,31 @@ pub fn open_with<A: App + 'static>(
             HandlerError::from_boxed(e.into())
         })?;
 
+        let start = Instant::now();
+        let waker = ctx.waker();
+        let said = log.clone();
+        let mut front = Front::spawn(
+            make,
+            start,
+            scheme,
+            move || waker.request_redraw(),
+            move |notice| report(said.as_ref(), notice.text().trim_end()),
+        );
+        // The first frame is drawn as the window opens, and has a scene to
+        // draw: the window waits for it, as it waited for a build before
+        // the build had a thread.
+        front.wait();
+
         Ok(Host {
             // First, so it is dropped first. See the module note.
             gpu: RefCell::new(gpu),
-            editor: RefCell::new({
-                let mut editor = Editor::new(make());
-                editor.scheme(scheme);
-                editor
-            }),
+            front: RefCell::new(front),
             cursor: Cell::new(Point::new(0.0, 0.0)),
             mods: Cell::new(Modifiers::default()),
-            due: Cell::new(None),
-            log,
             frames_left: Cell::new(frames),
             capture,
             natural,
-            start: Instant::now(),
+            start,
             ctx,
         })
     })
@@ -584,18 +596,14 @@ impl Gpu {
 }
 
 /// Everything the window owns while it is open.
-struct Host<A: App + 'static> {
+struct Host {
     /// First, so it is dropped first. See the module note on drop order.
     gpu: RefCell<Gpu>,
-    editor: RefCell<Editor<A>>,
+    /// The app, on a thread of its own, and what routes input to it and
+    /// draws its scenes here.
+    front: RefCell<Front>,
     cursor: Cell<Point>,
     mods: Cell<Modifiers>,
-    /// When the frame already asked of baseview is due, if one is.
-    ///
-    /// Not when the app asked for one, which the editor keeps: a transition
-    /// asks baseview for frames of its own.
-    due: Cell<Option<Instant>>,
-    log: Option<Logger>,
     /// Frames before closing, for tests.
     frames_left: Cell<Option<u64>>,
     capture: Option<Capture>,
@@ -605,12 +613,13 @@ struct Host<A: App + 'static> {
     ctx: WindowContext,
 }
 
-impl<A: App + 'static> Host<A> {
+impl Host {
     fn elapsed(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
 
-    /// Route one input event, and ask for a frame if it changed anything.
+    /// Route one input event. A scroll is drawn at once; anything else the
+    /// build thread wakes the window for once the scene is built.
     fn input(&self, kind: EventKind) -> EventStatus {
         let event = Event {
             kind,
@@ -619,78 +628,39 @@ impl<A: App + 'static> Host<A> {
             time: self.elapsed(),
             pointer: Pointer::MOUSE,
         };
-        if !self.editor.borrow_mut().input(event) {
-            return EventStatus::Ignored;
+        let routed = self.front.borrow_mut().input(event);
+        if routed.redraw {
+            self.ctx.request_redraw();
         }
-        self.redraw_at(Instant::now());
-        EventStatus::Captured
-    }
-
-    /// Ask the app when it next wants a scene built, and see that a frame
-    /// comes by then.
-    fn schedule(&self) {
-        let at = self.editor.borrow_mut().schedule(self.elapsed(), Instant::now());
-        if let Some(at) = at {
-            self.redraw_at(at);
-        }
-    }
-
-    /// Ask baseview for a frame at `at`, unless one is already coming sooner.
-    ///
-    /// Each delayed request arms a timer of its own, and the app is asked on
-    /// every frame and every poll. Asking baseview each time would start a new
-    /// chain of frames on every wake and never retire the old ones, so one
-    /// request is kept outstanding and a later one is folded into it. A request
-    /// already due is made again: it may have been dropped, since baseview
-    /// discards one made in the poll just before a frame, and asking for an
-    /// immediate frame twice arms nothing.
-    fn redraw_at(&self, at: Instant) {
-        let now = Instant::now();
-        if let Some(due) = self.due.get()
-            && due > now
-            && due <= at
-        {
-            return;
-        }
-        self.due.set(Some(at));
-        match at.checked_duration_since(now) {
-            Some(wait) if !wait.is_zero() => self.ctx.request_redraw_after(wait),
-            _ => self.ctx.request_redraw(),
+        match routed.changed {
+            true => EventStatus::Captured,
+            false => EventStatus::Ignored,
         }
     }
 }
 
-impl<A: App + 'static> WindowHandler for Host<A> {
+impl WindowHandler for Host {
     /// Draws a frame. baseview calls this only when one is wanted; see the
     /// module note on when it draws.
     fn draw(&self) -> Result<(), HandlerError> {
-        let now = Instant::now();
-        if self.due.get().is_some_and(|due| due <= now) {
-            self.due.set(None);
-        }
-
         let t = self.elapsed();
         let mut gpu = self.gpu.borrow_mut();
-        let mut editor = self.editor.borrow_mut();
-        if editor.build(t, now) {
-            for notice in editor.app.notices() {
-                report(self.log.as_ref(), notice.text().trim_end());
-            }
-        }
-        let natural = self.natural.unwrap_or_else(|| editor.scene().expect("built above").display.viewport);
+        let mut front = self.front.borrow_mut();
+        front.take();
+        let natural = self.natural.unwrap_or_else(|| front.scene().expect("waited for when opened").display.viewport);
         let fit = Fit::contain(natural, gpu.size());
-        editor.pane.ui.set_fit(fit);
+        front.pane.ui.set_fit(fit);
 
         // No texture to draw into, which a surface mid-reconfigure can do.
         // Nothing else will ask for this frame again, so this does.
         let Some(target) = gpu.swapchain.acquire() else {
-            self.redraw_at(Instant::now());
+            self.ctx.request_redraw();
             return Ok(());
         };
 
         let size = gpu.swapchain.size();
-        let moving = editor.draw_sdr(&mut gpu.renderer, &target, size, t, fit);
-        drop(editor);
+        let moving = front.draw_sdr(&mut gpu.renderer, &target, size, t, fit);
+        drop(front);
 
         if let Some(capture) = self.capture.as_ref()
             && gpu.swapchain.config().usage.contains(wgpu::TextureUsages::COPY_SRC)
@@ -712,11 +682,10 @@ impl<A: App + 'static> WindowHandler for Host<A> {
             }
         }
 
-        self.schedule();
         // A transition on its way draws again without building: the scene it
         // is moving towards is the one already built.
         if moving {
-            self.redraw_at(Instant::now());
+            self.ctx.request_redraw();
         }
         Ok(())
     }
@@ -724,7 +693,7 @@ impl<A: App + 'static> WindowHandler for Host<A> {
     /// Asks the app again, because something woke the window or a frame is
     /// about to be drawn.
     fn poll(&self) {
-        self.schedule();
+        self.front.borrow_mut().poll();
     }
 
     /// baseview draws after a resize of its own accord.

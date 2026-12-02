@@ -24,8 +24,14 @@
 //!     fn scheme(&mut self, _scheme: fairlightui_view::Scheme) {}
 //! }
 //!
-//! fairlightui_view::run(Mine { gain: 0.5 });
+//! fairlightui_view::run(|| Mine { gain: 0.5 });
 //! ```
+//!
+//! The app is made by a closure rather than handed over made, because it
+//! lives on a thread of its own: its scenes are built there, and the
+//! window's thread routes input to it and draws what it last built, so a
+//! transition or a scroll does not wait for a build. A document is not
+//! `Send`, so it has to be made where it lives.
 //!
 //! Every host built this way answers the same flags, so `--png` and `--frames`
 //! make any demo runnable in CI without a display server, and `--zoom` works
@@ -317,6 +323,12 @@ impl Args {
         Ok(a)
     }
 
+    /// What a scene that fills the window is laid out in before the window
+    /// says, in the scene's pixels: what `--size` asks for, at the zoom.
+    pub fn window(&self) -> Option<Size> {
+        self.size.map(|(w, h)| Size::new(w as f32 / self.zoom, h as f32 / self.zoom))
+    }
+
     /// The target size for a scene of natural size `natural`.
     pub fn target(&self, natural: Size) -> (u32, u32) {
         match self.size {
@@ -393,34 +405,34 @@ impl Placement {
     }
 }
 
-/// Host `app`, parsing this process's arguments.
+/// Host the app `make` makes, parsing this process's arguments.
 ///
 /// The whole of a demo app's `main`.
-pub fn run(app: impl App + 'static) {
+pub fn run<A: App + 'static>(make: impl FnOnce() -> A + Send + 'static) {
     let args = Args::parse("");
     if let Some(path) = &args.scene {
         eprintln!("unexpected argument: {path}");
         eprintln!("this program hosts its own scene; `fairlightui-view` is what opens a file");
         std::process::exit(2);
     }
-    run_with(args, app);
+    run_with(args, make);
 }
 
-/// Host `app` with arguments already parsed.
+/// Host the app `make` makes, with arguments already parsed.
+///
+/// `make` is called once: on this thread for `--check`, `--dump` and
+/// `--png`, which need no window, and otherwise on the thread the app's
+/// scenes are built on, which is not this one.
 ///
 /// Call this from `main` before starting a thread of your own: on WSL it sets
 /// an environment variable to reach the GPU, and that is only sound while the
 /// program is still single-threaded.
-pub fn run_with(args: Args, mut app: impl App + 'static) {
+pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'static) {
     if args.caps {
         caps();
         return;
     }
     prefer_hardware_driver();
-
-    // One shaper for the life of the host: it caches measurements, and nearly
-    // all of the win is within a frame but some of it is across frames.
-    let mut metrics = fairlightui_text::bundled::shaper();
 
     // The rig the flags asked for, read once and before anything renders.
     // Complaints go to stderr rather than stopping the program, which is the
@@ -430,6 +442,27 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
     for line in complaints {
         eprintln!("{line}");
     }
+
+    if !(args.check || args.dump.is_some() || args.png.is_some()) {
+        // `--zoom` is the opening zoom rather than only an opening size once
+        // there is a control for it, and it is both: the window opens big
+        // enough to show the scene at the zoom that was asked for.
+        let inspector = args.inspector.unwrap_or(false).then(|| {
+            let mut insp = Inspector {
+                zoom: args.zoom,
+                pixels: args.pixels,
+                ui: args.ui_scale,
+                scheme: args.scheme,
+                ..Inspector::default()
+            };
+            rig_flags.seed(&mut insp);
+            insp
+        });
+        return window::run(args, make, inspector, rig_flags);
+    }
+
+    let mut metrics = fairlightui_text::bundled::shaper();
+    let mut app = make();
 
     if args.check {
         let said = check(&mut app, &mut metrics);
@@ -443,12 +476,9 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
         return;
     }
 
-    // A window asks the system once it has one; nothing else can.
     app.scheme(args.scheme.unwrap_or_default());
-    // A scene that fills the window is laid out in what `--size` asks for,
-    // in the scene's pixels; a window once open says again.
-    if let Some((w, h)) = args.size {
-        app.window(Some(Size::new(w as f32 / args.zoom, h as f32 / args.zoom)));
+    if let Some(window) = args.window() {
+        app.window(Some(window));
     }
 
     if let Some(path) = &args.dump {
@@ -463,63 +493,39 @@ pub fn run_with(args: Args, mut app: impl App + 'static) {
         return;
     }
 
-    if let Some(path) = &args.png {
-        let scene = app.scene(0.0, &mut metrics);
-        spill(&app);
-        let natural = scene.display.viewport;
-        let (w, h) = args.target(natural);
-        // Fit before building the atlas: glyph outlines are placed at the size
-        // they will be drawn, which is what keeps text sharp under zoom. In
-        // pixel mode they are drawn at 1:1, and the enlarging comes after.
-        let area = Rect::new(0.0, 0.0, w as f32, h as f32);
-        let fit = Fit::contain(natural, Size::new(w as f32, h as f32));
-        let place = Placement::new(natural, fit, area, args.pixels);
-        let display = scene.display.fitted(place.drawn);
-        let atlas = text::atlas_for(&display);
-        let mut r = pollster::block_on(Renderer::new()).expect("no graphics adapter");
-        let frame = Frame {
-            display: &display,
-            materials: &scene.materials,
-            // The chrome is a live instrument and has no business in a picture
-            // of a panel, so a PNG is the scene alone -- at the rig the flags
-            // describe, which is what makes a look reproducible without a
-            // display to dial it in on.
-            lighting: rig_flags.applied(scene.lighting).scaled(place.drawn.scale),
-            // A file is not a display, so there is no headroom to spend and
-            // nothing to anchor to.
-            transform: OutputTransform::Sdr,
-            white_scale: 1.0,
-            gamma: args.gamma,
-            glyphs: &atlas,
-            view: args.view,
-        };
-        let img = r.render_magnified_to_image(&frame, place.size, place.magnify, w, h);
-        write_png(path, &img).expect("write png");
-        println!("wrote {path} ({w}x{h}) from a {}x{} scene", natural.w, natural.h);
-        return;
-    }
-
-    // Build once up front, through the editor the window will run, for the
-    // scene's size, which decides how big the window opens. The editor builds
-    // again whenever something the scene is built from changes.
-    let mut editor = fairlightui_host::Editor::with_metrics(Box::new(app) as Box<dyn App>, metrics);
-    editor.build(0.0, web_time::Instant::now());
-    spill(&editor.app);
-    // `--zoom` is the opening zoom rather than only an opening size once there
-    // is a control for it, and it is both: the window opens big enough to show
-    // the scene at the zoom that was asked for.
-    let inspector = args.inspector.unwrap_or(false).then(|| {
-        let mut insp = Inspector {
-            zoom: args.zoom,
-            pixels: args.pixels,
-            ui: args.ui_scale,
-            scheme: args.scheme,
-            ..Inspector::default()
-        };
-        rig_flags.seed(&mut insp);
-        insp
-    });
-    window::run(args, editor, inspector, rig_flags);
+    let path = args.png.as_deref().expect("a window unless `--check`, `--dump` or `--png`");
+    let scene = app.scene(0.0, &mut metrics);
+    spill(&app);
+    let natural = scene.display.viewport;
+    let (w, h) = args.target(natural);
+    // Fit before building the atlas: glyph outlines are placed at the size
+    // they will be drawn, which is what keeps text sharp under zoom. In
+    // pixel mode they are drawn at 1:1, and the enlarging comes after.
+    let area = Rect::new(0.0, 0.0, w as f32, h as f32);
+    let fit = Fit::contain(natural, Size::new(w as f32, h as f32));
+    let place = Placement::new(natural, fit, area, args.pixels);
+    let display = scene.display.fitted(place.drawn);
+    let atlas = text::atlas_for(&display);
+    let mut r = pollster::block_on(Renderer::new()).expect("no graphics adapter");
+    let frame = Frame {
+        display: &display,
+        materials: &scene.materials,
+        // The chrome is a live instrument and has no business in a picture
+        // of a panel, so a PNG is the scene alone -- at the rig the flags
+        // describe, which is what makes a look reproducible without a
+        // display to dial it in on.
+        lighting: rig_flags.applied(scene.lighting).scaled(place.drawn.scale),
+        // A file is not a display, so there is no headroom to spend and
+        // nothing to anchor to.
+        transform: OutputTransform::Sdr,
+        white_scale: 1.0,
+        gamma: args.gamma,
+        glyphs: &atlas,
+        view: args.view,
+    };
+    let img = r.render_magnified_to_image(&frame, place.size, place.magnify, w, h);
+    write_png(path, &img).expect("write png");
+    println!("wrote {path} ({w}x{h}) from a {}x{} scene", natural.w, natural.h);
 }
 
 /// An [`App`] that is a `.flui` file on disk, re-read every frame.
@@ -736,17 +742,19 @@ mod window {
     use super::*;
     use std::sync::Arc;
     use fairlightui_core::interact::{Button, Event, EventKind, KeyName, KeyPress, Modifiers, PIXELS_PER_NOTCH, Pointer};
-    use fairlightui_host::{Editor, Pane};
+    use fairlightui_host::{Front, Pane};
+    use fairlightui_text::Shaper;
     use winit::application::ApplicationHandler;
-    use winit::event::{StartCause, WindowEvent};
+    use winit::event::WindowEvent;
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
     use winit::window::{Window, WindowId};
 
     struct Host {
         args: Args,
-        /// The application, its last scene, and what routes input to it and
-        /// draws it. The sidebar's furniture is beside it, not in it.
-        editor: Editor<Box<dyn App>>,
+        /// The application, on a thread of its own, and what routes input
+        /// to it and draws its scenes here. The sidebar's furniture is beside
+        /// it, not in it.
+        front: Front,
         cursor: Point,
         mods: Modifiers,
         start: web_time::Instant,
@@ -763,6 +771,9 @@ mod window {
         /// The document that draws the sidebar, whenever there is an
         /// inspector for it to show.
         sidebar: Option<crate::sidebar::Sidebar>,
+        /// What the sidebar measures its text with. Its own, because the
+        /// app's is on the app's thread.
+        metrics: Shaper,
         /// The router, animator and glyphs for the sidebar's own scene.
         ///
         /// A second pane rather than a second display list through the
@@ -1276,9 +1287,7 @@ mod window {
                 Some(winit::window::Theme::Dark) => Scheme::Dark,
                 None => Scheme::default(),
             });
-            if self.editor.scheme(scheme) {
-                spill(&self.editor.app);
-            }
+            self.front.scheme(scheme);
             if let Some(Err(e)) = self.sidebar.as_mut().map(|s| s.scheme(scheme)) {
                 eprintln!("sidebar: will not draw {scheme}\n{e}");
             }
@@ -1320,11 +1329,11 @@ mod window {
                 Key::Character(c) => c.chars().next().map(|c| KeyName::Char(c.to_ascii_lowercase())),
                 _ => None,
             };
-            let mut changed = name.is_some_and(|key| self.editor.key(KeyPress { key, mods: self.mods }));
+            let mut changed = name.is_some_and(|key| self.front.key(KeyPress { key, mods: self.mods }));
             if !self.mods.ctrl
                 && let Some(text) = &event.text
             {
-                changed |= self.editor.text(text);
+                changed |= self.front.text(text);
             }
             changed
         }
@@ -1354,7 +1363,7 @@ mod window {
                 Some(insp) => route(
                     insp.canvas(logical),
                     Point::new(ev.pos.x / unit, ev.pos.y / unit),
-                    self.editor.pane.ui.active().is_some(),
+                    self.front.pane.ui.active().is_some(),
                     self.chrome.ui.active().is_some(),
                 ),
             };
@@ -1366,7 +1375,7 @@ mod window {
             if to != self.over {
                 let leave = Event { kind: EventKind::PointerLeave, ..ev };
                 match self.over {
-                    Target::Scene => changed |= self.editor.input(leave),
+                    Target::Scene => changed |= self.front.input(leave).redraw,
                     Target::Chrome => {
                         if let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) {
                             self.chrome.ui.event(leave, &chrome.display);
@@ -1377,12 +1386,12 @@ mod window {
             }
 
             match to {
-                Target::Scene => changed |= self.editor.input(ev),
+                Target::Scene => changed |= self.front.input(ev).redraw,
                 Target::Chrome => {
                     let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) else { return changed };
                     let actions = self.chrome.ui.event(ev, &chrome.display);
                     changed |= !actions.is_empty();
-                    let natural = natural(&self.editor);
+                    let natural = natural(&self.front);
                     let (Some(insp), Some(sidebar)) = (self.inspector.as_mut(), self.sidebar.as_ref())
                     else {
                         return changed;
@@ -1426,7 +1435,7 @@ mod window {
         fn key(&mut self, key: &str) -> bool {
             let Some(state) = self.state.as_ref() else { return false };
             let (logical, _) = logical(state);
-            let natural = natural(&self.editor);
+            let natural = natural(&self.front);
             let Some(insp) = self.inspector.as_mut() else { return false };
             let canvas = insp.canvas(logical);
             let act = |insp: &mut Inspector, id| {
@@ -1452,7 +1461,7 @@ mod window {
         }
     }
 
-    impl ApplicationHandler for Host {
+    impl ApplicationHandler<Built> for Host {
         /// Release the graphics stack while winit's connection is still live.
         ///
         /// Belt and braces, not the fix: [`State`]'s field order is what stops
@@ -1471,8 +1480,8 @@ mod window {
             // furniture, so a scene still opens at the size it was designed
             // for whether or not there are controls beside it.
             let (w, h) = match self.inspector.as_ref() {
-                Some(insp) => insp.window(self.args.target(natural(&self.editor))),
-                None => self.args.target(natural(&self.editor)),
+                Some(insp) => insp.window(self.args.target(natural(&self.front))),
+                None => self.args.target(natural(&self.front)),
             };
             // Hidden until the first frame is drawn into it, which is the
             // better part of half a second on Windows: an empty window that
@@ -1480,7 +1489,7 @@ mod window {
             // a window appears there with its first frame anyway.
             let mut attrs = Window::default_attributes()
                 .with_visible(false)
-                .with_title(self.editor.app.title().to_string())
+                .with_title(self.front.title().to_string())
                 .with_inner_size(winit::dpi::LogicalSize::new(w, h));
             if let Some(insp) = self.inspector.as_ref() {
                 // Otherwise the sidebar can be dragged into a shape it was not
@@ -1581,13 +1590,10 @@ mod window {
             self.window_event(event_loop, id, WindowEvent::RedrawRequested);
         }
 
-        /// A frame the application asked for by time, which nothing else
-        /// will have asked for.
-        fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
-            let (StartCause::ResumeTimeReached { .. }, Some(state)) = (cause, &self.state) else { return };
-            match self.editor.woken(web_time::Instant::now()) {
-                Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
-                None => state.window.request_redraw(),
+        /// A scene built on the app's thread, ready to draw.
+        fn user_event(&mut self, _event_loop: &ActiveEventLoop, _built: Built) {
+            if let Some(state) = &self.state {
+                state.window.request_redraw();
             }
         }
 
@@ -1624,7 +1630,7 @@ mod window {
                     if let Some(_from) = self.panning {
                         let unit = state.window.scale_factor() as f32;
                         let (logical, _) = logical(state);
-                        let natural = natural(&self.editor);
+                        let natural = natural(&self.front);
                         if let Some(insp) = self.inspector.as_mut() {
                             let canvas = insp.canvas(logical);
                             let d = Point::new((to.x - was.x) / unit, (to.y - was.y) / unit);
@@ -1651,7 +1657,7 @@ mod window {
                     // another button is the convention `Ui` implements and the
                     // one a user reaches for to get out of a gesture.
                     if button == Button::Middle && self.inspector.is_some() {
-                        let idle = self.editor.pane.ui.active().is_none() && self.chrome.ui.active().is_none();
+                        let idle = self.front.pane.ui.active().is_none() && self.chrome.ui.active().is_none();
                         if pressed && idle {
                             let (logical, unit) = logical(state);
                             let at = Point::new(self.cursor.x / unit, self.cursor.y / unit);
@@ -1706,7 +1712,7 @@ mod window {
                     }
                     // A field with the keyboard has every key, Escape and Tab
                     // and the viewer's letters included.
-                    if self.editor.typing() {
+                    if self.front.typing() {
                         if self.typed(&event)
                             && let Some(state) = self.state.as_ref()
                         {
@@ -1772,18 +1778,17 @@ mod window {
                         }
                         None => logical,
                     };
-                    self.editor.window(area);
+                    self.front.window(area);
 
-                    // Build: the application's scene only if something it can
-                    // see has changed, and the sidebar's likewise.
-                    let building = web_time::Instant::now();
-                    if self.editor.build(t, building) {
-                        spill(&self.editor.app);
-                        self.stages.build += building.elapsed();
+                    // The application's newest scene, built on its own thread,
+                    // and the sidebar's, built here if something it can see
+                    // has changed.
+                    if let Some(took) = self.front.take() {
+                        self.stages.build += took;
                         self.stages.built += 1;
                     }
-                    let built_lighting = self.editor.scene().expect("just built").lighting;
-                    let natural = natural(&self.editor);
+                    let built_lighting = self.front.scene().expect("waited for before the window opened").lighting;
+                    let natural = natural(&self.front);
                     if let Some(insp) = self.inspector.as_mut() {
                         insp.unit = unit;
                         insp.observe(built_lighting);
@@ -1807,7 +1812,7 @@ mod window {
                             // So a held switch sinks.
                             let (hover, pressed) = self.chrome.pointer();
                             sidebar.pointer(hover, pressed);
-                            let (chrome, place) = sidebar.scene(insp, logical, &mut self.editor.metrics);
+                            let (chrome, place) = sidebar.scene(insp, logical, &mut self.metrics);
                             // Where the sidebar sits in the window's logical
                             // pixels, then those drawn at the display's scale.
                             let fit = Fit { scale: place.scale * unit, dx: place.dx * unit, dy: place.dy * unit };
@@ -1823,8 +1828,8 @@ mod window {
                     // knows how much of the window is canvas. Without one this
                     // is the fit the viewer always had, window-sized and
                     // centred.
-                    let (scene, pane) = self.editor.drawing();
-                    let scene = scene.expect("just built");
+                    let (scene, pane) = self.front.drawing();
+                    let scene = scene.expect("waited for before the window opened");
                     let (fit, area, lighting, pixels) = match self.inspector.as_ref() {
                         Some(insp) => {
                             let canvas = insp.canvas(logical);
@@ -1875,26 +1880,15 @@ mod window {
                         return;
                     }
                     // `--frames` counts frames, so it draws them back to back
-                    // whatever the scene would rather.
-                    let now = web_time::Instant::now();
-                    let next = match self.args.frames {
-                        Some(_) => {
-                            self.editor.ask(now);
-                            Some(now)
-                        }
-                        None => self.editor.schedule(t, now),
-                    };
-                    match next {
-                        Some(at) if at <= now => {
-                            event_loop.set_control_flow(ControlFlow::Wait);
-                            state.window.request_redraw();
-                        }
-                        Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
-                        None => event_loop.set_control_flow(ControlFlow::Wait),
+                    // whatever the scene would rather, and builds for each.
+                    if self.args.frames.is_some() {
+                        self.front.again();
+                        state.window.request_redraw();
                     }
                     // A transition on its way draws again without building:
                     // the scene it is moving towards is the one already built.
-                    if self.editor.pane.moving() || self.chrome.moving() {
+                    // Anything the app asked for comes from its thread.
+                    if self.front.pane.moving() || self.chrome.moving() {
                         state.window.request_redraw();
                     }
                 }
@@ -1906,20 +1900,53 @@ mod window {
     /// The size the scene is designed at, which every fit is relative to and
     /// the window opens at: the scene's own, as last built, so a document
     /// saved at a new size is fitted at it.
-    fn natural(editor: &Editor<Box<dyn App>>) -> Size {
-        editor.scene().expect("built before the window opened").display.viewport
+    fn natural(front: &Front) -> Size {
+        front.scene().expect("built before the window opened").display.viewport
     }
 
-    /// Run `editor`, whose app has built its first scene, in a window.
-    pub fn run(args: Args, editor: Editor<Box<dyn App>>, inspector: Option<Inspector>, rig_flags: RigFlags) {
-        let event_loop = EventLoop::new().expect("event loop");
+    /// What the app's thread wakes the event loop with: a scene is ready.
+    pub struct Built;
+
+    /// Run the app `make` makes in a window, building its scenes on a thread
+    /// of its own.
+    pub fn run<A: App + 'static>(
+        args: Args,
+        make: impl FnOnce() -> A + Send + 'static,
+        inspector: Option<Inspector>,
+        rig_flags: RigFlags,
+    ) {
+        let event_loop = EventLoop::<Built>::with_user_event().build().expect("event loop");
         event_loop.set_control_flow(ControlFlow::Wait);
+        let proxy = event_loop.create_proxy();
+        let start = web_time::Instant::now();
+        // A scene that fills the window is laid out in what `--size` asks
+        // for until the window opens and says again.
+        let window = args.window();
+        let mut front = Front::spawn(
+            move || {
+                let mut app = make();
+                if let Some(window) = window {
+                    app.window(Some(window));
+                }
+                app
+            },
+            start,
+            args.scheme.unwrap_or_default(),
+            // Closed is the window going, and with it the need for frames.
+            move || {
+                let _ = proxy.send_event(Built);
+            },
+            |notice| eprint!("{notice}"),
+        );
+        // The first scene decides how big the window opens.
+        front.wait();
         let mut host = Host {
             args,
-            editor,
+            front,
+            metrics: fairlightui_text::bundled::shaper(),
             cursor: Point::new(0.0, 0.0),
             mods: Modifiers::default(),
-            start: web_time::Instant::now(),
+            start,
             state: None,
             stages: Stages::new(),
             drawn: 0,

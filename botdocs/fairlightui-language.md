@@ -1530,7 +1530,7 @@ suffix and two tokens' adjacency are read off spans.
 use fairlightui_view::document::DocumentApp;
 
 fn main() {
-    fairlightui_view::run(DocumentApp::open("compressor.fui").unwrap_or_else(|e| panic!("{e}")))
+    fairlightui_view::run(|| DocumentApp::open("compressor.fui").unwrap_or_else(|e| panic!("{e}")))
 }
 ```
 

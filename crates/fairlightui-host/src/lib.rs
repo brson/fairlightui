@@ -11,6 +11,12 @@
 //! - [`Editor`], which routes input to the app, applies the intents, and
 //!   builds the app's scene only when something it is built from has changed:
 //!   an intent, the pointer, the scheme, or a frame the app asked for.
+//! - [`Front`], in [`worker`], the same editor cut in two: the app on a
+//!   thread of its own, where its scenes are built, and the router, the
+//!   animator and the drawing on the window's thread, so a slow build does
+//!   not stop a transition or a scroll. The viewer, the plugin window and
+//!   Android run apps through it; the web page, with no threads, through
+//!   [`Editor`].
 //! - [`Pane`], the router, the animator and the glyphs for one scene drawn
 //!   frame after frame. An editor has one; the viewer's sidebar is another.
 //! - [`text`], the glyph atlas.
@@ -23,8 +29,10 @@
 #[cfg(feature = "document")]
 pub mod document;
 pub mod text;
+pub mod worker;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
 
 use web_time::Instant;
@@ -44,6 +52,7 @@ use fairlightui_text::Shaper;
 
 pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
 pub use fairlightui_core::scene::Scene;
+pub use worker::{Front, Routed};
 
 /// An application a host can run.
 ///
@@ -302,6 +311,35 @@ impl Pane {
     pub fn moving(&self) -> bool {
         self.animator.moving() || self.ui.coasting()
     }
+
+    /// Draw `scene` into `target`, `width` by `height`, at `t`, placed by
+    /// `fit`, and say whether it is still moving, which wants another frame.
+    ///
+    /// SDR, at a white scale of one and no OOTF: how a host draws that asks
+    /// the display nothing, which the plugin, phone and web hosts do.
+    pub fn draw_sdr(
+        &mut self,
+        scene: &Scene,
+        renderer: &mut Renderer,
+        target: &Target,
+        (width, height): (u32, u32),
+        t: f64,
+        fit: Fit,
+    ) -> bool {
+        let display = self.shown(&scene.display, t).fitted(fit);
+        let frame = Frame {
+            display: &display,
+            materials: &scene.materials,
+            lighting: scene.lighting.scaled(fit.scale),
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: OOTF_UNITY,
+            glyphs: self.glyphs.update(&display),
+            view: fairlightui_gpu::View::Lit,
+        };
+        renderer.render(&frame, &target.view, target.format, width, height);
+        self.moving()
+    }
 }
 
 impl Default for Pane {
@@ -343,25 +381,19 @@ impl<A: App> Editor<A> {
 
     /// The scene as last built, once there is one.
     pub fn scene(&self) -> Option<&Scene> {
-        self.built.scene.as_ref()
+        self.built.scene.as_deref()
     }
 
     /// The scene as last built and the pane that draws it, apart, so the
     /// pane can draw the scene.
     pub fn drawing(&mut self) -> (Option<&Scene>, &mut Pane) {
-        (self.built.scene.as_ref(), &mut self.pane)
+        (self.built.scene.as_deref(), &mut self.pane)
     }
 
     /// Tell the app which scheme to draw in, if that is not what it was last
     /// told, and say whether it was.
     pub fn scheme(&mut self, scheme: Scheme) -> bool {
-        if self.built.scheme == Some(scheme) {
-            return false;
-        }
-        self.built.scheme = Some(scheme);
-        self.built.stale = true;
-        self.app.scheme(scheme);
-        true
+        self.built.scheme(&mut self.app, scheme)
     }
 
     /// Tell the app the area the scene is drawn in, in the scene's pixels,
@@ -371,25 +403,13 @@ impl<A: App> Editor<A> {
     /// the display's scale: a scene that fills the window is then laid out
     /// at its size, and drawn one scene pixel to one logical pixel.
     pub fn window(&mut self, window: Size) -> bool {
-        if self.built.window == Some(window) {
-            return false;
-        }
-        self.built.window = Some(window);
-        self.built.stale = true;
-        self.app.window(Some(window));
-        true
+        self.built.window(&mut self.app, window)
     }
 
     /// Tell the app the window's insets, in the scene's pixels, if they are
     /// not what it was last told, and say whether they were.
     pub fn inset(&mut self, inset: Edges) -> bool {
-        if self.built.inset == inset {
-            return false;
-        }
-        self.built.inset = inset;
-        self.built.stale = true;
-        self.app.inset(inset);
-        true
+        self.built.inset(&mut self.app, inset)
     }
 
     /// Route one input event and apply whatever intents it produced.
@@ -402,10 +422,9 @@ impl<A: App> Editor<A> {
         // Nothing has been drawn, so there is nothing to hit. Not an error: a
         // pointer can be inside the window before the first frame.
         let Some(scene) = self.built.scene.as_ref() else { return false };
-        let seen = |ui: &Ui| (ui.hover(), ui.pressed(), ui.scroll_moves(), ui.edits());
         let before = seen(&self.pane.ui);
         let actions = self.pane.ui.event(event, &scene.display);
-        self.acted(actions) || seen(&self.pane.ui) != before
+        self.built.applied(&mut self.app, actions) || seen(&self.pane.ui) != before
     }
 
     /// A key pressed, for the text field that has the keyboard, and say
@@ -415,7 +434,7 @@ impl<A: App> Editor<A> {
         let Some(scene) = self.built.scene.as_ref() else { return false };
         let before = self.pane.ui.edits();
         let actions = self.pane.ui.key(press, &scene.display, &mut *self.clipboard);
-        self.acted(actions) || self.pane.ui.edits() != before
+        self.built.applied(&mut self.app, actions) || self.pane.ui.edits() != before
     }
 
     /// Text typed into the field that has the keyboard, and say whether it
@@ -423,7 +442,7 @@ impl<A: App> Editor<A> {
     pub fn text(&mut self, text: &str) -> bool {
         let before = self.pane.ui.edits();
         let actions = self.pane.ui.text(text);
-        self.acted(actions) || self.pane.ui.edits() != before
+        self.built.applied(&mut self.app, actions) || self.pane.ui.edits() != before
     }
 
     /// Whether a text field has the keyboard, so a host knows whether keys
@@ -432,46 +451,22 @@ impl<A: App> Editor<A> {
         self.pane.ui.focused().is_some()
     }
 
-    /// Apply `actions` and say whether there were any.
-    fn acted(&mut self, actions: Vec<Action>) -> bool {
-        let acted = !actions.is_empty();
-        for action in actions {
-            self.app.apply(action);
-        }
-        self.built.stale |= acted;
-        acted
-    }
-
     /// Build the scene for `t`, at `now`, if anything it is built from has
     /// changed, and say whether it did.
     ///
     /// A new generation snaps the animator, so the scene is drawn as it is.
     pub fn build(&mut self, t: f64, now: Instant) -> bool {
-        if self.built.asked.is_some_and(|at| at <= now) {
-            self.built.asked = None;
-            self.built.stale = true;
-        }
         let pointer = self.pane.pointer();
-        let edits = self.pane.ui.edits();
-        if !self.built.due(&pointer) && edits == self.built.edits {
-            return false;
+        let ui = &self.pane.ui;
+        match self.built.build(&mut self.app, &mut self.metrics, t, now, &pointer, (ui.edits(), ui.focused())) {
+            None => false,
+            Some(generation) => {
+                if generation {
+                    self.pane.animator.snap_next();
+                }
+                true
+            }
         }
-        if pointer != self.built.pointer {
-            self.app.pointer(pointer.0, &pointer.1);
-            self.built.pointer = pointer;
-        }
-        if edits != self.built.edits {
-            self.app.focus(self.pane.ui.focused());
-            self.built.edits = edits;
-        }
-        self.built.scene = Some(self.app.scene(t, &mut self.metrics));
-        self.built.stale = false;
-        let generation = self.app.generation();
-        if generation != self.built.generation {
-            self.built.generation = generation;
-            self.pane.animator.snap_next();
-        }
-        true
     }
 
     /// Ask the app when it next wants a scene built, as of `t` and `now`, and
@@ -482,25 +477,13 @@ impl<A: App> Editor<A> {
     /// asking every refresh does not keep pushing an `After` back. A time at
     /// or before `now` is a frame wanted at once.
     pub fn schedule(&mut self, t: f64, now: Instant) -> Option<Instant> {
-        let at = match self.app.next_frame(t) {
-            NextFrame::Now => Some(now),
-            NextFrame::After(wait) => {
-                self.built.wait = Some(wait);
-                // Too far off to represent is never.
-                now.checked_add(wait)
-            }
-            NextFrame::Idle => None,
-        };
-        if let Some(at) = at {
-            self.ask(at);
-        }
-        self.built.asked
+        self.built.schedule(&self.app, t, now)
     }
 
     /// Build the scene again for a frame at `at`, as an answer from
     /// [`App::next_frame`] would, for a host that wants frames of its own.
     pub fn ask(&mut self, at: Instant) {
-        self.built.asked = Some(self.built.asked.map_or(at, |asked| asked.min(at)));
+        self.built.ask(at);
     }
 
     /// Draw the scene as last built into `target`, `width` by `height`, at
@@ -512,35 +495,23 @@ impl<A: App> Editor<A> {
     /// queries the display and draws for itself. Hit-testing reads the scene
     /// as built, which is where things are going; this draws where they are
     /// on the way.
-    pub fn draw_sdr(&mut self, renderer: &mut Renderer, target: &Target, (width, height): (u32, u32), t: f64, fit: Fit) -> bool {
+    pub fn draw_sdr(&mut self, renderer: &mut Renderer, target: &Target, size: (u32, u32), t: f64, fit: Fit) -> bool {
         let scene = self.built.scene.as_ref().expect("a scene is built before it is drawn");
-        let display = self.pane.shown(&scene.display, t).fitted(fit);
-        let frame = Frame {
-            display: &display,
-            materials: &scene.materials,
-            lighting: scene.lighting.scaled(fit.scale),
-            transform: OutputTransform::Sdr,
-            white_scale: 1.0,
-            gamma: OOTF_UNITY,
-            glyphs: self.pane.glyphs.update(&display),
-            view: fairlightui_gpu::View::Lit,
-        };
-        renderer.render(&frame, &target.view, target.format, width, height);
-        self.pane.moving()
+        self.pane.draw_sdr(scene, renderer, target, size, t, fit)
     }
 
     /// The time a scheduled frame was due has come, at `now`: say whether to
     /// draw it, or when to look again because [`App::wake`] said there is
     /// nothing new.
     pub fn woken(&mut self, now: Instant) -> Option<Instant> {
-        if self.app.wake() {
-            return None;
-        }
-        let wait = self.built.wait.expect("a frame asked for by time was asked for with `After`");
-        let at = now + wait;
-        self.built.asked = Some(at);
-        Some(at)
+        self.built.woken(&self.app, now)
     }
+}
+
+/// What a router has that the app is told of or draws: the hover, the press,
+/// a scroll, and a text field's edits.
+fn seen(ui: &Ui) -> (Option<Id>, Vec<Id>, u64, u64) {
+    (ui.hover(), ui.pressed(), ui.scroll_moves(), ui.edits())
 }
 
 /// The app's last scene, and whether it is still what the app would build.
@@ -551,7 +522,7 @@ impl<A: App> Editor<A> {
 /// changing any of it draws this scene again rather than building another.
 #[derive(Default)]
 struct Built {
-    scene: Option<Scene>,
+    scene: Option<Arc<Scene>>,
     /// An intent was applied, or the scheme changed, since `scene` was
     /// built.
     stale: bool,
@@ -585,6 +556,114 @@ impl Built {
     /// pointer now at `pointer`.
     fn due(&self, pointer: &(Option<Id>, Vec<Id>)) -> bool {
         self.scene.is_none() || self.stale || *pointer != self.pointer
+    }
+
+    fn scheme(&mut self, app: &mut (impl App + ?Sized), scheme: Scheme) -> bool {
+        if self.scheme == Some(scheme) {
+            return false;
+        }
+        self.scheme = Some(scheme);
+        self.stale = true;
+        app.scheme(scheme);
+        true
+    }
+
+    fn window(&mut self, app: &mut (impl App + ?Sized), window: Size) -> bool {
+        if self.window == Some(window) {
+            return false;
+        }
+        self.window = Some(window);
+        self.stale = true;
+        app.window(Some(window));
+        true
+    }
+
+    fn inset(&mut self, app: &mut (impl App + ?Sized), inset: Edges) -> bool {
+        if self.inset == inset {
+            return false;
+        }
+        self.inset = inset;
+        self.stale = true;
+        app.inset(inset);
+        true
+    }
+
+    /// Apply `actions` and say whether there were any.
+    fn applied(&mut self, app: &mut (impl App + ?Sized), actions: Vec<Action>) -> bool {
+        let acted = !actions.is_empty();
+        for action in actions {
+            app.apply(action);
+        }
+        self.stale |= acted;
+        acted
+    }
+
+    /// Build the scene for `t`, at `now`, if anything it is built from has
+    /// changed, with the router's pointer and its count of edits and focus
+    /// as they are now.
+    ///
+    /// `None` if nothing had; otherwise whether the scene is of a new
+    /// generation, which the animator snaps to.
+    fn build(
+        &mut self,
+        app: &mut (impl App + ?Sized),
+        metrics: &mut Shaper,
+        t: f64,
+        now: Instant,
+        pointer: &(Option<Id>, Vec<Id>),
+        (edits, focused): (u64, Option<(Id, &TextEdit)>),
+    ) -> Option<bool> {
+        if self.asked.is_some_and(|at| at <= now) {
+            self.asked = None;
+            self.stale = true;
+        }
+        if !self.due(pointer) && edits == self.edits {
+            return None;
+        }
+        if *pointer != self.pointer {
+            app.pointer(pointer.0, &pointer.1);
+            self.pointer = pointer.clone();
+        }
+        if edits != self.edits {
+            app.focus(focused);
+            self.edits = edits;
+        }
+        self.scene = Some(Arc::new(app.scene(t, metrics)));
+        self.stale = false;
+        let generation = app.generation();
+        let snap = generation != self.generation;
+        self.generation = generation;
+        Some(snap)
+    }
+
+    fn schedule(&mut self, app: &(impl App + ?Sized), t: f64, now: Instant) -> Option<Instant> {
+        let at = match app.next_frame(t) {
+            NextFrame::Now => Some(now),
+            NextFrame::After(wait) => {
+                self.wait = Some(wait);
+                // Too far off to represent is never.
+                now.checked_add(wait)
+            }
+            NextFrame::Idle => None,
+        };
+        if let Some(at) = at {
+            self.ask(at);
+        }
+        self.asked
+    }
+
+    fn ask(&mut self, at: Instant) {
+        self.asked = Some(self.asked.map_or(at, |asked| asked.min(at)));
+    }
+
+    fn woken(&mut self, app: &(impl App + ?Sized), now: Instant) -> Option<Instant> {
+        if app.wake() {
+            return None;
+        }
+        let wait = self.wait.expect("a frame asked for by time was asked for with `After`");
+        let at = now + wait;
+        self.asked = Some(at);
+        Some(at)
     }
 }
 

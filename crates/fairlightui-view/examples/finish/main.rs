@@ -686,7 +686,7 @@ fn main() {
     // The light a finish is judged under is half of how it looks, so the
     // viewer's rig controls are on, as they are for the viewer itself.
     args.inspector.get_or_insert(true);
-    fairlightui_view::run_with(args, Editor::from_env(path()));
+    fairlightui_view::run_with(args, || Editor::from_env(path()));
 }
 
 #[cfg(test)]

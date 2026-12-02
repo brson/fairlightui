@@ -1,5 +1,11 @@
 //! The host: the activity's window, the surface on it while there is one,
 //! and the frames asked of winit's event loop.
+//!
+//! The app is on a thread of its own, behind a [`Front`]: its scenes are
+//! built there, and `android_main`'s thread -- which is not Android's main
+//! thread -- routes touches, springs the animator towards the scene last
+//! built, and draws. A build that runs long holds up the next scene, not a
+//! scroll or a transition already on its way.
 
 use std::sync::{Arc, Once};
 use std::time::Instant;
@@ -10,12 +16,12 @@ use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Event, Modifiers, Pointer};
 use fairlightui_core::node::Edges;
 use fairlightui_gpu::{Renderer, Swapchain, best_adapter, surface_choice};
-use fairlightui_host::{App, Editor, Notice, Scheme};
+use fairlightui_host::{App, Front, Notice, Scheme};
 use jni::objects::JObject;
 use jni::{JavaVM, jni_sig, jni_str};
 use log::LevelFilter;
 use winit::application::ApplicationHandler;
-use winit::event::{StartCause, TouchPhase, WindowEvent};
+use winit::event::{TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::platform::android::activity::AndroidApp;
@@ -48,8 +54,12 @@ pub fn logcat() {
     });
 }
 
-/// Run `app` in the activity `android` was handed to `android_main` for,
-/// until the activity finishes, and then end the process.
+/// Run the app `make` makes in the activity `android` was handed to
+/// `android_main` for, until the activity finishes, and then end the
+/// process.
+///
+/// `make` is called on the thread the app's scenes are built on, which is
+/// not this one, since a document cannot move between threads.
 ///
 /// winit makes one event loop a process, so an activity made again in the
 /// same process could not run. And android-activity holds the activity's
@@ -57,18 +67,28 @@ pub fn logcat() {
 /// Android's main thread waits forever, and every touch after is an ANR.
 /// So the host watches for the activity leaving for good, and the process
 /// goes with it.
-pub fn run<A: App>(android: AndroidApp, app: A) -> ! {
+pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce() -> A + Send + 'static) -> ! {
     logcat();
 
     // A second activity in one process -- Android makes the new one before
     // destroying the old when a launch clears the task -- is refused here.
-    let event_loop = EventLoop::builder()
+    let event_loop = EventLoop::<Built>::with_user_event()
         .with_android_app(android.clone())
         .build()
         .unwrap_or_else(|e| panic!("a second activity in this process, which winit cannot run: {e}"));
     event_loop.set_control_flow(ControlFlow::Wait);
-    let mut editor = Editor::new(app);
-    editor.scheme(scheme_of(&android));
+    let proxy = event_loop.create_proxy();
+    let start = Instant::now();
+    let front = Front::spawn(
+        make,
+        start,
+        scheme_of(&android),
+        // Closed is the activity going, and with it the need for frames.
+        move || {
+            let _ = proxy.send_event(Built);
+        },
+        say,
+    );
     let timing = timing::asked().map(Stages::new);
     match timing.as_ref().map(|s| s.mode) {
         Some(Mode::Gpu) => log::info!("timing: on; drawing back to back, and waiting for the GPU after every frame"),
@@ -79,9 +99,9 @@ pub fn run<A: App>(android: AndroidApp, app: A) -> ! {
         swapchain: None,
         gpu: None,
         window: None,
-        editor,
+        front,
         android,
-        start: Instant::now(),
+        start,
         timing,
     };
     event_loop.run_app(&mut host).expect("run");
@@ -201,7 +221,7 @@ struct Gpu {
     instance: wgpu::Instance,
 }
 
-struct Host<A: App> {
+struct Host {
     /// Declared first so it is dropped first, before the window it is on.
     /// `None` while the activity is in the background and has no window.
     swapchain: Option<Swapchain>,
@@ -209,7 +229,9 @@ struct Host<A: App> {
     /// The activity's window. winit's stands for whichever native window
     /// the activity has, so it is made once and outlives the surfaces on it.
     window: Option<Arc<Window>>,
-    editor: Editor<A>,
+    /// The app, on a thread of its own, and what routes touches to it and
+    /// draws its scenes here.
+    front: Front,
     android: AndroidApp,
     start: Instant,
     /// Where the frames' time is going, when it was asked for; see
@@ -217,7 +239,7 @@ struct Host<A: App> {
     timing: Option<Stages>,
 }
 
-impl<A: App> Host<A> {
+impl Host {
     fn elapsed(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
@@ -277,44 +299,44 @@ impl<A: App> Host<A> {
             TouchPhase::Cancelled => Phase::Cancelled,
         };
         let time = self.elapsed();
-        let mut changed = false;
+        let mut redraw = false;
         for &kind in touch::events(phase) {
-            changed |= self.editor.input(Event { kind, pos, mods: Modifiers::default(), time, pointer: Pointer(id) });
+            let event = Event { kind, pos, mods: Modifiers::default(), time, pointer: Pointer(id) };
+            redraw |= self.front.input(event).redraw;
         }
-        if changed {
+        // A scroll is drawn now; anything else is drawn when its scene is
+        // built, which wakes the loop.
+        if redraw {
             self.redraw();
         }
     }
 
-    /// Draw a frame: build the scene if anything it is built from changed,
-    /// then draw it, or the transition towards it, and ask for the next.
-    fn frame(&mut self, event_loop: &ActiveEventLoop) {
+    /// Draw a frame: the newest scene built, or the transition towards it.
+    fn frame(&mut self) {
         let (Some(swapchain), Some(gpu), Some(window)) = (self.swapchain.as_mut(), self.gpu.as_mut(), self.window.as_ref())
         else {
             return;
         };
         let t = self.start.elapsed().as_secs_f64();
-        let now = Instant::now();
         // In dp, the window's pixels over Android's density: a scene that
         // fills it is laid out in dp and drawn at the density, so its 48px
         // is a finger's width on any phone.
         let (w, h) = swapchain.size();
         let dp = window.scale_factor() as f32;
-        self.editor.window(Size::new(w as f32 / dp, h as f32 / dp));
+        self.front.window(Size::new(w as f32 / dp, h as f32 / dp));
         let i = insets(&self.android);
-        self.editor.inset(Edges { left: i.left / dp, top: i.top / dp, right: i.right / dp, bottom: i.bottom / dp });
-        if self.editor.build(t, now) {
-            if let Some(stages) = self.timing.as_mut() {
-                stages.build += now.elapsed();
-                stages.built += 1;
-            }
-            for notice in self.editor.app.notices() {
-                say(&notice);
-            }
+        self.front.inset(Edges { left: i.left / dp, top: i.top / dp, right: i.right / dp, bottom: i.bottom / dp });
+        if let Some(took) = self.front.take()
+            && let Some(stages) = self.timing.as_mut()
+        {
+            stages.build += took;
+            stages.built += 1;
         }
-        let viewport = self.editor.scene().expect("built above").viewport();
-        let fit = Fit::contain(viewport, Size::new(w as f32, h as f32));
-        self.editor.pane.ui.set_fit(fit);
+        // Not built yet, which the first frame can be: the build thread
+        // wakes the loop when it is.
+        let Some(scene) = self.front.scene() else { return };
+        let fit = Fit::contain(scene.viewport(), Size::new(w as f32, h as f32));
+        self.front.pane.ui.set_fit(fit);
 
         let acquiring = Instant::now();
         let Some(target) = swapchain.acquire() else {
@@ -322,7 +344,7 @@ impl<A: App> Host<A> {
             return;
         };
         let drawing = Instant::now();
-        let moving = self.editor.draw_sdr(&mut gpu.renderer, &target, (w, h), t, fit);
+        let moving = self.front.draw_sdr(&mut gpu.renderer, &target, (w, h), t, fit);
         target.present(&gpu.renderer.queue);
         if let Some(stages) = self.timing.as_mut() {
             stages.acquire += drawing - acquiring;
@@ -333,19 +355,12 @@ impl<A: App> Host<A> {
             }
         }
 
-        // Timing draws back to back, building every frame, as the viewer's
-        // `--frames` does; asked after this frame's build, or it is taken by
-        // it.
+        // Timing draws back to back, building for every frame, as the
+        // viewer's `--frames` does. Anything the app asked for comes from its
+        // thread.
         if self.timing.is_some() {
-            self.editor.ask(now);
-        }
-        match self.editor.schedule(t, now) {
-            Some(at) if at <= now => {
-                event_loop.set_control_flow(ControlFlow::Wait);
-                self.redraw();
-            }
-            Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
-            None => event_loop.set_control_flow(ControlFlow::Wait),
+            self.front.again();
+            self.redraw();
         }
         if moving {
             self.redraw();
@@ -353,7 +368,7 @@ impl<A: App> Host<A> {
     }
 }
 
-impl<A: App> ApplicationHandler for Host<A> {
+impl ApplicationHandler<Built> for Host {
     /// The activity has a window again, or for the first time.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let window = match &self.window {
@@ -366,7 +381,7 @@ impl<A: App> ApplicationHandler for Host<A> {
         };
         self.attach(window);
         // The scheme may have changed while there was no window to say so.
-        self.editor.scheme(scheme_of(&self.android));
+        self.front.scheme(scheme_of(&self.android));
         self.redraw();
     }
 
@@ -386,13 +401,9 @@ impl<A: App> ApplicationHandler for Host<A> {
         }
     }
 
-    /// A frame the application asked for by time.
-    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
-        let StartCause::ResumeTimeReached { .. } = cause else { return };
-        match self.editor.woken(Instant::now()) {
-            Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
-            None => self.redraw(),
-        }
+    /// A scene built on the app's thread, ready to draw.
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _built: Built) {
+        self.redraw();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -409,18 +420,21 @@ impl<A: App> ApplicationHandler for Host<A> {
             WindowEvent::ScaleFactorChanged { .. } => {
                 let scheme = scheme_of(&self.android);
                 log::info!("configuration changed: {scheme:?}");
-                self.editor.scheme(scheme);
+                self.front.scheme(scheme);
                 self.redraw();
             }
             WindowEvent::Touch(touch) => {
                 let pos = Point::new(touch.location.x as f32, touch.location.y as f32);
                 self.touch(touch.phase, touch.id, pos);
             }
-            WindowEvent::RedrawRequested => self.frame(event_loop),
+            WindowEvent::RedrawRequested => self.frame(),
             _ => {}
         }
     }
 }
+
+/// What the app's thread wakes the event loop with: a scene is ready.
+struct Built;
 
 /// A notice, to logcat.
 fn say(notice: &Notice) {
