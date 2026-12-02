@@ -186,7 +186,6 @@ impl Diag {
     pub fn render(&self, path: &str, src: &str) -> String {
         let db = bct::Database::default();
         let source = bct::input::Source::new(&db, src.to_string());
-        let text = bct::source_map::basic_source_map(&db, source).text(&db);
 
         let mut b = match self.level {
             Level::Error => bct::diagnostic::DiagnosticBuilder::error(&db, &self.message),
@@ -197,7 +196,7 @@ impl Diag {
             // unterminated string that ran to EOF) is not a range ariadne can
             // quote.
             let span = label.span.start.min(src.len())..label.span.end.min(src.len());
-            let ts = bct::text::TextSpan::new(text, span);
+            let ts = bct::text::TextSpan::new(source, span);
             b = match label.mark {
                 Mark::Primary => b.primary_label(ts, &label.message),
                 Mark::Secondary => b.secondary_label(ts, &label.message),

@@ -19,10 +19,12 @@
 //!
 //! # What bcts does and what is done here
 //!
-//! `bcts` lexes, matches braces and splits a brace's contents into lines. It
-//! has no opinion above that, so everything from a member's shape upward is
-//! here, and the expression grammar — which is why this language is not KDL —
-//! is unchanged from the hand-written parser it replaces.
+//! `bcts` lexes, matches braces and splits a line on its commas. It has no
+//! opinion above that, so everything from a member's shape upward is here,
+//! and the expression grammar — which is why this language is not KDL — is
+//! unchanged from the hand-written parser it replaces. Lines are split here
+//! too, by `lines`: bcts's `split::Lines` passes over a `;` with nothing
+//! before it, which this language refuses.
 //!
 //! The brace matching recovers: an unclosed `{` still yields its subtree, a
 //! stray `}` is dropped, and both are reported. Nothing above uses that yet:
@@ -30,12 +32,11 @@
 //! over is the one a half-typed document has.
 
 use bcts as bct;
-use bct::bracer::{self, TreeToken};
+use bct::bracer::{self, Cursor, TreeToken};
 use bct::input::Source;
 use bct::lexer::{self, Sigil, TokenKind};
 use bct::parser_util::{eat_number, TokenStream, TokenStreamExt};
-use bct::text::Text;
-use bct::{source_map, split};
+use bct::split;
 use salsa::Database as Db;
 
 use crate::ast::{Blocks, Document, Element, Expr, ExprKind, Flow, Item, Prop, Scene, Scheme, TypeExpr, TypeKind};
@@ -46,21 +47,21 @@ use crate::unit::Unit;
 pub fn parse(src: &str) -> Result<Document, Diag> {
     let db = bct::Database::default();
     let source = Source::new(&db, src.to_string());
-    let chunk = source_map::basic_source_map(&db, source);
-    let lex = lexer::lex_chunk(&db, chunk);
+    let lex = lexer::lex(&db, source);
     let brace = bracer::bracer(&db, lex);
 
     // A brace the author has not closed yet is the common case while typing,
     // and the tree is still usable -- but nothing above this reads a partial
     // document, so for now it is the error it has always been.
     if let Some((range, sigil)) = brace.errors(&db).first() {
-        let span = Span::new(range.start, range.end.min(src.len()));
-        return Err(unbalanced(span, *sigil));
+        // The range is of tokens, and its first is the bracket at fault: the
+        // open never closed, or the close with nothing open.
+        let at = lex.tokens(&db)[range.start].span();
+        return Err(unbalanced(Span::new(at.start, at.end), *sigil));
     }
 
-    let text = chunk.text(&db);
-    let members = members_of(&db, text, brace.iter(&db).collect())?;
-    document(&db, text, members)
+    let members = members_of(&db, source, brace.iter(&db))?;
+    document(&db, source, members)
 }
 
 /// Parse one expression, which is what a test wants and what a string's
@@ -68,13 +69,9 @@ pub fn parse(src: &str) -> Result<Document, Diag> {
 pub fn parse_expr(src: &str) -> Result<Expr, Diag> {
     let db = bct::Database::default();
     let source = Source::new(&db, src.to_string());
-    let chunk = source_map::basic_source_map(&db, source);
-    let lex = lexer::lex_chunk(&db, chunk);
-    let brace = bracer::bracer(&db, lex);
-    let text = chunk.text(&db);
-    let toks = no_space(brace.iter(&db));
+    let brace = bracer::bracer(&db, lexer::lex(&db, source));
     let span = Span::new(0, src.len());
-    let mut s = Stream::new(&db, toks, text, span);
+    let mut s = Stream::new(&db, brace.iter(&db), source, span);
     let e = expr(&mut s)?;
     s.expect_end("an expression")?;
     Ok(e)
@@ -116,28 +113,53 @@ enum Member {
 /// `gap = 8px, radius = 4px` and the two on separate lines are the same three
 /// members. A `;` or `,` with nothing before it separated nothing and is an
 /// error with a span; a blank line separated nothing and is nobody's mistake.
-fn members_of(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Vec<Member>, Diag> {
-    let groups = split::split_lines(db, toks);
-    if let Some(stray) = split::stray_delimiters(&groups).first() {
-        let span = Span::new(stray.span.start, stray.span.end);
-        return Err(Diag::new(span, format!("nothing before this `{}`", stray.as_string()))
-            .note("a separator goes between two members"));
-    }
+fn members_of<'db>(db: &'db dyn Db, source: Source, toks: Cursor<'db>) -> Result<Vec<Member>, Diag> {
     let mut out = Vec::new();
-    for line in split::nonempty_groups(groups) {
+    for line in lines(toks).map_err(|d| d.note("a separator goes between two members"))? {
         for group in split::split_commas(line, 1) {
             if group.tokens.is_empty() {
                 continue;
             }
-            out.push(member(db, text, group.tokens)?);
+            out.push(member(db, source, group.tokens)?);
         }
     }
     Ok(out)
 }
 
-fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Member, Diag> {
-    let span = span_of(&toks);
-    let mut s = Stream::new(db, toks, text, span);
+/// The lines of a level, which a newline or a `;` ends.
+///
+/// `split::Lines` without its leniency: a `;` with nothing before it on its
+/// line separated nothing, and is refused. A blank line separated nothing
+/// either, and is nobody's mistake.
+fn lines<'db>(toks: Cursor<'db>) -> Result<Vec<Cursor<'db>>, Diag> {
+    let mut out = Vec::new();
+    let mut rest = toks;
+    let mut start = rest.position();
+    let mut push = |line: Cursor<'db>| if !line.is_empty() {
+        out.push(line);
+    };
+    while let Some((index, broke)) = rest.next_index_after_break() {
+        if let Some(at) = broke.filter(|&at| at > start) {
+            push(rest.between(start, at));
+            start = at;
+        }
+        if split::is_semicolon(&rest, index) {
+            let line = rest.between(start, index);
+            if line.is_empty() {
+                let at = rest.raw(index).span();
+                return Err(Diag::new(Span::new(at.start, at.end), "nothing before this `;`"));
+            }
+            push(line);
+            start = rest.position();
+        }
+    }
+    push(rest.between(start, rest.end()));
+    Ok(out)
+}
+
+fn member<'db>(db: &'db dyn Db, source: Source, toks: Cursor<'db>) -> Result<Member, Diag> {
+    let span = span_of(toks);
+    let mut s = Stream::new(db, toks, source, span);
 
     let Some((name, name_span)) = s.name() else {
         return Err(Diag::new(s.here(), "every member starts with a name")
@@ -168,7 +190,7 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
             let bad = || Diag::new(span, format!("`{name}` is `{name} name {{ … }}`, holding what a file holds"));
             let (word, _) = s.word().expect("peeked a word");
             let inner = s.branch(Sigil::BraceOpen).ok_or_else(bad)?;
-            let body = members_of(db, text, inner)?;
+            let body = members_of(db, source, inner)?;
             s.expect_end(&format!("`{name} {word} {{ … }}`"))?;
             return Ok(Member::Local(kind, word, span, body));
         }
@@ -215,14 +237,14 @@ fn member(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Membe
     if s.peek_word().is_some() && matches!(s.peek_next(), Some(TreeToken::Branch { sigil: Sigil::BraceOpen, .. })) {
         let (word, word_span) = s.word().expect("peeked a word");
         let inner = s.branch(Sigil::BraceOpen).expect("peeked a brace");
-        let body = members_of(db, text, inner)?;
+        let body = members_of(db, source, inner)?;
         s.expect_end(&format!("`{name} {word} {{ … }}`"))?;
         return Ok(Member::Qualified(word, word_span, element(name, span, body)?));
     }
 
     // `name { … }`
     if let Some(inner) = s.branch(Sigil::BraceOpen) {
-        let body = members_of(db, text, inner)?;
+        let body = members_of(db, source, inner)?;
         s.expect_end(&format!("`{name} {{ … }}`"))?;
         return Ok(Member::Element(element(name, span, body)?));
     }
@@ -264,30 +286,30 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
             _ => Err(Diag::new(span, "a string in a type is one text, with nothing interpolated")),
         };
     }
-    let groups = |inner| -> Vec<Vec<TreeToken<'_>>> {
-        split::nonempty_groups(split::split_lines(s.db, inner))
+    let groups = |inner| -> Result<Vec<Cursor<'_>>, Diag> {
+        Ok(lines(inner)?
             .into_iter()
             .flat_map(|line| split::split_commas(line, 1))
             .map(|g| g.tokens)
             .filter(|t| !t.is_empty())
-            .collect()
+            .collect())
     };
     if let Some(inner) = s.branch(Sigil::BracketOpen) {
-        let mut one = groups(inner);
+        let mut one = groups(inner)?;
         if one.len() != 1 {
             return Err(Diag::new(span, "a list type is `[T]`, the type of every element"));
         }
         let toks = one.pop().expect("one");
-        let mut sub = Stream::new(s.db, toks, s.text, span);
+        let mut sub = Stream::new(s.db, toks, s.source, span);
         let each = type_expr(&mut sub)?;
         sub.expect_end("a list's element type")?;
         return Ok(TypeExpr { kind: TypeKind::List(Box::new(each)), span });
     }
     if let Some(inner) = s.branch(Sigil::BraceOpen) {
         let mut fields = Vec::new();
-        for toks in groups(inner) {
-            let fspan = span_of(&toks);
-            let mut sub = Stream::new(s.db, toks, s.text, fspan);
+        for toks in groups(inner)? {
+            let fspan = span_of(toks);
+            let mut sub = Stream::new(s.db, toks, s.source, fspan);
             let bad = || Diag::new(fspan, "a record type's fields are `name: type`");
             let (name, _) = sub.name().ok_or_else(bad)?;
             if !sub.eat(Sigil::Colon) {
@@ -315,8 +337,8 @@ fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
                 return Err(bad());
             }
             let mut names = parts.into_iter().map(|g| {
-                let sp = span_of(&g.tokens);
-                let mut sub = Stream::new(s.db, g.tokens, s.text, sp);
+                let sp = span_of(g.tokens);
+                let mut sub = Stream::new(s.db, g.tokens, s.source, sp);
                 sub.name().map(|(n, _)| n)
             });
             let i = names.next().flatten().ok_or_else(bad)?;
@@ -334,7 +356,7 @@ fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
         false => None,
     };
     let inner = s.branch(Sigil::BraceOpen).ok_or_else(bad)?;
-    let body = members_of(s.db, s.text, inner)?;
+    let body = members_of(s.db, s.source, inner)?;
     s.expect_end("a `for`")?;
     Ok(Member::For { index, binding, seq, key, body, span })
 }
@@ -360,7 +382,7 @@ fn use_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
 fn if_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
     let bad = || Diag::new(span, "`if` is `if condition { … }`, with an optional `else`");
     let cond = expr(s)?;
-    let then = members_of(s.db, s.text, s.branch(Sigil::BraceOpen).ok_or_else(bad)?)?;
+    let then = members_of(s.db, s.source, s.branch(Sigil::BraceOpen).ok_or_else(bad)?)?;
     let mut otherwise = Vec::new();
     if s.eat_word("else") {
         // `else if` is an `else` holding one `if`, which is how the tree says
@@ -370,7 +392,7 @@ fn if_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
             s.name();
             otherwise.push(if_member(s, span)?);
         } else {
-            otherwise = members_of(s.db, s.text, s.branch(Sigil::BraceOpen).ok_or_else(bad)?)?;
+            otherwise = members_of(s.db, s.source, s.branch(Sigil::BraceOpen).ok_or_else(bad)?)?;
         }
     }
     s.expect_end("an `if`")?;
@@ -440,7 +462,7 @@ fn items(members: Vec<Member>) -> Result<Vec<Item>, Diag> {
 // The four top-level blocks, and the scene
 // ---------------------------------------------------------------------------
 
-fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Document, Diag> {
+fn document(db: &dyn Db, source: Source, members: Vec<Member>) -> Result<Document, Diag> {
     const BLOCKS: &str = TOP;
     let mut doc = Document {
         shared: Blocks::default(),
@@ -453,14 +475,13 @@ fn document(db: &dyn Db, text: Text<'_>, members: Vec<Member>) -> Result<Documen
         lets: Vec::new(),
         scene: None,
     };
-    let _ = (db, text);
 
     for m in members {
         match m {
             Member::Let(name, value) => doc.lets.push((name, value)),
             Member::Use(u) => doc.uses.push(u),
             Member::Local(kind, name, span, body) => {
-                let inner = document(db, text, body)?;
+                let inner = document(db, source, body)?;
                 doc.locals.push(crate::ast::Local { kind, name, doc: inner, span });
             }
             Member::Children(span) => {
@@ -681,9 +702,8 @@ fn postfix(s: &mut Stream<'_>) -> Result<Expr, Diag> {
             continue;
         }
         if let Some(inner) = s.glued_branch(Sigil::BracketOpen) {
-            let inner = no_space(inner);
-            let span = span_of(&inner);
-            let mut sub = Stream::new(s.db, inner, s.text, span);
+            let span = span_of(inner);
+            let mut sub = Stream::new(s.db, inner, s.source, span);
             let idx = expr(&mut sub)?;
             sub.expect_end("an index")?;
             let whole = e.span.to(span);
@@ -738,8 +758,8 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
             if g.tokens.is_empty() {
                 continue;
             }
-            let gspan = span_of(&g.tokens);
-            let mut sub = Stream::new(s.db, g.tokens, s.text, gspan);
+            let gspan = span_of(g.tokens);
+            let mut sub = Stream::new(s.db, g.tokens, s.source, gspan);
             out.push(expr(&mut sub)?);
             sub.expect_end("a value")?;
         }
@@ -752,14 +772,14 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
     }
     if let Some(inner) = s.branch(Sigil::BracketOpen) {
         let mut out = Vec::new();
-        for g in values_of(s.db, s.text, inner)? {
+        for g in values_of(s.db, s.source, inner)? {
             out.push(g);
         }
         return Ok(Expr::new(ExprKind::List(out), span));
     }
     if let Some(inner) = s.branch(Sigil::BraceOpen) {
         let mut fields = Vec::new();
-        for m in members_of(s.db, s.text, inner)? {
+        for m in members_of(s.db, s.source, inner)? {
             match m {
                 Member::Prop(Prop { ty: Some(ty), .. }) => {
                     return Err(Diag::new(ty.span, "a type is written on a model slot or a prop, and this is a record's field"));
@@ -791,7 +811,7 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
         let then = s
             .branch(Sigil::BraceOpen)
             .ok_or_else(|| Diag::new(span, "`if` in a value takes `{ … }`"))?;
-        let then = one_value(s.db, s.text, then)?;
+        let then = one_value(s.db, s.source, then)?;
         if !s.eat_word("else") {
             return Err(Diag::new(span, "`if` in a value needs an `else`")
                 .note("a value has to be something whichever way the test goes"));
@@ -799,8 +819,8 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
         let other = s
             .branch(Sigil::BraceOpen)
             .ok_or_else(|| Diag::new(span, "`else` in a value takes `{ … }`"))?;
-        let other_span = span_of(&other);
-        let other = one_value(s.db, s.text, other)?;
+        let other_span = span_of(other);
+        let other = one_value(s.db, s.source, other)?;
         let whole = span.to(other_span);
         return Ok(Expr::new(
             ExprKind::Cond(Box::new(cond), Box::new(then), Box::new(other)),
@@ -812,7 +832,7 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
     if let Some((name, nspan)) = s.name() {
         let group = s.here();
         if let Some(inner) = s.glued_branch(Sigil::ParenOpen) {
-            let args = values_of(s.db, s.text, inner)?;
+            let args = values_of(s.db, s.source, inner)?;
             return Ok(Expr::new(ExprKind::Call(name.into(), args), nspan.to(group)));
         }
         return Ok(match name.as_str() {
@@ -826,15 +846,15 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
 }
 
 /// The comma- or line-separated values inside a bracket or a call.
-fn values_of(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Vec<Expr>, Diag> {
+fn values_of<'db>(db: &'db dyn Db, source: Source, toks: Cursor<'db>) -> Result<Vec<Expr>, Diag> {
     let mut out = Vec::new();
-    for line in split::nonempty_groups(split::split_lines(db, toks)) {
+    for line in lines(toks)? {
         for g in split::split_commas(line, 1) {
             if g.tokens.is_empty() {
                 continue;
             }
-            let span = span_of(&g.tokens);
-            let mut sub = Stream::new(db, g.tokens, text, span);
+            let span = span_of(g.tokens);
+            let mut sub = Stream::new(db, g.tokens, source, span);
             out.push(expr(&mut sub)?);
             sub.expect_end("a value")?;
         }
@@ -842,9 +862,9 @@ fn values_of(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Ve
     Ok(out)
 }
 
-fn one_value(db: &dyn Db, text: Text<'_>, toks: Vec<TreeToken<'_>>) -> Result<Expr, Diag> {
-    let span = span_of(&toks);
-    let mut vs = values_of(db, text, toks)?;
+fn one_value<'db>(db: &'db dyn Db, source: Source, toks: Cursor<'db>) -> Result<Expr, Diag> {
+    let span = span_of(toks);
+    let mut vs = values_of(db, source, toks)?;
     match vs.len() {
         1 => Ok(vs.pop().expect("checked by the caller")),
         _ => Err(Diag::new(span, "this holds one value")),
@@ -980,7 +1000,7 @@ fn shift(e: &mut Expr, by: usize) {
 /// language's, and they are the only place a `TreeToken` is looked at.
 struct Stream<'db> {
     db: &'db dyn Db,
-    text: Text<'db>,
+    source: Source,
     toks: Vec<TreeToken<'db>>,
     pos: usize,
     span: Span,
@@ -1006,14 +1026,20 @@ impl<'db> TokenStream<'db> for Stream<'db> {
     fn prev_end(&self) -> Option<usize> {
         self.pos.checked_sub(1).and_then(|i| self.toks.get(i)).map(|t| t.span().end)
     }
-    fn source_text(&self) -> Text<'db> {
-        self.text
+    fn origin(&self) -> usize {
+        self.span.start
+    }
+    fn source_text(&self) -> Source {
+        self.source
+    }
+    fn text(&self) -> &'db str {
+        self.source.as_str(self.db)
     }
 }
 
 impl<'db> Stream<'db> {
-    fn new(db: &'db dyn Db, toks: Vec<TreeToken<'db>>, text: Text<'db>, span: Span) -> Self {
-        Stream { db, text, toks, pos: 0, span }
+    fn new(db: &'db dyn Db, toks: Cursor<'db>, source: Source, span: Span) -> Self {
+        Stream { db, source, toks: toks.collect(), pos: 0, span }
     }
 
     /// Where a complaint about the next token points.
@@ -1080,24 +1106,20 @@ impl<'db> Stream<'db> {
         if tok.kind != TokenKind::String {
             return None;
         }
-        let text = tok.text.as_str(self.db).to_string();
+        let text = tok.text(self.text()).to_string();
         let span = self.here();
         self.next();
         Some((text, span))
     }
 
     /// The contents of a branch opened by `sigil`, consumed.
-    ///
-    /// Whitespace is kept: `split_lines` reads the newline inside it, and a
-    /// brace's contents may be members. A caller that parses the contents as
-    /// one expression takes it out with `no_space`.
-    fn branch(&mut self, sigil: Sigil) -> Option<Vec<TreeToken<'db>>> {
-        self.eat_branch(sigil).map(|it| it.collect())
+    fn branch(&mut self, sigil: Sigil) -> Option<Cursor<'db>> {
+        self.eat_branch(sigil)
     }
 
     /// The same, but only when it was written against what came before:
     /// `f(x)` is a call and `f (x)` is two values.
-    fn glued_branch(&mut self, sigil: Sigil) -> Option<Vec<TreeToken<'db>>> {
+    fn glued_branch(&mut self, sigil: Sigil) -> Option<Cursor<'db>> {
         if !self.peek_sigil(sigil) || !self.glued_left() {
             return None;
         }
@@ -1108,7 +1130,7 @@ impl<'db> Stream<'db> {
         let starts = |t: Option<&TreeToken<'db>>| {
             matches!(t, Some(TreeToken::Token(tok))
                 if tok.kind == TokenKind::Word
-                    && tok.text.as_str(self.db).starts_with(|c: char| c.is_ascii_digit()))
+                    && tok.text(self.text()).starts_with(|c: char| c.is_ascii_digit()))
         };
         starts(self.peek()) || (self.at(Sigil::Minus) && starts(self.peek_next()))
     }
@@ -1170,17 +1192,8 @@ impl<'db> Stream<'db> {
     }
 }
 
-/// Tokens with the whitespace taken out.
-///
-/// `split_lines` does this for the members it hands back, so only the places
-/// that read a branch's contents directly have to: whitespace never means
-/// anything to this grammar, and a parser that has to skip it forgets to.
-fn no_space<'db>(toks: impl IntoIterator<Item = TreeToken<'db>>) -> Vec<TreeToken<'db>> {
-    toks.into_iter().filter_map(|t| t.without_space()).collect()
-}
-
 /// The span a group of tokens covers.
-fn span_of(toks: &[TreeToken<'_>]) -> Span {
+fn span_of(toks: Cursor<'_>) -> Span {
     match (toks.first(), toks.last()) {
         (Some(a), Some(b)) => Span::new(a.span().start, b.span().end),
         _ => Span::default(),
@@ -1433,6 +1446,25 @@ mod tests {
             .contains("not closed"));
         assert!(sketch("scene { size = (1px,1px)").contains("never closed"));
         assert!(sketch("scene { size = (1px,1px) } }").contains("nothing open"));
+    }
+
+    #[test]
+    fn an_unbalanced_bracket_is_pointed_at() {
+        let src = "scene { size = (1px,1px)\n  stack { }";
+        let d = parse(src).expect_err("never closed");
+        assert_eq!(d.span(), Span::new(6, 7), "{}", d.message);
+        let src = "scene { size = (1px,1px) }\n}";
+        let d = parse(src).expect_err("nothing open");
+        assert_eq!(&src[d.span().start..d.span().end], "}");
+        assert_eq!(d.span().start, src.len() - 1);
+    }
+
+    #[test]
+    fn a_semicolon_alone_on_its_line_separates_nothing() {
+        assert!(sketch("scene { size = (1px, 1px)\n;\n stack { } }").contains("nothing before this `;`"));
+        assert!(sketch("scene { size = (1px, 1px);; stack { } }").contains("nothing before this `;`"));
+        // One that ends a line is not stray, whatever follows it.
+        assert_eq!(sketch("scene { size = (1px, 1px);\n stack { } }"), "scene{stack(){}}");
     }
 
     // -- the blocks --------------------------------------------------------

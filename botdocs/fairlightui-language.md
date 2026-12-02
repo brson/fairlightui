@@ -218,8 +218,7 @@ Error: `gap = …` ends here
 | numbers | `4`, `0.85`, `1e3`, with an optional unit suffix written against the digits |
 | indentation | two columns, which is what `fairlightui-mode.el` produces; not significant |
 
-The front end is `bcts`, which lexes, matches braces and splits a brace's
-contents into lines. Braces are matched once, by a matcher that recovers, but
+The front end is `bcts`, which lexes and matches braces. Braces are matched once, by a matcher that recovers, but
 an unbalanced brace is still an error for the whole file. Everything from a
 member's shape up is `src/parse.rs`, and every node carries a span.
 

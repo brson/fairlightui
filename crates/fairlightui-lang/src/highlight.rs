@@ -16,7 +16,6 @@ use std::ops::Range;
 use bcts as bct;
 use bct::input::Source;
 use bct::lexer::{self, Sigil, Token, TokenKind};
-use bct::source_map;
 
 use crate::env::FUNCTIONS;
 use crate::unit::Unit;
@@ -92,28 +91,26 @@ const AMBIENT: &[&str] = &["t", "window", "pressed", "hovered"];
 pub fn highlight(src: &str) -> Vec<Highlight> {
     let db = bct::Database::default();
     let source = Source::new(&db, src.to_string());
-    let chunk = source_map::basic_source_map(&db, source);
-    let lex = lexer::lex_chunk(&db, chunk);
-    let all = lex.tokens(&db);
+    let toks: Vec<&Token> = lexer::lex(&db, source).tokens(&db).iter().collect();
 
-    // Comments are classified here; everything else wants its neighbours
-    // without the space between.
-    let toks: Vec<&Token> = all.iter()
-        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
-        .collect();
     let text = |t: &Token| &src[t.span()];
     let sigil = |i: usize| match toks.get(i).map(|t| t.kind) {
         Some(TokenKind::Sigil(s)) => Some(s),
         _ => None,
     };
-    // Whether nothing but spaces and tabs lie between two adjacent tokens.
-    let same_line = |a: usize, b: usize| !src[toks[a].span.end..toks[b].span.start].contains('\n');
-    let touching = |a: usize, b: usize| toks[a].span.end == toks[b].span.start;
+    // Whether no line ends between two adjacent tokens.
+    let same_line = |_a: usize, b: usize| !toks[b].newline_before;
+    let touching = |a: usize, b: usize| toks[a].span().end == toks[b].span().start;
 
-    let mut out: Vec<Highlight> = all.iter()
-        .filter(|t| t.kind == TokenKind::Comment)
-        .map(|t| Highlight { span: t.span(), class: Class::Comment })
-        .collect();
+    // The lexer makes no tokens of comments, so they are found in the gaps
+    // it skipped, which hold nothing else but whitespace.
+    let mut out = Vec::new();
+    let mut gap_start = 0;
+    for tok in &toks {
+        comments(src, gap_start..tok.span().start, &mut out);
+        gap_start = tok.span().end;
+    }
+    comments(src, gap_start..src.len(), &mut out);
 
     let mut i = 0;
     while i < toks.len() {
@@ -123,13 +120,13 @@ pub fn highlight(src: &str) -> Vec<Highlight> {
         let push = |out: &mut Vec<Highlight>, span: Range<usize>, class| out.push(Highlight { span, class });
 
         match tok.kind {
-            TokenKind::String => string(word, tok.span.start, &mut out),
+            TokenKind::String => string(word, tok.span().start, &mut out),
             TokenKind::Sigil(Sigil::Hash) => {
                 if let Some(hex) = toks.get(i + 1).filter(|_| touching(i, i + 1))
                     && text(hex).len() == 6
                     && text(hex).bytes().all(|b| b.is_ascii_hexdigit())
                 {
-                    push(&mut out, tok.span.start..hex.span.end, Class::Color);
+                    push(&mut out, tok.span().start..hex.span().end, Class::Color);
                     i += 1;
                 }
             }
@@ -143,7 +140,7 @@ pub fn highlight(src: &str) -> Vec<Highlight> {
                 {
                     end = i + 2;
                 }
-                number(src, toks[i].span.start..toks[end].span.end, &mut out);
+                number(src, toks[i].span().start..toks[end].span().end, &mut out);
                 i = end;
             }
             TokenKind::Word => {
@@ -201,7 +198,7 @@ pub fn highlight(src: &str) -> Vec<Highlight> {
 
 /// Whether the word at `i` follows a `for` on its line, as `key` does.
 fn for_before<'a>(
-    toks: &[&'a Token<'a>],
+    toks: &[&Token],
     i: usize,
     text: &impl Fn(&Token) -> &'a str,
     same_line: &impl Fn(usize, usize) -> bool,
@@ -249,6 +246,54 @@ fn enclosing_is_brace(toks: &[&Token], i: usize) -> bool {
         }
     }
     false
+}
+
+/// The comments in `gap`, text the lexer skipped.
+///
+/// A gap holds only whitespace and comments: an unclosed block comment is an
+/// error token, so one here is closed before the gap ends.
+fn comments(src: &str, gap: Range<usize>, out: &mut Vec<Highlight>) {
+    let mut at = gap.start;
+    while at < gap.end {
+        let rest = &src[at..gap.end];
+        let c = rest.chars().next().expect("the gap is not empty");
+        let len = if c.is_whitespace() {
+            at += c.len_utf8();
+            continue;
+        } else if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            block_comment(rest)
+        } else {
+            unreachable!("the lexer skipped `{c}`, which is neither whitespace nor a comment");
+        };
+        out.push(Highlight { span: at..at + len, class: Class::Comment });
+        at += len;
+    }
+}
+
+/// The length of the block comment `text` begins with, which nests.
+fn block_comment(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut at = 0;
+    while at + 1 < bytes.len() {
+        match (bytes[at], bytes[at + 1]) {
+            (b'/', b'*') => {
+                depth += 1;
+                at += 2;
+            }
+            (b'*', b'/') => {
+                depth -= 1;
+                at += 2;
+                if depth == 0 {
+                    return at;
+                }
+            }
+            _ => at += 1,
+        }
+    }
+    unreachable!("an unclosed block comment is an error token, not a gap");
 }
 
 /// A number, and the unit it carries.
@@ -335,6 +380,17 @@ mod tests {
             "keyword:model", "keyword:in", "property:fresh", "number:0",
             "keyword:for", "keyword:in", "keyword:key",
             "element:lib", "property:on", "keyword:not", "builtin:theme",
+        ]);
+    }
+
+    /// Comments are found between tokens, block ones nesting, and hide what
+    /// is in them.
+    #[test]
+    fn comments() {
+        let src = "/* a /* b */ c */ scene { // x = 1\n  clip /* y */ }\n// end";
+        assert_eq!(runs(src), [
+            "comment:/* a /* b */ c */", "keyword:scene", "comment:// x = 1",
+            "property:clip", "comment:/* y */", "comment:// end",
         ]);
     }
 

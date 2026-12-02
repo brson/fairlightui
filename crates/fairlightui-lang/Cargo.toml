@@ -17,7 +17,7 @@ description = "The .fui document language for fairlightui"
 # string or a comment panicked the lexer. A document under edit is a normal
 # state here, and a panic is the one failure mode that rules out.
 [dependencies]
-bcts = "0.7.1"
+bcts = "0.8.0"
 salsa = "0.28.5"
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-icons = { path = "../fairlightui-icons" }
