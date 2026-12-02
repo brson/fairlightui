@@ -22,6 +22,7 @@ Read in this order:
 - [Bibliography](fairlightui-bibliography.md)
 - [The document generator](document-generator.md) -- `.fui` documents grown from a seed, for benchmarks and testing the language
 - [The core calculus](fairlightui-calculus.md) -- the check pass and the loading modes as a small type theory, and what is tested and what is open
+- [Finishes and materials](finishes-and-materials.md) -- a design note: finishes as a named type, materials as scoped references
 
 ## Running and building
 
