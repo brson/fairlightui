@@ -3,9 +3,10 @@
 //
 // A view, as the viewer's own sidebar is. `main.rs` owns the table of
 // fields: it writes `params` once, reads the sliders out of `vals` and the
-// switches out of their slots before every frame, and writes back the finish
+// switches out of their slots before every frame, and writes back the colours
 // they describe, which slider is on show and what is wrong with the result.
-// The finish is in `model.finish` and every surface below wears it.
+// The model holds plain data, so the finish is made here, as `surface`, of
+// those colours and `edited`, and every surface below wears it.
 //
 // Its material is `edited`. A document's material table cannot read the
 // model, so the entry here is only where the editor starts; the host
@@ -89,11 +90,25 @@ model {
   preset = -1
   // Where a momentary switch writes its name, read and cleared the same way.
   act = ""
-  finish: finish = { albedo = #8a99a8, material = edited }
+  // The finish's colours: an albedo of one, or a gradient from one to the
+  // other, and the light it makes.
+  from = #8a99a8
+  to = #8a99a8
+  angle = 0deg
+  graded = false
+  emission = #000000
   // The finish as a `.fui` would write it, and what is wrong with it.
   spelled = ""
   caption = ""
   wave = [0.2, -0.4, 0.6, -0.2]
+}
+
+palette {
+  surface = {
+    albedo = if model.graded { linear(model.angle, model.from, model.to) } else { model.from }
+    emission = model.emission
+    material = edited
+  }
 }
 
 let pad = 8px
@@ -262,7 +277,7 @@ scene {
           stack { grow = 1 }
           stack {
             size = (200px, 200px); radius = 100px
-            finish = model.finish; elevation = 12px; profile = dome
+            finish = surface; elevation = 12px; profile = dome
           }
           text { content = "DOME"; size = label; tracking = 0.8px; finish = theme.text_label }
           stack { grow = 1 }
@@ -277,13 +292,13 @@ scene {
 
             column {
               w = cell; gap = 6px; align = center
-              stack { size = (cell, cell); radius = 8px; finish = model.finish }
+              stack { size = (cell, cell); radius = 8px; finish = surface }
               text { content = "FLAT"; size = label; tracking = 0.8px; finish = theme.text_label }
             }
             column {
               w = cell; gap = 6px; align = center
               stack {
-                size = (cell, cell); radius = 8px; finish = model.finish
+                size = (cell, cell); radius = 8px; finish = surface
                 elevation = 4px; profile = bevel(6px)
               }
               text { content = "RAISED"; size = label; tracking = 0.8px; finish = theme.text_label }
@@ -291,7 +306,7 @@ scene {
             column {
               w = cell; gap = 6px; align = center
               stack {
-                size = (cell, cell); radius = 8px; finish = model.finish
+                size = (cell, cell); radius = 8px; finish = surface
                 elevation = -4px; profile = bevel(6px)
               }
               text { content = "SUNK"; size = label; tracking = 0.8px; finish = theme.text_label }
@@ -303,7 +318,7 @@ scene {
             column {
               w = cell; gap = 6px; align = center
               stack {
-                size = (cell, cell); radius = 8px; finish = model.finish
+                size = (cell, cell); radius = 8px; finish = surface
                 elevation = -3px; profile = groove(4px)
               }
               text { content = "GROOVE"; size = label; tracking = 0.8px; finish = theme.text_label }
@@ -314,7 +329,7 @@ scene {
                 size = (cell, cell)
                 stack {
                   at = (0px, 36px); size = (cell, 32px); radius = 16px
-                  finish = model.finish; elevation = 6px; profile = dome
+                  finish = surface; elevation = 6px; profile = dome
                 }
               }
               text { content = "ROD"; size = label; tracking = 0.8px; finish = theme.text_label }
@@ -323,7 +338,7 @@ scene {
               w = cell; gap = 6px; align = center
               path {
                 d = ring; size = (cell, cell)
-                stroke = (10px, model.finish); cap = round; elevation = 3px
+                stroke = (10px, surface); cap = round; elevation = 3px
               }
               text { content = "STROKE"; size = label; tracking = 0.8px; finish = theme.text_label }
             }
@@ -335,7 +350,7 @@ scene {
               w = cell; gap = 6px; align = center
               stack {
                 size = (cell, cell); radius = 8px
-                finish = theme.bg_panel; border = (8px, model.finish)
+                finish = theme.bg_panel; border = (8px, surface)
                 elevation = 3px; profile = bevel(8px)
               }
               text { content = "BORDER"; size = label; tracking = 0.8px; finish = theme.text_label }
@@ -344,13 +359,13 @@ scene {
               w = cell; gap = 6px; align = center
               text {
                 content = "Aa"; w = cell; h = cell; align = center; valign = center
-                size = 56px; weight = 800; finish = model.finish; elevation = 2px
+                size = 56px; weight = 800; finish = surface; elevation = 2px
               }
               text { content = "TEXT"; size = label; tracking = 0.8px; finish = theme.text_label }
             }
             column {
               w = cell; gap = 6px; align = center
-              columns { data = model.wave; size = (cell, cell); finish = model.finish; elevation = 2px }
+              columns { data = model.wave; size = (cell, cell); finish = surface; elevation = 2px }
               text { content = "SERIES"; size = label; tracking = 0.8px; finish = theme.text_label }
             }
           }
@@ -361,7 +376,7 @@ scene {
               w = cell; gap = 6px; align = center
               stack {
                 size = (cell, cell); radius = 52px
-                finish = model.finish; elevation = 6px; profile = dome(20deg)
+                finish = surface; elevation = 6px; profile = dome(20deg)
               }
               text { content = "CAPPED"; size = label; tracking = 0.8px; finish = theme.text_label }
             }
@@ -369,7 +384,7 @@ scene {
               w = cell; gap = 6px; align = center
               stack {
                 size = (cell, cell)
-                finish = model.finish; elevation = 10px; profile = cylinder(horizontal)
+                finish = surface; elevation = 10px; profile = cylinder(horizontal)
               }
               text { content = "CYLINDER"; size = label; tracking = 0.8px; finish = theme.text_label }
             }
@@ -379,7 +394,7 @@ scene {
                 size = (cell, cell)
                 stack {
                   at = (36px, 0px); size = (32px, cell); radius = 16px
-                  finish = model.finish; elevation = 6px; profile = cylinder(vertical)
+                  finish = surface; elevation = 6px; profile = cylinder(vertical)
                 }
               }
               text { content = "CAPSULE"; size = label; tracking = 0.8px; finish = theme.text_label }

@@ -3443,6 +3443,25 @@ fn an_indexed_name_is_an_id_and_no_word() {
     assert_eq!(completely(&in_scene("", "row { stack { id = cell[1]; w = 4px; h = 4px } }")), "");
 }
 
+/// A model slot holds plain data, the state a document shares with its host,
+/// so it may not be typed a finish or a material. A record in it becomes a
+/// finish where it lands in one, and is a record until then.
+#[test]
+fn a_slot_holds_plain_data() {
+    for (decl, what) in [
+        ("f: finish = { albedo = #808080 }", "a finish"),
+        ("fs: [finish] = []", "a finish"),
+        ("m: material = lens", "a material"),
+    ] {
+        let said = completely(&format!("model {{ {decl} }}\nscene {{ size = (10px, 10px) }}"));
+        assert!(said.contains(&format!("is a model slot, which holds plain data, and {what} is not")), "`{decl}`: {said}");
+    }
+    let src = |body: &str| format!("model {{ f = {{ albedo = #808080 }} }}\nscene {{ size = (10px, 10px); {body} }}");
+    assert_eq!(completely(&src("stack { w = 4px; h = 4px; finish = model.f }")), "");
+    let scaled = completely(&src("stack { w = 4px; h = 4px; finish = model.f * 0.5 }"));
+    assert!(scaled.contains("cannot apply `*` to a record and a number"), "{scaled}");
+}
+
 /// Whatever is typed a finish is one, a record a prop holds included: it is
 /// made a finish where it is bound, as a theme role and a palette entry are,
 /// so it answers `.albedo` with a colour, a gradient's first, and `.emission`

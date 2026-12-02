@@ -1015,6 +1015,13 @@ takes it.
 A slot needs a type only where its value does not say one: an empty list, or
 a word or string that is one of a set. A complete check asks for one there.
 
+**A slot holds plain data**, the state a document shares with its host, so
+it may not be typed `finish` or `material`, which are the document's own. A
+record in a slot is a record, and becomes a finish where it lands in one:
+`finish = model.f` draws it, and `model.f * 0.5` is refused. A host that
+chooses a look keeps a word or a flag in a slot, and the document chooses
+the finish.
+
 A document with a `model` is self-contained: the viewer loads it and gestures
 work with no Rust. One without is a picture, still laid out and hit-tested.
 A slot is read as `model.x`, or by a computed name as `model[p.slot]`; a slot

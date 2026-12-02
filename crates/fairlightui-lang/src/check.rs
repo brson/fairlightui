@@ -1513,7 +1513,7 @@ pub fn document(
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
         let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
-        let t = binding_type(&scope, name, init, ty.as_ref(), &mut out);
+        let t = slot_type(&scope, name, init, ty.as_ref(), &mut out);
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
@@ -1741,6 +1741,40 @@ fn binding_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: Option<&ast::Ty
     }
 }
 
+/// The type of a model slot, which holds plain data: the state a document
+/// shares with its host, which a host writes and reads back as it wrote it.
+///
+/// A finish and a material are the document's own, a material a reference
+/// into its table, so a slot may not be typed either; one written so is
+/// typed by its value instead, a record or a word, as an unwritten one is.
+fn slot_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: Option<&ast::TypeExpr>, out: &mut Vec<Diag>) -> Ty {
+    let Some(t) = ty else { return binding_type(scope, name, value, None, out) };
+    match presentation(&declared(t)) {
+        Some(what) => {
+            out.push(
+                Diag::new(t.span, format!("`{name}` is a model slot, which holds plain data, and {what} is not"))
+                    .about(what)
+                    .note(format!("{what} is the document's own, and a slot is shared with its host"))
+                    .help("keep a word or a flag in the slot and choose the look in the document, or type it as the record it holds"),
+            );
+            binding_type(scope, name, value, None, out)
+        }
+        None => binding_type(scope, name, value, ty, out),
+    }
+}
+
+/// The first part of `t` that is no plain data, as a diagnostic names it.
+fn presentation(t: &Ty) -> Option<&'static str> {
+    match t {
+        Ty::Finish => Some("a finish"),
+        Ty::Material => Some("a material"),
+        Ty::List(each) => presentation(each),
+        Ty::Record(fs) => fs.iter().find_map(|(_, t)| presentation(t)),
+        Ty::Either(ts) => ts.iter().find_map(presentation),
+        _ => None,
+    }
+}
+
 /// A value against the type written on its binding, element by element and
 /// field by field, so that `[]` is a list of what the type says.
 fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Diag>) {
@@ -1781,7 +1815,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
-        .map(|(name, init, _, _, ty)| (name.clone(), binding_type(&unbound, name, init, ty.as_ref(), &mut quiet)))
+        .map(|(name, init, _, _, ty)| (name.clone(), slot_type(&unbound, name, init, ty.as_ref(), &mut quiet)))
         .collect();
     let mut props = Vec::new();
     {

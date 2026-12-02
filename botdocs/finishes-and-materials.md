@@ -90,11 +90,9 @@ overrides the theme roles that should wear it.
 1. **A material's name.** Done: a material answers `.name`, and the two
    swatch lists are `[default, matte_plastic, …]` labelled with `m.name`.
    The name is the table's, so the evaluator's scope keeps the table for it.
-2. **Model slots typed `finish`.** They still hold records. With materials as
-   references, building a finish needs no table, so the model can convert
-   one where it is stored, as a prop is converted where it is bound. A host
-   writing a record would read back a finish; whether the model should stay
-   plain data for the host, and convert on read instead, is undecided.
+2. **Model slots typed `finish`.** Settled: slots are plain data, so a slot
+   may not be typed `finish` or `material` (`check::slot_type`). A record in
+   one is a record, made a finish where it lands in one, as a `let`'s is.
 3. **A `let` typed `finish`.** A `let` takes no annotation, so a record a
    `let` holds cannot be scaled until it is passed somewhere typed `finish`.
    `let t: finish = { … }` would be the coercion's third place.

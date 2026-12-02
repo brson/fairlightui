@@ -161,8 +161,14 @@ TypeScript's `let` against `const`.
 let x = e          x : τ          where Γ ⊢ e ⇒ τ          (not widened: a let does not change)
 prop x = e         x : ⌈τ⌉        where Γ ⊢ e ⇒ τ          (a caller may give another)
 prop x: σ = e      x : σ          where e is held to σ     (against)
-slot x = e         x : ⌈τ⌉, or σ if written
+slot x = e         x : ⌈τ⌉, or σ if written                 (σ plain data)
 ```
+
+A slot is shared with the host, which writes it and reads it back as it
+wrote it, so its type is **plain data**: no part of it is `finish` or
+`material`, which are the document's own (`check::slot_type`). Its default
+is evaluated with nothing bound, so no other type can arise from it either.
+A record in a slot is a record, and becomes a finish where it lands in one.
 
 An unannotated prop or slot is typed by its default, widened. That is
 gradual type *inference* (Siek and Vachharajani; Garcia and Cimini), not

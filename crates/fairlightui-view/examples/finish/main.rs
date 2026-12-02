@@ -8,7 +8,7 @@
 //! `finish.fui` draws a dome, plates raised, sunk and grooved, a rod, a capped
 //! dome, a cylinder and a capsule, a
 //! stroked ring, a border band, text and a column series, all wearing
-//! `model.finish`, and beside them a sidebar in the viewer's style with a page
+//! one finish, and beside them a sidebar in the viewer's style with a page
 //! each for the albedo, the material, the layers over it, its texture and the
 //! emission, and one of presets. The viewer's own rig
 //! sidebar is on by default, on the other side, so the light a finish is
@@ -16,7 +16,7 @@
 //!
 //! This file is the table of fields, [`PARAMS`], and the arithmetic. Before
 //! every frame it reads the sliders and switches out of the document's model,
-//! writes back the finish they describe, and replaces the `edited` material in
+//! writes back the colours they describe, and replaces the `edited` material in
 //! the frame's material table: a document's table cannot read its model, so
 //! the material half of a finish has to be put in by the host. PRINT FINISH
 //! writes the finish as a `materials` entry and a `palette` entry, ready to
@@ -42,6 +42,7 @@ use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::texture::{Pattern, Texture};
 use fairlightui_core::ui::Action;
+use fairlightui_lang::unit::Unit;
 use fairlightui_lang::{Document, Hosted, Model, Value};
 
 /// The material the sliders edit, as `finish.fui` names it.
@@ -305,10 +306,29 @@ impl Settings {
         }
     }
 
+    /// The colours the finish is made of, as the model holds them: the
+    /// model is plain data, and `finish.fui` makes the finish of them.
+    fn write_colours(&self, m: &mut Model) {
+        let (from, to, angle, graded) = match self.albedo() {
+            Brush::Solid(c) => (c, c, 0.0, false),
+            Brush::Linear { angle_deg, from, to } => (from, to, angle_deg, true),
+        };
+        m.set("from", Value::Colour(from));
+        m.set("to", Value::Colour(to));
+        m.set("angle", Value::Num(angle, Unit::Deg));
+        m.set("graded", Value::Bool(graded));
+        m.set("emission", Value::Colour(self.emitted()));
+    }
+
+    /// The light the finish makes, premultiplied.
+    fn emitted(&self) -> Color {
+        let (hex, k) = self.emission();
+        Color::hex(hex).scale(k)
+    }
+
     /// The finish, wearing the material at `edited`.
     fn finish(&self, edited: MaterialId) -> Finish {
-        let (hex, k) = self.emission();
-        Finish { albedo: self.albedo(), material: edited, emission: Color::hex(hex).scale(k) }
+        Finish { albedo: self.albedo(), material: edited, emission: self.emitted() }
     }
 
     /// Take a material's fields, leaving the colours alone.
@@ -597,7 +617,7 @@ impl fairlightui_view::App for Editor {
         let s = Settings::read(&hosted.doc.model);
         let (page, stop) = (num(&hosted.doc.model, "page") as usize, num(&hosted.doc.model, "stop") as usize);
         let m = &mut hosted.doc.model;
-        m.set("finish", Value::Finish(s.finish(id)));
+        s.write_colours(m);
         m.set("visible", list(s.visible(page, stop).into_iter().map(Value::Bool)));
         m.set("spelled", Value::Str(Str::from(s.spelled())));
         let said = s.complaints();
