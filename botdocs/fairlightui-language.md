@@ -1004,6 +1004,7 @@ takes it.
 | type | what it is |
 | --- | --- |
 | `str`, `bool`, `colour`, `finish`, `material`, `range` | those kinds |
+| `gradient` | `linear(angle, from, to)`, an albedo that is not one colour |
 | `number` | a bare number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | any other name | that word: `center` |
@@ -1019,8 +1020,10 @@ a word or string that is one of a set. A complete check asks for one there.
 it may not be typed `finish` or `material`, which are the document's own. A
 record in a slot is a record, and becomes a finish where it lands in one:
 `finish = model.f` draws it, and `model.f * 0.5` is refused. A host that
-chooses a look keeps a word or a flag in a slot, and the document chooses
-the finish.
+edits a finish keeps all of it but the material in a record,
+`look: { albedo: colour | gradient, emission: colour }`, and the document
+makes the finish of that and a material it names; a host that chooses a
+look keeps a word or a flag in a slot, and the document chooses the finish.
 
 A document with a `model` is self-contained: the viewer loads it and gestures
 work with no Rust. One without is a picture, still laid out and hit-tested.

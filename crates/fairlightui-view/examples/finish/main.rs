@@ -16,7 +16,7 @@
 //!
 //! This file is the table of fields, [`PARAMS`], and the arithmetic. Before
 //! every frame it reads the sliders and switches out of the document's model,
-//! writes back the colours they describe, and replaces the `edited` material in
+//! writes back the finish they describe but its material, as `look`, and replaces the `edited` material in
 //! the frame's material table: a document's table cannot read its model, so
 //! the material half of a finish has to be put in by the host. PRINT FINISH
 //! writes the finish as a `materials` entry and a `palette` entry, ready to
@@ -306,18 +306,17 @@ impl Settings {
         }
     }
 
-    /// The colours the finish is made of, as the model holds them: the
-    /// model is plain data, and `finish.fui` makes the finish of them.
-    fn write_colours(&self, m: &mut Model) {
-        let (from, to, angle, graded) = match self.albedo() {
-            Brush::Solid(c) => (c, c, 0.0, false),
-            Brush::Linear { angle_deg, from, to } => (from, to, angle_deg, true),
+    /// The finish but its material, as a record: the model is plain data,
+    /// and `finish.fui` makes the finish of it and `edited`.
+    fn write_look(&self, m: &mut Model) {
+        let albedo = match self.albedo() {
+            Brush::Solid(c) => Value::Colour(c),
+            Brush::Linear { angle_deg, from, to } => Value::Call(
+                Arc::from("linear"),
+                Arc::from([Value::Num(angle_deg, Unit::Deg), Value::Colour(from), Value::Colour(to)]),
+            ),
         };
-        m.set("from", Value::Colour(from));
-        m.set("to", Value::Colour(to));
-        m.set("angle", Value::Num(angle, Unit::Deg));
-        m.set("graded", Value::Bool(graded));
-        m.set("emission", Value::Colour(self.emitted()));
+        m.set("look", record(&[("albedo", albedo), ("emission", Value::Colour(self.emitted()))]));
     }
 
     /// The light the finish makes, premultiplied.
@@ -617,7 +616,7 @@ impl fairlightui_view::App for Editor {
         let s = Settings::read(&hosted.doc.model);
         let (page, stop) = (num(&hosted.doc.model, "page") as usize, num(&hosted.doc.model, "stop") as usize);
         let m = &mut hosted.doc.model;
-        s.write_colours(m);
+        s.write_look(m);
         m.set("visible", list(s.visible(page, stop).into_iter().map(Value::Bool)));
         m.set("spelled", Value::Str(Str::from(s.spelled())));
         let said = s.complaints();
@@ -760,6 +759,21 @@ mod tests {
         let n = finishes(&scene).iter().filter(|f| **f == want).count();
         // The dome, twelve cells, and the border's band beside its plate.
         assert_eq!(n, 13, "{n} surfaces wear the finish");
+    }
+
+    #[test]
+    fn a_gradient_reaches_every_surface_through_the_look_slot() {
+        let mut e = Editor::new(path());
+        press(&mut e, "gradient");
+        slide(&mut e, TO_H + 2, 0.2);
+        let scene = frame(&e);
+        let id = edited(&e.hosted.borrow().doc);
+        let want = settings(&e).finish(id);
+        assert!(matches!(want.albedo, Brush::Linear { .. }), "{want:?}");
+        let n = finishes(&scene).iter().filter(|f| **f == want).count();
+        assert_eq!(n, 13, "{n} surfaces wear the gradient");
+        let said = e.hosted.borrow().doc.take_warnings();
+        assert!(said.is_empty(), "{}", said.concat());
     }
 
     #[test]

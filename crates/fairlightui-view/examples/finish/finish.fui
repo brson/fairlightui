@@ -3,10 +3,11 @@
 //
 // A view, as the viewer's own sidebar is. `main.rs` owns the table of
 // fields: it writes `params` once, reads the sliders out of `vals` and the
-// switches out of their slots before every frame, and writes back the colours
+// switches out of their slots before every frame, and writes back the finish
 // they describe, which slider is on show and what is wrong with the result.
-// The model holds plain data, so the finish is made here, as `surface`, of
-// those colours and `edited`, and every surface below wears it.
+// The model holds plain data, so the host writes the finish but its material
+// into `look`, and the finish is made here, as `surface`, of that and
+// `edited`; every surface below wears it.
 //
 // Its material is `edited`. A document's material table cannot read the
 // model, so the entry here is only where the editor starts; the host
@@ -90,13 +91,9 @@ model {
   preset = -1
   // Where a momentary switch writes its name, read and cleared the same way.
   act = ""
-  // The finish's colours: an albedo of one, or a gradient from one to the
-  // other, and the light it makes.
-  from = #8a99a8
-  to = #8a99a8
-  angle = 0deg
-  graded = false
-  emission = #000000
+  // The finish but its material: an albedo, a colour or a gradient, and the
+  // light it makes.
+  look: { albedo: colour | gradient, emission: colour } = { albedo = #8a99a8, emission = #000000 }
   // The finish as a `.fui` would write it, and what is wrong with it.
   spelled = ""
   caption = ""
@@ -105,8 +102,8 @@ model {
 
 palette {
   surface = {
-    albedo = if model.graded { linear(model.angle, model.from, model.to) } else { model.from }
-    emission = model.emission
+    albedo = model.look.albedo
+    emission = model.look.emission
     material = edited
   }
 }

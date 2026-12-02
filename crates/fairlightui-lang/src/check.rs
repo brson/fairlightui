@@ -1676,6 +1676,7 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "finish" => Ty::Finish,
             "material" => Ty::Material,
             "range" => Ty::Range,
+            "gradient" => Ty::Tagged("linear".to_string(), Vec::new()),
             "number" => Ty::num(Unit::None),
             n => match Unit::from_suffix(n) {
                 Some(u) => Ty::num(u),

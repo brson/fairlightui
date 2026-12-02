@@ -93,6 +93,9 @@ overrides the theme roles that should wear it.
 2. **Model slots typed `finish`.** Settled: slots are plain data, so a slot
    may not be typed `finish` or `material` (`check::slot_type`). A record in
    one is a record, made a finish where it lands in one, as a `let`'s is.
+   An editor keeps all but the material in a record slot typed
+   `{ albedo: colour | gradient, emission: colour }`; the type name
+   `gradient` was added so a slot can take either kind of albedo.
 3. **A `let` typed `finish`.** A `let` takes no annotation, so a record a
    `let` holds cannot be scaled until it is passed somewhere typed `finish`.
    `let t: finish = { … }` would be the coercion's third place.

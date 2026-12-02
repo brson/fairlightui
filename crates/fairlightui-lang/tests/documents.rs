@@ -3462,6 +3462,25 @@ fn a_slot_holds_plain_data() {
     assert!(scaled.contains("cannot apply `*` to a record and a number"), "{scaled}");
 }
 
+/// A slot may hold a gradient, typed `gradient`, so a host can write either
+/// a colour or a gradient into one typed `colour | gradient` and the finish
+/// made of it draws whichever it holds.
+#[test]
+fn a_slot_typed_colour_or_gradient_takes_either() {
+    let src = "model { look: { albedo: colour | gradient, emission: colour } = { albedo = #808080, emission = #000000 } }
+scene { size = (10px, 10px); stack { w = 4px; h = 4px; finish = { albedo = model.look.albedo; emission = model.look.emission } } }";
+    assert_eq!(completely(src), "");
+    let mut doc = Document::parse_strict("t.fui", src).expect("loads");
+    let linear = Value::Call(
+        "linear".into(),
+        [Value::Num(90.0, fairlightui_lang::unit::Unit::Deg), Value::Colour(Color::hex(0x202020)), Value::Colour(Color::hex(0x404040))].into(),
+    );
+    doc.model.set("look", Value::Record([("albedo".to_string(), linear), ("emission".to_string(), Value::Colour(Color::hex(0)))].into()));
+    assert!(doc.scene(0.0, &mut FixedMetrics::default()).is_ok());
+    let wrong = completely("model { g: gradient = #808080 }\nscene { size = (10px, 10px) }");
+    assert!(wrong.contains("linear(…)"), "{wrong}");
+}
+
 /// Whatever is typed a finish is one, a record a prop holds included: it is
 /// made a finish where it is bound, as a theme role and a palette entry are,
 /// so it answers `.albedo` with a colour, a gradient's first, and `.emission`
