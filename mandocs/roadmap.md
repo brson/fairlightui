@@ -1,10 +1,10 @@
 ## In progress
 
-- prelude
-- uilib
+- color/finish/material editor
 - default colors and materials and finishes
 
 
 ## On deck
 
-- generative benchmarks and perf
+- prelude
+- uilib
