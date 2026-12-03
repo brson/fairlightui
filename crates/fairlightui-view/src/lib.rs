@@ -45,6 +45,7 @@
 pub mod compressor;
 pub mod scenefile;
 pub mod inspector;
+pub mod picker;
 pub mod sidebar;
 
 pub use fairlightui_host::{check, document, text, App, NextFrame, Notice, Scene, Scheme};
@@ -800,6 +801,14 @@ mod window {
         system: Option<winit::window::Theme>,
         /// How long each step to the first frame took, until it is shown.
         startup: Option<Startup>,
+        /// The surface picked on the finish page, and what it was made of.
+        picker: crate::picker::Picker,
+        /// Whether the app has been asked to say where its finishes were
+        /// written, which it is while the finish page is open.
+        sources: bool,
+        /// Where the scene was last drawn: its display list's units to the
+        /// window's physical pixels, for picking.
+        scene_fit: Fit,
     }
 
     /// The steps from the event loop starting to the first frame presented,
@@ -1385,7 +1394,17 @@ mod window {
                 self.over = to;
             }
 
+            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.shown);
             match to {
+                // On the finish page a click on the scene picks what was
+                // drawn there, and does not reach the scene's controls.
+                Target::Scene if picking && kind == EventKind::PointerDown(Button::Left) => {
+                    if let Some(scene) = self.front.scene() {
+                        let (x, y) = self.scene_fit.unpoint(ev.pos.x, ev.pos.y);
+                        self.picker.pick(scene, Point::new(x, y));
+                        changed = true;
+                    }
+                }
                 Target::Scene => changed |= self.front.input(ev).redraw,
                 Target::Chrome => {
                     let Some((chrome, _)) = self.sidebar.as_ref().and_then(|s| s.last()) else { return changed };
@@ -1401,6 +1420,15 @@ mod window {
                     // back as which control it was; the inspector decides
                     // what that does.
                     for action in actions.into_iter().filter_map(|a| sidebar.intent(a)) {
+                        // The finish page's sliders are the picker's.
+                        if let Action::SetValue { id, normalized } = action
+                            && let Some(i) = crate::picker::slider_of(id)
+                        {
+                            if let Some(edit) = self.picker.set(i, normalized) {
+                                self.front.rewrite(edit);
+                            }
+                            continue;
+                        }
                         if let Some(line) = insp.apply(action, natural, canvas) {
                             print!("{line}");
                         }
@@ -1454,6 +1482,12 @@ mod window {
                 // Hiding the sidebar gives the whole window to the scene,
                 // which is what a screenshot of the design wants.
                 "s" | "S" => insp.shown = !insp.shown,
+                "f" | "F" => {
+                    insp.mode = match insp.mode {
+                        inspector::Mode::Rig => inspector::Mode::Finish,
+                        inspector::Mode::Finish => inspector::Mode::Rig,
+                    }
+                }
                 _ => return false,
             }
             self.choose_scheme();
@@ -1783,9 +1817,20 @@ mod window {
                     // The application's newest scene, built on its own thread,
                     // and the sidebar's, built here if something it can see
                     // has changed.
+                    // The finish page needs to know where the scene's finishes
+                    // were written, which costs every element built every
+                    // frame, so it is asked only while the page is open.
+                    let sources = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish);
+                    if sources != self.sources {
+                        self.sources = sources;
+                        self.front.sources(sources);
+                    }
                     if let Some(took) = self.front.take() {
                         self.stages.build += took;
                         self.stages.built += 1;
+                        if let Some(scene) = self.front.scene() {
+                            self.picker.observe(scene);
+                        }
                     }
                     let built_lighting = self.front.scene().expect("waited for before the window opened").lighting;
                     let natural = natural(&self.front);
@@ -1812,7 +1857,8 @@ mod window {
                             // So a held switch sinks.
                             let (hover, pressed) = self.chrome.pointer();
                             sidebar.pointer(hover, pressed);
-                            let (chrome, place) = sidebar.scene(insp, logical, &mut self.metrics);
+                            let finish = self.picker.view();
+                            let (chrome, place) = sidebar.scene(insp, &finish, logical, &mut self.metrics);
                             // Where the sidebar sits in the window's logical
                             // pixels, then those drawn at the display's scale.
                             let fit = Fit { scale: place.scale * unit, dx: place.dx * unit, dy: place.dy * unit };
@@ -1844,6 +1890,7 @@ mod window {
                     };
                     let place = Placement::new(natural, fit, area, pixels);
                     pane.ui.set_fit(place.fit);
+                    self.scene_fit = place.fit;
 
                     // Hit-testing reads the list as built, which is where
                     // things are going; this is only where they are drawn.
@@ -1963,6 +2010,9 @@ mod window {
             rig_flags,
             system: None,
             startup: Some(Startup::new()),
+            picker: Default::default(),
+            sources: false,
+            scene_fit: Fit::IDENTITY,
         };
         event_loop.run_app(&mut host).expect("run");
     }

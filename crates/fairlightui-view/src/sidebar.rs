@@ -22,9 +22,10 @@ use fairlightui_lang::{Document, Scheme, Value};
 use fairlightui_core::lighting::Lighting;
 
 use crate::inspector::{
-    self, Inspector, LAYERS, PARAMS, Source, TINT, Tab, key_color_shown, layer_id, param_id, tab_id,
-    tint_id, tint_normalized,
+    self, Inspector, LAYERS, Mode, PARAMS, Source, TINT, Tab, finish_id, key_color_shown, layer_id, param_id,
+    tab_id, tint_id, tint_normalized,
 };
+use crate::picker;
 
 /// How much larger than its own units the document is drawn at a UI scale of
 /// one.
@@ -79,6 +80,8 @@ struct Shown {
     scheme: Scheme,
     shown: bool,
     ui: f32,
+    mode: Mode,
+    finish: picker::View,
     tab: Tab,
     source: Source,
     rig: Lighting,
@@ -152,6 +155,29 @@ impl Sidebar {
     fn write(&mut self, s: &Shown) {
         let m = &mut self.doc.model;
         m.set("h", Value::num(s.window.h / (SCALE * s.ui)));
+        m.set("mode", Value::num(if s.mode == Mode::Finish { 1.0 } else { 0.0 }));
+        let f = &s.finish;
+        let text = |t: &str| Value::Str(Str::from(t.to_string()));
+        m.set("f_title", text(&f.title));
+        m.set("f_picked", Value::Bool(f.picked));
+        m.set("f_colour", Value::colour(f.colour));
+        m.set("f_hex", text(&f.hex));
+        m.set("f_albedo", text(&f.albedo));
+        m.set("f_lch", text(&f.lch));
+        m.set("f_readout", text(&f.readout));
+        m.set("f_emission", text(&f.emission));
+        m.set("f_material", text(&f.material));
+        let params = f.sliders.iter().map(|(label, unit, lo, hi, albedo, _)| {
+            record(&[
+                ("label", text(label)),
+                ("unit", Value::Str(Str::from(*unit))),
+                ("lo", Value::num(*lo)),
+                ("hi", Value::num(*hi)),
+                ("albedo", Value::Bool(*albedo)),
+            ])
+        });
+        m.set("f_params", Value::List(params.collect()));
+        m.set("f_vals", Value::List(f.sliders.iter().map(|s| Value::num(s.5)).collect()));
         let tab = Tab::ALL.iter().position(|t| *t == s.tab).expect("a tab");
         m.set("tab", Value::num(tab as f32));
         m.set("source", Value::num(if s.source == Source::Viewer { 1.0 } else { 0.0 }));
@@ -165,7 +191,7 @@ impl Sidebar {
         m.set("vals", Value::List(vals.into()));
         let key = key_color_shown(&s.rig);
         let [r, g, b, _] = key.to_srgb8();
-        m.set("key_color", Value::Colour(key));
+        m.set("key_color", Value::colour(key));
         m.set("key_hex", Value::Str(Str::from(format!("#{r:02x}{g:02x}{b:02x}"))));
         m.set("caption", Value::Str(Str::from(caption(&s.layers))));
         m.set("zoom", Value::Str(Str::from(format!("{:.0}%", s.zoom * 100.0))));
@@ -194,13 +220,21 @@ impl Sidebar {
     /// Built again only when something it shows has changed; otherwise this
     /// is the scene the last call built, which is what lets a frame that only
     /// pans the canvas leave the sidebar's document unevaluated.
-    pub fn scene(&mut self, insp: &Inspector, window: Size, metrics: &mut dyn TextMeasure) -> (&Scene, Fit) {
+    pub fn scene(
+        &mut self,
+        insp: &Inspector,
+        finish: &picker::View,
+        window: Size,
+        metrics: &mut dyn TextMeasure,
+    ) -> (&Scene, Fit) {
         let shown = Shown {
             window,
             pointer: self.pointer.clone(),
             scheme: self.doc.scheme(),
             shown: insp.shown,
             ui: insp.ui,
+            mode: insp.mode,
+            finish: finish.clone(),
             tab: insp.tab,
             source: insp.source,
             rig: insp.rig,
@@ -256,11 +290,14 @@ impl Sidebar {
             return match (b.slot.as_str(), b.index) {
                 ("vals", Some(i)) if i < PARAMS.len() => Some(Action::SetValue { id: param_id(i), normalized }),
                 ("vals", Some(i)) => Some(Action::SetValue { id: tint_id(i - PARAMS.len()), normalized }),
+                ("f_vals", Some(i)) => Some(Action::SetValue { id: finish_id(i), normalized }),
                 _ => None,
             };
         }
         let to = match (b.slot.as_str(), b.index, &b.payload) {
             ("tab", _, Some(v)) => tab_id(v.as_num()? as usize),
+            ("mode", _, Some(v)) if v.as_num()? == 0.0 => inspector::MODE_RIG,
+            ("mode", _, Some(_)) => inspector::MODE_FINISH,
             ("source", _, Some(v)) if v.as_num()? == 0.0 => inspector::SOURCE_SCENE,
             ("source", _, Some(_)) => inspector::SOURCE_VIEWER,
             ("layers", Some(i), _) => layer_id(i),

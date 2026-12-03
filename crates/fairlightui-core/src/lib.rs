@@ -53,6 +53,7 @@ pub mod relief;
 pub mod scene;
 pub mod paint_kind;
 pub mod semantics;
+pub mod source;
 pub mod ui;
 pub mod text;
 pub mod texture;

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use fairlightui_core::edit::TextEdit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::node::{Edges, Id};
+use fairlightui_core::source::SourceEdit;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Document, Hosted, Notice, Scheme};
@@ -23,6 +24,8 @@ use crate::{App, NextFrame, Scene};
 pub struct DocumentApp {
     hosted: RefCell<Hosted>,
     title: String,
+    /// What went wrong rewriting the document, until the notices are taken.
+    said: RefCell<Vec<Notice>>,
 }
 
 impl DocumentApp {
@@ -38,7 +41,7 @@ impl DocumentApp {
     /// file system reads it from a [`Bundle`](fairlightui_lang::Bundle).
     pub fn new(doc: Document) -> DocumentApp {
         let title = format!("fairlightui - {}", doc.files().next().expect("a document is read from a file"));
-        DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title }
+        DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title, said: RefCell::default() }
     }
 
     /// Reparse if a file the document was read from moved. A reload starts
@@ -139,7 +142,19 @@ impl App for DocumentApp {
     }
 
     fn notices(&self) -> Vec<Notice> {
-        self.hosted.borrow_mut().take_notices()
+        let mut said = std::mem::take(&mut *self.said.borrow_mut());
+        said.extend(self.hosted.borrow_mut().take_notices());
+        said
+    }
+
+    fn sources(&mut self, on: bool) {
+        self.hosted.get_mut().set_sources(on);
+    }
+
+    fn rewrite(&mut self, edit: SourceEdit) {
+        if let Err(e) = self.hosted.get_mut().rewrite(&edit) {
+            self.said.get_mut().push(Notice::Fault(format!("{e}\n")));
+        }
     }
 }
 

@@ -1,0 +1,242 @@
+//! The finish page, end to end: pick a surface in a document's scene, drag a
+//! slider in the sidebar, and find the literal rewritten in the file and the
+//! next scene drawn from it.
+//!
+//! Set `FAIRLIGHTUI_SHOT=/tmp/finish.ppm` to write the window the last test
+//! ends on, which is the way to look at the page without opening one.
+
+use std::path::PathBuf;
+
+use fairlightui_core::geom::{Point, Size};
+use fairlightui_core::interact::Event;
+use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
+use fairlightui_core::scene::Scene;
+use fairlightui_core::text::TextMeasure;
+use fairlightui_core::ui::{Action, Ui};
+use fairlightui_gpu::{Frame, Renderer};
+use fairlightui_text::bundled;
+
+use fairlightui_view::document::DocumentApp;
+use fairlightui_view::inspector::{Inspector, Mode};
+use fairlightui_view::picker::{self, Picker, View};
+use fairlightui_view::sidebar::Sidebar;
+use fairlightui_view::App;
+
+const DOC: &str = r#"defs colors {
+  let gray = #4b4b4b
+  let red = #f33535
+}
+
+materials {
+  paint = { roughness = 1, metallic = 0, specular = 0 }
+}
+
+scene {
+  size = (200px, 100px)
+  finish = { albedo = #000000, material = paint }
+  row {
+    pin = 20px; gap = 20px
+    for c in [colors.gray, colors.red] {
+      stack { w = 60px; finish = { albedo = c, material = paint } }
+    }
+  }
+}
+"#;
+
+const W: f32 = 1000.0;
+const H: f32 = 600.0;
+
+fn file(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("fairlightui-finish-page-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    path
+}
+
+/// The host's half: the app, the sidebar, its router and the picker.
+struct Host {
+    app: DocumentApp,
+    scene: Scene,
+    insp: Inspector,
+    sidebar: Sidebar,
+    ui: Ui,
+    picker: Picker,
+    metrics: fairlightui_text::Shaper,
+}
+
+impl Host {
+    fn open(path: &PathBuf) -> Host {
+        let mut app = DocumentApp::open(path).unwrap();
+        app.scheme(fairlightui_core::ui::Scheme::Dark);
+        app.sources(true);
+        let mut metrics = bundled::shaper();
+        let scene = app.scene(0.0, &mut metrics);
+        let insp = Inspector { mode: Mode::Finish, ..Inspector::default() };
+        Host { app, scene, insp, sidebar: Sidebar::open().unwrap(), ui: Ui::new(), picker: Picker::default(), metrics }
+    }
+
+    fn rebuild(&mut self) {
+        for n in self.app.notices() {
+            panic!("the app said {n}");
+        }
+        self.scene = self.app.scene(0.0, &mut self.metrics);
+        self.picker.observe(&self.scene);
+    }
+
+    fn chrome(&mut self) -> (Scene, fairlightui_core::fit::Fit) {
+        let view = self.picker.view();
+        let (s, fit) = self.sidebar.scene(&self.insp, &view, Size::new(W, H), &mut self.metrics as &mut dyn TextMeasure);
+        (s.clone(), fit)
+    }
+
+    /// Where the control labelled `label` is drawn, in the window.
+    fn centre_of(&mut self, label: &str) -> Point {
+        let (chrome, fit) = self.chrome();
+        let e = chrome
+            .display
+            .semantics
+            .iter()
+            .find(|e| e.semantics.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("no control labelled {label} on the finish page"));
+        let (x, y) = fit.point(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+        Point::new(x, y)
+    }
+
+    /// Send each event to the sidebar as the viewer does, the picker's
+    /// sliders to the picker and its edits to the app.
+    fn gesture(&mut self, events: impl IntoIterator<Item = Event>) -> usize {
+        let mut edits = 0;
+        for ev in events {
+            let (chrome, fit) = self.chrome();
+            self.ui.set_fit(fit);
+            for action in self.ui.event(ev, &chrome.display).into_iter().filter_map(|a| self.sidebar.intent(a)) {
+                match action {
+                    Action::SetValue { id, normalized } if picker::slider_of(id).is_some() => {
+                        let i = picker::slider_of(id).expect("checked");
+                        if let Some(edit) = self.picker.set(i, normalized) {
+                            self.app.rewrite(edit);
+                            edits += 1;
+                        }
+                    }
+                    other => {
+                        let natural = self.scene.viewport();
+                        let _ = self.insp.apply(other, natural, self.insp.canvas(Size::new(W, H)));
+                    }
+                }
+            }
+            self.rebuild();
+        }
+        edits
+    }
+
+    fn view(&self) -> View {
+        self.picker.view()
+    }
+}
+
+#[test]
+fn picking_a_patch_finds_where_its_colour_and_material_are_written() {
+    let path = file("pick");
+    let mut host = Host::open(&path);
+    assert!(!host.view().picked);
+    // The first patch: 20px in, 60px wide.
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    let v = host.view();
+    assert!(v.picked, "{v:?}");
+    assert_eq!(v.hex, "#4b4b4b");
+    assert!(v.title.starts_with("STACK  doc.fui:"), "{}", v.title);
+    assert!(v.albedo.contains("#4b4b4b  doc.fui:2"), "{}", v.albedo);
+    assert!(v.material.contains("paint  doc.fui:"), "{}", v.material);
+    let labels: Vec<&str> = v.sliders.iter().map(|s| s.0.as_str()).collect();
+    assert_eq!(labels, ["L*", "C*", "HUE", "ROUGHNESS", "METALLIC", "SPECULAR"]);
+
+    // The second, and then the backdrop, whose colour is written in place.
+    host.picker.pick(&host.scene, Point::new(120.0, 50.0));
+    assert_eq!(host.view().hex, "#f33535");
+    host.picker.pick(&host.scene, Point::new(5.0, 5.0));
+    assert!(host.view().albedo.contains("#000000  doc.fui:12"), "{}", host.view().albedo);
+}
+
+#[test]
+fn dragging_a_slider_rewrites_the_literal_and_the_scene_follows() {
+    let path = file("drag");
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+
+    // Lightness up: the grey stays grey, lighter, in the file and drawn.
+    let at = host.centre_of("L*");
+    let to = Point::new(at.x + 40.0, at.y);
+    let edits = host.gesture([Event::down(at, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
+    assert!(edits > 0, "the drag rewrote nothing");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let written = text.lines().nth(1).unwrap().trim().strip_prefix("let gray = #").expect("still a literal").to_string();
+    let v = host.view();
+    assert_eq!(v.hex, format!("#{written}"), "drawn is not written");
+    let n = u32::from_str_radix(&written, 16).unwrap();
+    let (r, g, b) = (n >> 16, (n >> 8) & 0xff, n & 0xff);
+    assert!(r == g && g == b && r > 0x4b, "#{written} is not a lighter grey");
+    // Nothing else moved.
+    assert!(text.contains("let red = #f33535"));
+
+    // Roughness down, a number of another length than the one written.
+    let at = host.centre_of("ROUGHNESS");
+    let to = Point::new(at.x - 50.0, at.y);
+    assert!(host.gesture([Event::down(at, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]) > 0);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let rough: f32 = text
+        .split("roughness = ")
+        .nth(1)
+        .and_then(|s| s.split(',').next())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(rough < 1.0, "{rough}");
+    assert!(text.contains(&format!("let gray = #{written}")), "a later edit undid an earlier one:\n{text}");
+    let id = host.scene.display.cmds.iter().find_map(|c| (c.key().is_some() && c.rect().is_some_and(|r| r.contains(Point::new(40.0, 50.0)))).then(|| c.finishes().next().unwrap().material)).unwrap();
+    assert_eq!(host.scene.materials.get(id).roughness, rough);
+
+    shoot(&host);
+}
+
+/// Write the window as the viewer draws it, if asked to.
+fn shoot(host: &Host) {
+    let Ok(path) = std::env::var("FAIRLIGHTUI_SHOT") else { return };
+    let Some(adapter) = pollster::block_on(async {
+        let instance = wgpu::Instance::default();
+        fairlightui_gpu::best_adapter(&instance, None).await
+    }) else {
+        eprintln!("no graphics adapter; no shot");
+        return;
+    };
+    let mut r = pollster::block_on(Renderer::with_adapter(&adapter)).unwrap();
+    let insp = &host.insp;
+    let size = Size::new(W, H);
+    let fit = insp.fit(host.scene.viewport(), insp.canvas(size), 1.0);
+    let list = host.scene.display.fitted(fit);
+    let atlas = fairlightui_view::text::atlas_for(&list);
+    let mut sidebar = Sidebar::open().unwrap();
+    let view = host.picker.view();
+    let (chrome, cfit) = sidebar.scene(insp, &view, size, &mut bundled::shaper());
+    let chrome_list = chrome.display.fitted(cfit);
+    let chrome_atlas = fairlightui_view::text::atlas_for(&chrome_list);
+    let frame = |display, materials, lighting, glyphs| Frame {
+        display,
+        materials,
+        lighting,
+        transform: OutputTransform::Sdr,
+        white_scale: 1.0,
+        gamma: OOTF_UNITY,
+        glyphs,
+        view: fairlightui_gpu::View::Lit,
+    };
+    let img = r.render_layers_to_image(
+        &[
+            frame(&list, &host.scene.materials, host.scene.lighting.scaled(fit.scale), &atlas),
+            frame(&chrome_list, &chrome.materials, chrome.lighting.scaled(cfit.scale), &chrome_atlas),
+        ],
+        W as u32,
+        H as u32,
+    );
+    img.write_ppm(&path).expect("write the shot");
+    eprintln!("wrote {path}");
+}

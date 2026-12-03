@@ -11,6 +11,7 @@ use fairlightui_core::finish::Finish;
 use fairlightui_core::material::MaterialId;
 use fairlightui_core::text::Str;
 
+use crate::diag::Span;
 use crate::unit::Unit;
 
 #[derive(Clone, Debug)]
@@ -25,11 +26,17 @@ pub enum Value {
     /// until its `emission` field does. That is the whole of the language's
     /// colour typing: one kind of colour, and fields that say what a colour is
     /// being used for.
-    Colour(Color),
+    ///
+    /// With the literal it was written as, when it is one passed along
+    /// unchanged; arithmetic makes a colour no literal is.
+    Colour(Color, Option<Lit>),
     /// The paint, material and light of one drawn surface: what it reflects,
     /// what it is made of, and the light it makes. The unit of painting --
     /// every slot that paints takes one.
-    Finish(Finish),
+    ///
+    /// With the literals its albedo and emission were, as a colour keeps its
+    /// own.
+    Finish(Finish, Option<Arc<FinishLits>>),
     /// A material, as a reference to its definition: what a material's name
     /// is bound to, resolved where it is written, so one passed to a
     /// component is the caller's whatever the component calls it.
@@ -50,6 +57,54 @@ pub enum Value {
     Nil,
 }
 
+/// Where a literal is written: the module whose code it is, and its span
+/// there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Lit {
+    pub module: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Lit {
+    pub fn at(module: usize, span: Span) -> Lit {
+        Lit { module: module as u32, start: span.start as u32, end: span.end as u32 }
+    }
+}
+
+/// The literals a finish's colours were, each when it was one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct FinishLits {
+    pub albedo: Option<Lit>,
+    pub emission: Option<Lit>,
+}
+
+impl FinishLits {
+    /// What a finish made from `v`, a finish or a record of its fields,
+    /// was written as. `None` when neither colour was a literal.
+    pub fn of(v: &Value) -> Option<Arc<FinishLits>> {
+        match v {
+            Value::Finish(_, lits) => lits.clone(),
+            Value::Record(fields) => {
+                let lit = |name: &str| match fields.iter().find(|(k, _)| k == name) {
+                    Some((_, Value::Colour(_, lit))) => *lit,
+                    _ => None,
+                };
+                let lits = FinishLits { albedo: lit("albedo"), emission: lit("emission") };
+                (lits != FinishLits::default()).then(|| Arc::new(lits))
+            }
+            _ => None,
+        }
+    }
+
+    /// What a finish with its light scaled was written as: its albedo, and
+    /// no longer its emission.
+    pub fn scaled(lits: &Option<Arc<FinishLits>>) -> Option<Arc<FinishLits>> {
+        let albedo = lits.as_ref()?.albedo?;
+        Some(Arc::new(FinishLits { albedo: Some(albedo), emission: None }))
+    }
+}
+
 /// Whether two values are the same value, written the same way.
 ///
 /// Structural, and stricter than the language's own [`Value::equals`]: `200`
@@ -63,8 +118,10 @@ impl PartialEq for Value {
             (Value::Num(a, u), Value::Num(b, v)) => a.to_bits() == b.to_bits() && u == v,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Colour(a), Value::Colour(b)) => a == b,
-            (Value::Finish(a), Value::Finish(b)) => a == b,
+            // Where a value was written is not part of what it is: the same
+            // colour from two literals draws the same.
+            (Value::Colour(a, _), Value::Colour(b, _)) => a == b,
+            (Value::Finish(a, _), Value::Finish(b, _)) => a == b,
             (Value::Material(a), Value::Material(b)) => a == b,
             (Value::Range(a, b), Value::Range(c, d)) => a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits(),
             (Value::List(a), Value::List(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
@@ -101,13 +158,18 @@ impl Value {
         }
     }
 
+    /// A colour written as no literal.
+    pub fn colour(c: Color) -> Value {
+        Value::Colour(c, None)
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Value::Num(..) => "a number",
             Value::Str(_) => "a string",
             Value::Bool(_) => "a boolean",
-            Value::Colour(_) => "a colour",
-            Value::Finish(_) => "a finish",
+            Value::Colour(..) => "a colour",
+            Value::Finish(..) => "a finish",
             Value::Material(_) => "a material",
             Value::Range(..) => "a range",
             Value::List(_) => "a list",
@@ -147,15 +209,15 @@ impl Value {
             // what lets one albedo be worn by several materials --
             // `{albedo:theme.knob_surface.albedo material:m}` -- without a
             // second kind of value to carry it.
-            Value::Finish(f) => match name {
+            Value::Finish(f, lits) => match name {
                 "albedo" => Some(match f.albedo {
-                    Brush::Solid(c) => Value::Colour(c),
+                    Brush::Solid(c) => Value::Colour(c, lits.as_ref().and_then(|l| l.albedo)),
                     Brush::Linear { angle_deg, from, to } => Value::Call(
                         Arc::from("linear"),
-                        Arc::from([Value::Num(angle_deg, Unit::Deg), Value::Colour(from), Value::Colour(to)]),
+                        Arc::from([Value::Num(angle_deg, Unit::Deg), Value::colour(from), Value::colour(to)]),
                     ),
                 }),
-                "emission" => Some(Value::Colour(f.emission)),
+                "emission" => Some(Value::Colour(f.emission, lits.as_ref().and_then(|l| l.emission))),
                 "material" => Some(Value::Material(f.material)),
                 _ => None,
             },
@@ -184,14 +246,14 @@ impl Value {
             (Value::Num(..), Value::Num(..)) => false,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Colour(a), Value::Colour(b)) => a == b,
+            (Value::Colour(a, _), Value::Colour(b, _)) => a == b,
             (Value::Name(a), Value::Name(b)) => a == b,
             (Value::Indexed(a, i), Value::Indexed(b, j)) => a == b && i == j,
             (Value::Nil, Value::Nil) => true,
             (Value::List(a), Value::List(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
-            (Value::Finish(a), Value::Finish(b)) => a == b,
+            (Value::Finish(a, _), Value::Finish(b, _)) => a == b,
             (Value::Material(a), Value::Material(b)) => a == b,
             (Value::Range(a, b), Value::Range(c, d)) => a == c && b == d,
             // By name rather than position: `{ a = 1, b = 2 }` and
@@ -231,7 +293,7 @@ impl Value {
             Value::Num(v, _) => format_num(*v),
             Value::Str(s) => s.as_str().to_string(),
             Value::Bool(b) => b.to_string(),
-            Value::Colour(c) => {
+            Value::Colour(c, _) => {
                 let [r, g, b, _] = c.to_srgb8();
                 format!("#{r:02x}{g:02x}{b:02x}")
             }
@@ -242,7 +304,7 @@ impl Value {
                 let parts: Vec<String> = xs.iter().map(|x| x.display()).collect();
                 format!("[{}]", parts.join(" "))
             }
-            Value::Finish(_) => "<finish>".to_string(),
+            Value::Finish(..) => "<finish>".to_string(),
             Value::Material(_) => "<material>".to_string(),
             Value::Record(_) => "<record>".to_string(),
             Value::Call(n, _) => format!("{n}(..)"),
@@ -331,8 +393,8 @@ mod tests {
         assert!(Value::Range(0.0, 1.0).equals(&Value::Range(0.0, 1.0)));
         assert!(!Value::Range(0.0, 1.0).equals(&Value::Range(0.0, 2.0)));
         let f = Finish::new(Color::hex(0x4fc3f7));
-        assert!(Value::Finish(f).equals(&Value::Finish(f)));
-        assert!(!Value::Finish(f).equals(&Value::Finish(Finish::new(Color::hex(0x000000)))));
+        assert!(Value::Finish(f, None).equals(&Value::Finish(f, None)));
+        assert!(!Value::Finish(f, None).equals(&Value::Finish(Finish::new(Color::hex(0x000000)), None)));
         assert!(!Value::num(1.0).equals(&Value::Bool(true)));
     }
 }

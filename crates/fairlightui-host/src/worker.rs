@@ -38,6 +38,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::interact::{Event, KeyPress};
 use fairlightui_core::node::{Edges, Id};
+use fairlightui_core::source::SourceEdit;
 use fairlightui_core::ui::{Action, Clipboard, LocalClipboard};
 use fairlightui_gpu::{Renderer, Target};
 
@@ -86,6 +87,8 @@ enum Msg {
     Poll,
     /// The scene published was taken, so another can be built.
     Taken,
+    Sources(bool),
+    Rewrite(SourceEdit),
 }
 
 /// A scene built and not yet taken.
@@ -355,6 +358,17 @@ impl Front {
         self.send(Msg::Again);
     }
 
+    /// Ask the app to say where each scene's finishes were written, or to
+    /// stop; see [`App::sources`].
+    pub fn sources(&mut self, on: bool) {
+        self.send(Msg::Sources(on));
+    }
+
+    /// Ask the app to make an edit to its source; see [`App::rewrite`].
+    pub fn rewrite(&mut self, edit: SourceEdit) {
+        self.send(Msg::Rewrite(edit));
+    }
+
     /// Draw the scene last taken into `target`: see [`Pane::draw_sdr`].
     pub fn draw_sdr(&mut self, renderer: &mut Renderer, target: &Target, size: (u32, u32), t: f64, fit: Fit) -> bool {
         let scene = self.scene.as_ref().expect("a scene is taken before it is drawn");
@@ -479,6 +493,14 @@ impl<A: App> Back<A> {
                 self.built.inset(&mut self.app, inset);
             }
             Msg::Again => self.built.ask(Instant::now()),
+            Msg::Sources(on) => {
+                self.app.sources(on);
+                self.built.ask(Instant::now());
+            }
+            Msg::Rewrite(edit) => {
+                self.app.rewrite(edit);
+                self.built.ask(Instant::now());
+            }
             Msg::Poll | Msg::Taken => {
                 self.built.schedule(&self.app, self.t(), Instant::now());
             }

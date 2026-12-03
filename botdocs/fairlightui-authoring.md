@@ -1037,6 +1037,33 @@ slider switches to RIG VIEWER. **PRINT RIG** writes what you dialled in as a
 `lighting` block, ready to paste. The sidebar is lit by a rig of its own, so
 it stays legible with the scene's switched off.
 
+**The finish page** (FINISH at the top of the sidebar, or `F`) edits a
+document's colours and materials in place. Click a surface on the canvas,
+which picks it rather than pressing it, and the page shows its finish: the
+albedo as a light, a hex, L*, C* and hue, eight-bit sRGB and linear; its
+emission; its material; and where each is written. That is the literal
+itself, followed back through every `let`, `defs` entry, list, loop and
+theme role, so a patch of `swatches/colors.fui` drawn with
+`colors.gray3_dark` names `gray3_static = #4b4b4b`, not the alias. The
+sliders rewrite that literal in the file, which reloads and redraws: the
+albedo by CIE L*, C* and hue, held to what reflectance allows, and every
+number the material's `materials` entry writes as a literal. Editing a
+colour an alias reads edits everything else that reads it, which is the
+point of the alias. A colour made by arithmetic (`face.albedo * 1.4`), a
+gradient, a host's model value, or a number written as an expression has
+no literal to rewrite, and the page says so. A theme role is written in the
+prelude, so picking an unthemed control and moving its sliders edits
+`uilib/prelude.fui`.
+
+How it works: a colour value carries the literal it was read from
+(`Value::Colour`'s `Lit`), a finish carries its albedo's and emission's,
+and arithmetic drops them. While the page is open the document builds
+every element every frame and puts `Sources` on the scene: each finish's
+literals by the key of the node wearing it, and each material's
+definition. An edit is a `SourceEdit` the build thread makes in the file
+before reloading, refused if the file no longer holds the text it
+replaces. See `fairlightui_core::source` and the viewer's `picker.rs`.
+
 | key | |
 | --- | --- |
 | `-` `=` | zoom out, in |
@@ -1046,6 +1073,7 @@ it stays legible with the scene's switched off.
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
 | `H` | the height view on and off |
+| `F` | the finish page, or back to the rig |
 
 **The height view** (`H`, or `--view height`) draws the elevation field the
 scene is lit from instead of the picture: a ramp from deep blue at the

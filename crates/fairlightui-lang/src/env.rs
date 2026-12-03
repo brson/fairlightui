@@ -17,7 +17,7 @@ use crate::ast::{Expr, ExprKind};
 use crate::check::{Ty, conforms};
 use crate::diag::{Diag, Span};
 use crate::unit::Unit;
-use crate::value::{Value, format_num};
+use crate::value::{FinishLits, Lit, Value, format_num};
 
 /// What a lenient load does with a write of the wrong type.
 pub(crate) const STORED: &str = "storing it, and whatever reads it repairs it";
@@ -1356,7 +1356,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
     match &e.kind {
         ExprKind::Num(v, u) => Ok(Value::Num(*v, *u)),
         ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-        ExprKind::Hex(v) => Ok(Value::Colour(Color::hex(*v))),
+        ExprKind::Hex(v) => Ok(Value::Colour(Color::hex(*v), Some(Lit::at(env.instance.module, e.span)))),
         ExprKind::Str { parts, holes } if holes.is_empty() => Ok(Value::Str(Str::Shared(parts[0].clone()))),
         _ => compound(e, env),
     }
@@ -1589,27 +1589,27 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
     // as dark as it is whatever sits behind it. Every other term of a surface
     // is a property of the surface rather than a level.
     if op == "*"
-        && let (Value::Finish(f), Some(k)) = (&a, b.as_num())
+        && let (Value::Finish(f, lits), Some(k)) = (&a, b.as_num())
     {
-        return Ok(Value::Finish(f.with_emission(f.emission.scale(k))));
+        return Ok(Value::Finish(f.with_emission(f.emission.scale(k)), FinishLits::scaled(lits)));
     }
     if op == "*"
-        && let (Some(k), Value::Finish(f)) = (a.as_num(), &b)
+        && let (Some(k), Value::Finish(f, lits)) = (a.as_num(), &b)
     {
-        return Ok(Value::Finish(f.with_emission(f.emission.scale(k))));
+        return Ok(Value::Finish(f.with_emission(f.emission.scale(k)), FinishLits::scaled(lits)));
     }
     // A colour scales too, which is how a light is written from a hue: the
     // `emission` field takes the light itself, so `#4fc3f7 * 6` is an
     // indicator's worth of it.
     if op == "*"
-        && let (Value::Colour(c), Some(k)) = (&a, b.as_num())
+        && let (Value::Colour(c, _), Some(k)) = (&a, b.as_num())
     {
-        return Ok(Value::Colour(c.scale(k)));
+        return Ok(Value::colour(c.scale(k)));
     }
     if op == "*"
-        && let (Some(k), Value::Colour(c)) = (a.as_num(), &b)
+        && let (Some(k), Value::Colour(c, _)) = (a.as_num(), &b)
     {
-        return Ok(Value::Colour(c.scale(k)));
+        return Ok(Value::colour(c.scale(k)));
     }
     // A gradient is an albedo as a colour is, and scales as one, stop by
     // stop, so `face.albedo * 1.4` is a lighter face whichever it holds.
@@ -1621,9 +1621,9 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         }
         && let Value::Call(tag, args) = g
         && &**tag == "linear"
-        && let [angle, Value::Colour(from), Value::Colour(to)] = &args[..]
+        && let [angle, Value::Colour(from, _), Value::Colour(to, _)] = &args[..]
     {
-        return Ok(Value::Call(tag.clone(), Arc::from([angle.clone(), Value::Colour(from.scale(k)), Value::Colour(to.scale(k))])));
+        return Ok(Value::Call(tag.clone(), Arc::from([angle.clone(), Value::colour(from.scale(k)), Value::colour(to.scale(k))])));
     }
     // Concatenation, so a label can be built without an interpolation.
     if op == "+"

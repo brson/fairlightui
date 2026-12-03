@@ -1,5 +1,5 @@
 // The viewer's sidebar: the rig, the shading switches, the scheme and the
-// zoom.
+// zoom; or, on the finish page, the finish of a surface picked in the scene.
 //
 // A view and nothing else. The viewer owns the state -- `Inspector` in
 // `inspector.rs` -- and writes it into this model before every frame; a click
@@ -25,6 +25,8 @@ model {
   // The window's height, in this file's units. The sidebar is never shorter
   // than its contents, so a short window clips the page instead.
   h = 0
+  // 0 for the rig, 1 for the finish page.
+  mode = 0
   // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
   // 4 occlusion and bloom, 5 the studio.
   tab = 0
@@ -47,6 +49,22 @@ model {
   // Where a momentary switch writes its name. The host reads which switch
   // was pressed from its binding, and the slot itself is never read.
   act = ""
+
+  // The finish page: what was picked and where it is written, its albedo
+  // as a light and as a literal, what the albedo is in other terms, its
+  // emission and material, and a slider for each literal that can be
+  // rewritten, the albedo's first.
+  f_title = "click a surface in the scene to pick it"
+  f_picked = false
+  f_colour = #000000
+  f_hex = "#000000"
+  f_albedo = ""
+  f_lch = ""
+  f_readout = ""
+  f_emission = ""
+  f_material = ""
+  f_params = [{ label = "L*", unit = "", lo = 0, hi = 100, albedo = true }]
+  f_vals = [0.5]
 }
 
 let pad = 8.4px
@@ -63,10 +81,11 @@ let tab_rows = [[0, 1], [2, 3], [4, 5]]
 let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
 
 // The shortest the contents fit in: the occlusion page is the tallest, at
-// five sliders.
+// five sliders. The finish page takes the same room, which holds the
+// albedo's three sliders and three of a material's, and clips the rest.
 let page_h = 5 * slider_h + 4 * gap + 2 * inner
 let footer_h = 4 * row + 3 * tight
-let min_h = 2 * pad + row + tabs_h + footer_h + page_h + 3 * gap
+let min_h = 2 * pad + 2 * row + tabs_h + footer_h + page_h + 4 * gap
 
 scene {
   size = (224px, max(model.h * 1px, min_h))
@@ -77,112 +96,191 @@ scene {
     column {
       pin = pad; gap = gap
 
-      // Whose rig the sliders show.
+      // What the sidebar is for.
       row {
         h = row; gap = tight; align = stretch
 
-        text {
-          content = "RIG"; size = label; weight = 700; tracking = 0.8px; valign = center
-          finish = { albedo = theme.text_label.albedo }
-        }
-        stack { grow = 1 }
-        lib_switch { id = follow; w = 56px; h = row; slot = model.source; value = 0; label = "SCENE" }
-        lib_switch { id = viewer; w = 56px; h = row; slot = model.source; value = 1; label = "VIEWER" }
+        lib_switch { id = mode_rig; grow = 1; h = row; slot = model.mode; value = 0; label = "RIG" }
+        lib_switch { id = mode_finish; grow = 1; h = row; slot = model.mode; value = 1; label = "FINISH" }
       }
 
-      // The pages.
-      lib_panel {
-        h = tabs_h
+      if model.mode == 1 {
+        // The finish page: a click on the scene picks a surface, and each
+        // slider rewrites a literal in the file it was made from.
+        lib_panel {
+          inset; clip; grow = 1
 
-        column {
-          pin = tight; gap = tight
+          column {
+            pin = inner; gap = tight
 
-          for r in tab_rows {
-            row {
-              h = row; gap = tight; align = stretch
+            text {
+              content = model.f_title; size = label; weight = 700; tracking = 0.8px
+              finish = { albedo = theme.text_label.albedo }
+            }
+            if model.f_picked {
+              // The albedo as a light, since the sidebar is lit by a rig of
+              // its own and would shade it as paint.
+              row {
+                h = row; gap = tight; align = stretch
 
-              for i in r {
-                lib_switch {
-                  id = tab[i]; grow = 1; h = row
-                  slot = model.tab; value = i; label = tabs[i]
+                stack {
+                  w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
+                  finish = { albedo = #000000, emission = model.f_colour }
+                }
+                text {
+                  content = model.f_hex; size = label * 1.1; weight = 700; valign = center
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                stack { grow = 1 }
+                text {
+                  content = model.f_lch; size = label * 0.9; valign = center
+                  finish = { albedo = theme.text_label.albedo }
+                }
+              }
+              text {
+                content = model.f_albedo; size = label * 0.9
+                finish = { albedo = theme.text_label.albedo }
+              }
+              for (i, p) in model.f_params {
+                if p.albedo {
+                  lib_stacked_slider {
+                    id = fparam[i]; slot = model.f_vals[i]
+                    label = p.label; unit = p.unit; range = p.lo .. p.hi
+                  }
+                }
+              }
+              text {
+                content = model.f_readout; size = label * 0.9
+                finish = { albedo = theme.text_label.albedo }
+              }
+              text {
+                content = model.f_emission; size = label * 0.9
+                finish = { albedo = theme.text_label.albedo }
+              }
+              text {
+                content = model.f_material; size = label * 0.9
+                finish = { albedo = theme.text_label.albedo }
+              }
+              for (i, p) in model.f_params {
+                if not p.albedo {
+                  lib_stacked_slider {
+                    id = fparam[i]; slot = model.f_vals[i]
+                    label = p.label; unit = p.unit; range = p.lo .. p.hi
+                  }
+                }
+              }
+            }
+            stack { grow = 1 }
+          }
+        }
+      } else {
+        // Whose rig the sliders show.
+        row {
+          h = row; gap = tight; align = stretch
+
+          text {
+            content = "RIG"; size = label; weight = 700; tracking = 0.8px; valign = center
+            finish = { albedo = theme.text_label.albedo }
+          }
+          stack { grow = 1 }
+          lib_switch { id = follow; w = 56px; h = row; slot = model.source; value = 0; label = "SCENE" }
+          lib_switch { id = viewer; w = 56px; h = row; slot = model.source; value = 1; label = "VIEWER" }
+        }
+
+        // The pages.
+        lib_panel {
+          h = tabs_h
+
+          column {
+            pin = tight; gap = tight
+
+            for r in tab_rows {
+              row {
+                h = row; gap = tight; align = stretch
+
+                for i in r {
+                  lib_switch {
+                    id = tab[i]; grow = 1; h = row
+                    slot = model.tab; value = i; label = tabs[i]
+                  }
                 }
               }
             }
           }
         }
-      }
 
-      // The page, clipped so a short window truncates it rather than
-      // spilling sliders over the canvas.
-      lib_panel {
-        inset; clip; grow = 1
+        // The page, clipped so a short window truncates it rather than
+        // spilling sliders over the canvas.
+        lib_panel {
+          inset; clip; grow = 1
 
-        column {
-          pin = inner; gap = gap
+          column {
+            pin = inner; gap = gap
 
-          if model.tab == 0 {
-            for r in [0, 3] {
-              row {
-                h = row; gap = tight; align = stretch
+            if model.tab == 0 {
+              for r in [0, 3] {
+                row {
+                  h = row; gap = tight; align = stretch
 
-                for c in [0, 1, 2] {
-                  lib_switch {
-                    id = layer[r + c]; grow = 1; h = row
-                    slot = model.layers[r + c]; value = not model.layers[r + c]
-                    active = model.layers[r + c]; label = layer_names[r + c]
+                  for c in [0, 1, 2] {
+                    lib_switch {
+                      id = layer[r + c]; grow = 1; h = row
+                      slot = model.layers[r + c]; value = not model.layers[r + c]
+                      active = model.layers[r + c]; label = layer_names[r + c]
+                    }
                   }
                 }
               }
-            }
-            row {
-              h = row; gap = tight; align = stretch
-
-              lib_switch { id = all; grow = 1; h = row; slot = model.act; value = "all"; active = false; label = "ALL" }
-              lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
-            }
-            text {
-              content = model.caption; grow = 1; size = label * 0.9
-              finish = { albedo = theme.text_label.albedo }
-            }
-          } else {
-            for (i, p) in model.params {
-              if p.tab == model.tab {
-                lib_stacked_slider {
-                  id = param[i]; slot = model.vals[i]
-                  label = p.label; unit = p.unit; range = p.lo .. p.hi
-                }
-              }
-            }
-            // The light the hue and saturation make, since the sidebar is
-            // lit by its own rig and cannot show it any other way. Emissive,
-            // because it is a light rather than a paint.
-            if model.tab == 2 {
               row {
                 h = row; gap = tight; align = stretch
 
-                text {
-                  content = "COLOUR"; size = label; weight = 700; tracking = 0.8px; valign = center
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                stack { grow = 1 }
-                text {
-                  content = model.key_hex; size = label; valign = center
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                stack {
-                  w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
-                  finish = { albedo = #000000, emission = model.key_color }
+                lib_switch { id = all; grow = 1; h = row; slot = model.act; value = "all"; active = false; label = "ALL" }
+                lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
+              }
+              text {
+                content = model.caption; grow = 1; size = label * 0.9
+                finish = { albedo = theme.text_label.albedo }
+              }
+            } else {
+              for (i, p) in model.params {
+                if p.tab == model.tab {
+                  lib_stacked_slider {
+                    id = param[i]; slot = model.vals[i]
+                    label = p.label; unit = p.unit; range = p.lo .. p.hi
+                  }
                 }
               }
-            }
-            if model.tab == 3 {
-              row {
-                h = row; gap = tight; align = stretch
+              // The light the hue and saturation make, since the sidebar is
+              // lit by its own rig and cannot show it any other way. Emissive,
+              // because it is a light rather than a paint.
+              if model.tab == 2 {
+                row {
+                  h = row; gap = tight; align = stretch
 
-                lib_switch { id = normalize; grow = 1; h = row; slot = model.act; value = "normalize"; active = false; label = "NORMALIZE" }
+                  text {
+                    content = "COLOUR"; size = label; weight = 700; tracking = 0.8px; valign = center
+                    finish = { albedo = theme.text_label.albedo }
+                  }
+                  stack { grow = 1 }
+                  text {
+                    content = model.key_hex; size = label; valign = center
+                    finish = { albedo = theme.text_label.albedo }
+                  }
+                  stack {
+                    w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
+                    finish = { albedo = #000000, emission = model.key_color }
+                  }
+                }
               }
+              if model.tab == 3 {
+                row {
+                  h = row; gap = tight; align = stretch
+
+                  lib_switch { id = normalize; grow = 1; h = row; slot = model.act; value = "normalize"; active = false; label = "NORMALIZE" }
+                }
+              }
+              stack { grow = 1 }
             }
-            stack { grow = 1 }
           }
         }
       }

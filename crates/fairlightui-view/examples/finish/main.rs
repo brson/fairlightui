@@ -310,13 +310,13 @@ impl Settings {
     /// and `finish.fui` makes the finish of it and `edited`.
     fn write_look(&self, m: &mut Model) {
         let albedo = match self.albedo() {
-            Brush::Solid(c) => Value::Colour(c),
+            Brush::Solid(c) => Value::colour(c),
             Brush::Linear { angle_deg, from, to } => Value::Call(
                 Arc::from("linear"),
-                Arc::from([Value::Num(angle_deg, Unit::Deg), Value::Colour(from), Value::Colour(to)]),
+                Arc::from([Value::Num(angle_deg, Unit::Deg), Value::colour(from), Value::colour(to)]),
             ),
         };
-        m.set("look", record(&[("albedo", albedo), ("emission", Value::Colour(self.emitted()))]));
+        m.set("look", record(&[("albedo", albedo), ("emission", Value::colour(self.emitted()))]));
     }
 
     /// The light the finish makes, premultiplied.

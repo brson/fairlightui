@@ -46,7 +46,7 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
 /// pixels, lit for its size.
 fn chrome(insp: &Inspector, size: Size) -> fairlightui_core::scene::Scene {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    drawn(sidebar.scene(insp, size, &mut bundled::shaper()))
+    drawn(sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper()))
 }
 
 /// A sidebar scene and its placement, as they are drawn.
@@ -131,7 +131,7 @@ fn sidebar_w() -> f32 {
 /// The window these render into. Not a round number on purpose: it is what the
 /// viewer opens at, so a size the sidebar cannot fit in fails here.
 const W: u32 = 1160;
-const H: u32 = 522;
+const H: u32 = 558;
 
 /// Which is what this holds it to.
 #[test]
@@ -236,7 +236,7 @@ use fairlightui_core::ui::{Action, Ui};
 /// fitted its own list once drew in one place and answered in another.
 fn centre_of(insp: &Inspector, label: &str, size: Size) -> Point {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let (chrome, fit) = sidebar.scene(insp, size, &mut bundled::shaper());
+    let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper());
     let e = chrome
         .display
         .semantics
@@ -260,7 +260,7 @@ fn click(insp: &mut Inspector, label: &str, size: Size) -> Vec<String> {
     let mut said = Vec::new();
     let canvas = insp.canvas(size);
     for ev in [Event::down(at, 0.0), Event::up(at, 0.1)] {
-        let (chrome, fit) = sidebar.scene(insp, size, &mut bundled::shaper());
+        let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)) {
             if let Some(line) = insp.apply(action, Size::new(compressor::WIDTH, compressor::HEIGHT), canvas) {
@@ -337,7 +337,7 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
         Event::moved(Point::new(at.x - 60.0, at.y), 0.1),
         Event::up(Point::new(at.x - 60.0, at.y), 0.2),
     ] {
-        let (chrome, fit) = sidebar.scene(&insp, size, &mut bundled::shaper());
+        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
             begun |= matches!(action, Action::Begin { .. });
@@ -368,7 +368,7 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
     let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let swatch = |sidebar: &mut Sidebar, insp: &Inspector| {
-        let (chrome, _) = sidebar.scene(insp, size, &mut bundled::shaper());
+        let (chrome, _) = sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper());
         let hex = chrome
             .display
             .cmds
@@ -386,7 +386,7 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
         Event::moved(Point::new(at.x + 40.0, at.y), 0.1),
         Event::up(Point::new(at.x + 40.0, at.y), 0.2),
     ] {
-        let (chrome, fit) = sidebar.scene(&insp, size, &mut bundled::shaper());
+        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
             if let Some(action) = sidebar.intent(action) {
@@ -421,7 +421,7 @@ fn every_tab_draws_and_lays_out_inside_the_sidebar() {
     for tab in Tab::ALL {
         for source in [Source::Scene, Source::Viewer] {
             let insp = Inspector { tab, source, ..Inspector::default() };
-            let chrome = drawn(sidebar.scene(&insp, size, &mut metrics));
+            let chrome = drawn(sidebar.scene(&insp, &Default::default(), size, &mut metrics));
             let left = W as f32 - sidebar_w();
             assert!(!chrome.display.cmds.is_empty(), "{} drew nothing", tab.name());
             for c in &chrome.display.cmds {
@@ -443,9 +443,9 @@ fn a_held_sidebar_switch_sinks() {
     let size = Size::new(1200.0, 700.0);
     let insp = Inspector::default();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let up = drawn(sidebar.scene(&insp, size, &mut bundled::shaper())).display.snapshot();
+    let up = drawn(sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper())).display.snapshot();
     sidebar.pointer(None, vec![fairlightui_core::node::Id::new("layer[0]/hit")]);
-    let held = drawn(sidebar.scene(&insp, size, &mut bundled::shaper())).display.snapshot();
+    let held = drawn(sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper())).display.snapshot();
     let changed: Vec<(&str, &str)> = up.lines().zip(held.lines()).filter(|(a, b)| a != b).collect();
     assert_eq!(changed.len(), 2, "the switch and its label move, and nothing else: {changed:?}");
     // The sidebar's lengths are scaled, so the depth is not -0.5 as written;
@@ -469,15 +469,15 @@ fn the_sidebar_is_built_again_when_what_it_shows_changes() {
     let mut metrics = bundled::shaper();
     fn shows(sidebar: &mut Sidebar, insp: &Inspector, metrics: &mut fairlightui_text::Shaper, text: &str) -> bool {
         let size = Size::new(1200.0, 700.0);
-        drawn(sidebar.scene(insp, size, metrics)).display.snapshot().contains(&format!("\"{text}\""))
+        drawn(sidebar.scene(insp, &Default::default(), size, metrics)).display.snapshot().contains(&format!("\"{text}\""))
     }
     assert!(shows(&mut sidebar, &insp, &mut metrics, "100%"));
     insp.zoom = 2.0;
     assert!(shows(&mut sidebar, &insp, &mut metrics, "200%"), "the zoom readout stayed at 100%");
     insp.layers[0] = false;
     assert!(shows(&mut sidebar, &insp, &mut metrics, "without the directional light"));
-    let before = drawn(sidebar.scene(&insp, size, &mut metrics)).display.snapshot();
+    let before = drawn(sidebar.scene(&insp, &Default::default(), size, &mut metrics)).display.snapshot();
     insp.pan = Point::new(40.0, 0.0);
-    let panned = drawn(sidebar.scene(&insp, size, &mut metrics)).display.snapshot();
+    let panned = drawn(sidebar.scene(&insp, &Default::default(), size, &mut metrics)).display.snapshot();
     assert_eq!(before, panned, "the sidebar does not show the pan");
 }

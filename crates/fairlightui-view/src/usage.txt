@@ -14,6 +14,15 @@ rig of its own, so it stays legible with the scene's switched right off.
 SCHEME draws the scene and the sidebar light or dark, or as the window
 system asks, which is where it starts unless --scheme said otherwise.
 
+FINISH turns the sidebar to the finish page: click a surface in the scene
+and the page shows its finish -- the albedo as a hex, L*, C* and hue,
+sRGB and linear, its emission and its material -- and where each was
+written, through any `let`s, `defs` and loops, back to the literal.
+Its sliders rewrite that literal in the file, which is reloaded and
+drawn: the albedo by L*, C* and hue, and each number the material's
+definition writes as one. A colour made by arithmetic, a gradient, or a
+host's has no literal to rewrite, and the page says so.
+
 RIG SCENE shows the scene's own rig and follows it; touching any slider
 adopts it and switches to RIG VIEWER. PRINT RIG writes what you dialled
 in as a `lighting` block, ready to paste into a .fui.
@@ -30,6 +39,7 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
 
   -/=   zoom out/in one step     0   fit      1   one to one
   Tab   next tab                 S   hide the sidebar
+  F     the finish page, or back to the rig
   N     pixels on/off            P   print the rig
   T     scheme: system, light, dark
   H     height view: the elevation field, with contours, instead of

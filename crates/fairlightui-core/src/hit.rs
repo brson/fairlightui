@@ -1,7 +1,7 @@
 //! Hit-testing against a display list's semantics entries.
 
-use crate::display::{DisplayList, SemanticEntry};
-use crate::geom::Point;
+use crate::display::{Cmd, DisplayList, SemanticEntry};
+use crate::geom::{Point, Rect};
 use crate::node::Id;
 
 /// What was found under a point.
@@ -40,6 +40,36 @@ pub fn hit_test_all(list: &DisplayList, p: Point) -> impl Iterator<Item = Hit<'_
             None
         }
     })
+}
+
+/// The topmost thing drawn under `p`, control or not, inside every clip
+/// around it.
+///
+/// For an editor picking what to change, which wants the surface that was
+/// painted there rather than the control that would take a click. Content
+/// in a scrolled region is found where it is at no scroll.
+pub fn drawn_at(list: &DisplayList, p: Point) -> Option<&Cmd> {
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut found = None;
+    for cmd in &list.cmds {
+        match cmd {
+            Cmd::PushClip(r) => {
+                let r = clips.last().map_or(*r, |c| c.intersect(r));
+                clips.push(r);
+            }
+            Cmd::PopClip => {
+                clips.pop();
+            }
+            _ => {
+                let Some(rect) = cmd.rect() else { continue };
+                let visible = clips.last().map_or(rect, |c| c.intersect(&rect));
+                if visible.contains(p) && cmd.finishes().any(|f| !f.albedo.is_invisible() || f.emission != crate::color::Color::BLACK) {
+                    found = Some(cmd);
+                }
+            }
+        }
+    }
+    found
 }
 
 #[cfg(test)]

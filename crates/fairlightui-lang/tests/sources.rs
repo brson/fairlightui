@@ -1,0 +1,152 @@
+//! Where a scene's finishes were written, and rewriting them in the file.
+
+use std::path::PathBuf;
+
+use fairlightui_core::color::Color;
+use fairlightui_core::display::Cmd;
+use fairlightui_core::material::MaterialId;
+use fairlightui_core::node::Key;
+use fairlightui_core::scene::Scene;
+use fairlightui_core::source::Sources;
+use fairlightui_core::text::FixedMetrics;
+use fairlightui_lang::{Document, Hosted};
+
+const DOC: &str = r#"defs colors {
+  let base = #1d1d1d
+  let alias = base
+}
+
+materials {
+  paint = { roughness = 1, metallic = 0, specular = 0.25 }
+}
+
+let rows = [[colors.alias, #335577]]
+
+scene {
+  size = (100px, 40px)
+  row {
+    pin = 0px
+    for line in rows {
+      for c in line {
+        stack { size = (20px, 20px); finish = { albedo = c, material = paint } }
+      }
+    }
+    stack { size = (20px, 20px); finish = theme.bg_panel }
+    stack { size = (20px, 20px); finish = { albedo = colors.base * 1.5 } }
+  }
+}
+"#;
+
+/// A directory of its own for each test, since they write to it.
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("fairlightui-sources-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn frame(hosted: &mut Hosted) -> Scene {
+    hosted.frame(0.0, &mut FixedMetrics::default())
+}
+
+/// The solid fills drawn, in order, with their keys.
+fn fills(scene: &Scene) -> Vec<(Key, Color)> {
+    scene
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { finish, key, .. } => Some((*key, finish.solid())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn sources(scene: &Scene) -> &Sources {
+    scene.sources.as_deref().expect("asked for")
+}
+
+#[test]
+fn a_colour_is_traced_through_names_to_its_literal() {
+    let path = dir("traced").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    assert!(frame(&mut hosted).sources.is_none(), "not unless asked");
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let fills = fills(&scene);
+    let s = sources(&scene);
+
+    // Through a `let`, a `defs`, a list and a loop.
+    let first = s.get(fills[0].0).expect("the first patch");
+    assert_eq!(&*first.element, "stack");
+    let albedo = first.albedo.as_ref().expect("a literal");
+    assert_eq!((&*albedo.text, albedo.line), ("#1d1d1d", 2));
+    assert_eq!(first.at.line, 18);
+
+    let second = s.get(fills[1].0).unwrap().albedo.as_ref().unwrap();
+    assert_eq!((&*second.text, second.line), ("#335577", 10));
+
+    // A theme role is written in the prelude.
+    let panel = s.get(fills[2].0).unwrap().albedo.as_ref().expect("the prelude's literal");
+    assert!(panel.file.ends_with("prelude.fui"), "{}", panel.file);
+    assert!(panel.text.starts_with('#'));
+
+    // Arithmetic made a colour no literal is.
+    assert_eq!(s.get(fills[3].0).unwrap().albedo, None);
+
+    // The material, and its numbers.
+    let m = s.material(material(&scene, fills[0].0)).expect("defined in the file");
+    assert_eq!(&*m.name, "paint");
+    let fields: Vec<(&str, f32, &str)> = m.fields.iter().map(|(n, v, site)| (&**n, *v, &*site.text)).collect();
+    assert_eq!(fields, [("roughness", 1.0, "1"), ("metallic", 0.0, "0"), ("specular", 0.25, "0.25")]);
+}
+
+#[test]
+fn a_rewrite_changes_the_file_and_what_is_drawn() {
+    let path = dir("rewrite").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let key = fills(&scene)[0].0;
+    let site = sources(&scene).get(key).unwrap().albedo.clone().unwrap();
+
+    hosted.rewrite(&site.edit("#808080")).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("let base = #808080"), "{text}");
+
+    let scene = frame(&mut hosted);
+    assert_eq!(sources(&scene).edits, 1);
+    let (k, c) = fills(&scene)[0];
+    assert_eq!(k, key, "the same node");
+    assert_eq!(c, Color::hex(0x808080));
+
+    // The same edit again finds the file moved, and writes nothing, but is
+    // counted all the same.
+    assert!(hosted.rewrite(&site.edit("#000000")).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(sources(&frame(&mut hosted)).edits, 2);
+
+    // A number of another length moves what follows it.
+    let m = sources(&scene).material(material(&scene, key)).unwrap().clone();
+    hosted.rewrite(&m.fields[0].2.edit("0.375")).unwrap();
+    let scene = frame(&mut hosted);
+    let id = material(&scene, key);
+    let m = sources(&scene).material(id).unwrap();
+    assert_eq!(m.fields[0].1, 0.375);
+    assert_eq!(&*m.fields[2].2.text, "0.25");
+    assert_eq!(scene.materials.get(id).roughness, 0.375);
+}
+
+/// The material of the fill drawn by `key`.
+fn material(scene: &Scene, key: Key) -> MaterialId {
+    scene
+        .display
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Rect { finish, key: k, .. } if *k == key => Some(finish.material),
+            _ => None,
+        })
+        .expect("a fill of that key")
+}

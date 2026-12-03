@@ -60,6 +60,17 @@ impl Tab {
     }
 }
 
+/// What the sidebar is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode {
+    /// The rig, its layers and its tabs.
+    #[default]
+    Rig,
+    /// The finish of a surface picked in the scene, changed where it is
+    /// written; see [`crate::picker`].
+    Finish,
+}
+
 /// Where the rig being drawn comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Source {
@@ -568,6 +579,15 @@ pub fn tint_id(i: usize) -> Id {
     Id::new("fl.tint").indexed(i)
 }
 
+/// The finish page's slider `i`, which the picker answers rather than the
+/// inspector.
+pub fn finish_id(i: usize) -> Id {
+    Id::new("fl.finish").indexed(i)
+}
+
+pub const MODE_RIG: Id = Id::new("fl.mode.rig");
+pub const MODE_FINISH: Id = Id::new("fl.mode.finish");
+
 pub const SOURCE_SCENE: Id = Id::new("fl.source.scene");
 pub const SOURCE_VIEWER: Id = Id::new("fl.source.viewer");
 pub const ALL_ON: Id = Id::new("fl.layers.on");
@@ -589,6 +609,7 @@ pub const SCHEME_NEXT: Id = Id::new("fl.scheme.next");
 
 /// The sidebar's state: everything the viewer knows that the scene does not.
 pub struct Inspector {
+    pub mode: Mode,
     pub tab: Tab,
     pub source: Source,
     /// The rig the sliders show. While [`Source::Scene`] it is overwritten
@@ -632,6 +653,7 @@ pub struct Inspector {
 impl Default for Inspector {
     fn default() -> Self {
         Inspector {
+            mode: Mode::default(),
             tab: Tab::default(),
             source: Source::default(),
             rig: Lighting::STUDIO,
@@ -786,6 +808,8 @@ impl Inspector {
             return None;
         }
         match id {
+            MODE_RIG => self.mode = Mode::Rig,
+            MODE_FINISH => self.mode = Mode::Finish,
             SOURCE_SCENE => self.source = Source::Scene,
             SOURCE_VIEWER => self.source = Source::Viewer,
             ALL_ON => self.layers = [true; LAYERS.len()],
@@ -979,7 +1003,7 @@ mod tests {
         let i = Inspector { ui, tab: Tab::Occlusion, ..Inspector::default() };
         let (w, h) = i.window((400, 200));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-        let (chrome, fit) = sidebar.scene(&i, Size::new(w as f32, h as f32), &mut FixedMetrics::default());
+        let (chrome, fit) = sidebar.scene(&i, &Default::default(), Size::new(w as f32, h as f32), &mut FixedMetrics::default());
         let chrome = chrome.display.fitted(fit);
         let mut out: Vec<f32> = chrome
             .cmds

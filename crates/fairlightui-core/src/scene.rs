@@ -15,6 +15,9 @@ use crate::display::DisplayList;
 use crate::geom::Size;
 use crate::lighting::Lighting;
 use crate::material::MaterialTable;
+use crate::source::Sources;
+
+use std::sync::Arc;
 
 /// Everything needed to render one frame.
 #[derive(Clone, Debug)]
@@ -24,11 +27,15 @@ pub struct Scene {
     pub lighting: Lighting,
     pub materials: MaterialTable,
     pub display: DisplayList,
+    /// Where its finishes were written, when the producer was asked and
+    /// knows; see [`crate::source`]. Not part of the wire format.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub sources: Option<Arc<Sources>>,
 }
 
 impl Scene {
     pub fn new(display: DisplayList, materials: MaterialTable, lighting: Lighting) -> Self {
-        Scene { lighting, materials, display }
+        Scene { lighting, materials, display, sources: None }
     }
 
     /// The size the scene was laid out at, in points: the size a host fits

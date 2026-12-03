@@ -3472,9 +3472,9 @@ scene { size = (10px, 10px); stack { w = 4px; h = 4px; finish = { albedo = model
     let mut doc = Document::parse_strict("t.fui", src).expect("loads");
     let linear = Value::Call(
         "linear".into(),
-        [Value::Num(90.0, fairlightui_lang::unit::Unit::Deg), Value::Colour(Color::hex(0x202020)), Value::Colour(Color::hex(0x404040))].into(),
+        [Value::Num(90.0, fairlightui_lang::unit::Unit::Deg), Value::colour(Color::hex(0x202020)), Value::colour(Color::hex(0x404040))].into(),
     );
-    doc.model.set("look", Value::Record([("albedo".to_string(), linear), ("emission".to_string(), Value::Colour(Color::hex(0)))].into()));
+    doc.model.set("look", Value::Record([("albedo".to_string(), linear), ("emission".to_string(), Value::colour(Color::hex(0)))].into()));
     assert!(doc.scene(0.0, &mut FixedMetrics::default()).is_ok());
     let wrong = completely("model { g: gradient = #808080 }\nscene { size = (10px, 10px) }");
     assert!(wrong.contains("linear(…)"), "{wrong}");

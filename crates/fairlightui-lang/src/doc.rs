@@ -17,6 +17,7 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
+use fairlightui_core::source::{MaterialSource, Picked, Site, SourceEdit, Sources};
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
 use fairlightui_core::ui::Action;
@@ -29,7 +30,7 @@ use crate::env::{Closed, Env, Inputs, Instance, Model, Read, Slot, Trace, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
-use crate::value::Value;
+use crate::value::{FinishLits, Lit, Value};
 
 /// What a control's id was bound to, so an intent can be applied.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +125,9 @@ struct Program {
     /// rather than value and there is nothing sensible for a frame to vary.
     /// Shared with every element's property bag, which reads names from it.
     materials: Rc<MaterialTable>,
+    /// Where each material in the table is defined: its module, and its
+    /// place in that module's `materials` block.
+    material_defs: Vec<(MaterialId, usize, usize)>,
 }
 
 impl Program {
@@ -176,6 +180,14 @@ struct Said {
     /// How long each list was when the tree was built, before what is
     /// decided over the whole of it.
     built: Cell<Option<Marks>>,
+    /// Whether to note what each element's `finish` was made from, into
+    /// `picked`. Only ever for a pass that reuses nothing, which builds
+    /// every element.
+    sources: Cell<bool>,
+    /// Each node an element with a `finish` built, the element's name,
+    /// where its `finish` is written and in which module, and the literals
+    /// it was made from.
+    picked: RefCell<Vec<(NodeId, &'static str, Lit, Option<Arc<FinishLits>>)>>,
 }
 
 /// Whether a document builds again what it built the frame before, and
@@ -317,6 +329,8 @@ impl Said {
             keeping: Cell::new(0),
             nothing_read: Rc::from([]),
             built: Cell::new(None),
+            sources: Cell::new(false),
+            picked: RefCell::default(),
         }
     }
 
@@ -399,6 +413,9 @@ pub struct Document {
     pub model: Model,
     /// How frames check what the last could have given them.
     reuse: Reuse,
+    /// Whether each frame says where its finishes were written; see
+    /// [`Document::set_sources`].
+    sources: bool,
     /// The last frame's elements, as the next asks after them.
     memo: RefCell<Memo>,
     /// How much of the last frame the one before could have given.
@@ -520,6 +537,7 @@ impl Document {
                 // from a prelude that must give every field.
                 prelude_rig: Default::default(),
                 materials: Rc::new(MaterialTable::new()),
+                material_defs: Vec::new(),
             },
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
@@ -532,6 +550,7 @@ impl Document {
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
             reuse: Reuse::default(),
+            sources: false,
             memo: RefCell::default(),
             reuse_stats: Cell::default(),
             builder: RefCell::new(Builder::new()),
@@ -748,10 +767,10 @@ impl Document {
         let prelude = self.prog.prelude;
         let order = std::iter::once(prelude).chain((0..self.prog.modules.len()).filter(|m| *m != prelude));
         let all: Vec<_> = order
-            .flat_map(|mi| self.prog.modules[mi].ast.materials.iter().map(move |x| (mi, x.clone())))
+            .flat_map(|mi| self.prog.modules[mi].ast.materials.iter().enumerate().map(move |(i, x)| (mi, i, x.clone())))
             .collect();
         let mut own: Vec<Vec<(String, MaterialId)>> = vec![Vec::new(); self.prog.modules.len()];
-        for (mi, (name, props, _)) in &all {
+        for (mi, entry, (name, props, _)) in &all {
             let mi = *mi;
             let mut m = Material {
                 name: Str::from(name.clone()),
@@ -826,6 +845,7 @@ impl Document {
                 }
                 false => materials.push(m),
             };
+            self.prog.material_defs.push((id, mi, *entry));
             own[mi].push((name.clone(), id));
         }
         // A component written inside a document is written after it, so the
@@ -1010,6 +1030,8 @@ impl Document {
         pass.said.current.set(pm);
         let empty = Model::new();
         let mut env = Env::new(Inputs { scheme, ..Inputs::at(&empty, 0.0) });
+        // The prelude's code, so a literal in it is said to be written there.
+        env.instance = Rc::new(Instance { module: pm, ..Instance::default() });
         env.set_materials(self.prog.materials.clone());
         let view = self.prog.view(pm, scheme);
 
@@ -1027,10 +1049,10 @@ impl Document {
                 let props = Props::bare("theme", p.value.span, self.prog.materials.clone());
                 let f = props.finish_value(&v, p.value.span, &p.name)?;
                 pass.drain(&props);
-                Ok(f)
+                Ok(Value::Finish(f, FinishLits::of(&v)))
             })()
             .map_err(|d: Diag| self.render(pm, &d))?;
-            theme.push((p.name.clone(), Value::Finish(f)));
+            theme.push((p.name.clone(), f));
             env.set_theme(Rc::new(theme.clone()));
         }
 
@@ -1040,11 +1062,11 @@ impl Document {
                 let props = Props::bare("palette", e.span, self.prog.materials.clone());
                 let f = props.finish_value(&v, e.span, name)?;
                 pass.drain(&props);
-                Ok(f)
+                Ok(Value::Finish(f, FinishLits::of(&v)))
             })()
             .map_err(|d: Diag| self.render(pm, &d))?;
-            palette.push((name.clone(), Value::Finish(f)));
-            env.push(name, Value::Finish(f));
+            palette.push((name.clone(), f.clone()));
+            env.push(name, f);
         }
 
         // Every field, so that no rig value comes from anywhere but a file.
@@ -1083,14 +1105,20 @@ impl Document {
             hover: pointer.0,
             pressed: &pointer.1,
         };
+        // Saying where every finish was written takes every element built.
+        let reuse = if self.sources { Reuse::Off } else { self.reuse };
         let kept = self.memo.borrow();
-        let last = (self.reuse != Reuse::Off).then_some(&*kept);
-        let (scene, said) = self.pass_after(self.reuse, last, |pass| self.try_scene(pass, inputs, metrics));
+        let last = (reuse != Reuse::Off).then_some(&*kept);
+        let (scene, said) = self.pass_after(reuse, last, |pass| {
+            pass.said.sources.set(self.sources);
+            self.try_scene(pass, inputs, metrics)
+        });
         drop(kept);
-        if self.reuse == Reuse::Verify && scene.is_ok() {
+        if reuse == Reuse::Verify && scene.is_ok() {
             self.verify_reuse(inputs, &said);
         }
-        if self.reuse != Reuse::Off {
+        let sources = self.sources.then(|| Arc::new(self.sources_of(&said)));
+        if reuse != Reuse::Off {
             let mut stats = said.stats.get();
             stats.nodes = self.builder.borrow().tree().len();
             self.reuse_stats.set(stats);
@@ -1111,11 +1139,76 @@ impl Document {
         *self.bindings.borrow_mut() = said.bindings.into_inner();
         *self.instances.borrow_mut() = said.instances.into_inner();
         self.unwritten.borrow_mut().extend(said.unwritten.into_inner());
-        let scene = scene.map_err(|d| self.render(0, &d))?;
+        let mut scene = scene.map_err(|d| self.render(0, &d))?;
+        scene.sources = sources;
         // A frame that repaired something did not draw what was written, so
         // under `--strict` it did not draw.
         self.refuse_repairs()?;
         Ok(scene)
+    }
+
+    /// Say from the next frame on where each finish was written, on the
+    /// scene, or stop: see [`fairlightui_core::source`].
+    ///
+    /// Every element of a frame that says is built, none kept from the
+    /// last, so it costs what [`Reuse::Off`] does.
+    pub fn set_sources(&mut self, on: bool) {
+        self.sources = on;
+        *self.memo.get_mut() = Memo::default();
+    }
+
+    /// What the pass `said` noted of each finish, by the key of the node
+    /// wearing it, and every material defined in a file.
+    fn sources_of(&self, said: &Said) -> Sources {
+        let builder = self.builder.borrow();
+        let tree = builder.tree();
+        let picked = said
+            .picked
+            .borrow()
+            .iter()
+            .filter(|(n, ..)| (n.0 as usize) < tree.len())
+            .filter_map(|(n, element, at, lits)| {
+                let key = tree.node(*n).key?;
+                let lit = |l: Option<Lit>| l.and_then(|l| self.site(l));
+                Some((
+                    key,
+                    Picked {
+                        element: Arc::from(*element),
+                        at: self.site(*at)?,
+                        albedo: lit(lits.as_ref().and_then(|l| l.albedo)),
+                        emission: lit(lits.as_ref().and_then(|l| l.emission)),
+                    },
+                ))
+            })
+            .collect();
+        let materials = self
+            .prog
+            .material_defs
+            .iter()
+            .filter_map(|&(id, mi, entry)| {
+                let (name, props, span) = &self.prog.modules[mi].ast.materials[entry];
+                let fields = props
+                    .iter()
+                    .filter_map(|p| match p.value.kind {
+                        ast::ExprKind::Num(v, _) => {
+                            Some((Arc::from(p.name.as_str()), v, self.site(Lit::at(mi, p.value.span))?))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let at = self.site(Lit::at(mi, *span))?;
+                Some((id, MaterialSource { name: Arc::from(name.as_str()), at, fields }))
+            })
+            .collect();
+        Sources { edits: 0, picked, materials }
+    }
+
+    /// Where `lit` is, in its module's file.
+    fn site(&self, lit: Lit) -> Option<Site> {
+        let m = self.prog.modules.get(lit.module as usize)?;
+        let text = m.src.get(lit.start as usize..lit.end as usize)?;
+        let line = m.src[..lit.start as usize].matches('\n').count() as u32 + 1;
+        Some(Site { file: Arc::from(m.path.as_str()), start: lit.start, end: lit.end, line, text: Arc::from(text) })
     }
 
     fn try_scene(
@@ -1202,6 +1295,13 @@ impl Document {
         pass.drain(&root_props);
 
         builder.build(root, |b| pass.items(&scene.body, b, &mut env));
+        if pass.said.sources.get()
+            && let Some(entry) = root_props.find(Prop::Finish)
+        {
+            let at = Lit::at(0, entry.span);
+            let n = builder.tree().root().expect("just built");
+            pass.said.picked.borrow_mut().push((n, "scene", at, FinishLits::of(&entry.value)));
+        }
         pass.said.built.set(Some(pass.said.marks()));
         Ok((env, lighting, viewport))
     }
@@ -1253,7 +1353,7 @@ impl Document {
     fn fields(&self, tree: &Tree, layout: &layout::Layout, list: &mut DisplayList, metrics: &mut dyn TextMeasure, env: &Env<'_>) {
         let focus = self.focus.borrow();
         let theme = |name: &str| match env.theme().iter().find(|(k, _)| k == name) {
-            Some((_, Value::Finish(f))) => *f,
+            Some((_, Value::Finish(f, _))) => *f,
             _ => panic!("the prelude's theme has `{name}`"),
         };
         for n in (0..tree.len() as u32).map(NodeId) {
@@ -1474,7 +1574,7 @@ impl<'p> Pass<'p> {
                 let props = Props::bare("theme", p.value.span, self.prog.materials.clone());
                 let f = props.finish_value(&v, p.value.span, &p.name)?;
                 self.drain(&props);
-                theme[at].1 = Value::Finish(f);
+                theme[at].1 = Value::Finish(f, FinishLits::of(&v));
                 env.set_theme(Rc::new(theme.clone()));
             }
         }
@@ -1496,7 +1596,7 @@ impl<'p> Pass<'p> {
             let props = Props::bare("palette", e.span, self.prog.materials.clone());
             let f = props.finish_value(&v, e.span, name)?;
             self.drain(&props);
-            env.push(name, Value::Finish(f));
+            env.push(name, Value::Finish(f, FinishLits::of(&v)));
         }
         // Props after the palette, so a default may name a finish, and before
         // the `let`s, which may build on them. What the caller gave is used
@@ -1511,7 +1611,7 @@ impl<'p> Pass<'p> {
                     let props = Props::bare("prop", e.span, self.prog.materials.clone());
                     let f = props.finish_value(&v, e.span, name)?;
                     self.drain(&props);
-                    Value::Finish(f)
+                    Value::Finish(f, FinishLits::of(&v))
                 }
                 false => v,
             };
@@ -2084,6 +2184,8 @@ impl<'p> Pass<'p> {
         let key = base.key;
 
         let instance = env.instance.prefix.clone();
+        let env_module = env.instance.module;
+        let ctor_name = props.element;
         let cell = RefCell::new(env);
         let mut kids = |b: &mut Builder| -> Result<(), Diag> {
             let mut env = cell.borrow_mut();
@@ -2100,6 +2202,12 @@ impl<'p> Pass<'p> {
             // now there is, and a binding for an id that never reached the
             // display list is a slot nothing can write.
             Ok(n) => {
+                if self.said.sources.get()
+                    && let Some(entry) = props.find(Prop::Finish)
+                {
+                    let at = Lit::at(env_module, entry.span);
+                    self.said.picked.borrow_mut().push((n, ctor_name, at, FinishLits::of(&entry.value)));
+                }
                 if let Some(span) = props.span_of(Prop::Carve) {
                     self.said.carving.borrow_mut().push((n, span, self.said.current.get()));
                 }
@@ -3018,6 +3126,11 @@ pub struct Hosted {
     /// next frame does once it knows where the new document keeps their
     /// slots.
     restart: bool,
+    /// Whether each frame says where its finishes were written, this
+    /// document and every one a reload replaces it with.
+    sources: bool,
+    /// How many edits [`Hosted::rewrite`] has been asked for.
+    edits: u64,
 }
 
 impl Hosted {
@@ -3033,7 +3146,36 @@ impl Hosted {
             restart: false,
             reported: None,
             notices: Vec::new(),
+            sources: false,
+            edits: 0,
         }
+    }
+
+    /// Say on each scene where its finishes were written, from the next
+    /// frame on, or stop; see [`Document::set_sources`].
+    pub fn set_sources(&mut self, on: bool) {
+        self.sources = on;
+        self.doc.set_sources(on);
+    }
+
+    /// Make `edit` in its file, and read the document again from what that
+    /// leaves, keeping the model as it was.
+    ///
+    /// Refused, with nothing written, when the file no longer holds what the
+    /// edit replaces. Counted in the [`Sources::edits`] of every later scene
+    /// whether it was made or refused, so an editor waiting for the scene
+    /// after its last edit is not left waiting for one that failed.
+    pub fn rewrite(&mut self, edit: &SourceEdit) -> Result<(), String> {
+        self.edits += 1;
+        let file = Path::new(&*edit.file);
+        let src = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let Some(now) = edit.apply(&src) else {
+            return Err(format!("{}: `{}` is no longer at {}..{}; not rewritten", file.display(), edit.was, edit.start, edit.end));
+        };
+        std::fs::write(file, now).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut doc = Document::open_with(self.doc.source.clone(), Path::new(&self.path()), self.doc.mode)?;
+        doc.model.carry(&self.doc.model);
+        self.reload(doc)
     }
 
     /// Put a controller behind every instance of the component in `file`.
@@ -3074,6 +3216,7 @@ impl Hosted {
     /// A reload is a new [`generation`](Hosted::generation).
     pub fn reload(&mut self, mut doc: Document) -> Result<(), String> {
         doc.set_scheme(self.doc.scheme())?;
+        doc.set_sources(self.sources);
         doc.set_window(self.doc.window());
         doc.set_inset(self.doc.inset());
         self.stamp = doc.stamp();
@@ -3223,7 +3366,10 @@ impl Hosted {
         }
         self.report(scene.as_ref().err().cloned());
         match scene {
-            Ok(s) => {
+            Ok(mut s) => {
+                if let Some(sources) = &mut s.sources {
+                    Arc::get_mut(sources).expect("made by this frame").edits = self.edits;
+                }
                 *self.error.borrow_mut() = None;
                 *self.last.borrow_mut() = Some(s.clone());
                 s
@@ -3447,7 +3593,7 @@ fn rig_value(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<Ri
         (schema::Want::Length, _) => no("a length"),
         // The key's colour is read for its chromaticity alone, which black
         // and negative light do not have.
-        (schema::Want::Colour, Value::Colour(c)) => match c.luminance() > 0.0 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0 {
+        (schema::Want::Colour, Value::Colour(c, _)) => match c.luminance() > 0.0 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0 {
             true => Ok(RigValue::Colour(*c)),
             false => Err(Diag::new(span, format!("`{name}` is the colour of a light, and this has none"))
                 .about("no light")

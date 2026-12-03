@@ -175,7 +175,7 @@ impl Props {
     /// the entry is a prelude that has lost a role the elements rely on.
     pub fn theme_finish(&self, name: &str) -> Result<Finish, Diag> {
         match self.theme.iter().find(|(k, _)| k == name) {
-            Some((_, Value::Finish(f))) => Ok(*f),
+            Some((_, Value::Finish(f, _))) => Ok(*f),
             _ => Err(Diag::new(
                 self.span,
                 format!("the theme has no `{name}`, which a `{}` with none given is drawn in", self.element),
@@ -227,7 +227,7 @@ impl Props {
         self.table.expect("a bag read by a builder is an element's").spec
     }
 
-    fn find(&self, name: Prop) -> Option<&Entry> {
+    pub(crate) fn find(&self, name: Prop) -> Option<&Entry> {
         if !self.has(name) {
             return None;
         }
@@ -844,9 +844,9 @@ impl Props {
     /// own: inside a `border` or `stroke` tuple.
     pub fn finish_value(&self, v: &Value, span: Span, name: &str) -> Result<Finish, Diag> {
         match v {
-            Value::Finish(f) => Ok(*f),
+            Value::Finish(f, _) => Ok(*f),
             Value::Record(fields) => self.finish_record(fields, span),
-            Value::Colour(_) => Err(Diag::new(
+            Value::Colour(..) => Err(Diag::new(
                 span,
                 format!("`{name}` takes a finish, and this is a bare colour"),
             )
@@ -960,8 +960,8 @@ impl Props {
 
     fn colour_value(&self, v: &Value, span: Span, field: &str) -> Result<Color, Diag> {
         match v {
-            Value::Colour(c) => Ok(*c),
-            Value::Finish(_) => Err(Diag::new(
+            Value::Colour(c, _) => Ok(*c),
+            Value::Finish(..) => Err(Diag::new(
                 span,
                 format!("`{field}` takes a colour, and this is a whole finish"),
             )
@@ -1572,7 +1572,7 @@ mod tests {
     }
 
     fn colour(hex: u32) -> Value {
-        Value::Colour(Color::hex(hex))
+        Value::colour(Color::hex(hex))
     }
 
     #[test]

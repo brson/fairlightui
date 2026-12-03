@@ -44,6 +44,7 @@ use fairlightui_core::edit::TextEdit;
 use fairlightui_core::interact::{Event, KeyPress};
 use fairlightui_core::motion::Animator;
 use fairlightui_core::node::{Edges, Id};
+use fairlightui_core::source::SourceEdit;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::{Action, Clipboard, LocalClipboard, Ui};
@@ -200,6 +201,23 @@ pub trait App {
     fn notices(&self) -> Vec<Notice> {
         Vec::new()
     }
+
+    /// Say on each scene from the next on where its finishes were written,
+    /// as [`Scene::sources`], or stop.
+    ///
+    /// For an editor that picks a surface and changes it in the file. The
+    /// default knows nothing of where its finishes come from, and says
+    /// nothing.
+    fn sources(&mut self, on: bool) {
+        let _ = on;
+    }
+
+    /// Make an edit a scene's [`Sources`](fairlightui_core::source::Sources)
+    /// described, and draw what it makes from the next scene on, or say
+    /// why not in the notices. The default has no file to edit.
+    fn rewrite(&mut self, edit: SourceEdit) {
+        let _ = edit;
+    }
 }
 
 /// So a host can hold whichever app it was given as `Box<dyn App>`.
@@ -250,6 +268,14 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn notices(&self) -> Vec<Notice> {
         (**self).notices()
+    }
+
+    fn sources(&mut self, on: bool) {
+        (**self).sources(on)
+    }
+
+    fn rewrite(&mut self, edit: SourceEdit) {
+        (**self).rewrite(edit)
     }
 }
 
