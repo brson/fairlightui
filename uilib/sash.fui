@@ -1,0 +1,38 @@
+// The edge of a panel, dragged across to make the panel wider or narrower.
+//
+//     use "../uilib/sash.fui" as lib_sash
+//     lib_sash { id = edge; slot = model.edge; travel = 300px; at = (0px, 0px); w = 6px; h = 100pct }
+//
+// The slot holds 0 to 1 over `travel` of drag, rising to the right as a
+// slider's does, so what it means is the caller's: a panel on the right of
+// its window, which widens as its left edge moves left, reads it the other
+// way round. The control is `hit`, the whole strip, with the resize cursor
+// over it; a hairline down its middle lights while it is under the pointer
+// or held. It fills the height its caller gives it.
+
+use "style.fui" as style
+
+props {
+  label = "WIDTH"
+  // How far a drag goes to sweep the slot from 0 to 1.
+  travel = 300px
+}
+
+model {
+  slot = 0.5
+}
+
+scene {
+  size = (6px, 200px)
+
+  row {
+    id = hit; bind = model.slot; role = slider; label = label
+    travel = horizontal(travel); cursor = resize_x
+    pin = 0px; justify = center
+
+    stack {
+      w = 1px
+      finish = if hovered or pressed { style.thumb } else { { albedo = theme.bg_inset.albedo } }
+    }
+  }
+}

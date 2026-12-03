@@ -602,6 +602,7 @@ scene {
 | `travel` | `vertical(d)` or `horizontal(d)`, `d` a `px` length, `own`, or `own` less a `px` length | not draggable |
 | `wheel` | a bare number: one notch, as a fraction of the range | `0`, ignores the wheel |
 | `strokable` | flag: a drag from it repeats it along its row or column | `false` |
+| `cursor` | `arrow`, `pointer`, `text`, `resize_x` or `resize_y`: the pointer over the control, and while it is held | `arrow` |
 | `value` | (`row`, `column`, `stack`) what an activation writes to `bind` | not a button |
 | `alt_value` | (`row`, `column`, `stack`) what a right click writes | ignores the right click |
 
@@ -1335,7 +1336,7 @@ it uses the components above it, and moving either out of the file is the
 braces' contents into a file and a `use` in its place.
 
 The library's controls -- `button`, `switch`, `knob`, `slider`,
-`stacked_slider`, `response_slider`, `meter`, `stereo_meter`, and the
+`stacked_slider`, `response_slider`, `meter`, `stereo_meter`, `sash`, and the
 furniture `panel`, `heading`, `cell` and `bar` -- are tabled, props and slots,
 in the [primer](fairlightui-language-primer.md).
 

@@ -293,6 +293,7 @@ and each leaf's own:
 | `travel` | `vertical(d)`, `horizontal(d)` | none: the pointer does not drag it |
 | `wheel` | a bare number | 0; one notch, as a fraction of the range |
 | `strokable` | flag | off; §6 |
+| `cursor` | `arrow`, `pointer`, `text`, `resize_x`, `resize_y` | `arrow`; what the pointer looks like over a control, and while it is held |
 | `id` | a name, or a name indexed | none; identity for gestures |
 | `bind` | a model place | none; the slot a control reads and writes |
 | `value`, `alt_value` | anything | what a click and a right click write |
@@ -1229,6 +1230,7 @@ draws and announces.
 | `knob.fui` | `label = "GAIN"`, `accent = theme.accent`, `diameter = 100px`, `range = 0 .. 1` | `slot = 0.5` | a dome with a pointer, a signed dB readout above, the label below; 200px of vertical travel; 1.28 times `diameter` wide |
 | `slider.fui` | `label = "ATK"`, `unit = ""`, `range = 0 .. 1`, `steps = 0` | `slot = 0.3` | label, track and readout in a row; fills its width, 18px tall |
 | `stacked_slider.fui` | `label = "LEVEL"`, `unit = ""`, `range = 0 .. 1` | `slot = 0.3` | name and readout on a line above the track, for a narrow column; 23px tall |
+| `sash.fui` | `label = "WIDTH"`, `travel = 300px` | `slot = 0.5` | a panel's edge: the slot rises to the right over `travel` of drag, with the resize cursor; a hairline lit while under the pointer or held; give it `w` and `h` |
 | `response_slider.fui` | none | `slot = 0.5` | a FAST-to-SLOW track with five detents, `dot[0]` to `dot[4]`; 40px tall |
 | `meter.fui` | `accent = theme.accent`, `level = 0.6`, `top_down = false`, `width = 24px` | none | a sunk track lit `level` of the way up, or down if `top_down`; as tall as its caller makes it |
 | `stereo_meter.fui` | `label = "IN"`, `accent = theme.accent`, `left = 0.6`, `right = 0.5`, `top_down = false`, `marks = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]` | none | two meters with each mark centred `at` of the way down between them, the label below |

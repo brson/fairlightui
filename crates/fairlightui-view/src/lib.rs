@@ -814,6 +814,23 @@ mod window {
         /// Where the scene was last drawn: its display list's units to the
         /// window's physical pixels, for picking.
         scene_fit: Fit,
+        /// The cursor last shown, so it is set only when it changes.
+        cursor_icon: winit::window::CursorIcon,
+        /// The smallest the window was last allowed to be.
+        min_window: Option<LogicalSize>,
+    }
+
+    /// The window system's shape for a control's cursor.
+    fn icon(c: fairlightui_core::semantics::Cursor) -> winit::window::CursorIcon {
+        use fairlightui_core::semantics::Cursor;
+        use winit::window::CursorIcon;
+        match c {
+            Cursor::Arrow => CursorIcon::Default,
+            Cursor::Pointer => CursorIcon::Pointer,
+            Cursor::Text => CursorIcon::Text,
+            Cursor::ResizeX => CursorIcon::EwResize,
+            Cursor::ResizeY => CursorIcon::NsResize,
+        }
     }
 
     /// The steps from the event loop starting to the first frame presented,
@@ -1348,7 +1365,28 @@ mod window {
         fn input(&mut self, kind: EventKind) -> bool {
             let before = self.chrome.pointer();
             let changed = self.route(kind);
+            self.show_cursor();
             changed || self.chrome.pointer() != before
+        }
+
+        /// Show the cursor of whatever the pointer was last routed to: a
+        /// control's own, or on the finish page a crosshair over the scene,
+        /// where a click picks.
+        fn show_cursor(&mut self) {
+            use fairlightui_core::semantics::Cursor;
+            let Some(state) = self.state.as_ref() else { return };
+            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.shown);
+            let icon = match self.over {
+                Target::Scene if picking => winit::window::CursorIcon::Crosshair,
+                Target::Scene => icon(self.front.scene().map_or(Cursor::Arrow, |s| self.front.pane.ui.cursor(&s.display))),
+                Target::Chrome => {
+                    icon(self.sidebar.as_ref().and_then(|s| s.last()).map_or(Cursor::Arrow, |(c, _)| self.chrome.ui.cursor(&c.display)))
+                }
+            };
+            if self.cursor_icon != icon {
+                self.cursor_icon = icon;
+                state.window.set_cursor(icon);
+            }
         }
 
         /// Route one input event, returning whether an intent came of it or
@@ -1826,6 +1864,14 @@ mod window {
                     let built_lighting = self.front.scene().expect("waited for before the window opened").lighting;
                     let natural = natural(&self.front);
                     if let Some(insp) = self.inspector.as_mut() {
+                        // A wider sidebar needs a wider window to leave a
+                        // canvas beside it.
+                        let min = insp.min_window();
+                        if self.min_window != Some(min) {
+                            self.min_window = Some(min);
+                            let (w, h) = min.whole();
+                            state.window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(w, h)));
+                        }
                         insp.unit = unit;
                         insp.observe(built_lighting);
                         // Idempotent, and every frame: a zoom-out or a resize
@@ -2000,6 +2046,8 @@ mod window {
             picker: Default::default(),
             sources: false,
             scene_fit: Fit::IDENTITY,
+            cursor_icon: winit::window::CursorIcon::Default,
+            min_window: None,
         };
         event_loop.run_app(&mut host).expect("run");
     }

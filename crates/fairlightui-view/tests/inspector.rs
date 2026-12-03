@@ -483,3 +483,88 @@ fn the_sidebar_is_built_again_when_what_it_shows_changes() {
     let panned = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut metrics)).display.snapshot();
     assert_eq!(before, panned, "the sidebar does not show the pan");
 }
+
+/// Drag the control labelled `label` by `steps`, rebuilding the sidebar
+/// before each event as the host does, so a sidebar that changes size under
+/// the drag is placed where it now is.
+fn drag_by(insp: &mut Inspector, label: &str, size: LogicalSize, unit: ScaleFactor, steps: &[f32]) {
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, unit, &mut bundled::shaper());
+    let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label)).expect("drawn");
+    let at = fit.point(e.rect.center());
+    let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
+    let mut ui = Ui::new();
+    let events = std::iter::once(Event::down(at, 0.0))
+        .chain(steps.iter().map(|dx| Event::moved(at.offset(*dx, 0.0), 0.1)))
+        .chain(std::iter::once(Event::up(at.offset(*steps.last().unwrap_or(&0.0), 0.0), 0.2)));
+    for ev in events {
+        let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, unit, &mut bundled::shaper());
+        ui.set_fit(fit);
+        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)) {
+            let canvas = insp.canvas(size);
+            assert!(insp.apply(action, natural, canvas).is_none());
+        }
+    }
+}
+
+#[test]
+fn dragging_the_left_edge_resizes_the_sidebar_by_as_much_as_the_pointer_moved() {
+    // The edge moves with the pointer, so the drag is measured in the window
+    // and not in the sidebar's own pixels, which move under it. On a 1.5x
+    // display, so the device pixels the pointer moves in are not logical
+    // ones.
+    let unit = ScaleFactor(1.5);
+    let size = LogicalSize::new(W as f32, H as f32);
+    let mut insp = Inspector::default();
+    let narrowest = insp.sidebar_w();
+    drag_by(&mut insp, "WIDTH", size, unit, &[-30.0, -90.0, -150.0]);
+    let wider = insp.sidebar_w();
+    assert!((wider - (narrowest + 100.0)).abs() < 0.5, "150 device pixels left made {narrowest} {wider}");
+
+    // Back the other way, and past the narrowest, which holds.
+    drag_by(&mut insp, "WIDTH", size, unit, &[60.0, 600.0]);
+    assert!((insp.sidebar_w() - narrowest).abs() < 0.01, "{}", insp.sidebar_w());
+
+    // And past the widest.
+    drag_by(&mut insp, "WIDTH", size, unit, &[-3000.0]);
+    assert_eq!(insp.width, Inspector::widths().1);
+}
+
+#[test]
+fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
+    let size = LogicalSize::new(1600.0, H as f32);
+    let narrow = Inspector::default();
+    let wide = Inspector { width: Inspector::widths().0 * 1.5, ..Inspector::default() };
+    let right_of = |insp: &Inspector, label: &str| {
+        let chrome = chrome(insp, size);
+        let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label)).expect("drawn");
+        (e.rect.x, e.rect.max_x())
+    };
+    for insp in [&narrow, &wide] {
+        let chrome = chrome(insp, size);
+        let left = size.w - insp.sidebar_w();
+        for c in &chrome.display.cmds {
+            let Some(r) = c.rect() else { continue };
+            assert!(r.x >= left - 0.01 && r.max_x() <= size.w + 0.01, "{r:?} outside a sidebar from {left}");
+        }
+    }
+    // A switch that grows spans more of it.
+    let (a, b) = (right_of(&narrow, "RESET RIG"), right_of(&wide, "RESET RIG"));
+    assert!(b.1 - b.0 > (a.1 - a.0) * 1.3, "{a:?} then {b:?}");
+
+    // The edge is a strip down the whole left of it, however wide it is: in
+    // the sidebar's own pixels, which its semantics stay in.
+    for insp in [&narrow, &wide] {
+        let chrome = chrome(insp, size);
+        let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some("WIDTH")).expect("drawn");
+        let tall = size.h / fairlightui_view::sidebar::SCALE;
+        assert!(e.rect.x.abs() < 0.01 && e.rect.w < 10.0, "{:?}", e.rect);
+        assert!(e.rect.y.abs() < 0.01 && (e.rect.h - tall).abs() < 0.01, "{:?} in {tall}", e.rect);
+    }
+}
+
+#[test]
+fn the_sidebar_document_says_nothing_is_wrong_with_it() {
+    let said = fairlightui_view::document::check(&fairlightui_view::sidebar::path(), fairlightui_lang::Mode::Complete);
+    assert!(said.is_empty(), "{}", said.concat());
+}

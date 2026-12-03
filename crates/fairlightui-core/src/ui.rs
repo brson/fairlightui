@@ -64,6 +64,8 @@ use rustc_hash::FxHashMap;
 use crate::display::{DisplayList, ScrollRegion, SemanticEntry};
 use crate::edit::TextEdit;
 use crate::fit::Fit;
+use crate::window::DevicePoint;
+use crate::semantics::Cursor;
 use crate::geom::{Point, Rect};
 use crate::hit::{hit_test, hit_test_all};
 use crate::interact::{Button, Click, Event, EventKind, Interaction, KeyName, KeyPress, Modifiers, PIXELS_PER_NOTCH, Phase, Pointer};
@@ -177,8 +179,14 @@ impl Sweep {
 #[derive(Clone, Copy, Debug)]
 struct Grab {
     id: Id,
-    /// Where the press landed, in display-list space.
-    start: Point,
+    /// Where the press landed, in the window's device pixels.
+    ///
+    /// Not the display list's: a control whose document moves while it is
+    /// dragged -- the edge of a panel being resized, which moves with the
+    /// pointer -- would see the pointer stand still in its own pixels, and
+    /// never move. The drag is measured in the window and brought into the
+    /// scene's pixels by the fit's scale as it is now.
+    start: DevicePoint,
     /// The control's value when the press landed. A drag is relative to this,
     /// so grabbing a control never makes it jump to the cursor.
     origin: f32,
@@ -301,6 +309,9 @@ impl Gesture {
 /// Routes events to controls and emits intents.
 pub struct Ui {
     fit: Fit,
+    /// Where the event being routed is, in the window's device pixels,
+    /// before the fit took it into the scene's.
+    device: DevicePoint,
     hover: Option<Id>,
     /// The gesture of the pointer the last event was from, which is where
     /// each event's is put while it is routed.
@@ -361,6 +372,7 @@ impl Default for Ui {
     fn default() -> Self {
         Ui {
             fit: Fit::default(),
+            device: DevicePoint::ZERO,
             hover: None,
             g: Gesture::new(),
             pointer: Pointer::MOUSE,
@@ -393,6 +405,17 @@ impl Ui {
 
     pub fn hover(&self) -> Option<Id> {
         self.hover
+    }
+
+    /// What the pointer should look like over `list`, as this router last
+    /// routed: the cursor of the control it holds, wherever the pointer has
+    /// gone, or else of the one under it.
+    ///
+    /// A drag that leaves a panel's edge keeps the resize arrows, as it
+    /// keeps the edge.
+    pub fn cursor(&self, list: &DisplayList) -> Cursor {
+        let Some(id) = self.g.grab.map(|g| g.id).or(self.hover) else { return Cursor::Arrow };
+        list.semantics.iter().rev().find(|e| e.id == Some(id)).map_or(Cursor::Arrow, |e| e.semantics.cursor)
     }
 
     /// A control being dragged, if any is: the last pointer's, or else
@@ -630,6 +653,7 @@ impl Ui {
     /// Feed one event, in the window's **device** pixels, and get what the user
     /// asked for.
     pub fn event(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+        self.device = ev.pos;
         let ev = ev.at(self.fit.unpoint(ev.pos));
         self.advance(ev.time);
         self.switch_to(ev.pointer);
@@ -719,7 +743,7 @@ impl Ui {
                 debug_assert!(false, "{:?} declares SET_VALUE with no value", sem.role);
                 return out;
             };
-            self.g.grab = Some(Grab { id: hit.id, start: ev.pos, origin: value.normalized, sweep });
+            self.g.grab = Some(Grab { id: hit.id, start: self.device, origin: value.normalized, sweep });
             self.g.press = Some(hit.id);
             // Begin only. The value has not changed yet, and a press that
             // never moves should not write one.
@@ -790,8 +814,8 @@ impl Ui {
             return self.stroke_to(ev.pos, list);
         }
         if let Some(g) = self.g.grab {
-            let dx = ev.pos.x - g.start.x;
-            let dy = ev.pos.y - g.start.y;
+            let (dx, dy) = self.device.since(g.start);
+            let (dx, dy) = (dx / self.fit.scale, dy / self.fit.scale);
             // Measured from the press, not the previous event, so the drag is
             // idempotent under dropped moves.
             let v = (g.origin + g.sweep.apply(dx, dy, ev.mods)).clamp(0.0, 1.0);
@@ -1284,6 +1308,51 @@ mod tests {
             value_of(&o)
         };
         assert_eq!(with_all, with_one);
+    }
+
+    #[test]
+    fn a_control_that_moves_with_the_pointer_is_still_dragged_by_it() {
+        // A panel's edge being resized: each step of the drag moves the
+        // document under the pointer by as much as the pointer moved, so in
+        // the document's own pixels the pointer stands still. Measured in
+        // the window, the drag is what the hand did.
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
+        ui.set_fit(Fit { scale: 1.0, dx: 0.0, dy: -20.0 });
+        let out = ui.event(Event::moved(DevicePoint::new(40.0, 20.0), 0.1), &l);
+        assert_eq!(value_of(&out), Some(0.6));
+
+        // And at a scale, a window pixel is that much less of the scene.
+        let mut ui = Ui::new();
+        ui.set_fit(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
+        ui.event(Event::down(DevicePoint::new(80.0, 80.0), 0.0), &l);
+        let out = ui.event(Event::moved(DevicePoint::new(80.0, 40.0), 0.1), &l);
+        assert_eq!(value_of(&out), Some(0.6));
+    }
+
+    #[test]
+    fn the_cursor_is_the_held_controls_wherever_the_pointer_goes() {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            let mut sem = Semantics::new(Role::Slider).value(0.5, "0.5");
+            sem.actions = Actions::ADJUSTABLE;
+            sem.control = Control::SLIDER;
+            sem.cursor = Cursor::ResizeX;
+            b.leaf(Node::new(Style::stack().at(0.0, 0.0).size(10.0, 100.0)).semantics(sem).id(KNOB));
+        });
+        let l = display::flatten(tree, &layout::solve(tree, Size::new(200.0, 100.0), &mut FixedMetrics::default()));
+        let mut ui = Ui::new();
+        ui.event(Event::moved(DevicePoint::new(100.0, 50.0), 0.0), &l);
+        assert_eq!(ui.cursor(&l), Cursor::Arrow);
+        ui.event(Event::moved(DevicePoint::new(5.0, 50.0), 0.1), &l);
+        assert_eq!(ui.cursor(&l), Cursor::ResizeX);
+        ui.event(Event::down(DevicePoint::new(5.0, 50.0), 0.2), &l);
+        ui.event(Event::moved(DevicePoint::new(150.0, 50.0), 0.3), &l);
+        assert_eq!(ui.cursor(&l), Cursor::ResizeX, "the drag left it and still holds it");
+        ui.event(Event::up(DevicePoint::new(150.0, 50.0), 0.4), &l);
+        ui.event(Event::moved(DevicePoint::new(151.0, 50.0), 0.5), &l);
+        assert_eq!(ui.cursor(&l), Cursor::Arrow);
     }
 
     #[test]

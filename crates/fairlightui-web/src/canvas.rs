@@ -96,6 +96,7 @@ pub async fn start<A: App + 'static>(
         window: window.clone(),
         start: Instant::now(),
         cursor: Cell::new(DevicePoint::ZERO),
+        cursor_css: Cell::new("default"),
         mods: Cell::new(Modifiers::default()),
         raf: Cell::new(None),
         timer: Cell::new(None),
@@ -210,6 +211,8 @@ struct Host<A: App> {
     start: Instant,
     /// Where the pointer is, in the canvas's physical pixels.
     cursor: Cell<DevicePoint>,
+    /// The CSS cursor last set on the canvas.
+    cursor_css: Cell<&'static str>,
     mods: Cell<Modifiers>,
     /// The animation frame asked for and not yet drawn.
     raf: Cell<Option<i32>>,
@@ -297,10 +300,30 @@ impl<A: App + 'static> Host<A> {
     fn input(&self, kind: EventKind) -> bool {
         let event = Event { kind, pos: self.cursor.get(), mods: self.mods.get(), time: self.elapsed(), pointer: Pointer::MOUSE };
         let changed = self.editor.borrow_mut().input(event);
+        self.show_cursor();
         if changed {
             self.redraw_at(Instant::now());
         }
         changed
+    }
+
+    /// Show the cursor of the control the pointer was last routed to, as
+    /// the canvas's CSS `cursor`.
+    fn show_cursor(&self) {
+        use fairlightui_core::semantics::Cursor;
+        let editor = self.editor.borrow();
+        let cursor = editor.scene().map_or(Cursor::Arrow, |s| editor.pane.ui.cursor(&s.display));
+        let css = match cursor {
+            Cursor::Arrow => "default",
+            Cursor::Pointer => "pointer",
+            Cursor::Text => "text",
+            Cursor::ResizeX => "ew-resize",
+            Cursor::ResizeY => "ns-resize",
+        };
+        if self.cursor_css.get() != css {
+            self.cursor_css.set(css);
+            self.canvas.style().set_property("cursor", css).expect("style");
+        }
     }
 
     /// Take the position and modifiers from a mouse event, in the canvas's

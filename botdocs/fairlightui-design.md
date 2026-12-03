@@ -1032,7 +1032,7 @@ which is the point: the language is a front end, not a second toolkit.
 - **No controls in Rust, and none built into the language.** A knob, a slider,
   a meter, a button are components in `uilib/` (`button`, `switch`, `knob`,
   `slider`, `stacked_slider`, `response_slider`, `meter`, `stereo_meter`,
-  `panel`, `heading`, `cell`, `bar`), pulled in with `use "…" as alias`. The
+  `sash`, `panel`, `heading`, `cell`, `bar`), pulled in with `use "…" as alias`. The
   language has only drawing primitives. A control written twice, once in Rust
   and once as a component, had two looks to keep in step, only one of which
   could be edited without a compile; the Rust widgets crate was deleted.

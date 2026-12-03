@@ -595,6 +595,12 @@ pub fn finish_id(i: usize) -> Id {
     Id::new("fl.finish").indexed(i)
 }
 
+/// The sidebar's left edge, dragged to resize it.
+pub const EDGE: Id = Id::new("fl.edge");
+
+/// How much wider than its narrowest the sidebar can be dragged.
+pub const WIDEST: f32 = 2.5;
+
 pub const MODE_RIG: Id = Id::new("fl.mode.rig");
 pub const MODE_FINISH: Id = Id::new("fl.mode.finish");
 
@@ -652,6 +658,9 @@ pub struct Inspector {
     pub unit: ScaleFactor,
     /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
     pub shown: bool,
+    /// How wide the sidebar is, in `inspector.fui`'s units: from its
+    /// designed width, which is the narrowest, to [`WIDEST`] times that.
+    pub width: f32,
     /// How much bigger than its designed size the sidebar is drawn. See
     /// [`DEFAULT_UI_SCALE`].
     pub ui: f32,
@@ -674,6 +683,7 @@ impl Default for Inspector {
             pixels: false,
             unit: ScaleFactor::ONE,
             shown: true,
+            width: sidebar::design().w,
             ui: DEFAULT_UI_SCALE,
             scheme: None,
         }
@@ -710,7 +720,21 @@ impl Inspector {
 
     /// Logical pixels of sidebar, which is none when it is hidden.
     pub fn sidebar_w(&self) -> f32 {
-        if self.shown { sidebar::design().w * self.sidebar_scale() } else { 0.0 }
+        if self.shown { self.width * self.sidebar_scale() } else { 0.0 }
+    }
+
+    /// The narrowest and widest the sidebar is, in `inspector.fui`'s units.
+    pub fn widths() -> (f32, f32) {
+        let narrowest = sidebar::design().w;
+        (narrowest, narrowest * WIDEST)
+    }
+
+    /// Where the left edge's sash is for a sidebar `width` wide, 0 to 1: 0
+    /// at the widest and 1 at the narrowest, so dragging it right narrows
+    /// the sidebar.
+    pub fn edge(width: f32) -> f32 {
+        let (lo, hi) = Inspector::widths();
+        ((hi - width) / (hi - lo)).clamp(0.0, 1.0)
     }
 
     /// The shortest window the sidebar's contents fit in, so it cannot be
@@ -781,6 +805,10 @@ impl Inspector {
                 if let Some(i) = (0..TINT.len()).find(|i| tint_id(*i) == id) {
                     self.source = Source::Viewer;
                     self.set_tint(i, normalized);
+                }
+                if id == EDGE {
+                    let (lo, hi) = Inspector::widths();
+                    self.width = hi - normalized.clamp(0.0, 1.0) * (hi - lo);
                 }
             }
             _ => {}

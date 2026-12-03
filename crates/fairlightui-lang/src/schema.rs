@@ -73,6 +73,7 @@ props! {
     Clearcoat = "clearcoat",
     ClearcoatRoughness = "clearcoat_roughness",
     Clip = "clip",
+    Cursor = "cursor",
     Content = "content",
     D = "d",
     Data = "data",
@@ -359,6 +360,9 @@ pub const APPEARS: &[&str] = &["none", "fade", "rise", "grow"];
 /// What a `text` does with what does not fit: cut it at the box, or end the
 /// last line that fits with an ellipsis.
 pub const OVERFLOWS: &[&str] = &["clip", "elide"];
+/// What the pointer looks like over a control: see
+/// `fairlightui_core::semantics::Cursor`.
+pub const CURSORS: &[&str] = &["arrow", "pointer", "text", "resize_x", "resize_y"];
 pub const ROLES: &[&str] = &[
     "none",
     "group",
@@ -423,6 +427,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Travel, Want::Travel, Default_::None),
     prop(Prop::Wheel, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::Strokable, Want::Bool, Default_::Bool(false)),
+    prop(Prop::Cursor, Want::OneOf(CURSORS), Default_::Name("arrow")),
     prop(Prop::Id, Want::Ident, Default_::None),
     prop(Prop::Bind, Want::Slot, Default_::None),
 ];
@@ -665,6 +670,7 @@ pub const SCENE: ElementSpec = ElementSpec {
         Prop::Travel,
         Prop::Wheel,
         Prop::Strokable,
+        Prop::Cursor,
         Prop::Id,
         Prop::Bind,
         Prop::Seed,
@@ -1199,9 +1205,11 @@ mod tests {
         // went with the widget elements, which are components now. `field`
         // brought fifteen: `text`'s, `live`, which is how it writes, and a
         // `radius` and a `profile` on a field the harness does not paint.
+        // Seven are `cursor`, which is what the pointer looks like and not
+        // what is drawn.
         assert_eq!(
             blind.len(),
-            82,
+            89,
             "the harness's blind spots moved:\n{blind:#?}"
         );
         assert!(checked >= 20, "only {checked} defaults were really exercised");

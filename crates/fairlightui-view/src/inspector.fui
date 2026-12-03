@@ -19,6 +19,7 @@
 use "../../../uilib/panel.fui" as lib_panel
 use "../../../uilib/switch.fui" as lib_switch
 use "../../../uilib/stacked_slider.fui" as lib_stacked_slider
+use "../../../uilib/sash.fui" as lib_sash
 
 // All written by the host. What is here is only what it is before the first
 // frame, which is also what opening this file on its own shows.
@@ -26,6 +27,13 @@ model {
   // The window's height, in this file's units. The sidebar is never shorter
   // than its contents, so a short window clips the page instead.
   h = 0
+  // The sidebar's width, in this file's units: what the host keeps, and
+  // never narrower than `min_w`.
+  w = 0
+  // The left edge, as the sash holds it: 0 at the widest and 1 at the
+  // narrowest, over `edge_travel`, which is the difference.
+  edge = 1
+  edge_travel = 336
   // 0 for the rig, 1 for the finish page.
   mode = 0
   // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
@@ -87,9 +95,11 @@ let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
 let page_h = 5 * slider_h + 4 * gap + 2 * inner
 let footer_h = 4 * row + 3 * tight
 let min_h = 2 * pad + 2 * row + tabs_h + footer_h + page_h + 4 * gap
+// The narrowest it is, which is what it opens at.
+let min_w = 224px
 
 scene {
-  size = (224px, max(model.h * 1px, min_h))
+  size = (max(model.w * 1px, min_w), max(model.h * 1px, min_h))
 
   stack {
     pin = 0px; finish = theme.bg_backdrop
@@ -313,7 +323,7 @@ scene {
           stack { grow = 1 }
           lib_switch { id = zoom_out; w = row; h = row; slot = model.act; value = "zoom_out"; active = false; label = "-" }
           text {
-            content = model.zoom; w = 224px * 0.22; size = label * 1.1; weight = 700
+            content = model.zoom; w = min_w * 0.22; size = label * 1.1; weight = 700
             align = center; valign = center
             finish = { albedo = theme.text_label.albedo }
           }
@@ -336,6 +346,13 @@ scene {
           lib_switch { id = print; grow = 1; h = row; slot = model.act; value = "print"; active = false; label = "PRINT RIG" }
         }
       }
+    }
+
+    // The left edge, dragged to make the sidebar wider or narrower. Last,
+    // so it is over the column's edge rather than under it.
+    lib_sash {
+      id = edge; slot = model.edge; travel = model.edge_travel * 1px; label = "WIDTH"
+      at = (0px, 0px); w = 5px; h = 100pct
     }
   }
 }

@@ -308,6 +308,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
         control.wheel = 1.0 / (n - 1) as f32;
     }
     sem.control = control;
+    sem.cursor = p.cursor(Prop::Cursor);
     // Interactivity follows from bindability: a control with no `bind`
     // declares no SET_VALUE, so the router will not grab it. One with a
     // `bind` and no `id` would declare it and could still not be held.

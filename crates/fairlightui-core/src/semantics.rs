@@ -205,6 +205,30 @@ pub struct Semantics {
     pub control: Control,
     /// What a text field holds, for one that is typed into.
     pub field: Option<TextField>,
+    /// What the pointer looks like over it, and while it is held.
+    pub cursor: Cursor,
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// What the pointer looks like: the shapes every window system has.
+///
+/// A promise about what a press will do, so a control says it rather than
+/// the host guessing from its role: a panel's edge is no different from a
+/// slider to the router, and only the cursor says it resizes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Cursor {
+    /// The arrow.
+    #[default]
+    Arrow,
+    /// The hand: a press activates something.
+    Pointer,
+    /// The I-beam: text to type into or select.
+    Text,
+    /// Left and right: dragging resizes across.
+    ResizeX,
+    /// Up and down: dragging resizes along.
+    ResizeY,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -253,6 +277,7 @@ impl Semantics {
         actions: Actions::NONE,
         control: Control::NONE,
         field: None,
+        cursor: Cursor::Arrow,
     };
 
     pub fn new(role: Role) -> Self {

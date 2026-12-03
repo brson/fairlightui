@@ -82,6 +82,7 @@ struct Shown {
     scheme: Scheme,
     shown: bool,
     ui: f32,
+    width: f32,
     mode: Mode,
     finish: picker::View,
     tab: Tab,
@@ -157,6 +158,10 @@ impl Sidebar {
     fn write(&mut self, s: &Shown) {
         let m = &mut self.doc.model;
         m.set("h", Value::num(s.window.h / (SCALE * s.ui)));
+        m.set("w", Value::num(s.width));
+        let (lo, hi) = Inspector::widths();
+        m.set("edge", Value::num(Inspector::edge(s.width)));
+        m.set("edge_travel", Value::num(hi - lo));
         m.set("mode", Value::num(if s.mode == Mode::Finish { 1.0 } else { 0.0 }));
         let f = &s.finish;
         let text = |t: &str| Value::Str(Str::from(t.to_string()));
@@ -237,6 +242,7 @@ impl Sidebar {
             scheme: self.doc.scheme(),
             shown: insp.shown,
             ui: insp.ui,
+            width: insp.width,
             mode: insp.mode,
             finish: finish.clone(),
             tab: insp.tab,
@@ -298,6 +304,7 @@ impl Sidebar {
                 ("vals", Some(i)) if i < PARAMS.len() => Some(Action::SetValue { id: param_id(i), normalized }),
                 ("vals", Some(i)) => Some(Action::SetValue { id: tint_id(i - PARAMS.len()), normalized }),
                 ("f_vals", Some(i)) => Some(Action::SetValue { id: finish_id(i), normalized }),
+                ("edge", _) => Some(Action::SetValue { id: inspector::EDGE, normalized }),
                 _ => None,
             };
         }

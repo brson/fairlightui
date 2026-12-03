@@ -39,6 +39,7 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
 
   -/=   zoom out/in one step     0   fit      1   one to one
   Tab   next tab                 S   hide the sidebar
+  drag the sidebar's left edge to widen or narrow it
   F     the finish page, or back to the rig
   N     pixels on/off            P   print the rig
   T     scheme: system, light, dark

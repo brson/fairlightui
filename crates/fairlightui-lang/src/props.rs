@@ -17,7 +17,7 @@ use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
 use fairlightui_core::motion::{Appear, Motion, Spring};
 use fairlightui_core::relief::{Axis, Carve, Edge, MAX_CARVES, Measure, Profile};
-use fairlightui_core::semantics::{Control, Extent, Role, Travel};
+use fairlightui_core::semantics::{Control, Cursor, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
 
 use crate::diag::{Diag, Span};
@@ -1286,6 +1286,17 @@ impl Props {
             "round" => LineCap::Round,
             "square" => LineCap::Square,
             other => unreachable!("`{other}` passed `Want::OneOf(CAPS)`"),
+        }
+    }
+
+    pub fn cursor(&self, name: Prop) -> Cursor {
+        match self.setting(name) {
+            "arrow" => Cursor::Arrow,
+            "pointer" => Cursor::Pointer,
+            "text" => Cursor::Text,
+            "resize_x" => Cursor::ResizeX,
+            "resize_y" => Cursor::ResizeY,
+            other => unreachable!("`{other}` passed `Want::OneOf(CURSORS)`"),
         }
     }
 

@@ -1035,7 +1035,9 @@ their own, so any scene can be asked what each contributes; NORMALIZE; the
 SCHEME; and the zoom. RIG SCENE shows the document's own rig; touching a
 slider switches to RIG VIEWER. **PRINT RIG** writes what you dialled in as a
 `lighting` block, ready to paste. The sidebar is lit by a rig of its own, so
-it stays legible with the scene's switched off.
+it stays legible with the scene's switched off. Its left edge drags to make
+it wider, up to two and a half times as wide as it opens; its controls take
+the room, and the window will not shrink past a canvas beside it.
 
 **The finish page** (FINISH at the top of the sidebar, or `F`) edits a
 document's colours and materials in place. Click a surface on the canvas,
