@@ -9,7 +9,7 @@
 //! That chain is where an interaction layer actually breaks. Every link is a
 //! separate file, and nothing in a unit test crosses them.
 
-use fairlightui_core::geom::Point;
+use fairlightui_core::window::DevicePoint;
 use fairlightui_core::interact::{Event, Modifiers};
 use fairlightui_core::semantics::KNOB_TRAVEL;
 use fairlightui_core::ui::{Action, Ui, FINE_RATIO};
@@ -47,7 +47,9 @@ fn slot(doc: &Document, name: &str) -> f32 {
 
 /// Where the knob sits in the compressor, found rather than hardcoded so this does
 /// not quietly stop testing the knob when the layout moves.
-fn centre_of(id: Id, m: &Document) -> Point {
+/// Where `id` is drawn, in the window's pixels, which with no fit are the
+/// scene's.
+fn centre_of(id: Id, m: &Document) -> DevicePoint {
     let scene = frame(m, 0.0);
     let e = scene
         .display
@@ -55,7 +57,7 @@ fn centre_of(id: Id, m: &Document) -> Point {
         .iter()
         .find(|e| e.id == Some(id))
         .unwrap_or_else(|| panic!("{id:?} is not in the compressor"));
-    Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+    DevicePoint::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
 }
 
 /// Run a gesture against a live model, rebuilding the scene each event as the
@@ -80,7 +82,7 @@ fn dragging_the_knob_changes_the_model_and_the_next_frame() {
     let p = centre_of(input(), &m);
     let before = slot(&m, "input");
 
-    let up = Point::new(p.x, p.y - KNOB_TRAVEL / 10.0);
+    let up = DevicePoint::new(p.x, p.y - KNOB_TRAVEL / 10.0);
     gesture(&mut m, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
 
     assert!((slot(&m, "input") - (before + 0.1)).abs() < 1e-5, "{before} -> {}", slot(&m, "input"));
@@ -113,7 +115,7 @@ fn a_second_drag_starts_from_where_the_first_left_off() {
     let step = KNOB_TRAVEL / 20.0;
 
     for _ in 0..3 {
-        let to = Point::new(p.x, p.y - step);
+        let to = DevicePoint::new(p.x, p.y - step);
         gesture(&mut m, &mut ui, &[Event::down(p, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
     }
     assert!((slot(&m, "input") - (0.5 + 3.0 * 0.05)).abs() < 1e-4, "{}", slot(&m, "input"));
@@ -127,7 +129,7 @@ fn cancelling_restores_the_value_the_gesture_started_from() {
     let p = centre_of(input(), &m);
     let before = slot(&m, "input");
 
-    let up = Point::new(p.x, p.y - 50.0);
+    let up = DevicePoint::new(p.x, p.y - 50.0);
     gesture(&mut m, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1)]);
     assert_ne!(slot(&m, "input"), before, "the drag should have moved it first");
 
@@ -147,7 +149,7 @@ fn a_config_slider_drags_along_its_track() {
     let p = centre_of(id, &m);
     let before = slot(&m, "attack");
 
-    let to = Point::new(p.x + 20.0, p.y);
+    let to = DevicePoint::new(p.x + 20.0, p.y);
     gesture(&mut m, &mut ui, &[Event::down(p, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
     assert!(slot(&m, "attack") > before, "{before} -> {}", slot(&m, "attack"));
     assert!(slot(&m, "attack") <= 1.0);
@@ -180,8 +182,8 @@ fn a_sliders_thumb_tracks_the_pointer_one_to_one() {
     m.model.set("attack", Value::num(0.0));
 
     let mut ui = Ui::new();
-    let start = Point::new(track.x, track.y + track.h / 2.0);
-    let third = Point::new(track.x + track.w / 3.0, start.y);
+    let start = DevicePoint::new(track.x, track.y + track.h / 2.0);
+    let third = DevicePoint::new(track.x + track.w / 3.0, start.y);
     gesture(&mut m, &mut ui, &[Event::down(start, 0.0), Event::moved(third, 0.1)]);
     assert!((slot(&m, "attack") - 1.0 / 3.0).abs() < 0.01, "a third along gave {}", slot(&m, "attack"));
 
@@ -189,7 +191,7 @@ fn a_sliders_thumb_tracks_the_pointer_one_to_one() {
     let mut m = compressor::document();
     m.model.set("attack", Value::num(0.0));
     let mut ui = Ui::new();
-    let end = Point::new(track.x + track.w, start.y);
+    let end = DevicePoint::new(track.x + track.w, start.y);
     gesture(&mut m, &mut ui, &[Event::down(start, 0.0), Event::moved(end, 0.1)]);
     assert!((slot(&m, "attack") - 1.0).abs() < 1e-4, "the full track gave {}", slot(&m, "attack"));
 }
@@ -215,7 +217,7 @@ fn a_slider_can_be_grabbed_anywhere_on_its_track() {
     let track = entry_of(id, &m).rect;
     let mut ui = Ui::new();
     // Far from the thumb, which sits at 0.12 of the way along.
-    let far = Point::new(track.x + track.w * 0.9, track.y + track.h / 2.0);
+    let far = DevicePoint::new(track.x + track.w * 0.9, track.y + track.h / 2.0);
     let out = gesture(&mut m, &mut ui, &[Event::down(far, 0.0)]);
     assert_eq!(out, vec![Action::Begin { id }], "the track is not grabbable");
 }
@@ -229,7 +231,7 @@ fn grabbing_the_track_does_not_jump_the_value() {
     let before = slot(&m, "release");
     let track = entry_of(id, &m).rect;
     let mut ui = Ui::new();
-    let far = Point::new(track.x + track.w * 0.9, track.y + track.h / 2.0);
+    let far = DevicePoint::new(track.x + track.w * 0.9, track.y + track.h / 2.0);
     gesture(&mut m, &mut ui, &[Event::down(far, 0.0)]);
     assert_eq!(slot(&m, "release"), before, "pressing the track jumped the value");
 }
@@ -251,7 +253,7 @@ fn shift_drags_finer_on_a_real_widget() {
         let mut ui = Ui::new();
         let p = centre_of(input(), &m);
         let mods = Modifiers { shift, ..Default::default() };
-        let to = Point::new(p.x, p.y - 40.0);
+        let to = DevicePoint::new(p.x, p.y - 40.0);
         gesture(
             &mut m,
             &mut ui,
@@ -288,7 +290,7 @@ fn clicking_empty_space_changes_nothing() {
     let mut m = compressor::document();
     let mut ui = Ui::new();
     let before = format!("{:?}", m.model);
-    let p = Point::new(compressor::WIDTH - 2.0, 2.0);
+    let p = DevicePoint::new(compressor::WIDTH - 2.0, 2.0);
     gesture(&mut m, &mut ui, &[Event::down(p, 0.0), Event::moved(p, 0.1), Event::up(p, 0.2)]);
     assert_eq!(before, format!("{:?}", m.model));
 }

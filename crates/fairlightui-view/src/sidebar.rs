@@ -13,6 +13,7 @@ use std::time::SystemTime;
 
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
+use fairlightui_core::window::{LogicalPoint, LogicalSize, ScaleFactor};
 use fairlightui_core::node::Id;
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
@@ -75,7 +76,8 @@ pub struct Sidebar {
 /// comparison.
 #[derive(Clone, PartialEq, Debug)]
 struct Shown {
-    window: Size,
+    window: LogicalSize,
+    unit: ScaleFactor,
     pointer: (Option<Id>, Vec<Id>),
     scheme: Scheme,
     shown: bool,
@@ -204,9 +206,9 @@ impl Sidebar {
         m.set("scheme", Value::num(scheme));
     }
 
-    /// The sidebar for a `window` logical pixels big, lit and coloured as the
-    /// prelude says rather than as the viewed scene does, and where it goes:
-    /// at the window's right edge, in the window's logical pixels.
+    /// The sidebar for a `window` this big, at `unit` device pixels per
+    /// logical one, lit and coloured as the prelude says rather than as the
+    /// viewed scene does, and where it goes: at the window's right edge.
     ///
     /// The scene is in the document's own units and the fit is separate, as a
     /// scene's is, because that is what the router hit-tests with: handed a
@@ -224,11 +226,13 @@ impl Sidebar {
         &mut self,
         insp: &Inspector,
         finish: &picker::View,
-        window: Size,
+        window: LogicalSize,
+        unit: ScaleFactor,
         metrics: &mut dyn TextMeasure,
     ) -> (&Scene, Fit) {
         let shown = Shown {
             window,
+            unit,
             pointer: self.pointer.clone(),
             scheme: self.doc.scheme(),
             shown: insp.shown,
@@ -260,13 +264,16 @@ impl Sidebar {
 
     fn build(&mut self, shown: &Shown, sidebar_w: f32, metrics: &mut dyn TextMeasure) -> (Scene, Fit) {
         if !shown.shown {
-            let empty = fairlightui_core::display::DisplayList { viewport: shown.window, ..Default::default() };
+            let empty = fairlightui_core::display::DisplayList { viewport: shown.window.as_scene(), ..Default::default() };
             return (Scene::new(empty, self.doc.materials().clone(), *self.doc.lighting()), Fit::IDENTITY);
         }
         self.write(shown);
         self.doc.pointer(shown.pointer.0, &shown.pointer.1);
         let s = self.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
-        let fit = Fit { scale: SCALE * shown.ui, dx: shown.window.w - sidebar_w, dy: 0.0 };
+        // Its place in the window's logical pixels, then those in device
+        // pixels.
+        let at = LogicalPoint::new(shown.window.w - sidebar_w, 0.0).to_device(shown.unit);
+        let fit = Fit { scale: SCALE * shown.ui * shown.unit.get(), dx: at.x, dy: at.y };
         (s, fit)
     }
 

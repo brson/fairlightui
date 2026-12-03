@@ -5,7 +5,9 @@
 //! They are checked in as `examples/*.fui` rather than inlined so the viewer
 //! can open the same files.
 
+use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Point;
+use fairlightui_core::window::DevicePoint;
 use fairlightui_core::interact::{Button, Event};
 use fairlightui_core::node::Id;
 use fairlightui_core::semantics::{Actions, Role};
@@ -159,7 +161,9 @@ fn a_bound_control_declares_its_value_and_a_role() {
 // Writes. The document is interactive with no Rust at all.
 // ---------------------------------------------------------------------------
 
-fn centre_of(doc: &Document, id: Id) -> Point {
+/// Where `id` is drawn, in the window's pixels, which with no fit are the
+/// scene's.
+fn centre_of(doc: &Document, id: Id) -> DevicePoint {
     let s = scene(doc, 0.0);
     let e = s
         .display
@@ -167,7 +171,7 @@ fn centre_of(doc: &Document, id: Id) -> Point {
         .iter()
         .find(|e| e.id == Some(id))
         .unwrap_or_else(|| panic!("{id:?} is not in the document"));
-    Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+    Fit::IDENTITY.point(e.rect.center())
 }
 
 fn gesture(doc: &mut Document, ui: &mut Ui, events: &[Event]) -> Vec<Action> {
@@ -195,7 +199,7 @@ fn dragging_the_knob_writes_the_model_and_the_next_frame_follows() {
     assert_eq!(slot(&doc, "input"), 0.5);
 
     // 20px up against the knob's 200px travel is a tenth of the range.
-    let up = Point::new(p.x, p.y - 20.0);
+    let up = p.offset(0.0, -20.0);
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
     assert!((slot(&doc, "input") - 0.6).abs() < 1e-5, "{}", slot(&doc, "input"));
 
@@ -215,7 +219,7 @@ fn a_computed_slot_name_routes_the_write() {
         ["attack", "release", "knee"].iter().map(|s| slot(&doc, s)).collect();
 
     let p = centre_of(&doc, id);
-    let to = Point::new(p.x + 20.0, p.y);
+    let to = p.offset(20.0, 0.0);
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(to, 0.1)]);
 
     assert!(slot(&doc, "ratio") > 0.08, "ratio did not move");
@@ -266,7 +270,7 @@ fn cancelling_restores_the_value_the_gesture_started_from() {
     let p = centre_of(&doc, Id::new("input/hit"));
     let before = slot(&doc, "input");
 
-    let up = Point::new(p.x, p.y - 50.0);
+    let up = p.offset(0.0, -50.0);
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1)]);
     assert_ne!(slot(&doc, "input"), before, "the drag should have moved it first");
 
@@ -1379,9 +1383,9 @@ fn a_slider_moves_the_key_light() {
     // Where the press itself lands is the track's business, so the assertion
     // is between the two moves rather than against the studio angle.
     let p = centre_of(&doc, Id::new("az/hit"));
-    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(Point::new(p.x + 30.0, p.y), 0.1)]);
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(p.offset(30.0, 0.0), 0.1)]);
     let a = scene(&doc, 0.0).lighting;
-    gesture(&mut doc, &mut ui, &[Event::moved(Point::new(p.x + 60.0, p.y), 0.2)]);
+    gesture(&mut doc, &mut ui, &[Event::moved(p.offset(60.0, 0.0), 0.2)]);
     let b = scene(&doc, 0.0).lighting;
 
     assert!(b.key_azimuth_deg > a.key_azimuth_deg, "{} then {}", a.key_azimuth_deg, b.key_azimuth_deg);
@@ -1446,7 +1450,7 @@ fn every_field_of_the_rig_is_on_a_slider() {
         gesture(
             &mut doc,
             &mut ui,
-            &[Event::moved(Point::new(p.x + 40.0, p.y), 0.2), Event::up(p, 0.3)],
+            &[Event::moved(p.offset(40.0, 0.0), 0.2), Event::up(p, 0.3)],
         );
         let after = scene(&doc, 0.0).lighting;
 
@@ -2696,7 +2700,7 @@ fn dragging_the_list_scrolls_it_and_picks_nothing() {
     let mut ui = Ui::new();
     let before = row_at(&doc, &ui, 1);
     let p = centre_of(&doc, Id::new("row").indexed(1));
-    let up = Point::new(p.x, p.y - 104.0);
+    let up = p.offset(0.0, -104.0);
     let acted = gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.5)]);
     assert_eq!(acted, vec![]);
     assert_eq!(slot(&doc, "picked"), 0.0);
@@ -2709,7 +2713,7 @@ fn dragging_the_list_scrolls_it_and_picks_nothing() {
 fn a_tap_picks_the_row_under_it_wherever_the_list_is_scrolled() {
     let mut doc = open(MOBILE);
     let mut ui = Ui::new();
-    let tap = |doc: &mut Document, ui: &mut Ui, p: Point, t: f64| {
+    let tap = |doc: &mut Document, ui: &mut Ui, p: DevicePoint, t: f64| {
         gesture(doc, ui, &[Event::down(p, t), Event::up(p, t + 0.1)]);
     };
     let p = centre_of(&doc, Id::new("row").indexed(2));
@@ -2719,7 +2723,7 @@ fn a_tap_picks_the_row_under_it_wherever_the_list_is_scrolled() {
     // Four notches of the wheel is 200, four rows and a bit.
     gesture(&mut doc, &mut ui, &[Event::scroll(p, 0.0, -4.0, 1.0)]);
     let r = row_at(&doc, &ui, 6);
-    tap(&mut doc, &mut ui, Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0), 2.0);
+    tap(&mut doc, &mut ui, Fit::IDENTITY.point(r.center()), 2.0);
     assert_eq!(slot(&doc, "picked"), 6.0);
 }
 
@@ -2728,7 +2732,7 @@ fn each_fader_moves_its_own_slot() {
     let mut doc = open(MOBILE);
     let mut ui = Ui::new();
     let p = centre_of(&doc, Id::new("fader").indexed(1));
-    let up = Point::new(p.x, p.y - 30.0);
+    let up = p.offset(0.0, -30.0);
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
     assert_eq!(list_slot(&doc, "faders", 0), 0.7, "the left fader moved too");
     assert!(list_slot(&doc, "faders", 1) > 0.3, "the right fader did not move");
@@ -2754,7 +2758,7 @@ fn a_faders_thumb_reaches_both_ends_of_its_track_and_is_grabbed_there() {
     let mut ui = Ui::new();
     for (i, dy) in [(0, -1000.0), (1, 1000.0)] {
         let p = centre_of(&doc, Id::new("fader").indexed(i));
-        let to = Point::new(p.x, p.y + dy);
+        let to = p.offset(0.0, dy);
         gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
     }
     assert_eq!((list_slot(&doc, "faders", 0), list_slot(&doc, "faders", 1)), (1.0, 0.0));
@@ -2780,8 +2784,8 @@ fn a_faders_thumb_stays_under_the_finger() {
     let mut doc = open(MOBILE);
     let mut ui = Ui::new();
     let (_, before) = fader_and_thumb(&doc, 0);
-    let p = before.center();
-    let to = Point::new(p.x, p.y - 30.0);
+    let p = Fit::IDENTITY.point(before.center());
+    let to = p.offset(0.0, -30.0);
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
     let (_, after) = fader_and_thumb(&doc, 0);
     assert!((before.y - after.y - 30.0).abs() < 1e-3, "moved {} for 30", before.y - after.y);
@@ -2793,7 +2797,7 @@ fn two_fingers_move_both_faders_at_once() {
     let mut doc = open(MOBILE);
     let mut ui = Ui::new();
     let (l, r) = (centre_of(&doc, Id::new("fader").indexed(0)), centre_of(&doc, Id::new("fader").indexed(1)));
-    let up = |p: Point| Point::new(p.x, p.y - 30.0);
+    let up = |p: DevicePoint| p.offset(0.0, -30.0);
     let (one, two) = (Pointer(1), Pointer(2));
     gesture(
         &mut doc,
@@ -2922,7 +2926,7 @@ fn a_click_focuses_a_field_and_typing_writes_its_slot() {
     let mut doc = form("ab");
     let mut ui = Ui::new();
     let (rect, f) = field_of(&scene(&doc, 0.0));
-    let end = Point::new(rect.x + f.stops[2].x + 30.0, rect.y + 15.0);
+    let end = Fit::IDENTITY.point(Point::new(rect.x + f.stops[2].x + 30.0, rect.y + 15.0));
     gesture(&mut doc, &mut ui, &[Event::down(end, 0.0), Event::up(end, 0.05)]);
     assert_eq!(ui.focused().map(|(id, e)| (id, e.caret())), Some((Id::new("name"), 2)));
 
@@ -2949,7 +2953,7 @@ fn an_empty_field_shows_its_placeholder_until_it_is_focused() {
     let s = scene(&doc, 0.0);
     assert_eq!(texts_of(&s), ["who"]);
     let (rect, _) = field_of(&s);
-    let p = Point::new(rect.x + 50.0, rect.y + 15.0);
+    let p = Fit::IDENTITY.point(Point::new(rect.x + 50.0, rect.y + 15.0));
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.05)]);
     let s = typed_scene(&doc, &ui);
     assert_eq!(texts_of(&s), [""], "typed into, it holds what is typed, which is nothing");

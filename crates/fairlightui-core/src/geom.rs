@@ -1,8 +1,11 @@
-//! Geometric primitives, in logical pixels with a top-left origin.
+//! Geometric primitives, in a scene's own pixels with a top-left origin.
+//!
+//! What layout, display lists and hit tests are in. A window's pixels have
+//! types of their own, in [`crate::window`].
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// A point in logical pixels.
+/// A point in a scene's pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Point {
     pub x: f32,
@@ -19,7 +22,7 @@ impl Point {
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// A width and height in logical pixels.
+/// A width and height in a scene's pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Size {
     pub w: f32,
@@ -36,7 +39,7 @@ impl Size {
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
-/// An axis-aligned rectangle in logical pixels.
+/// An axis-aligned rectangle in a scene's pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rect {
     pub x: f32,

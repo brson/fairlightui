@@ -331,9 +331,10 @@ fn a_stepped_slider_stops_on_its_steps_under_a_drag_and_the_wheel() {
         }
     };
 
-    // A third of the way is nearest the second of five stops, a quarter.
-    let start = fairlightui_core::geom::Point::new(track.x, y);
-    let third = fairlightui_core::geom::Point::new(track.x + track.w / 3.0, y);
+    // A third of the way is nearest the second of five stops, a quarter. The
+    // router has no fit, so the window's pixels are the scene's.
+    let at = |x: f32| fairlightui_core::fit::Fit::IDENTITY.point(fairlightui_core::geom::Point::new(x, y));
+    let (start, third) = (at(track.x), at(track.x + track.w / 3.0));
     for ev in [Event::down(start, 0.0), Event::moved(third, 0.1), Event::up(third, 0.2)] {
         run(&mut doc, ev);
     }

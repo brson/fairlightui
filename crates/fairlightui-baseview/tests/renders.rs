@@ -52,7 +52,7 @@ fn offscreen_at(w: u32, h: u32) -> Image {
     let mut renderer = pollster::block_on(fairlightui_gpu::Renderer::new()).expect("device");
     let fit = Fit::contain(
         Size::new(common::WIDTH, common::HEIGHT),
-        Size::new(w as f32, h as f32),
+        fairlightui_core::window::DeviceSize::from_whole((w, h)),
     );
     let display = scene.display.fitted(fit);
     let atlas = fairlightui_host::text::atlas_for(&display);

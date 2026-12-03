@@ -697,7 +697,8 @@ impl Built {
 mod tests {
     use super::*;
     use fairlightui_core::build::Builder;
-    use fairlightui_core::geom::{Point, Size};
+    use fairlightui_core::geom::Size;
+    use fairlightui_core::window::DevicePoint;
     use fairlightui_core::interact::{Button, EventKind};
     use fairlightui_core::layout;
     use fairlightui_core::lighting::Lighting;
@@ -775,7 +776,7 @@ mod tests {
     }
 
     fn at(kind: EventKind, x: f32, y: f32) -> Event {
-        Event::new(kind, Point::new(x, y), 0.0)
+        Event::new(kind, DevicePoint::new(x, y), 0.0)
     }
 
     fn ms(n: u64) -> Duration {

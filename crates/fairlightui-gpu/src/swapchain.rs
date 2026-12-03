@@ -94,7 +94,8 @@ impl Swapchain {
         &self.config
     }
 
-    /// The size frames are drawn at, in physical pixels.
+    /// The size frames are drawn at, in whole device pixels; see
+    /// `fairlightui_core::window::DeviceSize::from_whole`.
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
     }

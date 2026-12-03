@@ -8,6 +8,7 @@
 
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
+use fairlightui_core::window::{DeviceRect, DeviceSize};
 use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 use fairlightui_text::bundled;
@@ -44,7 +45,7 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
 /// Render the compressor fitted into `w` by `h`, as the viewer does.
 fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
     let scene = compressor::scene(0.0);
-    let fit = Fit::contain(natural(), Size::new(w as f32, h as f32));
+    let fit = Fit::contain(natural(), DeviceSize::from_whole((w, h)));
     let display = scene.display.fitted(fit);
     let built = fairlightui_text::atlas::build(&display, &bundled::shaper());
     let atlas = fairlightui_gpu::GlyphAtlas {
@@ -110,7 +111,7 @@ fn a_taller_window_letterboxes_rather_than_stretching() {
     let px = shoot(&mut r, w, h);
 
     // Scale 1, centred, so exactly half the height is content.
-    let f = Fit::contain(natural(), Size::new(w as f32, h as f32));
+    let f = Fit::contain(natural(), DeviceSize::from_whole((w, h)));
     assert_eq!(f.scale, 1.0);
     let c = covered(&px);
     assert!((c - 0.5).abs() < 0.02, "expected about half covered, got {c}");
@@ -266,7 +267,7 @@ fn a_heavier_weight_puts_more_ink_on_the_screen() {
 /// whose whole area is canvas.
 fn placed(r: &mut Renderer, fit: Fit, w: u32, h: u32, pixels: bool) -> fairlightui_gpu::Image {
     let scene = compressor::scene(0.0);
-    let area = fairlightui_core::geom::Rect::new(0.0, 0.0, w as f32, h as f32);
+    let area = DeviceRect::from_size(DeviceSize::from_whole((w, h)));
     let place = fairlightui_view::Placement::new(natural(), fit, area, pixels);
     let display = scene.display.fitted(place.drawn);
     let built = fairlightui_text::atlas::build(&display, &bundled::shaper());
@@ -311,7 +312,7 @@ fn one_to_one_is_the_same_picture_in_any_window_and_in_pixel_mode() {
     let (nw, nh) = (compressor::WIDTH as u32, compressor::HEIGHT as u32);
     let alone = placed(&mut r, Fit::IDENTITY, nw, nh, false);
     for (w, h) in [(nw + 101, nh + 61), (nw + 340, nh + 7)] {
-        let fit = Fit::centred(natural(), Size::new(w as f32, h as f32), 1.0);
+        let fit = Fit::centred(natural(), DeviceSize::from_whole((w, h)), 1.0);
         for pixels in [false, true] {
             let img = placed(&mut r, fit, w, h, pixels);
             let (ox, oy) = (fit.dx.round() as u32, fit.dy.round() as u32);

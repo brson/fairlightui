@@ -7,7 +7,8 @@
 
 use std::path::PathBuf;
 
-use fairlightui_core::geom::{Point, Size};
+use fairlightui_core::geom::Point;
+use fairlightui_core::window::{DevicePoint, LogicalSize, ScaleFactor};
 use fairlightui_core::interact::Event;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::scene::Scene;
@@ -43,8 +44,9 @@ scene {
 }
 "#;
 
-const W: f32 = 1000.0;
-const H: f32 = 600.0;
+/// The window, at one device pixel per logical one.
+const WINDOW: LogicalSize = LogicalSize::new(1000.0, 600.0);
+const UNIT: ScaleFactor = ScaleFactor::ONE;
 
 fn file(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("fairlightui-finish-page-{}-{name}", std::process::id()));
@@ -86,12 +88,12 @@ impl Host {
 
     fn chrome(&mut self) -> (Scene, fairlightui_core::fit::Fit) {
         let view = self.picker.view();
-        let (s, fit) = self.sidebar.scene(&self.insp, &view, Size::new(W, H), &mut self.metrics as &mut dyn TextMeasure);
+        let (s, fit) = self.sidebar.scene(&self.insp, &view, WINDOW, UNIT, &mut self.metrics as &mut dyn TextMeasure);
         (s.clone(), fit)
     }
 
     /// Where the control labelled `label` is drawn, in the window.
-    fn centre_of(&mut self, label: &str) -> Point {
+    fn centre_of(&mut self, label: &str) -> DevicePoint {
         let (chrome, fit) = self.chrome();
         let e = chrome
             .display
@@ -99,8 +101,7 @@ impl Host {
             .iter()
             .find(|e| e.semantics.label.as_deref() == Some(label))
             .unwrap_or_else(|| panic!("no control labelled {label} on the finish page"));
-        let (x, y) = fit.point(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
-        Point::new(x, y)
+        fit.point(e.rect.center())
     }
 
     /// Send each event to the sidebar as the viewer does, the picker's
@@ -121,7 +122,7 @@ impl Host {
                     }
                     other => {
                         let natural = self.scene.viewport();
-                        let _ = self.insp.apply(other, natural, self.insp.canvas(Size::new(W, H)));
+                        let _ = self.insp.apply(other, natural, self.insp.canvas(WINDOW));
                     }
                 }
             }
@@ -166,7 +167,7 @@ fn dragging_a_slider_rewrites_the_literal_and_the_scene_follows() {
 
     // Lightness up: the grey stays grey, lighter, in the file and drawn.
     let at = host.centre_of("L*");
-    let to = Point::new(at.x + 40.0, at.y);
+    let to = at.offset(40.0, 0.0);
     let edits = host.gesture([Event::down(at, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
     assert!(edits > 0, "the drag rewrote nothing");
     let text = std::fs::read_to_string(&path).unwrap();
@@ -181,7 +182,7 @@ fn dragging_a_slider_rewrites_the_literal_and_the_scene_follows() {
 
     // Roughness down, a number of another length than the one written.
     let at = host.centre_of("ROUGHNESS");
-    let to = Point::new(at.x - 50.0, at.y);
+    let to = at.offset(-50.0, 0.0);
     assert!(host.gesture([Event::down(at, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]) > 0);
     let text = std::fs::read_to_string(&path).unwrap();
     let rough: f32 = text
@@ -210,13 +211,12 @@ fn shoot(host: &Host) {
     };
     let mut r = pollster::block_on(Renderer::with_adapter(&adapter)).unwrap();
     let insp = &host.insp;
-    let size = Size::new(W, H);
-    let fit = insp.fit(host.scene.viewport(), insp.canvas(size), 1.0);
+    let fit = insp.fit(host.scene.viewport(), insp.canvas(WINDOW), UNIT);
     let list = host.scene.display.fitted(fit);
     let atlas = fairlightui_view::text::atlas_for(&list);
     let mut sidebar = Sidebar::open().unwrap();
     let view = host.picker.view();
-    let (chrome, cfit) = sidebar.scene(insp, &view, size, &mut bundled::shaper());
+    let (chrome, cfit) = sidebar.scene(insp, &view, WINDOW, UNIT, &mut bundled::shaper());
     let chrome_list = chrome.display.fitted(cfit);
     let chrome_atlas = fairlightui_view::text::atlas_for(&chrome_list);
     let frame = |display, materials, lighting, glyphs| Frame {
@@ -234,8 +234,8 @@ fn shoot(host: &Host) {
             frame(&list, &host.scene.materials, host.scene.lighting.scaled(fit.scale), &atlas),
             frame(&chrome_list, &chrome.materials, chrome.lighting.scaled(cfit.scale), &chrome_atlas),
         ],
-        W as u32,
-        H as u32,
+        WINDOW.w as u32,
+        WINDOW.h as u32,
     );
     img.write_ppm(&path).expect("write the shot");
     eprintln!("wrote {path}");

@@ -10,6 +10,7 @@
 //! the only way to *look* at the sidebar without opening a window.
 
 use fairlightui_core::geom::Size;
+use fairlightui_core::window::{DevicePoint, LogicalPoint, LogicalSize, ScaleFactor};
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::prelude::*;
 use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
@@ -44,9 +45,9 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
 
 /// The sidebar as the host draws it over a window of `size`, in the window's
 /// pixels, lit for its size.
-fn chrome(insp: &Inspector, size: Size) -> fairlightui_core::scene::Scene {
+fn chrome(insp: &Inspector, size: LogicalSize) -> fairlightui_core::scene::Scene {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    drawn(sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper()))
+    drawn(sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper()))
 }
 
 /// A sidebar scene and its placement, as they are drawn.
@@ -60,11 +61,11 @@ fn drawn((s, fit): (&fairlightui_core::scene::Scene, fairlightui_core::fit::Fit)
 /// here mean what it says.
 fn window(insp: &Inspector, w: u32, h: u32) -> Option<Image> {
     let mut r = renderer()?;
-    let size = Size::new(w as f32, h as f32);
+    let size = LogicalSize::new(w as f32, h as f32);
     let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
     let scene = compressor::scene(0.0);
 
-    let fit = insp.fit(natural, insp.canvas(size), 1.0);
+    let fit = insp.fit(natural, insp.canvas(size), ScaleFactor::ONE);
     let scene_list = scene.display.fitted(fit);
     let scene_atlas = fairlightui_view::text::atlas_for(&scene_list);
 
@@ -121,7 +122,7 @@ macro_rules! shot {
 /// A window big enough for the compressor beside the sidebar, at the size the
 /// viewer would actually open.
 fn window_size() -> (u32, u32) {
-    Inspector::default().window((compressor::WIDTH as u32, compressor::HEIGHT as u32))
+    Inspector::default().window(LogicalSize::new(compressor::WIDTH, compressor::HEIGHT)).whole()
 }
 
 fn sidebar_w() -> f32 {
@@ -205,9 +206,9 @@ fn hiding_the_sidebar_gives_the_whole_window_to_the_scene() {
         // scene put there -- which at this width is the letterbox, since the
         // the compressor is 840 wide and centred.
         let insp = Inspector { shown: false, ..Inspector::default() };
-        let canvas = insp.canvas(Size::new(W as f32, H as f32));
+        let canvas = insp.canvas(LogicalSize::new(W as f32, H as f32));
         assert_eq!(canvas.w, W as f32);
-        let content = insp.fit(Size::new(compressor::WIDTH, compressor::HEIGHT), canvas, 1.0);
+        let content = insp.fit(Size::new(compressor::WIDTH, compressor::HEIGHT), canvas, ScaleFactor::ONE);
         let c = content.content(Size::new(compressor::WIDTH, compressor::HEIGHT));
         assert!(c.x > 100.0, "the scene should be centred in the whole window");
         assert_eq!(img.pixel(2, H / 2)[3], 0, "the letterbox is uncovered");
@@ -234,18 +235,19 @@ use fairlightui_core::ui::{Action, Ui};
 /// the wrong place is clicked where it is drawn and missed. Fitting a list
 /// moves what is drawn and not the controls' regions, and a sidebar that
 /// fitted its own list once drew in one place and answered in another.
-fn centre_of(insp: &Inspector, label: &str, size: Size) -> Point {
+fn centre_of(insp: &Inspector, label: &str, size: LogicalSize) -> DevicePoint {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper());
+    let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
     let e = chrome
         .display
         .semantics
         .iter()
         .find(|e| e.semantics.label.as_deref() == Some(label))
         .unwrap_or_else(|| panic!("no control labelled {label} in the sidebar"));
-    let (x, y) = fit.point(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+    let at = fit.point(e.rect.center());
+    let x = at.to_logical(ScaleFactor::ONE).x;
     assert!(x >= size.w - insp.sidebar_w(), "{label} is at {x}, left of the sidebar");
-    Point::new(x, y)
+    at
 }
 
 /// Click a control by its label, rebuilding the scene each event as the host
@@ -253,14 +255,14 @@ fn centre_of(insp: &Inspector, label: &str, size: Size) -> Point {
 ///
 /// One sidebar across the click, as the host has: what a gesture meant is read
 /// from the bindings of the frame it landed on.
-fn click(insp: &mut Inspector, label: &str, size: Size) -> Vec<String> {
+fn click(insp: &mut Inspector, label: &str, size: LogicalSize) -> Vec<String> {
     let at = centre_of(insp, label, size);
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let mut ui = Ui::new();
     let mut said = Vec::new();
     let canvas = insp.canvas(size);
     for ev in [Event::down(at, 0.0), Event::up(at, 0.1)] {
-        let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper());
+        let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)) {
             if let Some(line) = insp.apply(action, Size::new(compressor::WIDTH, compressor::HEIGHT), canvas) {
@@ -273,7 +275,7 @@ fn click(insp: &mut Inspector, label: &str, size: Size) -> Vec<String> {
 
 #[test]
 fn clicking_a_switch_in_the_sidebar_changes_what_the_next_frame_draws() {
-    let size = Size::new(W as f32, H as f32);
+    let size = LogicalSize::new(W as f32, H as f32);
     let mut insp = Inspector::default();
     insp.observe(Lighting { ao_strength: 0.3, ..Lighting::STUDIO });
     assert_eq!(insp.lighting().ao_strength, 0.3);
@@ -287,7 +289,7 @@ fn clicking_a_switch_in_the_sidebar_changes_what_the_next_frame_draws() {
 #[test]
 fn clicking_a_scheme_in_the_sidebar_chooses_it() {
     use fairlightui_lang::Scheme;
-    let size = Size::new(W as f32, H as f32);
+    let size = LogicalSize::new(W as f32, H as f32);
     let mut insp = Inspector::default();
     click(&mut insp, "LIGHT", size);
     assert_eq!(insp.scheme, Some(Scheme::Light));
@@ -299,7 +301,7 @@ fn clicking_a_scheme_in_the_sidebar_chooses_it() {
 
 #[test]
 fn clicking_a_tab_in_the_sidebar_turns_the_page() {
-    let size = Size::new(W as f32, H as f32);
+    let size = LogicalSize::new(W as f32, H as f32);
     let mut insp = Inspector::default();
     click(&mut insp, "OCCLUSION & BLOOM", size);
     assert_eq!(insp.tab, Tab::Occlusion);
@@ -322,7 +324,7 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
     // The one interaction the two-source design rests on: no button is pressed
     // first, and the drag starts from the value the slider was showing, which
     // while following was the scene's.
-    let size = Size::new(W as f32, H as f32);
+    let size = LogicalSize::new(W as f32, H as f32);
     let mut insp = Inspector { tab: Tab::Key, ..Inspector::default() };
     insp.observe(Lighting { key_elevation_deg: 55.0, ..Lighting::STUDIO });
 
@@ -334,10 +336,10 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     for ev in [
         Event::down(at, 0.0),
-        Event::moved(Point::new(at.x - 60.0, at.y), 0.1),
-        Event::up(Point::new(at.x - 60.0, at.y), 0.2),
+        Event::moved(at.offset(-60.0, 0.0), 0.1),
+        Event::up(at.offset(-60.0, 0.0), 0.2),
     ] {
-        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper());
+        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
             begun |= matches!(action, Action::Begin { .. });
@@ -360,7 +362,7 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
 
 #[test]
 fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
-    let size = Size::new(W as f32, H as f32);
+    let size = LogicalSize::new(W as f32, H as f32);
     let mut insp = Inspector { tab: Tab::KeyColour, ..Inspector::default() };
     let at = centre_of(&insp, "SAT", size);
     let mut ui = Ui::new();
@@ -368,7 +370,7 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
     let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let swatch = |sidebar: &mut Sidebar, insp: &Inspector| {
-        let (chrome, _) = sidebar.scene(insp, &Default::default(), size, &mut bundled::shaper());
+        let (chrome, _) = sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
         let hex = chrome
             .display
             .cmds
@@ -383,10 +385,10 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
     assert_eq!(swatch(&mut sidebar, &insp), "#ffffff");
     for ev in [
         Event::down(at, 0.0),
-        Event::moved(Point::new(at.x + 40.0, at.y), 0.1),
-        Event::up(Point::new(at.x + 40.0, at.y), 0.2),
+        Event::moved(at.offset(40.0, 0.0), 0.1),
+        Event::up(at.offset(40.0, 0.0), 0.2),
     ] {
-        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper());
+        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
             if let Some(action) = sidebar.intent(action) {
@@ -402,7 +404,7 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
 
 #[test]
 fn print_reaches_the_host_through_the_click_that_asked_for_it() {
-    let size = Size::new(W as f32, H as f32);
+    let size = LogicalSize::new(W as f32, H as f32);
     let mut insp = Inspector::default();
     let said = click(&mut insp, "PRINT RIG", size);
     assert_eq!(said.len(), 1, "{said:?}");
@@ -417,11 +419,11 @@ fn every_tab_draws_and_lays_out_inside_the_sidebar() {
     // layout together.
     let mut metrics = bundled::shaper();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let size = Size::new(W as f32, H as f32);
+    let size = LogicalSize::new(W as f32, H as f32);
     for tab in Tab::ALL {
         for source in [Source::Scene, Source::Viewer] {
             let insp = Inspector { tab, source, ..Inspector::default() };
-            let chrome = drawn(sidebar.scene(&insp, &Default::default(), size, &mut metrics));
+            let chrome = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut metrics));
             let left = W as f32 - sidebar_w();
             assert!(!chrome.display.cmds.is_empty(), "{} drew nothing", tab.name());
             for c in &chrome.display.cmds {
@@ -440,12 +442,12 @@ fn every_tab_draws_and_lays_out_inside_the_sidebar() {
 fn a_held_sidebar_switch_sinks() {
     // The host hands the sidebar the control its router has held down before
     // drawing it; a switch held sits below the panel, as a button does.
-    let size = Size::new(1200.0, 700.0);
+    let size = LogicalSize::new(1200.0, 700.0);
     let insp = Inspector::default();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let up = drawn(sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper())).display.snapshot();
+    let up = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
     sidebar.pointer(None, vec![fairlightui_core::node::Id::new("layer[0]/hit")]);
-    let held = drawn(sidebar.scene(&insp, &Default::default(), size, &mut bundled::shaper())).display.snapshot();
+    let held = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
     let changed: Vec<(&str, &str)> = up.lines().zip(held.lines()).filter(|(a, b)| a != b).collect();
     assert_eq!(changed.len(), 2, "the switch and its label move, and nothing else: {changed:?}");
     // The sidebar's lengths are scaled, so the depth is not -0.5 as written;
@@ -463,21 +465,21 @@ fn a_held_sidebar_switch_sinks() {
 fn the_sidebar_is_built_again_when_what_it_shows_changes() {
     // It keeps the scene it last built, so whatever it shows has to reach
     // the comparison, or a frame draws the old readout under the new state.
-    let size = Size::new(1200.0, 700.0);
+    let size = LogicalSize::new(1200.0, 700.0);
     let mut insp = Inspector::default();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let mut metrics = bundled::shaper();
     fn shows(sidebar: &mut Sidebar, insp: &Inspector, metrics: &mut fairlightui_text::Shaper, text: &str) -> bool {
-        let size = Size::new(1200.0, 700.0);
-        drawn(sidebar.scene(insp, &Default::default(), size, metrics)).display.snapshot().contains(&format!("\"{text}\""))
+        let size = LogicalSize::new(1200.0, 700.0);
+        drawn(sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, metrics)).display.snapshot().contains(&format!("\"{text}\""))
     }
     assert!(shows(&mut sidebar, &insp, &mut metrics, "100%"));
     insp.zoom = 2.0;
     assert!(shows(&mut sidebar, &insp, &mut metrics, "200%"), "the zoom readout stayed at 100%");
     insp.layers[0] = false;
     assert!(shows(&mut sidebar, &insp, &mut metrics, "without the directional light"));
-    let before = drawn(sidebar.scene(&insp, &Default::default(), size, &mut metrics)).display.snapshot();
-    insp.pan = Point::new(40.0, 0.0);
-    let panned = drawn(sidebar.scene(&insp, &Default::default(), size, &mut metrics)).display.snapshot();
+    let before = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut metrics)).display.snapshot();
+    insp.pan = LogicalPoint::new(40.0, 0.0);
+    let panned = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut metrics)).display.snapshot();
     assert_eq!(before, panned, "the sidebar does not show the pan");
 }

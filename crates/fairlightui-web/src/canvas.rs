@@ -6,7 +6,8 @@ use std::rc::{Rc, Weak};
 use std::sync::Once;
 
 use fairlightui_core::fit::Fit;
-use fairlightui_core::geom::{Point, Size};
+use fairlightui_core::geom::Size;
+use fairlightui_core::window::{DevicePoint, DeviceSize, LogicalPoint, LogicalSize, ScaleFactor};
 use fairlightui_core::interact::{Event, EventKind, Modifiers, Pointer};
 use fairlightui_gpu::{Renderer, Swapchain, surface_choice};
 use fairlightui_host::{App, Editor, Notice, Scheme};
@@ -94,7 +95,7 @@ pub async fn start<A: App + 'static>(
         canvas: canvas.clone(),
         window: window.clone(),
         start: Instant::now(),
-        cursor: Cell::new(Point::new(0.0, 0.0)),
+        cursor: Cell::new(DevicePoint::ZERO),
         mods: Cell::new(Modifiers::default()),
         raf: Cell::new(None),
         timer: Cell::new(None),
@@ -208,7 +209,7 @@ struct Host<A: App> {
     window: web_sys::Window,
     start: Instant,
     /// Where the pointer is, in the canvas's physical pixels.
-    cursor: Cell<Point>,
+    cursor: Cell<DevicePoint>,
     mods: Cell<Modifiers>,
     /// The animation frame asked for and not yet drawn.
     raf: Cell<Option<i32>>,
@@ -305,8 +306,8 @@ impl<A: App + 'static> Host<A> {
     /// Take the position and modifiers from a mouse event, in the canvas's
     /// physical pixels.
     fn track(&self, e: &web_sys::MouseEvent) {
-        let dpr = self.window.device_pixel_ratio();
-        self.cursor.set(Point::new((e.offset_x() as f64 * dpr) as f32, (e.offset_y() as f64 * dpr) as f32));
+        let dpr = ScaleFactor(self.window.device_pixel_ratio() as f32);
+        self.cursor.set(LogicalPoint::new(e.offset_x() as f32, e.offset_y() as f32).to_device(dpr));
         self.mods.set(input::modifiers(e.shift_key(), e.ctrl_key(), e.alt_key(), e.meta_key()));
     }
 
@@ -350,8 +351,7 @@ impl<A: App + 'static> Host<A> {
         gpu.fit_canvas(&self.canvas, ratio);
         let mut editor = self.editor.borrow_mut();
         // In CSS pixels, for a scene that fills the canvas.
-        let px = gpu.size();
-        editor.window(Size::new(px.w / ratio as f32, px.h / ratio as f32));
+        editor.window(gpu.size().to_logical(ScaleFactor(ratio as f32)).as_scene());
         if editor.build(t, now) {
             for notice in editor.app.notices() {
                 say(&notice);
@@ -468,14 +468,13 @@ impl Gpu {
         self.swapchain.resize(width, height);
     }
 
-    fn size(&self) -> Size {
-        let (w, h) = self.swapchain.size();
-        Size::new(w as f32, h as f32)
+    fn size(&self) -> DeviceSize {
+        DeviceSize::from_whole(self.swapchain.size())
     }
 }
 
 /// The canvas's size on the page in device pixels, and never nothing.
 fn physical(canvas: &HtmlCanvasElement, dpr: f64) -> (u32, u32) {
-    let px = |css: i32| ((f64::from(css) * dpr).round() as u32).max(1);
-    (px(canvas.client_width()), px(canvas.client_height()))
+    let css = LogicalSize::new(canvas.client_width() as f32, canvas.client_height() as f32);
+    css.to_device(ScaleFactor(dpr as f32)).whole()
 }

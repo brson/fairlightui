@@ -1589,7 +1589,7 @@ fn heights_read_back_in_logical_pixels() {
         assert!((h.at(6, 16) - 3.75).abs() < 0.01, "{}", h.at(6, 16));
 
         // Twice the size, fitted: the same heights, at twice the pixels.
-        let fitted = list.fitted(Fit::contain(Size::new(W as f32, H as f32), Size::new(2.0 * W as f32, 2.0 * H as f32)));
+        let fitted = list.fitted(Fit::contain(Size::new(W as f32, H as f32), fairlightui_core::window::DeviceSize::new(2.0 * W as f32, 2.0 * H as f32)));
         let h2 = r.heights(&framed(&fitted, &mats, &empty, View::Lit), 2 * W, 2 * H);
         assert_eq!(h2.at(32, 32), 6.0);
         assert_eq!(h2.at(96, 32), -3.0);
@@ -2860,7 +2860,7 @@ fn a_series_resolves_detail_the_display_can_show_but_the_layout_could_not() {
         assert!(pixel(&at_1x, 2, 8)[3] > 200, "1x should be solid");
         assert!(pixel(&at_1x, 3, 8)[3] > 200, "1x merges the pairs, so no gaps");
 
-        let big = list.fitted(Fit::contain(natural, Size::new(W as f32 * 2.0, H as f32 * 2.0)));
+        let big = list.fitted(Fit::contain(natural, fairlightui_core::window::DeviceSize::new(W as f32 * 2.0, H as f32 * 2.0)));
         let mats = materials();
         let empty = Default::default();
         let at_2x = r.render_to_image(

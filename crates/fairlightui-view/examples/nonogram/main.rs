@@ -263,7 +263,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fairlightui_core::geom::Point;
+    // The router has no fit, so the window's pixels are the scene's.
+    use fairlightui_core::fit::Fit;
     use fairlightui_core::interact::{Button, Event};
     use fairlightui_core::node::Id;
     use fairlightui_core::text::FixedMetrics;
@@ -305,7 +306,7 @@ mod tests {
         let mut m = FixedMetrics::default();
         let s = g.scene(0.0, &mut m);
         let e = s.display.semantics.iter().find(|e| e.id == Some(id)).expect("the control is drawn");
-        let p = Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+        let p = Fit::IDENTITY.point(e.rect.center());
         for ev in [Event::down(p, 0.0), Event::up(p, 0.05)] {
             let ev = ev.with_button(button);
             let s = g.scene(0.0, &mut m);
@@ -363,10 +364,10 @@ mod tests {
         let s = g.scene(0.0, &mut m);
         let centre = |i: usize| {
             let e = s.display.semantics.iter().find(|e| e.id == Some(cell(i))).unwrap();
-            Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+            Fit::IDENTITY.point(e.rect.center())
         };
         let (from, to) = (centre(0), centre(4));
-        let to = Point::new(to.x, to.y + 14.0);
+        let to = to.offset(0.0, 14.0);
         for ev in [Event::down(from, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)] {
             let s = g.scene(0.0, &mut m);
             for a in ui.event(ev, &s.display) {
@@ -383,7 +384,7 @@ mod tests {
         let s = g.scene(0.0, &mut m);
         let centre = |i: usize| {
             let e = s.display.semantics.iter().find(|e| e.id == Some(cell(i))).unwrap();
-            Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+            Fit::IDENTITY.point(e.rect.center())
         };
         let (from, to) = (centre(from), centre(to));
         for ev in [Event::down(from, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)] {
@@ -558,7 +559,7 @@ mod tests {
         };
         let up = frame(&mut g, &ui, &mut m);
         let e = up.semantics.iter().find(|e| e.id == Some(id)).unwrap();
-        let p = Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+        let p = Fit::IDENTITY.point(e.rect.center());
 
         ui.event(Event::down(p, 0.0), &up);
         let held = frame(&mut g, &ui, &mut m);

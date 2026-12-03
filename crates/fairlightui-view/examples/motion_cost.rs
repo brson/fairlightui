@@ -70,7 +70,7 @@ fn main() {
     let natural = off.display.viewport;
     let w: u32 = a.next().and_then(|v| v.parse().ok()).unwrap_or(natural.w as u32);
     let h: u32 = a.next().and_then(|v| v.parse().ok()).unwrap_or(natural.h as u32);
-    let fit = fairlightui_core::fit::Fit::contain(natural, fairlightui_core::geom::Size::new(w as f32, h as f32));
+    let fit = fairlightui_core::fit::Fit::contain(natural, fairlightui_core::window::DeviceSize::from_whole((w, h)));
 
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(fairlightui_gpu::best_adapter(&instance, None)).expect("no graphics adapter");

@@ -627,10 +627,10 @@ impl Ui {
         self.scrolls.get(&r.key).copied().unwrap_or(0.0).clamp(0.0, r.max().max(0.0))
     }
 
-    /// Feed one event, in **window** space, and get what the user asked for.
+    /// Feed one event, in the window's **device** pixels, and get what the user
+    /// asked for.
     pub fn event(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
-        let (x, y) = self.fit.unpoint(ev.pos.x, ev.pos.y);
-        let ev = Event { pos: Point::new(x, y), ..ev };
+        let ev = ev.at(self.fit.unpoint(ev.pos));
         self.advance(ev.time);
         self.switch_to(ev.pointer);
         let scrolled = self.scrolled(list);
@@ -651,7 +651,7 @@ impl Ui {
         }
     }
 
-    fn press(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+    fn press(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
         self.g.click.step(&ev);
         // One click at a time: a left press abandons a right one in progress.
         self.alt_press = None;
@@ -756,7 +756,7 @@ impl Ui {
 
     /// Carry a press on scrolled content to `ev`, and say whether it is a
     /// scroll.
-    fn pan_to(&mut self, ev: &Event) -> bool {
+    fn pan_to(&mut self, ev: &Event<Point>) -> bool {
         let Some(p) = self.g.pan.as_mut() else { return false };
         let d = along(p.axis, ev.pos) - along(p.axis, p.start);
         if !p.scrolling {
@@ -783,7 +783,7 @@ impl Ui {
         true
     }
 
-    fn movement(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+    fn movement(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
         self.g.click.step(&ev);
         self.alt_click.step(&ev);
         if self.g.stroke.is_some() {
@@ -819,7 +819,7 @@ impl Ui {
         self.changed()
     }
 
-    fn release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+    fn release(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
         let clicked = self.g.click.step(&ev);
         if self.g.stroke.is_some_and(|s| s.button == Button::Left) {
             return self.end_stroke();
@@ -862,7 +862,7 @@ impl Ui {
 
     /// A right press. During a drag it is still the way out, so it cancels
     /// the drag and starts nothing.
-    fn alt_press(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+    fn alt_press(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
         if self.g.grab.is_some() {
             return self.cancel();
         }
@@ -882,7 +882,7 @@ impl Ui {
 
     /// A right release, under the same rule as a left one: on the control
     /// that was pressed, without having strayed.
-    fn alt_release(&mut self, ev: Event, list: &DisplayList) -> Vec<Action> {
+    fn alt_release(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
         let clicked = self.alt_click.step(&ev);
         if self.g.stroke.is_some_and(|s| s.button == Button::Right) {
             return self.end_stroke();
@@ -987,7 +987,7 @@ impl Ui {
     /// over it; and the first that takes the wheel keeps it even at the end
     /// of its range, so a knob at its limit does not start the list
     /// moving.
-    fn scroll(&mut self, ev: Event, dx: f32, dy: f32, list: &DisplayList) -> Vec<Action> {
+    fn scroll(&mut self, ev: Event<Point>, dx: f32, dy: f32, list: &DisplayList) -> Vec<Action> {
         if self.g.grab.is_some() || self.g.pan.as_ref().is_some_and(|p| p.scrolling) {
             return Vec::new();
         }
@@ -1017,7 +1017,7 @@ impl Ui {
     ///
     /// Bracketed as its own gesture, so a host records one undoable edit per
     /// notch rather than a stream of ungrouped points.
-    fn notch(&mut self, ev: Event, dy: f32, id: Id, entry: &SemanticEntry) -> Vec<Action> {
+    fn notch(&mut self, ev: Event<Point>, dy: f32, id: Id, entry: &SemanticEntry) -> Vec<Action> {
         let sem = &entry.semantics;
         let value = sem.value.as_ref().expect("a control that takes the wheel has a value");
         // Declared, like the travel: a stepped parameter wants a coarser notch
@@ -1166,6 +1166,7 @@ impl std::fmt::Display for Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::DevicePoint;
     use crate::prelude::*;
     use crate::semantics::{Control, Role, Semantics};
 
@@ -1208,7 +1209,7 @@ mod tests {
         display::flatten(tree, &l)
     }
 
-    fn drag(ui: &mut Ui, l: &DisplayList, from: Point, to: Point) -> Vec<Action> {
+    fn drag(ui: &mut Ui, l: &DisplayList, from: DevicePoint, to: DevicePoint) -> Vec<Action> {
         let mut out = ui.event(Event::down(from, 0.0), l);
         out.extend(ui.event(Event::moved(to, 0.1), l));
         out.extend(ui.event(Event::up(to, 0.2), l));
@@ -1226,7 +1227,7 @@ mod tests {
     fn a_drag_is_bracketed_by_begin_and_end() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let out = drag(&mut ui, &l, Point::new(40.0, 40.0), Point::new(40.0, 20.0));
+        let out = drag(&mut ui, &l, DevicePoint::new(40.0, 40.0), DevicePoint::new(40.0, 20.0));
         assert!(matches!(out.first(), Some(Action::Begin { id }) if *id == KNOB));
         assert!(matches!(out.last(), Some(Action::End { id }) if *id == KNOB));
         // The bracket exists so a host can group the edit; without it, a
@@ -1240,7 +1241,7 @@ mod tests {
         // how a knob jumps to the cursor.
         let l = list(0.5);
         let mut ui = Ui::new();
-        let out = ui.event(Event::down(Point::new(40.0, 40.0), 0.0), &l);
+        let out = ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
         assert_eq!(out, vec![Action::Begin { id: KNOB }]);
     }
 
@@ -1248,7 +1249,7 @@ mod tests {
     fn dragging_up_raises_the_value() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let out = drag(&mut ui, &l, Point::new(40.0, 40.0), Point::new(40.0, 20.0));
+        let out = drag(&mut ui, &l, DevicePoint::new(40.0, 40.0), DevicePoint::new(40.0, 20.0));
         // 20px up over a 200px travel is a tenth of the range.
         assert_eq!(value_of(&out), Some(0.6));
     }
@@ -1258,9 +1259,9 @@ mod tests {
         // The same gesture on a control sitting at a different value must move
         // it by the same amount, not to the same place.
         let mut ui = Ui::new();
-        let a = drag(&mut ui, &list(0.2), Point::new(40.0, 40.0), Point::new(40.0, 20.0));
+        let a = drag(&mut ui, &list(0.2), DevicePoint::new(40.0, 40.0), DevicePoint::new(40.0, 20.0));
         let mut ui = Ui::new();
-        let b = drag(&mut ui, &list(0.7), Point::new(40.0, 40.0), Point::new(40.0, 20.0));
+        let b = drag(&mut ui, &list(0.7), DevicePoint::new(40.0, 40.0), DevicePoint::new(40.0, 20.0));
         assert_eq!(value_of(&a), Some(0.3));
         assert_eq!(value_of(&b), Some(0.8));
     }
@@ -1270,16 +1271,16 @@ mod tests {
         let l = list(0.5);
         let with_all = {
             let mut ui = Ui::new();
-            let mut o = ui.event(Event::down(Point::new(40.0, 40.0), 0.0), &l);
+            let mut o = ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
             for step in 1..=4 {
-                o.extend(ui.event(Event::moved(Point::new(40.0, 40.0 - step as f32 * 5.0), 0.1), &l));
+                o.extend(ui.event(Event::moved(DevicePoint::new(40.0, 40.0 - step as f32 * 5.0), 0.1), &l));
             }
             value_of(&o)
         };
         let with_one = {
             let mut ui = Ui::new();
-            let mut o = ui.event(Event::down(Point::new(40.0, 40.0), 0.0), &l);
-            o.extend(ui.event(Event::moved(Point::new(40.0, 20.0), 0.1), &l));
+            let mut o = ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
+            o.extend(ui.event(Event::moved(DevicePoint::new(40.0, 20.0), 0.1), &l));
             value_of(&o)
         };
         assert_eq!(with_all, with_one);
@@ -1290,8 +1291,8 @@ mod tests {
         let l = list(0.5);
         let mods = Modifiers { shift: true, ..Default::default() };
         let mut ui = Ui::new();
-        ui.event(Event::down(Point::new(40.0, 40.0), 0.0).with_mods(mods), &l);
-        let out = ui.event(Event::moved(Point::new(40.0, 20.0), 0.1).with_mods(mods), &l);
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0).with_mods(mods), &l);
+        let out = ui.event(Event::moved(DevicePoint::new(40.0, 20.0), 0.1).with_mods(mods), &l);
         assert_eq!(value_of(&out), Some(0.5 + 0.1 / FINE_RATIO));
     }
 
@@ -1301,11 +1302,11 @@ mod tests {
         // thumb follows the pointer across the track.
         let l = list(0.5);
         let mut ui = Ui::new();
-        let out = drag(&mut ui, &l, Point::new(150.0, 10.0), Point::new(250.0, 10.0));
+        let out = drag(&mut ui, &l, DevicePoint::new(150.0, 10.0), DevicePoint::new(250.0, 10.0));
         // 100px across a 200px-wide track is half the range.
         assert_eq!(value_of(&out), Some(1.0));
         let mut ui = Ui::new();
-        let out = drag(&mut ui, &l, Point::new(150.0, 10.0), Point::new(200.0, 10.0));
+        let out = drag(&mut ui, &l, DevicePoint::new(150.0, 10.0), DevicePoint::new(200.0, 10.0));
         assert_eq!(value_of(&out), Some(0.75));
     }
 
@@ -1313,10 +1314,10 @@ mod tests {
     fn values_are_clamped_to_the_range() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let out = drag(&mut ui, &l, Point::new(40.0, 40.0), Point::new(40.0, -400.0));
+        let out = drag(&mut ui, &l, DevicePoint::new(40.0, 40.0), DevicePoint::new(40.0, -400.0));
         assert_eq!(value_of(&out), Some(1.0));
         let mut ui = Ui::new();
-        let out = drag(&mut ui, &l, Point::new(40.0, 40.0), Point::new(40.0, 400.0));
+        let out = drag(&mut ui, &l, DevicePoint::new(40.0, 40.0), DevicePoint::new(40.0, 400.0));
         assert_eq!(value_of(&out), Some(0.0));
     }
 
@@ -1326,8 +1327,8 @@ mod tests {
         // whatever is underneath.
         let l = list(0.5);
         let mut ui = Ui::new();
-        ui.event(Event::down(Point::new(40.0, 40.0), 0.0), &l);
-        let out = ui.event(Event::moved(Point::new(250.0, 20.0), 0.1), &l);
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
+        let out = ui.event(Event::moved(DevicePoint::new(250.0, 20.0), 0.1), &l);
         assert!(
             matches!(out.first(), Some(Action::SetValue { id, .. }) if *id == KNOB),
             "the drag retargeted: {out:?}"
@@ -1338,10 +1339,10 @@ mod tests {
     fn leaving_the_surface_cancels_rather_than_ending() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        ui.event(Event::down(Point::new(40.0, 40.0), 0.0), &l);
-        ui.event(Event::moved(Point::new(40.0, 20.0), 0.1), &l);
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
+        ui.event(Event::moved(DevicePoint::new(40.0, 20.0), 0.1), &l);
         let out = ui.event(
-            Event::new(EventKind::PointerLeave, Point::new(40.0, 20.0), 0.2),
+            Event::new(EventKind::PointerLeave, DevicePoint::new(40.0, 20.0), 0.2),
             &l,
         );
         assert_eq!(out, vec![Action::Cancel { id: KNOB }]);
@@ -1352,7 +1353,7 @@ mod tests {
     fn a_button_activates_on_release_over_itself() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let p = Point::new(20.0, 110.0);
+        let p = DevicePoint::new(20.0, 110.0);
         assert_eq!(ui.event(Event::down(p, 0.0), &l), vec![]);
         assert_eq!(ui.event(Event::up(p, 0.1), &l), vec![Action::Activate { id: BUTTON }]);
     }
@@ -1361,9 +1362,9 @@ mod tests {
     fn a_button_does_not_activate_if_the_release_lands_elsewhere() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        ui.event(Event::down(Point::new(20.0, 110.0), 0.0), &l);
-        ui.event(Event::moved(Point::new(40.0, 40.0), 0.1), &l);
-        assert_eq!(ui.event(Event::up(Point::new(40.0, 40.0), 0.2), &l), vec![]);
+        ui.event(Event::down(DevicePoint::new(20.0, 110.0), 0.0), &l);
+        ui.event(Event::moved(DevicePoint::new(40.0, 40.0), 0.1), &l);
+        assert_eq!(ui.event(Event::up(DevicePoint::new(40.0, 40.0), 0.2), &l), vec![]);
     }
 
     fn right(e: Event) -> Event {
@@ -1374,7 +1375,7 @@ mod tests {
     fn a_right_click_on_a_button_is_an_alt_activate() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let p = Point::new(20.0, 110.0);
+        let p = DevicePoint::new(20.0, 110.0);
         assert_eq!(ui.event(right(Event::down(p, 0.0)), &l), vec![]);
         assert_eq!(ui.event(right(Event::up(p, 0.1)), &l), vec![Action::AltActivate { id: BUTTON }]);
     }
@@ -1384,20 +1385,20 @@ mod tests {
         let l = list(0.5);
         let mut ui = Ui::new();
         // Off the button entirely.
-        ui.event(right(Event::down(Point::new(20.0, 110.0), 0.0)), &l);
-        ui.event(Event::moved(Point::new(40.0, 40.0), 0.1), &l);
-        assert_eq!(ui.event(right(Event::up(Point::new(40.0, 40.0), 0.2)), &l), vec![]);
+        ui.event(right(Event::down(DevicePoint::new(20.0, 110.0), 0.0)), &l);
+        ui.event(Event::moved(DevicePoint::new(40.0, 40.0), 0.1), &l);
+        assert_eq!(ui.event(right(Event::up(DevicePoint::new(40.0, 40.0), 0.2)), &l), vec![]);
         // Still on the button, but past the click's slop.
-        ui.event(right(Event::down(Point::new(5.0, 105.0), 0.3)), &l);
-        ui.event(Event::moved(Point::new(50.0, 110.0), 0.4), &l);
-        assert_eq!(ui.event(right(Event::up(Point::new(50.0, 110.0), 0.5)), &l), vec![]);
+        ui.event(right(Event::down(DevicePoint::new(5.0, 105.0), 0.3)), &l);
+        ui.event(Event::moved(DevicePoint::new(50.0, 110.0), 0.4), &l);
+        assert_eq!(ui.event(right(Event::up(DevicePoint::new(50.0, 110.0), 0.5)), &l), vec![]);
     }
 
     #[test]
     fn a_right_click_on_a_knob_is_not_an_activation() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let p = Point::new(40.0, 40.0);
+        let p = DevicePoint::new(40.0, 40.0);
         ui.event(right(Event::down(p, 0.0)), &l);
         assert_eq!(ui.event(right(Event::up(p, 0.1)), &l), vec![]);
     }
@@ -1406,7 +1407,7 @@ mod tests {
     fn the_buttons_do_not_complete_each_others_clicks() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let p = Point::new(20.0, 110.0);
+        let p = DevicePoint::new(20.0, 110.0);
         ui.event(Event::down(p, 0.0), &l);
         assert_eq!(ui.event(right(Event::up(p, 0.1)), &l), vec![]);
         ui.event(right(Event::down(p, 0.2)), &l);
@@ -1445,8 +1446,8 @@ mod tests {
     }
 
     /// The centre of a cell, nudged.
-    fn at(r: usize, c: usize, dx: f32, dy: f32) -> Point {
-        Point::new(c as f32 * 20.0 + 10.0 + dx, r as f32 * 20.0 + 10.0 + dy)
+    fn at(r: usize, c: usize, dx: f32, dy: f32) -> DevicePoint {
+        DevicePoint::new(c as f32 * 20.0 + 10.0 + dx, r as f32 * 20.0 + 10.0 + dy)
     }
 
     #[test]
@@ -1469,9 +1470,9 @@ mod tests {
         let mut out = Vec::new();
         // Inside the first cell, then across, lingering in the third.
         for (i, x) in [3.0, 15.0, 30.0, 45.0, 48.0, 70.0].into_iter().enumerate() {
-            out.extend(ui.event(Event::moved(Point::new(x, 10.0), 0.1 * i as f64), &l));
+            out.extend(ui.event(Event::moved(DevicePoint::new(x, 10.0), 0.1 * i as f64), &l));
         }
-        out.extend(ui.event(Event::up(Point::new(70.0, 10.0), 1.0), &l));
+        out.extend(ui.event(Event::up(DevicePoint::new(70.0, 10.0), 1.0), &l));
         assert_eq!(
             out,
             vec![
@@ -1564,7 +1565,7 @@ mod tests {
     fn a_press_on_nothing_produces_nothing() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let out = drag(&mut ui, &l, Point::new(380.0, 190.0), Point::new(380.0, 150.0));
+        let out = drag(&mut ui, &l, DevicePoint::new(380.0, 190.0), DevicePoint::new(380.0, 150.0));
         assert_eq!(out, vec![]);
     }
 
@@ -1572,8 +1573,8 @@ mod tests {
     fn a_button_is_pressed_while_held_over_it_and_a_knob_while_dragged() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let on = Point::new(30.0, 112.0);
-        let off = Point::new(380.0, 190.0);
+        let on = DevicePoint::new(30.0, 112.0);
+        let off = DevicePoint::new(380.0, 190.0);
         assert_eq!(ui.pressed(), vec![]);
         ui.event(Event::down(on, 0.0), &l);
         assert_eq!(ui.pressed(), vec![BUTTON]);
@@ -1585,7 +1586,7 @@ mod tests {
         ui.event(Event::up(on, 0.3), &l);
         assert_eq!(ui.pressed(), vec![]);
 
-        ui.event(Event::down(Point::new(40.0, 40.0), 0.4), &l);
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.4), &l);
         ui.event(Event::moved(off, 0.5), &l);
         assert_eq!(ui.pressed(), vec![KNOB]);
         ui.event(Event::up(off, 0.6), &l);
@@ -1596,13 +1597,13 @@ mod tests {
     fn hover_follows_the_pointer_but_not_during_a_drag() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        ui.event(Event::moved(Point::new(40.0, 40.0), 0.0), &l);
+        ui.event(Event::moved(DevicePoint::new(40.0, 40.0), 0.0), &l);
         assert_eq!(ui.hover(), Some(KNOB));
-        ui.event(Event::moved(Point::new(380.0, 190.0), 0.1), &l);
+        ui.event(Event::moved(DevicePoint::new(380.0, 190.0), 0.1), &l);
         assert_eq!(ui.hover(), None);
         // During a drag the hover must not wander onto what the pointer passes.
-        ui.event(Event::down(Point::new(40.0, 40.0), 0.2), &l);
-        ui.event(Event::moved(Point::new(150.0, 10.0), 0.3), &l);
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.2), &l);
+        ui.event(Event::moved(DevicePoint::new(150.0, 10.0), 0.3), &l);
         assert_ne!(ui.hover(), Some(SLIDER));
     }
 
@@ -1614,7 +1615,7 @@ mod tests {
         let l = list(0.5);
         let mut ui = Ui::new();
         ui.set_fit(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
-        let out = ui.event(Event::down(Point::new(80.0, 80.0), 0.0), &l);
+        let out = ui.event(Event::down(DevicePoint::new(80.0, 80.0), 0.0), &l);
         assert_eq!(out, vec![Action::Begin { id: KNOB }]);
     }
 
@@ -1625,8 +1626,8 @@ mod tests {
         let l = list(0.5);
         let mut ui = Ui::new();
         ui.set_fit(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
-        ui.event(Event::down(Point::new(80.0, 80.0), 0.0), &l);
-        let out = ui.event(Event::moved(Point::new(80.0, 40.0), 0.1), &l);
+        ui.event(Event::down(DevicePoint::new(80.0, 80.0), 0.0), &l);
+        let out = ui.event(Event::moved(DevicePoint::new(80.0, 40.0), 0.1), &l);
         assert_eq!(value_of(&out), Some(0.6));
     }
 
@@ -1634,7 +1635,7 @@ mod tests {
     fn a_wheel_notch_is_its_own_gesture() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        let out = ui.event(Event::scroll(Point::new(40.0, 40.0), 0.0, 1.0, 0.0), &l);
+        let out = ui.event(Event::scroll(DevicePoint::new(40.0, 40.0), 0.0, 1.0, 0.0), &l);
         assert_eq!(
             out,
             vec![
@@ -1649,8 +1650,8 @@ mod tests {
     fn the_wheel_does_nothing_over_a_button_or_empty_space() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        assert_eq!(ui.event(Event::scroll(Point::new(20.0, 110.0), 0.0, 1.0, 0.0), &l), vec![]);
-        assert_eq!(ui.event(Event::scroll(Point::new(380.0, 190.0), 0.0, 1.0, 0.0), &l), vec![]);
+        assert_eq!(ui.event(Event::scroll(DevicePoint::new(20.0, 110.0), 0.0, 1.0, 0.0), &l), vec![]);
+        assert_eq!(ui.event(Event::scroll(DevicePoint::new(380.0, 190.0), 0.0, 1.0, 0.0), &l), vec![]);
     }
 
     /// A list holding one control with whatever semantics the test wants.
@@ -1680,15 +1681,15 @@ mod tests {
             .actions(Actions::ADJUSTABLE)
             .control(Control::SLIDER));
 
-        let p = Point::new(10.0, 10.0);
+        let p = DevicePoint::new(10.0, 10.0);
         let mut ui = Ui::new();
         // 20px up against a 200px fixed travel is a tenth.
-        let out = drag(&mut ui, &feels_like_a_knob, p, Point::new(10.0, -10.0));
+        let out = drag(&mut ui, &feels_like_a_knob, p, DevicePoint::new(10.0, -10.0));
         assert_eq!(value_of(&out), Some(0.6));
 
         let mut ui = Ui::new();
         // 100px right across a 200px-wide rect is half.
-        let out = drag(&mut ui, &feels_like_a_slider, p, Point::new(110.0, 10.0));
+        let out = drag(&mut ui, &feels_like_a_slider, p, DevicePoint::new(110.0, 10.0));
         assert_eq!(value_of(&out), Some(1.0));
     }
 
@@ -1698,7 +1699,7 @@ mod tests {
         // table's catch-all arm used to do to anything it did not recognise.
         let l = one(Semantics::new(Role::Meter).value(0.5, "").actions(Actions::ADJUSTABLE));
         let mut ui = Ui::new();
-        let out = ui.event(Event::down(Point::new(10.0, 10.0), 0.0), &l);
+        let out = ui.event(Event::down(DevicePoint::new(10.0, 10.0), 0.0), &l);
         assert_eq!(out, vec![]);
         assert!(ui.active().is_none());
     }
@@ -1707,7 +1708,7 @@ mod tests {
     fn a_control_that_declares_no_notch_ignores_the_wheel() {
         let l = one(Semantics::new(Role::Slider).value(0.5, "").actions(Actions::ADJUSTABLE));
         let mut ui = Ui::new();
-        assert_eq!(ui.event(Event::scroll(Point::new(10.0, 10.0), 0.0, 1.0, 0.0), &l), vec![]);
+        assert_eq!(ui.event(Event::scroll(DevicePoint::new(10.0, 10.0), 0.0, 1.0, 0.0), &l), vec![]);
     }
 
     #[test]
@@ -1761,8 +1762,8 @@ mod tests {
         -shown.semantics.iter().find(|e| e.id == Some(ROW.indexed(0))).unwrap().rect.y
     }
 
-    fn p(x: f32, y: f32) -> Point {
-        Point::new(x, y)
+    fn p(x: f32, y: f32) -> DevicePoint {
+        DevicePoint::new(x, y)
     }
 
     #[test]
@@ -2006,7 +2007,7 @@ mod tests {
         display::flatten(tree, &l)
     }
 
-    fn click(ui: &mut Ui, l: &DisplayList, at: Point, t: f64) -> Vec<Action> {
+    fn click(ui: &mut Ui, l: &DisplayList, at: DevicePoint, t: f64) -> Vec<Action> {
         let mut out = ui.event(Event::down(at, t), l);
         out.extend(ui.event(Event::up(at, t + 0.05), l));
         out

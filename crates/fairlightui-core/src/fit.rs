@@ -17,15 +17,22 @@
 //! elements.
 //!
 //! The same mechanism covers HiDPI: a 2x display is a fit with `scale = 2`.
+//!
+//! A fit is from a scene's pixels to a window's device pixels, and its
+//! methods are typed so: see [`crate::window`].
 
 use crate::display::{Cmd, Cut, DisplayList};
-use crate::geom::{Corners, Rect, Size};
+use crate::geom::{Corners, Point, Rect, Size};
 use crate::relief::{Edge, Profile};
+use crate::window::{DevicePoint, DeviceRect, DeviceSize};
 
-/// Where a display list's viewport lands inside a target of another size.
+/// Where a display list's viewport lands inside a target of another size:
+/// from the scene's pixels to the target's device pixels.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Fit {
+    /// Device pixels per scene pixel.
     pub scale: f32,
+    /// Where the scene's origin lands, in device pixels.
     pub dx: f32,
     pub dy: f32,
 }
@@ -45,7 +52,7 @@ impl Fit {
     /// display list with no extent has no meaningful scale, and propagating a
     /// NaN into every coordinate would be a far worse failure than showing it
     /// at 1:1.
-    pub fn contain(natural: Size, target: Size) -> Fit {
+    pub fn contain(natural: Size, target: DeviceSize) -> Fit {
         if natural.w <= 0.0 || natural.h <= 0.0 {
             return Fit::IDENTITY;
         }
@@ -55,7 +62,7 @@ impl Fit {
 
     /// A given scale, centred in the target. Used when the scale is chosen by
     /// the caller rather than by the window.
-    pub fn centred(natural: Size, target: Size, scale: f32) -> Fit {
+    pub fn centred(natural: Size, target: DeviceSize, scale: f32) -> Fit {
         Fit {
             scale,
             dx: (target.w - natural.w * scale) / 2.0,
@@ -75,8 +82,8 @@ impl Fit {
     /// area holds is a zoom, and cropping it is the presenter's business --
     /// this is the same arithmetic as [`Fit::centred`] and gives negative
     /// offsets for the same reason.
-    pub fn within(natural: Size, area: Rect, scale: f32) -> Fit {
-        let f = Fit::centred(natural, Size::new(area.w, area.h), scale);
+    pub fn within(natural: Size, area: DeviceRect, scale: f32) -> Fit {
+        let f = Fit::centred(natural, area.size(), scale);
         Fit { dx: f.dx + area.x, dy: f.dy + area.y, ..f }
     }
 
@@ -84,27 +91,36 @@ impl Fit {
         self.scale == 1.0 && self.dx == 0.0 && self.dy == 0.0
     }
 
-    /// Map a point from display-list space into target space.
-    pub fn point(&self, x: f32, y: f32) -> (f32, f32) {
-        (x * self.scale + self.dx, y * self.scale + self.dy)
+    /// Where a point of the scene lands in the target.
+    pub fn point(&self, p: Point) -> DevicePoint {
+        DevicePoint::new(p.x * self.scale + self.dx, p.y * self.scale + self.dy)
     }
 
     /// Map a point back, for turning a cursor position into a hit test.
     ///
     /// Input arrives in target space and the display list is in its own, so
     /// without this every interaction would be offset by the border.
-    pub fn unpoint(&self, x: f32, y: f32) -> (f32, f32) {
-        ((x - self.dx) / self.scale, (y - self.dy) / self.scale)
+    pub fn unpoint(&self, p: DevicePoint) -> Point {
+        Point::new((p.x - self.dx) / self.scale, (p.y - self.dy) / self.scale)
     }
 
-    pub fn rect(&self, r: Rect) -> Rect {
-        let (x, y) = self.point(r.x, r.y);
-        Rect { x, y, w: r.w * self.scale, h: r.h * self.scale }
+    /// Where a rectangle of the scene lands in the target.
+    pub fn rect(&self, r: Rect) -> DeviceRect {
+        let p = self.point(r.origin());
+        DeviceRect::new(p.x, p.y, r.w * self.scale, r.h * self.scale)
     }
 
     /// The area the content occupies inside the target, border excluded.
-    pub fn content(&self, natural: Size) -> Rect {
+    pub fn content(&self, natural: Size) -> DeviceRect {
         self.rect(Rect::from_size(natural))
+    }
+
+    /// A rectangle of a list being fitted, in the list's types: the one
+    /// place a geom `Rect` holds device pixels, in a list
+    /// [`DisplayList::fitted`] made, whose `scale` says so.
+    fn placed(&self, r: Rect) -> Rect {
+        let d = self.rect(r);
+        Rect::new(d.x, d.y, d.w, d.h)
     }
 }
 
@@ -125,6 +141,10 @@ impl DisplayList {
     ///
     /// Only the commands move. The semantics and the scroll regions stay in
     /// the list's own space, which is where the router reads them.
+    ///
+    /// The result is a list for the renderer, whose commands' rectangles are
+    /// in the target's device pixels though they are geom types, as its
+    /// `scale` says. Hit-test and route against the list as built.
     pub fn fitted(&self, fit: Fit) -> DisplayList {
         if fit.is_identity() {
             return self.clone();
@@ -136,7 +156,7 @@ impl DisplayList {
         for cmd in &mut out.cmds {
             match cmd {
                 Cmd::Rect { rect, radius, border, physical, cuts, .. } => {
-                    *rect = fit.rect(*rect);
+                    *rect = fit.placed(*rect);
                     *radius = scale_corners(*radius, s);
                     if let Some(b) = border {
                         b.width *= s;
@@ -146,7 +166,7 @@ impl DisplayList {
                         *cuts = cuts
                             .iter()
                             .map(|c| Cut {
-                                rect: fit.rect(c.rect),
+                                rect: fit.placed(c.rect),
                                 radius: scale_corners(c.radius, s),
                                 edge: c.edge.map(|e| scale_edge(e, s)),
                                 fillet: c.fillet * s,
@@ -155,7 +175,7 @@ impl DisplayList {
                     }
                 }
                 Cmd::Text { rect, spec, physical, .. } => {
-                    *rect = fit.rect(*rect);
+                    *rect = fit.placed(*rect);
                     spec.font.size *= s;
                     spec.font.letter_spacing *= s;
                     scale_physical(physical, s);
@@ -166,7 +186,7 @@ impl DisplayList {
                     // drawn, so scaling the rect has already moved them.
                     // Scaling them here too sent a knob's pointer off the knob
                     // -- invisible for as long as nothing rendered paths.
-                    *rect = fit.rect(*rect);
+                    *rect = fit.placed(*rect);
                     if let Some(st) = stroke {
                         st.width *= s;
                     }
@@ -179,10 +199,10 @@ impl DisplayList {
                     // the series is drawn, zooming buys more columns rather
                     // than wider ones -- which is the whole reason this stays a
                     // command instead of being expanded at flatten time.
-                    *rect = fit.rect(*rect);
+                    *rect = fit.placed(*rect);
                     scale_physical(physical, s);
                 }
-                Cmd::PushClip(rect) => *rect = fit.rect(*rect),
+                Cmd::PushClip(rect) => *rect = fit.placed(*rect),
                 Cmd::PopClip | Cmd::Scroll(_) | Cmd::EndScroll => {}
             }
         }
@@ -229,14 +249,14 @@ mod tests {
     fn a_fit_within_an_area_starts_at_its_origin() {
         // The area is the whole of what the content is centred in, so an
         // exactly proportional one leaves the origin as the only offset.
-        let area = Rect::new(240.0, 0.0, 800.0, 400.0);
+        let area = DeviceRect::new(240.0, 0.0, 800.0, 400.0);
         let f = Fit::within(nat(), area, 1.0);
         assert_eq!((f.scale, f.dx, f.dy), (1.0, 240.0, 0.0));
     }
 
     #[test]
     fn a_fit_within_an_area_centres_what_is_smaller_than_it() {
-        let area = Rect::new(240.0, 10.0, 1000.0, 600.0);
+        let area = DeviceRect::new(240.0, 10.0, 1000.0, 600.0);
         let f = Fit::within(nat(), area, 1.0);
         assert_eq!(f.dx, 240.0 + 100.0);
         assert_eq!(f.dy, 10.0 + 100.0);
@@ -250,10 +270,10 @@ mod tests {
         // Not a coincidence worth leaving to chance: `within` is `centred`
         // plus an origin, and a caller with no sidebar must be able to reach
         // for either.
-        let t = Size::new(1000.0, 600.0);
+        let t = DeviceSize::new(1000.0, 600.0);
         for scale in [0.5f32, 1.0, 3.0] {
             assert_eq!(
-                Fit::within(nat(), Rect::from_size(t), scale),
+                Fit::within(nat(), DeviceRect::from_size(t), scale),
                 Fit::centred(nat(), t, scale),
             );
         }
@@ -264,7 +284,7 @@ mod tests {
         // A crop, not a clamp: the scene is centred and the overhang is equal,
         // which is what makes a zoom look like magnification rather than a
         // drift toward one corner.
-        let area = Rect::new(240.0, 0.0, 400.0, 400.0);
+        let area = DeviceRect::new(240.0, 0.0, 400.0, 400.0);
         let f = Fit::within(nat(), area, 2.0);
         assert_eq!(f.dx, 240.0 - 600.0);
         let c = f.content(nat());
@@ -274,7 +294,7 @@ mod tests {
     #[test]
     fn a_wider_target_pillarboxes() {
         // Height is the binding constraint, so the border is left and right.
-        let f = Fit::contain(nat(), Size::new(1600.0, 400.0));
+        let f = Fit::contain(nat(), DeviceSize::new(1600.0, 400.0));
         assert_eq!(f.scale, 1.0);
         assert_eq!(f.dx, 400.0);
         assert_eq!(f.dy, 0.0);
@@ -282,7 +302,7 @@ mod tests {
 
     #[test]
     fn a_taller_target_letterboxes() {
-        let f = Fit::contain(nat(), Size::new(800.0, 800.0));
+        let f = Fit::contain(nat(), DeviceSize::new(800.0, 800.0));
         assert_eq!(f.scale, 1.0);
         assert_eq!(f.dx, 0.0);
         assert_eq!(f.dy, 200.0);
@@ -290,7 +310,7 @@ mod tests {
 
     #[test]
     fn an_exactly_proportional_target_has_no_border() {
-        let f = Fit::contain(nat(), Size::new(1600.0, 800.0));
+        let f = Fit::contain(nat(), DeviceSize::new(1600.0, 800.0));
         assert_eq!(f.scale, 2.0);
         assert_eq!((f.dx, f.dy), (0.0, 0.0));
     }
@@ -300,7 +320,7 @@ mod tests {
         // The property that matters: whatever the target, the scaled content
         // fits inside it and is centred.
         for (w, h) in [(100.0, 100.0), (1920.0, 1080.0), (300.0, 2000.0), (37.0, 991.0)] {
-            let t = Size::new(w, h);
+            let t = DeviceSize::new(w, h);
             let f = Fit::contain(nat(), t);
             let c = f.content(nat());
             assert!(c.x >= -0.01 && c.y >= -0.01, "{t:?} -> {c:?}");
@@ -311,18 +331,17 @@ mod tests {
 
     #[test]
     fn a_degenerate_viewport_does_not_produce_nan() {
-        let f = Fit::contain(Size::new(0.0, 0.0), Size::new(100.0, 100.0));
+        let f = Fit::contain(Size::new(0.0, 0.0), DeviceSize::new(100.0, 100.0));
         assert!(f.scale.is_finite() && f.dx.is_finite());
         assert_eq!(f, Fit::IDENTITY);
     }
 
     #[test]
     fn unpoint_inverts_point() {
-        let f = Fit::contain(nat(), Size::new(1000.0, 900.0));
+        let f = Fit::contain(nat(), DeviceSize::new(1000.0, 900.0));
         for (x, y) in [(0.0, 0.0), (400.0, 200.0), (799.0, 399.0)] {
-            let (a, b) = f.point(x, y);
-            let (rx, ry) = f.unpoint(a, b);
-            assert!((rx - x).abs() < 1e-3 && (ry - y).abs() < 1e-3);
+            let back = f.unpoint(f.point(Point::new(x, y)));
+            assert!((back.x - x).abs() < 1e-3 && (back.y - y).abs() < 1e-3);
         }
     }
 

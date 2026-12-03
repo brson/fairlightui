@@ -12,6 +12,7 @@
 //! gestures at all, so hosts recorded automation as unrelated point events.
 
 use crate::geom::Point;
+use crate::window::DevicePoint;
 
 /// Which pointer button an event concerns.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -108,40 +109,51 @@ impl Pointer {
     pub const MOUSE: Pointer = Pointer(0);
 }
 
-/// A raw input event.
+/// A raw input event, at a position of type `P`.
+///
+/// As a host makes one it is in the window's device pixels, which is what
+/// every platform reports and what [`Ui::event`](crate::ui::Ui::event)
+/// takes. The router moves it into the scene's pixels, an `Event<Point>`,
+/// before anything hit-tests it, and that is what an [`Interaction`] steps
+/// on.
 ///
 /// `time` is seconds on any monotonic clock. It is part of the event rather
 /// than read from a global so that double-click timing is testable without a
 /// clock.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Event {
+pub struct Event<P = DevicePoint> {
     pub kind: EventKind,
-    pub pos: Point,
+    pub pos: P,
     pub mods: Modifiers,
     pub time: f64,
     pub pointer: Pointer,
 }
 
-impl Event {
+impl<P: Copy> Event<P> {
     /// An event from the mouse.
-    pub fn new(kind: EventKind, pos: Point, time: f64) -> Self {
+    pub fn new(kind: EventKind, pos: P, time: f64) -> Self {
         Event { kind, pos, mods: Modifiers::default(), time, pointer: Pointer::MOUSE }
     }
 
-    pub fn down(pos: Point, time: f64) -> Self {
+    pub fn down(pos: P, time: f64) -> Self {
         Event::new(EventKind::PointerDown(Button::Left), pos, time)
     }
 
-    pub fn up(pos: Point, time: f64) -> Self {
+    pub fn up(pos: P, time: f64) -> Self {
         Event::new(EventKind::PointerUp(Button::Left), pos, time)
     }
 
-    pub fn moved(pos: Point, time: f64) -> Self {
+    pub fn moved(pos: P, time: f64) -> Self {
         Event::new(EventKind::PointerMove, pos, time)
     }
 
-    pub fn scroll(pos: Point, dx: f32, dy: f32, time: f64) -> Self {
+    pub fn scroll(pos: P, dx: f32, dy: f32, time: f64) -> Self {
         Event::new(EventKind::Scroll { dx, dy }, pos, time)
+    }
+
+    /// The same event at another position, in whatever that is in.
+    pub fn at<Q>(self, pos: Q) -> Event<Q> {
+        Event { kind: self.kind, pos, mods: self.mods, time: self.time, pointer: self.pointer }
     }
 
     /// The same, from another pointer.
@@ -199,7 +211,7 @@ pub trait Interaction {
     type Data;
 
     /// Feed one event and get the resulting lifecycle step.
-    fn step(&mut self, ev: &Event) -> Phase<Self::Data>;
+    fn step(&mut self, ev: &Event<Point>) -> Phase<Self::Data>;
 
     /// Whether the interaction currently owns the pointer, and so should keep
     /// receiving events even when they fall outside the target.
@@ -234,7 +246,7 @@ impl Drag {
         Drag::default()
     }
 
-    fn data(&self, ev: &Event) -> DragData {
+    fn data(&self, ev: &Event<Point>) -> DragData {
         let start = self.start.unwrap_or(ev.pos);
         DragData {
             start,
@@ -249,7 +261,7 @@ impl Drag {
 impl Interaction for Drag {
     type Data = DragData;
 
-    fn step(&mut self, ev: &Event) -> Phase<DragData> {
+    fn step(&mut self, ev: &Event<Point>) -> Phase<DragData> {
         match ev.kind {
             EventKind::PointerDown(Button::Left) => {
                 self.start = Some(ev.pos);
@@ -343,7 +355,7 @@ impl Click {
 impl Interaction for Click {
     type Data = ClickData;
 
-    fn step(&mut self, ev: &Event) -> Phase<ClickData> {
+    fn step(&mut self, ev: &Event<Point>) -> Phase<ClickData> {
         match ev.kind {
             EventKind::PointerDown(b) if b == self.button => {
                 self.down = Some(ev.pos);
@@ -405,7 +417,7 @@ pub struct Scroll;
 impl Interaction for Scroll {
     type Data = ScrollData;
 
-    fn step(&mut self, ev: &Event) -> Phase<ScrollData> {
+    fn step(&mut self, ev: &Event<Point>) -> Phase<ScrollData> {
         match ev.kind {
             EventKind::Scroll { dx, dy } => {
                 Phase::Update(ScrollData { pos: ev.pos, dx, dy, mods: ev.mods })
@@ -497,7 +509,7 @@ mod tests {
 
     #[test]
     fn a_click_hears_only_its_own_button() {
-        let right = |e: Event| e.with_button(Button::Right);
+        let right = |e: Event<Point>| e.with_button(Button::Right);
         let mut c = Click::new().button(Button::Right);
         assert!(c.step(&Event::down(p(1.0, 1.0), 0.0)).is_idle());
         assert!(c.step(&Event::up(p(1.0, 1.0), 0.05)).is_idle());

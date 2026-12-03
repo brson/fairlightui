@@ -150,8 +150,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fairlightui_core::geom::Point;
+    use fairlightui_core::fit::Fit;
     use fairlightui_core::interact::Event;
+    use fairlightui_core::window::DevicePoint;
     use fairlightui_core::text::FixedMetrics;
     use fairlightui_core::ui::Ui;
     use fairlightui_view::App as _;
@@ -164,10 +165,12 @@ mod tests {
         model(m).get(name).and_then(Value::as_num).unwrap()
     }
 
-    fn centre(m: &Mixer, id: Id) -> Point {
+    /// Where `id` is drawn, in the window's pixels, which with no fit are
+    /// the scene's.
+    fn centre(m: &Mixer, id: Id) -> DevicePoint {
         let s = m.scene(0.0, &mut FixedMetrics::default());
         let e = s.display.semantics.iter().find(|e| e.id == Some(id)).expect("the control is drawn");
-        Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+        Fit::IDENTITY.point(e.rect.center())
     }
 
     /// Run events through the real router, drawing a frame before each.
@@ -247,7 +250,7 @@ mod tests {
         let mut ui = Ui::new();
         let before = nums(&model(&m), "gain")[2];
         let p = centre(&m, Id::new("gain[2]/hit"));
-        let up = Point::new(p.x, p.y - 30.0);
+        let up = p.offset(0.0, -30.0);
         events(&mut m, &mut ui, [Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
         let after = nums(&model(&m), "gain")[2];
         assert!(after > before, "{before} to {after}");

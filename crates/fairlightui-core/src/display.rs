@@ -1572,7 +1572,7 @@ mod tests {
         assert_eq!(cols(&v, 100.0, 20.0).len(), 100);
 
         let zoomed = series(&v, 100.0, 20.0)
-            .fitted(crate::fit::Fit::contain(Size::new(100.0, 20.0), Size::new(200.0, 40.0)));
+            .fitted(crate::fit::Fit::contain(Size::new(100.0, 20.0), crate::window::DeviceSize::new(200.0, 40.0)));
         let drawn: Vec<Rect> = zoomed
             .cmds
             .iter()

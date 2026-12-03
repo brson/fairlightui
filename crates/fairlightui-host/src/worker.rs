@@ -540,7 +540,7 @@ mod tests {
     use super::*;
     use crate::NextFrame;
     use fairlightui_core::build::Builder;
-    use fairlightui_core::geom::Point;
+    use fairlightui_core::window::DevicePoint;
     use fairlightui_core::interact::{Button, EventKind};
     use fairlightui_core::layout;
     use fairlightui_core::lighting::Lighting;
@@ -621,7 +621,7 @@ mod tests {
     }
 
     fn at(kind: EventKind) -> Event {
-        Event::new(kind, Point::new(50.0, 50.0), 0.0)
+        Event::new(kind, DevicePoint::new(50.0, 50.0), 0.0)
     }
 
     const SOON: Duration = Duration::from_secs(5);

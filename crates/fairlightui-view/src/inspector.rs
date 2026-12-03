@@ -12,7 +12,17 @@
 use fairlightui_core::prelude::*;
 
 use crate::sidebar;
+use fairlightui_core::window::{LogicalPoint, LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_lang::Scheme;
+
+/// The zoom, logical pixels per scene pixel, at which a scene of size
+/// `natural` just fits in `room`: what FIT sets.
+pub fn contain_zoom(natural: Size, room: LogicalSize) -> f32 {
+    if natural.w <= 0.0 || natural.h <= 0.0 {
+        return 1.0;
+    }
+    (room.w / natural.w).min(room.h / natural.h)
+}
 
 /// The narrowest canvas worth calling one, for the minimum inner width.
 const MIN_CANVAS_W: f32 = 160.0;
@@ -621,11 +631,11 @@ pub struct Inspector {
     /// The last hue dialled, which is what HUE shows and SAT turns while the
     /// key is grey and has none of its own. See [`key_hue`].
     pub hue: f32,
-    /// Scene pixels per logical pixel. Not a fit: the window no longer
-    /// decides this.
+    /// Logical pixels per scene pixel, or in pixel mode device pixels per
+    /// scene pixel. Not a fit: the window no longer decides this.
     pub zoom: f32,
-    /// How far the canvas has been dragged from centred, in logical pixels.
-    pub pan: Point,
+    /// How far the scene has been dragged from centred in its canvas.
+    pub pan: LogicalPoint,
     /// Pixel mode: the scene is drawn at 1:1 and enlarged, nearest-neighbour,
     /// rather than drawn again at the zoom.
     ///
@@ -634,12 +644,12 @@ pub struct Inspector {
     /// one scene pixel is one pixel of the screen, and on a desktop scaled
     /// past 100% the scene is smaller than it is without.
     pub pixels: bool,
-    /// Physical pixels per logical one, which the host sets every frame.
+    /// Device pixels per logical one, which the host sets every frame.
     ///
     /// Only pixel mode needs it outside [`Inspector::fit`], which is handed
-    /// it: there the zoom is in physical pixels, and FIT and the pan limits
+    /// it: there the zoom is in device pixels, and FIT and the pan limits
     /// work in logical ones.
-    pub unit: f32,
+    pub unit: ScaleFactor,
     /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
     pub shown: bool,
     /// How much bigger than its designed size the sidebar is drawn. See
@@ -660,9 +670,9 @@ impl Default for Inspector {
             layers: [true; LAYERS.len()],
             hue: DEFAULT_HUE,
             zoom: 1.0,
-            pan: Point::new(0.0, 0.0),
+            pan: LogicalPoint::ZERO,
             pixels: false,
-            unit: 1.0,
+            unit: ScaleFactor::ONE,
             shown: true,
             ui: DEFAULT_UI_SCALE,
             scheme: None,
@@ -709,32 +719,27 @@ impl Inspector {
         if self.shown { sidebar::design().h * self.sidebar_scale() } else { 0.0 }
     }
 
-    /// What is left of a `window` for the scene, in the same units.
-    pub fn canvas(&self, window: Size) -> Rect {
-        Rect::new(0.0, 0.0, (window.w - self.sidebar_w()).max(0.0), window.h)
+    /// What is left of a `window` for the scene.
+    pub fn canvas(&self, window: LogicalSize) -> LogicalRect {
+        LogicalRect::new(0.0, 0.0, (window.w - self.sidebar_w()).max(0.0), window.h)
     }
 
-    /// Where the scene lands, given the canvas in the units being drawn in.
+    /// Where a scene of size `natural` lands in a window whose canvas is
+    /// `canvas`, at `unit` device pixels per logical one.
     ///
-    /// `unit` is physical pixels per logical one, so a fit at zoom 1 puts one
-    /// scene pixel on one *logical* pixel and the scene is the same size on
-    /// any display. Inspecting physical pixels is what a zoom of 4 is for --
-    /// or pixel mode, where the zoom is physical pixels and `unit` only
-    /// places the canvas.
-    pub fn fit(&self, natural: Size, canvas: Rect, unit: f32) -> Fit {
-        let area = Rect::new(
-            canvas.x * unit,
-            canvas.y * unit,
-            canvas.w * unit,
-            canvas.h * unit,
-        );
-        let f = Fit::within(natural, area, self.scale(unit));
-        Fit { dx: f.dx + self.pan.x * unit, dy: f.dy + self.pan.y * unit, ..f }
+    /// A fit at zoom 1 puts one scene pixel on one *logical* pixel, so the
+    /// scene is the same size on any display. Inspecting device pixels is
+    /// what a zoom of 4 is for -- or pixel mode, where the zoom is device
+    /// pixels and `unit` only places the canvas.
+    pub fn fit(&self, natural: Size, canvas: LogicalRect, unit: ScaleFactor) -> Fit {
+        let f = Fit::within(natural, canvas.to_device(unit), self.scale(unit));
+        let pan = self.pan.to_device(unit);
+        Fit { dx: f.dx + pan.x, dy: f.dy + pan.y, ..f }
     }
 
-    /// Physical pixels per scene pixel.
-    fn scale(&self, unit: f32) -> f32 {
-        if self.pixels { self.zoom } else { self.zoom * unit }
+    /// Device pixels per scene pixel.
+    fn scale(&self, unit: ScaleFactor) -> f32 {
+        if self.pixels { self.zoom } else { self.zoom * unit.get() }
     }
 
     /// The window that holds a scene of this size and the controls beside it.
@@ -742,15 +747,15 @@ impl Inspector {
     /// The scene still decides its own half: `Args::target` answers how big
     /// the scene is and this adds the furniture, so a scene opens at the size
     /// it was designed for whether or not there is a sidebar.
-    pub fn window(&self, scene: (u32, u32)) -> (u32, u32) {
+    pub fn window(&self, scene: LogicalSize) -> LogicalSize {
         // Up, not down: a window a fraction short of the sidebar cuts its
         // last row.
-        (scene.0 + self.sidebar_w().ceil() as u32, scene.1.max(self.min_h().ceil() as u32))
+        LogicalSize::new((scene.w + self.sidebar_w()).ceil(), scene.h.max(self.min_h()).ceil())
     }
 
     /// The smallest window the sidebar can be drawn in.
-    pub fn min_window(&self) -> (u32, u32) {
-        ((self.sidebar_w() + MIN_CANVAS_W).ceil() as u32, self.min_h().max(1.0).ceil() as u32)
+    pub fn min_window(&self) -> LogicalSize {
+        LogicalSize::new((self.sidebar_w() + MIN_CANVAS_W).ceil(), self.min_h().max(1.0).ceil())
     }
 
     /// Apply one intent from the sidebar's own scene.
@@ -762,7 +767,7 @@ impl Inspector {
     /// `natural` and `canvas` are only for FIT, which is the one control whose
     /// answer depends on how big the window currently is.
     #[must_use]
-    pub fn apply(&mut self, action: Action, natural: Size, canvas: Rect) -> Option<String> {
+    pub fn apply(&mut self, action: Action, natural: Size, canvas: LogicalRect) -> Option<String> {
         match action {
             Action::Activate { id } => return self.activate(id, natural, canvas),
             // Touching a slider adopts the rig, and that is the whole
@@ -798,7 +803,7 @@ impl Inspector {
         self.rig.key_color = from_hue_sat(hue, sat);
     }
 
-    fn activate(&mut self, id: Id, natural: Size, canvas: Rect) -> Option<String> {
+    fn activate(&mut self, id: Id, natural: Size, canvas: LogicalRect) -> Option<String> {
         if let Some(i) = (0..Tab::ALL.len()).find(|i| tab_id(*i) == id) {
             self.tab = Tab::ALL[i];
             return None;
@@ -824,13 +829,13 @@ impl Inspector {
             ZOOM_OUT => self.zoom_step(false),
             ZOOM_IN => self.zoom_step(true),
             ZOOM_FIT => {
-                let fit = Fit::contain(natural, Size::new(canvas.w, canvas.h)).scale;
-                self.zoom = if self.pixels { fit * self.unit } else { fit };
-                self.pan = Point::new(0.0, 0.0);
+                let fit = contain_zoom(natural, canvas.size());
+                self.zoom = if self.pixels { fit * self.unit.get() } else { fit };
+                self.pan = LogicalPoint::ZERO;
             }
             ZOOM_ONE => {
                 self.zoom = 1.0;
-                self.pan = Point::new(0.0, 0.0);
+                self.pan = LogicalPoint::ZERO;
             }
             PIXELS => self.pixels = !self.pixels,
             RESET_RIG => self.source = Source::Scene,
@@ -866,9 +871,11 @@ impl Inspector {
         }
     }
 
-    /// Move the canvas by `delta` logical pixels, clamped.
-    pub fn pan_by(&mut self, delta: Point, natural: Size, canvas: Rect) {
-        self.pan = Point::new(self.pan.x + delta.x, self.pan.y + delta.y);
+    /// Move the scene as far as the pointer moved `from` one place `to`
+    /// another, clamped.
+    pub fn pan_by(&mut self, from: LogicalPoint, to: LogicalPoint, natural: Size, canvas: LogicalRect) {
+        let (dx, dy) = to.since(from);
+        self.pan = self.pan.offset(dx, dy);
         self.clamp_pan(natural, canvas);
     }
 
@@ -880,16 +887,16 @@ impl Inspector {
     ///
     /// A quarter of whichever is smaller has to stay in view, which is enough
     /// to grab and drag back.
-    pub fn clamp_pan(&mut self, natural: Size, canvas: Rect) {
+    pub fn clamp_pan(&mut self, natural: Size, canvas: LogicalRect) {
         let limit = |content: f32, extent: f32| {
             let keep = 0.25 * content.min(extent);
             ((content + extent) / 2.0 - keep).max(0.0)
         };
         // The scene's size on screen, in the canvas's logical pixels.
-        let shown = self.scale(self.unit) / self.unit;
+        let shown = self.scale(self.unit) / self.unit.get();
         let lx = limit(natural.w * shown, canvas.w);
         let ly = limit(natural.h * shown, canvas.h);
-        self.pan = Point::new(self.pan.x.clamp(-lx, lx), self.pan.y.clamp(-ly, ly));
+        self.pan = LogicalPoint::new(self.pan.x.clamp(-lx, lx), self.pan.y.clamp(-ly, ly));
     }
 
     /// The rig as a `lighting` block, ready to paste into a `.fui`.
@@ -1001,9 +1008,9 @@ mod tests {
     /// Every font size the sidebar draws, at a given scale.
     fn font_sizes(ui: f32) -> Vec<f32> {
         let i = Inspector { ui, tab: Tab::Occlusion, ..Inspector::default() };
-        let (w, h) = i.window((400, 200));
+        let window = i.window(LogicalSize::new(400.0, 200.0));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-        let (chrome, fit) = sidebar.scene(&i, &Default::default(), Size::new(w as f32, h as f32), &mut FixedMetrics::default());
+        let (chrome, fit) = sidebar.scene(&i, &Default::default(), window, ScaleFactor::ONE, &mut FixedMetrics::default());
         let chrome = chrome.display.fitted(fit);
         let mut out: Vec<f32> = chrome
             .cmds
@@ -1051,22 +1058,22 @@ mod tests {
     #[test]
     fn the_canvas_is_the_window_less_the_sidebar_and_all_of_it_when_hidden() {
         let mut i = Inspector::default();
-        let w = Size::new(1088.0, 420.0);
-        assert_eq!(i.canvas(w), Rect::new(0.0, 0.0, 1088.0 - i.sidebar_w(), 420.0));
+        let w = LogicalSize::new(1088.0, 420.0);
+        assert_eq!(i.canvas(w), LogicalRect::new(0.0, 0.0, 1088.0 - i.sidebar_w(), 420.0));
         i.shown = false;
-        assert_eq!(i.canvas(w), Rect::new(0.0, 0.0, 1088.0, 420.0));
+        assert_eq!(i.canvas(w), LogicalRect::new(0.0, 0.0, 1088.0, 420.0));
     }
 
     #[test]
     fn the_window_opens_wide_enough_for_the_sidebar_and_the_scene() {
         let i = Inspector::default();
-        let w = 840 + i.sidebar_w().ceil() as u32;
-        let (_, h) = i.window((840, 408));
-        assert_eq!(i.window((840, 408)), (w, h));
+        let w = (840.0 + i.sidebar_w()).ceil();
+        let h = i.window(LogicalSize::new(840.0, 408.0)).h;
+        assert_eq!(i.window(LogicalSize::new(840.0, 408.0)), LogicalSize::new(w, h));
         // All of the sidebar, its last fraction of a pixel included.
-        assert!(h as f32 >= i.min_h() && (h as f32) < i.min_h() + 1.0, "{h} for a sidebar {} tall", i.min_h());
+        assert!(h >= i.min_h() && h < i.min_h() + 1.0, "{h} for a sidebar {} tall", i.min_h());
         // A tall scene is not cropped to make room for controls that fit.
-        assert_eq!(i.window((840, 900)), (w, 900));
+        assert_eq!(i.window(LogicalSize::new(840.0, 900.0)), LogicalSize::new(w, 900.0));
     }
 
     #[test]
@@ -1077,9 +1084,9 @@ mod tests {
         let natural = Size::new(400.0, 200.0);
         // A window sized so the canvas is exactly the scene, which is what
         // `window` computes and the viewer opens at.
-        let canvas = i.canvas(Size::new(natural.w + i.sidebar_w(), 420.0));
+        let canvas = i.canvas(LogicalSize::new(natural.w + i.sidebar_w(), 420.0));
         assert_eq!(canvas.w, natural.w);
-        let f = i.fit(natural, canvas, 1.0);
+        let f = i.fit(natural, canvas, ScaleFactor::ONE);
         let c = f.content(natural);
         assert_eq!(c.w, 400.0);
         assert_eq!(c.x, 0.0, "a scene the width of its canvas is flush with it");
@@ -1094,9 +1101,9 @@ mod tests {
         // to keep meaning the same thing.
         let i = Inspector::default();
         let natural = Size::new(400.0, 200.0);
-        let canvas = i.canvas(Size::new(natural.w + i.sidebar_w(), 420.0));
-        assert_eq!(i.fit(natural, canvas, 1.0).scale, 1.0);
-        assert_eq!(i.fit(natural, canvas, 2.0).scale, 2.0);
+        let canvas = i.canvas(LogicalSize::new(natural.w + i.sidebar_w(), 420.0));
+        assert_eq!(i.fit(natural, canvas, ScaleFactor::ONE).scale, 1.0);
+        assert_eq!(i.fit(natural, canvas, ScaleFactor(2.0)).scale, 2.0);
     }
 
     #[test]
@@ -1132,7 +1139,7 @@ mod tests {
     fn saturating_a_white_key_warms_it_and_the_hue_survives_going_grey() {
         let mut i = Inspector::default();
         let set = |i: &mut Inspector, k: usize, v: f32| {
-            let _ = i.apply(Action::SetValue { id: tint_id(k), normalized: v }, Size::new(1.0, 1.0), Rect::new(0.0, 0.0, 1.0, 1.0));
+            let _ = i.apply(Action::SetValue { id: tint_id(k), normalized: v }, Size::new(1.0, 1.0), LogicalRect::new(0.0, 0.0, 1.0, 1.0));
         };
         set(&mut i, 1, 0.3);
         assert_eq!(i.source, Source::Viewer, "a tint slider adopts the rig as any slider does");
@@ -1157,10 +1164,9 @@ mod tests {
     }
 
     /// The canvas the demo opens with, for the controls that need one.
-    fn canvas() -> Rect {
+    fn canvas() -> LogicalRect {
         let i = Inspector::default();
-        let (w, h) = i.window((natural().w as u32, natural().h as u32));
-        i.canvas(Size::new(w as f32, h as f32))
+        i.canvas(i.window(LogicalSize::new(natural().w, natural().h)))
     }
 
     fn natural() -> Size {
@@ -1273,14 +1279,15 @@ mod tests {
     fn pixel_mode_zooms_in_physical_pixels() {
         // On a 1.5x display. Without pixel mode a zoom of 1 is a logical
         // pixel, which is one and a half physical ones; with it, one.
-        let mut i = Inspector { zoom: 2.0, unit: 1.5, ..Inspector::default() };
-        assert_eq!(i.fit(natural(), canvas(), 1.5).scale, 3.0);
+        let unit = ScaleFactor(1.5);
+        let mut i = Inspector { zoom: 2.0, unit, ..Inspector::default() };
+        assert_eq!(i.fit(natural(), canvas(), unit).scale, 3.0);
         press(&mut i, PIXELS);
         assert_eq!(i.zoom, 2.0);
-        assert_eq!(i.fit(natural(), canvas(), 1.5).scale, 2.0);
+        assert_eq!(i.fit(natural(), canvas(), unit).scale, 2.0);
         // FIT still fills the canvas, which is in logical pixels.
         press(&mut i, ZOOM_FIT);
-        let want = Fit::contain(natural(), Size::new(canvas().w, canvas().h)).scale * 1.5;
+        let want = contain_zoom(natural(), canvas().size()) * 1.5;
         assert_eq!(i.zoom, want);
     }
 
@@ -1308,19 +1315,20 @@ mod tests {
     #[test]
     fn fitting_or_going_to_one_to_one_recentres_the_scene() {
         let mut i = Inspector { zoom: 4.0, ..Inspector::default() };
-        i.pan_by(Point::new(-300.0, 40.0), natural(), canvas());
+        i.pan_by(LogicalPoint::ZERO, LogicalPoint::new(-300.0, 40.0), natural(), canvas());
         assert_ne!(i.pan.x, 0.0);
         press(&mut i, ZOOM_FIT);
-        assert_eq!(i.pan, Point::new(0.0, 0.0));
+        assert_eq!(i.pan, LogicalPoint::ZERO);
     }
 
     #[test]
     fn panning_cannot_push_the_scene_out_of_the_canvas() {
         let mut i = Inspector { zoom: 2.0, ..Inspector::default() };
         let (n, c) = (natural(), canvas());
-        i.pan_by(Point::new(-100000.0, -100000.0), n, c);
+        i.pan_by(LogicalPoint::ZERO, LogicalPoint::new(-100000.0, -100000.0), n, c);
         let content = Rect::new(0.0, 0.0, n.w * i.zoom, n.h * i.zoom);
-        let shown = i.fit(n, c, 1.0).content(n);
+        // At one device pixel per logical one, so the two compare directly.
+        let shown = i.fit(n, c, ScaleFactor::ONE).content(n).to_logical(ScaleFactor::ONE);
         let overlap = |a: f32, b: f32, x: f32, w: f32| (a.min(x + w) - b.max(x)).max(0.0);
         let ox = overlap(c.max_x(), c.x, shown.x, shown.w);
         let oy = overlap(c.max_y(), c.y, shown.y, shown.h);

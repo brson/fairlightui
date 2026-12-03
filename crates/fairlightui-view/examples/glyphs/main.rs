@@ -218,7 +218,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fairlightui_core::geom::Point;
+    // The router has no fit, so the window's pixels are the scene's.
+    use fairlightui_core::window::DevicePoint;
     use fairlightui_core::interact::Event;
     use fairlightui_core::ui::Ui;
     use fairlightui_view::App as _;
@@ -259,7 +260,7 @@ mod tests {
 
     fn click(g: &mut Glyphs, ui: &mut Ui, id: Id) {
         let r = rect_of(g, id);
-        let p = Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let p = DevicePoint::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
         gesture(g, ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
     }
 
@@ -290,14 +291,14 @@ mod tests {
         let mut ui = Ui::new();
 
         // A third of the way along is a page, not a third of one.
-        let (from, third) = (Point::new(track.x, y), Point::new(track.x + track.w / 3.0, y));
+        let (from, third) = (DevicePoint::new(track.x, y), DevicePoint::new(track.x + track.w / 3.0, y));
         gesture(&mut g, &mut ui, &[Event::down(from, 0.0), Event::moved(third, 0.1), Event::up(third, 0.2)]);
         frame(&g);
         let pages = num_of(&g, "pages");
         let at = list(&g.hosted.borrow().doc.model, "at")[0].as_num().unwrap();
         assert_eq!(at * (pages - 1.0), (at * (pages - 1.0)).round(), "the slider rests between pages, at {at}");
 
-        let to = Point::new(track.x + track.w, y);
+        let to = DevicePoint::new(track.x + track.w, y);
         gesture(&mut g, &mut ui, &[Event::down(third, 0.3), Event::moved(to, 0.4), Event::up(to, 0.5)]);
         frame(&g);
         assert_eq!(num_of(&g, "page"), pages - 1.0);

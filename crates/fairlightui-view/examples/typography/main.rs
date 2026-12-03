@@ -165,7 +165,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fairlightui_core::geom::Point;
+    use fairlightui_core::fit::Fit;
     use fairlightui_core::interact::Event;
     use fairlightui_core::text::FixedMetrics;
     use fairlightui_core::ui::Ui;
@@ -185,7 +185,7 @@ mod tests {
         let mut m = FixedMetrics::default();
         let s = t.scene(0.0, &mut m);
         let e = s.display.semantics.iter().find(|e| e.id == Some(Id::new(id))).expect("the control is drawn");
-        let p = Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0);
+        let p = Fit::IDENTITY.point(e.rect.center());
         for ev in [Event::down(p, 0.0), Event::up(p, 0.05)] {
             let s = t.scene(0.0, &mut m);
             for a in ui.event(ev, &s.display) {

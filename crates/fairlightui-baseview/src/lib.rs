@@ -91,7 +91,8 @@ use baseview::{
     TimerHandle, Window, WindowContext, WindowHandler, WindowSettings, WindowSize,
 };
 use fairlightui_core::fit::Fit;
-use fairlightui_core::geom::{Point, Size};
+use fairlightui_core::geom::Size;
+use fairlightui_core::window::{DevicePoint, DeviceSize};
 use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH, Pointer};
 use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
 use fairlightui_host::Front;
@@ -333,7 +334,7 @@ pub fn open_with<A: App + 'static>(
             // First, so it is dropped first. See the module note.
             gpu: RefCell::new(gpu),
             front: RefCell::new(front),
-            cursor: Cell::new(Point::new(0.0, 0.0)),
+            cursor: Cell::new(DevicePoint::ZERO),
             mods: Cell::new(Modifiers::default()),
             frames_left: Cell::new(frames),
             capture,
@@ -519,9 +520,8 @@ impl Gpu {
         })
     }
 
-    fn size(&self) -> Size {
-        let (w, h) = self.swapchain.size();
-        Size::new(w as f32, h as f32)
+    fn size(&self) -> DeviceSize {
+        DeviceSize::from_whole(self.swapchain.size())
     }
 
     /// Copy the swapchain image out, so a test can look at what was drawn.
@@ -602,7 +602,7 @@ struct Host {
     /// The app, on a thread of its own, and what routes input to it and
     /// draws its scenes here.
     front: RefCell<Front>,
-    cursor: Cell<Point>,
+    cursor: Cell<DevicePoint>,
     mods: Cell<Modifiers>,
     /// Frames before closing, for tests.
     frames_left: Cell<Option<u64>>,
@@ -710,7 +710,8 @@ impl WindowHandler for Host {
 
         match mouse {
             MouseEvent::CursorMoved { position, modifiers } => {
-                self.cursor.set(Point::new(position.x as f32, position.y as f32));
+                // baseview reports the cursor in physical pixels.
+                self.cursor.set(DevicePoint::new(position.x as f32, position.y as f32));
                 self.mods.set(translate_mods(modifiers));
                 self.input(EventKind::PointerMove)
             }

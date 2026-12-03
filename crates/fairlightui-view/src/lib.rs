@@ -57,7 +57,7 @@ use fairlightui_core::geom::Size;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_core::geom::{Point, Rect};
+use fairlightui_core::window::{DevicePoint, DeviceRect, DeviceSize, LogicalPoint, LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_gpu::{connect, connect_surface, surface_choice, Frame, Magnify, Renderer, Swapchain, View};
 
 
@@ -330,7 +330,9 @@ impl Args {
         self.size.map(|(w, h)| Size::new(w as f32 / self.zoom, h as f32 / self.zoom))
     }
 
-    /// The target size for a scene of natural size `natural`.
+    /// The target size for a scene of natural size `natural`: device pixels
+    /// for a PNG, which has no display to scale for, and logical pixels for
+    /// a window, which the display scales.
     pub fn target(&self, natural: Size) -> (u32, u32) {
         match self.size {
             Some(wh) => wh,
@@ -378,20 +380,20 @@ impl Placement {
     /// the scaling, the zoom and the display's together. A scale that is not
     /// whole gives blocks of uneven width, which is what nearest-neighbour at
     /// that scale is.
-    pub fn new(natural: Size, fit: Fit, area: Rect, pixels: bool) -> Placement {
+    pub fn new(natural: Size, fit: Fit, area: DeviceRect, pixels: bool) -> Placement {
         let fit = Fit { dx: fit.dx.round(), dy: fit.dy.round(), ..fit };
         if pixels {
             let size = (natural.w.ceil().max(1.0) as u32, natural.h.ceil().max(1.0) as u32);
             let magnify = Magnify { scale: fit.scale, origin: (fit.dx as i32, fit.dy as i32) };
             return Placement { fit, drawn: Fit::IDENTITY, size, magnify };
         }
-        let extent = Rect::new(
+        let extent = DeviceRect::new(
             fit.dx,
             fit.dy,
             (natural.w * fit.scale).ceil().max(1.0),
             (natural.h * fit.scale).ceil().max(1.0),
         );
-        let area = Rect::new(area.x.round(), area.y.round(), area.w.floor(), area.h.floor());
+        let area = DeviceRect::new(area.x.round(), area.y.round(), area.w.floor(), area.h.floor());
         let inside = extent.x >= area.x
             && extent.y >= area.y
             && extent.max_x() <= area.max_x()
@@ -502,8 +504,10 @@ pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 
     // Fit before building the atlas: glyph outlines are placed at the size
     // they will be drawn, which is what keeps text sharp under zoom. In
     // pixel mode they are drawn at 1:1, and the enlarging comes after.
-    let area = Rect::new(0.0, 0.0, w as f32, h as f32);
-    let fit = Fit::contain(natural, Size::new(w as f32, h as f32));
+    // A file has no display to scale for: its pixels are device pixels.
+    let target = DeviceSize::from_whole((w, h));
+    let fit = Fit::contain(natural, target);
+    let area = DeviceRect::from_size(target);
     let place = Placement::new(natural, fit, area, args.pixels);
     let display = scene.display.fitted(place.drawn);
     let atlas = text::atlas_for(&display);
@@ -756,7 +760,8 @@ mod window {
         /// to it and draws its scenes here. The sidebar's furniture is beside
         /// it, not in it.
         front: Front,
-        cursor: Point,
+        /// Where the pointer is, as winit reports it.
+        cursor: DevicePoint,
         mods: Modifiers,
         start: web_time::Instant,
         state: Option<State>,
@@ -789,7 +794,7 @@ mod window {
         ///
         /// The pan is the canvas's, so it is here rather than in either `Ui`:
         /// no node declared it and no hit test finds it.
-        panning: Option<Point>,
+        panning: Option<DevicePoint>,
         /// What `--layers` and `--rig` asked for.
         ///
         /// Only read where there is no sidebar: one seeded from these answers
@@ -1151,23 +1156,23 @@ mod window {
 
         #[test]
         fn a_pointer_in_the_sidebar_does_not_reach_the_scene() {
-            use super::{route, Point, Rect, Target};
-            let canvas = Rect::new(0.0, 0.0, 840.0, 420.0);
-            assert_eq!(route(canvas, Point::new(400.0, 200.0), false, false), Target::Scene);
-            assert_eq!(route(canvas, Point::new(900.0, 200.0), false, false), Target::Chrome);
+            use super::{route, LogicalPoint, LogicalRect, Target};
+            let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
+            assert_eq!(route(canvas, LogicalPoint::new(400.0, 200.0), false, false), Target::Scene);
+            assert_eq!(route(canvas, LogicalPoint::new(900.0, 200.0), false, false), Target::Chrome);
             // The boundary belongs to the sidebar, since `Rect::contains`
             // excludes its far edge and the sidebar starts there.
-            assert_eq!(route(canvas, Point::new(840.0, 200.0), false, false), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(840.0, 200.0), false, false), Target::Chrome);
         }
 
         #[test]
         fn a_drag_that_leaves_the_sidebar_keeps_the_control_it_started_on() {
-            use super::{route, Point, Rect, Target};
-            let canvas = Rect::new(0.0, 0.0, 840.0, 420.0);
+            use super::{route, LogicalPoint, LogicalRect, Target};
+            let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
             // Deep in the canvas, but the sidebar holds the grab.
-            assert_eq!(route(canvas, Point::new(40.0, 40.0), false, true), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), false, true), Target::Chrome);
             // And the other way: a knob dragged out over the controls.
-            assert_eq!(route(canvas, Point::new(900.0, 40.0), true, false), Target::Scene);
+            assert_eq!(route(canvas, LogicalPoint::new(900.0, 40.0), true, false), Target::Scene);
         }
 
         #[test]
@@ -1184,24 +1189,20 @@ mod window {
         }
     }
 
-    /// Where to put a `w` by `h` logical window to centre it on `monitor`.
+    /// Where to put a window of `size` to centre it on `monitor`.
     ///
     /// Physical, because a monitor's position only exists in physical pixels --
     /// logical coordinates are per-monitor once two displays scale differently,
     /// which on a mixed desktop they invariably do.
     fn centred_on(
         monitor: &winit::monitor::MonitorHandle,
-        w: u32,
-        h: u32,
+        size: LogicalSize,
     ) -> winit::dpi::PhysicalPosition<i32> {
-        let scale = monitor.scale_factor();
-        let size = monitor.size();
+        let want = size.to_device(ScaleFactor(monitor.scale_factor() as f32));
+        let room = monitor.size();
         let at = monitor.position();
-        let free = |extent: u32, want: f64| ((extent as f64 - want) / 2.0).max(0.0) as i32;
-        winit::dpi::PhysicalPosition::new(
-            at.x + free(size.width, f64::from(w) * scale),
-            at.y + free(size.height, f64::from(h) * scale),
-        )
+        let free = |extent: u32, want: f32| ((extent as f32 - want) / 2.0).max(0.0) as i32;
+        winit::dpi::PhysicalPosition::new(at.x + free(room.width, want.w), at.y + free(room.height, want.h))
     }
 
     /// What wgpu reports about the display, in the shape the toolkit decides on.
@@ -1241,13 +1242,13 @@ mod window {
         Chrome,
     }
 
-    /// Which scene an event at `at` is for, in logical pixels.
+    /// Which scene an event at `at` is for.
     ///
     /// **A grab outranks position.** A drag that starts on a slider and leaves
     /// the sidebar has to keep the slider, which is the property [`Ui`]
     /// already has within one scene and which two routers would otherwise
     /// lose between them. Position only decides when neither holds one.
-    fn route(canvas: Rect, at: Point, scene_grab: bool, chrome_grab: bool) -> Target {
+    fn route(canvas: LogicalRect, at: LogicalPoint, scene_grab: bool, chrome_grab: bool) -> Target {
         if chrome_grab {
             Target::Chrome
         } else if scene_grab || canvas.contains(at) {
@@ -1257,17 +1258,14 @@ mod window {
         }
     }
 
-    /// The window in logical pixels, and how many physical ones each is.
+    /// The window in logical pixels, and how many device pixels each is.
     ///
     /// The space the sidebar is laid out in and the cursor is reasoned about
-    /// in. Winit reports the cursor in physical pixels, so everything the
+    /// in. Winit reports the cursor in device pixels, so everything the
     /// sidebar is asked about the pointer has to come back through `unit`.
-    fn logical(state: &State) -> (Size, f32) {
-        let unit = state.window.scale_factor() as f32;
-        (
-            Size::new(state.swapchain.size().0 as f32 / unit, state.swapchain.size().1 as f32 / unit),
-            unit,
-        )
+    fn logical(state: &State) -> (LogicalSize, ScaleFactor) {
+        let unit = ScaleFactor(state.window.scale_factor() as f32);
+        (DeviceSize::from_whole(state.swapchain.size()).to_logical(unit), unit)
     }
 
     impl Host {
@@ -1371,7 +1369,7 @@ mod window {
                 None => Target::Scene,
                 Some(insp) => route(
                     insp.canvas(logical),
-                    Point::new(ev.pos.x / unit, ev.pos.y / unit),
+                    ev.pos.to_logical(unit),
                     self.front.pane.ui.active().is_some(),
                     self.chrome.ui.active().is_some(),
                 ),
@@ -1400,8 +1398,7 @@ mod window {
                 // drawn there, and does not reach the scene's controls.
                 Target::Scene if picking && kind == EventKind::PointerDown(Button::Left) => {
                     if let Some(scene) = self.front.scene() {
-                        let (x, y) = self.scene_fit.unpoint(ev.pos.x, ev.pos.y);
-                        self.picker.pick(scene, Point::new(x, y));
+                        self.picker.pick(scene, self.scene_fit.unpoint(ev.pos));
                         changed = true;
                     }
                 }
@@ -1448,8 +1445,7 @@ mod window {
             let Some(state) = self.state.as_ref() else { return false };
             let (logical, unit) = logical(state);
             let Some(insp) = self.inspector.as_mut() else { return false };
-            let at = Point::new(self.cursor.x / unit, self.cursor.y / unit);
-            if !insp.canvas(logical).contains(at) || dy == 0.0 {
+            if !insp.canvas(logical).contains(self.cursor.to_logical(unit)) || dy == 0.0 {
                 return false;
             }
             insp.zoom_step(dy > 0.0);
@@ -1513,10 +1509,12 @@ mod window {
             // The scene decides its own half and the sidebar adds its
             // furniture, so a scene still opens at the size it was designed
             // for whether or not there are controls beside it.
-            let (w, h) = match self.inspector.as_ref() {
-                Some(insp) => insp.window(self.args.target(natural(&self.front))),
-                None => self.args.target(natural(&self.front)),
+            let scene = LogicalSize::from_whole(self.args.target(natural(&self.front)));
+            let size = match self.inspector.as_ref() {
+                Some(insp) => insp.window(scene),
+                None => scene,
             };
+            let (w, h) = size.whole();
             // Hidden until the first frame is drawn into it, which is the
             // better part of half a second on Windows: an empty window that
             // long reads as a hang. Wayland cannot hide one, and has no need:
@@ -1529,7 +1527,7 @@ mod window {
                 // Otherwise the sidebar can be dragged into a shape it was not
                 // laid out for, and the clip on its body is all that stops the
                 // page spilling over the canvas.
-                let (mw, mh) = insp.min_window();
+                let (mw, mh) = insp.min_window().whole();
                 attrs = attrs.with_min_inner_size(winit::dpi::LogicalSize::new(mw, mh));
             }
             if let Some(spec) = self.args.display.as_deref() {
@@ -1559,7 +1557,7 @@ mod window {
                     Some(i) => {
                         let m = &monitors[i];
                         println!("opening on display {i}: {}", names[i].as_deref().unwrap_or("?"));
-                        attrs = attrs.with_position(centred_on(m, w, h));
+                        attrs = attrs.with_position(centred_on(m, size));
                     }
                     // Not fatal, deliberately. The usual source of a spec is
                     // `FAIRLIGHTUI_DISPLAY`, and a monitor that is unplugged
@@ -1656,19 +1654,17 @@ mod window {
                 WindowEvent::CloseRequested => event_loop.exit(),
                 WindowEvent::ThemeChanged(theme) => self.follow(Some(theme)),
                 WindowEvent::CursorMoved { position, .. } => {
-                    let to = Point::new(position.x as f32, position.y as f32);
+                    let to = DevicePoint::new(position.x as f32, position.y as f32);
                     let was = self.cursor;
                     self.cursor = to;
                     // A pan is the canvas moving rather than a control being
                     // driven, so it does not go through a router at all.
                     if let Some(_from) = self.panning {
-                        let unit = state.window.scale_factor() as f32;
-                        let (logical, _) = logical(state);
+                        let (logical, unit) = logical(state);
                         let natural = natural(&self.front);
                         if let Some(insp) = self.inspector.as_mut() {
                             let canvas = insp.canvas(logical);
-                            let d = Point::new((to.x - was.x) / unit, (to.y - was.y) / unit);
-                            insp.pan_by(d, natural, canvas);
+                            insp.pan_by(was.to_logical(unit), to.to_logical(unit), natural, canvas);
                         }
                         state.window.request_redraw();
                         return;
@@ -1694,7 +1690,7 @@ mod window {
                         let idle = self.front.pane.ui.active().is_none() && self.chrome.ui.active().is_none();
                         if pressed && idle {
                             let (logical, unit) = logical(state);
-                            let at = Point::new(self.cursor.x / unit, self.cursor.y / unit);
+                            let at = self.cursor.to_logical(unit);
                             let over_canvas = self
                                 .inspector
                                 .as_ref()
@@ -1798,21 +1794,16 @@ mod window {
                 }
                 WindowEvent::RedrawRequested => {
                     let t = self.start.elapsed().as_secs_f64();
-                    let target = Size::new(state.swapchain.size().0 as f32, state.swapchain.size().1 as f32);
-                    let unit = state.window.scale_factor() as f32;
-                    let (logical, _) = logical(state);
+                    let target = DeviceSize::from_whole(state.swapchain.size());
+                    let (logical, unit) = logical(state);
 
                     // What a scene that fills the window is laid out in: the
-                    // canvas beside the sidebar, or the whole window, in
-                    // logical pixels.
+                    // canvas beside the sidebar, or the whole window.
                     let area = match self.inspector.as_ref() {
-                        Some(insp) => {
-                            let c = insp.canvas(logical);
-                            Size::new(c.w, c.h)
-                        }
+                        Some(insp) => insp.canvas(logical).size(),
                         None => logical,
                     };
-                    self.front.window(area);
+                    self.front.window(area.as_scene());
 
                     // The application's newest scene, built on its own thread,
                     // and the sidebar's, built here if something it can see
@@ -1858,10 +1849,7 @@ mod window {
                             let (hover, pressed) = self.chrome.pointer();
                             sidebar.pointer(hover, pressed);
                             let finish = self.picker.view();
-                            let (chrome, place) = sidebar.scene(insp, &finish, logical, &mut self.metrics);
-                            // Where the sidebar sits in the window's logical
-                            // pixels, then those drawn at the display's scale.
-                            let fit = Fit { scale: place.scale * unit, dx: place.dx * unit, dy: place.dy * unit };
+                            let (chrome, fit) = sidebar.scene(insp, &finish, logical, unit, &mut self.metrics);
                             self.chrome.ui.set_fit(fit);
                             Some((chrome, fit))
                         }
@@ -1879,11 +1867,10 @@ mod window {
                     let (fit, area, lighting, pixels) = match self.inspector.as_ref() {
                         Some(insp) => {
                             let canvas = insp.canvas(logical);
-                            let area = Rect::new(canvas.x * unit, canvas.y * unit, canvas.w * unit, canvas.h * unit);
-                            (insp.fit(natural, canvas, unit), area, insp.lighting(), insp.pixels)
+                            (insp.fit(natural, canvas, unit), canvas.to_device(unit), insp.lighting(), insp.pixels)
                         }
                         None => {
-                            let area = Rect::new(0.0, 0.0, target.w, target.h);
+                            let area = DeviceRect::from_size(target);
                             let fit = Fit::contain(natural, target);
                             (fit, area, self.rig_flags.applied(scene.lighting), self.args.pixels)
                         }
@@ -1991,7 +1978,7 @@ mod window {
             args,
             front,
             metrics: fairlightui_text::bundled::shaper(),
-            cursor: Point::new(0.0, 0.0),
+            cursor: DevicePoint::ZERO,
             mods: Modifiers::default(),
             start,
             state: None,

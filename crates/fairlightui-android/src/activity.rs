@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use android_logger::Config;
 use fairlightui_core::fit::Fit;
-use fairlightui_core::geom::{Point, Size};
+use fairlightui_core::window::{DevicePoint, DeviceSize, ScaleFactor};
 use fairlightui_core::interact::{Event, Modifiers, Pointer};
 use fairlightui_core::node::Edges;
 use fairlightui_gpu::{Renderer, Swapchain, best_adapter, surface_choice};
@@ -291,7 +291,7 @@ impl Host {
         self.gpu = Some(gpu);
     }
 
-    fn touch(&mut self, phase: TouchPhase, id: u64, pos: Point) {
+    fn touch(&mut self, phase: TouchPhase, id: u64, pos: DevicePoint) {
         let phase = match phase {
             TouchPhase::Started => Phase::Started,
             TouchPhase::Moved => Phase::Moved,
@@ -322,8 +322,10 @@ impl Host {
         // fills it is laid out in dp and drawn at the density, so its 48px
         // is a finger's width on any phone.
         let (w, h) = swapchain.size();
-        let dp = window.scale_factor() as f32;
-        self.front.window(Size::new(w as f32 / dp, h as f32 / dp));
+        let size = DeviceSize::from_whole((w, h));
+        let dp = ScaleFactor(window.scale_factor() as f32);
+        self.front.window(size.to_logical(dp).as_scene());
+        let dp = dp.get();
         let i = insets(&self.android);
         self.front.inset(Edges { left: i.left / dp, top: i.top / dp, right: i.right / dp, bottom: i.bottom / dp });
         if let Some(took) = self.front.take()
@@ -335,7 +337,7 @@ impl Host {
         // Not built yet, which the first frame can be: the build thread
         // wakes the loop when it is.
         let Some(scene) = self.front.scene() else { return };
-        let fit = Fit::contain(scene.viewport(), Size::new(w as f32, h as f32));
+        let fit = Fit::contain(scene.viewport(), size);
         self.front.pane.ui.set_fit(fit);
 
         let acquiring = Instant::now();
@@ -424,7 +426,8 @@ impl ApplicationHandler<Built> for Host {
                 self.redraw();
             }
             WindowEvent::Touch(touch) => {
-                let pos = Point::new(touch.location.x as f32, touch.location.y as f32);
+                // winit reports a touch in physical pixels.
+                let pos = DevicePoint::new(touch.location.x as f32, touch.location.y as f32);
                 self.touch(touch.phase, touch.id, pos);
             }
             WindowEvent::RedrawRequested => self.frame(),

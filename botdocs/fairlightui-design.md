@@ -714,7 +714,7 @@ encodes, so bloom is light tone-mapped with everything else rather than
 screen-blended after.
 
 **Rig lengths scale with the fit.** `ao_radius`, `bloom_radius` and the like
-are logical pixels that travel outside the display list, so the host applies
+are scene pixels that travel outside the display list, so the host applies
 `Lighting::scaled` beside `fitted`; otherwise a zoomed render is not the same
 picture.
 
@@ -813,7 +813,7 @@ any profile.
   the roughness as `alpha^2 + 2 sigma^2` (`Texture::fold`). Seen small, a
   textured surface is rougher rather than glossier, and zooming moves detail
   between the picture and the roughness.
-- **Units and anchoring.** Lengths are logical pixels, scaled by
+- **Units and anchoring.** Lengths are scene pixels, scaled by
   `DisplayList::scale`. A rect's pattern is anchored at its corner; a glyph's,
   fill's or stroke's at its command's corner, so a pattern moves with what
   wears it and every glyph of a label shares one.
@@ -880,9 +880,28 @@ wants a variant per feel). **Nothing reads `Role` for behaviour** — only the
 audit, to pick a size threshold. `Travel::None` with `SET_VALUE` is
 meaningful: settable by automation or keyboard, not by dragging.
 
-**Coordinates.** `Ui` holds the `Fit` and takes events in *window* space.
-Requiring callers to unfit first is one forgettable line, and an embedder who
-forgets gets input silently offset by the letterbox.
+**Coordinates.** `Ui` holds the `Fit` and takes events in the window's
+device pixels. Requiring callers to unfit first is one forgettable line, and
+an embedder who forgets gets input silently offset by the letterbox.
+
+**Three kinds of pixel, three sets of types** (`fairlightui_core::window`):
+
+| pixels | types | what is in them |
+| --- | --- | --- |
+| a scene's | `geom::{Point, Size, Rect}` | a document's `px`, layout, the display list as built, semantics, hit tests |
+| a window's device | `DevicePoint`, `DeviceSize`, `DeviceRect` | swapchains, every platform's pointer events, where a `Fit` lands |
+| a window's logical | `LogicalPoint`, `LogicalSize`, `LogicalRect` | a host's own furniture (the viewer's sidebar, canvas and pan), CSS pixels, Android dp |
+
+The conversions are the only ways across: a `ScaleFactor` between device and
+logical, a `Fit` from scene to device (`point`, `unpoint`, `rect`, `content`),
+and `LogicalSize::as_scene` for a scene that fills a window, one scene pixel
+to one logical. An `Event` a host makes is an `Event<DevicePoint>`, the
+default; the router moves it to an `Event<Point>` before anything hit-tests
+it. Two places still hold one space in another's types, each documented
+where it is: a list `DisplayList::fitted` made holds device pixels in geom
+types, for the renderer, and whole device pixels travel as `(u32, u32)`
+through the swapchain and the GPU API. A test that drives a `Ui` with no
+fit says so: `Fit::IDENTITY.point(rect.center())`.
 
 ### 3.5 Application state and the intent model
 
