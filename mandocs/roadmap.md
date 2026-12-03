@@ -8,3 +8,4 @@
 
 - prelude
 - uilib
+- slidedeck/streaming overlay
