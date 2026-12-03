@@ -15,7 +15,7 @@ use fairlightui_core::lighting::{ALBEDO_CEILING, METAL_BASE_FLOOR, is_plausible_
 use fairlightui_core::node::{Align, Dim, Edges, Id, Justify, LineCap};
 use fairlightui_core::paint_kind::{Albedo, OutOfRange};
 use fairlightui_core::material::{MaterialId, MaterialTable};
-use fairlightui_core::motion::{Appear, Motion, Spring};
+use fairlightui_core::motion::{Animates, Appear, Motion, Spring};
 use fairlightui_core::relief::{Axis, Carve, Edge, MAX_CARVES, Measure, Profile};
 use fairlightui_core::semantics::{Control, Cursor, Extent, Role, Travel};
 use fairlightui_core::text::{Face, Overflow, Str, TextAlign, TextValign};
@@ -326,6 +326,14 @@ impl Props {
     }
 
     pub fn opt_motion(&self, name: Prop) -> Option<Motion> {
+        if !self.has(name)
+            && let Some(a) = self.find(Prop::Animates)
+        {
+            self.warn(
+                Diag::warning(a.span, format!("`animates` says what the `{}` beside it moves, and there is none", name.name()))
+                    .help("`transition = spring(120ms); animates = [elevation, finish]`"),
+            );
+        }
         self.expect(name, |r| match r {
             Read::Motion(v) => Some(v),
             _ => None,
@@ -1022,10 +1030,49 @@ impl Props {
                     return Err(Diag::new(e.span, format!("a spring's bounce is from 0 to {}", Spring::MAX_BOUNCE))
                         .note("0 arrives without passing its target, and 1 would never settle"));
                 }
-                Ok(Some(Motion::Spring(Spring::new(duration, bounce))))
+                let spring = Spring::new(duration, bounce);
+                Ok(Some(Motion::Spring(match self.animates()? {
+                    Some(a) => spring.animating(a),
+                    None => spring,
+                })))
             }
             _ => Err(bad()),
         }
+    }
+
+    /// `animates = [elevation, finish]`: which of the groups the spring
+    /// beside it moves, `layout`, `shape`, `elevation`, `dim` and `finish`.
+    /// The rest change at once.
+    fn animates(&self) -> Result<Option<Animates>, Diag> {
+        let Some(e) = self.find(Prop::Animates) else { return Ok(None) };
+        let names = || Animates::NAMED.iter().map(|(n, _)| *n);
+        let words = names().collect::<Vec<_>>().join(", ");
+        let Value::List(items) = &e.value else {
+            return Err(Diag::new(e.span, format!("`animates` is a list of what the spring moves: {words}"))
+                .help("`animates = [elevation, finish]`"));
+        };
+        let mut out = Animates::NONE;
+        for item in items.iter() {
+            let found = match item {
+                Value::Name(n) => Animates::NAMED.iter().find(|(name, _)| **name == **n),
+                _ => None,
+            };
+            let Some((_, a)) = found else {
+                let said = match item {
+                    Value::Name(n) => format!("`{n}`"),
+                    other => other.kind().to_string(),
+                };
+                return Err(Diag::new(e.span, format!("a spring moves {words}, and not {said}")).did_you_mean(
+                    match item {
+                        Value::Name(n) => n,
+                        _ => "",
+                    },
+                    names(),
+                ));
+            };
+            out = out.union(*a);
+        }
+        Ok(Some(out))
     }
 
     /// `flat`, `dome`, `dome(25deg)`, `bevel(2px)`, `groove(1px)`,

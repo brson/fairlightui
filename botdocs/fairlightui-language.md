@@ -544,13 +544,29 @@ one textured metal differ and each stays the same from frame to frame.
 | property | takes | absent |
 | --- | --- | --- |
 | `transition` | `none`, `spring(time)`, `spring(time, bounce)` | as its parent |
+| `animates` | a list of `layout`, `shape`, `elevation`, `dim`, `finish`: what the `transition` beside it moves | everything |
 | `appear` | `none`, `fade`, `rise`, `grow` | as its parent |
 
 `transition` says how an element moves when what it is changes. The time is
 how long the move takes to look finished and must be more than zero; the
 bounce runs from 0, which arrives without passing its target, to 0.95, which
 rings. What moves is what is drawn: position and size, elevation, dim, radii,
-line widths, and the colour and light of every surface. A material changes at
+line widths, and the colour and light of every surface.
+
+`animates`, written beside a `transition`, says which of those it moves;
+the rest change at once. `layout` is where the element is and how big,
+`shape` its radii and line widths, `elevation` and `dim` themselves, and
+`finish` the colour and light. A button eases its press and not where the
+layout puts it, so it says `animates = [elevation, finish]`, and moved by a
+change around it -- a sidebar being dragged wider -- it is where it now is at
+once. Inherited with the transition. Arriving and leaving, `appear` moves
+everything whatever `animates` says.
+
+Nothing animates a change of the size the scene is laid out at: a window or
+a panel being resized moves everything in it at once, while whatever was
+already moving carries on from there, and nothing comes or goes with it.
+
+A material changes at
 once, as does anything whose shape changed (a border appearing, a solid
 becoming a gradient). An element seen for the first time is drawn where it is.
 While something moves the host draws the scene it has rather than building the

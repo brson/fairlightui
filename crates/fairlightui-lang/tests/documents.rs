@@ -2621,6 +2621,25 @@ fn a_transition_on_the_scene_reaches_everything() {
 }
 
 #[test]
+fn animates_says_what_a_transition_moves_and_what_is_inside_moves_the_same() {
+    use fairlightui_core::motion::{Animates, Motion, Spring};
+    let m = motions(
+        "scene { size = (100px, 40px)\n\
+           stack { pin = 0px; finish = theme.bg_panel; transition = spring(150ms); animates = [elevation, finish]\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset }\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset; transition = spring(150ms) }\n\
+           } }",
+    );
+    let press = Motion::Spring(Spring::new(0.15, 0.0).animating(Animates::ELEVATION.union(Animates::FINISH)));
+    assert_eq!(m, vec![press, press, Motion::Spring(Spring::new(0.15, 0.0))]);
+
+    let w = warnings("scene { size = (10px, 10px); stack { transition = spring(150ms); animates = [elevaton] } }");
+    assert!(w.contains("a spring moves layout, shape, elevation, dim, finish, and not `elevaton`"), "{w}");
+    let w = warnings("scene { size = (10px, 10px); stack { animates = [elevation] } }");
+    assert!(w.contains("`animates` says what the `transition` beside it moves, and there is none"), "{w}");
+}
+
+#[test]
 fn a_transition_that_is_not_one_says_what_it_should_be() {
     let w = warnings("scene { size = (10px, 10px); stack { transition = spring(3px) } }");
     assert!(w.contains("a spring's time is a time, and this is a number in px"), "{w}");

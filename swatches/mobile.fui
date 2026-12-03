@@ -59,7 +59,7 @@ component pad {
     stack {
       id = self; bind = model.slot; value = value; role = button; label = label
       min_w = phone.target; h = phone.target; radius = 8px; profile = bevel(2px)
-      transition = style.press
+      transition = style.press; animates = [elevation, finish]
       elevation = if pressed { style.down } else { 1.5px }
       finish = if active or flash and pressed { lit } else { theme.bg_inset }
       text {

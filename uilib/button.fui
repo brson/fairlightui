@@ -29,9 +29,10 @@ scene {
   stack {
     id = hit; bind = model.slot; value = value; role = button; label = label
     size = (60px, 28px); radius = 4px; profile = bevel(1.5px)
-    // It moves there, and lights, rather than jumping: quick enough to feel
-    // like the press, and with the label riding along inside it.
-    transition = style.press
+    // It sinks and lights rather than jumping: quick enough to feel like the
+    // press, with the label riding along inside it. Only those: moved by the
+    // layout, it is where it now is at once.
+    transition = style.press; animates = [elevation, finish]
     // Held down, it sits just below the panel.
     elevation = if pressed { style.down } else { style.up }
     finish = if active { style.lit } else { theme.bg_inset }

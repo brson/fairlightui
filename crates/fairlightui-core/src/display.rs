@@ -796,6 +796,14 @@ fn tail_str(id: &Option<Id>, motion: &Motion) -> String {
     }
     if let Motion::Spring(sp) = motion {
         let _ = write!(s, " spring({}s,{})", f(sp.duration), f(sp.bounce));
+        if sp.animates != crate::motion::Animates::ALL {
+            let names: Vec<&str> = crate::motion::Animates::NAMED
+                .iter()
+                .filter(|(_, a)| sp.animates.contains(*a))
+                .map(|(n, _)| *n)
+                .collect();
+            let _ = write!(s, "[{}]", names.join(","));
+        }
     }
     s
 }

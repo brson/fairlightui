@@ -532,6 +532,17 @@ closed-form, a spring is as right on a late frame as on time, and is the same
 arithmetic a shader could do if composing on the CPU is ever the cost (it is
 a tenth of a millisecond now).
 
+**What a spring moves, and why.** Each number is in a group -- layout, shape,
+elevation, dim, finish -- and a spring carries the groups it moves
+(`Spring::animates`, written `animates = [...]`); a number outside them takes
+its new value at once, carrying on with whatever it was already doing. And a
+change has a cause: a list laid out at another size than the last is a resize,
+and nothing animates what it moves, while what was in flight carries on from
+its new place and nothing comes or goes with it. These are CSS's
+`transition-property` and SwiftUI's transactions: a button that eased every
+number slid behind a sidebar's edge while it was dragged, because the layout
+moving it was a change like its press. Arriving and leaving move everything.
+
 **Coming and going** is the same mechanism with a starting point. Flatten
 resolves a node's `Appear` into an `Entry` on each command — `Fade`,
 `Rise(depth)` or `Grow(centre)`, the depth and centre the declaring node's, so

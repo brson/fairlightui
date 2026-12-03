@@ -53,6 +53,7 @@ macro_rules! props {
 props! {
     Albedo = "albedo",
     Align = "align",
+    Animates = "animates",
     Appear = "appear",
     AlignSelf = "align_self",
     AltValue = "alt_value",
@@ -418,6 +419,8 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)),
     prop(Prop::Seed, Want::Ratio, Default_::None),
     prop(Prop::Transition, Want::Motion, Default_::None),
+    // No default: everything the transition beside it moves.
+    prop(Prop::Animates, Want::List, Default_::None),
     // No default, which is "as its parent does", as `transition`'s is.
     prop(Prop::Appear, Want::OneOf(APPEARS), Default_::None),
     prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
@@ -1127,7 +1130,13 @@ mod tests {
                 if matches!(p.want, Want::Slot | Want::Payload | Want::Refused(_)) {
                     continue;
                 }
-                let src = document_for(spec, &format!("{} = {}", p.name, literal(&p)));
+                // `animates` qualifies the `transition` beside it, and alone is
+                // a mistake of its own.
+                let written = match p.name {
+                    Prop::Animates => "transition = spring(100ms); animates = [elevation]".to_string(),
+                    _ => format!("{} = {}", p.name, literal(&p)),
+                };
+                let src = document_for(spec, &written);
                 if let Some(e) = complaint(&src) {
                     assert!(
                         e.contains("has no property"),

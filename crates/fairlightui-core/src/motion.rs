@@ -14,6 +14,12 @@
 //! or one whose shape changed (a border appeared, a solid colour became a
 //! gradient), is drawn as it is.
 //!
+//! Each number is in one of the [`Animates`] groups -- where the command is
+//! and how big, its shape, its elevation, its dim, its finish -- and a spring
+//! moves only the groups it says. The rest change at once. A button that
+//! eases its press says `elevation` and `finish`, so when the layout moves it
+//! it is where it now is at once, as it would be with no spring at all.
+//!
 //! Motion is inherited because a command's values are absolute: a child's
 //! elevation is its parent's plus its own. Were only the parent to spring, the
 //! child would arrive at once and the parent catch up. Springs are linear, so
@@ -34,6 +40,14 @@
 //! The first list an animator is given, and any after [`Animator::snap_next`],
 //! is drawn as it is: a document opening, or reloaded with every key moved,
 //! is not a page of things arriving.
+//!
+//! # Resizing
+//!
+//! A list laid out at another size than the last is a change no spring
+//! animates: what the room moved is where it now is at once, and what was
+//! already moving carries on from there. Nothing arrives or leaves with it
+//! either. A window or a panel being dragged to a new size moves everything
+//! in it every frame, and nothing should trail the edge.
 
 use std::borrow::Cow;
 use rustc_hash::FxHashMap;
@@ -41,7 +55,7 @@ use rustc_hash::FxHashMap;
 use crate::color::{Brush, Color};
 use crate::display::{Cmd, DisplayList};
 use crate::finish::Finish;
-use crate::geom::{Point, Rect};
+use crate::geom::{Point, Rect, Size};
 use crate::node::Key;
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -130,14 +144,22 @@ pub enum Motion {
 pub struct Spring {
     pub duration: f32,
     pub bounce: f32,
+    /// Which of a command's numbers it moves; the rest change at once.
+    pub animates: Animates,
 }
 
 impl Spring {
     /// The largest `bounce` taken: at 1 a spring never settles.
     pub const MAX_BOUNCE: f32 = 0.95;
 
+    /// A spring that moves everything.
     pub fn new(duration: f32, bounce: f32) -> Self {
-        Spring { duration, bounce }
+        Spring { duration, bounce, animates: Animates::ALL }
+    }
+
+    /// The same spring, moving only `animates`.
+    pub fn animating(self, animates: Animates) -> Self {
+        Spring { animates, ..self }
     }
 
     /// Where a value is and how fast it is moving, `dt` seconds after it was
@@ -163,6 +185,43 @@ impl Spring {
             let v = ((b * wd - zeta * w * u0) * c - (u0 * wd + zeta * w * b) * s) * decay;
             (u, v)
         }
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+/// Which groups of a command's numbers a spring moves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Animates(u8);
+
+impl Animates {
+    pub const NONE: Animates = Animates(0);
+    /// Where it is and how big: its rect, and the rects cut from it.
+    pub const LAYOUT: Animates = Animates(1 << 0);
+    /// Its corner radii and line widths.
+    pub const SHAPE: Animates = Animates(1 << 1);
+    /// Its elevation, and the plane it rises from.
+    pub const ELEVATION: Animates = Animates(1 << 2);
+    pub const DIM: Animates = Animates(1 << 3);
+    /// The colours of every surface it draws: paint, light and coverage.
+    pub const FINISH: Animates = Animates(1 << 4);
+    pub const ALL: Animates = Animates(0b1_1111);
+
+    /// Every group, as a document names it.
+    pub const NAMED: [(&'static str, Animates); 5] = [
+        ("layout", Animates::LAYOUT),
+        ("shape", Animates::SHAPE),
+        ("elevation", Animates::ELEVATION),
+        ("dim", Animates::DIM),
+        ("finish", Animates::FINISH),
+    ];
+
+    pub const fn contains(self, other: Animates) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn union(self, other: Animates) -> Animates {
+        Animates(self.0 | other.0)
     }
 }
 
@@ -236,14 +295,24 @@ impl Track {
         }
     }
 
-    /// Spring every number towards `numbers`, from wherever it has got to.
-    fn retarget(&mut self, numbers: &[f32], now: f64) {
-        for (c, want) in self.channels.iter_mut().zip(numbers) {
-            if c.target != *want {
-                let (u, v) = c.state(self.spring, now);
-                let x = f64::from(c.target) + u;
-                *c = Channel { target: *want, since: now, u0: x - f64::from(*want), v0: v };
+    /// Take `numbers`, in `groups`, as what each number is to be: those in
+    /// `animated` spring there from wherever they have got to, and the rest
+    /// are there at once, carrying on with whatever moving they were already
+    /// doing.
+    fn retarget(&mut self, numbers: &[f32], groups: &[Animates], animated: Animates, now: f64) {
+        for ((c, want), group) in self.channels.iter_mut().zip(numbers).zip(groups) {
+            if c.target == *want {
+                continue;
             }
+            let (u, v) = c.state(self.spring, now);
+            *c = match animated.contains(*group) {
+                true => {
+                    let x = f64::from(c.target) + u;
+                    Channel { target: *want, since: now, u0: x - f64::from(*want), v0: v }
+                }
+                false if u == 0.0 && v == 0.0 => Channel::at_rest(*want),
+                false => Channel { target: *want, since: now, u0: u, v0: v },
+            };
         }
     }
 
@@ -253,7 +322,7 @@ impl Track {
         let mut i = 0;
         let mut moving = false;
         let spring = self.spring;
-        each_number(cmd, &mut |x| {
+        each_number(cmd, &mut |_, x| {
             let c = &mut self.channels[i];
             i += 1;
             let (u, v) = c.state(spring, now);
@@ -282,9 +351,12 @@ pub struct Animator {
     /// drawn as it is.
     started: bool,
     snap: bool,
+    /// The viewport of the last list drawn.
+    viewport: Size,
     /// Scratch, reused frame to frame.
     seen: Vec<Key>,
     numbers: Vec<f32>,
+    groups: Vec<Animates>,
 }
 
 impl Animator {
@@ -309,8 +381,13 @@ impl Animator {
 
     /// `list` as it should be drawn at `now`, in seconds on the clock the
     /// host keeps.
+    ///
+    /// A list laid out at another size than the last is a change nothing
+    /// animates; see the module's note on resizing.
     pub fn present<'a>(&mut self, list: &'a DisplayList, now: f64) -> Cow<'a, DisplayList> {
         self.moving = false;
+        let resized = self.started && list.viewport != self.viewport;
+        self.viewport = list.viewport;
         let snap = self.snap || !self.started;
         self.started = true;
         self.snap = false;
@@ -337,18 +414,22 @@ impl Animator {
             let Motion::Spring(spring) = motion else { continue };
             self.seen.push(key);
             self.numbers.clear();
-            each_number(cmd, &mut |x| self.numbers.push(*x));
+            self.groups.clear();
+            each_number(cmd, &mut |g, x| {
+                self.numbers.push(*x);
+                self.groups.push(g);
+            });
             let shape = (kind(cmd), self.numbers.len());
 
             // New, or a different shape under an old key: from where it comes
             // in, if it comes in any way, and otherwise where it is.
             if self.tracks.get(&key).is_none_or(|t| t.shape != shape) {
                 let mut track = Track::at_rest(spring, shape, &self.numbers);
-                if !snap && entry != Entry::None {
+                if !snap && !resized && entry != Entry::None {
                     let mut from = cmd.clone();
                     entry.away(&mut from);
                     let mut start = Vec::with_capacity(self.numbers.len());
-                    each_number(&mut from, &mut |x| start.push(*x));
+                    each_number(&mut from, &mut |_, x| start.push(*x));
                     for (c, (x, want)) in track.channels.iter_mut().zip(start.iter().zip(&self.numbers)) {
                         *c = Channel { target: *want, since: now, u0: f64::from(*x - *want), v0: 0.0 };
                     }
@@ -364,9 +445,15 @@ impl Animator {
                 }
                 track.spring = spring;
             }
-            // Back before it had finished leaving: it turns round.
+            // Back before it had finished leaving: it turns round, as an
+            // arrival does, whatever its spring moves.
+            let animated = match (resized, track.leaving) {
+                (true, _) => Animates::NONE,
+                (false, true) => Animates::ALL,
+                (false, false) => spring.animates,
+            };
             track.leaving = false;
-            track.retarget(&self.numbers, now);
+            track.retarget(&self.numbers, &self.groups, animated, now);
             track.entry = entry;
             track.after = previous;
             track.clips.clone_from(&clips);
@@ -377,9 +464,13 @@ impl Animator {
 
         // What was not drawn this frame leaves, if it has a way to, and is
         // forgotten otherwise.
+        // What goes because the room changed goes at once; what was already
+        // on its way out carries on.
         self.seen.sort_unstable();
         let seen = &self.seen;
-        self.tracks.retain(|k, t| seen.binary_search(k).is_ok() || (t.last.is_some() && t.entry != Entry::None));
+        self.tracks.retain(|k, t| {
+            seen.binary_search(k).is_ok() || (t.last.is_some() && t.entry != Entry::None && (t.leaving || !resized))
+        });
         let mut ghosts: Vec<(usize, Key)> = Vec::new();
         for (key, track) in &mut self.tracks {
             if self.seen.binary_search(key).is_ok() {
@@ -391,10 +482,14 @@ impl Animator {
                 let mut to = last.clone();
                 track.entry.away(&mut to);
                 self.numbers.clear();
-                each_number(&mut to, &mut |x| self.numbers.push(*x));
-                let numbers = std::mem::take(&mut self.numbers);
-                track.retarget(&numbers, now);
-                self.numbers = numbers;
+                self.groups.clear();
+                each_number(&mut to, &mut |g, x| {
+                    self.numbers.push(*x);
+                    self.groups.push(g);
+                });
+                let (numbers, groups) = (std::mem::take(&mut self.numbers), std::mem::take(&mut self.groups));
+                track.retarget(&numbers, &groups, Animates::ALL, now);
+                (self.numbers, self.groups) = (numbers, groups);
             }
             ghosts.push((track.order, *key));
         }
@@ -506,23 +601,18 @@ fn kind(cmd: &Cmd) -> u8 {
     }
 }
 
-/// Every number of `cmd` that moves, in an order that depends only on its
-/// shape.
-fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(&mut f32)) {
+/// Every number of `cmd` that moves, with the group it is in, in an order
+/// that depends only on its shape.
+fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(Animates, &mut f32)) {
     match cmd {
         Cmd::Rect { rect, radius, finish, border, physical, cuts, .. } => {
-            for x in [&mut rect.x, &mut rect.y, &mut rect.w, &mut rect.h] {
-                f(x);
-            }
-            for x in [&mut physical.elevation, &mut physical.plane, &mut physical.dim] {
-                f(x);
-            }
+            placed(rect, physical, f);
             for x in [&mut radius.tl, &mut radius.tr, &mut radius.br, &mut radius.bl] {
-                f(x);
+                f(Animates::SHAPE, x);
             }
             surface(finish, f);
             if let Some(b) = border {
-                f(&mut b.width);
+                f(Animates::SHAPE, &mut b.width);
                 surface(&mut b.finish, f);
             }
             // A cut springs with the rect it is cut from, which is not the
@@ -532,36 +622,26 @@ fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(&mut f32)) {
                 let mut moved = cuts.to_vec();
                 for c in &mut moved {
                     for x in [&mut c.rect.x, &mut c.rect.y, &mut c.rect.w, &mut c.rect.h] {
-                        f(x);
+                        f(Animates::LAYOUT, x);
                     }
                     for x in [&mut c.radius.tl, &mut c.radius.tr, &mut c.radius.br, &mut c.radius.bl, &mut c.fillet] {
-                        f(x);
+                        f(Animates::SHAPE, x);
                     }
                 }
                 *cuts = moved.into();
             }
         }
         Cmd::Text { rect, finish, physical, .. } | Cmd::Columns { rect, finish, physical, .. } => {
-            for x in [&mut rect.x, &mut rect.y, &mut rect.w, &mut rect.h] {
-                f(x);
-            }
-            for x in [&mut physical.elevation, &mut physical.plane, &mut physical.dim] {
-                f(x);
-            }
+            placed(rect, physical, f);
             surface(finish, f);
         }
         Cmd::Path { rect, fill, stroke, physical, .. } => {
-            for x in [&mut rect.x, &mut rect.y, &mut rect.w, &mut rect.h] {
-                f(x);
-            }
-            for x in [&mut physical.elevation, &mut physical.plane, &mut physical.dim] {
-                f(x);
-            }
+            placed(rect, physical, f);
             if let Some(fill) = fill {
                 surface(fill, f);
             }
             if let Some(s) = stroke {
-                f(&mut s.width);
+                f(Animates::SHAPE, &mut s.width);
                 surface(&mut s.finish, f);
             }
         }
@@ -569,13 +649,24 @@ fn each_number(cmd: &mut Cmd, f: &mut impl FnMut(&mut f32)) {
     }
 }
 
+/// Where a command is and how big, and how it sits.
+fn placed(rect: &mut Rect, physical: &mut crate::display::Physical, f: &mut impl FnMut(Animates, &mut f32)) {
+    for x in [&mut rect.x, &mut rect.y, &mut rect.w, &mut rect.h] {
+        f(Animates::LAYOUT, x);
+    }
+    for x in [&mut physical.elevation, &mut physical.plane] {
+        f(Animates::ELEVATION, x);
+    }
+    f(Animates::DIM, &mut physical.dim);
+}
+
 /// A surface's paint and its light. Its material is a choice, not a
 /// quantity, and changes at once.
-fn surface(finish: &mut Finish, f: &mut impl FnMut(&mut f32)) {
+fn surface(finish: &mut Finish, f: &mut impl FnMut(Animates, &mut f32)) {
     match &mut finish.albedo {
         Brush::Solid(c) => colour(c, f),
         Brush::Linear { angle_deg, from, to } => {
-            f(angle_deg);
+            f(Animates::FINISH, angle_deg);
             colour(from, f);
             colour(to, f);
         }
@@ -583,9 +674,9 @@ fn surface(finish: &mut Finish, f: &mut impl FnMut(&mut f32)) {
     colour(&mut finish.emission, f);
 }
 
-fn colour(c: &mut Color, f: &mut impl FnMut(&mut f32)) {
+fn colour(c: &mut Color, f: &mut impl FnMut(Animates, &mut f32)) {
     for x in [&mut c.r, &mut c.g, &mut c.b, &mut c.a] {
-        f(x);
+        f(Animates::FINISH, x);
     }
 }
 
@@ -595,7 +686,7 @@ mod tests {
     use crate::display::Physical;
     use crate::geom::{Corners, Rect};
 
-    const SPRING: Spring = Spring { duration: 0.2, bounce: 0.0 };
+    const SPRING: Spring = Spring { duration: 0.2, bounce: 0.0, animates: Animates::ALL };
 
     fn rect(key: u64, x: f32, motion: Motion) -> Cmd {
         comes(key, x, motion, Entry::None)
@@ -754,6 +845,87 @@ mod tests {
         assert!(mid > 0.0 && mid < 1.0, "{mid}");
         assert_eq!(alpha(&a.present(&two, 3.0), 2), Some(1.0));
         assert!(!a.moving());
+    }
+
+    #[test]
+    fn a_list_at_another_size_is_drawn_where_it_is() {
+        let at = |w: f32, x: f32| DisplayList { viewport: Size::new(w, 100.0), ..list(vec![rect(1, x, Motion::Spring(SPRING))]) };
+        let mut a = Animator::new();
+        a.present(&at(200.0, 0.0), 0.0);
+        // The room changed: what moved with it is there at once.
+        assert_eq!(x_of(&a.present(&at(300.0, 100.0), 1.0), 0), 100.0);
+        assert!(!a.moving());
+        // And a change after it, at that size, moves as one does.
+        assert_eq!(x_of(&a.present(&at(300.0, 0.0), 2.0), 0), 100.0);
+        assert!(a.moving());
+    }
+
+    fn elevation_of(list: &DisplayList, i: usize) -> f32 {
+        list.cmds[i].physical().expect("a command").elevation
+    }
+
+    fn raised(key: u64, x: f32, elevation: f32, motion: Motion) -> Cmd {
+        let mut c = rect(key, x, motion);
+        if let Cmd::Rect { physical, .. } = &mut c {
+            physical.elevation = elevation;
+        }
+        c
+    }
+
+    #[test]
+    fn a_spring_moves_only_what_it_animates() {
+        let press = Motion::Spring(SPRING.animating(Animates::ELEVATION.union(Animates::FINISH)));
+        let mut a = Animator::new();
+        a.present(&list(vec![raised(1, 0.0, 1.0, press)]), 0.0);
+        // The layout moved it and a press sank it, on the same frame.
+        let to = list(vec![raised(1, 100.0, -0.5, press)]);
+        let drawn = a.present(&to, 1.0);
+        assert_eq!(x_of(&drawn, 0), 100.0, "where it is, at once");
+        assert_eq!(elevation_of(&drawn, 0), 1.0, "and sinking from where it was");
+        assert!(a.moving());
+        let later = a.present(&to, 1.05);
+        assert_eq!(x_of(&later, 0), 100.0);
+        assert!(elevation_of(&later, 0) < 1.0 && elevation_of(&later, 0) > -0.5);
+    }
+
+    #[test]
+    fn what_was_moving_carries_on_through_a_resize() {
+        let at = |w: f32, cmds: Vec<Cmd>| DisplayList { viewport: Size::new(w, 100.0), ..list(cmds) };
+        let mut a = Animator::new();
+        a.present(&at(200.0, vec![raised(1, 0.0, 0.0, Motion::Spring(SPRING))]), 0.0);
+        // A press sinks it, and the spring sets off.
+        a.present(&at(200.0, vec![raised(1, 0.0, -4.0, Motion::Spring(SPRING))]), 1.0);
+        let sunk = elevation_of(&a.present(&at(200.0, vec![raised(1, 0.0, -4.0, Motion::Spring(SPRING))]), 1.05), 0);
+        assert!(sunk < 0.0 && sunk > -4.0, "{sunk}");
+        // Then the room changes and moves it: it is there at once, and still
+        // sinking.
+        let wider = at(300.0, vec![raised(1, 50.0, -4.0, Motion::Spring(SPRING))]);
+        let resized = a.present(&wider, 1.05);
+        assert_eq!(x_of(&resized, 0), 50.0);
+        assert_eq!(elevation_of(&resized, 0), sunk, "the press carries on from where it had got to");
+        assert!(a.moving());
+        let later = elevation_of(&a.present(&at(300.0, vec![raised(1, 50.0, -4.0, Motion::Spring(SPRING))]), 1.1), 0);
+        assert!(later < sunk, "{later} after {sunk}");
+    }
+
+    #[test]
+    fn nothing_arrives_or_leaves_because_the_room_changed() {
+        let at = |w: f32, cmds: Vec<Cmd>| DisplayList { viewport: Size::new(w, 100.0), ..list(cmds) };
+        let mut a = Animator::new();
+        a.present(&at(200.0, vec![comes(1, 0.0, FADES, Entry::Fade)]), 0.0);
+        // One goes and another comes, as a narrower room makes them.
+        let l = at(100.0, vec![comes(2, 0.0, FADES, Entry::Fade)]);
+        let drawn = a.present(&l, 1.0);
+        assert_eq!(alpha(&drawn, 2), Some(1.0), "no fading in");
+        assert_eq!(alpha(&drawn, 1), None, "no fading out");
+        assert!(!a.moving());
+
+        // But one already leaving keeps leaving.
+        let mut a = Animator::new();
+        a.present(&at(200.0, vec![comes(1, 0.0, FADES, Entry::Fade)]), 0.0);
+        a.present(&at(200.0, vec![]), 1.0);
+        let fading = alpha(&a.present(&at(300.0, vec![]), 1.05), 1).expect("still on its way out");
+        assert!(fading > 0.0 && fading < 1.0, "{fading}");
     }
 
     #[test]

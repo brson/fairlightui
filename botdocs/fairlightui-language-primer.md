@@ -243,7 +243,7 @@ the list it does.
 | `radius` `border` | yes | -- | -- | -- |
 | `elevation` `profile` `dim` | yes | yes | yes | yes |
 | `seed` | yes | yes | yes | -- |
-| `transition` `appear` | yes | yes | -- | yes |
+| `transition` `animates` `appear` | yes | yes | -- | yes |
 | `role` `label` `readout` `steps` `travel` `wheel` `strokable` `id` `bind` | yes | yes | -- | -- |
 | `value` `alt_value` | yes | -- | -- | -- |
 
@@ -285,6 +285,7 @@ and each leaf's own:
 | `dim` | 0..1 | 1; turns the subtree down, multiplying down the tree |
 | `seed` | a whole number | where the element is written; which variant of a textured material it and its subtree wear |
 | `transition` | `none`, `spring(time)`, `spring(time, bounce)` | as its parent; §8 |
+| `animates` | a list: `layout` `shape` `elevation` `dim` `finish` | everything; what the `transition` beside it moves; §8 |
 | `appear` | `none` `fade` `rise` `grow` | as its parent; §8 |
 | `role` | §6 | `none` |
 | `label` | a string | what the control is called |
@@ -934,6 +935,12 @@ scene {
 It is inherited, so one on a panel moves the panel's contents with it, and
 one on `scene` reaches everything. `spring(120ms)` is a button's press, as
 `uilib/button.fui` has it; 250 to 450ms suits a panel or a page.
+
+`animates` says what it moves, of `layout` (where and how big), `shape`
+(radii, line widths), `elevation`, `dim` and `finish`; the rest change at
+once. A button says `animates = [elevation, finish]`: its press eases, and
+when the layout moves it, it is there at once. A window or panel being
+resized never animates what it moves.
 
 `appear` is how an element comes and goes, timed by its `transition` -- with
 none, it appears at once whatever `appear` says. It is inherited too.
