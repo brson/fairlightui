@@ -10,7 +10,8 @@
 //
 // It is drawn at ten sevenths of its size, times `--ui-scale`: the uilib
 // controls are written against a seven-pixel label and the sidebar's labels
-// are ten. Every length below is in those units.
+// are ten. Every length below is in those units. The sidebar's own text is
+// larger than the controls', at `label`, for reading at a glance.
 //
 // Lit by the prelude's rig and in the prelude's theme, never the viewed
 // scene's, so it stays legible whatever is done to the scene's light.
@@ -72,7 +73,7 @@ let inner = 7px
 let gap = 7px
 let tight = 3.5px
 let row = 18.2px
-let label = 7px
+let label = 10px
 let tabs_h = 3 * row + 4 * tight
 let slider_h = 23px
 let tabs = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
@@ -133,12 +134,12 @@ scene {
                 }
                 stack { grow = 1 }
                 text {
-                  content = model.f_lch; size = label * 0.9; valign = center
+                  content = model.f_lch; size = label * 0.95; valign = center
                   finish = { albedo = theme.text_label.albedo }
                 }
               }
               text {
-                content = model.f_albedo; size = label * 0.9
+                content = model.f_albedo; size = label * 0.95
                 finish = { albedo = theme.text_label.albedo }
               }
               for (i, p) in model.f_params {
@@ -150,15 +151,15 @@ scene {
                 }
               }
               text {
-                content = model.f_readout; size = label * 0.9
+                content = model.f_readout; size = label * 0.95
                 finish = { albedo = theme.text_label.albedo }
               }
               text {
-                content = model.f_emission; size = label * 0.9
+                content = model.f_emission; size = label * 0.95
                 finish = { albedo = theme.text_label.albedo }
               }
               text {
-                content = model.f_material; size = label * 0.9
+                content = model.f_material; size = label * 0.95
                 finish = { albedo = theme.text_label.albedo }
               }
               for (i, p) in model.f_params {
@@ -238,7 +239,7 @@ scene {
                 lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
               }
               text {
-                content = model.caption; grow = 1; size = label * 0.9
+                content = model.caption; grow = 1; size = label * 0.95
                 finish = { albedo = theme.text_label.albedo }
               }
             } else {
