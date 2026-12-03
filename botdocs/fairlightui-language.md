@@ -397,8 +397,11 @@ drawing it as #f38360 so the rest of the scene still shows
 ---'
 ```
 
-A finish answers to its three fields: `.albedo` is its colour (a gradient's
-first), `.emission` its light, black if none was written, and `.material`
+A finish answers to its three fields: `.albedo` is its albedo as written, a
+colour or a gradient, typed `albedo`: it passes whole into another finish,
+and scales, a gradient stop by stop, but is not a colour, so it is no
+gradient's stop,
+`.emission` its light, black if none was written, and `.material`
 what it is made of, which is how one colour is worn by several materials.
 A material answers `.name` with the name it was defined by. A record is made a finish where it is bound to a name that is
 one: a theme role, a palette entry, or a prop declared `finish` or defaulted
@@ -1004,6 +1007,7 @@ takes it.
 | --- | --- |
 | `str`, `bool`, `colour`, `finish`, `material`, `range` | those kinds |
 | `gradient` | `linear(angle, from, to)`, an albedo that is not one colour |
+| `albedo` | `colour \| gradient`, what a finish paints |
 | `number` | a bare number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | any other name | that word: `center` |
@@ -1020,7 +1024,7 @@ it may not be typed `finish` or `material`, which are the document's own. A
 record in a slot is a record, and becomes a finish where it lands in one:
 `finish = model.f` draws it, and `model.f * 0.5` is refused. A host that
 edits a finish keeps all of it but the material in a record,
-`look: { albedo: colour | gradient, emission: colour }`, and the document
+`look: { albedo: albedo, emission: colour }`, and the document
 makes the finish of that and a material it names; a host that chooses a
 look keeps a word or a flag in a slot, and the document chooses the finish.
 

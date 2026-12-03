@@ -93,7 +93,7 @@ model {
   act = ""
   // The finish but its material: an albedo, a colour or a gradient, and the
   // light it makes.
-  look: { albedo: colour | gradient, emission: colour } = { albedo = #8a99a8, emission = #000000 }
+  look: { albedo: albedo, emission: colour } = { albedo = #8a99a8, emission = #000000 }
   // The finish as a `.fui` would write it, and what is wrong with it.
   spelled = ""
   caption = ""

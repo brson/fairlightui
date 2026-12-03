@@ -15,7 +15,7 @@ brush, a colour and a `MaterialId`.
 Since `83d0c58` a record is made a built finish where it is bound to a name
 typed `finish`: a theme role, a palette entry, or a prop the check pass types
 `finish`, written so or defaulted to one (`Module::finishes`). So whatever is
-typed `finish` answers alike: `.albedo` is a colour, a gradient's first;
+typed `finish` answers alike: `.albedo` was a colour, a gradient's first;
 `.emission` a colour; `.material` a name; `*` scales its light. A record a
 `let` holds is a record until it lands where a finish goes.
 
@@ -94,14 +94,17 @@ overrides the theme roles that should wear it.
    may not be typed `finish` or `material` (`check::slot_type`). A record in
    one is a record, made a finish where it lands in one, as a `let`'s is.
    An editor keeps all but the material in a record slot typed
-   `{ albedo: colour | gradient, emission: colour }`; the type name
-   `gradient` was added so a slot can take either kind of albedo.
+   `{ albedo: albedo, emission: colour }`; the type names `gradient` and
+   `albedo` were added so a slot can take either kind of albedo.
 3. **A `let` typed `finish`.** A `let` takes no annotation, so a record a
    `let` holds cannot be scaled until it is passed somewhere typed `finish`.
    `let t: finish = { … }` would be the coercion's third place.
-4. **A gradient through `.albedo`.** It is flattened to its first colour, as
-   the language reference has always said. Kept unless a document needs the
-   gradient.
+4. **A gradient through `.albedo`.** Settled: a finish's `.albedo` is typed
+   `albedo`, `colour | gradient`, and answers what was written, so a
+   gradient passes whole into another finish. `*` scales an albedo, a
+   gradient stop by stop, so `face.albedo * 1.4` works whichever it is. An
+   albedo is not a colour, so it is no gradient's stop. It used to be flattened to its
+   first colour.
 5. **A slot holding a material.** Settled, for now, by evaluation order: a
    slot's initial value is evaluated with nothing bound, so `model { m = lens }`
    holds the word `lens`, which is no material. A slot cannot hold one.

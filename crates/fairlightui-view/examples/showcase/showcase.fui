@@ -336,7 +336,7 @@ scene {
               for angle in [180deg, 90deg] {
                 stack {
                   size = (120px, 30px)
-                  finish = { albedo = linear(angle, theme.text_label.albedo, theme.bg_inset.albedo) }
+                  finish = { albedo = linear(angle, #9898a8, #2b2b31) }
                 }
               }
               text {

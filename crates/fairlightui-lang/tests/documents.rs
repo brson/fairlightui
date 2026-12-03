@@ -11,7 +11,7 @@ use fairlightui_core::node::Id;
 use fairlightui_core::semantics::{Actions, Role};
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_core::ui::{Action, Ui};
-use fairlightui_core::color::Color;
+use fairlightui_core::color::{Brush, Color};
 use fairlightui_lang::{Document, Value};
 
 /// The showcase lives with the Rust that writes its waveform, and is reached
@@ -1026,7 +1026,6 @@ fn a_radius_is_one_for_every_corner_or_four_round_from_the_top_left() {
 
 #[test]
 fn an_albedo_may_be_a_gradient_between_two() {
-    use fairlightui_core::color::Brush;
     let (_, f) = the_rect(
         "scene { size = (100px, 50px); stack { size = (60px, 20px); finish = { albedo = linear(90deg, theme.text_label.albedo, #2b2b31) } } }",
     );
@@ -3483,11 +3482,12 @@ scene { size = (10px, 10px); stack { w = 4px; h = 4px; finish = { albedo = model
 
 /// Whatever is typed a finish is one, a record a prop holds included: it is
 /// made a finish where it is bound, as a theme role and a palette entry are,
-/// so it answers `.albedo` with a colour, a gradient's first, and `.emission`
-/// and `.material` whether or not they were written, and it scales.
+/// so it answers `.albedo` with what was written, a colour or a gradient,
+/// and `.emission` and `.material` whether or not they were written, and it
+/// scales.
 #[test]
 fn a_record_a_finish_prop_holds_answers_as_a_finish() {
-    let body = "stack { w = 4px; h = 4px; finish = { albedo = f.albedo * 0.5; emission = f.emission; material = f.material } }
+    let body = "stack { w = 4px; h = 4px; finish = { albedo = f.albedo; emission = f.emission; material = f.material } }
       stack { w = 4px; h = 4px; finish = f * 0.5 }
       stack { w = 4px; h = 4px; finish = g * 0.5 }";
     let src = format!(
@@ -3500,4 +3500,40 @@ fn a_record_a_finish_prop_holds_answers_as_a_finish() {
     let held = in_scene("let t = { albedo = #808080 }", "stack { w = 4px; h = 4px; finish = t * 0.5 }");
     assert!(completely(&held).contains("cannot apply `*` to a record and a number"), "{}", completely(&held));
     assert_eq!(completely(&in_scene("let t = { albedo = #808080 }", "stack { w = 4px; h = 4px; finish = t }")), "");
+}
+
+/// A finish's albedo is what was written, a gradient included, typed
+/// `albedo`: it passes whole into another finish and scales, a gradient stop
+/// by stop, and is not a colour, so it is no gradient's stop.
+#[test]
+fn a_finish_answers_its_albedo_as_written() {
+    let src = |body: &str| format!("palette {{ knob = {{ albedo = linear(90deg, #202020, #404040) }} }}\nscene {{ size = (10px, 10px); {body} }}");
+    let worn = src("stack { w = 4px; h = 4px; finish = { albedo = knob.albedo; material = lens } }");
+    assert_eq!(completely(&worn), "");
+    let doc = Document::parse("t.fui", worn.as_str()).expect("loads");
+    let scene = doc.scene(0.0, &mut FixedMetrics::default()).expect("draws");
+    let fs: Vec<Brush> = scene
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Rect { finish, .. } => Some(finish.albedo),
+            _ => None,
+        })
+        .collect();
+    assert!(fs.iter().any(|b| matches!(b, Brush::Linear { angle_deg, .. } if *angle_deg == 90.0)), "{fs:?}");
+    let scaled = src("stack { w = 4px; h = 4px; finish = { albedo = knob.albedo * 0.5 } }");
+    assert_eq!(completely(&scaled), "");
+    let doc = Document::parse("t.fui", scaled.as_str()).expect("loads");
+    let scene = doc.scene(0.0, &mut FixedMetrics::default()).expect("draws");
+    let halved = scene.display.cmds.iter().find_map(|c| match c {
+        fairlightui_core::display::Cmd::Rect { finish, .. } => match finish.albedo {
+            Brush::Linear { from, to, .. } => Some((from, to)),
+            Brush::Solid(_) => None,
+        },
+        _ => None,
+    });
+    assert_eq!(halved, Some((Color::hex(0x202020).scale(0.5), Color::hex(0x404040).scale(0.5))));
+    let stop = completely(&src("stack { w = 4px; h = 4px; finish = { albedo = linear(0deg, knob.albedo, #000000) } }"));
+    assert_ne!(stop, "", "a stop is a colour");
 }

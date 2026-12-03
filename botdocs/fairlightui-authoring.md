@@ -205,7 +205,7 @@ material rather than a lighter colour.
 
 **A gradient** is `linear(angle, from, to)`: the angle is the direction the
 paint runs from `from` to `to`, and each end is held to the ceiling as one
-colour is. Read back, `.albedo` of a gradient is its first colour. Only paint
+colour is. Read back, `.albedo` of a gradient is the gradient. Only paint
 runs between colours; a light does not.
 
 ```fui
@@ -313,8 +313,8 @@ Light is paint, not exposure: a dimmed light panel is still dark-on-light, so
 the polarity is in the albedos, not the rig. A `text`, `columns` or `icon`
 with no `finish` is `theme.text_label`.
 
-A role's colours are readable: `theme.knob_surface.albedo` is the colour
-without the anodising, and `.emission` the lamp, which is how one colour is
+A role's colours are readable: `theme.knob_surface.albedo` is the albedo
+without the anodising, a colour or a gradient as the role wrote it, and `.emission` the lamp, which is how one colour is
 worn by several materials. Its `.material` is not readable.
 
 ### `palette`: your own finishes

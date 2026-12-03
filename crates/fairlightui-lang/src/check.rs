@@ -90,6 +90,16 @@ impl Ty {
         Ty::Num(UnitOf::Known(u))
     }
 
+    /// The type `gradient`: `linear(angle, from, to)`.
+    fn gradient() -> Ty {
+        Ty::Tagged("linear".to_string(), Vec::new())
+    }
+
+    /// The type `albedo`, what a finish paints: a colour or a gradient.
+    fn albedo() -> Ty {
+        Ty::Either(vec![Ty::Colour, Ty::gradient()])
+    }
+
     pub(crate) fn describe(&self) -> String {
         match self {
             Ty::Num(UnitOf::Known(Unit::None)) => "a bare number".into(),
@@ -474,11 +484,10 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                         Ty::Unknown
                     }
                 },
-                // A finish answers to the terms it is made of. Whatever is
-                // typed a finish holds one built, a record having been made
-                // one where it was bound, so its albedo is a colour, a
-                // gradient's first.
-                Ty::Finish if name == "albedo" || name == "emission" => Ty::Colour,
+                // A finish answers to the terms it is made of, its albedo as
+                // it was written, a colour or a gradient.
+                Ty::Finish if name == "albedo" => Ty::albedo(),
+                Ty::Finish if name == "emission" => Ty::Colour,
                 Ty::Finish if name == "material" => Ty::Material,
                 Ty::Material if name == "name" => Ty::Str,
                 Ty::Range if name == "lo" || name == "hi" => Ty::num(Unit::None),
@@ -783,6 +792,14 @@ fn binary(
         // arithmetic on a number.
         "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, Ty::Num(_) | Ty::Unknown) | (Ty::Num(_) | Ty::Unknown, Ty::Finish | Ty::Colour)) => {
             return if x == Ty::Finish || y == Ty::Finish { Ty::Finish } else { Ty::Colour };
+        }
+        // An albedo scales whichever it is, a gradient stop by stop, and is
+        // still an albedo.
+        "*" if matches!((&x, &y), (Ty::Tagged(t, _), Ty::Num(_) | Ty::Unknown) | (Ty::Num(_) | Ty::Unknown, Ty::Tagged(t, _)) if t == "linear") => {
+            return Ty::gradient();
+        }
+        "*" if (x == Ty::albedo() && matches!(y, Ty::Num(_) | Ty::Unknown)) || (y == Ty::albedo() && matches!(x, Ty::Num(_) | Ty::Unknown)) => {
+            return Ty::albedo();
         }
         "+" if x.is_text() && y.is_text() => return Ty::Str,
         // `vertical(own - 48px)`: a travel of the control's own length less a
@@ -1676,7 +1693,8 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "finish" => Ty::Finish,
             "material" => Ty::Material,
             "range" => Ty::Range,
-            "gradient" => Ty::Tagged("linear".to_string(), Vec::new()),
+            "gradient" => Ty::gradient(),
+            "albedo" => Ty::albedo(),
             "number" => Ty::num(Unit::None),
             n => match Unit::from_suffix(n) {
                 Some(u) => Ty::num(u),

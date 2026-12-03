@@ -142,15 +142,19 @@ impl Value {
                 "hi" => Some(Value::num(*hi)),
                 _ => None,
             },
-            // A finish is three named things, so it answers to their names.
-            // This is what lets one colour be worn by several materials --
+            // A finish is three named things, so it answers to their names,
+            // its albedo as it was written, a colour or a gradient. This is
+            // what lets one albedo be worn by several materials --
             // `{albedo:theme.knob_surface.albedo material:m}` -- without a
-            // second kind of colour value to carry it.
+            // second kind of value to carry it.
             Value::Finish(f) => match name {
-                "albedo" => Some(Value::Colour(match f.albedo {
-                    Brush::Solid(c) => c,
-                    Brush::Linear { from, .. } => from,
-                })),
+                "albedo" => Some(match f.albedo {
+                    Brush::Solid(c) => Value::Colour(c),
+                    Brush::Linear { angle_deg, from, to } => Value::Call(
+                        Arc::from("linear"),
+                        Arc::from([Value::Num(angle_deg, Unit::Deg), Value::Colour(from), Value::Colour(to)]),
+                    ),
+                }),
                 "emission" => Some(Value::Colour(f.emission)),
                 "material" => Some(Value::Material(f.material)),
                 _ => None,

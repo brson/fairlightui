@@ -67,7 +67,8 @@ the pass types `finish`, written so or defaulted to one (`Module::finishes`,
 `Pass::bind_document`). That is `{ … } ≲ finish` given a meaning as a
 coercion, the usual elaboration of subtyping: the one place a value changes
 form on its way into a type. So whatever is typed `finish` answers alike:
-`.albedo` is a colour, a gradient's first; `.emission` a colour, black if
+`.albedo` is `albedo`, `colour | gradient`, as written, which `*` scales
+to an `albedo`, a gradient stop by stop; `.emission` a colour, black if
 not written; `.material` its material; and `*`
 scales its light. A record a `let` holds is a record until it lands where a
 finish goes, so `t * 0.5` of one is refused.

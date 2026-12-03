@@ -1611,6 +1611,20 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
     {
         return Ok(Value::Colour(c.scale(k)));
     }
+    // A gradient is an albedo as a colour is, and scales as one, stop by
+    // stop, so `face.albedo * 1.4` is a lighter face whichever it holds.
+    if op == "*"
+        && let Some((g, k)) = match (&a, &b) {
+            (Value::Call(..), _) => b.as_num().map(|k| (&a, k)),
+            (_, Value::Call(..)) => a.as_num().map(|k| (&b, k)),
+            _ => None,
+        }
+        && let Value::Call(tag, args) = g
+        && &**tag == "linear"
+        && let [angle, Value::Colour(from), Value::Colour(to)] = &args[..]
+    {
+        return Ok(Value::Call(tag.clone(), Arc::from([angle.clone(), Value::Colour(from.scale(k)), Value::Colour(to.scale(k))])));
+    }
     // Concatenation, so a label can be built without an interpolation.
     if op == "+"
         && let (Value::Str(x), Value::Str(y)) = (&a, &b)
