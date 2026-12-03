@@ -7,7 +7,6 @@ edition.workspace = true
 
 [dependencies]
 rmx.workspace = true
-fairlightui.path = "../fairlightui"
 fairlightui-core.path = "../fairlightui-core"
 fairlightui-icons.path = "../fairlightui-icons"
 fairlightui-lang.path = "../fairlightui-lang"

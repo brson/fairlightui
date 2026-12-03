@@ -1202,7 +1202,6 @@ dependencies = [
 name = "fairlightui-cli"
 version = "0.1.0"
 dependencies = [
- "fairlightui",
  "fairlightui-core",
  "fairlightui-icons",
  "fairlightui-lang",

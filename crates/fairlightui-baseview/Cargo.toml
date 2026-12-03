@@ -10,7 +10,6 @@ description = "fairlightui in a plugin window: a wgpu surface on baseview"
 fairlightui-core = { path = "../fairlightui-core" }
 fairlightui-gpu = { path = "../fairlightui-gpu" }
 fairlightui-host = { path = "../fairlightui-host" }
-png = "0.18"
 # Deliberately without the `opengl` feature: wgpu has the window.
 baseview = "0.4.2"
 # baseview hands modifiers through as `keyboard_types`' own type and does not

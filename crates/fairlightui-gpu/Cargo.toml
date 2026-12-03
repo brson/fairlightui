@@ -13,6 +13,5 @@ pollster = "1.0"
 [dependencies]
 fairlightui-core = { path = "../fairlightui-core" }
 bytemuck = { version = "1", features = ["derive"] }
-pollster = "1.0"
 web-time = "1.1"
 wgpu = "30"
