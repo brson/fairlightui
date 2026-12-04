@@ -1284,8 +1284,8 @@ crates/
                          frame scheduling, the glyph atlas, document hosting
                          and reload.
   fairlightui-view/      the window host and the viewer binary on it:
-                         window, PNG output, the .flui scene file, the sidebar (§3.7);
-                         the examples.
+                         window, PNG output, the .flui scene file, the sidebar (§3.7)
+                         and the browser; the examples.
   fairlightui-baseview/  the plugin host: a wgpu surface on a baseview window
                          the plugin's host owns.
   fairlightui-web/       the web host: WebGPU, or WebGL2, in a page's canvas;

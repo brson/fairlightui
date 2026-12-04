@@ -169,7 +169,7 @@ fn the_scheme_flag_is_read() {
     assert_eq!(args(&["--scheme", "dark"]).scheme, Some(Scheme::Dark));
     // Absent, the window system decides, which is not the same as dark.
     assert_eq!(args(&[]).scheme, None);
-    let e = try_args(&["--scheme", "sepia"]).err().expect("no sepia");
+    let e = try_args(&["--scheme", "sepia"]).expect_err("no sepia");
     assert!(e.contains("`light` or `dark`"), "{e}");
 }
 

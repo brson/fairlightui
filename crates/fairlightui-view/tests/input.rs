@@ -45,10 +45,9 @@ fn slot(doc: &Document, name: &str) -> f32 {
     doc.model.get(name).and_then(Value::as_num).unwrap_or_else(|| panic!("`{name}` is not a number"))
 }
 
-/// Where the knob sits in the compressor, found rather than hardcoded so this does
-/// not quietly stop testing the knob when the layout moves.
 /// Where `id` is drawn, in the window's pixels, which with no fit are the
-/// scene's.
+/// scene's: found rather than hardcoded, so a test does not quietly stop
+/// testing a control when the layout moves.
 fn centre_of(id: Id, m: &Document) -> DevicePoint {
     let scene = frame(m, 0.0);
     let e = scene

@@ -42,6 +42,9 @@ model {
   // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
   // 4 occlusion and bloom, 5 the studio.
   tab = 0
+  // Each page's name, and each shading switch's.
+  tabs = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
+  layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
   // 0 while the rig follows the scene's, 1 once the sliders have adopted it.
   source = 0
   layers = [true, true, true, true, true, true]
@@ -87,10 +90,8 @@ let row = 18.2px
 let label = 10px
 let tabs_h = 3 * row + 4 * tight
 let slider_h = 23px
-let tabs = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
 // The pages, two to a row.
 let tab_rows = [[0, 1], [2, 3], [4, 5]]
-let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
 
 // The shortest the contents fit in: the occlusion page is the tallest, at
 // five sliders. The finish page takes the same room, which holds the
@@ -236,7 +237,7 @@ scene {
                   for i in r {
                     lib_switch {
                       id = tab[i]; grow = 1; h = row
-                      slot = model.tab; value = i; label = tabs[i]
+                      slot = model.tab; value = i; label = model.tabs[i]
                     }
                   }
                 }
@@ -261,7 +262,7 @@ scene {
                       lib_switch {
                         id = layer[r + c]; grow = 1; h = row
                         slot = model.layers[r + c]; value = not model.layers[r + c]
-                        active = model.layers[r + c]; label = layer_names[r + c]
+                        active = model.layers[r + c]; label = model.layer_names[r + c]
                       }
                     }
                   }

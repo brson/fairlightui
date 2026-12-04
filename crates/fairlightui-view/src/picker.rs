@@ -3,7 +3,7 @@
 //!
 //! A click on the canvas finds the topmost thing drawn there and holds it by
 //! its node's [`Key`], which a reload keeps. The scene says where that
-//! node's `finish` was written ([`Sources`]): the literal its albedo was,
+//! node's `finish` was written ([`Sources`](fairlightui_core::source::Sources)): the literal its albedo was,
 //! through however many names, and its material's definition. A slider moved
 //! on the page is turned into a [`SourceEdit`] of one of those literals,
 //! which the app makes in the file and reloads, and the next scene shows.
@@ -63,14 +63,6 @@ pub const FIELDS: [Field; 15] = [
 /// The albedo's three sliders: CIE L*, C* and h, D65.
 pub const LCH: [(&str, &str, f32); 3] = [("L*", "", 100.0), ("C*", "", 150.0), ("HUE", "deg", 360.0)];
 
-/// The most sliders the page has: the albedo's and every material field.
-pub const SLIDERS: usize = LCH.len() + FIELDS.len();
-
-/// Which of the page's sliders a sidebar action is for, if any.
-pub fn slider_of(id: fairlightui_core::node::Id) -> Option<usize> {
-    (0..SLIDERS).find(|i| crate::inspector::finish_id(*i) == id)
-}
-
 /// What the page shows, all of it, so two equal ones draw the same.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct View {
@@ -88,9 +80,21 @@ pub struct View {
     pub readout: String,
     pub emission: String,
     pub material: String,
-    /// Each slider: label, unit, low and high ends, whether it is the
-    /// albedo's, and where it is at, 0 to 1.
-    pub sliders: Vec<(String, &'static str, f32, f32, bool, f32)>,
+    /// The albedo's sliders, if it has a literal, then the material's.
+    pub sliders: Vec<Slider>,
+}
+
+/// One of the finish page's sliders.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Slider {
+    pub label: String,
+    pub unit: &'static str,
+    pub lo: f32,
+    pub hi: f32,
+    /// Whether it is one of the albedo's, rather than a material field.
+    pub albedo: bool,
+    /// Where it is, 0 to 1.
+    pub at: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -187,20 +191,17 @@ impl Picker {
         self.pick = Some(pick);
     }
 
-    /// Whether anything is picked.
-    pub fn picked(&self) -> bool {
-        self.pick.is_some()
-    }
-
     /// Slider `i` of [`View::sliders`] moved to `normalized`: the edit it
-    /// makes, if it changes what is written.
+    /// makes, if it changes what is written, for the app to make in the
+    /// file.
     pub fn set(&mut self, i: usize, normalized: f32) -> Option<SourceEdit> {
         let pick = self.pick.as_mut()?;
         let n = normalized.clamp(0.0, 1.0);
-        let edit = if pick.albedo.is_some() && i < LCH.len() {
+        let edit = if let Some(site) = pick.albedo.as_ref()
+            && i < LCH.len()
+        {
             self.lch[i] = n * LCH[i].2;
             let hex = lch_hex(self.lch);
-            let site = pick.albedo.as_ref().expect("checked");
             let text = format!("#{hex:06x}");
             let text = if site.text.chars().any(|c| c.is_ascii_uppercase()) { text.to_uppercase() } else { text };
             if text == *site.text {
@@ -246,7 +247,14 @@ impl Picker {
         let albedo = match (&p.albedo, p.finish.albedo) {
             (Some(s), _) => {
                 for (i, (label, unit, hi)) in LCH.iter().enumerate() {
-                    sliders.push((label.to_string(), *unit, 0.0, *hi, true, self.lch[i] / hi));
+                    sliders.push(Slider {
+                        label: label.to_string(),
+                        unit,
+                        lo: 0.0,
+                        hi: *hi,
+                        albedo: true,
+                        at: self.lch[i] / hi,
+                    });
                 }
                 format!("ALBEDO {}  {}", s.text, s.place())
             }
@@ -275,7 +283,14 @@ impl Picker {
         };
         for (at, f) in p.fields() {
             let v = p.material.as_ref().expect("it has fields").0.fields[at].1;
-            sliders.push((f.label.to_string(), f.unit, f.lo, f.hi, false, ((v - f.lo) / (f.hi - f.lo)).clamp(0.0, 1.0)));
+            sliders.push(Slider {
+                label: f.label.to_string(),
+                unit: f.unit,
+                lo: f.lo,
+                hi: f.hi,
+                albedo: false,
+                at: ((v - f.lo) / (f.hi - f.lo)).clamp(0.0, 1.0),
+            });
         }
         View {
             title: format!("{}  {}", p.element.to_uppercase(), p.at.place()),

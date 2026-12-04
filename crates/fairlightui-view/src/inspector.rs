@@ -1,19 +1,23 @@
-//! The viewer's own control surface: the rig, the shading, and the zoom.
+//! The sidebar's state: the rig being drawn with, the shading switches, the
+//! zoom and pan of the canvas, and how the sidebar itself is laid out.
 //!
-//! A scene of its own, laid out at the window's logical size, lit by its own
-//! rig and composited over the scene being viewed. The canvas is not drawn at
-//! all -- the renderer leaves alpha at zero where nothing was drawn, so the
-//! hole is the absence of geometry and needs no clip and no mask.
+//! Everything the viewer knows that the scene does not. The sidebar's
+//! document, [`crate::sidebar`], is a view of it, and every control there and
+//! every shortcut key is a [`Command`] applied here, so the whole of what the
+//! sidebar does can be tested without drawing it.
 //!
-//! Two rigs is the point rather than an implementation detail. Switch every
-//! layer of the scene's shading off and the sidebar is still lit well enough
-//! to switch them back on, because it was never lit by the rig being edited.
+//! The sidebar is lit by a rig of its own rather than the one edited here.
+//! Switch every layer of the scene's shading off and the sidebar is still lit
+//! well enough to switch them back on.
 
-use fairlightui_core::prelude::*;
-
-use crate::sidebar;
+use fairlightui_core::fit::Fit;
+use fairlightui_core::geom::Size;
+use fairlightui_core::lighting::Lighting;
 use fairlightui_core::window::{LogicalPoint, LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_lang::Scheme;
+
+use crate::panel;
+use crate::rig::{self, LAYERS, Layers, PARAMS, RigFlags};
 
 /// The zoom, logical pixels per scene pixel, at which a scene of size
 /// `natural` just fits in `room`: what FIT sets.
@@ -39,6 +43,17 @@ const MIN_CANVAS_W: f32 = 160.0;
 /// once in a shell profile and every host built on this obeys it.
 pub const DEFAULT_UI_SCALE: f32 = 1.0;
 
+/// How much wider than its narrowest the sidebar can be dragged.
+pub const WIDEST: f32 = 2.5;
+
+/// The zooms the `-` and `+` buttons step between.
+///
+/// A ladder rather than a slider, because the zooms that matter are exact: 1:1
+/// is the size the scene was authored at, and 2 and 4 are where a glyph's
+/// outline and a bevel's ramp can be counted in pixels. A slider reaches 0.98
+/// and says nothing about it.
+pub const ZOOMS: [f32; 11] = [0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
+
 /// Which page of controls the sidebar is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
@@ -46,7 +61,7 @@ pub enum Tab {
     #[default]
     Shading,
     Key,
-    /// The key's hue and saturation: [`TINT`].
+    /// The key's hue and saturation: [`TINT`](rig::TINT).
     KeyColour,
     FillTone,
     Occlusion,
@@ -55,8 +70,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] =
-        [Tab::Shading, Tab::Key, Tab::KeyColour, Tab::FillTone, Tab::Occlusion, Tab::Studio];
+    /// Every tab, in the order the sidebar shows them; a tab's place here is
+    /// how `inspector.fui` names it.
+    pub const ALL: [Tab; 6] = [Tab::Shading, Tab::Key, Tab::KeyColour, Tab::FillTone, Tab::Occlusion, Tab::Studio];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -67,6 +83,16 @@ impl Tab {
             Tab::Occlusion => "OCCLUSION & BLOOM",
             Tab::Studio => "STUDIO",
         }
+    }
+
+    /// Where this tab is in [`Tab::ALL`].
+    pub fn index(self) -> usize {
+        Tab::ALL.iter().position(|t| *t == self).expect("every tab is in ALL")
+    }
+
+    /// The tab after this one, round to the first after the last.
+    pub fn next(self) -> Tab {
+        Tab::ALL[(self.index() + 1) % Tab::ALL.len()]
     }
 }
 
@@ -92,541 +118,47 @@ pub enum Source {
     Viewer,
 }
 
-/// The layers of the shading chain, each switchable on its own.
-///
-/// Every one of them is a field of the rig rather than something invented
-/// here, so this is a control surface for the renderer and not a set of hooks
-/// put in for a screenshot. Zeroing is all a switch does, because every one of
-/// them is already a magnitude.
-///
-/// Note what happens with all six off: the frame goes dark rather than flat,
-/// because with no key and no ambient there is no light to return and only the
-/// things that make their own are left.
-pub const LAYERS: [(&str, &str); 6] = [
-    ("KEY", "the directional light"),
-    ("AMB", "the fill that stops a face going black"),
-    ("SPEC", "the sheen every dielectric has"),
-    ("RELIEF", "normals from the elevation field"),
-    ("AO", "occlusion in the creases, and the key's shadows"),
-    ("BLOOM", "glow past diffuse white"),
-];
-
-/// One numeric field of the rig, as a control and as a name.
-///
-/// The table is the only declaration. The sidebar's sliders, the tab each one
-/// appears on, `--rig`'s spelling and what PRINT writes all read it, so a
-/// field cannot be adjustable and unnameable, or named two ways.
-pub struct Param {
-    /// As the `.fui` `lighting` block spells it, so what PRINT writes can be
-    /// pasted into a document unedited. A test holds this to
-    /// `fairlightui_lang::schema::LIGHTING`.
-    pub name: &'static str,
-    pub label: &'static str,
-    pub unit: &'static str,
-    pub tab: Tab,
-    /// The ends of the slider. Deliberately wider than the plausible range in
-    /// both directions: a rig control that cannot be pushed past what is
-    /// sensible cannot show what sensible was protecting against.
-    pub min: f32,
-    pub max: f32,
-    pub get: fn(&Lighting) -> f32,
-    pub set: fn(&mut Lighting, f32),
+/// One thing asked of the inspector, by a control in the sidebar or by a key.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Command {
+    Tab(Tab),
+    NextTab,
+    Mode(Mode),
+    /// From the rig to the finish page and back.
+    NextMode,
+    Source(Source),
+    /// Switch layer `i` of [`LAYERS`] off, or back on.
+    Layer(usize),
+    AllLayers(bool),
+    /// Slider `i` of [`PARAMS`] moved to `normalized`.
+    Param(usize, f32),
+    /// Slider `i` of [`TINT`](rig::TINT) moved to `normalized`.
+    Tint(usize, f32),
+    /// The sidebar's left edge dragged to `normalized`: see [`Inspector::edge`].
+    Edge(f32),
+    /// Rebalance the key and the fill so a flat front-facing surface returns
+    /// its albedo unchanged, as the language's `normalize` does.
+    Normalize,
+    /// One rung up the zoom ladder, or with `false` down.
+    Zoom(bool),
+    ZoomFit,
+    ZoomOne,
+    Pixels,
+    /// Follow the scene's rig again, discarding the viewer's edits.
+    ResetRig,
+    /// Write the rig as a `lighting` block for the host to print.
+    PrintRig,
+    /// Light or dark, or `None` for whatever the window system asks for.
+    Scheme(Option<Scheme>),
+    /// Step system, light, dark and round again.
+    NextScheme,
+    /// Fold the sidebar away to the switch that opens it, or open it.
+    Collapse,
+    /// Hide the sidebar entirely, or show it.
+    Hide,
 }
 
-/// Every numeric field of [`Lighting`], in the language's order.
-pub const PARAMS: [Param; 18] = [
-    Param {
-        name: "key_azimuth",
-        label: "AZIMUTH",
-        unit: "deg",
-        tab: Tab::Key,
-        // The whole circle. An azimuth near zero throws every shadow straight
-        // down the screen and reads as a uniform darkening rather than as
-        // relief, which is what the studio rig's -25 is off-axis to avoid.
-        min: -180.0,
-        max: 180.0,
-        get: |l| l.key_azimuth_deg,
-        set: |l, v| l.key_azimuth_deg = v,
-    },
-    Param {
-        name: "key_elevation",
-        label: "ELEVATION",
-        unit: "deg",
-        tab: Tab::Key,
-        // 90 is head-on, which flattens every bevel and casts no shadow at
-        // all -- a thing worth being able to see rather than a range to guard.
-        min: 0.0,
-        max: 90.0,
-        get: |l| l.key_elevation_deg,
-        set: |l, v| l.key_elevation_deg = v,
-    },
-    Param {
-        name: "key_intensity",
-        label: "INTENSITY",
-        unit: "x",
-        tab: Tab::Key,
-        min: 0.0,
-        max: 4.0,
-        get: |l| l.key_intensity,
-        set: |l, v| l.key_intensity = v,
-    },
-    Param {
-        name: "key_softness",
-        label: "SOFTNESS",
-        unit: "deg",
-        tab: Tab::Key,
-        // The sun is half a degree; a softbox close to the subject is tens.
-        min: 0.0,
-        max: 30.0,
-        get: |l| l.key_softness_deg,
-        set: |l, v| l.key_softness_deg = v,
-    },
-    Param {
-        name: "shadow_strength",
-        label: "SHADOW",
-        unit: "x",
-        tab: Tab::Key,
-        min: 0.0,
-        max: 1.0,
-        get: |l| l.shadow_strength,
-        set: |l, v| l.shadow_strength = v,
-    },
-    Param {
-        name: "ambient",
-        label: "AMBIENT",
-        unit: "x",
-        tab: Tab::FillTone,
-        // Past 1 the fill exceeds the key and nothing reads as lit from
-        // anywhere.
-        min: 0.0,
-        max: 1.0,
-        get: |l| l.ambient,
-        set: |l, v| l.ambient = v,
-    },
-    Param {
-        name: "exposure",
-        label: "EXPOSURE",
-        unit: "x",
-        tab: Tab::FillTone,
-        min: 0.0,
-        max: 4.0,
-        get: |l| l.exposure,
-        set: |l, v| l.exposure = v,
-    },
-    Param {
-        name: "specular",
-        label: "SPECULAR",
-        unit: "x",
-        tab: Tab::FillTone,
-        // 1 is the material's own response; above it is a diagnostic rather
-        // than a look.
-        min: 0.0,
-        max: 2.0,
-        get: |l| l.specular,
-        set: |l, v| l.specular = v,
-    },
-    Param {
-        name: "relief",
-        label: "RELIEF",
-        unit: "x",
-        tab: Tab::FillTone,
-        // 0 is the toolkit's central claim switched off: every normal faces
-        // front and what is left is what a painted UI would have had.
-        min: 0.0,
-        max: 2.0,
-        get: |l| l.relief,
-        set: |l, v| l.relief = v,
-    },
-    Param {
-        name: "ao_strength",
-        label: "AO STRENGTH",
-        unit: "x",
-        tab: Tab::Occlusion,
-        min: 0.0,
-        max: 2.0,
-        get: |l| l.ao_strength,
-        set: |l, v| l.ao_strength = v,
-    },
-    Param {
-        name: "ao_radius",
-        label: "AO RADIUS",
-        unit: "px",
-        tab: Tab::Occlusion,
-        min: 0.0,
-        max: 12.0,
-        get: |l| l.ao_radius,
-        set: |l, v| l.ao_radius = v,
-    },
-    Param {
-        name: "bloom_strength",
-        label: "BLOOM",
-        unit: "x",
-        tab: Tab::Occlusion,
-        min: 0.0,
-        max: 1.0,
-        get: |l| l.bloom_strength,
-        set: |l, v| l.bloom_strength = v,
-    },
-    Param {
-        name: "bloom_threshold",
-        label: "THRESHOLD",
-        unit: "x",
-        tab: Tab::Occlusion,
-        // 1 is where no ordinary albedo can reach, so only emitters and
-        // glints bloom. Below it, paint does.
-        min: 0.0,
-        max: 4.0,
-        get: |l| l.bloom_threshold,
-        set: |l, v| l.bloom_threshold = v,
-    },
-    Param {
-        name: "bloom_radius",
-        label: "BLOOM RADIUS",
-        unit: "px",
-        tab: Tab::Occlusion,
-        min: 0.0,
-        max: 64.0,
-        get: |l| l.bloom_radius,
-        set: |l, v| l.bloom_radius = v,
-    },
-    Param {
-        name: "studio_sweep",
-        label: "SWEEP",
-        unit: "x",
-        tab: Tab::Studio,
-        // Multiples of the ambient. Past about 8 a glossy surface's
-        // reflection of the room rivals the key's own highlight.
-        min: 0.0,
-        max: 8.0,
-        get: |l| l.studio_sweep,
-        set: |l, v| l.studio_sweep = v,
-    },
-    Param {
-        name: "studio_floor",
-        label: "FLOOR",
-        unit: "x",
-        tab: Tab::Studio,
-        min: 0.0,
-        max: 4.0,
-        get: |l| l.studio_floor,
-        set: |l, v| l.studio_floor = v,
-    },
-    Param {
-        name: "studio_card",
-        label: "CARD",
-        unit: "x",
-        tab: Tab::Studio,
-        // 0 is a black flag behind the camera, and a polished flat face
-        // goes black with it.
-        min: 0.0,
-        max: 4.0,
-        get: |l| l.studio_card,
-        set: |l, v| l.studio_card = v,
-    },
-    Param {
-        name: "studio_horizon",
-        label: "HORIZON",
-        unit: "deg",
-        tab: Tab::Studio,
-        // Negative brings the sweep over the camera, and every flat face
-        // into it.
-        min: -45.0,
-        max: 45.0,
-        get: |l| l.studio_horizon_deg,
-        set: |l, v| l.studio_horizon_deg = v,
-    },
-];
-
-impl Param {
-    /// Where this field sits on its slider, 0 to 1.
-    pub fn normalized(&self, rig: &Lighting) -> f32 {
-        ((self.get)(rig) - self.min) / (self.max - self.min)
-    }
-
-    /// Write the value a normalized position names.
-    pub fn apply(&self, rig: &mut Lighting, normalized: f32) {
-        (self.set)(rig, self.min + normalized.clamp(0.0, 1.0) * (self.max - self.min));
-    }
-}
-
-/// The sliders on the key's colour, which is one field of the rig and two
-/// controls: its hue in degrees and its saturation, 0 to 1, on a page of
-/// their own with a swatch of the light they make.
-///
-/// Hue and saturation rather than a temperature, because a temperature
-/// cannot say every colour a document can, and a slider that rewrote a
-/// scene's key to the nearest one it could would lose it.
-pub const TINT: [(&str, &str, f32); 2] = [("HUE", "deg", 360.0), ("SAT", "", 1.0)];
-
-/// The hue the sidebar starts from: what a white key turns as its saturation
-/// is raised, before any hue has been dialled. Warm, as a key usually is.
-pub const DEFAULT_HUE: f32 = 30.0;
-
-/// A colour's hue in degrees, or `None` if it is grey, and its saturation.
-///
-/// HSV at full value, taken in linear light so that [`from_hue_sat`] is its
-/// exact inverse. The brightness is dropped, which the renderer does too.
-pub fn hue_sat(c: Color) -> (Option<f32>, f32) {
-    let max = c.r.max(c.g).max(c.b);
-    let min = c.r.min(c.g).min(c.b);
-    let sat = if max > 0.0 { 1.0 - min / max } else { 0.0 };
-    if sat < 1e-4 {
-        return (None, sat);
-    }
-    let d = max - min;
-    let h = if max == c.r {
-        ((c.g - c.b) / d).rem_euclid(6.0)
-    } else if max == c.g {
-        (c.b - c.r) / d + 2.0
-    } else {
-        (c.r - c.g) / d + 4.0
-    };
-    (Some(h * 60.0), sat)
-}
-
-/// The colour at `hue` degrees and saturation `sat`, at full value.
-pub fn from_hue_sat(hue: f32, sat: f32) -> Color {
-    let h = hue.rem_euclid(360.0) / 60.0;
-    let x = 1.0 - (h % 2.0 - 1.0).abs();
-    let (r, g, b) = match h as u32 {
-        0 => (1.0, x, 0.0),
-        1 => (x, 1.0, 0.0),
-        2 => (0.0, 1.0, x),
-        3 => (0.0, x, 1.0),
-        4 => (x, 0.0, 1.0),
-        _ => (1.0, 0.0, x),
-    };
-    let sat = sat.clamp(0.0, 1.0);
-    let ch = |p: f32| 1.0 - sat * (1.0 - p);
-    Color::linear(ch(r), ch(g), ch(b), 1.0)
-}
-
-/// The key's hue as the HUE slider shows it: the colour's own, or for a grey
-/// key, which has none, `remembered`.
-pub fn key_hue(rig: &Lighting, remembered: f32) -> f32 {
-    hue_sat(rig.key_color).0.unwrap_or(remembered)
-}
-
-/// Where [`TINT`]'s slider `i` sits, 0 to 1.
-pub fn tint_normalized(i: usize, rig: &Lighting, remembered: f32) -> f32 {
-    match i {
-        0 => key_hue(rig, remembered) / TINT[0].2,
-        1 => hue_sat(rig.key_color).1,
-        _ => unreachable!("there are two tint sliders"),
-    }
-}
-
-/// The key's colour at its brightest channel's full scale, which is the same
-/// light, since only its hue is read, and always fits in a hex literal.
-pub fn key_color_shown(rig: &Lighting) -> Color {
-    let c = rig.key_color;
-    c.scale(1.0 / c.r.max(c.g).max(c.b))
-}
-
-/// `rig` with the layers marked off in `layers` zeroed.
-///
-/// Zero rather than a flag beside it, because every one of these is already a
-/// magnitude -- there is nothing to add to the renderer to make them
-/// switchable, which is the point. Zeroing what is in force rather than what
-/// the studio rig holds is what lets a switch work without adopting the rig at
-/// all: AO off on a document asking for 0.3 is zero, and on again is 0.3.
-pub fn switched(layers: &[bool; LAYERS.len()], rig: Lighting) -> Lighting {
-    let on = |i: usize, v: f32| if layers[i] { v } else { 0.0 };
-    Lighting {
-        key_intensity: on(0, rig.key_intensity),
-        ambient: on(1, rig.ambient),
-        specular: on(2, rig.specular),
-        relief: on(3, rig.relief),
-        ao_strength: on(4, rig.ao_strength),
-        shadow_strength: on(4, rig.shadow_strength),
-        bloom_strength: on(5, rig.bloom_strength),
-        ..rig
-    }
-}
-
-/// What `--layers` and `--rig` asked for: a transform on whatever rig a scene
-/// declares.
-///
-/// Separate from [`Inspector`] because it has to work where there is no
-/// sidebar. That is the whole point of the flags: `--png` has no window to put
-/// controls in, so a look dialled in by hand is only reproducible in CI if the
-/// rig can be stated on a command line. The sidebar is seeded from one of
-/// these and then owns the answer itself.
-#[derive(Clone, Debug, Default)]
-pub struct RigFlags {
-    layers: Option<[bool; LAYERS.len()]>,
-    /// An index into [`PARAMS`] and the value asked for, in order given, so a
-    /// field named twice takes the last spelling as a shell would.
-    fields: Vec<(usize, f32)>,
-    /// The key's colour, which is not one of [`PARAMS`] because it is not a
-    /// number.
-    key_color: Option<Color>,
-}
-
-impl RigFlags {
-    /// Read `--layers MASK` and `--rig K=V,...`.
-    ///
-    /// Returns what could not be understood, as lines for the host to print.
-    /// Warnings rather than errors, which is the judgment `--display` already
-    /// makes: the usual source of a long flag is a shell history, and a field
-    /// renamed last week should not stop the program opening.
-    pub fn parse(layers: Option<&str>, rig: Option<&str>) -> (RigFlags, Vec<String>) {
-        let mut out = RigFlags::default();
-        let mut say = Vec::new();
-        if let Some(mask) = layers {
-            // One character per switch, so a state can be captured without a
-            // display: `--layers 100000` is the key light and nothing else.
-            let mut flags = [true; LAYERS.len()];
-            if mask.chars().count() != LAYERS.len() {
-                say.push(format!(
-                    "--layers wants {} characters, one per switch ({}); got {mask:?}",
-                    LAYERS.len(),
-                    LAYERS.map(|l| l.0).join(" "),
-                ));
-            }
-            for (flag, c) in flags.iter_mut().zip(mask.chars()) {
-                *flag = c != '0';
-            }
-            out.layers = Some(flags);
-        }
-        for pair in rig.unwrap_or("").split(',').filter(|s| !s.trim().is_empty()) {
-            let Some((name, value)) = pair.split_once('=') else {
-                say.push(format!("--rig wants name=value pairs; got {pair:?}"));
-                continue;
-            };
-            let name = name.trim();
-            if name == "key_color" {
-                let hex = value.trim().strip_prefix('#').filter(|h| h.len() == 6);
-                match hex.and_then(|h| u32::from_str_radix(h, 16).ok()) {
-                    Some(0) => say.push("--rig: key_color #000000 is no light; ignoring it".to_string()),
-                    Some(v) => out.key_color = Some(Color::hex(v)),
-                    None => say.push(format!("--rig: key_color wants #rrggbb; got {:?}", value.trim())),
-                }
-                continue;
-            }
-            let Some(i) = PARAMS.iter().position(|p| p.name == name) else {
-                say.push(format!("--rig: no rig field named {name:?}"));
-                continue;
-            };
-            // A trailing unit is accepted because PRINT writes one, and what
-            // PRINT writes has to be something a person can paste back.
-            let value = value.trim();
-            let digits = value
-                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
-                .unwrap_or(value.len());
-            let (number, unit) = value.split_at(digits);
-            let Ok(v) = number.parse::<f32>() else {
-                say.push(format!("--rig: {name} wants a number; got {value:?}"));
-                continue;
-            };
-            if !unit.is_empty() && unit != PARAMS[i].unit {
-                say.push(format!(
-                    "--rig: {name} is in {}, not {unit:?}; taking {v}",
-                    PARAMS[i].unit
-                ));
-            }
-            out.fields.push((i, v));
-        }
-        (out, say)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.layers.is_none() && self.fields.is_empty() && self.key_color.is_none()
-    }
-
-    /// `rig` with the named fields written and the switched layers zeroed.
-    pub fn applied(&self, rig: Lighting) -> Lighting {
-        let mut out = rig;
-        if let Some(c) = self.key_color {
-            out.key_color = c;
-        }
-        for (i, v) in &self.fields {
-            (PARAMS[*i].set)(&mut out, *v);
-        }
-        match self.layers {
-            Some(layers) => switched(&layers, out),
-            None => out,
-        }
-    }
-
-    /// Seed a sidebar: what the flags said is where its controls start.
-    ///
-    /// A named field means the viewer's rig is in force, since that is what
-    /// the flag is asking for -- otherwise the first frame would overwrite it
-    /// with the scene's and the flag would do nothing.
-    pub fn seed(&self, insp: &mut Inspector) {
-        if let Some(layers) = self.layers {
-            insp.layers = layers;
-        }
-        if !self.fields.is_empty() {
-            insp.source = Source::Viewer;
-            insp.rig = self.applied(insp.rig);
-        }
-    }
-}
-
-/// The zooms the `-` and `+` buttons step between.
-///
-/// A ladder rather than a slider, because the zooms that matter are exact: 1:1
-/// is the size the scene was authored at, and 2 and 4 are where a glyph's
-/// outline and a bevel's ramp can be counted in pixels. A slider reaches 0.98
-/// and says nothing about it.
-pub const ZOOMS: [f32; 11] = [0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
-
-pub fn tab_id(i: usize) -> Id {
-    Id::new("fl.tab").indexed(i)
-}
-
-pub fn layer_id(i: usize) -> Id {
-    Id::new("fl.layer").indexed(i)
-}
-
-pub fn param_id(i: usize) -> Id {
-    Id::new("fl.param").indexed(i)
-}
-
-pub fn tint_id(i: usize) -> Id {
-    Id::new("fl.tint").indexed(i)
-}
-
-/// The finish page's slider `i`, which the picker answers rather than the
-/// inspector.
-pub fn finish_id(i: usize) -> Id {
-    Id::new("fl.finish").indexed(i)
-}
-
-/// The sidebar's left edge, dragged to resize it.
-pub const EDGE: Id = Id::new("fl.edge");
-
-/// How much wider than its narrowest the sidebar can be dragged.
-pub const WIDEST: f32 = 2.5;
-
-/// Folds the sidebar away to one switch over the scene, and back.
-pub const COLLAPSE: Id = Id::new("fl.collapse");
-
-pub const MODE_RIG: Id = Id::new("fl.mode.rig");
-pub const MODE_FINISH: Id = Id::new("fl.mode.finish");
-
-pub const SOURCE_SCENE: Id = Id::new("fl.source.scene");
-pub const SOURCE_VIEWER: Id = Id::new("fl.source.viewer");
-pub const ALL_ON: Id = Id::new("fl.layers.on");
-pub const ALL_OFF: Id = Id::new("fl.layers.off");
-pub const NORMALIZE: Id = Id::new("fl.normalize");
-pub const ZOOM_OUT: Id = Id::new("fl.zoom.out");
-pub const ZOOM_IN: Id = Id::new("fl.zoom.in");
-pub const ZOOM_FIT: Id = Id::new("fl.zoom.fit");
-pub const ZOOM_ONE: Id = Id::new("fl.zoom.one");
-pub const PIXELS: Id = Id::new("fl.zoom.pixels");
-pub const RESET_RIG: Id = Id::new("fl.rig.reset");
-pub const PRINT_RIG: Id = Id::new("fl.rig.print");
-pub const SCHEME_SYSTEM: Id = Id::new("fl.scheme.system");
-pub const SCHEME_LIGHT: Id = Id::new("fl.scheme.light");
-pub const SCHEME_DARK: Id = Id::new("fl.scheme.dark");
-/// Steps system, light, dark and round again: the key's answer to the three
-/// switches.
-pub const SCHEME_NEXT: Id = Id::new("fl.scheme.next");
-
-/// The sidebar's state: everything the viewer knows that the scene does not.
+/// The sidebar's state.
 pub struct Inspector {
     pub mode: Mode,
     pub tab: Tab,
@@ -635,13 +167,12 @@ pub struct Inspector {
     /// from the scene every frame, which is what makes adopting it seamless:
     /// flipping to [`Source::Viewer`] starts exactly where the scene was.
     pub rig: Lighting,
-    /// One flag per entry in [`LAYERS`].
-    pub layers: [bool; LAYERS.len()],
+    pub layers: Layers,
     /// The last hue dialled, which is what HUE shows and SAT turns while the
-    /// key is grey and has none of its own. See [`key_hue`].
+    /// key is grey and has none of its own. See [`rig::key_hue`].
     pub hue: f32,
     /// Logical pixels per scene pixel, or in pixel mode device pixels per
-    /// scene pixel. Not a fit: the window no longer decides this.
+    /// scene pixel. Not a fit: the window does not decide this.
     pub zoom: f32,
     /// How far the scene has been dragged from centred in its canvas.
     pub pan: LogicalPoint,
@@ -687,7 +218,7 @@ impl Default for Inspector {
             source: Source::default(),
             rig: Lighting::STUDIO,
             layers: [true; LAYERS.len()],
-            hue: DEFAULT_HUE,
+            hue: rig::DEFAULT_HUE,
             zoom: 1.0,
             pan: LogicalPoint::ZERO,
             pixels: false,
@@ -695,7 +226,7 @@ impl Default for Inspector {
             shown: true,
             collapsed: false,
             left: 0.0,
-            width: sidebar::design().w,
+            width: crate::sidebar::design().w,
             ui: DEFAULT_UI_SCALE,
             scheme: None,
         }
@@ -703,12 +234,29 @@ impl Default for Inspector {
 }
 
 impl Inspector {
+    /// Start where `--layers` and `--rig` said.
+    ///
+    /// A named field means the viewer's rig is in force, since that is what
+    /// the flag is asking for -- otherwise the first frame would overwrite it
+    /// with the scene's and the flag would do nothing.
+    pub fn seed(&mut self, flags: &RigFlags) {
+        if let Some(layers) = flags.layers {
+            self.layers = layers;
+        }
+        // The stored rig is unswitched, as it always is: the switches are
+        // applied when it is drawn, so a layer the flags turned off comes
+        // back with its value when it is turned on.
+        if flags.writes() {
+            self.source = Source::Viewer;
+            self.rig = flags.written(self.rig);
+        }
+    }
+
     /// Take note of the rig the scene just asked for.
     ///
-    /// The one line that makes the two sources work: while following, the
-    /// stored rig is the scene's, so the sliders show what is actually being
-    /// drawn and a drag on one starts from it. While overriding, the scene's
-    /// is ignored entirely.
+    /// While following, the stored rig is the scene's, so the sliders show
+    /// what is actually being drawn and a drag on one starts from it. While
+    /// overriding, the scene's is ignored entirely.
     pub fn observe(&mut self, scene: Lighting) {
         if self.source == Source::Scene {
             self.rig = scene;
@@ -717,22 +265,17 @@ impl Inspector {
 
     /// The rig to draw the scene with: the one in force, switched.
     pub fn lighting(&self) -> Lighting {
-        self.switched(self.rig)
-    }
-
-    /// `rig` with this sidebar's switched-off layers zeroed. See [`switched`].
-    pub fn switched(&self, rig: Lighting) -> Lighting {
-        switched(&self.layers, rig)
-    }
-
-    /// Logical pixels per unit of `inspector.fui`.
-    fn sidebar_scale(&self) -> f32 {
-        sidebar::SCALE * self.ui.max(0.1)
+        rig::switched(&self.layers, self.rig)
     }
 
     /// Whether the whole sidebar is drawn: shown, and not collapsed.
     pub fn open(&self) -> bool {
         self.shown && !self.collapsed
+    }
+
+    /// Whether a click on the scene picks a surface for the finish page.
+    pub fn is_picking(&self) -> bool {
+        self.open() && self.mode == Mode::Finish
     }
 
     /// Logical pixels of sidebar, which is none when it is hidden or
@@ -745,12 +288,12 @@ impl Inspector {
     /// not, so the switch that opens it stays where the one that closed it
     /// was.
     pub fn panel_w(&self) -> f32 {
-        self.width * self.sidebar_scale()
+        self.width * panel::scale(self.ui)
     }
 
     /// The narrowest and widest the sidebar is, in `inspector.fui`'s units.
     pub fn widths() -> (f32, f32) {
-        let narrowest = sidebar::design().w;
+        let narrowest = crate::sidebar::design().w;
         (narrowest, narrowest * WIDEST)
     }
 
@@ -765,7 +308,7 @@ impl Inspector {
     /// The shortest window the sidebar's contents fit in, so it cannot be
     /// dragged into a shape it was not laid out for.
     pub fn min_h(&self) -> f32 {
-        if self.open() { sidebar::design().h * self.sidebar_scale() } else { 0.0 }
+        if self.open() { crate::sidebar::design().h * panel::scale(self.ui) } else { 0.0 }
     }
 
     /// What is left of a `window` for the scene.
@@ -807,104 +350,73 @@ impl Inspector {
         LogicalSize::new((self.left + self.sidebar_w() + MIN_CANVAS_W).ceil(), self.min_h().max(1.0).ceil())
     }
 
-    /// Apply one intent from the sidebar's own scene.
+    /// Apply one command.
     ///
     /// Returns anything the host should print, which only PRINT RIG produces:
     /// whether a thing is worth saying is known here, and saying it is the
     /// host's business. It also makes the button testable without a window.
     ///
-    /// `natural` and `canvas` are only for FIT, which is the one control whose
-    /// answer depends on how big the window currently is.
+    /// `natural` and `canvas` are only for FIT, which is the one command
+    /// whose answer depends on how big the window currently is.
     #[must_use]
-    pub fn apply(&mut self, action: Action, natural: Size, canvas: LogicalRect) -> Option<String> {
-        match action {
-            Action::Activate { id } => return self.activate(id, natural, canvas),
+    pub fn apply(&mut self, command: Command, natural: Size, canvas: LogicalRect) -> Option<String> {
+        match command {
+            Command::Tab(tab) => self.tab = tab,
+            Command::NextTab => self.tab = self.tab.next(),
+            Command::Mode(mode) => self.mode = mode,
+            Command::NextMode => {
+                self.mode = match self.mode {
+                    Mode::Rig => Mode::Finish,
+                    Mode::Finish => Mode::Rig,
+                }
+            }
+            Command::Source(source) => self.source = source,
+            Command::Layer(i) => self.layers[i] = !self.layers[i],
+            Command::AllLayers(on) => self.layers = [on; LAYERS.len()],
             // Touching a slider adopts the rig, and that is the whole
             // interaction: while following, the value the widget declared was
             // the scene's, so the drag starts from exactly what was on screen.
-            Action::SetValue { id, normalized } => {
-                if let Some(i) = (0..PARAMS.len()).find(|i| param_id(*i) == id) {
-                    self.source = Source::Viewer;
-                    PARAMS[i].apply(&mut self.rig, normalized);
-                }
-                if let Some(i) = (0..TINT.len()).find(|i| tint_id(*i) == id) {
-                    self.source = Source::Viewer;
-                    self.set_tint(i, normalized);
-                }
-                if id == EDGE {
-                    let (lo, hi) = Inspector::widths();
-                    self.width = hi - normalized.clamp(0.0, 1.0) * (hi - lo);
-                }
+            Command::Param(i, normalized) => {
+                self.source = Source::Viewer;
+                PARAMS[i].apply(&mut self.rig, normalized);
             }
-            _ => {}
-        }
-        None
-    }
-
-    /// Write [`TINT`]'s slider `i` at a normalized position.
-    ///
-    /// The hue is remembered either way, so taking the saturation to zero and
-    /// back finds the colour it left.
-    fn set_tint(&mut self, i: usize, normalized: f32) {
-        let normalized = normalized.clamp(0.0, 1.0);
-        let (hue, sat) = match i {
-            0 => (normalized * TINT[0].2, hue_sat(self.rig.key_color).1),
-            1 => (key_hue(&self.rig, self.hue), normalized),
-            _ => unreachable!("there are two tint sliders"),
-        };
-        self.hue = hue;
-        self.rig.key_color = from_hue_sat(hue, sat);
-    }
-
-    fn activate(&mut self, id: Id, natural: Size, canvas: LogicalRect) -> Option<String> {
-        if let Some(i) = (0..Tab::ALL.len()).find(|i| tab_id(*i) == id) {
-            self.tab = Tab::ALL[i];
-            return None;
-        }
-        if let Some(i) = (0..LAYERS.len()).find(|i| layer_id(*i) == id) {
-            self.layers[i] = !self.layers[i];
-            return None;
-        }
-        match id {
-            COLLAPSE => self.collapsed = !self.collapsed,
-            MODE_RIG => self.mode = Mode::Rig,
-            MODE_FINISH => self.mode = Mode::Finish,
-            SOURCE_SCENE => self.source = Source::Scene,
-            SOURCE_VIEWER => self.source = Source::Viewer,
-            ALL_ON => self.layers = [true; LAYERS.len()],
-            ALL_OFF => self.layers = [false; LAYERS.len()],
-            // A one-shot rather than a state, which is what the language's
-            // `normalize` is too: it rebalances the key and the fill so a flat
-            // front-facing surface returns its albedo unchanged.
-            NORMALIZE => {
+            // The hue is remembered either way, so taking the saturation to
+            // zero and back finds the colour it left.
+            Command::Tint(i, normalized) => {
+                self.source = Source::Viewer;
+                (self.rig.key_color, self.hue) = rig::tinted(&self.rig, self.hue, i, normalized);
+            }
+            Command::Edge(normalized) => {
+                let (lo, hi) = Inspector::widths();
+                self.width = hi - normalized.clamp(0.0, 1.0) * (hi - lo);
+            }
+            Command::Normalize => {
                 self.source = Source::Viewer;
                 self.rig = self.rig.normalized();
             }
-            ZOOM_OUT => self.zoom_step(false),
-            ZOOM_IN => self.zoom_step(true),
-            ZOOM_FIT => {
+            Command::Zoom(up) => self.zoom_step(up),
+            Command::ZoomFit => {
                 let fit = contain_zoom(natural, canvas.size());
                 self.zoom = if self.pixels { fit * self.unit.get() } else { fit };
                 self.pan = LogicalPoint::ZERO;
             }
-            ZOOM_ONE => {
+            Command::ZoomOne => {
                 self.zoom = 1.0;
                 self.pan = LogicalPoint::ZERO;
             }
-            PIXELS => self.pixels = !self.pixels,
-            RESET_RIG => self.source = Source::Scene,
-            PRINT_RIG => return Some(self.print()),
-            SCHEME_SYSTEM => self.scheme = None,
-            SCHEME_LIGHT => self.scheme = Some(Scheme::Light),
-            SCHEME_DARK => self.scheme = Some(Scheme::Dark),
-            SCHEME_NEXT => {
+            Command::Pixels => self.pixels = !self.pixels,
+            Command::ResetRig => self.source = Source::Scene,
+            Command::PrintRig => return Some(rig::print(&self.rig)),
+            Command::Scheme(scheme) => self.scheme = scheme,
+            Command::NextScheme => {
                 self.scheme = match self.scheme {
                     None => Some(Scheme::Light),
                     Some(Scheme::Light) => Some(Scheme::Dark),
                     Some(Scheme::Dark) => None,
                 }
             }
-            _ => {}
+            Command::Collapse => self.collapsed = !self.collapsed,
+            Command::Hide => self.shown = !self.shown,
         }
         None
     }
@@ -952,85 +464,15 @@ impl Inspector {
         let ly = limit(natural.h * shown, canvas.h);
         self.pan = LogicalPoint::new(self.pan.x.clamp(-lx, lx), self.pan.y.clamp(-ly, ly));
     }
-
-    /// The rig as a `lighting` block, ready to paste into a `.fui`.
-    pub fn print(&self) -> String {
-        let mut s = String::from("lighting {\n");
-        for p in &PARAMS {
-            let v = (p.get)(&self.rig);
-            let unit = match p.unit {
-                "deg" => "deg",
-                "px" => "px",
-                _ => "",
-            };
-            s.push_str(&format!("    {} = {}{}\n", p.name, round(v), unit));
-        }
-        // Two sliders rather than one, so written after the table.
-        let [r, g, b, _] = key_color_shown(&self.rig).to_srgb8();
-        s.push_str(&format!("    key_color = #{r:02x}{g:02x}{b:02x}\n"));
-        s.push_str("}\n");
-        s
-    }
-}
-
-/// Three decimals, without the trailing zeros that make a block unreadable.
-fn round(v: f32) -> String {
-    let s = format!("{:.3}", v);
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-" { "0".to_string() } else { s.to_string() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fairlightui_lang::schema;
-
-    #[test]
-    fn every_field_of_the_rig_is_reachable_and_spelled_as_the_language_spells_it() {
-        // A field added to `Lighting` and to the language and forgotten here
-        // fails, and so does one renamed in either place. That is the property
-        // worth having: the sidebar cannot drift from the rig it is a control
-        // surface for.
-        let ours: Vec<&str> = PARAMS.iter().map(|p| p.name).collect();
-        let theirs: Vec<&str> = schema::LIGHTING
-            .iter()
-            .map(|p| p.name.name())
-            // Not a field of the rig: a one-shot rebalance, and a button.
-            .filter(|n| *n != "normalize")
-            // Not a number, so not one slider: it is `TINT`'s two.
-            .filter(|n| *n != "key_color")
-            .collect();
-        assert_eq!(ours, theirs);
-    }
-
-    #[test]
-    fn every_param_is_on_a_tab_and_no_tab_is_empty() {
-        for tab in Tab::ALL {
-            let n = PARAMS.iter().filter(|p| p.tab == tab).count();
-            match tab {
-                // The switches live there instead.
-                Tab::Shading => assert_eq!(n, 0),
-                // `TINT`'s sliders do.
-                Tab::KeyColour => assert_eq!(n, 0),
-                _ => assert!(n > 0, "{} has no controls", tab.name()),
-            }
-        }
-    }
-
-    #[test]
-    fn a_param_round_trips_through_its_slider() {
-        let mut rig = Lighting::STUDIO;
-        for p in &PARAMS {
-            let was = p.normalized(&rig);
-            assert!((0.0..=1.0).contains(&was), "{} sits at {was} on its slider", p.name);
-            p.apply(&mut rig, was);
-            assert!(
-                (p.normalized(&rig) - was).abs() < 1e-5,
-                "{} did not survive the trip",
-                p.name
-            );
-        }
-    }
+    use fairlightui_core::color::Color;
+    use fairlightui_core::display::Cmd;
+    use fairlightui_core::geom::Rect;
+    use fairlightui_core::text::FixedMetrics;
 
     #[test]
     fn a_layer_switch_zeroes_the_scenes_own_value_rather_than_the_studio_one() {
@@ -1064,7 +506,8 @@ mod tests {
         let i = Inspector { ui, tab: Tab::Occlusion, ..Inspector::default() };
         let window = i.window(LogicalSize::new(400.0, 200.0));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-        let (chrome, fit) = sidebar.scene(&i, &Default::default(), window, ScaleFactor::ONE, &mut FixedMetrics::default());
+        let (chrome, fit) =
+            sidebar.scene(&i, &Default::default(), window, ScaleFactor::ONE, &mut FixedMetrics::default());
         let chrome = chrome.display.fitted(fit);
         let mut out: Vec<f32> = chrome
             .cmds
@@ -1083,9 +526,8 @@ mod tests {
     fn a_ui_scale_moves_every_size_in_the_sidebar_together() {
         // Including the text, which is the half that goes wrong silently: a
         // sidebar that scaled its boxes and not its type grows buttons with
-        // the same small labels in them. It did once, when the sidebar was
-        // Rust, and this is what caught it; the document is fitted whole now,
-        // which cannot do that, and this says so.
+        // the same small labels in them. The document is fitted whole, which
+        // cannot do that, and this says so.
         let one = Inspector { ui: 1.0, ..Inspector::default() };
         let two = Inspector { ui: 2.0, ..Inspector::default() };
         assert_eq!(two.sidebar_w(), 2.0 * one.sidebar_w());
@@ -1119,6 +561,15 @@ mod tests {
     }
 
     #[test]
+    fn the_canvas_starts_after_the_browser() {
+        let i = Inspector { left: 300.0, ..Inspector::default() };
+        let c = i.canvas(LogicalSize::new(1200.0, 400.0));
+        assert_eq!(c.x, 300.0);
+        assert_eq!(c.w, 1200.0 - 300.0 - i.sidebar_w());
+        assert_eq!(i.window(LogicalSize::new(400.0, 400.0)).w, (400.0 + 300.0 + i.sidebar_w()).ceil());
+    }
+
+    #[test]
     fn the_window_opens_wide_enough_for_the_sidebar_and_the_scene() {
         let i = Inspector::default();
         let w = (840.0 + i.sidebar_w()).ceil();
@@ -1128,6 +579,17 @@ mod tests {
         assert!(h >= i.min_h() && h < i.min_h() + 1.0, "{h} for a sidebar {} tall", i.min_h());
         // A tall scene is not cropped to make room for controls that fit.
         assert_eq!(i.window(LogicalSize::new(840.0, 900.0)), LogicalSize::new(w, 900.0));
+    }
+
+    #[test]
+    fn a_collapsed_sidebar_takes_no_room_but_keeps_its_width() {
+        let mut i = Inspector::default();
+        let open = i.panel_w();
+        press(&mut i, Command::Collapse);
+        assert_eq!(i.sidebar_w(), 0.0);
+        assert_eq!(i.min_h(), 0.0);
+        assert_eq!(i.panel_w(), open, "the switch that opens it moved");
+        assert_eq!(i.min_window().w, MIN_CANVAS_W);
     }
 
     #[test]
@@ -1149,10 +611,6 @@ mod tests {
 
     #[test]
     fn a_zoom_of_one_means_one_logical_pixel_whatever_the_display_scale() {
-        // Today's viewer is accidentally right about this -- it fits to the
-        // physical size, so a 2x display draws the scene at 2x and it looks
-        // correct. Once the scale is a number rather than an accident, it has
-        // to keep meaning the same thing.
         let i = Inspector::default();
         let natural = Size::new(400.0, 200.0);
         let canvas = i.canvas(LogicalSize::new(natural.w + i.sidebar_w(), 420.0));
@@ -1161,63 +619,23 @@ mod tests {
     }
 
     #[test]
-    fn what_print_writes_is_a_lighting_block_naming_every_field() {
-        let i = Inspector::default();
-        let text = i.print();
-        assert!(text.starts_with("lighting {\n"), "{text}");
-        assert!(text.ends_with("}\n"), "{text}");
-        for p in &PARAMS {
-            assert!(text.contains(&format!("    {} = ", p.name)), "{} missing:\n{text}", p.name);
-        }
-        // The units are the ones the language writes, or none at all.
-        assert!(text.contains("key_azimuth = -15deg"), "{text}");
-        assert!(text.contains("bloom_radius = 4px"), "{text}");
-        assert!(text.contains("exposure = 1\n"), "{text}");
-        assert!(text.contains("key_color = #ffffff\n"), "{text}");
-    }
-
-    #[test]
-    fn hue_and_saturation_are_a_colours_exact_inverse() {
-        for (h, sat) in [(0.0, 1.0), (30.0, 0.25), (130.0, 0.6), (210.0, 0.05), (300.0, 0.9), (359.0, 0.5)] {
-            let (back_h, back_sat) = hue_sat(from_hue_sat(h, sat));
-            assert!((back_h.expect("a hue") - h).abs() < 1e-3, "{h} came back as {back_h:?}");
-            assert!((back_sat - sat).abs() < 1e-5, "{sat} came back as {back_sat}");
-        }
-        assert_eq!(hue_sat(Color::WHITE), (None, 0.0));
-        // The brightness is not a coordinate.
-        let c = from_hue_sat(200.0, 0.4);
-        assert_eq!(hue_sat(c.scale(3.0)).1, hue_sat(c).1);
-    }
-
-    #[test]
     fn saturating_a_white_key_warms_it_and_the_hue_survives_going_grey() {
         let mut i = Inspector::default();
-        let set = |i: &mut Inspector, k: usize, v: f32| {
-            let _ = i.apply(Action::SetValue { id: tint_id(k), normalized: v }, Size::new(1.0, 1.0), LogicalRect::new(0.0, 0.0, 1.0, 1.0));
-        };
-        set(&mut i, 1, 0.3);
+        press(&mut i, Command::Tint(1, 0.3));
         assert_eq!(i.source, Source::Viewer, "a tint slider adopts the rig as any slider does");
         let c = i.rig.key_color;
         assert!(c.r > c.g && c.g > c.b, "a white key saturated was not warm: {c:?}");
 
-        set(&mut i, 0, 200.0 / 360.0);
-        set(&mut i, 1, 0.0);
+        press(&mut i, Command::Tint(0, 200.0 / 360.0));
+        press(&mut i, Command::Tint(1, 0.0));
         assert_eq!(i.rig.key_color, Color::WHITE);
-        assert!((tint_normalized(0, &i.rig, i.hue) - 200.0 / 360.0).abs() < 1e-5, "HUE snapped back on a grey key");
-        set(&mut i, 1, 0.5);
-        let (h, _) = hue_sat(i.rig.key_color);
+        assert!((rig::tint_normalized(0, &i.rig, i.hue) - 200.0 / 360.0).abs() < 1e-5, "HUE snapped back on a grey key");
+        press(&mut i, Command::Tint(1, 0.5));
+        let (h, _) = rig::hue_sat(i.rig.key_color);
         assert!((h.expect("a hue") - 200.0).abs() < 1e-2, "{h:?}");
     }
 
-    #[test]
-    fn a_printed_key_colour_is_the_same_light() {
-        let mut i = Inspector::default();
-        let warm = Color::hex(0xffc890);
-        i.observe(Lighting { key_color: warm.scale(3.0), ..Lighting::STUDIO });
-        assert!(i.print().contains("key_color = #ffc890\n"), "{}", i.print());
-    }
-
-    /// The canvas the demo opens with, for the controls that need one.
+    /// The canvas the demo opens with, for the commands that need one.
     fn canvas() -> LogicalRect {
         let i = Inspector::default();
         i.canvas(i.window(LogicalSize::new(natural().w, natural().h)))
@@ -1227,13 +645,13 @@ mod tests {
         Size::new(840.0, 408.0)
     }
 
-    /// Press a button, and say what it asked to be printed.
-    fn press(i: &mut Inspector, id: Id) -> Option<String> {
-        i.apply(Action::Activate { id }, natural(), canvas())
+    /// Apply a command, and say what it asked to be printed.
+    fn press(i: &mut Inspector, command: Command) -> Option<String> {
+        i.apply(command, natural(), canvas())
     }
 
-    fn drag(i: &mut Inspector, id: Id, to: f32) {
-        assert!(i.apply(Action::SetValue { id, normalized: to }, natural(), canvas()).is_none());
+    fn exposure() -> usize {
+        rig::param_named("exposure").expect("exposure")
     }
 
     #[test]
@@ -1244,8 +662,7 @@ mod tests {
         let mut i = Inspector::default();
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
         assert_eq!(i.source, Source::Scene);
-        let e = PARAMS.iter().position(|p| p.name == "exposure").expect("exposure");
-        drag(&mut i, param_id(e), 0.25);
+        press(&mut i, Command::Param(exposure(), 0.25));
         assert_eq!(i.source, Source::Viewer);
         assert_eq!(i.rig.exposure, 1.0);
         // And the scene no longer overwrites it.
@@ -1260,24 +677,22 @@ mod tests {
         // thing that does.
         let mut i = Inspector::default();
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
-        let e = PARAMS.iter().position(|p| p.name == "exposure").expect("exposure");
-        drag(&mut i, param_id(e), 0.0);
+        press(&mut i, Command::Param(exposure(), 0.0));
         assert_eq!(i.rig.exposure, 0.0);
 
-        press(&mut i, SOURCE_SCENE);
+        press(&mut i, Command::Source(Source::Scene));
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
         assert_eq!(i.lighting().exposure, 2.0, "the scene's rig is not in force again");
 
-        press(&mut i, SOURCE_VIEWER);
+        press(&mut i, Command::Source(Source::Viewer));
         assert_eq!(i.rig.exposure, 2.0, "the edit should have survived the round trip");
     }
 
     #[test]
     fn resetting_the_rig_is_the_one_thing_that_discards_an_edit() {
         let mut i = Inspector::default();
-        let e = PARAMS.iter().position(|p| p.name == "exposure").expect("exposure");
-        drag(&mut i, param_id(e), 0.0);
-        press(&mut i, RESET_RIG);
+        press(&mut i, Command::Param(exposure(), 0.0));
+        press(&mut i, Command::ResetRig);
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
         assert_eq!(i.rig.exposure, 2.0);
     }
@@ -1285,23 +700,53 @@ mod tests {
     #[test]
     fn the_buttons_do_what_they_say() {
         let mut i = Inspector::default();
-        press(&mut i, tab_id(Tab::ALL.iter().position(|t| *t == Tab::FillTone).expect("a tab")));
+        press(&mut i, Command::Tab(Tab::FillTone));
         assert_eq!(i.tab, Tab::FillTone);
-        press(&mut i, layer_id(0));
+        press(&mut i, Command::Layer(0));
         assert!(!i.layers[0]);
-        press(&mut i, layer_id(0));
+        press(&mut i, Command::Layer(0));
         assert!(i.layers[0]);
-        press(&mut i, ALL_OFF);
+        press(&mut i, Command::AllLayers(false));
         assert_eq!(i.layers, [false; LAYERS.len()]);
-        press(&mut i, ALL_ON);
+        press(&mut i, Command::AllLayers(true));
         assert_eq!(i.layers, [true; LAYERS.len()]);
+        press(&mut i, Command::Hide);
+        assert!(!i.shown && !i.open());
+        press(&mut i, Command::Hide);
+        assert!(i.open());
+    }
+
+    #[test]
+    fn the_tab_key_steps_through_every_tab_and_round() {
+        let mut i = Inspector::default();
+        let mut seen = vec![i.tab];
+        for _ in 0..Tab::ALL.len() {
+            press(&mut i, Command::NextTab);
+            seen.push(i.tab);
+        }
+        assert_eq!(seen[..Tab::ALL.len()], Tab::ALL);
+        assert_eq!(seen[Tab::ALL.len()], Tab::ALL[0]);
+    }
+
+    #[test]
+    fn the_finish_page_picks_only_while_it_is_open() {
+        let mut i = Inspector::default();
+        assert!(!i.is_picking());
+        press(&mut i, Command::NextMode);
+        assert_eq!(i.mode, Mode::Finish);
+        assert!(i.is_picking());
+        press(&mut i, Command::Collapse);
+        assert!(!i.is_picking(), "a folded sidebar's page does not take clicks");
+        press(&mut i, Command::Collapse);
+        press(&mut i, Command::NextMode);
+        assert_eq!(i.mode, Mode::Rig);
     }
 
     #[test]
     fn normalizing_rebalances_the_key_and_the_fill_and_adopts_the_rig() {
         let mut i = Inspector::default();
         i.observe(Lighting { key_intensity: 4.0, ambient: 1.0, ..Lighting::STUDIO });
-        press(&mut i, NORMALIZE);
+        press(&mut i, Command::Normalize);
         assert_eq!(i.source, Source::Viewer);
         assert!(
             (i.rig.flat_irradiance() - 1.0).abs() < 1e-4,
@@ -1314,19 +759,31 @@ mod tests {
     fn the_scheme_is_system_light_or_dark_and_the_key_steps_through_them() {
         let mut i = Inspector::default();
         assert_eq!(i.scheme, None, "a sidebar opens following the system");
-        press(&mut i, SCHEME_LIGHT);
+        press(&mut i, Command::Scheme(Some(Scheme::Light)));
         assert_eq!(i.scheme, Some(Scheme::Light));
-        press(&mut i, SCHEME_DARK);
-        assert_eq!(i.scheme, Some(Scheme::Dark));
-        press(&mut i, SCHEME_SYSTEM);
+        press(&mut i, Command::Scheme(None));
         assert_eq!(i.scheme, None);
 
         let mut seen = Vec::new();
         for _ in 0..3 {
-            press(&mut i, SCHEME_NEXT);
+            press(&mut i, Command::NextScheme);
             seen.push(i.scheme);
         }
         assert_eq!(seen, [Some(Scheme::Light), Some(Scheme::Dark), None]);
+    }
+
+    #[test]
+    fn dragging_the_edge_narrows_the_sidebar_between_its_limits() {
+        let mut i = Inspector::default();
+        let (lo, hi) = Inspector::widths();
+        press(&mut i, Command::Edge(0.0));
+        assert_eq!(i.width, hi);
+        assert_eq!(Inspector::edge(i.width), 0.0);
+        press(&mut i, Command::Edge(1.0));
+        assert_eq!(i.width, lo);
+        assert_eq!(Inspector::edge(i.width), 1.0);
+        press(&mut i, Command::Edge(5.0));
+        assert_eq!(i.width, lo, "past the end is the end");
     }
 
     #[test]
@@ -1336,11 +793,11 @@ mod tests {
         let unit = ScaleFactor(1.5);
         let mut i = Inspector { zoom: 2.0, unit, ..Inspector::default() };
         assert_eq!(i.fit(natural(), canvas(), unit).scale, 3.0);
-        press(&mut i, PIXELS);
+        press(&mut i, Command::Pixels);
         assert_eq!(i.zoom, 2.0);
         assert_eq!(i.fit(natural(), canvas(), unit).scale, 2.0);
         // FIT still fills the canvas, which is in logical pixels.
-        press(&mut i, ZOOM_FIT);
+        press(&mut i, Command::ZoomFit);
         let want = contain_zoom(natural(), canvas().size()) * 1.5;
         assert_eq!(i.zoom, want);
     }
@@ -1348,21 +805,24 @@ mod tests {
     #[test]
     fn the_zoom_buttons_step_the_ladder_and_fit_leaves_it() {
         let mut i = Inspector::default();
-        press(&mut i, ZOOM_IN);
+        press(&mut i, Command::Zoom(true));
         assert_eq!(i.zoom, 1.5);
-        press(&mut i, ZOOM_OUT);
+        press(&mut i, Command::Zoom(false));
         assert_eq!(i.zoom, 1.0);
         // The ends hold rather than wrapping.
         for _ in 0..20 {
-            press(&mut i, ZOOM_IN);
+            press(&mut i, Command::Zoom(true));
         }
         assert_eq!(i.zoom, *ZOOMS.last().expect("a ladder"));
 
         // FIT is not on the ladder: it lands where the window puts it, and a
         // step from there goes to the next rung past it.
-        press(&mut i, ZOOM_FIT);
+        press(&mut i, Command::ZoomFit);
         assert_eq!(i.zoom, canvas().w / natural().w);
-        press(&mut i, ZOOM_ONE);
+        let fit = i.zoom;
+        press(&mut i, Command::Zoom(true));
+        assert_eq!(i.zoom, ZOOMS.iter().copied().find(|z| *z > fit).expect("a rung past FIT"));
+        press(&mut i, Command::ZoomOne);
         assert_eq!(i.zoom, 1.0);
     }
 
@@ -1371,7 +831,7 @@ mod tests {
         let mut i = Inspector { zoom: 4.0, ..Inspector::default() };
         i.pan_by(LogicalPoint::ZERO, LogicalPoint::new(-300.0, 40.0), natural(), canvas());
         assert_ne!(i.pan.x, 0.0);
-        press(&mut i, ZOOM_FIT);
+        press(&mut i, Command::ZoomFit);
         assert_eq!(i.pan, LogicalPoint::ZERO);
     }
 
@@ -1393,103 +853,18 @@ mod tests {
     #[test]
     fn printing_is_the_hosts_business_and_nothing_else_asks_for_it() {
         let mut i = Inspector::default();
-        assert!(press(&mut i, PRINT_RIG).is_some_and(|s| s.starts_with("lighting {")));
-        for id in [ZOOM_IN, ZOOM_FIT, ALL_OFF, NORMALIZE, RESET_RIG, tab_id(1), layer_id(3)] {
-            assert!(press(&mut i, id).is_none(), "something else wanted to print");
+        assert!(press(&mut i, Command::PrintRig).is_some_and(|s| s.starts_with("lighting {")));
+        for c in [
+            Command::Zoom(true),
+            Command::ZoomFit,
+            Command::AllLayers(false),
+            Command::Normalize,
+            Command::ResetRig,
+            Command::Tab(Tab::Key),
+            Command::Layer(3),
+        ] {
+            assert!(press(&mut i, c).is_none(), "{c:?} wanted to print");
         }
-    }
-
-    #[test]
-    fn what_print_writes_parses_back_as_the_rig_it_printed() {
-        // The strongest claim here, and the reason PRINT exists at all: what
-        // it writes can be pasted into a document. Through the real parser, so
-        // a spelling the language does not accept fails here rather than in a
-        // text editor.
-        let i = Inspector {
-            rig: Lighting {
-                key_azimuth_deg: -62.5,
-                key_elevation_deg: 18.0,
-                ambient: 0.33,
-                bloom_radius: 40.0,
-                ao_radius: 4.25,
-                ..Lighting::STUDIO
-            },
-            ..Inspector::default()
-        };
-        let src = format!(
-            "scene {{ size = (10px, 10px) }}\n{}",
-            i.print()
-        );
-        let doc = fairlightui_lang::Document::parse_strict("printed.fui", src.as_str())
-            .unwrap_or_else(|e| panic!("{e}\n--- the block ---\n{src}"));
-        let back = doc.lighting();
-        for p in &PARAMS {
-            let (want, got) = ((p.get)(&i.rig), (p.get)(back));
-            assert!(
-                (want - got).abs() < 1e-3,
-                "{} came back as {got} rather than {want}",
-                p.name
-            );
-        }
-    }
-
-    #[test]
-    fn the_rig_flag_reads_back_what_print_wrote() {
-        // The other direction, and the reason the two share `PARAMS`: a block
-        // pasted into `--rig` as name=value pairs is the same rig.
-        let i = Inspector {
-            rig: Lighting {
-                key_elevation_deg: 12.0,
-                bloom_strength: 0.4,
-                key_color: Color::hex(0xffc890),
-                ..Lighting::STUDIO
-            },
-            ..Inspector::default()
-        };
-        let pairs: Vec<String> = i
-            .print()
-            .lines()
-            .filter_map(|l| l.trim().split_once(" = ").map(|(k, v)| format!("{k}={v}")))
-            .collect();
-        let (flags, say) = RigFlags::parse(None, Some(&pairs.join(",")));
-        assert!(say.is_empty(), "{say:?}");
-        let back = flags.applied(Lighting::STUDIO);
-        for p in &PARAMS {
-            let (want, got) = ((p.get)(&i.rig), (p.get)(&back));
-            assert!((want - got).abs() < 1e-3, "{} came back as {got}", p.name);
-        }
-        assert_eq!(back.key_color, i.rig.key_color);
-    }
-
-    #[test]
-    fn the_layers_flag_is_one_character_per_switch() {
-        let (flags, say) = RigFlags::parse(Some("100000"), None);
-        assert!(say.is_empty(), "{say:?}");
-        let rig = flags.applied(Lighting::STUDIO);
-        assert_eq!(rig.key_intensity, Lighting::STUDIO.key_intensity);
-        assert_eq!(rig.ambient, 0.0);
-        assert_eq!(rig.bloom_strength, 0.0);
-        // A mask of the wrong length says so and takes what it can, rather
-        // than refusing to open at all.
-        let (flags, say) = RigFlags::parse(Some("10"), None);
-        assert_eq!(say.len(), 1, "{say:?}");
-        let rig = flags.applied(Lighting::STUDIO);
-        assert_eq!(rig.ambient, 0.0);
-        assert_eq!(rig.bloom_strength, Lighting::STUDIO.bloom_strength);
-    }
-
-    #[test]
-    fn a_rig_flag_takes_a_unit_because_print_writes_one() {
-        let (flags, say) = RigFlags::parse(None, Some("ao_radius=9px, key_elevation = -12deg"));
-        assert!(say.is_empty(), "{say:?}");
-        let rig = flags.applied(Lighting::STUDIO);
-        assert_eq!(rig.ao_radius, 9.0);
-        assert_eq!(rig.key_elevation_deg, -12.0);
-        // A unit that disagrees is a warning and the number is still taken:
-        // the value is what was meant and the suffix is a typo.
-        let (flags, say) = RigFlags::parse(None, Some("ao_radius=9deg"));
-        assert_eq!(say.len(), 1, "{say:?}");
-        assert_eq!(flags.applied(Lighting::STUDIO).ao_radius, 9.0);
     }
 
     #[test]
@@ -1498,23 +873,32 @@ mod tests {
         // flag does nothing at all.
         let (flags, _) = RigFlags::parse(Some("011111"), Some("exposure=2"));
         let mut i = Inspector::default();
-        flags.seed(&mut i);
+        i.seed(&flags);
         assert_eq!(i.source, Source::Viewer);
         i.observe(Lighting { exposure: 0.5, ..Lighting::STUDIO });
         assert_eq!(i.rig.exposure, 2.0);
         assert_eq!(i.lighting().key_intensity, 0.0);
+        // The stored rig is unswitched, so the KEY switch can bring it back.
+        assert_eq!(i.rig.key_intensity, Lighting::STUDIO.key_intensity);
         // And a seeded sidebar says the same thing the headless path does.
         assert_eq!(i.lighting().exposure, flags.applied(Lighting::STUDIO).exposure);
         assert_eq!(i.lighting().key_intensity, flags.applied(Lighting::STUDIO).key_intensity);
     }
 
     #[test]
-    fn no_flags_is_no_change() {
-        let (flags, say) = RigFlags::parse(None, None);
-        assert!(flags.is_empty() && say.is_empty());
-        assert_eq!(flags.applied(Lighting::STUDIO), Lighting::STUDIO);
+    fn a_key_colour_flag_alone_adopts_the_rig() {
+        let (flags, _) = RigFlags::parse(None, Some("key_color=#ffc890"));
         let mut i = Inspector::default();
-        flags.seed(&mut i);
+        i.seed(&flags);
+        assert_eq!(i.source, Source::Viewer);
+        assert_eq!(i.rig.key_color, Color::hex(0xffc890));
+    }
+
+    #[test]
+    fn no_flags_leave_the_sidebar_following_the_scene() {
+        let (flags, _) = RigFlags::parse(None, None);
+        let mut i = Inspector::default();
+        i.seed(&flags);
         assert_eq!(i.source, Source::Scene);
     }
 

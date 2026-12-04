@@ -13,14 +13,14 @@ use fairlightui_core::interact::Event;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::scene::Scene;
 use fairlightui_core::text::TextMeasure;
-use fairlightui_core::ui::{Action, Ui};
+use fairlightui_core::ui::Ui;
 use fairlightui_gpu::{Frame, Renderer};
 use fairlightui_text::bundled;
 
 use fairlightui_view::document::DocumentApp;
 use fairlightui_view::inspector::{Inspector, Mode};
-use fairlightui_view::picker::{self, Picker, View};
-use fairlightui_view::sidebar::Sidebar;
+use fairlightui_view::picker::{Picker, View};
+use fairlightui_view::sidebar::{Intent, Sidebar};
 use fairlightui_view::App;
 
 const DOC: &str = r#"defs colors {
@@ -79,9 +79,8 @@ impl Host {
     }
 
     fn rebuild(&mut self) {
-        for n in self.app.notices() {
-            panic!("the app said {n}");
-        }
+        let said: Vec<String> = self.app.notices().iter().map(ToString::to_string).collect();
+        assert!(said.is_empty(), "the app said {}", said.concat());
         self.scene = self.app.scene(0.0, &mut self.metrics);
         self.picker.observe(&self.scene);
     }
@@ -111,18 +110,17 @@ impl Host {
         for ev in events {
             let (chrome, fit) = self.chrome();
             self.ui.set_fit(fit);
-            for action in self.ui.event(ev, &chrome.display).into_iter().filter_map(|a| self.sidebar.intent(a)) {
-                match action {
-                    Action::SetValue { id, normalized } if picker::slider_of(id).is_some() => {
-                        let i = picker::slider_of(id).expect("checked");
-                        if let Some(edit) = self.picker.set(i, normalized) {
+            for intent in self.ui.event(ev, &chrome.display).into_iter().filter_map(|a| self.sidebar.intent(a)) {
+                match intent {
+                    Intent::Finish { slider, normalized } => {
+                        if let Some(edit) = self.picker.set(slider, normalized) {
                             self.app.rewrite(edit);
                             edits += 1;
                         }
                     }
-                    other => {
+                    Intent::Inspector(command) => {
                         let natural = self.scene.viewport();
-                        let _ = self.insp.apply(other, natural, self.insp.canvas(WINDOW));
+                        let _ = self.insp.apply(command, natural, self.insp.canvas(WINDOW));
                     }
                 }
             }
@@ -149,7 +147,7 @@ fn picking_a_patch_finds_where_its_colour_and_material_are_written() {
     assert!(v.title.starts_with("STACK  doc.fui:"), "{}", v.title);
     assert!(v.albedo.contains("#4b4b4b  doc.fui:2"), "{}", v.albedo);
     assert!(v.material.contains("paint  doc.fui:"), "{}", v.material);
-    let labels: Vec<&str> = v.sliders.iter().map(|s| s.0.as_str()).collect();
+    let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(labels, ["L*", "C*", "HUE", "ROUGHNESS", "METALLIC", "SPECULAR"]);
 
     // The second, and then the backdrop, whose colour is written in place.

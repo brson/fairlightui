@@ -86,7 +86,7 @@ fn shoot(r: &mut Renderer, w: u32, h: u32) -> Vec<u8> {
 
 /// Fraction of pixels the scene covers, by the renderer's coverage alpha.
 fn covered(px: &[u8]) -> f32 {
-    let n = px.chunks_exact(4).filter(|p| p[3] > 0).count();
+    let n = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
     n as f32 / (px.len() / 4) as f32
 }
 
@@ -249,7 +249,7 @@ fn ink(r: &mut Renderer, weight: u16) -> f32 {
         w,
         h,
     );
-    img.pixels.chunks_exact(4).map(|p| p[1] as f32 / 255.0).sum()
+    img.pixels.as_chunks::<4>().0.iter().map(|p| p[1] as f32 / 255.0).sum()
 }
 
 #[test]

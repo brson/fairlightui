@@ -34,7 +34,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fairlightui_core::color::{Brush, Color};
-use fairlightui_core::finish::Finish;
 use fairlightui_core::lighting::{METAL_BASE_FLOOR, is_plausible_pairing};
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_core::node::Id;
@@ -323,11 +322,6 @@ impl Settings {
     fn emitted(&self) -> Color {
         let (hex, k) = self.emission();
         Color::hex(hex).scale(k)
-    }
-
-    /// The finish, wearing the material at `edited`.
-    fn finish(&self, edited: MaterialId) -> Finish {
-        Finish { albedo: self.albedo(), material: edited, emission: self.emitted() }
     }
 
     /// Take a material's fields, leaving the colours alone.
@@ -692,6 +686,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fairlightui_core::finish::Finish;
+
+    impl Settings {
+        /// The finish, wearing the material at `edited`.
+        fn finish(&self, edited: MaterialId) -> Finish {
+            Finish { albedo: self.albedo(), material: edited, emission: self.emitted() }
+        }
+    }
     use fairlightui_core::display::Cmd;
     use fairlightui_core::text::FixedMetrics;
     use fairlightui_view::App as _;

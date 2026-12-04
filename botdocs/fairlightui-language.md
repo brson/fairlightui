@@ -1861,12 +1861,12 @@ overlay is a small flattened panel and `text`s appended to the last good
 list's `cmds`, with `semantics` left alone so the controls underneath still
 route.
 
-**The window does not follow the scene's size.** `run_with` reads the
-viewport once, from a frame built before the window opens, and keeps it as the
-natural size (`crates/fairlightui-view/src/lib.rs`). Edit `size` and the new
-viewport is fitted as though it were the old one: letterboxed and shrunk
-without the sidebar, misplaced on the canvas with it. The host should re-read
-`scene.display.viewport` whenever it builds a scene.
+**The window does not follow the scene's size.** It opens at the size of a
+frame built before it exists, and keeps it. The fit does follow: every frame
+re-reads the viewport of the newest scene built
+(`crates/fairlightui-view/src/window/mod.rs`), so a document saved at a new
+`size` is drawn at that size, in a window that may now be the wrong shape for
+it.
 
 ---
 

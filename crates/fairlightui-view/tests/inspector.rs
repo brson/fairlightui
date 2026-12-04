@@ -17,8 +17,8 @@ use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
 use fairlightui_text::bundled;
 
 use fairlightui_view::compressor;
-use fairlightui_view::sidebar::Sidebar;
-use fairlightui_view::inspector::{Inspector, Source, Tab};
+use fairlightui_view::sidebar::{Intent, Sidebar};
+use fairlightui_view::inspector::{Command, Inspector, Source, Tab};
 
 /// The suite's one renderer, locked for the calling test.
 ///
@@ -41,6 +41,15 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
         .map(std::sync::Mutex::new)
     });
     Some(shared.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// What a gesture on the rig page asks of the inspector, which is all of
+/// what these tests make.
+fn command(intent: Intent) -> Command {
+    match intent {
+        Intent::Inspector(c) => c,
+        other => panic!("{other:?} is the finish page's, not the rig's"),
+    }
 }
 
 /// The sidebar as the host draws it over a window of `size`, in the window's
@@ -264,7 +273,7 @@ fn click(insp: &mut Inspector, label: &str, size: LogicalSize) -> Vec<String> {
     for ev in [Event::down(at, 0.0), Event::up(at, 0.1)] {
         let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
-        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)) {
+        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)).map(command) {
             if let Some(line) = insp.apply(action, Size::new(compressor::WIDTH, compressor::HEIGHT), canvas) {
                 said.push(line);
             }
@@ -391,8 +400,8 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
             begun |= matches!(action, Action::Begin { .. });
-            if let Some(action) = sidebar.intent(action) {
-                assert!(insp.apply(action, natural, canvas).is_none());
+            if let Some(intent) = sidebar.intent(action) {
+                assert!(insp.apply(command(intent), natural, canvas).is_none());
             }
         }
     }
@@ -439,8 +448,8 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
         let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
-            if let Some(action) = sidebar.intent(action) {
-                assert!(insp.apply(action, natural, canvas).is_none());
+            if let Some(intent) = sidebar.intent(action) {
+                assert!(insp.apply(command(intent), natural, canvas).is_none());
             }
         }
     }
@@ -548,7 +557,7 @@ fn drag_by(insp: &mut Inspector, label: &str, size: LogicalSize, unit: ScaleFact
     for ev in events {
         let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, unit, &mut bundled::shaper());
         ui.set_fit(fit);
-        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)) {
+        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)).map(command) {
             let canvas = insp.canvas(size);
             assert!(insp.apply(action, natural, canvas).is_none());
         }
@@ -605,7 +614,7 @@ fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
     for insp in [&narrow, &wide] {
         let chrome = chrome(insp, size);
         let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some("WIDTH")).expect("drawn");
-        let tall = size.h / fairlightui_view::sidebar::SCALE;
+        let tall = size.h / fairlightui_view::panel::SCALE;
         assert!(e.rect.x.abs() < 0.01 && e.rect.w < 10.0, "{:?}", e.rect);
         assert!(e.rect.y.abs() < 0.01 && (e.rect.h - tall).abs() < 0.01, "{:?} in {tall}", e.rect);
     }

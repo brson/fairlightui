@@ -1,7 +1,8 @@
 //! The `.flui` file: a [`Scene`] written to disk.
 //!
 //! What lets a scene made in one program be drawn in another: `--dump` writes
-//! one, and the viewer opens one, re-reading it when it changes. That is how
+//! one, and the viewer opens one as a [`SceneFile`], re-reading it when it
+//! changes. That is how
 //! the renderer is developed without a UI in front of it, and how a frame is
 //! kept to look at later.
 //!
@@ -12,7 +13,14 @@
 //! error rather than a migration, because a silently misread scene is worse
 //! than a refusal.
 
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
 use fairlightui_core::scene::Scene;
+use fairlightui_core::text::TextMeasure;
+
+use crate::{App, NextFrame, Scheme};
 
 /// File magic: "FLUI" and a byte that is not valid UTF-8 continuation, so a
 /// scene file is never mistaken for text.
@@ -136,14 +144,71 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Scene, Error> {
 }
 
 /// Write a scene to a file.
-pub fn write(path: impl AsRef<std::path::Path>, scene: &Scene) -> Result<(), Error> {
+pub fn write(path: impl AsRef<Path>, scene: &Scene) -> Result<(), Error> {
     std::fs::write(path, to_bytes(scene)?)?;
     Ok(())
 }
 
 /// Read a scene from a file.
-pub fn read(path: impl AsRef<std::path::Path>) -> Result<Scene, Error> {
+pub fn read(path: impl AsRef<Path>) -> Result<Scene, Error> {
     from_bytes(&std::fs::read(path)?)
+}
+
+/// An [`App`] that is a `.flui` file on disk, re-read every frame.
+///
+/// A picture, not a program: the router still hit-tests it, but there is no
+/// model for an intent to land in. Re-reading is what makes hot reload a file
+/// watch -- leave the viewer open and rewrite the file.
+pub struct SceneFile {
+    path: PathBuf,
+    /// The last scene that parsed. A generator rewriting the file is not
+    /// atomic, so a frame can land on a half-written one; showing the previous
+    /// scene for that frame is the only answer that is not a lie about what
+    /// the file contains.
+    last: RefCell<Scene>,
+    /// When the file was last written, as of the last time it was read.
+    stamp: Cell<Option<SystemTime>>,
+}
+
+impl SceneFile {
+    /// Read `path` now, so a bad path fails before a window opens.
+    pub fn open(path: impl AsRef<Path>) -> SceneFile {
+        let path = path.as_ref().to_path_buf();
+        let scene = read(&path).unwrap_or_else(|e| {
+            eprintln!("{}: {e}", path.display());
+            std::process::exit(1);
+        });
+        let stamp = Cell::new(modified(&path));
+        SceneFile { path, last: RefCell::new(scene), stamp }
+    }
+}
+
+/// When `path` was last written, if that can be said.
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+impl App for SceneFile {
+    /// A scene file is a picture with its paint already decided, so it has
+    /// one look whatever is asked.
+    fn scheme(&mut self, _scheme: Scheme) {}
+
+    fn scene(&self, _t: f64, _metrics: &mut dyn TextMeasure) -> Scene {
+        self.stamp.set(modified(&self.path));
+        if let Ok(fresh) = read(&self.path) {
+            *self.last.borrow_mut() = fresh;
+        }
+        self.last.borrow().clone()
+    }
+
+    /// A scene file has no clock, so it changes only when it is rewritten.
+    fn next_frame(&self, _t: f64) -> NextFrame {
+        NextFrame::After(fairlightui_host::RELOAD_POLL)
+    }
+
+    fn wake(&self) -> bool {
+        modified(&self.path) != self.stamp.get()
+    }
 }
 
 #[cfg(test)]

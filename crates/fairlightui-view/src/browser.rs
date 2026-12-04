@@ -16,11 +16,9 @@
 //! where the document laid the lists out, so the layout is the document's
 //! alone.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
-
-use std::collections::HashMap;
 
 use fairlightui_core::display::Cmd;
 use fairlightui_core::finish::Finish;
@@ -30,14 +28,12 @@ use fairlightui_core::hit::drawn_at;
 use fairlightui_core::node::{Id, Key};
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Outline, Sources, Written};
-use fairlightui_core::text::{Str, TextMeasure};
+use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
-use fairlightui_lang::{Document, Scheme, Value};
+use fairlightui_lang::{Model, Scheme, Value};
 
-/// Logical pixels per unit of `browser.fui` at a UI scale of one: the
-/// sidebar's, since the two are written in the same units.
-pub const SCALE: f32 = crate::sidebar::SCALE;
+use crate::panel::{self, PanelDoc, Refresh, record, text};
 
 /// How tall a tree line and an info line are, in the document's units:
 /// `tree_row_h` and `line_h` in `browser.fui`.
@@ -51,11 +47,11 @@ const NOTCH_LINES: f32 = 3.0;
 pub const WIDEST: f32 = 2.5;
 
 /// Its narrowest, in its own units: `min_w` in `browser.fui`.
-const NARROWEST: f32 = 224.0;
+pub const NARROWEST: f32 = 224.0;
 
-/// Where the document is: beside this file, in the source tree.
+/// Where the document is.
 pub fn path() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/browser.fui"))
+    panel::path("browser.fui")
 }
 
 /// An element as it is known from one frame to the next: the key of its own
@@ -168,17 +164,15 @@ pub struct Browser {
     /// A selection to bring into view once the tree is made again.
     reveal: bool,
 
-    doc: Document,
-    stamp: Vec<Option<SystemTime>>,
-    reported: Option<String>,
+    panel: PanelDoc,
+    /// What the router has under the pointer and what it holds down.
     pointer: (Option<Id>, Vec<Id>),
+    /// The last scene built, what it was built from, and where it goes.
     built: Option<(Shown, Scene, Fit)>,
 }
 
 impl Browser {
     pub fn open() -> Result<Browser, String> {
-        let doc = Document::open(path())?;
-        let stamp = doc.stamp();
         Ok(Browser {
             collapsed: true,
             width: NARROWEST,
@@ -197,42 +191,29 @@ impl Browser {
             room: Room::default(),
             in_view: Vec::new(),
             reveal: false,
-            doc,
-            stamp,
-            reported: None,
+            panel: PanelDoc::open("browser", path())?,
             pointer: (None, Vec::new()),
             built: None,
         })
     }
 
-    /// Reload the document if a file it was read from was saved since,
-    /// keeping the one it had if the new one will not load. Returns what to
-    /// say about it, if anything.
+    /// Reload the document if it has been saved since, keeping the one it
+    /// had if the new one will not load. Returns what to say about it, if
+    /// anything.
     pub fn refresh(&mut self) -> Option<String> {
-        if self.doc.stamp() == self.stamp {
-            return None;
-        }
-        self.stamp = self.doc.stamp();
-        match Document::open(path()) {
-            Ok(mut fresh) => {
-                if let Err(e) = fresh.set_scheme(self.doc.scheme()) {
-                    return Some(format!("browser: will not draw {}\n{e}\n", self.doc.scheme()));
-                }
-                self.doc = fresh;
+        match self.panel.refresh() {
+            Refresh::Unchanged => None,
+            Refresh::Refused(said) => Some(said),
+            Refresh::Reloaded(said) => {
                 self.built = None;
-                Some("browser: reloaded\n".into())
+                Some(said)
             }
-            Err(e) if self.reported.as_ref() != Some(&e) => {
-                self.reported = Some(e.clone());
-                Some(format!("browser: changed, and will not load\n{e}\n"))
-            }
-            Err(_) => None,
         }
     }
 
     /// Draw in `scheme`, as the scene beside it is.
     pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
-        self.doc.set_scheme(scheme)
+        self.panel.scheme(scheme)
     }
 
     /// Whether the whole browser is drawn, rather than the switch that opens
@@ -249,7 +230,7 @@ impl Browser {
     /// Logical pixels it takes from the window's left at UI scale `ui`, which
     /// is none while collapsed.
     pub fn panel_w(&self, ui: f32) -> f32 {
-        if self.is_open() { self.width * SCALE * ui.max(0.1) } else { 0.0 }
+        if self.is_open() { self.width * panel::scale(ui) } else { 0.0 }
     }
 
     /// The narrowest and widest it is, in its own units.
@@ -462,8 +443,7 @@ impl Browser {
                     out.push(Line::field("emission", e.text.to_string(), e.place()));
                 }
             }
-            let finish = self.drawn_finish(key);
-            if let Some(f) = finish {
+            if let Some(f) = self.drawn.get(&key) {
                 if !out.iter().any(|l| l.heading && l.name == "FINISH") {
                     out.push(Line::heading("FINISH"));
                 }
@@ -479,11 +459,6 @@ impl Browser {
             }
         }
         (w.name.to_string(), w.place(), out)
-    }
-
-    /// The finish the node keyed `key` was drawn in, if it drew one.
-    fn drawn_finish(&self, key: Key) -> Option<Finish> {
-        self.drawn.get(&key).copied()
     }
 
     /// The browser for a `window` this big, at `unit` device pixels per
@@ -503,7 +478,7 @@ impl Browser {
         scene_fit: Fit,
         metrics: &mut dyn TextMeasure,
     ) -> (&Scene, Fit) {
-        let fit = Fit { scale: SCALE * ui.max(0.1) * unit.get(), dx: 0.0, dy: 0.0 };
+        let fit = Fit { scale: panel::scale(ui) * unit.get(), dx: 0.0, dy: 0.0 };
         for _ in 0..2 {
             let shown = self.shown(window, unit, ui, scene_fit, fit);
             if self.built.as_ref().is_some_and(|(was, ..)| *was == shown) {
@@ -545,7 +520,7 @@ impl Browser {
             unit,
             ui,
             pointer: self.pointer.clone(),
-            scheme: self.doc.scheme(),
+            scheme: self.panel.doc.scheme(),
             width: self.width,
             collapsed: self.collapsed,
             split: self.split,
@@ -562,9 +537,9 @@ impl Browser {
     }
 
     fn build(&mut self, s: &Shown, metrics: &mut dyn TextMeasure) -> Scene {
-        let m = &mut self.doc.model;
-        m.set("h", Value::num(s.window.h / (SCALE * s.ui.max(0.1))));
-        m.set("window_w", Value::num(s.window.w / (SCALE * s.ui.max(0.1))));
+        let m = &mut self.panel.doc.model;
+        m.set("h", Value::num(s.window.h / panel::scale(s.ui)));
+        m.set("window_w", Value::num(s.window.w / panel::scale(s.ui)));
         m.set("w", Value::num(s.width));
         let (lo, hi) = Browser::widths();
         m.set("edge", Value::num((s.width - lo) / (hi - lo)));
@@ -582,15 +557,8 @@ impl Browser {
             ])
         });
         m.set("rows", Value::List(rows.collect()));
-        let scroll = |m: &mut fairlightui_lang::Model, name: &str, (first, total, room): (usize, usize, usize), track: f32| {
-            let max = total.saturating_sub(room);
-            m.set(&format!("{name}_top"), Value::num(top(first, total, room)));
-            m.set(&format!("{name}_shown"), Value::num(if total == 0 { 1.0 } else { (room as f32 / total as f32).min(1.0) }));
-            m.set(&format!("{name}_track"), Value::num(track));
-            m.set(&format!("{name}_wheel"), Value::num(if max == 0 { 0.0 } else { (NOTCH_LINES / max as f32).min(1.0) }));
-        };
-        scroll(m, "tree", s.tree, s.room.tree_h);
-        scroll(m, "info", s.info, s.room.info_h);
+        write_scroll(m, "tree", s.tree, s.room.tree_h);
+        write_scroll(m, "info", s.info, s.room.info_h);
         let lines = s.lines.iter().map(|l| {
             record(&[
                 ("heading", Value::Bool(l.heading)),
@@ -610,8 +578,9 @@ impl Browser {
             ("w", Value::num(r.w)),
             ("h", Value::num(r.h)),
         ]));
-        self.doc.pointer(s.pointer.0, &s.pointer.1);
-        self.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"))
+        let doc = &mut self.panel.doc;
+        doc.pointer(s.pointer.0, &s.pointer.1);
+        doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// The control the router has under the pointer and the ones it holds
@@ -630,7 +599,7 @@ impl Browser {
             Action::Activate { id } | Action::SetValue { id, .. } => id,
             _ => return false,
         };
-        let Some(b) = self.doc.binding_of(id) else { return false };
+        let Some(b) = self.panel.doc.binding_of(id) else { return false };
         if let Action::SetValue { normalized, .. } = action {
             match b.slot.as_str() {
                 "tree_top" => self.tree_first = first_of(normalized, self.flat.len(), self.room.tree),
@@ -713,13 +682,18 @@ fn num(v: f32) -> String {
     if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r:.1}") }
 }
 
-fn record(fields: &[(&str, Value)]) -> Value {
-    let fields: Vec<(String, Value)> = fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-    Value::Record(Arc::from(fields))
-}
-
-fn text(s: &str) -> Value {
-    Value::Str(Str::from(s.to_string()))
+/// Write a list's scrollbar into the model's slots named for it: where it
+/// is, how much of the list is in view, how long its track is, and how far a
+/// wheel notch moves it. `first`, `total` and `room` are lines: the first in
+/// view, how many there are, and how many fit.
+fn write_scroll(m: &mut Model, name: &str, (first, total, room): (usize, usize, usize), track: f32) {
+    let max = total.saturating_sub(room);
+    let shown = if total == 0 { 1.0 } else { (room as f32 / total as f32).min(1.0) };
+    let wheel = if max == 0 { 0.0 } else { (NOTCH_LINES / max as f32).min(1.0) };
+    m.set(&format!("{name}_top"), Value::num(top(first, total, room)));
+    m.set(&format!("{name}_shown"), Value::num(shown));
+    m.set(&format!("{name}_track"), Value::num(track));
+    m.set(&format!("{name}_wheel"), Value::num(wheel));
 }
 
 /// Where a list's scrollbar is, 1 at the top, for its first line in view.
@@ -732,4 +706,39 @@ fn top(first: usize, total: usize, room: usize) -> f32 {
 fn first_of(top: f32, total: usize, room: usize) -> usize {
     let max = total.saturating_sub(room);
     ((1.0 - top.clamp(0.0, 1.0)) * max as f32).round() as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scrollbar_position_and_the_first_line_are_inverses() {
+        for (total, room) in [(100usize, 10), (11, 10), (3, 8)] {
+            for first in 0..=total.saturating_sub(room) {
+                assert_eq!(first_of(top(first, total, room), total, room), first, "{first} of {total} in {room}");
+            }
+        }
+        // A list that fits is at the top, and stays there.
+        assert_eq!(top(0, 3, 8), 1.0);
+        assert_eq!(first_of(0.0, 3, 8), 0);
+        // Past either end is that end.
+        assert_eq!(first_of(-1.0, 100, 10), 90);
+        assert_eq!(first_of(2.0, 100, 10), 0);
+    }
+
+    #[test]
+    fn a_number_is_shown_to_a_tenth_and_whole_without_a_point() {
+        assert_eq!(num(12.0), "12");
+        assert_eq!(num(12.04), "12");
+        assert_eq!(num(12.25), "12.3");
+        assert_eq!(num(-0.5), "-0.5");
+    }
+
+    #[test]
+    fn a_file_name_is_the_last_part_of_either_kind_of_path() {
+        assert_eq!(file_name("uilib/knob.fui"), "knob.fui");
+        assert_eq!(file_name(r"C:\uilib\knob.fui"), "knob.fui");
+        assert_eq!(file_name("knob.fui"), "knob.fui");
+    }
 }

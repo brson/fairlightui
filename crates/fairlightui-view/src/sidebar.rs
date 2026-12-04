@@ -1,44 +1,35 @@
 //! The viewer's sidebar, drawn by a document.
 //!
-//! `inspector.fui` is a view of [`Inspector`] and nothing more. Before each
-//! frame its model is written from the inspector's state; a click on it is
-//! read back as which control it was and turned into the [`Action`] the
-//! inspector already answers, so [`Inspector::apply`] is the controller and
-//! the document decides nothing. What the document would have stored is
-//! overwritten on the next frame.
+//! `inspector.fui` is a view of [`Inspector`] and the finish page's
+//! [`picker::View`], and nothing more. Before each frame its model is written
+//! from them; a gesture on it is read back as which control it was, by the
+//! slot the control is bound to, and turned into an [`Intent`] -- a
+//! [`Command`] for the inspector or a slider for the picker. The document
+//! decides nothing, and what it would have stored is overwritten on the next
+//! frame.
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use std::sync::OnceLock;
 
+use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
-use fairlightui_core::window::{LogicalPoint, LogicalSize, ScaleFactor};
-use fairlightui_core::node::Id;
-use fairlightui_core::text::{Str, TextMeasure};
-use fairlightui_core::ui::Action;
-use fairlightui_core::scene::Scene;
-use fairlightui_lang::{Document, Scheme, Value};
-
 use fairlightui_core::lighting::Lighting;
+use fairlightui_core::node::Id;
+use fairlightui_core::scene::Scene;
+use fairlightui_core::text::TextMeasure;
+use fairlightui_core::ui::Action;
+use fairlightui_core::window::{LogicalPoint, LogicalSize, ScaleFactor};
+use fairlightui_lang::{Scheme, Value};
 
-use crate::inspector::{
-    self, Inspector, LAYERS, Mode, PARAMS, Source, TINT, Tab, finish_id, key_color_shown, layer_id, param_id,
-    tab_id, tint_id, tint_normalized,
-};
+use crate::inspector::{Command, Inspector, Mode, Source, Tab};
+use crate::panel::{self, PanelDoc, Refresh, record, text};
 use crate::picker;
+use crate::rig::{self, LAYERS, Layers, PARAMS, TINT};
 
-/// How much larger than its own units the document is drawn at a UI scale of
-/// one.
-///
-/// The uilib controls are written against a seven-pixel label and the
-/// sidebar's labels are ten, so the document is written at seven tenths of
-/// its size on screen and drawn up to it, `--ui-scale` on top.
-pub const SCALE: f32 = 10.0 / 7.0;
-
-/// Where the document is: beside this file, in the source tree.
+/// Where the document is.
 pub fn path() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/inspector.fui"))
+    panel::path("inspector.fui")
 }
 
 /// The document's width and its shortest height, in its own units.
@@ -51,16 +42,21 @@ pub fn design() -> Size {
     *DESIGN.get_or_init(|| {
         let s = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
         let mut m = fairlightui_text::bundled::shaper();
-        s.doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
+        s.panel.doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
     })
 }
 
+/// What a gesture on the sidebar asks for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Intent {
+    Inspector(Command),
+    /// Slider `slider` of the finish page, which the picker answers, moved
+    /// to `normalized`.
+    Finish { slider: usize, normalized: f32 },
+}
+
 pub struct Sidebar {
-    doc: Document,
-    stamp: Vec<Option<SystemTime>>,
-    /// The last complaint about an edit that would not load, so it is said
-    /// once rather than every frame.
-    reported: Option<String>,
+    panel: PanelDoc,
     /// What the router has under the pointer and what it holds down.
     pointer: (Option<Id>, Vec<Id>),
     /// The last scene built, what it was built from, and where it goes.
@@ -74,6 +70,9 @@ pub struct Sidebar {
 /// of this draws the one already built. [`Sidebar::write`] reads only this,
 /// so a field written into the document cannot be left out of the
 /// comparison.
+///
+/// Not the inspector itself, because most of a frame's changes to that --
+/// the pan, the browser's width -- do not change the sidebar.
 #[derive(Clone, PartialEq, Debug)]
 struct Shown {
     window: LogicalSize,
@@ -90,7 +89,7 @@ struct Shown {
     source: Source,
     rig: Lighting,
     hue: f32,
-    layers: [bool; LAYERS.len()],
+    layers: Layers,
     zoom: f32,
     pixels: bool,
     choice: Option<Scheme>,
@@ -98,75 +97,66 @@ struct Shown {
 
 impl Sidebar {
     pub fn open() -> Result<Sidebar, String> {
-        let doc = Document::open(path())?;
-        let stamp = doc.stamp();
-        let mut s = Sidebar { doc, stamp, reported: None, pointer: (None, Vec::new()), built: None };
-        s.write_params();
+        let mut s = Sidebar { panel: PanelDoc::open("sidebar", path())?, pointer: (None, Vec::new()), built: None };
+        s.write_tables();
         Ok(s)
     }
 
-    /// Reload the document if any file it was read from has been saved
-    /// since, keeping the one it had if the new one will not load. Returns
-    /// what to say about it, if anything.
+    /// Reload the document if it has been saved since, keeping the one it
+    /// had if the new one will not load. Returns what to say about it, if
+    /// anything.
     pub fn refresh(&mut self) -> Option<String> {
-        if self.doc.stamp() == self.stamp {
-            return None;
-        }
-        self.stamp = self.doc.stamp();
-        match Sidebar::open() {
-            Ok(mut fresh) => {
-                if let Err(e) = fresh.scheme(self.doc.scheme()) {
-                    return Some(format!("sidebar: will not draw {}\n{e}\n", self.doc.scheme()));
-                }
-                *self = fresh;
-                Some("sidebar: reloaded\n".into())
+        match self.panel.refresh() {
+            Refresh::Unchanged => None,
+            Refresh::Refused(said) => Some(said),
+            Refresh::Reloaded(said) => {
+                self.write_tables();
+                self.built = None;
+                Some(said)
             }
-            Err(e) if self.reported.as_ref() != Some(&e) => {
-                self.reported = Some(e.clone());
-                Some(format!("sidebar: changed, and will not load\n{e}\n"))
-            }
-            Err(_) => None,
         }
     }
 
     /// Draw in `scheme`, as the scene beside it is.
     pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
-        self.doc.set_scheme(scheme)
+        self.panel.scheme(scheme)
     }
 
-    /// The table of rig sliders, which does not change: [`PARAMS`], then
-    /// [`TINT`], so a slider's index past the first is the second's.
-    fn write_params(&mut self) {
-        let slider = |label: &'static str, unit: &'static str, lo: f32, hi: f32, tab: Tab| {
-            let tab = Tab::ALL.iter().position(|t| *t == tab).expect("a tab");
+    /// What does not change: the names of the tabs and the layers, and the
+    /// table of rig sliders, [`PARAMS`] then [`TINT`], so a slider's index
+    /// past the first is the second's.
+    fn write_tables(&mut self) {
+        let m = &mut self.panel.doc.model;
+        m.set("tabs", Value::List(Tab::ALL.iter().map(|t| text(t.name())).collect()));
+        m.set("layer_names", Value::List(LAYERS.iter().map(|l| text(l.label)).collect()));
+        let slider = |label: &str, unit: &str, lo: f32, hi: f32, tab: Tab| {
             record(&[
-                ("label", Value::Str(Str::from(label))),
-                ("unit", Value::Str(Str::from(unit))),
+                ("label", text(label)),
+                ("unit", text(unit)),
                 ("lo", Value::num(lo)),
                 ("hi", Value::num(hi)),
-                ("tab", Value::num(tab as f32)),
+                ("tab", Value::num(tab.index() as f32)),
             ])
         };
-        let params: Vec<Value> = PARAMS
+        let params = PARAMS
             .iter()
             .map(|p| slider(p.label, p.unit, p.min, p.max, p.tab))
-            .chain(TINT.iter().map(|(label, unit, hi)| slider(label, unit, 0.0, *hi, Tab::KeyColour)))
-            .collect();
-        self.doc.model.set("params", Value::List(params.into()));
+            .chain(TINT.iter().map(|t| slider(t.label, t.unit, 0.0, t.max, Tab::KeyColour)));
+        m.set("params", Value::List(params.collect()));
     }
 
     /// Write what the sidebar shows into the document.
     fn write(&mut self, s: &Shown) {
-        let m = &mut self.doc.model;
-        m.set("h", Value::num(s.window.h / (SCALE * s.ui)));
+        let m = &mut self.panel.doc.model;
+        m.set("h", Value::num(s.window.h / panel::scale(s.ui)));
         m.set("w", Value::num(s.width));
         m.set("collapsed", Value::Bool(s.collapsed));
         let (lo, hi) = Inspector::widths();
         m.set("edge", Value::num(Inspector::edge(s.width)));
         m.set("edge_travel", Value::num(hi - lo));
         m.set("mode", Value::num(if s.mode == Mode::Finish { 1.0 } else { 0.0 }));
+
         let f = &s.finish;
-        let text = |t: &str| Value::Str(Str::from(t.to_string()));
         m.set("f_title", text(&f.title));
         m.set("f_picked", Value::Bool(f.picked));
         m.set("f_colour", Value::colour(f.colour));
@@ -176,34 +166,31 @@ impl Sidebar {
         m.set("f_readout", text(&f.readout));
         m.set("f_emission", text(&f.emission));
         m.set("f_material", text(&f.material));
-        let params = f.sliders.iter().map(|(label, unit, lo, hi, albedo, _)| {
+        let params = f.sliders.iter().map(|s| {
             record(&[
-                ("label", text(label)),
-                ("unit", Value::Str(Str::from(*unit))),
-                ("lo", Value::num(*lo)),
-                ("hi", Value::num(*hi)),
-                ("albedo", Value::Bool(*albedo)),
+                ("label", text(&s.label)),
+                ("unit", text(s.unit)),
+                ("lo", Value::num(s.lo)),
+                ("hi", Value::num(s.hi)),
+                ("albedo", Value::Bool(s.albedo)),
             ])
         });
         m.set("f_params", Value::List(params.collect()));
-        m.set("f_vals", Value::List(f.sliders.iter().map(|s| Value::num(s.5)).collect()));
-        let tab = Tab::ALL.iter().position(|t| *t == s.tab).expect("a tab");
-        m.set("tab", Value::num(tab as f32));
+        m.set("f_vals", Value::List(f.sliders.iter().map(|s| Value::num(s.at)).collect()));
+
+        m.set("tab", Value::num(s.tab.index() as f32));
         m.set("source", Value::num(if s.source == Source::Viewer { 1.0 } else { 0.0 }));
-        let layers: Vec<Value> = s.layers.iter().map(|on| Value::Bool(*on)).collect();
-        m.set("layers", Value::List(layers.into()));
-        let vals: Vec<Value> = PARAMS
+        m.set("layers", Value::List(s.layers.iter().map(|on| Value::Bool(*on)).collect()));
+        let vals = PARAMS
             .iter()
-            .map(|p| Value::num(p.normalized(&s.rig)))
-            .chain((0..TINT.len()).map(|i| Value::num(tint_normalized(i, &s.rig, s.hue))))
-            .collect();
-        m.set("vals", Value::List(vals.into()));
-        let key = key_color_shown(&s.rig);
-        let [r, g, b, _] = key.to_srgb8();
+            .map(|p| p.normalized(&s.rig))
+            .chain((0..TINT.len()).map(|i| rig::tint_normalized(i, &s.rig, s.hue)));
+        m.set("vals", Value::List(vals.map(Value::num).collect()));
+        let key = rig::key_color_shown(&s.rig);
         m.set("key_color", Value::colour(key));
-        m.set("key_hex", Value::Str(Str::from(format!("#{r:02x}{g:02x}{b:02x}"))));
-        m.set("caption", Value::Str(Str::from(caption(&s.layers))));
-        m.set("zoom", Value::Str(Str::from(format!("{:.0}%", s.zoom * 100.0))));
+        m.set("key_hex", text(&rig::hex(key)));
+        m.set("caption", text(&caption(&s.layers)));
+        m.set("zoom", text(&format!("{:.0}%", s.zoom * 100.0)));
         m.set("pixels", Value::Bool(s.pixels));
         let scheme = match s.choice {
             None => 0.0,
@@ -241,7 +228,7 @@ impl Sidebar {
             window,
             unit,
             pointer: self.pointer.clone(),
-            scheme: self.doc.scheme(),
+            scheme: self.panel.doc.scheme(),
             shown: insp.shown,
             collapsed: insp.collapsed,
             ui: insp.ui,
@@ -272,17 +259,19 @@ impl Sidebar {
     }
 
     fn build(&mut self, shown: &Shown, panel_w: f32, metrics: &mut dyn TextMeasure) -> (Scene, Fit) {
+        let doc = &self.panel.doc;
         if !shown.shown {
-            let empty = fairlightui_core::display::DisplayList { viewport: shown.window.as_scene(), ..Default::default() };
-            return (Scene::new(empty, self.doc.materials().clone(), *self.doc.lighting()), Fit::IDENTITY);
+            let empty = DisplayList { viewport: shown.window.as_scene(), ..Default::default() };
+            return (Scene::new(empty, doc.materials().clone(), *doc.lighting()), Fit::IDENTITY);
         }
         self.write(shown);
-        self.doc.pointer(shown.pointer.0, &shown.pointer.1);
-        let s = self.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
+        let doc = &mut self.panel.doc;
+        doc.pointer(shown.pointer.0, &shown.pointer.1);
+        let s = doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
         // Its place in the window's logical pixels, then those in device
         // pixels.
         let at = LogicalPoint::new(shown.window.w - panel_w, 0.0).to_device(shown.unit);
-        let fit = Fit { scale: SCALE * shown.ui * shown.unit.get(), dx: at.x, dy: at.y };
+        let fit = Fit { scale: panel::scale(shown.ui) * shown.unit.get(), dx: at.x, dy: at.y };
         (s, fit)
     }
 
@@ -292,72 +281,131 @@ impl Sidebar {
         self.pointer = (hover, pressed);
     }
 
-    /// What a gesture on the document means to the inspector, if anything.
+    /// What a gesture on the document asks for, if anything.
     ///
     /// A control is told apart by the slot it is bound to and the payload or
     /// element it writes, which is what the document's last frame recorded.
-    pub fn intent(&self, action: Action) -> Option<Action> {
+    /// A binding nothing here answers is a mistake in `inspector.fui`, and
+    /// panics rather than doing nothing when clicked.
+    pub fn intent(&self, action: Action) -> Option<Intent> {
         let id = match action {
             Action::Activate { id } | Action::SetValue { id, .. } => id,
             _ => return None,
         };
-        let b = self.doc.binding_of(id)?;
-        if let Action::SetValue { normalized, .. } = action {
-            return match (b.slot.as_str(), b.index) {
-                ("vals", Some(i)) if i < PARAMS.len() => Some(Action::SetValue { id: param_id(i), normalized }),
-                ("vals", Some(i)) => Some(Action::SetValue { id: tint_id(i - PARAMS.len()), normalized }),
-                ("f_vals", Some(i)) => Some(Action::SetValue { id: finish_id(i), normalized }),
-                ("edge", _) => Some(Action::SetValue { id: inspector::EDGE, normalized }),
-                _ => None,
-            };
-        }
-        let to = match (b.slot.as_str(), b.index, &b.payload) {
-            ("tab", _, Some(v)) => tab_id(v.as_num()? as usize),
-            ("mode", _, Some(v)) if v.as_num()? == 0.0 => inspector::MODE_RIG,
-            ("mode", _, Some(_)) => inspector::MODE_FINISH,
-            ("source", _, Some(v)) if v.as_num()? == 0.0 => inspector::SOURCE_SCENE,
-            ("source", _, Some(_)) => inspector::SOURCE_VIEWER,
-            ("layers", Some(i), _) => layer_id(i),
-            ("pixels", _, _) => inspector::PIXELS,
-            ("collapsed", _, _) => inspector::COLLAPSE,
-            ("scheme", _, Some(v)) => match v.as_num()? as usize {
-                0 => inspector::SCHEME_SYSTEM,
-                1 => inspector::SCHEME_LIGHT,
-                2 => inspector::SCHEME_DARK,
+        let b = self.panel.doc.binding_of(id)?;
+        let num = || b.payload.as_ref().and_then(Value::as_num);
+        let command = match (action, b.slot.as_str(), b.index) {
+            (Action::SetValue { normalized, .. }, "vals", Some(i)) if i < PARAMS.len() => {
+                Command::Param(i, normalized)
+            }
+            (Action::SetValue { normalized, .. }, "vals", Some(i)) => Command::Tint(i - PARAMS.len(), normalized),
+            (Action::SetValue { normalized, .. }, "f_vals", Some(slider)) => {
+                return Some(Intent::Finish { slider, normalized });
+            }
+            (Action::SetValue { normalized, .. }, "edge", _) => Command::Edge(normalized),
+            (Action::SetValue { .. }, slot, _) => {
+                panic!("`inspector.fui` drags a control bound to `{slot}`, which nothing answers")
+            }
+            (_, "tab", _) => {
+                let i = num()? as usize;
+                Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`inspector.fui` has a tab {i}")))
+            }
+            (_, "mode", _) => Command::Mode(if num()? == 0.0 { Mode::Rig } else { Mode::Finish }),
+            (_, "source", _) => Command::Source(if num()? == 0.0 { Source::Scene } else { Source::Viewer }),
+            (_, "layers", Some(i)) => Command::Layer(i),
+            (_, "pixels", _) => Command::Pixels,
+            (_, "collapsed", _) => Command::Collapse,
+            (_, "scheme", _) => Command::Scheme(match num()? as usize {
+                0 => None,
+                1 => Some(Scheme::Light),
+                2 => Some(Scheme::Dark),
                 other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
+            }),
+            (_, "act", _) => match b.payload.as_ref() {
+                Some(Value::Str(name)) => momentary(name.as_str()),
+                other => panic!("`inspector.fui` has a momentary switch writing {other:?}, not a name"),
             },
-            ("act", _, Some(Value::Str(name))) => match name.as_str() {
-                "all" => inspector::ALL_ON,
-                "none" => inspector::ALL_OFF,
-                "normalize" => inspector::NORMALIZE,
-                "zoom_out" => inspector::ZOOM_OUT,
-                "zoom_in" => inspector::ZOOM_IN,
-                "fit" => inspector::ZOOM_FIT,
-                "one" => inspector::ZOOM_ONE,
-                "reset" => inspector::RESET_RIG,
-                "print" => inspector::PRINT_RIG,
-                other => panic!("`inspector.fui` names a momentary switch `{other}` that nothing answers"),
-            },
-            (slot, ..) => panic!("`inspector.fui` binds a control to `{slot}`, which nothing answers"),
+            (_, slot, _) => panic!("`inspector.fui` binds a control to `{slot}`, which nothing answers"),
         };
-        Some(Action::Activate { id: to })
+        Some(Intent::Inspector(command))
+    }
+}
+
+/// What the momentary switch that writes `name` into `act` does.
+fn momentary(name: &str) -> Command {
+    match name {
+        "all" => Command::AllLayers(true),
+        "none" => Command::AllLayers(false),
+        "normalize" => Command::Normalize,
+        "zoom_out" => Command::Zoom(false),
+        "zoom_in" => Command::Zoom(true),
+        "fit" => Command::ZoomFit,
+        "one" => Command::ZoomOne,
+        "reset" => Command::ResetRig,
+        "print" => Command::PrintRig,
+        other => panic!("`inspector.fui` names a momentary switch `{other}` that nothing answers"),
     }
 }
 
 /// What the shading page says is missing, from the descriptions the table
 /// already carries. All off is not flat paint: with no key and no ambient
 /// there is no light at all, and what is left is only what makes its own.
-fn caption(layers: &[bool; LAYERS.len()]) -> String {
+fn caption(layers: &Layers) -> String {
     let off: Vec<usize> = (0..LAYERS.len()).filter(|i| !layers[*i]).collect();
     match off.as_slice() {
         [] => "switch a layer off to see what it was doing".into(),
-        [i] => format!("without {}", LAYERS[*i].1),
+        [i] => format!("without {}", LAYERS[*i].what),
         _ if off.len() == LAYERS.len() => "no light at all; only what makes its own".into(),
         _ => format!("{} layers off", off.len()),
     }
 }
 
-fn record(fields: &[(&str, Value)]) -> Value {
-    let fields: Vec<(String, Value)> = fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-    Value::Record(Arc::from(fields))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_caption_says_what_is_missing() {
+        let mut layers = [true; LAYERS.len()];
+        assert_eq!(caption(&layers), "switch a layer off to see what it was doing");
+        layers[5] = false;
+        assert_eq!(caption(&layers), "without glow past diffuse white");
+        layers[0] = false;
+        assert_eq!(caption(&layers), "2 layers off");
+        assert_eq!(caption(&[false; LAYERS.len()]), "no light at all; only what makes its own");
+    }
+
+    #[test]
+    fn the_tables_are_written_from_rust_and_the_document_agrees_with_them() {
+        // The document carries defaults for being opened alone. They are the
+        // same names, or the sidebar looks different before its first frame.
+        let doc = fairlightui_lang::Document::open(path()).unwrap_or_else(|e| panic!("{e}"));
+        let names = |slot: &str| -> Vec<String> {
+            let Some(Value::List(xs)) = doc.model.get(slot) else { panic!("no list `{slot}`") };
+            xs.iter()
+                .map(|v| match v {
+                    Value::Str(s) => s.as_str().to_string(),
+                    other => panic!("{other:?} in `{slot}`"),
+                })
+                .collect()
+        };
+        assert_eq!(names("tabs"), Tab::ALL.map(|t| t.name()));
+        assert_eq!(names("layer_names"), LAYERS.map(|l| l.label));
+    }
+
+    #[test]
+    fn every_momentary_switch_in_the_document_is_answered() {
+        // Each name the document writes into `act`, found in its source, so
+        // a switch added there without a command here fails now rather than
+        // when it is clicked.
+        let src = std::fs::read_to_string(path()).unwrap();
+        let mut names = 0;
+        for line in src.lines().filter(|l| l.contains("slot = model.act")) {
+            let (_, after) = line.split_once("value = \"").expect("a momentary switch writes a name");
+            let name = after.split('"').next().unwrap();
+            momentary(name);
+            names += 1;
+        }
+        assert!(names >= 9, "found only {names} momentary switches");
+    }
 }
