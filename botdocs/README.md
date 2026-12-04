@@ -34,6 +34,7 @@ Read in this order:
 - [The website](website.md)
 - [The web host](web.md) -- fairlightui in a page, and testing it in a headless browser
 - [Android](android.md) -- the Android host, its APK, and the emulator
+- [Continuous integration](ci.md) -- what GitHub Actions runs, and on which platforms
 
 ## Reports and primers
 
