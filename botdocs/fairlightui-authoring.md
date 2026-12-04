@@ -1072,10 +1072,29 @@ replaces. See `fairlightui_core::source` and the viewer's `picker.rs`.
 | `0`, `1` | fit, one to one |
 | `N` | pixels on and off |
 | `S` | hide the sidebar, switch and all; its top-right switch folds it to that switch alone |
+| `B` | open or fold the browser |
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
 | `H` | the height view on and off |
 | `F` | the finish page, or back to the rig |
+
+**The browser** (the switch at the window's top left, or `B`) shows the
+viewed document's elements as a tree and, below it, what the selected one
+was written as: where, its id and box, its properties as written and what
+they came to, and for an instance of a component its model slots and its
+`let`s; then the finish its box wears and the material that is made of.
+Components are folded unless the document gave one elements of its own to
+hold. While it is open, and PICK is on, a click on the canvas selects the
+innermost element that drew there, opens the tree to it, and outlines it
+over the scene. It folds to a white switch over the scene, as the sidebar
+does, and opens folded.
+
+How it works: while it is open the document builds every element every
+frame, as for the finish page, and puts an `Outline` on the scene's
+`Sources`: each element as written, inside what it is written in, with the
+nodes it built and its box. The lists are virtual: `browser.rs` writes only
+the lines in view into `browser.fui`, and reads back how many fit from
+where the document laid its lists out.
 
 **The height view** (`H`, or `--view height`) draws the elevation field the
 scene is lit from instead of the picture: a ramp from deep blue at the

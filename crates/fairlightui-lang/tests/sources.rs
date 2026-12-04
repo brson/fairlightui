@@ -150,3 +150,71 @@ fn material(scene: &Scene, key: Key) -> MaterialId {
         })
         .expect("a fill of that key")
 }
+
+const OUTLINED: &str = r#"model { on = true }
+
+let gap = 2px
+
+component pad {
+  props { tint = #808080 }
+  model { lit = false }
+  let half = 5px
+  scene {
+    size = (10px, 10px)
+    stack { size = (10px, 10px); finish = { albedo = tint } }
+  }
+}
+
+scene {
+  size = (100px, 40px)
+  row {
+    pin = 0px; gap = gap
+    pad { id = a; lit = model.on }
+    if model.on {
+      text { content = "hi" }
+    }
+  }
+}
+"#;
+
+#[test]
+fn the_outline_is_every_element_as_written_and_inside_what_it_is_written_in() {
+    let path = dir("outline").join("doc.fui");
+    std::fs::write(&path, OUTLINED).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let o = &sources(&scene).outline;
+    let names: Vec<(&str, Option<u32>, u32)> = o.written.iter().map(|w| (&*w.name, w.parent, w.line)).collect();
+    assert_eq!(
+        names,
+        [("scene", None, 15), ("row", Some(0), 17), ("pad", Some(1), 19), ("stack", Some(2), 11), ("text", Some(1), 21)]
+    );
+
+    let scene_ = &o.written[0];
+    assert_eq!((&*scene_.slots[0].name, &*scene_.slots[0].value), ("on", "true"));
+    assert_eq!((&*scene_.lets[0].name, &*scene_.lets[0].written, &*scene_.lets[0].value), ("gap", "2px", ""));
+
+    let row = &o.written[1];
+    let gap = row.props.iter().find(|f| &*f.name == "gap").unwrap();
+    assert_eq!((&*gap.written, &*gap.value), ("gap", "2px"));
+
+    let pad = &o.written[2];
+    assert_eq!(pad.id.as_deref(), Some("a"));
+    assert!(pad.component.as_deref().is_some_and(|c| c.ends_with("doc.fui")));
+    let lit = pad.slots.iter().find(|f| &*f.name == "lit").unwrap();
+    assert_eq!((&*lit.written, &*lit.value), ("on", "true"));
+    assert_eq!((&*pad.lets[0].name, &*pad.lets[0].written), ("half", "5px"));
+    let tint = pad.props.iter().find(|f| &*f.name == "tint").unwrap();
+    assert_eq!(&*tint.written, "#808080");
+
+    // A click on what the stack drew finds the stack, and its box is laid out.
+    let (key, _) = fills(&scene)[0];
+    let at = o.of(key).expect("found");
+    assert_eq!(&*o.written[at].name, "stack");
+    assert_eq!(o.ancestry(at).collect::<Vec<_>>(), [3, 2, 1, 0]);
+    let r = o.written[at].rect.expect("laid out");
+    assert_eq!((r.w, r.h), (10.0, 10.0));
+    assert_eq!(o.find(o.key(&o.written[at]).unwrap(), "stack"), Some(at));
+    assert_eq!(o.find(o.key(&o.written[at]).unwrap(), "pad"), Some(2));
+}

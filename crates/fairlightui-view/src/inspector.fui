@@ -20,7 +20,7 @@ use "../../../uilib/panel.fui" as lib_panel
 use "../../../uilib/switch.fui" as lib_switch
 use "../../../uilib/stacked_slider.fui" as lib_stacked_slider
 use "../../../uilib/sash.fui" as lib_sash
-use "../../../uilib/style.fui" as style
+use "../../../uilib/float_switch.fui" as lib_float_switch
 
 // All written by the host. What is here is only what it is before the first
 // frame, which is also what opening this file on its own shows.
@@ -79,12 +79,6 @@ model {
   f_vals = [0.5]
 }
 
-// The collapsed switch's: no sheen at all, so its black is black and its
-// white is only what it emits.
-materials {
-  flat = { roughness = 1, metallic = 0, specular = 0 }
-}
-
 let pad = 8.4px
 let inner = 7px
 let gap = 7px
@@ -92,10 +86,6 @@ let tight = 3.5px
 let row = 18.2px
 let label = 10px
 let tabs_h = 3 * row + 4 * tight
-// The collapse switch's icon, and the ring of black around it when it is
-// drawn over the scene, in the icon's 24-unit grid.
-let icon_weight = 2
-let icon_ring = 2.5
 let slider_h = 23px
 let tabs = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
 // The pages, two to a row.
@@ -118,37 +108,10 @@ scene {
 
   // Collapsed, nothing but the switch that opens it, where the switch that
   // closed it was, on nothing: the scene shows through to the window's edge.
-  // White on a ring of black, so it reads on whatever is beneath. White is
-  // emitted rather than lit, so the sidebar's rig cannot grey it.
   if model.collapsed {
-    stack {
-      id = expand; bind = model.collapsed; value = false; role = button; label = "SHOW SIDEBAR"
+    lib_float_switch {
+      id = expand; slot = model.collapsed; value = false; icon = "panel-right-open"; label = "SHOW SIDEBAR"
       at = (width - pad - row, pad); size = (row, row)
-
-      column {
-        pin = 0px; align = center; justify = center
-
-        stack {
-          size = (2 * style.label_size, 2 * style.label_size)
-
-          stack {
-            pin = 0px
-
-            icon {
-              name = "panel-right-open"; size = 2 * style.label_size; weight = icon_weight + 2 * icon_ring
-              finish = { albedo = #000000, material = flat }
-            }
-          }
-          stack {
-            pin = 0px
-
-            icon {
-              name = "panel-right-open"; size = 2 * style.label_size; weight = icon_weight
-              finish = { albedo = #000000, emission = #ffffff, material = flat }
-            }
-          }
-        }
-      }
     }
   } else {
     stack {

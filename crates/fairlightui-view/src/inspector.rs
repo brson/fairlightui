@@ -665,6 +665,9 @@ pub struct Inspector {
     /// canvas is the window, as when hidden, and the switch is drawn over
     /// it.
     pub collapsed: bool,
+    /// Logical pixels the browser takes from the window's left, which the
+    /// host keeps up to date: the canvas starts after it.
+    pub left: f32,
     /// How wide the sidebar is, in `inspector.fui`'s units: from its
     /// designed width, which is the narrowest, to [`WIDEST`] times that.
     pub width: f32,
@@ -691,6 +694,7 @@ impl Default for Inspector {
             unit: ScaleFactor::ONE,
             shown: true,
             collapsed: false,
+            left: 0.0,
             width: sidebar::design().w,
             ui: DEFAULT_UI_SCALE,
             scheme: None,
@@ -766,7 +770,7 @@ impl Inspector {
 
     /// What is left of a `window` for the scene.
     pub fn canvas(&self, window: LogicalSize) -> LogicalRect {
-        LogicalRect::new(0.0, 0.0, (window.w - self.sidebar_w()).max(0.0), window.h)
+        LogicalRect::new(self.left, 0.0, (window.w - self.left - self.sidebar_w()).max(0.0), window.h)
     }
 
     /// Where a scene of size `natural` lands in a window whose canvas is
@@ -795,12 +799,12 @@ impl Inspector {
     pub fn window(&self, scene: LogicalSize) -> LogicalSize {
         // Up, not down: a window a fraction short of the sidebar cuts its
         // last row.
-        LogicalSize::new((scene.w + self.sidebar_w()).ceil(), scene.h.max(self.min_h()).ceil())
+        LogicalSize::new((scene.w + self.left + self.sidebar_w()).ceil(), scene.h.max(self.min_h()).ceil())
     }
 
     /// The smallest window the sidebar can be drawn in.
     pub fn min_window(&self) -> LogicalSize {
-        LogicalSize::new((self.sidebar_w() + MIN_CANVAS_W).ceil(), self.min_h().max(1.0).ceil())
+        LogicalSize::new((self.left + self.sidebar_w() + MIN_CANVAS_W).ceil(), self.min_h().max(1.0).ceil())
     }
 
     /// Apply one intent from the sidebar's own scene.

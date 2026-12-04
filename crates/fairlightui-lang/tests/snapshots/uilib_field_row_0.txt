@@ -1,0 +1,5 @@
+viewport 200.00x14.00
+text (0.00, 2.20) 76.00x9.60 "gap" size=8.00 w=600 #9898a8
+text (80.00, 2.20) 44.00x9.60 "spacing * 2" size=8.00 w=400 mono #9898a8
+text (128.00, 2.20) 72.00x9.60 "8px" size=8.00 w=400 mono #9898a8 dim=0.70
+

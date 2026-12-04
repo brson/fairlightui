@@ -17,7 +17,8 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::source::{MaterialSource, Picked, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Field, MaterialSource, Outline, Picked, Site, SourceEdit, Sources};
+use fairlightui_core::source::Written as WrittenDown;
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
 use fairlightui_core::ui::Action;
@@ -188,6 +189,12 @@ struct Said {
     /// where its `finish` is written and in which module, and the literals
     /// it was made from.
     picked: RefCell<Vec<(NodeId, &'static str, Lit, Option<Arc<FinishLits>>)>>,
+    /// Every element as written, while `sources` is on, and the one being
+    /// built, which is what the next is inside.
+    outline: RefCell<Vec<WrittenDown>>,
+    writing: Cell<Option<u32>>,
+    /// Where each line of a module starts, by module, once something asked.
+    lines: RefCell<Vec<Option<Vec<usize>>>>,
 }
 
 /// Whether a document builds again what it built the frame before, and
@@ -331,6 +338,9 @@ impl Said {
             built: Cell::new(None),
             sources: Cell::new(false),
             picked: RefCell::default(),
+            outline: RefCell::default(),
+            writing: Cell::new(None),
+            lines: RefCell::new((0..modules).map(|_| None).collect()),
         }
     }
 
@@ -1200,7 +1210,8 @@ impl Document {
                 Some((id, MaterialSource { name: Arc::from(name.as_str()), at, fields }))
             })
             .collect();
-        Sources { edits: 0, picked, materials }
+        let outline = Outline { written: said.outline.take(), keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect() };
+        Sources { edits: 0, picked, materials, outline }
     }
 
     /// Where `lit` is, in its module's file.
@@ -1226,6 +1237,9 @@ impl Document {
 
         let tree = builder.tree();
         let solved = self.layout.borrow_mut().solve(tree, Size::new(w, h), metrics);
+        for w in pass.said.outline.borrow_mut().iter_mut() {
+            w.rect = (!w.nodes.is_empty()).then(|| solved.rect(NodeId(w.nodes.start)));
+        }
         let mut list = display::flatten(tree, &solved);
         self.fields(tree, &solved, &mut list, metrics, &env);
         self.clock_read.set(env.reads_clock());
@@ -1294,7 +1308,14 @@ impl Document {
         // clean and the backdrop was quietly not what was asked for.
         pass.drain(&root_props);
 
+        let written = pass.write_down(0, scene.span, "scene", None, None, Vec::new(), 0);
+        if let Some(i) = written {
+            let fields = pass.scope_fields(0, &env);
+            let mut outline = pass.said.outline.borrow_mut();
+            (outline[i as usize].slots, outline[i as usize].lets) = fields;
+        }
         builder.build(root, |b| pass.items(&scene.body, b, &mut env));
+        pass.wrote(written, builder.tree().len());
         if pass.said.sources.get()
             && let Some(entry) = root_props.find(Prop::Finish)
         {
@@ -2186,6 +2207,13 @@ impl<'p> Pass<'p> {
         let instance = env.instance.prefix.clone();
         let env_module = env.instance.module;
         let ctor_name = props.element;
+        let written = self.said.sources.get().then(|| {
+            let id = e.props.iter().find(|p| p.name == "id").and_then(|p| eval(&p.value, env).ok());
+            let id = id.map(|v| format!("{}{}", env.instance.prefix, v.display()));
+            let fields = e.props.iter().map(|p| self.field(env_module, &p.name, &p.value, env)).collect();
+            self.write_down(env_module, e.span, &e.name, None, id, fields, b.tree().len())
+        });
+        let written = written.flatten();
         let cell = RefCell::new(env);
         let mut kids = |b: &mut Builder| -> Result<(), Diag> {
             let mut env = cell.borrow_mut();
@@ -2193,6 +2221,7 @@ impl<'p> Pass<'p> {
             Ok(())
         };
         let out = b.keyed(key, |b| ctor(b, &props, &bound, &mut kids));
+        self.wrote(written, b.tree().len());
         b.set_seed(outer);
         cell.into_inner().truncate(scope);
 
@@ -2389,8 +2418,36 @@ impl<'p> Pass<'p> {
 
         let was = self.said.current.replace(m);
         let first = b.tree().len();
+        let written = if self.said.sources.get() {
+            let id = segment.as_ref().map(|s| format!("{}{s}", env.instance.prefix));
+            let caller = env.instance.module;
+            // Its model slots are said as slots, from inside it.
+            let fields = e
+                .props
+                .iter()
+                .filter(|p| p.name != "id" && !ast.model.iter().any(|(n, ..)| *n == p.name))
+                .map(|p| self.field(caller, &p.name, &p.value, env))
+                .collect();
+            self.write_down(caller, e.span, &e.name, Some(m), id, fields, first)
+        } else {
+            None
+        };
         match self.bind_document(&mut inner, m, &given) {
             Ok(()) => {
+                if let Some(i) = written {
+                    let (slots, lets) = self.scope_fields(m, &inner);
+                    let mut outline = self.said.outline.borrow_mut();
+                    let w = &mut outline[i as usize];
+                    // The props it was not given, at their defaults.
+                    for (name, default, ..) in &ast.props {
+                        if !w.props.iter().any(|f| *f.name == **name) {
+                            let v = inner.get(name).map(|v| shown(&v)).unwrap_or_default();
+                            let written = self.written(m, default.span);
+                            w.props.push(Field { name: Arc::from(name.as_str()), value: Arc::from(same_or(&written, v)), written: Arc::from(written) });
+                        }
+                    }
+                    (w.slots, w.lets) = (slots, lets);
+                }
                 let scene = ast.scene.as_ref().expect("a component without a scene is refused at load");
                 self.items(&scene.body, b, &mut inner);
             }
@@ -2400,6 +2457,7 @@ impl<'p> Pass<'p> {
             }
         }
         self.said.current.set(was);
+        self.wrote(written, b.tree().len());
 
         // The first node the instance made is its root, since nothing made
         // before it is in it; the root's siblings made since are the others
@@ -2494,6 +2552,104 @@ impl<'p> Pass<'p> {
 
     /// Move whatever the property bag repaired into the document's own list,
     /// where it is deduplicated and rendered against the source.
+    /// Note an element as written, inside the one being built, and make it
+    /// the one being built; its nodes start at `first`. Nothing unless the
+    /// pass is saying where things were written.
+    #[allow(clippy::too_many_arguments)]
+    fn write_down(
+        &self,
+        module: usize,
+        span: Span,
+        name: &str,
+        component: Option<usize>,
+        id: Option<String>,
+        props: Vec<Field>,
+        first: usize,
+    ) -> Option<u32> {
+        if !self.said.sources.get() {
+            return None;
+        }
+        let mut outline = self.said.outline.borrow_mut();
+        let i = outline.len() as u32;
+        outline.push(WrittenDown {
+            parent: self.said.writing.get(),
+            name: Arc::from(name),
+            component: component.map(|m| Arc::from(self.prog.modules[m].path.as_str())),
+            file: Arc::from(self.prog.modules[module].path.as_str()),
+            line: self.line(module, span.start),
+            id: id.map(Arc::from),
+            nodes: first as u32..first as u32,
+            rect: None,
+            props,
+            slots: Vec::new(),
+            lets: Vec::new(),
+        });
+        self.said.writing.set(Some(i));
+        Some(i)
+    }
+
+    /// The element `written` down is built, up to node `end`: the next is
+    /// beside it rather than inside.
+    fn wrote(&self, written: Option<u32>, end: usize) {
+        let Some(i) = written else { return };
+        let mut outline = self.said.outline.borrow_mut();
+        let w = &mut outline[i as usize];
+        w.nodes.end = end as u32;
+        self.said.writing.set(w.parent);
+    }
+
+    /// The line `at` is on in module `m`'s file, from 1.
+    fn line(&self, m: usize, at: usize) -> u32 {
+        let mut lines = self.said.lines.borrow_mut();
+        let starts = lines[m].get_or_insert_with(|| {
+            std::iter::once(0).chain(self.prog.modules[m].src.match_indices('\n').map(|(i, _)| i + 1)).collect()
+        });
+        starts.partition_point(|&s| s <= at) as u32
+    }
+
+    /// The text of `span` in module `m`'s file.
+    fn written(&self, m: usize, span: Span) -> String {
+        self.prog.modules[m].src.get(span.start..span.end).unwrap_or_default().to_string()
+    }
+
+    /// A property as written in module `m`, and what it came to in `env`.
+    fn field(&self, m: usize, name: &str, e: &ast::Expr, env: &Env<'_>) -> Field {
+        let written = self.written(m, e.span);
+        let value = eval(e, env).map(|v| shown(&v)).unwrap_or_else(|d| format!("will not read: {}", d.message));
+        Field { name: Arc::from(name), value: Arc::from(same_or(&written, value)), written: Arc::from(written) }
+    }
+
+    /// Module `m`'s model slots and `let`s, as `env`, its scope, holds them.
+    fn scope_fields(&self, m: usize, env: &Env<'_>) -> (Vec<Field>, Vec<Field>) {
+        let module = &self.prog.modules[m];
+        let slots = module
+            .defaults
+            .iter()
+            .map(|(name, ..)| {
+                let stored = env.stored(name).map(|(s, i)| match i {
+                    Some(i) => format!("{s}[{i}]"),
+                    None => s,
+                });
+                Field {
+                    name: Arc::from(name.as_str()),
+                    written: Arc::from(stored.unwrap_or_default()),
+                    value: Arc::from(env.slot(name).map(|v| shown(&v)).unwrap_or_default()),
+                }
+            })
+            .collect();
+        let lets = module
+            .ast
+            .lets
+            .iter()
+            .map(|(name, e)| {
+                let written = self.written(m, e.span);
+                let value = env.get(name).map(|v| shown(&v)).unwrap_or_default();
+                Field { name: Arc::from(name.as_str()), value: Arc::from(same_or(&written, value)), written: Arc::from(written) }
+            })
+            .collect();
+        (slots, lets)
+    }
+
     fn drain(&self, p: &Props) {
         for d in p.take_warnings() {
             self.warn(d);
@@ -2679,6 +2835,22 @@ fn load_prelude(files: &dyn Files, modules: &mut Vec<Module>) -> Result<usize, S
 }
 
 /// Whether `e` is written as a whole model slot: `model.x` or `model[name]`.
+/// A value as a browser shows it beside what was written, or nothing where
+/// it would say no more than that: a finish, a material, a record.
+fn shown(v: &Value) -> String {
+    match v {
+        Value::Str(s) => format!("{:?}", s.as_str()),
+        Value::Num(x, u) => format!("{}{}", crate::value::format_num(*x), u.as_str()),
+        Value::Finish(..) | Value::Material(_) | Value::Record(_) | Value::Nil => String::new(),
+        other => other.display(),
+    }
+}
+
+/// `value`, unless it is what is `written`, in which case nothing.
+fn same_or(written: &str, value: String) -> String {
+    if value == written { String::new() } else { value }
+}
+
 fn is_slot(e: &ast::Expr) -> bool {
     matches!(
         &e.kind,

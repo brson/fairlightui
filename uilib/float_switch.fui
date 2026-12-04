@@ -1,0 +1,67 @@
+// A switch that floats over anything: a Lucide icon in white on a ring of
+// black, with nothing behind it, so it reads on whatever is beneath it.
+//
+//     use "../uilib/float_switch.fui" as lib_float_switch
+//     lib_float_switch { id = open; slot = model.collapsed; value = false; icon = "panel-right-open"; label = "SHOW SIDEBAR" }
+//
+// For what is left of a panel folded away over a scene: pressing it writes
+// `value` to `slot`. The white is emitted rather than lit, so no rig greys
+// it, and neither colour has any sheen. The control is `hit`, its whole box,
+// which is 18x18 unless the caller places it otherwise; the icon is 14px,
+// in the middle of it.
+
+use "style.fui" as style
+
+materials {
+  flat = { roughness = 1, metallic = 0, specular = 0 }
+}
+
+props {
+  label = "OPEN"
+  icon = "panel-right-open"
+  value = true
+  // The icon's line, and the ring of black around it, in the icon's 24-unit
+  // grid.
+  weight = 2
+  ring = 2.5
+}
+
+model {
+  slot = false
+}
+
+let side = 2 * style.label_size
+
+scene {
+  size = (18px, 18px)
+
+  stack {
+    id = hit; bind = model.slot; value = value; role = button; label = label
+    pin = 0px
+
+    column {
+      pin = 0px; align = center; justify = center
+
+      stack {
+        size = (side, side)
+
+        stack {
+          pin = 0px
+
+          icon {
+            name = icon; size = side; weight = weight + 2 * ring
+            finish = { albedo = #000000, material = flat }
+          }
+        }
+        stack {
+          pin = 0px
+
+          icon {
+            name = icon; size = side; weight = weight
+            finish = { albedo = #000000, emission = #ffffff, material = flat }
+          }
+        }
+      }
+    }
+  }
+}

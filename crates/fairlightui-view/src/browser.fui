@@ -1,0 +1,238 @@
+// The viewer's browser: the viewed scene's elements as a tree, and what the
+// one selected was written as.
+//
+// A view and nothing else, as the sidebar is. The viewer owns the state --
+// `Browser` in `browser.rs` -- and writes it into this model before every
+// frame; a click here is read back as which control it was. Only the lines
+// in view are written: the host keeps where each list is scrolled to and
+// hands over that many, so a scene of thousands of elements costs a
+// screenful. How many fit is read back from where the lists were laid out.
+//
+// Drawn at ten sevenths of its size, times `--ui-scale`, in the sidebar's
+// units, and lit by the prelude's rig and in its theme.
+
+use "../../../uilib/panel.fui" as lib_panel
+use "../../../uilib/switch.fui" as lib_switch
+use "../../../uilib/sash.fui" as lib_sash
+use "../../../uilib/scrollbar.fui" as lib_scrollbar
+use "../../../uilib/tree_row.fui" as lib_tree_row
+use "../../../uilib/field_row.fui" as lib_field_row
+use "../../../uilib/float_switch.fui" as lib_float_switch
+
+// All written by the host. What is here is what opening this file on its
+// own shows.
+model {
+  // The window's size and the browser's width, in this file's units. The
+  // scene is the whole window, so the mark can be drawn anywhere over the
+  // canvas, and nothing but the browser is painted in it.
+  h = 0
+  window_w = 0
+  w = 0
+  // Folded away to the switch that opens it.
+  collapsed = false
+  // The right edge, as the sash holds it: 0 at the narrowest and 1 at the
+  // widest, over `edge_travel`.
+  edge = 0
+  edge_travel = 336
+  // The info panel's share of the height the two panels split, as the sash
+  // between them holds it, rising as it is dragged up.
+  split = 0.5
+  // Whether a click on the scene selects what is under it.
+  picking = true
+
+  // The tree's lines in view: how deep each is, 0 with nothing under it, 1
+  // closed or 2 open, and what it says.
+  rows = [
+    { depth = 0, open = 2, label = "scene", note = "doc.fui:12", selected = false },
+    { depth = 1, open = 2, label = "row", note = "doc.fui:14", selected = false },
+    { depth = 2, open = 0, label = "stack", note = "#knob", selected = true },
+    { depth = 2, open = 1, label = "lib_meter", note = "#out", selected = false },
+  ]
+  // Each list's scrollbar: the slot, 1 at the top, how much is in view, the
+  // groove's length in this file's units, and a wheel notch.
+  tree_top = 1
+  tree_shown = 1
+  tree_track = 100
+  tree_wheel = 0.05
+  // The selected element's lines in view.
+  lines = [
+    { heading = true, name = "PROPS", value = "", note = "" },
+    { heading = false, name = "size", value = "(20px, 20px)", note = "" },
+    { heading = false, name = "finish", value = "theme.accent", note = "" },
+  ]
+  info_top = 1
+  info_shown = 1
+  info_track = 100
+  info_wheel = 0.05
+  // What is selected and where it is written.
+  title = "stack"
+  place = "doc.fui:16"
+  // Where the selected element is drawn over the scene, in this file's
+  // units, which is past its right edge.
+  mark = { on = false, x = 0, y = 0, w = 0, h = 0 }
+
+  // Where a tree line writes its index when its line is pressed, and when
+  // its chevron is. The host reads which from the binding.
+  sel = -1
+  toggle = -1
+}
+
+let pad = 8.4px
+let inner = 7px
+let gap = 7px
+let tight = 3.5px
+let row = 18.2px
+let label = 10px
+let line_h = 14px
+let tree_row_h = 16px
+let sash_h = 7px
+// The narrowest it is, which is what it opens at.
+let min_w = 224px
+// The shortest it is drawn: a few lines of each list.
+let min_h = 2 * pad + row + gap + sash_h + 2 * (4 * tree_row_h + 2 * inner) + 2 * row
+let width = max(model.w * 1px, min_w)
+let height = max(model.h * 1px, min_h)
+// What the two panels split between them, and the tree's share.
+let shared = height - 2 * pad - row - gap - sash_h
+let tree_h = (1 - model.split) * shared
+
+scene {
+  size = (max(model.window_w * 1px, width), height)
+
+  if model.collapsed {
+    lib_float_switch {
+      id = expand; slot = model.collapsed; value = false; icon = "panel-left-open"; label = "SHOW BROWSER"
+      at = (pad, pad); size = (row, row)
+    }
+  } else {
+    stack {
+      at = (0px, 0px); size = (width, 100pct); finish = theme.bg_backdrop
+
+      column {
+        pin = pad; gap = 0px
+
+        // Folding it away, what is shown, and whether a click on the scene
+        // picks.
+        row {
+          h = row; gap = tight; align = stretch; margin = (0px, 0px, 0px, gap)
+
+          lib_switch {
+            id = collapse; w = row; h = row; slot = model.collapsed; value = true; active = false
+            label = "HIDE BROWSER"; icon = "panel-left-close"
+          }
+          text {
+            content = "ELEMENTS"; size = label; weight = 700; tracking = 0.8px; valign = center
+            margin = (tight, 0px, 0px, 0px)
+            finish = { albedo = theme.text_label.albedo }
+          }
+          stack { grow = 1 }
+          lib_switch {
+            id = picking; w = row; h = row; slot = model.picking; value = not model.picking
+            active = model.picking; label = "PICK"; icon = "crosshair"
+          }
+        }
+
+        // The tree.
+        lib_panel {
+          inset; clip; h = tree_h
+
+          row {
+            pin = inner; gap = tight
+
+            // The list is a control of its own, under its lines, for the
+            // wheel: it takes a notch wherever the pointer is over the list.
+            stack {
+              id = tree_list; bind = model.tree_top; role = slider; label = "TREE"; wheel = model.tree_wheel
+              grow = 1; clip
+
+              column {
+                pin_x = (0px, 0px); gap = 0px
+
+                for (i, r) in model.rows {
+                  lib_tree_row {
+                    id = line[i]; w = 100pct; h = tree_row_h; select = model.sel; toggle = model.toggle; index = i
+                    depth = r.depth; open = r.open; label = r.label; note = r.note; selected = r.selected
+                  }
+                }
+              }
+            }
+            lib_scrollbar {
+              id = tree_bar; h = 100pct; slot = model.tree_top; label = "TREE SCROLL"
+              shown = model.tree_shown; track = model.tree_track * 1px; wheel = model.tree_wheel
+            }
+          }
+        }
+
+        lib_sash {
+          id = split; slot = model.split; travel = shared; vertical; label = "SPLIT"
+          h = sash_h
+        }
+
+        // What the selected element was written as.
+        lib_panel {
+          inset; clip; grow = 1
+
+          column {
+            pin = inner; gap = tight
+
+            row {
+              h = row; gap = gap; align = center
+
+              text {
+                content = model.title; size = label * 1.1; weight = 700; lines = 1; shrink = 1
+                finish = { albedo = theme.text_label.albedo }
+              }
+              stack { grow = 1 }
+              text {
+                content = model.place; size = label * 0.9; face = mono; lines = 1
+                finish = { albedo = theme.text_label.albedo }
+              }
+            }
+            row {
+              grow = 1; gap = tight
+
+              stack {
+                id = info_list; bind = model.info_top; role = slider; label = "INFO"; wheel = model.info_wheel
+                grow = 1; clip
+
+                column {
+                  pin_x = (0px, 0px); gap = 0px
+
+                  for l in model.lines {
+                    lib_field_row { w = 100pct; h = line_h; name = l.name; value = l.value; note = l.note; heading = l.heading }
+                  }
+                }
+              }
+              lib_scrollbar {
+                id = info_bar; h = 100pct; slot = model.info_top; label = "INFO SCROLL"
+                shown = model.info_shown; track = model.info_track * 1px; wheel = model.info_wheel
+              }
+            }
+          }
+        }
+      }
+
+      // The selected element, outlined where the scene draws it: dark under
+      // light, so it reads on any scene. Not a control, so a click goes
+      // through it to the scene.
+      if model.mark.on {
+        stack {
+          at = (model.mark.x * 1px - 1.5px, model.mark.y * 1px - 1.5px)
+          size = (model.mark.w * 1px + 3px, model.mark.h * 1px + 3px)
+          border = (2.5px, { albedo = #000000 }); radius = 2px
+        }
+        stack {
+          at = (model.mark.x * 1px - 1px, model.mark.y * 1px - 1px)
+          size = (model.mark.w * 1px + 2px, model.mark.h * 1px + 2px)
+          border = (1.5px, theme.accent); radius = 1.5px
+        }
+      }
+
+      // The right edge, dragged to make the browser wider or narrower.
+      lib_sash {
+        id = edge; slot = model.edge; travel = model.edge_travel * 1px; label = "WIDTH"
+        at = (width - 5px, 0px); w = 5px; h = 100pct
+      }
+    }
+  }
+}

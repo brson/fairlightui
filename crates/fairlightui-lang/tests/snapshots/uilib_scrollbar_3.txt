@@ -1,0 +1,2 @@
+viewport 6.00x200.00
+Rect { x: 0.0, y: 0.0, w: 6.0, h: 200.0 } Some(Id(2640109305774364624)) Slider Some("SCROLL") Some((1.0, "1")) Actions(46) Control { travel: Vertical(Px(1.0)), wheel: 0.1, stroke: false }

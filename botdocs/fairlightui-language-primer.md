@@ -1233,11 +1233,15 @@ draws and announces.
 | component | props, with their defaults | model | |
 | --- | --- | --- | --- |
 | `button.fui` | `label = "OK"`, `value = 1`, `active = model.slot == value` | `slot = 0` | 60x28; a click writes `value`; lit at `theme.accent * 0.35` while `active`, and sunk while held |
-| `switch.fui` | `label = "ON"`, `value = true`, `active = model.slot == value` | `slot = false` | 58x20; a button's shape lit about a quarter as bright, for "this is on" |
+| `switch.fui` | `label = "ON"`, `value = true`, `active = model.slot == value`, `icon = ""` | `slot = false` | 58x20; a button's shape lit about a quarter as bright, for "this is on"; given a Lucide `icon`, draws that instead of its label |
+| `float_switch.fui` | `label = "OPEN"`, `icon = "panel-right-open"`, `value = true`, `weight = 2`, `ring = 2.5` | `slot = false` | 18x18; a white icon on a ring of black and nothing else, for a switch floating over a scene, such as a folded panel's |
 | `knob.fui` | `label = "GAIN"`, `accent = theme.accent`, `diameter = 100px`, `range = 0 .. 1` | `slot = 0.5` | a dome with a pointer, a signed dB readout above, the label below; 200px of vertical travel; 1.28 times `diameter` wide |
 | `slider.fui` | `label = "ATK"`, `unit = ""`, `range = 0 .. 1`, `steps = 0` | `slot = 0.3` | label, track and readout in a row; fills its width, 18px tall |
 | `stacked_slider.fui` | `label = "LEVEL"`, `unit = ""`, `range = 0 .. 1` | `slot = 0.3` | name and readout on a line above the track, for a narrow column; 23px tall |
-| `sash.fui` | `label = "WIDTH"`, `travel = 300px` | `slot = 0.5` | a panel's edge: the slot rises to the right over `travel` of drag, with the resize cursor; a hairline lit while under the pointer or held; give it `w` and `h` |
+| `sash.fui` | `label = "WIDTH"`, `travel = 300px`, `vertical = false` | `slot = 0.5` | a panel's edge: the slot rises to the right over `travel` of drag, or up when `vertical`, with the resize cursor; a hairline lit while under the pointer or held; give it `w` and `h` |
+| `scrollbar.fui` | `label = "SCROLL"`, `shown = 0.25`, `track = 200px`, `wheel = 0.05` | `slot = 1` | 6x200; a groove and a thumb `shown` of its length, at the top with the slot at 1; dragged against `track`, and nothing drawn when everything is in view |
+| `tree_row.fui` | `index = 0`, `depth = 0`, `open = 0`, `label = "stack"`, `note = ""`, `selected = false`, `indent = 8px` | `select = -1`, `toggle = -1` | 160x16; a tree's line, indented, with a chevron writing `index` to `toggle` when `open` is 1 or 2, the rest writing it to `select`; drawn on `theme.bg_panel` |
+| `field_row.fui` | `name = "name"`, `value = ""`, `note = ""`, `heading = false`, `split = 0.38` | none | 200x14; a name and what it is, elided, with a quieter `note`; or a `heading` over a rule |
 | `response_slider.fui` | none | `slot = 0.5` | a FAST-to-SLOW track with five detents, `dot[0]` to `dot[4]`; 40px tall |
 | `meter.fui` | `accent = theme.accent`, `level = 0.6`, `top_down = false`, `width = 24px` | none | a sunk track lit `level` of the way up, or down if `top_down`; as tall as its caller makes it |
 | `stereo_meter.fui` | `label = "IN"`, `accent = theme.accent`, `left = 0.6`, `right = 0.5`, `top_down = false`, `marks = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]` | none | two meters with each mark centred `at` of the way down between them, the label below |

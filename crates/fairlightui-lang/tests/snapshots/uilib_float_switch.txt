@@ -1,0 +1,4 @@
+viewport 18.00x18.00
+path (2.00, 2.00) 14.00x14.00 segs=15 stroke=4.08/#000000 mat=4
+path (2.00, 2.00) 14.00x14.00 segs=15 stroke=1.17/#000000 mat=4 emit=(1.00 1.00 1.00)
+Rect { x: 0.0, y: 0.0, w: 18.0, h: 18.0 } Some(Id(7153265177881821299)) Button Some("SHOW") None Actions(1) Control { travel: None, wheel: 0.0, stroke: false }

@@ -46,6 +46,7 @@ pub mod compressor;
 pub mod scenefile;
 pub mod inspector;
 pub mod picker;
+pub mod browser;
 pub mod sidebar;
 
 pub use fairlightui_host::{check, document, text, App, NextFrame, Notice, Scene, Scheme};
@@ -787,8 +788,12 @@ mod window {
         /// the two scenes are genuinely separate. The sidebar builds its own
         /// scene, so it is not an editor.
         chrome: Pane,
-        /// Which scene the pointer was last over, so the other can be told
-        /// when it crosses.
+        /// The browser on the window's left, whenever there is an inspector,
+        /// and the router, animator and glyphs for its scene.
+        browser: Option<crate::browser::Browser>,
+        browse: Pane,
+        /// Which scene the pointer was last over, so the one it left can be
+        /// told when it crosses.
         over: Target,
         /// Where a middle-button drag started, while one is going on.
         ///
@@ -1022,7 +1027,7 @@ mod window {
             ),
             place: &Placement,
             lighting: fairlightui_core::lighting::Lighting,
-            chrome: Option<(&fairlightui_core::display::DisplayList, &Scene, Fit, &mut text::Glyphs)>,
+            overlays: Vec<(&fairlightui_core::display::DisplayList, &Scene, Fit, &mut text::Glyphs)>,
             stages: &mut Stages,
         ) -> bool {
             let acquiring = web_time::Instant::now();
@@ -1052,8 +1057,8 @@ mod window {
                 view,
             };
             self.renderer.render_magnified(&frame, place.size, place.magnify, &target.view, target.format);
-            // The sidebar, over the top.
-            if let Some((list, chrome, fit, glyphs)) = chrome {
+            // The panels, over the top.
+            for (list, chrome, fit, glyphs) in overlays {
                 let fitting = web_time::Instant::now();
                 let display = list.fitted(fit);
                 let placing = web_time::Instant::now();
@@ -1172,26 +1177,29 @@ mod window {
         }
 
         #[test]
-        fn a_pointer_in_the_sidebar_does_not_reach_the_scene() {
+        fn a_pointer_in_a_panel_does_not_reach_the_scene() {
             use super::{route, LogicalPoint, LogicalRect, Target};
-            let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
-            assert_eq!(route(canvas, LogicalPoint::new(400.0, 200.0), false, false, false), Target::Scene);
-            assert_eq!(route(canvas, LogicalPoint::new(900.0, 200.0), false, false, false), Target::Chrome);
+            let canvas = LogicalRect::new(200.0, 0.0, 640.0, 420.0);
+            assert_eq!(route(canvas, LogicalPoint::new(400.0, 200.0), None, None), Target::Scene);
+            assert_eq!(route(canvas, LogicalPoint::new(900.0, 200.0), None, None), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(100.0, 200.0), None, None), Target::Browser);
             // The boundary belongs to the sidebar, since `Rect::contains`
             // excludes its far edge and the sidebar starts there.
-            assert_eq!(route(canvas, LogicalPoint::new(840.0, 200.0), false, false, false), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(840.0, 200.0), None, None), Target::Chrome);
         }
 
         #[test]
-        fn a_sidebar_control_over_the_canvas_takes_the_pointer() {
+        fn a_panel_control_over_the_canvas_takes_the_pointer() {
             use super::{route, LogicalPoint, LogicalRect, Target};
             // Collapsed, the canvas is the window and the switch that opens
-            // the sidebar is drawn over it.
+            // the panel is drawn over it.
             let canvas = LogicalRect::new(0.0, 0.0, 1088.0, 420.0);
-            assert_eq!(route(canvas, LogicalPoint::new(1060.0, 20.0), true, false, false), Target::Chrome);
-            assert_eq!(route(canvas, LogicalPoint::new(1060.0, 20.0), false, false, false), Target::Scene);
+            let at = LogicalPoint::new(1060.0, 20.0);
+            assert_eq!(route(canvas, at, Some(Target::Chrome), None), Target::Chrome);
+            assert_eq!(route(canvas, at, None, None), Target::Scene);
+            assert_eq!(route(canvas, LogicalPoint::new(20.0, 20.0), Some(Target::Browser), None), Target::Browser);
             // A drag on the scene that passes over it keeps the scene.
-            assert_eq!(route(canvas, LogicalPoint::new(1060.0, 20.0), true, true, false), Target::Scene);
+            assert_eq!(route(canvas, at, Some(Target::Chrome), Some(Target::Scene)), Target::Scene);
         }
 
         #[test]
@@ -1199,9 +1207,9 @@ mod window {
             use super::{route, LogicalPoint, LogicalRect, Target};
             let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
             // Deep in the canvas, but the sidebar holds the grab.
-            assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), false, false, true), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), None, Some(Target::Chrome)), Target::Chrome);
             // And the other way: a knob dragged out over the controls.
-            assert_eq!(route(canvas, LogicalPoint::new(900.0, 40.0), false, true, false), Target::Scene);
+            assert_eq!(route(canvas, LogicalPoint::new(900.0, 40.0), Some(Target::Chrome), Some(Target::Scene)), Target::Scene);
         }
 
         #[test]
@@ -1263,28 +1271,34 @@ mod window {
         DisplayInfo::Sdr
     }
 
-    /// Which of the two scenes an event belongs to.
+    /// Which of the scenes an event belongs to: the viewed one, the
+    /// sidebar's or the browser's.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
     enum Target {
         #[default]
         Scene,
         Chrome,
+        Browser,
     }
 
-    /// Which scene an event at `at` is for, `on_chrome` when it is over one
-    /// of the sidebar's controls.
+    /// Which scene an event at `at` is for: `on` is the panel, if any, with
+    /// one of its controls under the pointer, and `grab` the scene, if any,
+    /// holding one.
     ///
     /// **A grab outranks position.** A drag that starts on a slider and leaves
     /// the sidebar has to keep the slider, which is the property [`Ui`]
-    /// already has within one scene and which two routers would otherwise
-    /// lose between them. Position only decides when neither holds one, and
-    /// a control of the sidebar's outranks the canvas, since the collapsed
-    /// sidebar's switch is drawn over it.
-    fn route(canvas: LogicalRect, at: LogicalPoint, on_chrome: bool, scene_grab: bool, chrome_grab: bool) -> Target {
-        if chrome_grab {
-            Target::Chrome
-        } else if scene_grab || (canvas.contains(at) && !on_chrome) {
+    /// already has within one scene and which several routers would otherwise
+    /// lose between them. Position only decides when none holds one, and a
+    /// panel's control outranks the canvas, since a collapsed panel's switch
+    /// is drawn over it. Off the canvas, the left of it is the browser's and
+    /// the right the sidebar's.
+    fn route(canvas: LogicalRect, at: LogicalPoint, on: Option<Target>, grab: Option<Target>) -> Target {
+        if let Some(g) = grab.or(on) {
+            g
+        } else if canvas.contains(at) {
             Target::Scene
+        } else if at.x < canvas.x {
+            Target::Browser
         } else {
             Target::Chrome
         }
@@ -1329,6 +1343,16 @@ mod window {
             self.front.scheme(scheme);
             if let Some(Err(e)) = self.sidebar.as_mut().map(|s| s.scheme(scheme)) {
                 eprintln!("sidebar: will not draw {scheme}\n{e}");
+            }
+            if let Some(Err(e)) = self.browser.as_mut().map(|b| b.scheme(scheme)) {
+                eprintln!("browser: will not draw {scheme}\n{e}");
+            }
+        }
+
+        /// Give the canvas what the browser leaves of the window's left.
+        fn dock(&mut self) {
+            if let (Some(insp), Some(b)) = (self.inspector.as_mut(), self.browser.as_ref()) {
+                insp.left = b.panel_w(insp.ui);
             }
         }
 
@@ -1378,10 +1402,10 @@ mod window {
         }
 
         fn input(&mut self, kind: EventKind) -> bool {
-            let before = self.chrome.pointer();
+            let before = (self.chrome.pointer(), self.browse.pointer());
             let changed = self.route(kind);
             self.show_cursor();
-            changed || self.chrome.pointer() != before
+            changed || (self.chrome.pointer(), self.browse.pointer()) != before
         }
 
         /// Show the cursor of whatever the pointer was last routed to: a
@@ -1390,12 +1414,16 @@ mod window {
         fn show_cursor(&mut self) {
             use fairlightui_core::semantics::Cursor;
             let Some(state) = self.state.as_ref() else { return };
-            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.open());
+            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.open())
+                || self.browser.as_ref().is_some_and(|b| b.is_picking());
             let icon = match self.over {
                 Target::Scene if picking => winit::window::CursorIcon::Crosshair,
                 Target::Scene => icon(self.front.scene().map_or(Cursor::Arrow, |s| self.front.pane.ui.cursor(&s.display))),
                 Target::Chrome => {
                     icon(self.sidebar.as_ref().and_then(|s| s.last()).map_or(Cursor::Arrow, |(c, _)| self.chrome.ui.cursor(&c.display)))
+                }
+                Target::Browser => {
+                    icon(self.browser.as_ref().and_then(|b| b.last()).map_or(Cursor::Arrow, |(c, _)| self.browse.ui.cursor(&c.display)))
                 }
             };
             if self.cursor_icon != icon {
@@ -1418,20 +1446,28 @@ mod window {
             };
             let (logical, unit) = logical(state);
 
-            let on_chrome = self
-                .sidebar
-                .as_ref()
-                .and_then(|s| s.last())
-                .is_some_and(|(c, fit)| fairlightui_core::hit::hit_test(&c.display, fit.unpoint(ev.pos)).is_some());
+            let over = |last: Option<(&Scene, Fit)>| {
+                last.is_some_and(|(c, fit)| fairlightui_core::hit::hit_test(&c.display, fit.unpoint(ev.pos)).is_some())
+            };
+            let on = if over(self.sidebar.as_ref().and_then(|s| s.last())) {
+                Some(Target::Chrome)
+            } else if over(self.browser.as_ref().and_then(|b| b.last())) {
+                Some(Target::Browser)
+            } else {
+                None
+            };
+            let grab = if self.chrome.ui.active().is_some() {
+                Some(Target::Chrome)
+            } else if self.browse.ui.active().is_some() {
+                Some(Target::Browser)
+            } else if self.front.pane.ui.active().is_some() {
+                Some(Target::Scene)
+            } else {
+                None
+            };
             let to = match self.inspector.as_ref() {
                 None => Target::Scene,
-                Some(insp) => route(
-                    insp.canvas(logical),
-                    ev.pos.to_logical(unit),
-                    on_chrome,
-                    self.front.pane.ui.active().is_some(),
-                    self.chrome.ui.active().is_some(),
-                ),
+                Some(insp) => route(insp.canvas(logical), ev.pos.to_logical(unit), on, grab),
             };
 
             // Tell the side losing the pointer, or its hover stays lit on a
@@ -1447,19 +1483,42 @@ mod window {
                             self.chrome.ui.event(leave, &chrome.display);
                         }
                     }
+                    Target::Browser => {
+                        if let Some((browser, _)) = self.browser.as_ref().and_then(|b| b.last()) {
+                            self.browse.ui.event(leave, &browser.display);
+                        }
+                    }
                 }
                 self.over = to;
             }
 
-            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.open());
+            let finishing = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.open());
+            let browsing = self.browser.as_ref().is_some_and(|b| b.is_picking());
             match to {
-                // On the finish page a click on the scene picks what was
-                // drawn there, and does not reach the scene's controls.
-                Target::Scene if picking && kind == EventKind::PointerDown(Button::Left) => {
+                // On the finish page, or with the browser picking, a click on
+                // the scene picks what was drawn there, and does not reach the
+                // scene's controls.
+                Target::Scene if (finishing || browsing) && kind == EventKind::PointerDown(Button::Left) => {
                     if let Some(scene) = self.front.scene() {
-                        self.picker.pick(scene, self.scene_fit.unpoint(ev.pos));
+                        let at = self.scene_fit.unpoint(ev.pos);
+                        if finishing {
+                            self.picker.pick(scene, at);
+                        }
+                        if browsing && let Some(b) = self.browser.as_mut() {
+                            b.pick(scene, at);
+                        }
                         changed = true;
                     }
+                }
+                Target::Browser => {
+                    let Some((browser, _)) = self.browser.as_ref().and_then(|b| b.last()) else { return changed };
+                    let actions = self.browse.ui.event(ev, &browser.display);
+                    changed |= !actions.is_empty();
+                    let browser = self.browser.as_mut().expect("drawn");
+                    for action in actions {
+                        browser.apply(action);
+                    }
+                    self.dock();
                 }
                 Target::Scene => changed |= self.front.input(ev).redraw,
                 Target::Chrome => {
@@ -1537,6 +1596,12 @@ mod window {
                 // Hiding the sidebar gives the whole window to the scene,
                 // which is what a screenshot of the design wants.
                 "s" | "S" => insp.shown = !insp.shown,
+                "b" | "B" => {
+                    if let Some(b) = self.browser.as_mut() {
+                        b.collapsed = !b.collapsed;
+                        insp.left = b.panel_w(insp.ui);
+                    }
+                }
                 "f" | "F" => {
                     insp.mode = match insp.mode {
                         inspector::Mode::Rig => inspector::Mode::Finish,
@@ -1855,9 +1920,12 @@ mod window {
                     let t = self.start.elapsed().as_secs_f64();
                     let target = DeviceSize::from_whole(state.swapchain.size());
                     let (logical, unit) = logical(state);
+                    if let (Some(insp), Some(b)) = (self.inspector.as_mut(), self.browser.as_ref()) {
+                        insp.left = b.panel_w(insp.ui);
+                    }
 
                     // What a scene that fills the window is laid out in: the
-                    // canvas beside the sidebar, or the whole window.
+                    // canvas between the panels, or the whole window.
                     let area = match self.inspector.as_ref() {
                         Some(insp) => insp.canvas(logical).size(),
                         None => logical,
@@ -1870,7 +1938,8 @@ mod window {
                     // The finish page needs to know where the scene's finishes
                     // were written, which costs every element built every
                     // frame, so it is asked only while the page is open.
-                    let sources = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish);
+                    let sources = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish)
+                        || self.browser.as_ref().is_some_and(|b| b.is_open());
                     if sources != self.sources {
                         self.sources = sources;
                         self.front.sources(sources);
@@ -1880,6 +1949,9 @@ mod window {
                         self.stages.built += 1;
                         if let Some(scene) = self.front.scene() {
                             self.picker.observe(scene);
+                            if let Some(b) = self.browser.as_mut() {
+                                b.observe(scene);
+                            }
                         }
                     }
                     let built_lighting = self.front.scene().expect("waited for before the window opened").lighting;
@@ -1946,17 +2018,42 @@ mod window {
                     pane.ui.set_fit(place.fit);
                     self.scene_fit = place.fit;
 
+                    // The browser, after the scene is placed, since it marks
+                    // where the selected element is drawn.
+                    let browser_began = web_time::Instant::now();
+                    let browser = match (self.inspector.as_ref(), self.browser.as_mut()) {
+                        (Some(insp), Some(b)) => {
+                            if let Some(line) = b.refresh() {
+                                eprint!("{line}");
+                                self.browse.animator.snap_next();
+                            }
+                            let (hover, pressed) = self.browse.pointer();
+                            b.pointer(hover, pressed);
+                            let (browser, fit) = b.scene(logical, unit, insp.ui, place.fit, &mut self.metrics);
+                            self.browse.ui.set_fit(fit);
+                            Some((browser, fit))
+                        }
+                        _ => None,
+                    };
+                    self.stages.sidebar += browser_began.elapsed();
+
                     // Hit-testing reads the list as built, which is where
                     // things are going; this is only where they are drawn.
                     let animating = web_time::Instant::now();
                     let shown = pane.shown(&scene.display, t);
                     let chrome_shown = chrome.map(|(c, fit)| (self.chrome.animator.present(&c.display, t), c, fit));
+                    let browser_shown = browser.map(|(b, fit)| (self.browse.animator.present(&b.display, t), b, fit));
                     self.stages.animate += animating.elapsed();
-                    let chrome =
-                        chrome_shown.as_ref().map(|(list, c, fit)| (&**list, *c, *fit, &mut self.chrome.glyphs));
+                    let mut overlays = Vec::new();
+                    if let Some((list, c, fit)) = chrome_shown.as_ref() {
+                        overlays.push((&**list, *c, *fit, &mut self.chrome.glyphs));
+                    }
+                    if let Some((list, b, fit)) = browser_shown.as_ref() {
+                        overlays.push((&**list, *b, *fit, &mut self.browse.glyphs));
+                    }
                     let drawn = (&*shown, &scene.materials, &mut pane.glyphs);
                     let composed =
-                        state.compose(self.args.gamma, self.args.view, drawn, &place, lighting, chrome, &mut self.stages);
+                        state.compose(self.args.gamma, self.args.view, drawn, &place, lighting, overlays, &mut self.stages);
                     // Shown after the first try whether or not it drew: a
                     // swapchain with nothing to hand over would otherwise keep
                     // the window hidden for good.
@@ -1989,7 +2086,7 @@ mod window {
                     // A transition on its way draws again without building:
                     // the scene it is moving towards is the one already built.
                     // Anything the app asked for comes from its thread.
-                    if self.front.pane.moving() || self.chrome.moving() {
+                    if self.front.pane.moving() || self.chrome.moving() || self.browse.moving() {
                         state.window.request_redraw();
                     }
                 }
@@ -2057,8 +2154,15 @@ mod window {
                     std::process::exit(1);
                 })
             }),
+            browser: inspector.as_ref().map(|_| {
+                crate::browser::Browser::open().unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                })
+            }),
             inspector,
             chrome: Pane::new(),
+            browse: Pane::new(),
             over: Target::default(),
             panning: None,
             rig_flags,

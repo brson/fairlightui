@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use crate::geom::Rect;
 use crate::material::MaterialId;
 use crate::node::Key;
 
@@ -125,6 +126,93 @@ pub struct Sources {
     pub picked: Vec<(Key, Picked)>,
     /// Every material defined in a file, by its id in the scene's table.
     pub materials: Vec<(MaterialId, MaterialSource)>,
+    /// The elements the scene was built from, as written.
+    pub outline: Outline,
+}
+
+/// One name and what it is, as a browser shows it: what is written, and
+/// what that came to when it was not the same thing.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Field {
+    pub name: Arc<str>,
+    /// The expression as written, or empty where nothing was.
+    pub written: Arc<str>,
+    pub value: Arc<str>,
+}
+
+/// One element of the scene as written, as it was built this frame: a
+/// built-in element, an instance of a component, or the scene itself.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Written {
+    /// The element it is inside, by its index in [`Outline::written`].
+    pub parent: Option<u32>,
+    /// `stack`, `text`, a component by the name it is used under, or
+    /// `scene`.
+    pub name: Arc<str>,
+    /// For an instance, the file of the component.
+    pub component: Option<Arc<str>>,
+    /// Where it is written.
+    pub file: Arc<str>,
+    pub line: u32,
+    /// Its `id`, scoped as the router knows it.
+    pub id: Option<Arc<str>>,
+    /// The nodes it built, as indices into [`Outline::keys`]: the first is
+    /// its own box, and the rest are inside it.
+    pub nodes: std::ops::Range<u32>,
+    /// Its own box as laid out, in the scene's units, unscrolled.
+    pub rect: Option<Rect>,
+    /// The properties written on it, or given to an instance.
+    pub props: Vec<Field>,
+    /// An instance's or the scene's model slots, and their values.
+    pub slots: Vec<Field>,
+    /// An instance's or the scene's own `let`s.
+    pub lets: Vec<Field>,
+}
+
+impl Written {
+    /// `name.fui:12`.
+    pub fn place(&self) -> String {
+        let name = self.file.rsplit(['/', '\\']).next().unwrap_or(&self.file);
+        format!("{name}:{}", self.line)
+    }
+}
+
+/// A scene's elements as written, in the order they were built, so each is
+/// after the element it is inside.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Outline {
+    pub written: Vec<Written>,
+    /// Every node of the frame's tree, by its index, as its key.
+    pub keys: Vec<Key>,
+}
+
+impl Outline {
+    /// The innermost element that built the node keyed `key`.
+    ///
+    /// The last written of those that built it, since an element is
+    /// written down before anything inside it.
+    pub fn of(&self, key: Key) -> Option<usize> {
+        let n = self.keys.iter().position(|k| *k == key)? as u32;
+        self.written.iter().rposition(|w| w.nodes.contains(&n))
+    }
+
+    /// The element called `name` whose own box is keyed `key`, which is how
+    /// an element is known from one frame to the next. The name tells an
+    /// instance from the element at the top of its component, which is the
+    /// instance's box too.
+    pub fn find(&self, key: Key, name: &str) -> Option<usize> {
+        self.written.iter().position(|w| self.key(w) == Some(key) && *w.name == *name)
+    }
+
+    /// The key of an element's own box.
+    pub fn key(&self, w: &Written) -> Option<Key> {
+        self.keys.get(w.nodes.start as usize).copied().filter(|_| !w.nodes.is_empty())
+    }
+
+    /// Element `i` and every element it is inside, innermost first.
+    pub fn ancestry(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(i), |&j| self.written[j].parent.map(|p| p as usize))
+    }
 }
 
 impl Sources {

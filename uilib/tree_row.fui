@@ -1,0 +1,82 @@
+// One line of a tree: indented by its depth, with a chevron to open or
+// close what is under it, a name, and a note beside it in a quieter voice.
+//
+//     use "../uilib/tree_row.fui" as lib_tree_row
+//     lib_tree_row {
+//       id = row[i]; select = model.sel; toggle = model.toggle; index = i
+//       depth = 2; open = 1; label = "stack"; note = "#knob"; selected = false
+//     }
+//
+// Two controls, each writing `index` to a slot of the caller's: the chevron,
+// `chevron`, writes it to `toggle`, and the rest of the line, `hit`, writes
+// it to `select`. `open` is 0 for a line with nothing under it, which has no
+// chevron, 1 for one closed and 2 for one open. A `selected` line is lit as
+// a switch is, and the others are the panel's colour, so a list of them is
+// drawn on `theme.bg_panel`. Its box is 160x16 unless the caller places it
+// otherwise.
+
+use "style.fui" as style
+
+props {
+  index = 0
+  depth = 0
+  open = 0
+  label = "stack"
+  note = ""
+  selected = false
+  // How far in each level of depth is.
+  indent = 8px
+}
+
+model {
+  select = -1
+  toggle = -1
+}
+
+// A line under the pointer, a shade off the panel it is drawn on.
+let lift = { albedo = theme.bg_panel.albedo * 1.2, material = matte_plastic }
+
+scene {
+  size = (160px, 16px)
+
+  stack {
+    id = hit; bind = model.select; value = index; role = button; label = label
+    size = (160px, 16px); radius = 2px
+    finish = if selected { theme.accent * (0.55 / 6) } else { if hovered { lift } else { theme.bg_panel } }
+    transition = style.press; animates = [finish]
+
+    row {
+      pin = (depth * indent, 0px, 2px, 0px); gap = 2px; align = center
+
+      stack {
+        size = (12px, 12px)
+
+        if open .> 0 {
+          stack {
+            id = chevron; bind = model.toggle; value = index; role = button
+            label = if open == 2 { "CLOSE" } else { "OPEN" }
+            pin = 0px; radius = 2px
+            finish = if hovered { lift } else { if selected { theme.accent * (0.55 / 6) } else { theme.bg_panel } }
+
+            column {
+              pin = 0px; align = center; justify = center
+
+              icon {
+                name = if open == 2 { "chevron-down" } else { "chevron-right" }; size = 10px; weight = 2.5
+                finish = if selected { theme.text_on_lit } else { theme.text_label }
+              }
+            }
+          }
+        }
+      }
+      text {
+        content = label; size = style.text_size; weight = 600; lines = 1; shrink = 1
+        finish = if selected { theme.text_on_lit } else { theme.text_label }
+      }
+      text {
+        content = note; size = style.label_size; lines = 1; grow = 1; shrink = 1; min_w = 0px
+        finish = if selected { theme.text_on_lit } else { style.ink }; dim = 0.7
+      }
+    }
+  }
+}

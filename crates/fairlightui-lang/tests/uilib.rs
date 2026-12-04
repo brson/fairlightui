@@ -393,3 +393,108 @@ fn the_stacked_slider_draws_what_the_widget_drew_and_says_what_it_says() {
         held_to(&format!("uilib_stacked_slider_{i}"), &drawn(&doc));
     }
 }
+
+/// What `doc` binds the control `id` to, and writes there.
+fn bound(doc: &Document, id: &str) -> (String, Option<Value>) {
+    let b = doc.binding_of(Id::new(id)).unwrap_or_else(|| panic!("nothing bound to {id}"));
+    (b.slot, b.payload)
+}
+
+#[test]
+fn the_scrollbar_draws_a_thumb_as_long_as_what_is_in_view_where_the_slot_says() {
+    for (i, (top, shown)) in [(1.0, 0.25), (0.0, 0.25), (0.5, 0.6), (1.0, 1.0)].into_iter().enumerate() {
+        let (_dir, doc) = using(
+            "scrollbar.fui",
+            "lib_scrollbar",
+            &format!("model {{ top = {top} }}"),
+            (6.0, 200.0),
+            &format!("lib_scrollbar {{ id = bar; slot = model.top; shown = {shown}; track = 200px; wheel = 0.1; h = 200px }}"),
+        );
+        let d = drawn(&doc);
+        held_to(&format!("uilib_scrollbar_{i}"), &d);
+        let rects: Vec<_> = d.cmds.iter().filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Rect { rect, .. } => Some(*rect),
+            _ => None,
+        }).collect();
+        if shown >= 1.0 {
+            assert!(rects.is_empty(), "drawn with everything in view: {rects:?}");
+            continue;
+        }
+        let thumb = rects[1];
+        assert!((thumb.h - shown * 200.0).abs() < 0.01, "{thumb:?}");
+        // At the top with the slot at 1, at the bottom at 0.
+        assert!((thumb.y - (1.0 - top) * (200.0 - thumb.h)).abs() < 0.01, "{thumb:?} at {top}");
+        assert_eq!(bound(&doc, "bar/hit").0, "top");
+    }
+}
+
+#[test]
+fn a_tree_row_writes_its_index_to_one_slot_when_pressed_and_another_from_its_chevron() {
+    for (i, (open, selected)) in [(0, false), (1, false), (2, true)].into_iter().enumerate() {
+        let (_dir, doc) = using(
+            "tree_row.fui",
+            "lib_tree_row",
+            "model { sel = -1\n toggle = -1 }",
+            (200.0, 16.0),
+            &format!(
+                "column {{ w = 200px; lib_tree_row {{ id = r; select = model.sel; toggle = model.toggle; index = 3; depth = 2; open = {open}; label = \"stack\"; note = \"#knob\"; selected = {selected} }} }}"
+            ),
+        );
+        let d = drawn(&doc);
+        held_to(&format!("uilib_tree_row_{i}"), &d);
+        assert_eq!(bound(&doc, "r/hit"), ("sel".to_string(), Some(Value::num(3.0))));
+        let chevron = doc.binding_of(Id::new("r/chevron"));
+        if open == 0 {
+            assert!(chevron.is_none(), "a line with nothing under it has a chevron");
+        } else {
+            let label = d.semantics.iter().find(|e| e.id == Some(Id::new("r/chevron"))).and_then(|e| e.semantics.label.clone());
+            assert_eq!(label.as_deref(), Some(if open == 2 { "CLOSE" } else { "OPEN" }));
+            assert_eq!(bound(&doc, "r/chevron"), ("toggle".to_string(), Some(Value::num(3.0))));
+        }
+    }
+}
+
+#[test]
+fn a_field_row_is_a_name_and_what_it_is_or_a_heading() {
+    for (i, body) in [
+        "lib_field_row { name = \"gap\"; value = \"spacing * 2\"; note = \"8px\" }",
+        "lib_field_row { name = \"PROPS\"; heading = true }",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_dir, doc) = using("field_row.fui", "lib_field_row", "", (200.0, 14.0), &format!("column {{ w = 200px; {body} }}"));
+        held_to(&format!("uilib_field_row_{i}"), &drawn(&doc));
+    }
+}
+
+#[test]
+fn a_float_switch_writes_its_value_and_draws_nothing_but_its_icon() {
+    let (_dir, doc) = using(
+        "float_switch.fui",
+        "lib_float_switch",
+        "model { open = false }",
+        (18.0, 18.0),
+        "lib_float_switch { id = f; slot = model.open; value = true; icon = \"panel-left-open\"; label = \"SHOW\" }",
+    );
+    let d = drawn(&doc);
+    held_to("uilib_float_switch", &d);
+    assert_eq!(bound(&doc, "f/hit"), ("open".to_string(), Some(Value::Bool(true))));
+    assert!(d.cmds.iter().all(|c| !matches!(c, fairlightui_core::display::Cmd::Rect { .. })), "a box was painted");
+}
+
+#[test]
+fn a_vertical_sash_is_dragged_up_and_down() {
+    let (_dir, doc) = using(
+        "sash.fui",
+        "lib_sash",
+        "model { split = 0.5 }",
+        (200.0, 7.0),
+        "lib_sash { id = s; slot = model.split; travel = 300px; vertical; w = 200px; h = 7px }",
+    );
+    let d = drawn(&doc);
+    held_to("uilib_sash_vertical", &d);
+    let e = d.semantics.iter().find(|e| e.id == Some(Id::new("s/hit"))).expect("the sash");
+    assert_eq!(e.semantics.cursor, fairlightui_core::semantics::Cursor::ResizeY);
+    assert!(format!("{:?}", e.semantics.control).contains("Vertical"), "{:?}", e.semantics.control);
+}

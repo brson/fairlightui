@@ -9,6 +9,10 @@
 // way round. The control is `hit`, the whole strip, with the resize cursor
 // over it; a hairline down its middle lights while it is under the pointer
 // or held. It fills the height its caller gives it.
+//
+// A `vertical` one is the edge between two panels one above the other: it is
+// dragged up and down, rising as it goes up, and fills the width its caller
+// gives it instead.
 
 use "style.fui" as style
 
@@ -16,6 +20,7 @@ props {
   label = "WIDTH"
   // How far a drag goes to sweep the slot from 0 to 1.
   travel = 300px
+  vertical = false
 }
 
 model {
@@ -27,11 +32,13 @@ scene {
 
   row {
     id = hit; bind = model.slot; role = slider; label = label
-    travel = horizontal(travel); cursor = resize_x
+    travel = if vertical { vertical(travel) } else { horizontal(travel) }
+    cursor = if vertical { resize_y } else { resize_x }
+    direction = if vertical { column } else { row }
     pin = 0px; justify = center
 
     stack {
-      w = 1px
+      w = if vertical { auto } else { 1px }; h = if vertical { 1px } else { auto }
       finish = if hovered or pressed { style.thumb } else { { albedo = theme.bg_inset.albedo } }
     }
   }

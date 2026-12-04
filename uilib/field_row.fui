@@ -1,0 +1,58 @@
+// One line of a table of names: a name, then what it is, cut short with an
+// ellipsis where the line is too narrow; or, as a `heading`, the name alone,
+// bolder, opening a group of them.
+//
+//     use "../uilib/field_row.fui" as lib_field_row
+//     lib_field_row { name = "gap"; value = "4px" }
+//     lib_field_row { name = "gap"; value = "spacing * 2"; note = "8px" }
+//     lib_field_row { name = "PROPS"; heading = true }
+//
+// `note` is what `value` came to, shown after it more quietly, when there
+// is something to add. The name takes `split` of the width. It draws no
+// background. Its box is 200x14 unless the caller places it otherwise.
+
+use "style.fui" as style
+
+props {
+  name = "name"
+  value = ""
+  note = ""
+  heading = false
+  split = 0.38
+}
+
+scene {
+  size = (200px, 14px)
+
+  if heading {
+    row {
+      size = (200px, 14px); align = end; gap = 4px
+
+      text {
+        content = name; size = style.label_size; weight = 700; tracking = 0.8px; lines = 1
+        finish = style.ink
+      }
+      stack {
+        grow = 1; h = 1px; margin = (0px, 0px, 0px, 3px)
+        finish = { albedo = theme.bg_panel.albedo }
+      }
+    }
+  } else {
+    row {
+      size = (200px, 14px); gap = 4px; align = center
+
+      text {
+        content = name; w = split * 100pct; size = style.text_size; weight = 600; lines = 1
+        finish = style.ink
+      }
+      text {
+        content = value; size = style.text_size; face = mono; lines = 1; shrink = 1; min_w = 0px
+        finish = theme.text_label
+      }
+      text {
+        content = note; size = style.text_size; face = mono; lines = 1; grow = 1; shrink = 1; min_w = 0px
+        finish = style.ink; dim = 0.7
+      }
+    }
+  }
+}

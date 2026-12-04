@@ -42,6 +42,9 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
   drag the sidebar's left edge to widen or narrow it
   the switch at its top right folds it away to that switch alone, over
   the scene, and opens it again
+  B     the browser: the scene's elements as a tree, and what the one
+        selected was written as; while it is open, a click on the scene
+        selects what is under it
   F     the finish page, or back to the rig
   N     pixels on/off            P   print the rig
   T     scheme: system, light, dark
