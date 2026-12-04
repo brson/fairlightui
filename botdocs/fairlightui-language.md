@@ -1741,7 +1741,7 @@ is not kept. It checks:
 - component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot, a slot of another type than the caller's in the direction its flow forbids
 - a palette name only one scheme gives
 - a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error
-- a `stack` with children, in a `row` or `column`, that neither gives itself nor is given a length on an axis -- a box of no size with its contents hanging off its corner; the cross axis only when the parent's `align` is not `stretch`, and nothing when it is placed by `pin`, `pin_x` or `at` or the `align` is computed
+- a `stack` with children, in a `row` or `column`, that neither gives itself nor is given a length on an axis -- a box of no size with its contents hanging off its corner; the cross axis only when the parent's `align` is not `stretch`, and nothing when it is placed by `pin`, `pin_x` or `at` or the `align` is computed; and the same of an instance whose component's top is such a stack, sized by neither the component nor the caller, since a top's own `pin` or `at` is dropped where it is used
 
 Everything it finds is a warning, and the frame's reader of the same mistake
 at the same span is then dropped as a duplicate. So the two word a mistake

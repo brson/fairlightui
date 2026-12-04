@@ -20,7 +20,7 @@ model { count = 0; total = 0 }
 scene {
   size = (40px, 20px)
   stack {
-    id = hit; bind = model.count; value = model.count + 1; role = button
+    id = hit; bind = model.count; value = model.count + 1; role = button; size = (40px, 20px)
     text { content = "{label}{model.count}/{model.total}" }
   }
 }

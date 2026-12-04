@@ -224,10 +224,10 @@ scene {
 
           // The pages.
           lib_panel {
-            h = tabs_h
+            h = tabs_h; pad = tight
 
             column {
-              pin = tight; gap = tight
+              grow = 1; gap = tight
 
               for r in tab_rows {
                 row {

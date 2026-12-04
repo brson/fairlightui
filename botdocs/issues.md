@@ -91,12 +91,23 @@ draws exactly as before.
 
 - **A component with no size of its own** is now empty when a caller gives
   it none, where before a pinned root quietly filled the caller's parent.
-  It is the honest result -- the component never said how big it is -- but
-  it is silent too. The check pass could say so where a caller in a flow
-  gives an instance no size and its root has none. That is what
-  `float_switch.fui` ran into, and it now sizes to its icon and the room
-  around it, an in-flow `column` with padding, which is the shape a widget
-  with a size of its own should have.
+  That is the honest result -- the component never said how big it is --
+  and the check pass now says so: an instance in a `row` or `column` whose
+  component's top is a `stack` with children, sized by neither the
+  component nor the caller, is complained of as an unsized `stack` written
+  in the file is. It found the same latent box of no size in the counter
+  `tests/components.rs` has used since components were added.
+
+  `uilib/` was gone over for the same thing afterwards, and the rule of
+  thumb is: `pin` and `at` for layering and for a position computed from a
+  value -- a thumb at `model.slot * 100pct` -- and flow and padding for
+  everything else, so a widget with a size of its own sizes to its contents.
+  `float_switch.fui` and `tree_row.fui` are in-flow boxes padded around what
+  they hold; `panel.fui` lays its body down a column, `pad` in from its
+  edges, and is as big as that unless sized, which `cell.fui` builds on; the
+  response slider's FAST and SLOW are a row spread to its ends. A panel body
+  meant to be clipped short still pins itself, since a body in the column is
+  also the least the panel will shrink to.
 - **Previewing a widget and using it are still one root.** A component
   whose preview wants something other than what its callers want -- filling
   the preview, say, but sized by its callers -- has no way to say so but

@@ -2,30 +2,35 @@
 // `inset`, holding whatever its caller puts in it.
 //
 //     use "../uilib/panel.fui" as lib_panel
-//     lib_panel { w = 200px; column { pin = 0px; padding = 8px; … } }
-//     lib_panel { inset; grow = 1; row { … } }
+//     lib_panel { pad = 8px; text { … } text { … } }
+//     lib_panel { inset; grow = 1; pad = 7px; row { grow = 1; … } }
 //
-// It lays out nothing of its own: its body is stacked over its face, each
-// child where its own `pin` or `at` puts it, so the usual body is one column
-// or row pinned to its edges. It has no size of its own either, so a caller
-// gives it one, `w = 200px`, or a share of the line, `grow = 1`. `clip` cuts
-// what is in it off at its edge, for a body that may be taller than the room
-// it is given.
+// What it holds runs down it in a column, `pad` in from its edges, and the
+// panel is as big as that unless its caller sizes it: `w = 200px`, or a share
+// of the line, `grow = 1`. A child that grows takes the height the panel is
+// given, and each is as wide as the panel inside its padding. `clip` cuts
+// what is in it off at its edge, for a body that may be bigger than the room
+// it is given -- but a body in the column is also the least the panel will
+// shrink to, so one that is meant to be cut short pins itself instead, out of
+// the column, and the panel is only as big as its caller makes it:
+//
+//     lib_panel { inset; clip; grow = 1; column { pin = 7px; … } }
 
 props {
   inset = false
   clip = false
+  pad = 0px
 }
 
 scene {
   size = (120px, 80px)
   finish = theme.bg_backdrop
 
-  stack {
+  column {
     finish = theme.bg_panel
     elevation = if inset { -1px } else { 1px }
     profile = bevel(2px)
-    clip = clip
+    clip = clip; padding = pad
 
     children
   }

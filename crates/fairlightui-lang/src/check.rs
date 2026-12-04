@@ -2141,7 +2141,12 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
             Item::Element(e) => {
                 let comp = scope.uses.iter().find(|(alias, _)| *alias == e.name).map(|(_, c)| *c);
                 match comp {
-                    Some(comp) => instance(scope, e, comp, out),
+                    Some(comp) => {
+                        if let Some(parent) = parent {
+                            sizeless_instance(e, comp, parent, out);
+                        }
+                        instance(scope, e, comp, out)
+                    }
                     None => {
                         if let Some(parent) = parent {
                             sizeless_stack(e, parent, out);
@@ -2385,14 +2390,63 @@ fn sizeless_stack(e: &ast::Element, parent: &ast::Element, out: &mut Vec<Diag>) 
     if e.name != "stack" || e.body.is_empty() {
         return;
     }
+    let props: Vec<&ast::Prop> = e.props.iter().collect();
+    if let Some((axis, why)) = unsized_in(&props, parent) {
+        out.push(
+            Diag::new(e.span, format!("this `stack` has no {axis}: it takes none from what is in it, and {why}"))
+                .about(format!("no {axis}"))
+                .note("a stack lays its children over its own box; give it a size, or use a `row` or `column`, which is sized by what is in it"),
+        );
+    }
+}
+
+/// Complain of an instance whose component is a `stack` at its top, with
+/// children, that neither the component nor the caller gives a length on an
+/// axis its `row` or `column` leaves to it: [`sizeless_stack`], across the
+/// boundary.
+///
+/// The top's own `pin`, `at` and the like are dropped where it is used, so
+/// they do not count; the caller's placement does. Only a component whose
+/// top is one element written outright is looked at, which is what the
+/// source says for certain.
+fn sizeless_instance(e: &ast::Element, comp: &Component<'_>, parent: &ast::Element, out: &mut Vec<Diag>) {
+    let Some(scene) = &comp.ast.scene else { return };
+    let mut tops = scene.body.iter().filter(|i| !matches!(i, Item::Let(..)));
+    let (Some(Item::Element(top)), None) = (tops.next(), tops.next()) else { return };
+    if top.name != "stack" || top.body.is_empty() {
+        return;
+    }
+    let positioned = ["pin", "pin_x", "at", "place_x", "place_y"];
+    let props: Vec<&ast::Prop> = top
+        .props
+        .iter()
+        .filter(|p| !positioned.contains(&p.name.as_str()))
+        .chain(e.props.iter().filter(|p| schema::places(&p.name)))
+        .collect();
+    if let Some((axis, why)) = unsized_in(&props, parent) {
+        out.push(
+            Diag::new(
+                e.span,
+                format!("`{}` has no {axis}: its top is a `stack`, which takes none from what is in it, and {why}", e.name),
+            )
+            .about(format!("no {axis}"))
+            .note("give it a size here, or give the component's top one, or make that a `row` or `column`, which is sized by what is in it"),
+        );
+    }
+}
+
+/// The axis a stack with `props`, in `parent`, has no length on, and why,
+/// if the source says so for certain: a stack in a box whose `align` is
+/// computed, or one positioned itself, is left alone.
+fn unsized_in(props: &[&ast::Prop], parent: &ast::Element) -> Option<(&'static str, String)> {
     let row = match parent.name.as_str() {
         "row" => true,
         "column" => false,
-        _ => return,
+        _ => return None,
     };
-    let says = |names: &[&str]| e.props.iter().any(|p| names.contains(&p.name.as_str()));
+    let says = |names: &[&str]| props.iter().any(|p| names.contains(&p.name.as_str()));
     if says(&["pin", "pin_x", "at"]) {
-        return;
+        return None;
     }
     let both = ["size", "aspect", "square"];
     let (main, cross) = if row { (["w", "min_w"], ["h", "min_h"]) } else { (["h", "min_h"], ["w", "min_w"]) };
@@ -2404,7 +2458,7 @@ fn sizeless_stack(e: &ast::Element, parent: &ast::Element, out: &mut Vec<Diag>) 
         _ => None,
     });
     let (word, cross_word) = if row { ("width", "height") } else { ("height", "width") };
-    let missing = if !sized(main) && !says(&["grow"]) {
+    if !sized(main) && !says(&["grow"]) {
         Some((word, format!("the `{}` around it gives it none unless it grows", parent.name)))
     } else if !sized(cross)
         && let Some(a) = aligned
@@ -2412,13 +2466,6 @@ fn sizeless_stack(e: &ast::Element, parent: &ast::Element, out: &mut Vec<Diag>) 
         Some((cross_word, format!("the `{}` around it, at `align = {a}`, does not stretch it", parent.name)))
     } else {
         None
-    };
-    if let Some((axis, why)) = missing {
-        out.push(
-            Diag::new(e.span, format!("this `stack` has no {axis}: it takes none from what is in it, and {why}"))
-                .about(format!("no {axis}"))
-                .note("a stack lays its children over its own box; give it a size, or use a `row` or `column`, which is sized by what is in it"),
-        );
     }
 }
 
@@ -2776,6 +2823,30 @@ mod tests {
         ] {
             assert!(found(&ok).is_empty(), "{ok}");
         }
+    }
+
+    /// The same, across a component's boundary: a component whose top is a
+    /// stack, used in a row with no size, is a box of no width wherever it
+    /// is used, and its own `pin` no longer fills anything.
+    #[test]
+    fn an_instance_whose_top_is_a_stack_nothing_sizes_is_said() {
+        let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+        let comp = dir.path().join("dot.fui");
+        let body = |top: &str| format!("scene {{ size = (10px, 10px)\n  stack {{ {top} text {{ content = \"x\" }} }} }}\n");
+        let doc = |placed: &str| {
+            format!("use \"{}\" as dot\nscene {{ size = (100px, 40px)\n  row {{ w = 100px; dot {{ {placed} }} }} }}\n", comp.display())
+        };
+        std::fs::write(&comp, body("pin = 0px;")).unwrap();
+        let out = said_once(&doc(""));
+        assert!(out.contains("`dot` has no width: its top is a `stack`"), "{out}");
+        // Sized by the caller, or grown, or placed: nothing to say.
+        for ok in ["w = 20px", "grow = 1", "size = (10px, 10px)", "at = (0px, 0px)"] {
+            let all = said(&doc(ok));
+            assert!(all.is_empty(), "{ok}: {}", all.join("\n"));
+        }
+        // Sized by itself: nothing either.
+        std::fs::write(&comp, body("size = (10px, 10px);")).unwrap();
+        assert!(said(&doc("")).is_empty());
     }
 
     /// An instance takes a `seed` as an element does, and the evaluator

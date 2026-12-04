@@ -12,8 +12,8 @@
 // it to `select`. `open` is 0 for a line with nothing under it, which has no
 // chevron, 1 for one closed and 2 for one open. A `selected` line is lit as
 // a switch is, and the others are the panel's colour, so a list of them is
-// drawn on `theme.bg_panel`. Its box is 160x16 unless the caller places it
-// otherwise.
+// drawn on `theme.bg_panel`. It is 16px tall and as wide as what it says,
+// unless its caller sizes it, `w = 100pct` in a list.
 
 use "style.fui" as style
 
@@ -39,44 +39,39 @@ let lift = { albedo = theme.bg_panel.albedo * 1.2, material = matte_plastic }
 scene {
   size = (160px, 16px)
 
-  stack {
+  // Indented by padding, so the line still lights from edge to edge.
+  row {
     id = hit; bind = model.select; value = index; role = button; label = label
-    size = (160px, 16px); radius = 2px
+    h = 16px; padding = (depth * indent, 0px, 2px, 0px); gap = 2px; align = center; radius = 2px
     finish = if selected { theme.accent * (0.55 / 6) } else { if hovered { lift } else { theme.bg_panel } }
     transition = style.press; animates = [finish]
 
+    // The chevron's room, kept on a line with nothing under it too, so
+    // names at one depth line up.
     row {
-      pin = (depth * indent, 0px, 2px, 0px); gap = 2px; align = center
+      size = (12px, 12px)
 
-      stack {
-        size = (12px, 12px)
+      if open .> 0 {
+        column {
+          id = chevron; bind = model.toggle; value = index; role = button
+          label = if open == 2 { "CLOSE" } else { "OPEN" }
+          grow = 1; align = center; justify = center; radius = 2px
+          finish = if hovered { lift } else { if selected { theme.accent * (0.55 / 6) } else { theme.bg_panel } }
 
-        if open .> 0 {
-          stack {
-            id = chevron; bind = model.toggle; value = index; role = button
-            label = if open == 2 { "CLOSE" } else { "OPEN" }
-            pin = 0px; radius = 2px
-            finish = if hovered { lift } else { if selected { theme.accent * (0.55 / 6) } else { theme.bg_panel } }
-
-            column {
-              pin = 0px; align = center; justify = center
-
-              icon {
-                name = if open == 2 { "chevron-down" } else { "chevron-right" }; size = 10px; weight = 2.5
-                finish = if selected { theme.text_on_lit } else { theme.text_label }
-              }
-            }
+          icon {
+            name = if open == 2 { "chevron-down" } else { "chevron-right" }; size = 10px; weight = 2.5
+            finish = if selected { theme.text_on_lit } else { theme.text_label }
           }
         }
       }
-      text {
-        content = label; size = style.text_size; weight = 600; lines = 1; shrink = 1
-        finish = if selected { theme.text_on_lit } else { theme.text_label }
-      }
-      text {
-        content = note; size = style.label_size; lines = 1; grow = 1; shrink = 1; min_w = 0px
-        finish = if selected { theme.text_on_lit } else { style.ink }; dim = 0.7
-      }
+    }
+    text {
+      content = label; size = style.text_size; weight = 600; lines = 1; shrink = 1
+      finish = if selected { theme.text_on_lit } else { theme.text_label }
+    }
+    text {
+      content = note; size = style.label_size; lines = 1; grow = 1; shrink = 1; min_w = 0px
+      finish = if selected { theme.text_on_lit } else { style.ink }; dim = 0.7
     }
   }
 }

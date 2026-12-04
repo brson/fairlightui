@@ -1240,14 +1240,14 @@ draws and announces.
 | `stacked_slider.fui` | `label = "LEVEL"`, `unit = ""`, `range = 0 .. 1` | `slot = 0.3` | name and readout on a line above the track, for a narrow column; 23px tall |
 | `sash.fui` | `label = "WIDTH"`, `travel = 300px`, `vertical = false` | `slot = 0.5` | a panel's edge: the slot rises to the right over `travel` of drag, or up when `vertical`, with the resize cursor; a hairline lit while under the pointer or held; give it `w` and `h` |
 | `scrollbar.fui` | `label = "SCROLL"`, `shown = 0.25`, `track = 200px`, `wheel = 0.05` | `slot = 1` | 6x200; a groove and a thumb `shown` of its length, at the top with the slot at 1; dragged against `track`, and nothing drawn when everything is in view |
-| `tree_row.fui` | `index = 0`, `depth = 0`, `open = 0`, `label = "stack"`, `note = ""`, `selected = false`, `indent = 8px` | `select = -1`, `toggle = -1` | 160x16; a tree's line, indented, with a chevron writing `index` to `toggle` when `open` is 1 or 2, the rest writing it to `select`; drawn on `theme.bg_panel` |
+| `tree_row.fui` | `index = 0`, `depth = 0`, `open = 0`, `label = "stack"`, `note = ""`, `selected = false`, `indent = 8px` | `select = -1`, `toggle = -1` | 16px tall and as wide as what it says unless sized; a tree's line, indented, with a chevron writing `index` to `toggle` when `open` is 1 or 2, the rest writing it to `select`; drawn on `theme.bg_panel` |
 | `field_row.fui` | `name = "name"`, `value = ""`, `note = ""`, `heading = false`, `split = 0.38` | none | 200x14; a name and what it is, elided, with a quieter `note`; or a `heading` over a rule |
 | `response_slider.fui` | none | `slot = 0.5` | a FAST-to-SLOW track with five detents, `dot[0]` to `dot[4]`; 40px tall |
 | `meter.fui` | `accent = theme.accent`, `level = 0.6`, `top_down = false`, `width = 24px` | none | a sunk track lit `level` of the way up, or down if `top_down`; as tall as its caller makes it |
 | `stereo_meter.fui` | `label = "IN"`, `accent = theme.accent`, `left = 0.6`, `right = 0.5`, `top_down = false`, `marks = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]` | none | two meters with each mark centred `at` of the way down between them, the label below |
-| `panel.fui` | `inset = false`, `clip = false` | none | a raised plate in `theme.bg_panel`, or a recess when `inset`, with the caller's body over it; no size of its own |
+| `panel.fui` | `inset = false`, `clip = false`, `pad = 0px` | none | a raised plate in `theme.bg_panel`, or a recess when `inset`, with the caller's body down it in a column, `pad` in from its edges; as big as that unless sized; a body meant to be clipped short pins itself |
 | `heading.fui` | `content = "HEADING"`, `type_size = 9px`, `tracking = 1px`, `finish = theme.text_label` | none | a bold line centred across its width |
-| `cell.fui` | `caption = "CELL"`, `across = false`, `pad = 8px`, `gap = 6px`, `align = stretch`, `justify = start` | none | a caption over an inset panel whose contents run down a column or, `across`, a row; no width of its own |
+| `cell.fui` | `caption = "CELL"`, `across = false`, `pad = 8px`, `gap = 6px`, `align = stretch`, `justify = start` | none | a caption over an inset panel whose contents run down a column or, `across`, a row; as big as what it holds unless sized |
 | `bar.fui` | `gap = 5px`, `align = center` | none | a raised row padded 5px: a tab row, a toolbar; as tall as what it holds |
 
 And one set of definitions, `style.fui`, which the controls read and a

@@ -64,10 +64,10 @@ scene {
       }
     }
 
-    stack {
-      h = 10px
-      text { content = "FAST"; at = (0px, 0px); size = 6px; weight = 700 }
-      text { content = "SLOW"; at = (0px, 0px); place_x = 1; size = 6px; weight = 700 }
+    row {
+      h = 10px; justify = space_between; align = start
+      text { content = "FAST"; size = 6px; weight = 700 }
+      text { content = "SLOW"; size = 6px; weight = 700 }
     }
   }
 }

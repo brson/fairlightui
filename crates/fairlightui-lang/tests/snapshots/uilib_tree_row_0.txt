@@ -1,5 +1,5 @@
 viewport 200.00x16.00
-rect (0.00, 0.00) 160.00x16.00 #3f3f3f mat=1 r=2.00 #id spring(0.12s,0.00)[finish]
+rect (0.00, 0.00) 200.00x16.00 #3f3f3f mat=1 r=2.00 #id spring(0.12s,0.00)[finish]
 text (30.00, 3.20) 20.00x9.60 "stack" size=8.00 w=600 #9898a8 spring(0.12s,0.00)[finish]
-text (52.00, 3.80) 106.00x8.40 "#knob" size=7.00 w=400 #9898a8 dim=0.70 spring(0.12s,0.00)[finish]
-Rect { x: 0.0, y: 0.0, w: 160.0, h: 16.0 } Some(Id(5278320301965514703)) Button Some("stack") None Actions(1) Control { travel: None, wheel: 0.0, stroke: false }
+text (52.00, 3.80) 146.00x8.40 "#knob" size=7.00 w=400 #9898a8 dim=0.70 spring(0.12s,0.00)[finish]
+Rect { x: 0.0, y: 0.0, w: 200.0, h: 16.0 } Some(Id(5278320301965514703)) Button Some("stack") None Actions(1) Control { travel: None, wheel: 0.0, stroke: false }
