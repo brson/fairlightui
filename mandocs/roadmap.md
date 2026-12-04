@@ -9,6 +9,8 @@
 - prelude
 - uilib
 - slidedeck/streaming overlay
+- kani
+- lean
 
 
 ## Punted
