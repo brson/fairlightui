@@ -237,18 +237,14 @@ impl Ty {
     }
 
     /// The type both of these are, or `Unknown` where they disagree.
-    fn join(self, other: Ty) -> Ty {
+    pub(crate) fn join(self, other: Ty) -> Ty {
         match (self, other) {
             (a, b) if a == b => a,
             // Two numbers of different units are still a number, and which
             // unit is then nobody's business but the position's.
             (Ty::Num(_), Ty::Num(_)) => Ty::Num(UnitOf::Unknown),
             (a, b) if a.is_text() && b.is_text() && (a == Ty::Str || b == Ty::Str) => Ty::Str,
-            (Ty::List(a), Ty::List(b)) => match (*a, *b) {
-                // An empty list is a list of anything.
-                (Ty::Unknown, t) | (t, Ty::Unknown) => Ty::List(Box::new(t)),
-                (a, b) => Ty::List(Box::new(a.join(b))),
-            },
+            (Ty::List(a), Ty::List(b)) => Ty::List(Box::new(a.join(*b))),
             // Records of the same fields are a record of each field's join.
             (Ty::Record(a), Ty::Record(b))
                 if a.len() == b.len() && a.iter().all(|(k, _)| b.iter().any(|(j, _)| j == k)) =>
@@ -1741,6 +1737,7 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
             .all(|(k, t)| fs.iter().find(|(j, _)| j == k).is_some_and(|(_, x)| conforms(x, t))),
         (Value::Name(n), Ty::Ident(m)) => **n == **m,
         (Value::Name(_), Ty::Word) => true,
+        (Value::Indexed(..), Ty::Indexed) => true,
         (Value::Call(f, _), Ty::Tagged(g, _)) => **f == **g,
         _ => false,
     }

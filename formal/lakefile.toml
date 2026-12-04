@@ -1,0 +1,14 @@
+name = "fairlight-formal"
+defaultTargets = ["Fairlight", "AxiomCheck", "fairlight-oracle"]
+
+[[lean_lib]]
+name = "Fairlight"
+
+# Fails the build if a declaration of the model rests on an axiom other than
+# Lean's three standard ones.
+[[lean_lib]]
+name = "AxiomCheck"
+
+[[lean_exe]]
+name = "fairlight-oracle"
+root = "Oracle"

@@ -435,7 +435,7 @@ impl Props {
     /// The check pass in `check.rs` is the other half of the same idea, keyed
     /// by the same enum: this decides whether a *value* satisfies a want, and
     /// that decides whether a *type* does.
-    fn read(&self, want: Want, name: Prop) -> Result<Option<Read>, Diag> {
+    pub(crate) fn read(&self, want: Want, name: Prop) -> Result<Option<Read>, Diag> {
         Ok(Some(match want {
             Want::Ratio => match self.bare_number(name)? {
                 Some(v) => Read::Ratio(v),
@@ -793,7 +793,9 @@ impl Props {
             // `window.inset`, or anything shaped like it.
             Value::Record(fields) => {
                 let names = ["left", "top", "right", "bottom"];
-                if fields.len() != 4 || !fields.iter().all(|(k, _)| names.contains(&k.as_str())) {
+                // Each of the four, rather than four that are each one of
+                // them: a record that names one twice is not edges.
+                if fields.len() != 4 || !names.iter().all(|n| fields.iter().any(|(k, _)| k == n)) {
                     return Err(self.wrong(e, crate::check::EDGES_RECORD));
                 }
                 let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| px(v)).expect("checked above");

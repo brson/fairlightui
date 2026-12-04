@@ -5,6 +5,7 @@ done about it. An entry stays once it is fixed, as the record of why the
 rule is what it is.
 
 - [A component's root positioned its instances](#a-components-root-positioned-its-instances) -- fixed
+- [The check pass and the evaluator disagreed about types](#the-check-pass-and-the-evaluator-disagreed-about-types) -- fixed
 
 ## A component's root positioned its instances
 
@@ -113,3 +114,69 @@ draws exactly as before.
   the preview, say, but sized by its callers -- has no way to say so but
   this rule. If that grows, a `preview` block, or props for the preview,
   would say it explicitly.
+
+## The check pass and the evaluator disagreed about types
+
+**Status:** fixed. Each is now a law the [formal model](formal.md) proves,
+or a case its differential tests hold the Rust to.
+
+### What happened
+
+Writing the Lean model of the check pass's types turned up three ways a
+value the language itself made could crash the evaluator.
+
+- **An indexed name was of no type.** `check::conforms`, which the
+  evaluator holds a slot write to, had no case for an indexed name against
+  `Ty::Indexed`. A slot that started as `cell[0]` is typed `Ty::Indexed`, so
+  every write to it was refused, its own value included:
+
+  ```text
+  `sel` holds `some id[i]`, and this is `some id[i]`
+  ```
+
+  In a strict load that is a panic.
+- **A mixed list was taken for an empty one.** `Ty::join` gave the join of
+  `[?]` and `[τ]` as `[τ]`, on the reasoning that `[?]` is what an empty list
+  synthesizes to and an empty list is a list of anything. A list whose
+  elements are of different types is `[?]` too, and it is not a list of
+  anything. So `[[1px, "a"], [2px]]` was typed `[[px]]`, and a host writing
+  back the slot's own value panicked, with the message
+  `` `xs` holds `[[px]]`, and this is `[[px]]` ``.
+- **A record naming an edge twice reached an `expect`.** The reader of
+  `padding` and the other edges checked that a record had four fields, each
+  named for an edge, and then took each edge's field with
+  `.expect("checked above")`. `{ left = 1px, left = 2px, top = 1px, right =
+  1px }` passes the check and names no `bottom`. A strict load refuses it at
+  the check pass, but the default, lenient load reads it, and the frame
+  panicked.
+
+### Why
+
+Each is a place where two halves of one judgment were written separately.
+`Ty::of` and `conforms` are the type of a value and the values of a type,
+and nothing said that a value is of its own type. `join`'s rule for lists
+was written for one way of getting `[?]` and not the other. The edge reader
+checked one thing and relied on another, the two agreeing only while a
+record's names are distinct, which nothing promised.
+
+None was caught by the tests because each needs a value that is unusual in
+a document: an indexed name in a slot, a list of lists one of which is
+mixed, a record with a name twice.
+
+### What was done
+
+- `conforms` takes an indexed name as `Ty::Indexed`.
+- `Ty::join` joins two lists' element types, `?` included: the join of `[?]`
+  and `[τ]` is `[?]`. That costs `if c { [] } else { [1px] }` its element
+  type, which no checked-in document or test relied on.
+- The edge reader checks that each of the four is named, which is what
+  `check::is_edges` asks.
+
+Each has a regression test in `tests/documents.rs`. The model proves
+`conforms_of`, that every value whose records name their fields once is of
+its own type, and `conforms_join_left` and `conforms_join_right`; neither
+proof goes through with the old Rust transcribed. The law tests in
+`crates/fairlightui-formal-tests` check the same laws against the Rust in
+`just test`, and the differential tests hold the readers to the model's
+`accepts`.
+

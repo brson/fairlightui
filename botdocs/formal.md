@@ -1,0 +1,225 @@
+# The Formal Model
+
+How the check pass is modelled in Lean, what is proved of the model, and how
+the model is held to the Rust. Explanation and how-to; written December 2026,
+when the first part went in: the check pass's types and what a property
+accepts. The layout follows datalove's formal model, which does the same for
+its type checker.
+
+## Contents
+
+- [The problem](#the-problem)
+- [The shape of the answer](#the-shape-of-the-answer)
+- [What is modelled](#what-is-modelled)
+- [What is proved](#what-is-proved)
+- [What it found](#what-it-found)
+- [Running it](#running-it)
+- [Keeping it true](#keeping-it-true)
+- [What is not covered](#what-is-not-covered)
+
+## The problem
+
+[The core calculus](fairlightui-calculus.md) states what the check pass
+promises. Its T2 is the promise the check pass is built around: what it says
+is never wrong, since the first false positive on a document that draws
+correctly is the end of anyone reading its output. Until this model, T2 was
+tested only negatively, by the checked-in documents loading with nothing
+said. A rule that refused a type some of whose values read, or a type all of
+whose values read, would show up as a warning on a document that works.
+
+The check pass and the evaluator also share a judgment: `conforms`, which
+says whether a value is of a type, is what the evaluator holds a host's and
+a controller's slot writes to, against a type the check pass worked out. A
+type the pass gives a value that the value does not conform to is a panic
+in a strict load and a mistake said in an editing one.
+
+## The shape of the answer
+
+Three pieces, each covering what the others cannot:
+
+1. **A model in Lean 4** (`formal/`) of the check pass's types and of what
+   a property accepts, transcribed from the Rust case for case, so that what
+   it computes is what the Rust computes.
+2. **Proofs about the model** (`formal/Fairlight/Proofs/`), which say a
+   property holds for every type and every value, not only the ones a test
+   tried.
+3. **Differential tests** (`crates/fairlightui-formal-tests`), which run the
+   model as an oracle and the Rust side by side on generated types, values
+   and wants, and compare every answer. They are what make the proofs say
+   something about the Rust: a proof is about the transcription, and the
+   tests say the transcription is faithful.
+
+Beside them, the **law tests** check the laws the model proves directly
+against the Rust, with no Lean needed, so that they run in `just test`. A
+law the Rust breaks is one the model cannot prove, and the law test finds it
+faster than a failed proof says why.
+
+The Rust is not translated into Lean mechanically; a hand transcription,
+checked by testing, follows refactors without ceremony. The build fails on
+any warning, and a `sorry` is one, so a proof left unfinished cannot pass
+for a finished one. `formal/AxiomCheck.lean` collects the axioms of every
+theorem and definition in a `Fairlight` module and fails on any but Lean's
+three standard ones, `propext`, `Classical.choice` and `Quot.sound`: no
+`native_decide`, no stray `sorryAx`, no `axiom` of the model's own.
+
+## What is modelled
+
+Each Lean definition names the Rust it transcribes.
+
+| Lean | Rust | File |
+|------|------|------|
+| `Unit`, `Unit.sameQuantity` | `unit::Unit`, `Unit::same_quantity` | `Fairlight/Ty.lean` |
+| `Ty`, `UnitOf` | `check::Ty`, `check::UnitOf` | `Fairlight/Ty.lean` |
+| `Value` | `value::Value` | `Fairlight/Ty.lean` |
+| `Ty.isText`, `Ty.members`, `Ty.widened` | `Ty::is_text`, `Ty::members`, `Ty::widened` | `Fairlight/Ty.lean` |
+| `Ty.join` | `Ty::join` | `Fairlight/Ty.lean` |
+| `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
+| `conforms` | `check::conforms` | `Fairlight/Ty.lean` |
+| `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
+| `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
+| `accepts` | `Props::read`, whether it is `Ok` | `Fairlight/Want.lean` |
+
+A `Value` keeps only what a modelled rule reads: a number's unit and not its
+magnitude, a string's text, a list's and a record's contents, a name. Every
+rule modelled answers the same of any magnitude, colour or finish.
+
+The wants modelled are those `Props::read` reads by the value alone:
+`Ratio`, `Length`, `Dim`, `Angle`, `Duration`, `Str`, `Bool`, `List`,
+`Ident`, `OneOf`, `Pair`, `Edges` and `Corners`. The rest -- a finish, a
+material, a profile, a motion, a carve, an outline -- are read through
+accessors that need the material table, the theme or the properties beside
+them.
+
+`Ty`'s lists are their own inductives, `Tys` and `Fields`, mutual with
+`Ty`, so that `DecidableEq` derives for it (the deriving handler does not
+take a nested inductive) and the rules over types are structural recursion.
+`Value` is compared by nothing modelled, so it keeps Lean's `List`.
+
+## What is proved
+
+Under `formal/Fairlight/Proofs/`.
+
+**No false alarms** (`no_false_alarm`, `Proofs/NoFalseAlarm.lean`). Where
+`satisfies` refuses a type for a want, some value of the type is one the
+reader refuses there:
+
+```
+t.wf → satisfies w t = false → ∃ v, conforms v t ∧ accepts w v = false
+```
+
+In the calculus's terms, `τ ⋫ ω` implies `⟦τ⟧ ⊄ ⟦ω⟧`: the check pass
+refuses no definite rule. This is T2 at one property. Whatever expression
+is in the property's position, if it can make that value, the frame that
+reads it is refused there; whether some run does make it is the rest of T2,
+which needs the expression language modelled (see below).
+
+It is *some* value, not *every* value, and that is the check pass's own
+choice: a union is refused if any member is, so `if c { "a" } else { b }`
+where a string is wanted is refused although its first branch reads; and a
+record type names the fields its values have at least, so a value may be
+edges where its type is not. A well-formed type (`Ty.wf`) has a member in
+every union and names each of a record's fields once, which is every type
+the check pass builds.
+
+The proof gives each refused type a witness: the type's plainest value
+(`Ty.sample`), or for a list held to a pair, edges or corners, a list of
+the witness for its element at a length the reader takes.
+
+**Laws of the types** (`Proofs/Laws.lean`):
+
+- an unknown is silence: `satisfies w .unknown = true` (`satisfies_unknown`);
+- widening keeps every value: `conforms v t → conforms v t.widened`
+  (`conforms_widened`);
+- a join has every value of either side (`conforms_join_left`,
+  `conforms_join_right`), so it is an upper bound;
+- every value is of its own type, `conforms v (Ty.of v)` (`conforms_of`),
+  given each record in it names its fields once (`Value.WF`). This is what
+  lets a host write back the value of a slot whose type is the one it
+  started as.
+
+## What it found
+
+Writing the model turned up three crashes in the Rust, each now fixed with
+a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
+
+- `conforms` had no case for an indexed name, so a slot that started as
+  `cell[0]` refused every write, its own value included: a panic in a
+  strict load. Found stating `conforms_of`.
+- `Ty::join` took a list of unknown elements for an empty list and gave the
+  join the other side's element type. A list of mixed elements is a list of
+  unknown elements too, so `[[1px, "a"], [2px]]` was typed `[[px]]`, which
+  the value does not conform to: the same panic. Found the same way. The join
+  now gives `[?]` there, which loses a little precision for
+  `if c { [] } else { [1px] }`, and no test relied on it.
+- `Props::read` for `Edges` checked that a record had four fields each named
+  for an edge, and then assumed each edge was named: a record naming one
+  twice reached an `.expect`. In the default, lenient load that is a panic
+  from a document, against T3. Found by the differential tests once the
+  generator named a field twice.
+
+The tests also caught a transcription mistake in the model's own `join`
+(the record rule's key check, reversed), which held only while every
+record's names were distinct; the generator now names a field twice now and
+then, and makes types near a given one, since two types at random seldom
+reach `join`'s rules for two alike.
+
+## Running it
+
+Lean comes through elan; `formal/lean-toolchain` pins the version, which
+elan fetches on first use.
+
+```text
+just formal-build              # check the proofs, build the oracle
+just test-formal               # and hold the Rust to it, 200 seeds
+just test-formal 1000 5000     # 5000 seeds from 1000
+```
+
+`test-formal` asks 600 questions a seed, of six kinds: `satisfies`,
+`accepts`, `conforms`, `join`, `widened` and `of`. A thousand seeds take
+about ten seconds. The law tests run in `just test`:
+
+```text
+cargo test -p fairlightui-formal-tests --test law_tests
+```
+
+The oracle can be asked by hand, one JSON query a line, as
+`formal/Oracle.lean` documents:
+
+```text
+echo '{"satisfies": ["length", {"num": "pct"}]}' > /tmp/q.jsonl
+formal/.lake/build/bin/fairlight-oracle /tmp/q.jsonl
+```
+
+## Keeping it true
+
+A change to `check::Ty`, `Ty::join`, `Ty::widened`, `Ty::of`, `conforms`,
+`satisfies` for a modelled want, or a reader in `props.rs` for one, changes
+the model too:
+
+1. Change the Lean, in the file the table above names.
+2. `just formal-build`. A proof that breaks says which law the change
+   broke; decide whether the law or the change is wrong.
+3. `just test-formal`. A disagreement says where the transcription and the
+   Rust differ.
+4. A new constructor in `Ty` or `Value` goes in `Fairlight/Json.lean`,
+   `crates/fairlightui-formal-tests/src/lib.rs`'s encoding, and its
+   generators.
+
+The Rust side reaches what is private through `fairlightui_lang::formal`,
+behind the `formal` feature, which only the test crate turns on.
+
+## What is not covered
+
+- **The other wants.** A finish, a material, a profile, a motion, a carve
+  and an outline are read with the material table and the theme; modelling
+  them needs a model of those.
+- **`synth` and `check` over expressions.** The model takes a type as given;
+  that the check pass gives an expression the type it does, and that
+  evaluating the expression gives a value of it, is the other half of T2 and
+  the first step of T1. The expression language is small (thirteen kinds of
+  expression), but its evaluator lives in `env.rs` with the building of the
+  element tree.
+- **The element-level checks**: an unsized `stack`, a slot written by its
+  input's controller and the like. They are rules of thumb rather than
+  rules of a type system.
+- **Diagnostics' words.** The model says whether, not what.

@@ -8,6 +8,20 @@ default:
 test:
     cargo test --all
 
+# Build the Lean model of the check pass in formal/, which checks its proofs,
+# and the oracle the Rust is tested against. Any warning fails it, a `sorry`
+# among them, as does a declaration resting on an axiom beyond Lean's three
+# (formal/AxiomCheck.lean). Needs Lean through elan; see botdocs/formal.md.
+formal-build:
+    cd formal && lake build --wfail
+
+# The check pass's types and the readers' rules held to the Lean model's
+# oracle, over COUNT seeds from SEED. Not in `just test`, which has no Lean;
+# the laws the model proves are in `law_tests`, which `just test` runs.
+test-formal SEED='0' COUNT='200':
+    just formal-build
+    FORMAL_ORACLE_TEST=1 FORMAL_ORACLE_SEED={{SEED}} FORMAL_ORACLE_COUNT={{COUNT}} cargo test -p fairlightui-formal-tests --test oracle_tests -- --nocapture
+
 # The emacs mode, against the checked-in documents. Not part of `just test`
 # because it wants an emacs, which the Rust toolchain does not.
 test-mode:

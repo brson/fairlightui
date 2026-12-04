@@ -1,0 +1,318 @@
+//! Differential tests of the check pass against the Lean model in `formal/`.
+//!
+//! The model transcribes the check pass's types and the readers' rules and
+//! proves things about them; these tests are what tie the transcription to
+//! the code. They generate types, values and wants, ask the Rust and the
+//! model's oracle the same questions, and compare the answers. See
+//! `botdocs/formal.md`.
+
+use rmx::prelude::*;
+use rmx::rand_pcg::Pcg64;
+use rmx::serde_json::{self, Value as Json, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fairlightui_core::color::Color;
+use fairlightui_core::finish::Finish;
+use fairlightui_core::material::MaterialId;
+use fairlightui_lang::check::{Ty, UnitOf};
+use fairlightui_lang::schema::Want;
+use fairlightui_lang::unit::Unit;
+use fairlightui_lang::value::Value;
+
+/// The oracle executable `lake build` makes in `formal/`.
+pub fn oracle_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/.lake/build/bin/fairlight-oracle")
+}
+
+/// Ask the oracle each query, and return its answers in order.
+pub fn ask_oracle(queries: &[Json]) -> Vec<Json> {
+    let oracle = oracle_path();
+    assert!(
+        oracle.exists(),
+        "no oracle at {}; run `just formal-build` (needs Lean, see botdocs/formal.md)",
+        oracle.display(),
+    );
+    let dir = rmx::tempfile::tempdir().X();
+    let path = dir.path().join("queries.jsonl");
+    let text: String = queries.iter().map(|q| fmt!("{q}\n")).collect();
+    std::fs::write(&path, text).X();
+    let output = std::process::Command::new(&oracle).arg(&path).output().X();
+    assert!(output.status.success(), "the oracle failed: {}", String::from_utf8_lossy(&output.stderr));
+    let answers: Vec<Json> =
+        String::from_utf8(output.stdout).X().lines().map(|line| serde_json::from_str(line).X()).collect();
+    assert_eq!(answers.len(), queries.len(), "the oracle answered a different number of queries");
+    answers
+}
+
+/// The seeds a suite runs: `COUNT` of them from `SEED`, each read from the
+/// environment as `{prefix}_SEED` and `{prefix}_COUNT`.
+pub fn env_seeds(prefix: &str, seed: u64, count: u64) -> std::ops::Range<u64> {
+    let read = |name: &str, default: u64| match std::env::var(fmt!("{prefix}_{name}")) {
+        Ok(s) => s.parse().unwrap_or_else(|_| panic!("{prefix}_{name} is a number, not `{s}`")),
+        Err(_) => default,
+    };
+    let seed = read("SEED", seed);
+    seed..seed + read("COUNT", count)
+}
+
+// -- the encoding, as `formal/Fairlight/Json.lean` reads it ---------------------
+
+pub fn unit_to_json(u: Unit) -> Json {
+    json!(match u {
+        Unit::None => "none",
+        other => other.as_str(),
+    })
+}
+
+pub fn ty_to_json(t: &Ty) -> Json {
+    match t {
+        Ty::Num(UnitOf::Known(u)) => json!({ "num": unit_to_json(*u) }),
+        Ty::Num(UnitOf::Unknown) => json!({ "num": null }),
+        Ty::Str => json!("str"),
+        Ty::Bool => json!("bool"),
+        Ty::Colour => json!("colour"),
+        Ty::Finish => json!("finish"),
+        Ty::Range => json!("range"),
+        Ty::Word => json!("word"),
+        Ty::Indexed => json!("indexed"),
+        Ty::Material => json!("material"),
+        Ty::Unknown => json!("unknown"),
+        Ty::List(t) => json!({ "list": ty_to_json(t) }),
+        Ty::Record(fs) => json!({ "record": fs.iter().map(|(k, t)| json!([k, ty_to_json(t)])).collect::<Vec<_>>() }),
+        Ty::Ident(n) => json!({ "ident": n }),
+        Ty::Tagged(n, args) => json!({ "tagged": [n, args.iter().map(ty_to_json).collect::<Vec<_>>()] }),
+        Ty::Lit(text) => json!({ "lit": text }),
+        Ty::Either(ts) => json!({ "either": ts.iter().map(ty_to_json).collect::<Vec<_>>() }),
+    }
+}
+
+pub fn value_to_json(v: &Value) -> Json {
+    match v {
+        Value::Num(_, u) => json!({ "num": unit_to_json(*u) }),
+        Value::Str(s) => json!({ "str": s.as_str() }),
+        Value::Bool(_) => json!("bool"),
+        Value::Colour(..) => json!("colour"),
+        Value::Finish(..) => json!("finish"),
+        Value::Material(_) => json!("material"),
+        Value::Range(..) => json!("range"),
+        Value::List(xs) => json!({ "list": xs.iter().map(value_to_json).collect::<Vec<_>>() }),
+        Value::Record(fs) => json!({ "record": fs.iter().map(|(k, x)| json!([k, value_to_json(x)])).collect::<Vec<_>>() }),
+        Value::Name(n) => json!({ "name": &**n }),
+        Value::Indexed(n, _) => json!({ "indexed": &**n }),
+        Value::Call(n, args) => json!({ "call": [&**n, args.iter().map(value_to_json).collect::<Vec<_>>()] }),
+        Value::Nil => json!("nil"),
+    }
+}
+
+pub fn want_to_json(w: Want) -> Json {
+    match w {
+        Want::Ratio => json!("ratio"),
+        Want::Length => json!("length"),
+        Want::Dim => json!("dim"),
+        Want::Angle => json!("angle"),
+        Want::Duration => json!("duration"),
+        Want::Str => json!("str"),
+        Want::Bool => json!("bool"),
+        Want::List => json!("list"),
+        Want::Ident => json!("ident"),
+        Want::Pair => json!("pair"),
+        Want::Edges => json!("edges"),
+        Want::Corners => json!("corners"),
+        Want::OneOf(names) => json!({ "oneOf": names }),
+        other => panic!("{other:?} is not a want the model has"),
+    }
+}
+
+// -- generation ----------------------------------------------------------------
+
+/// The names and texts generated: a few of every kind a rule tells apart.
+pub const NAMES: &[&str] = &["a", "b", "auto", "none", "self", "left", "top", "right", "bottom"];
+
+/// The settings a generated `OneOf` has.
+pub const SETTINGS: &[&[&str]] = &[&[], &["a"], &["a", "b"], &["auto", "none"], &["left", "top", "self"]];
+
+/// A record's field names, which the four edges are among.
+pub const KEYS: &[&str] = &["left", "top", "right", "bottom", "a", "b"];
+
+pub const UNITS: &[Unit] = &[Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Rad, Unit::Ms, Unit::S];
+
+/// The wants the model has.
+pub fn wants() -> Vec<Want> {
+    let mut all = vec![
+        Want::Ratio,
+        Want::Length,
+        Want::Dim,
+        Want::Angle,
+        Want::Duration,
+        Want::Str,
+        Want::Bool,
+        Want::List,
+        Want::Ident,
+        Want::Pair,
+        Want::Edges,
+        Want::Corners,
+    ];
+    all.extend(SETTINGS.iter().map(|s| Want::OneOf(s)));
+    all
+}
+
+pub struct Gen {
+    pub rng: Pcg64,
+}
+
+impl Gen {
+    pub fn new(seed: u64) -> Self {
+        Gen { rng: Pcg64::seed_from_u64(seed) }
+    }
+
+    fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
+        xs[self.rng.random_range(0..xs.len())]
+    }
+
+    fn name(&mut self) -> String {
+        self.pick(NAMES).to_string()
+    }
+
+    /// Field names, often the four edges, and now and then one twice.
+    fn keys(&mut self) -> Vec<&'static str> {
+        if self.rng.random_range(0..3) == 0 {
+            let mut edges = KEYS[..4].to_vec();
+            if self.rng.random_range(0..2) == 0 {
+                edges[3] = "a";
+            }
+            return edges;
+        }
+        let n = self.rng.random_range(0..=KEYS.len());
+        let mut keys = KEYS.to_vec();
+        for i in 0..keys.len() {
+            let j = self.rng.random_range(i..keys.len());
+            keys.swap(i, j);
+        }
+        keys.truncate(n);
+        // Now and then a name twice, which no rule may assume away.
+        if !keys.is_empty() && self.rng.random_range(0..5) == 0 {
+            let again = self.pick(&keys);
+            keys.push(again);
+        }
+        keys
+    }
+
+    /// A type. A union's members are never none and never unions, as the
+    /// check pass makes them.
+    pub fn ty(&mut self, depth: u32) -> Ty {
+        let leaf = depth == 0;
+        match self.rng.random_range(0..if leaf { 13 } else { 17 }) {
+            0 => Ty::Num(UnitOf::Known(self.pick(UNITS))),
+            1 => Ty::Num(UnitOf::Unknown),
+            2 => Ty::Str,
+            3 => Ty::Bool,
+            4 => Ty::Colour,
+            5 => Ty::Finish,
+            6 => Ty::Range,
+            7 => Ty::Ident(self.name()),
+            8 => Ty::Word,
+            9 => Ty::Indexed,
+            10 => Ty::Material,
+            11 => Ty::Lit(self.name()),
+            12 => Ty::Unknown,
+            13 => Ty::List(Box::new(self.ty(depth - 1))),
+            14 => Ty::Record(self.keys().into_iter().map(|k| (k.to_string(), self.ty(depth - 1))).collect()),
+            15 => {
+                let n = self.rng.random_range(0..=2);
+                Ty::Tagged(self.name(), (0..n).map(|_| self.ty(depth - 1)).collect())
+            }
+            _ => {
+                let n = self.rng.random_range(1..=3);
+                let mut ts = Vec::new();
+                while ts.len() < n {
+                    match self.ty(depth - 1) {
+                        Ty::Either(more) => ts.extend(more),
+                        t => ts.push(t),
+                    }
+                }
+                Ty::Either(ts)
+            }
+        }
+    }
+
+    /// A type like `t`: of its shape, with what is inside it changed now and
+    /// then, and a record's field name now and then swapped for another or
+    /// for one of its others. Where `join` has rules for two alike, two at
+    /// random rarely reach them.
+    pub fn near(&mut self, t: &Ty, depth: u32) -> Ty {
+        match t {
+            Ty::List(e) => Ty::List(Box::new(self.near(e, depth.saturating_sub(1)))),
+            Ty::Record(fs) => {
+                let mut fs: Vec<(String, Ty)> =
+                    fs.iter().map(|(k, t)| (k.clone(), self.near(t, depth.saturating_sub(1)))).collect();
+                if !fs.is_empty() && self.rng.random_range(0..2) == 0 {
+                    let i = self.rng.random_range(0..fs.len());
+                    let j = self.rng.random_range(0..fs.len());
+                    fs[i].0 = if self.rng.random_range(0..2) == 0 { fs[j].0.clone() } else { self.pick(KEYS).to_string() };
+                }
+                for i in 0..fs.len() {
+                    let j = self.rng.random_range(i..fs.len());
+                    fs.swap(i, j);
+                }
+                Ty::Record(fs)
+            }
+            t if self.rng.random_range(0..2) == 0 => t.clone(),
+            _ => self.ty(depth),
+        }
+    }
+
+    /// A value.
+    pub fn value(&mut self, depth: u32) -> Value {
+        let leaf = depth == 0;
+        match self.rng.random_range(0..if leaf { 10 } else { 13 }) {
+            0 => Value::Num(1.0, self.pick(UNITS)),
+            1 => Value::Str(self.name().into()),
+            2 => Value::Bool(true),
+            3 => Value::Colour(Color::BLACK, None),
+            4 => Value::Finish(Finish::default(), None),
+            5 => Value::Material(MaterialId(0)),
+            6 => Value::Range(0.0, 1.0),
+            7 => Value::Name(self.name().into()),
+            8 => Value::Indexed(self.name().into(), 0),
+            9 => Value::Nil,
+            10 => {
+                let n = self.rng.random_range(0..=4);
+                Value::List((0..n).map(|_| self.value(depth - 1)).collect::<Vec<_>>().into())
+            }
+            11 => Value::Record(
+                self.keys().into_iter().map(|k| (k.to_string(), self.value(depth - 1))).collect::<Vec<_>>().into(),
+            ),
+            _ => {
+                let n = self.rng.random_range(0..=2);
+                Value::Call(self.name().into(), (0..n).map(|_| self.value(depth - 1)).collect::<Vec<_>>().into())
+            }
+        }
+    }
+
+    /// A value of `t` where one is easy to make, else any: so that a type and
+    /// a value asked about together often conform.
+    pub fn value_of(&mut self, t: &Ty, depth: u32) -> Value {
+        if self.rng.random_range(0..4) == 0 {
+            return self.value(depth);
+        }
+        match t {
+            Ty::Num(UnitOf::Known(u)) => Value::Num(1.0, *u),
+            Ty::Lit(text) => Value::Str(text.clone().into()),
+            Ty::Ident(n) => Value::Name(n.as_str().into()),
+            Ty::Tagged(n, _) => Value::Call(n.as_str().into(), Arc::from([])),
+            Ty::List(t) => {
+                let n = self.rng.random_range(0..=4);
+                Value::List((0..n).map(|_| self.value_of(t, depth.saturating_sub(1))).collect::<Vec<_>>().into())
+            }
+            Ty::Record(fs) => Value::Record(
+                fs.iter().map(|(k, t)| (k.clone(), self.value_of(t, depth.saturating_sub(1)))).collect::<Vec<_>>().into(),
+            ),
+            Ty::Either(ts) => {
+                let t = ts[self.rng.random_range(0..ts.len())].clone();
+                self.value_of(&t, depth)
+            }
+            _ => self.value(depth),
+        }
+    }
+}

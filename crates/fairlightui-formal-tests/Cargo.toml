@@ -1,0 +1,13 @@
+[package]
+name = "fairlightui-formal-tests"
+description = "Differential tests of the check pass against the Lean model in formal/"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+rmx.workspace = true
+fairlightui-core = { path = "../fairlightui-core" }
+fairlightui-lang = { path = "../fairlightui-lang", features = ["formal"] }

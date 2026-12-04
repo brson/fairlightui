@@ -9,6 +9,8 @@ pub mod diag;
 pub mod doc;
 pub mod env;
 pub mod files;
+#[cfg(feature = "formal")]
+pub mod formal;
 pub mod highlight;
 pub mod parse;
 pub mod check;

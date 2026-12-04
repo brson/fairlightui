@@ -1,0 +1,310 @@
+/-!
+# Types and values
+
+The check pass's types and the evaluator's values, as
+`crates/fairlightui-lang/src/check.rs` and `value.rs` have them, with what
+no rule here reads left out: a number's magnitude, a colour's channels, a
+boolean's truth, a finish's fields, which material, a range's ends and an
+indexed name's index. Each rule modelled answers the same of any of those.
+
+| Lean | Rust |
+|------|------|
+| `Unit` | `unit::Unit` |
+| `UnitOf` | `check::UnitOf` |
+| `Ty` | `check::Ty` |
+| `Value` | `value::Value` |
+| `Ty.isText` | `Ty::is_text` |
+| `Ty.members` | `Ty::members` |
+| `Ty.widened` | `Ty::widened` |
+| `Ty.join` | `Ty::join` |
+| `Ty.of` | `Ty::of` |
+| `conforms` | `check::conforms` |
+-/
+
+namespace Fairlight
+
+/-- What a number is measured in. -/
+inductive Unit where
+  | none | px | pct | db | deg | rad | ms | s
+  deriving DecidableEq, Repr, Inhabited
+
+/-- What a unit measures, `Unit::quantity`, as a number rather than its
+sentence: two units are one quantity just when the Rust's sentences are
+equal. -/
+def Unit.quantity : Unit → Nat
+  | .none => 0
+  | .px => 1
+  | .pct => 2
+  | .db => 3
+  | .deg | .rad => 4
+  | .ms | .s => 5
+
+def Unit.sameQuantity (a b : Unit) : Bool := a.quantity == b.quantity
+
+def Unit.isAngle : Unit → Bool
+  | .deg | .rad => true
+  | _ => false
+
+def Unit.isTime : Unit → Bool
+  | .ms | .s => true
+  | _ => false
+
+/-- What a number is known to be measured in. -/
+inductive UnitOf where
+  | known (u : Unit)
+  | unknown
+  deriving DecidableEq, Repr, Inhabited
+
+mutual
+
+/-- What an expression is known to be. -/
+inductive Ty where
+  | num (u : UnitOf)
+  | str
+  | bool
+  | colour
+  | finish
+  | range
+  | list (t : Ty)
+  | record (fs : Fields)
+  | ident (n : String)
+  | word
+  | tagged (n : String) (args : Tys)
+  | indexed
+  | material
+  | lit (text : String)
+  | either (ts : Tys)
+  | unknown
+
+/-- A union's members, or a call's arguments, in order. -/
+inductive Tys where
+  | nil
+  | cons (t : Ty) (ts : Tys)
+
+/-- A record's fields, in order. -/
+inductive Fields where
+  | nil
+  | cons (k : String) (t : Ty) (fs : Fields)
+
+end
+
+deriving instance DecidableEq for Ty
+deriving instance Repr for Ty
+instance : Inhabited Ty := ⟨.unknown⟩
+
+/-- What an expression evaluates to, keeping only what a rule reads. -/
+inductive Value where
+  | num (u : Unit)
+  | str (s : String)
+  | bool
+  | colour
+  | finish
+  | material
+  | range
+  | list (xs : List Value)
+  | record (fs : List (String × Value))
+  | name (n : String)
+  | indexed (n : String)
+  | call (n : String) (args : List Value)
+  | nil
+  deriving Repr
+
+instance : Inhabited Value := ⟨.nil⟩
+
+/-! ## Lists of types -/
+
+namespace Tys
+
+def contains (t : Ty) : Tys → Bool
+  | .nil => false
+  | .cons u us => t == u || contains t us
+
+def snoc : Tys → Ty → Tys
+  | .nil, t => .cons t .nil
+  | .cons u us, t => .cons u (snoc us t)
+
+/-- `all` with each of `ts` not already in it put on the end, in order: what
+`join`'s loop over the second's members does. -/
+def addAll (all : Tys) : Tys → Tys
+  | .nil => all
+  | .cons t ts => addAll (if all.contains t then all else all.snoc t) ts
+
+def allIdent : Tys → Bool
+  | .nil => true
+  | .cons (.ident _) ts => allIdent ts
+  | .cons _ _ => false
+
+def ofList : List Ty → Tys
+  | [] => .nil
+  | t :: ts => .cons t (ofList ts)
+
+end Tys
+
+namespace Fields
+
+def lookup (k : String) : Fields → Option Ty
+  | .nil => none
+  | .cons j t fs => if j == k then some t else lookup k fs
+
+def length : Fields → Nat
+  | .nil => 0
+  | .cons _ _ fs => fs.length + 1
+
+def hasKey (k : String) : Fields → Bool
+  | .nil => false
+  | .cons j _ fs => j == k || hasKey k fs
+
+/-- Whether every key of `fs` is a key of `fb`. -/
+def keysIn : (fs fb : Fields) → Bool
+  | .nil, _ => true
+  | .cons k _ fs, fb => fb.hasKey k && keysIn fs fb
+
+def ofList : List (String × Ty) → Fields
+  | [] => .nil
+  | (k, t) :: fs => .cons k t (ofList fs)
+
+end Fields
+
+/-! ## The rules -/
+
+mutual
+
+def Ty.isText : Ty → Bool
+  | .str | .lit _ => true
+  | .either ts => ts.allText
+  | _ => false
+
+def Tys.allText : Tys → Bool
+  | .nil => true
+  | .cons t ts => t.isText && ts.allText
+
+end
+
+def Ty.members : Ty → Tys
+  | .either ts => ts
+  | t => .cons t .nil
+
+def Ty.isNumOrUnknown : Ty → Bool
+  | .num _ | .unknown => true
+  | _ => false
+
+/-- The members of `a` and then those of `b` not already among them, in
+order: the union `join` makes. -/
+def Ty.union (a b : Ty) : Tys := a.members.addAll b.members
+
+mutual
+
+def Ty.widened : Ty → Ty
+  | .str | .lit _ => .str
+  | .either ts => if ts.allText then .str else if ts.allIdent then .word else .either ts
+  | .ident _ => .word
+  | .list t => .list t.widened
+  | .record fs => .record fs.widened
+  | t => t
+
+def Fields.widened : Fields → Fields
+  | .nil => .nil
+  | .cons k t fs => .cons k t.widened fs.widened
+
+end
+
+/-- What `join` makes of two types none of its rules for two alike covers:
+a string if both are strings and one is any string, else a union, unless
+either is a number or unknown. -/
+def Ty.joinRest (a b : Ty) : Ty :=
+  if a.isText && b.isText && (a == .str || b == .str) then .str
+  else if !a.isNumOrUnknown && !b.isNumOrUnknown then .either (a.union b)
+  else .unknown
+
+mutual
+
+def Ty.join (a b : Ty) : Ty :=
+  if a = b then a else
+  match a, b with
+  | .num _, .num _ => .num .unknown
+  | .list a, .list b => .list (a.join b)
+  | .record fa, .record fb =>
+    if fa.length == fb.length && fa.keysIn fb then .record (fa.joinWith fb)
+    else .either ((Ty.record fa).union (.record fb))
+  | a, b => a.joinRest b
+
+/-- Each field of the first joined with the field of `fb` of its name. -/
+def Fields.joinWith : Fields → Fields → Fields
+  | .nil, _ => .nil
+  | .cons k t fs, fb => .cons k (t.join ((fb.lookup k).getD .unknown)) (fs.joinWith fb)
+
+end
+
+/-- `xs.reduce(join)`, or `Unknown` for none. -/
+def Ty.joinAll : List Ty → Ty
+  | [] => .unknown
+  | t :: ts => ts.foldl Ty.join t
+
+def Ty.of : Value → Ty
+  | .num u => .num (.known u)
+  | .str s => .lit s
+  | .bool => .bool
+  | .colour => .colour
+  | .finish => .finish
+  | .material => .material
+  | .range => .range
+  | .list xs => .list (Ty.joinAll (xs.attach.map fun ⟨x, _⟩ => Ty.of x)).widened
+  | .record fs => .record (Fields.ofList (fs.attach.map fun ⟨p, _⟩ => (p.1, (Ty.of p.2).widened)))
+  | .name n => .ident n
+  | .indexed _ => .indexed
+  | .call n _ => .tagged n .nil
+  | .nil => .unknown
+decreasing_by
+  all_goals simp_wf
+  · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
+  · have := List.sizeOf_lt_of_mem ‹p ∈ fs›
+    cases p; simp_all; omega
+
+mutual
+
+/-- Whether a value is of a type. -/
+def conforms (v : Value) : Ty → Bool
+  | .unknown => true
+  | .either ts => anyConforms v ts
+  | .num (.known w) => match v with
+    | .num u => u.sameQuantity w
+    | _ => false
+  | .num .unknown => (v matches .num _)
+  | .str => (v matches .str _)
+  | .lit text => match v with
+    | .str s => s == text
+    | _ => false
+  | .bool => (v matches .bool)
+  | .colour => (v matches .colour)
+  | .finish => (v matches .finish | .record _)
+  | .material => (v matches .material)
+  | .range => (v matches .range)
+  | .list t => match v with
+    | .list xs => xs.all fun x => conforms x t
+    | _ => false
+  | .record wanted => match v with
+    | .record fs => allConform fs wanted
+    | _ => false
+  | .ident m => match v with
+    | .name n => n == m
+    | _ => false
+  | .word => (v matches .name _)
+  | .indexed => (v matches .indexed _)
+  | .tagged g _ => match v with
+    | .call f _ => f == g
+    | _ => false
+
+def anyConforms (v : Value) : Tys → Bool
+  | .nil => false
+  | .cons t ts => conforms v t || anyConforms v ts
+
+/-- Whether each field `wanted` names is in `fs`, of its type. -/
+def allConform (fs : List (String × Value)) : Fields → Bool
+  | .nil => true
+  | .cons k t rest => (match fs.lookup k with
+    | some x => conforms x t
+    | none => false) && allConform fs rest
+
+end
+
+end Fairlight

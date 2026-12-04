@@ -3226,6 +3226,36 @@ fn a_host_writes_an_untyped_slot_the_type_it_starts_as() {
     doc.model.set("gain", Value::Str("loud".into()));
 }
 
+/// A slot that starts as an indexed id holds one, so a host writing another
+/// is writing its type.
+#[test]
+fn a_slot_started_as_an_indexed_id_takes_another() {
+    let mut doc = Document::parse_strict("t.fui", "model { sel = cell[0] }\nscene { size = (40px, 40px) }").unwrap();
+    doc.model.set("sel", Value::Indexed("cell".into(), 1));
+    assert!(matches!(doc.model.get("sel"), Some(Value::Indexed(n, 1)) if &**n == "cell"));
+}
+
+/// A list of lists, one of them mixed, holds its own value: the mixed one's
+/// elements are of no one type, which is not the same as there being none.
+#[test]
+fn a_slot_holds_the_list_it_starts_as() {
+    let mut doc = Document::parse_strict("t.fui", "model { xs = [[1px, \"a\"], [2px]] }\nscene { size = (40px, 40px) }").unwrap();
+    let v = doc.model.get("xs").cloned().unwrap();
+    doc.model.set("xs", v);
+}
+
+/// A record that names an edge twice is not edges, which a frame read
+/// leniently says rather than stopping on.
+#[test]
+fn a_record_naming_an_edge_twice_is_not_edges() {
+    let doc = Document::parse("t.fui", "scene { size = (40px, 40px); row { padding = { left = 1px, left = 2px, top = 1px, right = 1px } } }")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut m = FixedMetrics::default();
+    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
+    let said = doc.take_warnings().concat();
+    assert!(said.contains("a record of `left`, `top`, `right` and `bottom`"), "{said}");
+}
+
 /// A name in a string's hole that names nothing is a misspelling, since it
 /// would show as the word itself; a binding holding a word is not.
 #[test]

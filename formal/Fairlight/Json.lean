@@ -1,0 +1,147 @@
+import Lean.Data.Json
+import Fairlight.Want
+
+/-!
+# The oracle's encoding
+
+How `Oracle.lean` reads and writes the model's terms, which
+`crates/fairlightui-formal-tests` writes and reads the same way:
+
+- a unit is its suffix, `"px"`, or `"none"` for none;
+- a type is `"str"`, `"bool"`, `"colour"`, `"finish"`, `"range"`, `"word"`,
+  `"indexed"`, `"material"` or `"unknown"`, or one of `{"num": unit or null}`,
+  `{"list": T}`, `{"record": [[name, T], ...]}`, `{"ident": name}`,
+  `{"tagged": [name, [T, ...]]}`, `{"lit": text}` and `{"either": [T, ...]}`;
+- a value is `"bool"`, `"colour"`, `"finish"`, `"material"`, `"range"` or
+  `"nil"`, or one of `{"num": unit}`, `{"str": text}`, `{"list": [V, ...]}`,
+  `{"record": [[name, V], ...]}`, `{"name": name}`, `{"indexed": name}` and
+  `{"call": [name, [V, ...]]}`;
+- a want is its name in lower case, or `{"oneOf": [name, ...]}`.
+-/
+
+namespace Fairlight
+
+open Lean (Json)
+
+def Unit.name : Unit → String
+  | .none => "none" | .px => "px" | .pct => "pct" | .db => "db"
+  | .deg => "deg" | .rad => "rad" | .ms => "ms" | .s => "s"
+
+def Unit.all : List Unit := [.none, .px, .pct, .db, .deg, .rad, .ms, .s]
+
+def Unit.fromJson (j : Json) : Except String Unit := do
+  let s ← j.getStr?
+  match Unit.all.find? (·.name == s) with
+  | .some u => pure u
+  | .none => throw s!"no unit `{s}`"
+
+/-- The one key of an object, and what it holds. -/
+def single (j : Json) : Except String (String × Json) := do
+  match (← j.getObj?).toArray with
+  | #[⟨k, v⟩] => pure (k, v)
+  | _ => throw s!"expected an object of one key: {j.compress}"
+
+def pair (j : Json) : Except String (Json × Json) := do
+  match ← j.getArr? with
+  | #[a, b] => pure (a, b)
+  | _ => throw s!"expected a pair: {j.compress}"
+
+mutual
+
+partial def Ty.fromJson (j : Json) : Except String Ty := do
+  if let .ok s := j.getStr? then
+    return ← match s with
+      | "str" => pure .str | "bool" => pure .bool | "colour" => pure .colour
+      | "finish" => pure .finish | "range" => pure .range | "word" => pure .word
+      | "indexed" => pure .indexed | "material" => pure .material | "unknown" => pure .unknown
+      | s => throw s!"no type `{s}`"
+  let (k, v) ← single j
+  match k with
+  | "num" => if v.isNull then pure (.num .unknown) else return .num (.known (← Unit.fromJson v))
+  | "list" => return .list (← Ty.fromJson v)
+  | "record" => return .record (← Fields.fromJson v)
+  | "ident" => return .ident (← v.getStr?)
+  | "tagged" => do
+    let (n, args) ← pair v
+    return .tagged (← n.getStr?) (← Tys.fromJson args)
+  | "lit" => return .lit (← v.getStr?)
+  | "either" => return .either (← Tys.fromJson v)
+  | k => throw s!"no type `{k}`"
+
+partial def Tys.fromJson (j : Json) : Except String Tys := do
+  return Tys.ofList (← (← j.getArr?).toList.mapM Ty.fromJson)
+
+partial def Fields.fromJson (j : Json) : Except String Fields := do
+  let fs ← (← j.getArr?).toList.mapM fun f => do
+    let (k, t) ← pair f
+    return ((← k.getStr?), (← Ty.fromJson t))
+  return Fields.ofList fs
+
+end
+
+mutual
+
+partial def Ty.toJson : Ty → Json
+  | .num .unknown => Json.mkObj [("num", Json.null)]
+  | .num (.known u) => Json.mkObj [("num", u.name)]
+  | .str => "str" | .bool => "bool" | .colour => "colour" | .finish => "finish"
+  | .range => "range" | .word => "word" | .indexed => "indexed"
+  | .material => "material" | .unknown => "unknown"
+  | .list t => Json.mkObj [("list", t.toJson)]
+  | .record fs => Json.mkObj [("record", Fields.toJson fs)]
+  | .ident n => Json.mkObj [("ident", n)]
+  | .tagged n args => Json.mkObj [("tagged", Json.arr #[n, Tys.toJson args])]
+  | .lit text => Json.mkObj [("lit", text)]
+  | .either ts => Json.mkObj [("either", Tys.toJson ts)]
+
+partial def Tys.toJson (ts : Tys) : Json :=
+  let rec go : Tys → List Json
+    | .nil => []
+    | .cons t ts => t.toJson :: go ts
+  Json.arr (go ts).toArray
+
+partial def Fields.toJson (fs : Fields) : Json :=
+  let rec go : Fields → List Json
+    | .nil => []
+    | .cons k t fs => Json.arr #[k, t.toJson] :: go fs
+  Json.arr (go fs).toArray
+
+end
+
+partial def Value.fromJson (j : Json) : Except String Value := do
+  if let .ok s := j.getStr? then
+    return ← match s with
+      | "bool" => pure .bool | "colour" => pure .colour | "finish" => pure .finish
+      | "material" => pure .material | "range" => pure .range | "nil" => pure .nil
+      | s => throw s!"no value `{s}`"
+  let (k, v) ← single j
+  match k with
+  | "num" => return .num (← Unit.fromJson v)
+  | "str" => return .str (← v.getStr?)
+  | "list" => return .list (← (← v.getArr?).toList.mapM Value.fromJson)
+  | "record" => do
+    let fs ← (← v.getArr?).toList.mapM fun f => do
+      let (k, x) ← pair f
+      return ((← k.getStr?), (← Value.fromJson x))
+    return .record fs
+  | "name" => return .name (← v.getStr?)
+  | "indexed" => return .indexed (← v.getStr?)
+  | "call" => do
+    let (n, args) ← pair v
+    return .call (← n.getStr?) (← (← args.getArr?).toList.mapM Value.fromJson)
+  | k => throw s!"no value `{k}`"
+
+def Want.fromJson (j : Json) : Except String Want := do
+  if let .ok s := j.getStr? then
+    return ← match s with
+      | "ratio" => pure .ratio | "length" => pure .length | "dim" => pure .dim
+      | "angle" => pure .angle | "duration" => pure .duration | "str" => pure .str
+      | "bool" => pure .bool | "list" => pure .list | "ident" => pure .ident
+      | "pair" => pure .pair | "edges" => pure .edges | "corners" => pure .corners
+      | s => throw s!"no want `{s}`"
+  let (k, v) ← single j
+  match k with
+  | "oneOf" => return .oneOf (← (← v.getArr?).toList.mapM (·.getStr?))
+  | k => throw s!"no want `{k}`"
+
+end Fairlight

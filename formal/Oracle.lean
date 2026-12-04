@@ -1,0 +1,56 @@
+import Fairlight
+
+/-!
+# The oracle
+
+Reads queries, one JSON object per line, from the file named on the command
+line, and writes one answer per line to stdout, in order:
+
+```
+{"satisfies": [W, T]}  →  bool    (satisfies)
+{"accepts": [W, V]}    →  bool    (accepts)
+{"conforms": [V, T]}   →  bool    (conforms)
+{"join": [T, T]}       →  T       (Ty.join)
+{"widened": T}         →  T       (Ty.widened)
+{"of": V}              →  T       (Ty.of)
+```
+
+Terms are encoded as `Fairlight/Json.lean` says.
+`crates/fairlightui-formal-tests` asks the Rust the same questions and
+compares.
+-/
+
+open Lean (Json)
+open Fairlight
+
+def answer (q : Json) : Except String Json := do
+  let (k, v) ← single q
+  match k with
+  | "satisfies" =>
+    let (w, t) ← pair v
+    return Json.bool (satisfies (← Want.fromJson w) (← Ty.fromJson t))
+  | "accepts" =>
+    let (w, x) ← pair v
+    return Json.bool (accepts (← Want.fromJson w) (← Value.fromJson x))
+  | "conforms" =>
+    let (x, t) ← pair v
+    return Json.bool (conforms (← Value.fromJson x) (← Ty.fromJson t))
+  | "join" =>
+    let (a, b) ← pair v
+    return ((← Ty.fromJson a).join (← Ty.fromJson b)).toJson
+  | "widened" => return (← Ty.fromJson v).widened.toJson
+  | "of" => return (Ty.of (← Value.fromJson v)).toJson
+  | k => throw s!"unknown query: {k}"
+
+def main (args : List String) : IO UInt32 := do
+  let [path] := args
+    | IO.eprintln "usage: fairlight-oracle QUERIES.jsonl"; return 2
+  let out ← IO.getStdout
+  for line in (← IO.FS.lines path) do
+    if line.trimAscii.isEmpty then continue
+    match Json.parse line >>= answer with
+    | .ok a => out.putStrLn a.compress
+    | .error e =>
+      IO.eprintln s!"bad query: {e}\n  {line}"
+      return 1
+  return 0

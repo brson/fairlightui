@@ -274,10 +274,14 @@ it is bound.
 
 **T2, no false positives.** If normal mode says a certain diagnostic at `e`,
 every run that evaluates `e` repairs there. This is success typing's promise
-(Dialyzer): what is said is never wrong. *Tested* only negatively: the
-checked-in documents load strictly with nothing said. *Open*: no property
-test generates documents the check pass warns about and confirms a run
-repairs where it warned.
+(Dialyzer): what is said is never wrong. *Proved at a property* for the
+wants read by the value alone (`no_false_alarm` in the [formal
+model](formal.md)): where `τ ⋫ ω`, some value of `τ` is one the reader
+refuses in `ω`, so `⟦τ⟧ ⊄ ⟦ω⟧`; the model is held to the Rust by
+differential tests. *Tested* otherwise only negatively: the checked-in
+documents load strictly with nothing said. *Open*: that an expression of
+type `τ` can make the refused value, which needs `synth` and evaluation
+modelled; and the wants read with the material table or the theme.
 
 **T3, lenient totality.** Every document that parses opens or says why not,
 and every frame of it draws, or keeps the last good one, without a panic --
@@ -329,3 +333,8 @@ language that is still changing, so the order is:
    cannot drift apart.
 3. Add the property T2 lacks.
 4. Mechanize T1 once the language settles.
+
+The first part of the mechanization is in: types, `▷` for the wants read by
+the value alone, `⊔`, widening and the type of a value, with T2 at a
+property and the laws of `⊔` and `of` proved. See [The Formal
+Model](formal.md).
