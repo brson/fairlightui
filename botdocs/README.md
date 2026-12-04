@@ -19,6 +19,7 @@ Read in this order:
 - [The `.fui` language](fairlightui-language.md) -- the reference, and why the language is shaped as it is
 - [Design](fairlightui-design.md) -- the toolkit's architecture and the reasoning behind it
 - [Progress](fairlightui-progress.md) -- what works, what does not, and what is next
+- [Issues](issues.md) -- warts found in the toolkit and the language, why they happened, and what was done
 - [Bibliography](fairlightui-bibliography.md)
 - [The document generator](document-generator.md) -- `.fui` documents grown from a seed, for benchmarks and testing the language
 - [The core calculus](fairlightui-calculus.md) -- the check pass and the loading modes as a small type theory, and what is tested and what is open

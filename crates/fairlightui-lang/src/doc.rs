@@ -2462,6 +2462,21 @@ impl<'p> Pass<'p> {
         // The first node the instance made is its root, since nothing made
         // before it is in it; the root's siblings made since are the others
         // at its top.
+        //
+        // Where an instance sits is its caller's to say. A `pin`, `at` or
+        // `place_x` at the top of a component placed it in the component's
+        // own scene, which is only there when the file is opened on its own:
+        // here they would reach into a parent the component cannot see, and
+        // a caller who gave it only a size would find it out of the flow.
+        if b.tree().len() > first {
+            let tops: Vec<NodeId> =
+                std::iter::successors(Some(NodeId(first as u32)), |&n| b.tree().next_sibling(n)).collect();
+            for n in tops {
+                let style = &mut b.tree_mut().node_mut(n).style;
+                style.position = fairlightui_core::node::Position::InFlow;
+                style.place = Default::default();
+            }
+        }
         if let Some(placement) = placement
             && b.tree().len() > first
         {

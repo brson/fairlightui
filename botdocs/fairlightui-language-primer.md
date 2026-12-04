@@ -1079,7 +1079,7 @@ a slot it writes, is reported at load.
 | `id` | the instance's name: its controls are `id/…` and its own slots `id/slot` |
 | its props, its model slots | by name |
 | a body | what `children` stands for inside it |
-| placement: `w` `h` `size` `min_*` `max_*` `aspect` `square` `grow` `shrink` `margin` `at` `pin` `pin_x` `place_x` `place_y` `visible` `dim` | replaces what the component's root says, field by field |
+| placement: `w` `h` `size` `min_*` `max_*` `aspect` `square` `grow` `shrink` `margin` `at` `pin` `pin_x` `place_x` `place_y` `visible` `dim` | replaces what the component's root says, field by field; where it sits is the caller's alone, and a root's own `pin` or `at` only places it when the file is opened on its own |
 | `seed` | a whole number: seeds everything inside it, as on an element |
 
 Anything else -- `finish`, `padding`, `radius`, `gap` -- is the component's,

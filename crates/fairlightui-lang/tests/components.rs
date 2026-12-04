@@ -1466,3 +1466,59 @@ fn a_lenient_controller_write_its_callers_slot_does_not_take_is_said() {
     let said = h.doc.take_warnings().concat();
     assert!(said.contains("`x` holds `{ a: number, b: number, c: number }`, and `r` wrote `{ a: number, b: number }` into it"), "{said}");
 }
+
+/// A strip whose box fills whatever holds it when it is opened on its own.
+const STRIP: &str = r#"
+scene {
+  size = (100px, 10px)
+  stack { pin = 0px; finish = { albedo = #808080 } }
+}
+"#;
+
+fn rects(doc: &Document) -> Vec<(f32, f32, f32, f32)> {
+    drawn(doc)
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { rect, .. } => Some((rect.x, rect.y, rect.w, rect.h)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn where_an_instance_sits_is_its_callers_and_never_the_components() {
+    // Pinned at its top, the strip fills its own scene, opened on its own.
+    let (_d, strip) = files(&[("strip.fui", STRIP)]);
+    assert_eq!(rects(&open(&strip)), [(0.0, 0.0, 100.0, 10.0)]);
+
+    // Used in a column and given a height, it is in the column's flow, one
+    // after the other, rather than pinned over the column and each other.
+    let main = r#"
+use "strip.fui" as strip
+scene {
+  size = (100px, 40px)
+  column {
+    pin = 0px
+    strip { h = 10px }
+    strip { h = 10px }
+  }
+}
+"#;
+    let (_d, path) = files(&[("main.fui", main), ("strip.fui", STRIP)]);
+    assert_eq!(rects(&open(&path)), [(0.0, 0.0, 100.0, 10.0), (0.0, 10.0, 100.0, 10.0)]);
+
+    // And the caller may pin it, as it may any element of its own.
+    let pinned = r#"
+use "strip.fui" as strip
+scene {
+  size = (100px, 40px)
+  stack {
+    pin = 0px
+    strip { pin = (0px, 30px, 0px, 0px) }
+  }
+}
+"#;
+    let (_d, path) = files(&[("main.fui", pinned), ("strip.fui", STRIP)]);
+    assert_eq!(rects(&open(&path)), [(0.0, 30.0, 100.0, 10.0)]);
+}

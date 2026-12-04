@@ -1274,13 +1274,22 @@ its type.
 | `id` | scopes the ids and state inside it |
 | each prop | a value |
 | each model slot | a place |
-| placement: `w`, `h`, `size`, `min_w`, `min_h`, `max_w`, `max_h`, `aspect`, `square`, `grow`, `shrink`, `margin`, `at`, `pin`, `pin_x`, `place_x`, `place_y`, `visible`, `dim` | replaces what the component's root says, field by field |
+| placement: `w`, `h`, `size`, `min_w`, `min_h`, `max_w`, `max_h`, `aspect`, `square`, `grow`, `shrink`, `margin`, `at`, `pin`, `pin_x`, `place_x`, `place_y`, `visible`, `dim` | replaces what the component's root says, field by field; where it sits is the caller's alone |
 | `seed` | seeds everything inside it |
 | a body | built where the component writes `children`, in the caller's scope |
 
 Anything else on an instance -- `finish`, `padding`, `transition` -- is
 refused, with a note to declare a prop if callers should vary it: how the root
 lays out its children and what it looks like are the component's.
+
+**Where an instance sits is the caller's.** A `pin`, `pin_x`, `at`,
+`place_x` or `place_y` on an element at the top of a component places it in
+the component's own scene, which exists only when the file is opened on its
+own, to preview it. Used as a component, those are dropped: the instance is
+in its caller's flow unless the caller positions it, as it would position an
+element of its own. So a component that fills its preview with `pin = 0px`
+is still laid out in a column its caller puts it in, given only `h`. Sizes
+are another matter, and a root's `size` stands until the caller replaces it.
 
 **Ids and state are scoped by the instance's `id`.** Inside `id = fresh`, a
 control written `id = hit` is `fresh/hit`, and the instance's own slots live in

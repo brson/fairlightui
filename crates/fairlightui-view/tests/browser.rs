@@ -276,3 +276,31 @@ fn the_browser_draws_over_the_scene_and_marks_the_selection() {
     let _ = Size::ZERO;
 }
 
+
+#[test]
+fn the_split_is_between_the_two_panels_and_moves_them() {
+    let (mut b, scene) = opened();
+    let rect = |b: &mut Browser, label: &str| {
+        let (chrome, _) = browser_scene(b, &scene);
+        chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label)).unwrap().rect
+    };
+    let (tree, split, info) = (rect(&mut b, "TREE"), rect(&mut b, "SPLIT"), rect(&mut b, "INFO"));
+    assert!(split.y >= tree.max_y() && split.max_y() <= info.y, "{tree:?} {split:?} {info:?}");
+    // Clear of the header's switches, which a sash over them would take
+    // clicks from.
+    assert!(split.y > rect(&mut b, "HIDE BROWSER").max_y());
+
+    // Dragged up, the tree is shorter and the info taller.
+    let at = centre_of(&mut b, &scene, "SPLIT", 0);
+    let mut ui = Ui::new();
+    let to = DevicePoint::new(at.x, at.y - 60.0);
+    for ev in [Event::down(at, 0.0), Event::moved(to, 0.05), Event::up(to, 0.1)] {
+        let (chrome, fit) = browser_scene(&mut b, &scene);
+        ui.set_fit(fit);
+        for action in ui.event(ev, &chrome.display) {
+            b.apply(action);
+        }
+    }
+    let (tree2, info2) = (rect(&mut b, "TREE"), rect(&mut b, "INFO"));
+    assert!(tree2.h < tree.h - 20.0 && info2.h > info.h + 20.0, "{tree:?} {tree2:?} / {info:?} {info2:?}");
+}

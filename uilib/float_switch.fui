@@ -37,7 +37,7 @@ scene {
 
   stack {
     id = hit; bind = model.slot; value = value; role = button; label = label
-    pin = 0px
+    size = (18px, 18px)
 
     column {
       pin = 0px; align = center; justify = center
