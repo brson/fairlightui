@@ -20,7 +20,8 @@ use fairlightui_lang::Document;
 /// the numbers are higher for it: the document's own evaluation is in them
 /// now, as it is in every frame of a `.fui`.
 fn document(n: usize) -> Document {
-    let slider = concat!(env!("CARGO_MANIFEST_DIR"), "/../../uilib/slider.fui");
+    // Forward slashes, since a backslash in a `use` path's string escapes.
+    let slider = concat!(env!("CARGO_MANIFEST_DIR"), "/../../uilib/slider.fui").replace('\\', "/");
     let src = format!(
         "use \"{slider}\" as lib_slider\n\
          model {{ x = fill(0.5, {n}) }}\n\

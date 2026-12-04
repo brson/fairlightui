@@ -13,8 +13,16 @@ use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::{Document, Value};
 use fairlightui_test::assert_snapshot;
 
+/// The path of `name` in `uilib/`, with forward slashes, as a `use` names it.
+///
+/// A `use` path is a string, where a backslash escapes, so Windows' own
+/// separators would not survive being spliced into one.
+fn uilib(name: &str) -> String {
+    format!("{}/../../uilib/{name}", env!("CARGO_MANIFEST_DIR")).replace('\\', "/")
+}
+
 fn open(name: &str) -> Document {
-    let path = format!("{}/../../uilib/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = uilib(name);
     Document::open_strict(&path).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -49,7 +57,7 @@ fn the_button_draws_what_the_widget_drew_lit_and_unlit_held_and_not() {
 fn the_button_used_as_a_component_draws_as_the_widget_did_and_writes_the_callers_slot() {
     let dir = rmx::tempfile::tempdir().expect("a temporary directory");
     let main = dir.path().join("main.fui");
-    let button = format!("{}/../../uilib/button.fui", env!("CARGO_MANIFEST_DIR"));
+    let button = uilib("button.fui");
     std::fs::write(
         &main,
         format!(
@@ -92,7 +100,7 @@ fn the_switch_draws_what_the_widget_drew_on_and_off_held_and_not() {
 fn the_switch_placed_by_its_caller_draws_as_the_widget_did_in_that_box() {
     let dir = rmx::tempfile::tempdir().expect("a temporary directory");
     let main = dir.path().join("main.fui");
-    let switch = format!("{}/../../uilib/switch.fui", env!("CARGO_MANIFEST_DIR"));
+    let switch = uilib("switch.fui");
     std::fs::write(
         &main,
         format!(
@@ -112,7 +120,7 @@ fn the_switch_placed_by_its_caller_draws_as_the_widget_did_in_that_box() {
 fn the_cell_draws_as_the_showcase_did_at_a_width_its_caller_gives_or_a_share_of_the_line() {
     let dir = rmx::tempfile::tempdir().expect("a temporary directory");
     let main = dir.path().join("main.fui");
-    let cell = format!("{}/../../uilib/cell.fui", env!("CARGO_MANIFEST_DIR"));
+    let cell = uilib("cell.fui");
     for (placement, name) in [("w = 120px", "fixed"), ("grow = 1", "grown")] {
         std::fs::write(
             &main,
@@ -134,7 +142,7 @@ fn the_cell_draws_as_the_showcase_did_at_a_width_its_caller_gives_or_a_share_of_
 fn tiles_in(file: &str, alias: &str, body: &str) -> Vec<fairlightui_core::geom::Rect> {
     let dir = rmx::tempfile::tempdir().expect("a temporary directory");
     let main = dir.path().join("main.fui");
-    let lib = format!("{}/../../uilib/{file}", env!("CARGO_MANIFEST_DIR"));
+    let lib = uilib(file);
     std::fs::write(&main, format!("use \"{lib}\" as {alias}\nscene {{ size = (300px, 120px)\n{body}\n}}\n")).unwrap();
     let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
     drawn(&doc)
@@ -178,7 +186,7 @@ fn a_bar_is_as_tall_as_what_it_holds() {
     assert_eq!((t[0].x, t[0].y), (5.0, 5.0));
     let dir = rmx::tempfile::tempdir().expect("a temporary directory");
     let main = dir.path().join("main.fui");
-    let lib = format!("{}/../../uilib/bar.fui", env!("CARGO_MANIFEST_DIR"));
+    let lib = uilib("bar.fui");
     std::fs::write(&main, format!("use \"{lib}\" as lib_bar\nscene {{ size = (300px, 120px)\ncolumn {{ w = 300px; lib_bar {{ {TWO_TILES} }} }}\n}}\n")).unwrap();
     let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
     let bar = drawn(&doc).cmds.iter().filter_map(|c| c.rect()).find(|r| r.w == 300.0).expect("the bar is drawn");
@@ -203,7 +211,7 @@ fn said(d: &DisplayList) -> Vec<String> {
 fn using(file: &str, alias: &str, top: &str, size: (f32, f32), body: &str) -> (rmx::tempfile::TempDir, Document) {
     let dir = rmx::tempfile::tempdir().expect("a temporary directory");
     let main = dir.path().join("main.fui");
-    let lib = format!("{}/../../uilib/{file}", env!("CARGO_MANIFEST_DIR"));
+    let lib = uilib(file);
     std::fs::write(&main, format!("use \"{lib}\" as {alias}\n{top}\nscene {{ size = ({}px, {}px)\n{body}\n}}\n", size.0, size.1)).unwrap();
     let doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{e}"));
     (dir, doc)

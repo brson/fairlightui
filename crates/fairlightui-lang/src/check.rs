@@ -2829,9 +2829,11 @@ mod tests {
     fn an_instance_whose_top_is_a_stack_nothing_sizes_is_said() {
         let dir = rmx::tempfile::tempdir().expect("a temporary directory");
         let comp = dir.path().join("dot.fui");
+        // Forward slashes, since a backslash in a `use` path's string escapes.
+        let named = comp.display().to_string().replace('\\', "/");
         let body = |top: &str| format!("scene {{ size = (10px, 10px)\n  stack {{ {top} text {{ content = \"x\" }} }} }}\n");
         let doc = |placed: &str| {
-            format!("use \"{}\" as dot\nscene {{ size = (100px, 40px)\n  row {{ w = 100px; dot {{ {placed} }} }} }}\n", comp.display())
+            format!("use \"{named}\" as dot\nscene {{ size = (100px, 40px)\n  row {{ w = 100px; dot {{ {placed} }} }} }}\n")
         };
         std::fs::write(&comp, body("pin = 0px;")).unwrap();
         let out = said_once(&doc(""));

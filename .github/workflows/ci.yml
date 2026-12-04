@@ -41,7 +41,7 @@ jobs:
             xvfb mesa-vulkan-drivers libvulkan1 libegl1 libgl1 \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Test
-        run: cargo test --all
+        run: cargo test --all --no-fail-fast
 
   formal:
     name: formal
