@@ -6,9 +6,9 @@
 //
 // For what is left of a panel folded away over a scene: pressing it writes
 // `value` to `slot`. The white is emitted rather than lit, so no rig greys
-// it, and neither colour has any sheen. The control is `hit`, its whole box,
-// which is 18x18 unless the caller places it otherwise; the icon is 14px,
-// in the middle of it.
+// it, and neither colour has any sheen. The control is `hit`, its whole box:
+// the 14px icon and 2px around it, 18x18, unless the caller sizes it, when
+// the icon is in the middle of what it is given.
 
 use "style.fui" as style
 
@@ -31,35 +31,36 @@ model {
 }
 
 let side = 2 * style.label_size
+// Room around the icon, inside the box that takes the press.
+let pad = 2px
 
 scene {
   size = (18px, 18px)
 
-  stack {
+  // As big as the icon and the room around it, and a caller's size centres
+  // the icon in a bigger box.
+  column {
     id = hit; bind = model.slot; value = value; role = button; label = label
-    size = (18px, 18px)
+    align = center; justify = center; padding = pad
 
-    column {
-      pin = 0px; align = center; justify = center
+    // The ring and the icon, one over the other.
+    stack {
+      size = (side, side)
 
       stack {
-        size = (side, side)
+        pin = 0px
 
-        stack {
-          pin = 0px
-
-          icon {
-            name = icon; size = side; weight = weight + 2 * ring
-            finish = { albedo = #000000, material = flat }
-          }
+        icon {
+          name = icon; size = side; weight = weight + 2 * ring
+          finish = { albedo = #000000, material = flat }
         }
-        stack {
-          pin = 0px
+      }
+      stack {
+        pin = 0px
 
-          icon {
-            name = icon; size = side; weight = weight
-            finish = { albedo = #000000, emission = #ffffff, material = flat }
-          }
+        icon {
+          name = icon; size = side; weight = weight
+          finish = { albedo = #000000, emission = #ffffff, material = flat }
         }
       }
     }

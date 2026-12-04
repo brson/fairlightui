@@ -84,17 +84,19 @@ Of every `.fui` file in the repository, only `uilib/sash.fui` and
 -- the rest are documents' own scenes, which the rule leaves alone. The sash
 is now laid out where its callers put it, which fixed the browser.
 `float_switch.fui` filled its box with `pin = 0px` and had no size, so once
-the `pin` stopped applying it had none; it is `size = (18px, 18px)` now,
-which draws exactly as before.
+the `pin` stopped applying it had none. It sizes to its icon now, and
+draws exactly as before.
 
 ### What is left
 
 - **A component with no size of its own** is now empty when a caller gives
   it none, where before a pinned root quietly filled the caller's parent.
-  That is what `float_switch.fui` ran into. It is the honest result -- the
-  component never said how big it is -- but it is silent too. The check pass
-  could say so where a caller in a flow gives an instance no size and its
-  root has none.
+  It is the honest result -- the component never said how big it is -- but
+  it is silent too. The check pass could say so where a caller in a flow
+  gives an instance no size and its root has none. That is what
+  `float_switch.fui` ran into, and it now sizes to its icon and the room
+  around it, an in-flow `column` with padding, which is the shape a widget
+  with a size of its own should have.
 - **Previewing a widget and using it are still one root.** A component
   whose preview wants something other than what its callers want -- filling
   the preview, say, but sized by its callers -- has no way to say so but

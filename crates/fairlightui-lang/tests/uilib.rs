@@ -481,6 +481,30 @@ fn a_float_switch_writes_its_value_and_draws_nothing_but_its_icon() {
     held_to("uilib_float_switch", &d);
     assert_eq!(bound(&doc, "f/hit"), ("open".to_string(), Some(Value::Bool(true))));
     assert!(d.cmds.iter().all(|c| !matches!(c, fairlightui_core::display::Cmd::Rect { .. })), "a box was painted");
+
+    // Its box is its icon and the room around it, in a caller's flow as
+    // much as on its own; given a bigger one, the icon is in its middle.
+    let hit = |d: &DisplayList| d.semantics.iter().find(|e| e.id == Some(Id::new("f/hit"))).expect("the switch").rect;
+    let icons = |d: &DisplayList| -> Vec<fairlightui_core::geom::Rect> {
+        d.cmds.iter().filter_map(|c| match c {
+            fairlightui_core::display::Cmd::Path { rect, .. } => Some(*rect),
+            _ => None,
+        }).collect()
+    };
+    for (body, side) in [
+        ("row { at = (5px, 5px); lib_float_switch { id = f; slot = model.open; icon = \"panel-left-open\" } }", 18.0),
+        ("lib_float_switch { id = f; slot = model.open; icon = \"panel-left-open\"; at = (5px, 5px); size = (30px, 30px) }", 30.0),
+    ] {
+        let (_dir, doc) = using("float_switch.fui", "lib_float_switch", "model { open = false }", (40.0, 40.0), body);
+        let d = drawn(&doc);
+        let r = hit(&d);
+        assert_eq!((r.x, r.y, r.w, r.h), (5.0, 5.0, side, side), "{body}");
+        assert!(!icons(&d).is_empty(), "no icon drawn");
+        for i in icons(&d) {
+            let (cx, cy) = (i.x + i.w / 2.0, i.y + i.h / 2.0);
+            assert!((cx - (5.0 + side / 2.0)).abs() < 0.01 && (cy - (5.0 + side / 2.0)).abs() < 0.01, "{i:?} in {r:?}");
+        }
+    }
 }
 
 #[test]
