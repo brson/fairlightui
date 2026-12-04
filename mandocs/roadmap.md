@@ -11,6 +11,7 @@
 - slidedeck/streaming overlay
 - kani
 - lean
+- svg and sprite tools
 
 
 ## Punted
