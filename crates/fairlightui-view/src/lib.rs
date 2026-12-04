@@ -1175,11 +1175,23 @@ mod window {
         fn a_pointer_in_the_sidebar_does_not_reach_the_scene() {
             use super::{route, LogicalPoint, LogicalRect, Target};
             let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
-            assert_eq!(route(canvas, LogicalPoint::new(400.0, 200.0), false, false), Target::Scene);
-            assert_eq!(route(canvas, LogicalPoint::new(900.0, 200.0), false, false), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(400.0, 200.0), false, false, false), Target::Scene);
+            assert_eq!(route(canvas, LogicalPoint::new(900.0, 200.0), false, false, false), Target::Chrome);
             // The boundary belongs to the sidebar, since `Rect::contains`
             // excludes its far edge and the sidebar starts there.
-            assert_eq!(route(canvas, LogicalPoint::new(840.0, 200.0), false, false), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(840.0, 200.0), false, false, false), Target::Chrome);
+        }
+
+        #[test]
+        fn a_sidebar_control_over_the_canvas_takes_the_pointer() {
+            use super::{route, LogicalPoint, LogicalRect, Target};
+            // Collapsed, the canvas is the window and the switch that opens
+            // the sidebar is drawn over it.
+            let canvas = LogicalRect::new(0.0, 0.0, 1088.0, 420.0);
+            assert_eq!(route(canvas, LogicalPoint::new(1060.0, 20.0), true, false, false), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(1060.0, 20.0), false, false, false), Target::Scene);
+            // A drag on the scene that passes over it keeps the scene.
+            assert_eq!(route(canvas, LogicalPoint::new(1060.0, 20.0), true, true, false), Target::Scene);
         }
 
         #[test]
@@ -1187,9 +1199,9 @@ mod window {
             use super::{route, LogicalPoint, LogicalRect, Target};
             let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
             // Deep in the canvas, but the sidebar holds the grab.
-            assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), false, true), Target::Chrome);
+            assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), false, false, true), Target::Chrome);
             // And the other way: a knob dragged out over the controls.
-            assert_eq!(route(canvas, LogicalPoint::new(900.0, 40.0), true, false), Target::Scene);
+            assert_eq!(route(canvas, LogicalPoint::new(900.0, 40.0), false, true, false), Target::Scene);
         }
 
         #[test]
@@ -1259,16 +1271,19 @@ mod window {
         Chrome,
     }
 
-    /// Which scene an event at `at` is for.
+    /// Which scene an event at `at` is for, `on_chrome` when it is over one
+    /// of the sidebar's controls.
     ///
     /// **A grab outranks position.** A drag that starts on a slider and leaves
     /// the sidebar has to keep the slider, which is the property [`Ui`]
     /// already has within one scene and which two routers would otherwise
-    /// lose between them. Position only decides when neither holds one.
-    fn route(canvas: LogicalRect, at: LogicalPoint, scene_grab: bool, chrome_grab: bool) -> Target {
+    /// lose between them. Position only decides when neither holds one, and
+    /// a control of the sidebar's outranks the canvas, since the collapsed
+    /// sidebar's switch is drawn over it.
+    fn route(canvas: LogicalRect, at: LogicalPoint, on_chrome: bool, scene_grab: bool, chrome_grab: bool) -> Target {
         if chrome_grab {
             Target::Chrome
-        } else if scene_grab || canvas.contains(at) {
+        } else if scene_grab || (canvas.contains(at) && !on_chrome) {
             Target::Scene
         } else {
             Target::Chrome
@@ -1375,7 +1390,7 @@ mod window {
         fn show_cursor(&mut self) {
             use fairlightui_core::semantics::Cursor;
             let Some(state) = self.state.as_ref() else { return };
-            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.shown);
+            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.open());
             let icon = match self.over {
                 Target::Scene if picking => winit::window::CursorIcon::Crosshair,
                 Target::Scene => icon(self.front.scene().map_or(Cursor::Arrow, |s| self.front.pane.ui.cursor(&s.display))),
@@ -1403,11 +1418,17 @@ mod window {
             };
             let (logical, unit) = logical(state);
 
+            let on_chrome = self
+                .sidebar
+                .as_ref()
+                .and_then(|s| s.last())
+                .is_some_and(|(c, fit)| fairlightui_core::hit::hit_test(&c.display, fit.unpoint(ev.pos)).is_some());
             let to = match self.inspector.as_ref() {
                 None => Target::Scene,
                 Some(insp) => route(
                     insp.canvas(logical),
                     ev.pos.to_logical(unit),
+                    on_chrome,
                     self.front.pane.ui.active().is_some(),
                     self.chrome.ui.active().is_some(),
                 ),
@@ -1430,7 +1451,7 @@ mod window {
                 self.over = to;
             }
 
-            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.shown);
+            let picking = self.inspector.as_ref().is_some_and(|i| i.mode == inspector::Mode::Finish && i.open());
             match to {
                 // On the finish page a click on the scene picks what was
                 // drawn there, and does not reach the scene's controls.

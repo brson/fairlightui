@@ -1071,7 +1071,7 @@ replaces. See `fairlightui_core::source` and the viewer's `picker.rs`.
 | `-` `=` | zoom out, in |
 | `0`, `1` | fit, one to one |
 | `N` | pixels on and off |
-| `S` | hide the sidebar |
+| `S` | hide the sidebar, switch and all; its top-right switch folds it to that switch alone |
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
 | `H` | the height view on and off |

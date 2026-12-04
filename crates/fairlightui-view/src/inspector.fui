@@ -20,6 +20,7 @@ use "../../../uilib/panel.fui" as lib_panel
 use "../../../uilib/switch.fui" as lib_switch
 use "../../../uilib/stacked_slider.fui" as lib_stacked_slider
 use "../../../uilib/sash.fui" as lib_sash
+use "../../../uilib/style.fui" as style
 
 // All written by the host. What is here is only what it is before the first
 // frame, which is also what opening this file on its own shows.
@@ -34,6 +35,8 @@ model {
   // narrowest, over `edge_travel`, which is the difference.
   edge = 1
   edge_travel = 336
+  // Collapsed to the one switch that opens it again, drawn over the scene.
+  collapsed = false
   // 0 for the rig, 1 for the finish page.
   mode = 0
   // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
@@ -76,6 +79,12 @@ model {
   f_vals = [0.5]
 }
 
+// The collapsed switch's: no sheen at all, so its black is black and its
+// white is only what it emits.
+materials {
+  flat = { roughness = 1, metallic = 0, specular = 0 }
+}
+
 let pad = 8.4px
 let inner = 7px
 let gap = 7px
@@ -83,6 +92,10 @@ let tight = 3.5px
 let row = 18.2px
 let label = 10px
 let tabs_h = 3 * row + 4 * tight
+// The collapse switch's icon, and the ring of black around it when it is
+// drawn over the scene, in the icon's 24-unit grid.
+let icon_weight = 2
+let icon_ring = 2.5
 let slider_h = 23px
 let tabs = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
 // The pages, two to a row.
@@ -94,265 +107,314 @@ let layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
 // albedo's three sliders and three of a material's, and clips the rest.
 let page_h = 5 * slider_h + 4 * gap + 2 * inner
 let footer_h = 4 * row + 3 * tight
-let min_h = 2 * pad + 2 * row + tabs_h + footer_h + page_h + 4 * gap
+let min_h = 2 * pad + 3 * row + tabs_h + footer_h + page_h + 5 * gap
 // The narrowest it is, which is what it opens at.
 let min_w = 224px
 
+let width = max(model.w * 1px, min_w)
+
 scene {
-  size = (max(model.w * 1px, min_w), max(model.h * 1px, min_h))
+  size = (width, max(model.h * 1px, min_h))
 
-  stack {
-    pin = 0px; finish = theme.bg_backdrop
+  // Collapsed, nothing but the switch that opens it, where the switch that
+  // closed it was, on nothing: the scene shows through to the window's edge.
+  // White on a ring of black, so it reads on whatever is beneath. White is
+  // emitted rather than lit, so the sidebar's rig cannot grey it.
+  if model.collapsed {
+    stack {
+      id = expand; bind = model.collapsed; value = false; role = button; label = "SHOW SIDEBAR"
+      at = (width - pad - row, pad); size = (row, row)
 
-    column {
-      pin = pad; gap = gap
+      column {
+        pin = 0px; align = center; justify = center
 
-      // What the sidebar is for.
-      row {
-        h = row; gap = tight; align = stretch
+        stack {
+          size = (2 * style.label_size, 2 * style.label_size)
 
-        lib_switch { id = mode_rig; grow = 1; h = row; slot = model.mode; value = 0; label = "RIG" }
-        lib_switch { id = mode_finish; grow = 1; h = row; slot = model.mode; value = 1; label = "FINISH" }
-      }
+          stack {
+            pin = 0px
 
-      if model.mode == 1 {
-        // The finish page: a click on the scene picks a surface, and each
-        // slider rewrites a literal in the file it was made from.
-        lib_panel {
-          inset; clip; grow = 1
-
-          column {
-            pin = inner; gap = tight
-
-            text {
-              content = model.f_title; size = label; weight = 700; tracking = 0.8px
-              finish = { albedo = theme.text_label.albedo }
+            icon {
+              name = "panel-right-open"; size = 2 * style.label_size; weight = icon_weight + 2 * icon_ring
+              finish = { albedo = #000000, material = flat }
             }
-            if model.f_picked {
-              // The albedo as a light, since the sidebar is lit by a rig of
-              // its own and would shade it as paint.
-              row {
-                h = row; gap = tight; align = stretch
+          }
+          stack {
+            pin = 0px
 
-                stack {
-                  w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
-                  finish = { albedo = #000000, emission = model.f_colour }
-                }
-                text {
-                  content = model.f_hex; size = label * 1.1; weight = 700; valign = center
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                stack { grow = 1 }
-                text {
-                  content = model.f_lch; size = label * 0.95; valign = center
-                  finish = { albedo = theme.text_label.albedo }
-                }
-              }
-              text {
-                content = model.f_albedo; size = label * 0.95
-                finish = { albedo = theme.text_label.albedo }
-              }
-              for (i, p) in model.f_params {
-                if p.albedo {
-                  lib_stacked_slider {
-                    id = fparam[i]; slot = model.f_vals[i]
-                    label = p.label; unit = p.unit; range = p.lo .. p.hi
-                  }
-                }
-              }
-              text {
-                content = model.f_readout; size = label * 0.95
-                finish = { albedo = theme.text_label.albedo }
-              }
-              text {
-                content = model.f_emission; size = label * 0.95
-                finish = { albedo = theme.text_label.albedo }
-              }
-              text {
-                content = model.f_material; size = label * 0.95
-                finish = { albedo = theme.text_label.albedo }
-              }
-              for (i, p) in model.f_params {
-                if not p.albedo {
-                  lib_stacked_slider {
-                    id = fparam[i]; slot = model.f_vals[i]
-                    label = p.label; unit = p.unit; range = p.lo .. p.hi
-                  }
-                }
-              }
+            icon {
+              name = "panel-right-open"; size = 2 * style.label_size; weight = icon_weight
+              finish = { albedo = #000000, emission = #ffffff, material = flat }
             }
-            stack { grow = 1 }
           }
         }
-      } else {
-        // Whose rig the sliders show.
+      }
+    }
+  } else {
+    stack {
+      pin = 0px; finish = theme.bg_backdrop
+
+      column {
+        pin = pad; gap = gap
+
+        // Folding it away.
         row {
           h = row; gap = tight; align = stretch
 
-          text {
-            content = "RIG"; size = label; weight = 700; tracking = 0.8px; valign = center
-            finish = { albedo = theme.text_label.albedo }
-          }
           stack { grow = 1 }
-          lib_switch { id = follow; w = 56px; h = row; slot = model.source; value = 0; label = "SCENE" }
-          lib_switch { id = viewer; w = 56px; h = row; slot = model.source; value = 1; label = "VIEWER" }
-        }
-
-        // The pages.
-        lib_panel {
-          h = tabs_h
-
-          column {
-            pin = tight; gap = tight
-
-            for r in tab_rows {
-              row {
-                h = row; gap = tight; align = stretch
-
-                for i in r {
-                  lib_switch {
-                    id = tab[i]; grow = 1; h = row
-                    slot = model.tab; value = i; label = tabs[i]
-                  }
-                }
-              }
-            }
+          lib_switch {
+            id = collapse; w = row; h = row; slot = model.collapsed; value = true; active = false
+            label = "HIDE SIDEBAR"; icon = "panel-right-close"
           }
         }
 
-        // The page, clipped so a short window truncates it rather than
-        // spilling sliders over the canvas.
-        lib_panel {
-          inset; clip; grow = 1
+        // What the sidebar is for.
+        row {
+          h = row; gap = tight; align = stretch
 
-          column {
-            pin = inner; gap = gap
+          lib_switch { id = mode_rig; grow = 1; h = row; slot = model.mode; value = 0; label = "RIG" }
+          lib_switch { id = mode_finish; grow = 1; h = row; slot = model.mode; value = 1; label = "FINISH" }
+        }
 
-            if model.tab == 0 {
-              for r in [0, 3] {
-                row {
-                  h = row; gap = tight; align = stretch
+        if model.mode == 1 {
+          // The finish page: a click on the scene picks a surface, and each
+          // slider rewrites a literal in the file it was made from.
+          lib_panel {
+            inset; clip; grow = 1
 
-                  for c in [0, 1, 2] {
-                    lib_switch {
-                      id = layer[r + c]; grow = 1; h = row
-                      slot = model.layers[r + c]; value = not model.layers[r + c]
-                      active = model.layers[r + c]; label = layer_names[r + c]
-                    }
-                  }
-                }
-              }
-              row {
-                h = row; gap = tight; align = stretch
+            column {
+              pin = inner; gap = tight
 
-                lib_switch { id = all; grow = 1; h = row; slot = model.act; value = "all"; active = false; label = "ALL" }
-                lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
-              }
               text {
-                content = model.caption; grow = 1; size = label * 0.95
+                content = model.f_title; size = label; weight = 700; tracking = 0.8px
                 finish = { albedo = theme.text_label.albedo }
               }
-            } else {
-              for (i, p) in model.params {
-                if p.tab == model.tab {
-                  lib_stacked_slider {
-                    id = param[i]; slot = model.vals[i]
-                    label = p.label; unit = p.unit; range = p.lo .. p.hi
-                  }
-                }
-              }
-              // The light the hue and saturation make, since the sidebar is
-              // lit by its own rig and cannot show it any other way. Emissive,
-              // because it is a light rather than a paint.
-              if model.tab == 2 {
+              if model.f_picked {
+                // The albedo as a light, since the sidebar is lit by a rig of
+                // its own and would shade it as paint.
                 row {
                   h = row; gap = tight; align = stretch
 
+                  stack {
+                    w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
+                    finish = { albedo = #000000, emission = model.f_colour }
+                  }
                   text {
-                    content = "COLOUR"; size = label; weight = 700; tracking = 0.8px; valign = center
+                    content = model.f_hex; size = label * 1.1; weight = 700; valign = center
                     finish = { albedo = theme.text_label.albedo }
                   }
                   stack { grow = 1 }
                   text {
-                    content = model.key_hex; size = label; valign = center
+                    content = model.f_lch; size = label * 0.95; valign = center
                     finish = { albedo = theme.text_label.albedo }
                   }
-                  stack {
-                    w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
-                    finish = { albedo = #000000, emission = model.key_color }
+                }
+                text {
+                  content = model.f_albedo; size = label * 0.95
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                for (i, p) in model.f_params {
+                  if p.albedo {
+                    lib_stacked_slider {
+                      id = fparam[i]; slot = model.f_vals[i]
+                      label = p.label; unit = p.unit; range = p.lo .. p.hi
+                    }
                   }
                 }
-              }
-              if model.tab == 3 {
-                row {
-                  h = row; gap = tight; align = stretch
-
-                  lib_switch { id = normalize; grow = 1; h = row; slot = model.act; value = "normalize"; active = false; label = "NORMALIZE" }
+                text {
+                  content = model.f_readout; size = label * 0.95
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                text {
+                  content = model.f_emission; size = label * 0.95
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                text {
+                  content = model.f_material; size = label * 0.95
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                for (i, p) in model.f_params {
+                  if not p.albedo {
+                    lib_stacked_slider {
+                      id = fparam[i]; slot = model.f_vals[i]
+                      label = p.label; unit = p.unit; range = p.lo .. p.hi
+                    }
+                  }
                 }
               }
               stack { grow = 1 }
             }
           }
+        } else {
+          // Whose rig the sliders show.
+          row {
+            h = row; gap = tight; align = stretch
+
+            text {
+              content = "RIG"; size = label; weight = 700; tracking = 0.8px; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+            stack { grow = 1 }
+            lib_switch { id = follow; w = 56px; h = row; slot = model.source; value = 0; label = "SCENE" }
+            lib_switch { id = viewer; w = 56px; h = row; slot = model.source; value = 1; label = "VIEWER" }
+          }
+
+          // The pages.
+          lib_panel {
+            h = tabs_h
+
+            column {
+              pin = tight; gap = tight
+
+              for r in tab_rows {
+                row {
+                  h = row; gap = tight; align = stretch
+
+                  for i in r {
+                    lib_switch {
+                      id = tab[i]; grow = 1; h = row
+                      slot = model.tab; value = i; label = tabs[i]
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // The page, clipped so a short window truncates it rather than
+          // spilling sliders over the canvas.
+          lib_panel {
+            inset; clip; grow = 1
+
+            column {
+              pin = inner; gap = gap
+
+              if model.tab == 0 {
+                for r in [0, 3] {
+                  row {
+                    h = row; gap = tight; align = stretch
+
+                    for c in [0, 1, 2] {
+                      lib_switch {
+                        id = layer[r + c]; grow = 1; h = row
+                        slot = model.layers[r + c]; value = not model.layers[r + c]
+                        active = model.layers[r + c]; label = layer_names[r + c]
+                      }
+                    }
+                  }
+                }
+                row {
+                  h = row; gap = tight; align = stretch
+
+                  lib_switch { id = all; grow = 1; h = row; slot = model.act; value = "all"; active = false; label = "ALL" }
+                  lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
+                }
+                text {
+                  content = model.caption; grow = 1; size = label * 0.95
+                  finish = { albedo = theme.text_label.albedo }
+                }
+              } else {
+                for (i, p) in model.params {
+                  if p.tab == model.tab {
+                    lib_stacked_slider {
+                      id = param[i]; slot = model.vals[i]
+                      label = p.label; unit = p.unit; range = p.lo .. p.hi
+                    }
+                  }
+                }
+                // The light the hue and saturation make, since the sidebar is
+                // lit by its own rig and cannot show it any other way. Emissive,
+                // because it is a light rather than a paint.
+                if model.tab == 2 {
+                  row {
+                    h = row; gap = tight; align = stretch
+
+                    text {
+                      content = "COLOUR"; size = label; weight = 700; tracking = 0.8px; valign = center
+                      finish = { albedo = theme.text_label.albedo }
+                    }
+                    stack { grow = 1 }
+                    text {
+                      content = model.key_hex; size = label; valign = center
+                      finish = { albedo = theme.text_label.albedo }
+                    }
+                    stack {
+                      w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
+                      finish = { albedo = #000000, emission = model.key_color }
+                    }
+                  }
+                }
+                if model.tab == 3 {
+                  row {
+                    h = row; gap = tight; align = stretch
+
+                    lib_switch { id = normalize; grow = 1; h = row; slot = model.act; value = "normalize"; active = false; label = "NORMALIZE" }
+                  }
+                }
+                stack { grow = 1 }
+              }
+            }
+          }
+        }
+
+        // The scheme, the zoom, and what to do with the rig.
+        column {
+          gap = tight
+
+          row {
+            h = row; gap = tight; align = stretch
+
+            text {
+              content = "SCHEME"; size = label; weight = 700; tracking = 0.8px; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+            stack { grow = 1 }
+            lib_switch { id = system; w = 52px; h = row; slot = model.scheme; value = 0; label = "SYSTEM" }
+            lib_switch { id = light; w = 52px; h = row; slot = model.scheme; value = 1; label = "LIGHT" }
+            lib_switch { id = dark; w = 52px; h = row; slot = model.scheme; value = 2; label = "DARK" }
+          }
+
+          row {
+            h = row; gap = tight; align = stretch
+
+            text {
+              content = "ZOOM"; size = label; weight = 700; tracking = 0.8px; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+            stack { grow = 1 }
+            lib_switch { id = zoom_out; w = row; h = row; slot = model.act; value = "zoom_out"; active = false; label = "-" }
+            text {
+              content = model.zoom; w = min_w * 0.22; size = label * 1.1; weight = 700
+              align = center; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+            lib_switch { id = zoom_in; w = row; h = row; slot = model.act; value = "zoom_in"; active = false; label = "+" }
+          }
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = fit; grow = 1; h = row; slot = model.act; value = "fit"; active = false; label = "FIT" }
+            lib_switch { id = one; grow = 1; h = row; slot = model.act; value = "one"; active = false; label = "1:1" }
+            lib_switch {
+              id = pixels; grow = 1; h = row; slot = model.pixels; value = not model.pixels
+              active = model.pixels; label = "PIXELS"
+            }
+          }
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = reset; grow = 1; h = row; slot = model.act; value = "reset"; active = false; label = "RESET RIG" }
+            lib_switch { id = print; grow = 1; h = row; slot = model.act; value = "print"; active = false; label = "PRINT RIG" }
+          }
         }
       }
 
-      // The scheme, the zoom, and what to do with the rig.
-      column {
-        gap = tight
-
-        row {
-          h = row; gap = tight; align = stretch
-
-          text {
-            content = "SCHEME"; size = label; weight = 700; tracking = 0.8px; valign = center
-            finish = { albedo = theme.text_label.albedo }
-          }
-          stack { grow = 1 }
-          lib_switch { id = system; w = 52px; h = row; slot = model.scheme; value = 0; label = "SYSTEM" }
-          lib_switch { id = light; w = 52px; h = row; slot = model.scheme; value = 1; label = "LIGHT" }
-          lib_switch { id = dark; w = 52px; h = row; slot = model.scheme; value = 2; label = "DARK" }
-        }
-
-        row {
-          h = row; gap = tight; align = stretch
-
-          text {
-            content = "ZOOM"; size = label; weight = 700; tracking = 0.8px; valign = center
-            finish = { albedo = theme.text_label.albedo }
-          }
-          stack { grow = 1 }
-          lib_switch { id = zoom_out; w = row; h = row; slot = model.act; value = "zoom_out"; active = false; label = "-" }
-          text {
-            content = model.zoom; w = min_w * 0.22; size = label * 1.1; weight = 700
-            align = center; valign = center
-            finish = { albedo = theme.text_label.albedo }
-          }
-          lib_switch { id = zoom_in; w = row; h = row; slot = model.act; value = "zoom_in"; active = false; label = "+" }
-        }
-        row {
-          h = row; gap = tight; align = stretch
-
-          lib_switch { id = fit; grow = 1; h = row; slot = model.act; value = "fit"; active = false; label = "FIT" }
-          lib_switch { id = one; grow = 1; h = row; slot = model.act; value = "one"; active = false; label = "1:1" }
-          lib_switch {
-            id = pixels; grow = 1; h = row; slot = model.pixels; value = not model.pixels
-            active = model.pixels; label = "PIXELS"
-          }
-        }
-        row {
-          h = row; gap = tight; align = stretch
-
-          lib_switch { id = reset; grow = 1; h = row; slot = model.act; value = "reset"; active = false; label = "RESET RIG" }
-          lib_switch { id = print; grow = 1; h = row; slot = model.act; value = "print"; active = false; label = "PRINT RIG" }
-        }
+      // The left edge, dragged to make the sidebar wider or narrower. Last,
+      // so it is over the column's edge rather than under it.
+      lib_sash {
+        id = edge; slot = model.edge; travel = model.edge_travel * 1px; label = "WIDTH"
+        at = (0px, 0px); w = 5px; h = 100pct
       }
-    }
-
-    // The left edge, dragged to make the sidebar wider or narrower. Last,
-    // so it is over the column's edge rather than under it.
-    lib_sash {
-      id = edge; slot = model.edge; travel = model.edge_travel * 1px; label = "WIDTH"
-      at = (0px, 0px); w = 5px; h = 100pct
     }
   }
 }

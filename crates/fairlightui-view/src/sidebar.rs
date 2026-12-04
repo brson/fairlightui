@@ -81,6 +81,7 @@ struct Shown {
     pointer: (Option<Id>, Vec<Id>),
     scheme: Scheme,
     shown: bool,
+    collapsed: bool,
     ui: f32,
     width: f32,
     mode: Mode,
@@ -159,6 +160,7 @@ impl Sidebar {
         let m = &mut self.doc.model;
         m.set("h", Value::num(s.window.h / (SCALE * s.ui)));
         m.set("w", Value::num(s.width));
+        m.set("collapsed", Value::Bool(s.collapsed));
         let (lo, hi) = Inspector::widths();
         m.set("edge", Value::num(Inspector::edge(s.width)));
         m.set("edge_travel", Value::num(hi - lo));
@@ -241,6 +243,7 @@ impl Sidebar {
             pointer: self.pointer.clone(),
             scheme: self.doc.scheme(),
             shown: insp.shown,
+            collapsed: insp.collapsed,
             ui: insp.ui,
             width: insp.width,
             mode: insp.mode,
@@ -255,7 +258,7 @@ impl Sidebar {
             choice: insp.scheme,
         };
         if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
-            let (scene, fit) = self.build(&shown, insp.sidebar_w(), metrics);
+            let (scene, fit) = self.build(&shown, insp.panel_w(), metrics);
             self.built = Some((shown, scene, fit));
         }
         let (_, scene, fit) = self.built.as_ref().expect("just built");
@@ -268,7 +271,7 @@ impl Sidebar {
         self.built.as_ref().map(|(_, scene, fit)| (scene, *fit))
     }
 
-    fn build(&mut self, shown: &Shown, sidebar_w: f32, metrics: &mut dyn TextMeasure) -> (Scene, Fit) {
+    fn build(&mut self, shown: &Shown, panel_w: f32, metrics: &mut dyn TextMeasure) -> (Scene, Fit) {
         if !shown.shown {
             let empty = fairlightui_core::display::DisplayList { viewport: shown.window.as_scene(), ..Default::default() };
             return (Scene::new(empty, self.doc.materials().clone(), *self.doc.lighting()), Fit::IDENTITY);
@@ -278,7 +281,7 @@ impl Sidebar {
         let s = self.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
         // Its place in the window's logical pixels, then those in device
         // pixels.
-        let at = LogicalPoint::new(shown.window.w - sidebar_w, 0.0).to_device(shown.unit);
+        let at = LogicalPoint::new(shown.window.w - panel_w, 0.0).to_device(shown.unit);
         let fit = Fit { scale: SCALE * shown.ui * shown.unit.get(), dx: at.x, dy: at.y };
         (s, fit)
     }
@@ -316,6 +319,7 @@ impl Sidebar {
             ("source", _, Some(_)) => inspector::SOURCE_VIEWER,
             ("layers", Some(i), _) => layer_id(i),
             ("pixels", _, _) => inspector::PIXELS,
+            ("collapsed", _, _) => inspector::COLLAPSE,
             ("scheme", _, Some(v)) => match v.as_num()? as usize {
                 0 => inspector::SCHEME_SYSTEM,
                 1 => inspector::SCHEME_LIGHT,

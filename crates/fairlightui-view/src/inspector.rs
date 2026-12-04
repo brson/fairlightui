@@ -601,6 +601,9 @@ pub const EDGE: Id = Id::new("fl.edge");
 /// How much wider than its narrowest the sidebar can be dragged.
 pub const WIDEST: f32 = 2.5;
 
+/// Folds the sidebar away to one switch over the scene, and back.
+pub const COLLAPSE: Id = Id::new("fl.collapse");
+
 pub const MODE_RIG: Id = Id::new("fl.mode.rig");
 pub const MODE_FINISH: Id = Id::new("fl.mode.finish");
 
@@ -658,6 +661,10 @@ pub struct Inspector {
     pub unit: ScaleFactor,
     /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
     pub shown: bool,
+    /// Whether the sidebar is folded away to the switch that opens it. The
+    /// canvas is the window, as when hidden, and the switch is drawn over
+    /// it.
+    pub collapsed: bool,
     /// How wide the sidebar is, in `inspector.fui`'s units: from its
     /// designed width, which is the narrowest, to [`WIDEST`] times that.
     pub width: f32,
@@ -683,6 +690,7 @@ impl Default for Inspector {
             pixels: false,
             unit: ScaleFactor::ONE,
             shown: true,
+            collapsed: false,
             width: sidebar::design().w,
             ui: DEFAULT_UI_SCALE,
             scheme: None,
@@ -718,9 +726,22 @@ impl Inspector {
         sidebar::SCALE * self.ui.max(0.1)
     }
 
-    /// Logical pixels of sidebar, which is none when it is hidden.
+    /// Whether the whole sidebar is drawn: shown, and not collapsed.
+    pub fn open(&self) -> bool {
+        self.shown && !self.collapsed
+    }
+
+    /// Logical pixels of sidebar, which is none when it is hidden or
+    /// collapsed.
     pub fn sidebar_w(&self) -> f32 {
-        if self.shown { self.width * self.sidebar_scale() } else { 0.0 }
+        if self.open() { self.panel_w() } else { 0.0 }
+    }
+
+    /// Logical pixels the sidebar's document is placed across, collapsed or
+    /// not, so the switch that opens it stays where the one that closed it
+    /// was.
+    pub fn panel_w(&self) -> f32 {
+        self.width * self.sidebar_scale()
     }
 
     /// The narrowest and widest the sidebar is, in `inspector.fui`'s units.
@@ -740,7 +761,7 @@ impl Inspector {
     /// The shortest window the sidebar's contents fit in, so it cannot be
     /// dragged into a shape it was not laid out for.
     pub fn min_h(&self) -> f32 {
-        if self.shown { sidebar::design().h * self.sidebar_scale() } else { 0.0 }
+        if self.open() { sidebar::design().h * self.sidebar_scale() } else { 0.0 }
     }
 
     /// What is left of a `window` for the scene.
@@ -841,6 +862,7 @@ impl Inspector {
             return None;
         }
         match id {
+            COLLAPSE => self.collapsed = !self.collapsed,
             MODE_RIG => self.mode = Mode::Rig,
             MODE_FINISH => self.mode = Mode::Finish,
             SOURCE_SCENE => self.source = Source::Scene,

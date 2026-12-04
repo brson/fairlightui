@@ -132,7 +132,7 @@ fn sidebar_w() -> f32 {
 /// The window these render into. Not a round number on purpose: it is what the
 /// viewer opens at, so a size the sidebar cannot fit in fails here.
 const W: u32 = 1160;
-const H: u32 = 558;
+const H: u32 = 594;
 
 /// Which is what this holds it to.
 #[test]
@@ -246,7 +246,7 @@ fn centre_of(insp: &Inspector, label: &str, size: LogicalSize) -> DevicePoint {
         .unwrap_or_else(|| panic!("no control labelled {label} in the sidebar"));
     let at = fit.point(e.rect.center());
     let x = at.to_logical(ScaleFactor::ONE).x;
-    assert!(x >= size.w - insp.sidebar_w(), "{label} is at {x}, left of the sidebar");
+    assert!(x >= size.w - insp.panel_w(), "{label} is at {x}, left of the sidebar");
     at
 }
 
@@ -284,6 +284,54 @@ fn clicking_a_switch_in_the_sidebar_changes_what_the_next_frame_draws() {
     assert_eq!(insp.lighting().ao_strength, 0.0, "the AO switch did not reach the rig");
     click(&mut insp, "AO", size);
     assert_eq!(insp.lighting().ao_strength, 0.3);
+}
+
+#[test]
+fn collapsing_the_sidebar_leaves_the_switch_that_opens_it_where_it_was() {
+    let size = LogicalSize::new(W as f32, H as f32);
+    let mut insp = Inspector::default();
+    let closing = centre_of(&insp, "HIDE SIDEBAR", size);
+    click(&mut insp, "HIDE SIDEBAR", size);
+    assert!(insp.collapsed, "the switch did not collapse the sidebar");
+    assert_eq!(insp.canvas(size).w, size.w, "collapsed, the canvas is the window");
+    let opening = centre_of(&insp, "SHOW SIDEBAR", size);
+    assert!(
+        (closing.x - opening.x).abs() < 0.5 && (closing.y - opening.y).abs() < 0.5,
+        "the switch moved from {closing:?} to {opening:?}"
+    );
+    click(&mut insp, "SHOW SIDEBAR", size);
+    assert!(!insp.collapsed, "the switch did not open the sidebar again");
+}
+
+#[test]
+fn the_collapsed_sidebar_is_one_white_switch_over_the_scene() {
+    let size = LogicalSize::new(W as f32, H as f32);
+    let collapsed = Inspector { collapsed: true, ..Inspector::default() };
+    let at = centre_of(&collapsed, "SHOW SIDEBAR", size);
+    shot!(img, collapsed, W, H, {
+        // Where the sidebar's backdrop was is now the scene's letterbox,
+        // uncovered, so nothing but the switch is drawn there.
+        for y in [2, H / 2, H - 3] {
+            for x in [W - 100, W - 2] {
+                assert_eq!(img.pixel(x, y)[3], 0, "something is drawn at {x},{y}");
+            }
+        }
+        // The icon's strokes are white, and ringed in black.
+        let (cx, cy) = (at.x as u32, at.y as u32);
+        let span = 16;
+        let around = (cx - span..cx + span).flat_map(|x| (cy - span..cy + span).map(move |y| (x, y)));
+        let (mut white, mut black) = (0, 0);
+        for (x, y) in around {
+            let p = img.pixel(x, y);
+            if p[3] == 255 && lum(&img, x, y) > 230 {
+                white += 1;
+            }
+            if p[3] == 255 && lum(&img, x, y) < 16 {
+                black += 1;
+            }
+        }
+        assert!(white > 20 && black > 20, "{white} white and {black} black pixels at the switch");
+    });
 }
 
 #[test]
