@@ -5,14 +5,29 @@ _Summary_:
 
 _ABTstract_
 
-The FairlightUI PBR UI framework has essential layout, rendering and encapsulation capabilities
-but no house style.
-As a first step toward designing the initial controls
-I develop a palette of colors, PBR materials, and HDR lights,
-taking influence from Material Design, Fluent Design, and the Apple Human Interface Guidelines.
-To reduce the feedback cycle I give the Fairlight UI viewer finish editing mode.
+The FairlightUI PBR UI framework has essential layout,
+rendering and encapsulation capabilities but no house style:
+no default color palette,
+no chosen colors for common semantics like alerts.
+It has no design guidelines as exist for Material Design, Fluent Design,
+and Apple's Human Interface Guidelines.
+Because Fairlight UI has a physically-based renderer with an HDR pipeline,
+it needs not just a color palette,
+but also palette of physical materials and emissive lights.
+I develop an initial PBR/HDR palette for Fairlight UI
+taking influence from existing design guidelines.
 
 -->
+
+
+todo intro
+
+
+I am eager to start writing applications in this UI toolkit,
+but my current library of UI components has been developed in an ad-hoc process
+as needed for validating the work.
+
+
 
 
 ## A UI palette, but for materials
@@ -30,16 +45,153 @@ but also in more traditional UI domains,
 where perhaps a more restrained application of PBR will
 lend more graphical nuance even if not mimicking real-world materials.
 
+Fairlight UI draws all its surfaces with a _finish_,
+composed of three values:
+
+- _albedo_, which can be thought of as the color of the surface
+  before light interacts with it.
+- _material_, a physically-based description of how light interacts
+  with the surface.
+  The material's properties include roughness, specularity, metallic,
+  and more. 
+- _emissive_, the color of light directly emitted by the surface,
+  if any.
+  Emissive color values can extend beyond #ffffff,
+  causing HDR saturation and bloom.
+
+The application itself contains a dynamically
+configurable lighting rig that defines the position of the key light
+in 3D space above the plane of the pseudo-3D application,
+the ambient occlusion configuration, the bloom configuration, and more.
+
+For this work I intend to
+
+- pick a default palette of albedo colors, for both dark and light mode,
+- pick a default palette of materials covering a range of light-interaction behaviors,
+  such as plastics, metals, lenses.
+- pick a default palette of lights in multiple intensity levels.
+- assign some of those semantic purposes as for alerts.
+
+This will become the beginning of the design guidelines
+for Fairlight UI.
+
 
 
 
 ## Surveying the landscape
+
+My main references for designing modern
+user interfaces are
+[Google's Material Design](https://m3.material.io/),
+[Microsoft's Fluent Design](https://fluent2.microsoft.design/),
+and [Apple's Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/).
+
+All three have something to say about how to use color in application UIs.
+Let's see.
+
+
+
+
+### Material Design
+
+https://m3.material.io/styles/color/system/overview
+https://m3.material.io/styles/color/roles
+https://m3.material.io/styles/color/static/baseline
+
+They algorithmicly adjust colors for light/dark mode.
+They assign certain colors to roles like primary, secondary, tertiary, and error.
+Apps have a color scheme that includes a set of colors and their roles,
+for light and dark modes.
+There is a baseline color scheme.
+They have _dynamic_ color schemes that algorithmic adjust to content like photos.
+
+Their baseline color scheme is the equivalent to what I want to develop here.
+
+Material does not define a broad-spectrum general color palette,
+only a role-based scheme.
+
+todo screenshots
+
+
+### Fluent Design
+
+https://fluent2.microsoft.design/color
+
+Three color palettes: neutral, shared, and brand.
+Heavy emphasis on brand colors.
+Neutral just means the grays.
+Shared is a basic palette covering the spectrum.
+Brand colors are application specific,
+similar to Material's color scheme.
+
+Both Material and Fluent define their color schemes
+in terms of a standardized design token (https://www.designtokens.org/).
+Tokens are basically variables,
+but with a bunch of standardization around their semantics,
+how they relate to each other,
+and how they fit into the wide variety of UI theming systems across platforms.
+It's probably worth reading and deciding if I should take anything from it.
+
+They have a large collection of default color tokens.
+
+https://fluent2.microsoft.design/color-tokens
+
+
+
+
+### Apple HIG
+
+https://developer.apple.com/design/human-interface-guidelines/color
+
+They emphasize inclusive color,
+most particularly being careful about making roles distinct for the color-blind,
+but also the cultural context of colors
+(red has strong negative associations in the west, strong positive associations in China).
+
+They also discuss color spaces at length.
+Since Fairlight UI is an HDR toolkit I should probably review and understand this.
+Fairlight UI tonemaps RGB colors onto an extended color space during rendering.
+
+Their system color swatch is concise and easy to read.
+todo screenshot.
+
+They have a concept of primary, secondary, tertiary, like Material.
+macOS defines a single app-specific _accent color_,
+but otherwise apps seem to be encouraged to use the system colors.
+
+Two sets of background colors: system and "grouped".
+
+Dark mode/light mode, handpicked I think, not algorithmic.
+Also high contrast dark/light mode.
+
+https://developer.apple.com/design/human-interface-guidelines/dark-mode
+
+The numbered system grays _change direction_ depending on dark and light mode.
+Starting at a medium gray, they get lighter toward white in light mode,
+and darker toward black in dark mode.
+
+They do have role-based colors but they are only described in terms of their UIKit variable names.
+They don't show the colors or exampmles of their usage.
+
+Apple actually does talk about materials
+because their design language includes translucent layers
+that transform the layer beneath.
+This includes traditional blending modes, blur, "vibrancy",
+and the recent Liquid Glass refractive effect.
+
+https://developer.apple.com/design/human-interface-guidelines/materials
+
+They don't use design tokens.
+
 
 
 
 ## Some goals and requirements
 
 lightmode/darkmode
+
+Fairlight UI doesn't currently support translucent layers
+so I won't consider iOS-style liquid glass and vibrancy effects.
 
 
 
