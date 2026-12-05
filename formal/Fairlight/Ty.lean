@@ -290,7 +290,7 @@ def conforms (v : Value) : Ty → Bool
     | .list xs => xs.all fun x => conforms x t
     | _ => false
   | .record wanted => match v with
-    | .record fs => allConform fs wanted
+    | .record fs => fs.length == wanted.length && allConform fs wanted
     | _ => false
   | .ident m => match v with
     | .name n => n == m

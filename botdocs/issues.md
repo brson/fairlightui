@@ -9,6 +9,7 @@ rule is what it is.
 - [Numbers became counts and indexes by casting](#numbers-became-counts-and-indexes-by-casting) -- fixed
 - [A finish fitted any record of its field names](#a-finish-fitted-any-record-of-its-field-names) -- fixed
 - [A comparison held only its outermost numbers to one quantity](#a-comparison-held-only-its-outermost-numbers-to-one-quantity) -- fixed
+- [A record type named only some of its values' fields](#a-record-type-named-only-some-of-its-values-fields) -- fixed
 
 ## A component's root positioned its instances
 
@@ -276,3 +277,38 @@ same name, of different quantities, and a union mismatched where a member
 is. A comparison of two types it finds such a pair in is refused, in the
 evaluator's words. The regression test is
 `a_comparison_of_lists_holds_their_numbers_to_one_quantity`.
+
+## A record type named only some of its values' fields
+
+December 2026, extending the formal model's operators to records.
+
+### What happened
+
+A record type named the fields its values had *at least*: a caller could
+pass `{ w = 20px, label = "y", more = 1 }` where `{ w: px, label: str }`
+was declared, an `in` slot could name fewer fields than its caller's and an
+`out` slot more. But `==` holds every number two records share, field by
+field, to one quantity, the fields no type names included. Two values typed
+`{ a: px }` holding `{ a = 1px, z = 1px }` and `{ a = 1px, z = 1deg }` were
+refused when compared, with nothing at load to say so, and no proof about
+`==` on records could hold.
+
+### Why
+
+The lower bound served the inference that typed a prop by its default.
+Nothing used it: with exact record types the whole suite failed only the
+two tests written to exercise it, and every record a host writes into a
+slot -- the viewer's `params`, `f_params`, `rows`, `lines` and `mark`, the
+examples' `params`, `presets`, `look`, `series` and `items` -- and every
+record passed to a component has exactly its type's fields.
+
+### What was done
+
+A record type names every field its values have: `conforms` and `fits`
+want the same fields, a record written against a declared type may not
+have another (`` `r`'s type has no field `b` ``), and a host writing one
+with another is a host's mistake. Where two record types differ only in
+their fields, a diagnostic writes both out rather than calling each "a
+record". The tests are `a_record_has_exactly_its_types_fields`,
+`a_record_argument_has_exactly_its_parameters_fields` and
+`a_slot_argument_is_held_to_its_callers_type_by_its_flow`.

@@ -12,8 +12,7 @@ make that value, the frame that reads it is refused.
 
 Some value, not every value: a union is refused if any member is, so that
 `if c { "a" } else { b }` is refused where a string is wanted although its
-first branch reads; and a record type names the fields its values have at
-least, so a value may be edges where its type is not.
+first branch reads.
 
 The theorem is about well-formed types: a union has a member, and a
 record's names are distinct (`Ty.wf`). The check pass builds no other.
@@ -70,6 +69,10 @@ def Fields.sample : Fields → List (String × Value)
 
 end
 
+theorem Fields.sample_length : (fs : Fields) → fs.sample.length = fs.length
+  | .nil => rfl
+  | .cons _ _ fs => by simp [Fields.sample, Fields.length, Fields.sample_length fs]
+
 theorem Tys.wf_of_mem {t : Ty} : (ts : Tys) → ts.wf = true → t ∈ ts.toList → t.wf = true
   | .nil, _, hm => by simp at hm
   | .cons u us, hw, hm => by
@@ -95,7 +98,7 @@ theorem conforms_sample (t : Ty) (hw : t.wf = true) : conforms t.sample t = true
   cases t with
   | num u => cases u <;> simp [Ty.sample, conforms, Unit.sameQuantity]
   | record fs =>
-    simp only [Ty.sample, conforms]
+    simp only [Ty.sample, conforms, Fields.sample_length, beq_self_eq_true, Bool.true_and]
     exact fields_sample fs (by simpa [Ty.wf] using hw)
   | either ts =>
     cases ts with
@@ -116,10 +119,6 @@ theorem fields_sample (fs : Fields) (hw : fs.wf = true) : allConform fs.sample f
     exact fields_sample rest hw.2
 
 end
-
-theorem Fields.sample_length : (fs : Fields) → fs.sample.length = fs.length
-  | .nil => rfl
-  | .cons _ _ fs => by simp [Fields.sample, Fields.length, Fields.sample_length fs]
 
 theorem Fields.sample_hasKey (n : String) : (fs : Fields) → fs.sample.any (·.1 == n) = fs.hasKey n
   | .nil => rfl

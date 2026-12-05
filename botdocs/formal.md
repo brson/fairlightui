@@ -124,9 +124,8 @@ which needs the expression language modelled (see below).
 
 It is *some* value, not *every* value, and that is the check pass's own
 choice: a union is refused if any member is, so `if c { "a" } else { b }`
-where a string is wanted is refused although its first branch reads; and a
-record type names the fields its values have at least, so a value may be
-edges where its type is not. A well-formed type (`Ty.wf`) has a member in
+where a string is wanted is refused although its first branch reads. A
+well-formed type (`Ty.wf`) has a member in
 every union and names each of a record's fields once, which is every type
 the check pass builds.
 
@@ -179,11 +178,12 @@ Lean without equations to rewrite them by, and a concrete case needs none.
 
 The other operands -- strings, colours, lists, finishes, gradients, `and`
 and `or` -- are held to the model by the differential tests only. Proving
-them sound would meet three things the type system does by design: a union
-let through where one of its members would do, a record type naming only
-the fields its values have at least (`==` compares the others), and a
-tagged type saying nothing of its arguments, so that `linear(1, 2) * 0.5`
-is a gradient scaled to the check pass and a refusal to the evaluator.
+them sound would meet two things: a union let through where one of its
+members would do, which is the check pass's design, and a tagged type
+saying nothing of its arguments, so that `linear(1, 2) * 0.5` is a gradient
+scaled to the check pass and a refusal to the evaluator. A record type was
+a third, naming only the fields its values had at least, so `==` compared
+fields no type named; record types are exact now (see [Issues](issues.md#a-record-type-named-only-some-of-its-values-fields)).
 
 **An expression evaluates to its type** (`expr_sound`, `Proofs/Expr.lean`),
 T1 for the expressions that compute numbers and truths. Where every part of

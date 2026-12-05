@@ -176,6 +176,16 @@ impl Ty {
         }
     }
 
+    /// A type wanted and a type got, in words that tell them apart: as
+    /// `wanted` and `describe` put them, or written out where those say the
+    /// same, as two records of different fields do.
+    fn contrasted(wanted: &Ty, got: &Ty) -> (String, String) {
+        match (wanted.wanted(), got.describe()) {
+            (w, g) if w == g => (format!("`{}`", wanted.written()), format!("`{}`", got.written())),
+            pair => pair,
+        }
+    }
+
     /// What a value of this type is called, in the words
     /// [`crate::value::Value::kind`] uses, so that this pass and the
     /// evaluator say one thing of one mistake.
@@ -1569,9 +1579,9 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Str => Ok(()),
             _ => no("a name"),
         },
-        // A record type names fields its values have at least, so a field a
-        // carve does not take is certain; one it needs and the type does not
-        // name may be there all the same.
+        // A record type names every field its values have, so a field a
+        // carve does not take is certain to be refused; one it needs and the
+        // type lacks, the reader says.
         Want::Carve => match ty {
             Ty::Record(fields) => fields.iter().try_for_each(|(field, t)| {
                 let want = match field.as_str() {
@@ -1911,9 +1921,11 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (Value::Material(_), Ty::Material) => true,
         (Value::Range(..), Ty::Range) => true,
         (Value::List(xs), Ty::List(each)) => xs.iter().all(|x| conforms(x, each)),
-        (Value::Record(fs), Ty::Record(wanted)) => wanted
-            .iter()
-            .all(|(k, t)| fs.iter().find(|(j, _)| j == k).is_some_and(|(_, x)| conforms(x, t))),
+        // Exactly its fields: a record type says what its values are.
+        (Value::Record(fs), Ty::Record(wanted)) => {
+            fs.len() == wanted.len()
+                && wanted.iter().all(|(k, t)| fs.iter().find(|(j, _)| j == k).is_some_and(|(_, x)| conforms(x, t)))
+        }
         (Value::Name(n), Ty::Ident(m)) => **n == **m,
         (Value::Name(_), Ty::Word) => true,
         (Value::Indexed(..), Ty::Indexed) => true,
@@ -1998,15 +2010,23 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
                     ),
                 }
             }
-            for (_, x) in fs.iter().filter(|(j, _)| !wanted.iter().any(|(k, _)| k == j)) {
+            for (k, x) in fs.iter().filter(|(j, _)| !wanted.iter().any(|(k, _)| k == j)) {
                 synth(scope, x, out);
+                out.push(
+                    Diag::new(x.span, format!("`{name}`'s type has no field `{k}`"))
+                        .about("a field its type does not name")
+                        .note("a record type names every field its values have"),
+                );
             }
         }
         _ => {
             let got = synth(scope, e, out);
             if !fits(&got, want) {
                 out.push(
-                    Diag::new(e.span, format!("`{name}` is {}, as its type says, and this is {}", want.wanted(), got.describe()))
+                    Diag::new(e.span, {
+                        let (w, g) = Ty::contrasted(want, &got);
+                        format!("`{name}` is {w}, as its type says, and this is {g}")
+                    })
                         .about(got.describe()),
                 );
             }
@@ -2295,9 +2315,8 @@ impl Uses<'_> {
 ///
 /// Sound rather than lenient: an argument is held to its parameter's type,
 /// since the component's body was checked against that type and may do with
-/// it anything that type allows. A record argument has at least the fields
-/// the default has, each of a type that fits; a finish has the fields a
-/// finish answers to.
+/// it anything that type allows. A record argument has the fields the
+/// parameter's type names and no others, each of a type that fits.
 pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
     match (got, declared) {
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
@@ -2320,7 +2339,7 @@ pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
         (Ty::Material, Ty::Material) => true,
         (Ty::Record(a), Ty::Record(b)) => {
-            b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
+            a.len() == b.len() && b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
         }
         (Ty::List(a), Ty::List(b)) => fits(a, b),
         (a, b) => a == b,
@@ -2494,13 +2513,11 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
             if generic(Param::Prop(i)) {
                 given.push((Param::Prop(i), got, p.value.span));
             } else if !fits(&got, declared) {
+                let (w, g) = Ty::contrasted(declared, &got);
                 out.push(
-                    Diag::new(p.value.span, format!(
-                        "`{}`'s `{}` is {}, and this is {}",
-                        e.name, p.name, declared.wanted(), got.describe()
-                    ))
-                    .about(got.describe())
-                    .note("a prop is typed by its default"),
+                    Diag::new(p.value.span, format!("`{}`'s `{}` is {w}, and this is {g}", e.name, p.name))
+                        .about(got.describe())
+                        .note("a prop is held to its type"),
                 );
             }
         } else if let Some(i) = index(&comp.slots, &p.name) {
@@ -2529,13 +2546,11 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
                             ast::Flow::Out => "an `out` slot is only written, so it may hold more than the caller's, never less",
                             ast::Flow::Both => "a slot both read and written holds just what the caller's does",
                         };
+                        let (w, g) = Ty::contrasted(declared, &got);
                         out.push(
-                            Diag::new(p.value.span, format!(
-                                "`{}`'s `{}` holds {}, and this slot holds {}",
-                                e.name, p.name, declared.wanted(), got.describe()
-                            ))
-                            .about(got.describe())
-                            .note(why),
+                            Diag::new(p.value.span, format!("`{}`'s `{}` holds {w}, and this slot holds {g}", e.name, p.name))
+                                .about(got.describe())
+                                .note(why),
                         );
                     }
                     if flow.writes() {

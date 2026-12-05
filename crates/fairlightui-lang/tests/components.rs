@@ -1320,18 +1320,28 @@ fn a_parameter_used_at_a_type_is_not_generic() {
     assert!(said.contains("`toggle`'s `slot` holds a bare number, and this slot holds true or false"), "{said}");
 }
 
+/// A record argument has exactly its parameter's fields: one missing is
+/// refused, and so is one more, since a record type names every field its
+/// values have.
 #[test]
-fn a_record_argument_has_the_fields_of_its_default() {
+fn a_record_argument_has_exactly_its_parameters_fields() {
     let card = "props { p: { w: px, label: str } = { w = 10px, label = \"x\" } }\nscene { size = (40px, 20px); text { content = p.label; w = p.w } }\n";
     let (_dir, main) = files(&[
         ("main.fui", "use \"card.fui\" as card\nscene { size = (100px, 100px); card { p = { w = 20px } } }\n"),
         ("card.fui", card),
     ]);
     let e = Document::open_strict(&main).err().expect("refused");
-    assert!(e.contains("`card`'s `p` is a record, and this is a record"), "{e}");
+    assert!(e.contains("`card`'s `p` is `{ w: px, label: str }`, and this is `{ w: px }`"), "{e}");
 
     let (_dir, main) = files(&[
         ("main.fui", "use \"card.fui\" as card\nscene { size = (100px, 100px); card { p = { w = 20px, label = \"y\", more = 1 } } }\n"),
+        ("card.fui", card),
+    ]);
+    let e = Document::open_strict(&main).err().expect("refused");
+    assert!(e.contains("`card`'s `p` is `{ w: px, label: str }`, and this is `{ w: px, label: \"y\", more: int }`"), "{e}");
+
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"card.fui\" as card\nscene { size = (100px, 100px); card { p = { w = 20px, label = \"y\" } } }\n"),
         ("card.fui", card),
     ]);
     open(&main);
@@ -1492,17 +1502,26 @@ fn a_slot_argument_is_held_to_its_callers_type_by_its_flow() {
         let (_dir, main) = files(&[("main.fui", main), ("c.fui", &c(model))]);
         Document::open_strict(&main).err().unwrap_or_default()
     };
-    // Annotated, since a slot nothing in the component uses is generic.
-    // Read only, the component may take less than the caller holds.
-    assert_eq!(loads("in r: { a: number, b: number } = { a = 0, b = 0 }"), "");
-    // Written only, it may write more than the caller holds, never less.
-    assert_eq!(loads("out r: { a: number, b: number, c: number, d: number } = { a = 0, b = 0, c = 0, d = 0 }"), "");
-    let e = loads("out r: { a: number, b: number } = { a = 0, b = 0 }");
+    // A record type names every field its values have, so whichever way a
+    // record slot's state flows, it holds just the caller's fields.
+    for flow in ["in ", "out ", ""] {
+        assert_eq!(loads(&format!("{flow}r: {{ a: number, b: number, c: number }} = {{ a = 0, b = 0, c = 0 }}")), "", "{flow}");
+        let e = loads(&format!("{flow}r: {{ a: number, b: number }} = {{ a = 0, b = 0 }}"));
+        assert!(
+            e.contains("`c`'s `r` holds `{ a: number, b: number }`, and this slot holds `{ a: number, b: number, c: number }`"),
+            "{flow}: {e}"
+        );
+    }
+    // A number is the type that flows: a whole number's slot may be read
+    // as a number, and a number's slot written with a whole number.
+    let main = "use \"c.fui\" as c\nmodel { x: int = 1 }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n";
+    let loads = |model: &str| {
+        let (_dir, main) = files(&[("main.fui", main), ("c.fui", &c(model))]);
+        Document::open_strict(&main).err().unwrap_or_default()
+    };
+    assert_eq!(loads("in r: number = 0"), "");
+    let e = loads("out r: number = 0");
     assert!(e.contains("an `out` slot is only written, so it may hold more than the caller's, never less"), "{e}");
-    // Both, it holds just what the caller does.
-    let e = loads("r: { a: number, b: number } = { a = 0, b = 0 }");
-    assert!(e.contains("`c`'s `r` holds a record, and this slot holds a record"), "{e}");
-    assert!(e.contains("a slot both read and written holds just what the caller's does"), "{e}");
 }
 
 /// Loaded to be edited, a component's write its caller's slot does not take

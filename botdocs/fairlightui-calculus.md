@@ -44,7 +44,7 @@ u ::= none | px | pct | deg | rad | ms | s | db      units
     | indexed                                         an id: cell[i], which is no word
     | bool | colour | finish | material | range
     | [τ]                                             a list of τ
-    | { ℓ₁: τ₁, …, ℓₖ: τₖ }                           a record with at least these fields
+    | { ℓ₁: τ₁, …, ℓₖ: τₖ }                           a record of exactly these fields
     | n(τ₁, …, τₖ)                                    a tagged call: bevel(2px)
     | τ₁ ∪ … ∪ τₖ                                     one of these (Either)
     | ?                                               not decidable here (Unknown)

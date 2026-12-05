@@ -125,10 +125,13 @@ theorem fits_sound (v : Value) (g d : Ty) (hg : g.definite = true) (hf : fits g 
       exact fun x hx => fits_sound x a b (by simpa [Ty.definite] using hg) hf (hc x hx)
     | _ => simp [conforms] at hc
   case record.record fa fb =>
-    simp only [fits, fieldsFit_eq, List.all_eq_true] at hf
+    simp only [fits, fieldsFit_eq, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hf
+    obtain ⟨hlen, hf⟩ := hf
     cases v with
     | record xs =>
-      simp only [conforms] at hc ⊢
+      simp only [conforms, Bool.and_eq_true, beq_iff_eq] at hc ⊢
+      obtain ⟨hxl, hc⟩ := hc
+      refine ⟨hxl.trans hlen, ?_⟩
       rw [allConform_eq, List.all_eq_true]
       intro ⟨k, u⟩ hku
       obtain ⟨t, ht, hft⟩ := (Option.any_eq_true _ _).1 (hf (k, u) hku)

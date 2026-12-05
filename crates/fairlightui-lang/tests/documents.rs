@@ -3306,6 +3306,19 @@ fn a_comparison_of_lists_holds_their_numbers_to_one_quantity() {
     }
 }
 
+/// A record type names every field its values have, so a record written
+/// against one may not have another, and a host may not write one.
+#[test]
+fn a_record_has_exactly_its_types_fields() {
+    let said = strictly("model { r: { a: number } = { a = 1, b = 2 } }\nscene { size = (40px, 40px) }");
+    assert!(said.contains("`r`'s type has no field `b`"), "{said}");
+    let doc = Document::parse_strict("t.fui", "model { r: { a: number } = { a = 1 } }\nscene { size = (40px, 40px) }").unwrap_or_else(|e| panic!("{e}"));
+    let mut model = doc.model.clone();
+    let wider = Value::Record([("a".to_string(), Value::int(2)), ("b".to_string(), Value::int(3))].into_iter().collect());
+    let wrote = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model.set("r", wider)));
+    assert!(wrote.is_err(), "a record of more fields than its type written to a slot");
+}
+
 /// A finish is not a record, even of a finish's field names: the check took
 /// one for any such record, whatever its fields' types, so a finish passed
 /// where `{ albedo: str }` was declared loaded and its `albedo` was no string.

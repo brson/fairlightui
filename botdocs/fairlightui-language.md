@@ -1053,7 +1053,7 @@ takes it.
 | any other name | that word: `center` |
 | `"left"` | a string of that text |
 | `[T]` | a list of `T` |
-| `{ name: T, … }` | a record with at least those fields |
+| `{ name: T, … }` | a record of exactly those fields |
 | `T \| U` | either: `start \| center \| end` is a setting's words |
 
 **A prop or slot that says no type is a mistake, and a recoverable one**:
@@ -1279,8 +1279,8 @@ never passed a plain value.
 `align: start | center | end = center`, as on a model slot, or, where
 nothing is, its default's, less the text of a string and which word a word
 is, since a caller may give another. An argument is held to it: a
-number of the same quantity, a record with at least the default's fields,
-and so on. The component's body was checked against that type, so this is
+number of the same quantity, a record of exactly its fields, each of a type
+that fits, and so on. The component's body was checked against that type, so this is
 what makes the check sound across the boundary.
 
 **A parameter typed by a variable is generic.** `value: T = 1` and

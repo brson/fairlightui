@@ -74,8 +74,8 @@ theorem conforms_widened (v : Value) (t : Ty) (h : conforms v t = true) : confor
   | record fs =>
     cases v with
     | record xs =>
-      simp only [Ty.widened, conforms] at h ⊢
-      exact fields_widened xs fs h
+      simp only [Ty.widened, conforms, Bool.and_eq_true, Fields.widened_length] at h ⊢
+      exact ⟨h.1, fields_widened xs fs h.2⟩
     | _ => simp_all [conforms]
   | int => cases v <;> simp_all [Ty.widened, conforms]
   | _ => simpa [Ty.widened] using h
@@ -195,8 +195,8 @@ theorem conforms_join_left (v : Value) (a b : Ty) (h : conforms v a = true) :
       split
       · cases v with
         | record xs =>
-          simp only [conforms] at h ⊢
-          exact fields_join_left xs fa fb h
+          simp only [conforms, Bool.and_eq_true, Fields.joinWith_length] at h ⊢
+          exact ⟨h.1, fields_join_left xs fa fb h.2⟩
         | _ => simp [conforms] at h
       · exact conforms_union_left _ _ h
     · exact conforms_join_rest _ _ (.inl h)
@@ -238,8 +238,9 @@ theorem conforms_join_right (v : Value) (a b : Ty) (h : conforms v b = true) :
         simp only [Bool.and_eq_true] at hg
         cases v with
         | record xs =>
-          simp only [conforms] at h ⊢
-          exact fields_join_right xs fa fb hg.2 h
+          simp only [conforms, Bool.and_eq_true, Fields.joinWith_length] at h ⊢
+          simp only [beq_iff_eq] at hg h
+          exact ⟨by rw [hg.1]; simpa using h.1, fields_join_right xs fa fb hg.2 h.2⟩
         | _ => simp [conforms] at h
       · exact conforms_union_right _ _ h
     · exact conforms_join_rest _ _ (.inr h)
@@ -321,7 +322,8 @@ theorem conforms_of {v : Value} (h : v.WF) : conforms v (Ty.of v) = true := by
     exact ⟨x, hx, rfl⟩
   | @record fs hn _ ih =>
     rw [Ty.of]
-    simp only [conforms, allConform_eq, Fields.toList_ofList, List.all_eq_true, List.mem_map,
+    simp only [conforms, allConform_eq, Fields.toList_ofList, Fields.ofList_length, List.length_map,
+      List.length_attach, beq_self_eq_true, Bool.true_and, List.all_eq_true, List.mem_map,
       List.mem_attach, true_and, Subtype.exists]
     rintro _ ⟨p, hp, rfl⟩
     rw [lookup_of_mem fs hn p hp]

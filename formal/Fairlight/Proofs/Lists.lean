@@ -105,6 +105,18 @@ theorem Fields.length_eq : (fs : Fields) → fs.length = fs.toList.length
   | .nil => rfl
   | .cons _ _ fs => by simp [Fields.length, Fields.length_eq fs]
 
+@[simp] theorem Fields.widened_length : (fs : Fields) → fs.widened.length = fs.length
+  | .nil => rfl
+  | .cons _ _ fs => by simp [Fields.widened, Fields.length, Fields.widened_length fs]
+
+@[simp] theorem Fields.joinWith_length (fb : Fields) : (fa : Fields) → (fa.joinWith fb).length = fa.length
+  | .nil => rfl
+  | .cons _ _ fs => by simp [Fields.joinWith, Fields.length, Fields.joinWith_length fb fs]
+
+@[simp] theorem Fields.ofList_length : (l : List (String × Ty)) → (Fields.ofList l).length = l.length
+  | [] => rfl
+  | _ :: l => by simp [Fields.ofList, Fields.length, Fields.ofList_length l]
+
 theorem Fields.hasKey_eq (k : String) : (fs : Fields) → fs.hasKey k = fs.toList.any (·.1 == k)
   | .nil => rfl
   | .cons _ _ fs => by simp [Fields.hasKey, Fields.hasKey_eq k fs]

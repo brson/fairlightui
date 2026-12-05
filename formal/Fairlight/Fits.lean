@@ -42,7 +42,7 @@ def fits (got decl : Ty) : Bool :=
   | .finish, .finish => true
   | .record _, .finish => true
   | .material, .material => true
-  | .record a, .record b => fieldsFit a b
+  | .record a, .record b => a.length == b.length && fieldsFit a b
   | .list a, .list b => fits a b
   | a, b => a == b
 termination_by sizeOf got + sizeOf decl
