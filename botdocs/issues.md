@@ -6,6 +6,7 @@ rule is what it is.
 
 - [A component's root positioned its instances](#a-components-root-positioned-its-instances) -- fixed
 - [The check pass and the evaluator disagreed about types](#the-check-pass-and-the-evaluator-disagreed-about-types) -- fixed
+- [Numbers became counts and indexes by casting](#numbers-became-counts-and-indexes-by-casting) -- fixed
 
 ## A component's root positioned its instances
 
@@ -189,3 +190,38 @@ proof goes through with the old Rust transcribed. The law tests in
 `just test`, and the differential tests hold the readers to the model's
 `accepts`.
 
+## Numbers became counts and indexes by casting
+
+December 2026, while asking how the evaluator handles overflow, ahead of
+modelling its operators.
+
+### What happened
+
+Numbers are `f32`, and three places turned one into a count or an index with
+an `as` cast and no more than a sign check:
+
+- **`fill` had no upper bound.** `fill(0, 1e30)` is a whole, positive count,
+  so it reached `repeat_n(value, n as usize)`, which asked the allocator for
+  `usize::MAX` elements and panicked on the layout. A document could stop
+  the process, against T3.
+- **An index was cast.** `xs[-1]` and `xs[0 / 0]` read element 0 and
+  `xs[1.7]` element 1, and `cfg[-1]` named `cfg[0]`, all without a word.
+  The one place that already refused them was binding a slot's element.
+- **A `for` over a range cast its bounds**, so `0 .. 2.5` ran twice where the
+  reference says ranges are whole steps, and `0 .. 1e30` ran toward
+  `i64::MAX`, building every element first.
+
+Arithmetic itself overflows to `inf` and divides by zero to `inf` or `NaN`
+without a word; that is IEEE, and harmless until a number is used as a
+count, which is where these were.
+
+### What was done
+
+- `env::element_number` is the one way a number becomes an element: a whole
+  number from 0. Every index goes through it, and one message says it:
+  `an element is numbered from 0, found -1`.
+- `env::MOST`, 65536, bounds `fill`'s count and a `for`'s steps, and a
+  `for`'s range must have whole, finite bounds.
+
+Regression tests are `an_index_is_a_whole_number_from_0` and
+`a_count_and_a_loop_are_bounded` in `tests/documents.rs`.

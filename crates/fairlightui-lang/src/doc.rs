@@ -27,7 +27,7 @@ use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files::{Disk, Files};
-use crate::env::{Closed, Env, Inputs, Instance, Model, Read, Slot, Trace, eval};
+use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval, numbered_from_0};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
@@ -1927,9 +1927,7 @@ impl<'p> Pass<'p> {
                         Value::List(xs) => Ok(xs.to_vec()),
                         // A range is iterable, which is what `for i in 0 .. 8`
                         // relies on. Half-open, as the loop reads.
-                        Value::Range(lo, hi) => {
-                            Ok((*lo as i64..*hi as i64).map(|i| Value::num(i as f32)).collect())
-                        }
+                        Value::Range(lo, hi) => steps(*lo, *hi).map_err(|m| Diag::new(seq.span, m)),
                         other => Err(Diag::new(
                             *span,
                             format!("`for` needs a list or a range, found {}", other.kind()),
@@ -2513,9 +2511,8 @@ impl<'p> Pass<'p> {
                     .note("a slot passed one element of a list is that element; index the list where it is whole"));
             }
             let i = eval(ix, env)?;
-            let i = match i.as_num() {
-                Some(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
-                _ => return Err(Diag::new(ix.span, format!("an element is numbered from 0, found {}", i.described()))),
+            let Some(i) = i.as_num().and_then(element_number) else {
+                return Err(Diag::new(ix.span, numbered_from_0(&i)));
             };
             // Its length alone, where it is a stored list, so the element
             // bound does not read every other.
@@ -3792,6 +3789,20 @@ fn rig_value(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<Ri
 }
 
 /// [`rig_value`] for a field that is a number, as every material field is.
+/// The numbers a `for` over `lo .. hi` steps through: whole steps from `lo`,
+/// short of `hi`, as the language reference says, and at most [`MOST`].
+fn steps(lo: f32, hi: f32) -> Result<Vec<Value>, String> {
+    use crate::value::format_num;
+    if [lo, hi].iter().any(|b| !b.is_finite() || b.fract() != 0.0) {
+        return Err(format!("a `for` steps over whole numbers, found `{} .. {}`", format_num(lo), format_num(hi)));
+    }
+    let n = (hi - lo).max(0.0);
+    if n > MOST as f32 {
+        return Err(format!("a `for` takes at most {MOST} steps, and `{} .. {}` is more", format_num(lo), format_num(hi)));
+    }
+    Ok((0..n as usize).map(|k| Value::num(lo + k as f32)).collect())
+}
+
 fn rig_number(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<f32, Diag> {
     match rig_value(want, v, name, span)? {
         RigValue::Num(x) => Ok(x),

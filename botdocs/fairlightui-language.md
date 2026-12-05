@@ -169,6 +169,9 @@ Binary operators associate to the left. `.<` and `.>` are the ordering
 comparisons: a bare `<` opens a bracket to the brace matcher and would swallow
 the rest of the file.
 
+An index is a whole number from 0: `xs[-1]`, `xs[1.5]` and `cfg[0 / 0]` are
+mistakes said as such, not the first or the second element.
+
 A call's parenthesis and an index's bracket are written against what precedes
 them: `f(x)` is a call, `f (x)` a name followed by a value. A call to a name
 that is not one of the functions is a **tagged value** -- `bevel(2px)`,
@@ -345,7 +348,7 @@ The list is closed, and every function but `format` is arity-checked.
 | `format(a, b, …)` | every argument as interpolation writes it, joined |
 | `fixed(v, places)`, `fixed(v, places, width)` | `v` with exactly `places` decimals, zero-padded to `width`, without its unit |
 | `signed(v, places)`, `signed(v, places, width)` | the same, always signed: `signed(12.34, 1, 6)` is `+012.3` |
-| `fill(value, count)` | a list of `count` copies: `cells = fill(0, 100)` |
+| `fill(value, count)` | a list of `count` copies, a whole number up to 65536: `cells = fill(0, 100)` |
 
 The numeric functions bar `sin`, `cos` and `sqrt` return the unit of the first
 argument that has one, so `lerp(-180deg, 180deg, model.az)` is an angle.
@@ -1167,7 +1170,7 @@ document. Which slots a controller may write is what `in` and `out` say.
 | --- | --- |
 | `for x in xs { … }` | once per element of a list |
 | `for (i, x) in xs { … }` | with the index, from 0 |
-| `for i in 0 .. 8 { … }` | over a range: half-open, whole steps, so eight times |
+| `for i in 0 .. 8 { … }` | over a range: half-open, whole steps, so eight times; whole bounds, and at most 65536 steps |
 | `for x in xs key x.id { … }` | each repetition named by its key rather than its place |
 | `if c { … }` | `c` must be a boolean |
 | `if c { … } else if d { … } else { … }` | `else` on the closing brace's line |

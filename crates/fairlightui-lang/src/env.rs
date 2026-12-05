@@ -1469,29 +1469,27 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                         .did_you_mean(name.as_str(), env.slot_names())
                 });
             }
+            let n = i
+                .as_num()
+                .ok_or_else(|| Diag::new(idx.span, format!("expected an index, found {}", i.kind())))?;
+            let n = element_number(n).ok_or_else(|| Diag::new(idx.span, numbered_from_0(&i)))?;
             // An element of a slot's list is read as that element, so a
             // change to another does not reach what reads this one.
             if let ExprKind::Field(root, name) = &base.kind
                 && matches!(&root.kind, ExprKind::Name(r) if r == "model")
                 && env.lookup("model").is_none()
-                && let Some(n) = i.as_num()
-                && let Some(v) = env.slot_element(name, n as usize)
+                && let Some(v) = env.slot_element(name, n)
             {
                 return Ok(v);
             }
             let b = eval(base, env)?;
-            let n = i
-                .as_num()
-                .ok_or_else(|| Diag::new(idx.span, format!("expected an index, found {}", i.kind())))?;
             // Subscripting a bare name is an id rather than a lookup: a name
             // has no elements, and `cfg[i]` is how a repeated control is
             // addressed. See `botdocs/fairlightui-language.md`.
             if let Value::Name(text) = &b {
-                return Ok(Value::Indexed(text.clone(), n.max(0.0) as usize));
+                return Ok(Value::Indexed(text.clone(), n));
             }
-            b.index(n as usize).ok_or_else(|| {
-                Diag::new(e.span, format!("index {} is past the end of {}", format_num(n), b.kind()))
-            })
+            b.index(n).ok_or_else(|| Diag::new(e.span, format!("index {n} is past the end of {}", b.kind())))
         }
 
         ExprKind::List(xs) => {
@@ -1553,6 +1551,30 @@ fn angle(name: &str, v: &Value, span: Span) -> Result<f32, Diag> {
             .about(v.described())
             .help("an angle is written `55deg` or `1.5rad`")),
     }
+}
+
+/// The most elements a `fill` makes and the most steps a `for` takes.
+///
+/// Numbers are `f32`, and a count of `1e30` is a whole number: unbounded, it
+/// asked the allocator for more than there is, and the process stopped.
+/// Thousands of controls is a large document; this is well past that.
+pub const MOST: usize = 1 << 16;
+
+/// The element a number names, where it names one: a whole number from 0.
+///
+/// A cast would take `-1` and `NaN` to element 0 and `1.7` to element 1,
+/// which reads the wrong element rather than saying so.
+pub fn element_number(n: f32) -> Option<usize> {
+    (n >= 0.0 && n.fract() == 0.0).then_some(n as usize)
+}
+
+/// What an index that is not [`element_number`]'s says.
+pub fn numbered_from_0(i: &Value) -> String {
+    let found = match i {
+        Value::Num(n, Unit::None) => format_num(*n),
+        other => other.described(),
+    };
+    format!("an element is numbered from 0, found {found}")
 }
 
 fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Value, Diag> {
@@ -1749,8 +1771,8 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
         };
         let value = eval(value, env)?;
         let n = number(count, env)?;
-        if n < 0.0 || n.fract() != 0.0 {
-            return Err(Diag::new(count.span, format!("a count is a whole number, found {}", format_num(n))));
+        if !(0.0..=MOST as f32).contains(&n) || n.fract() != 0.0 {
+            return Err(Diag::new(count.span, format!("a count is a whole number up to {MOST}, found {}", format_num(n))));
         }
         return Ok(Value::List(std::iter::repeat_n(value, n as usize).collect()));
     }

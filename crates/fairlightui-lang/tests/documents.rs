@@ -3269,6 +3269,39 @@ fn a_pair_takes_a_bare_auto() {
     assert_eq!(drawn(&doc("size = auto; ")), drawn(&doc("")), "auto is what leaving it out means");
 }
 
+/// An index is a whole number from 0. A cast took `-1` and `NaN` to the first
+/// element and `1.7` to the second, which read the wrong one and said
+/// nothing.
+#[test]
+fn an_index_is_a_whole_number_from_0() {
+    for (ix, found) in [("-1", "-1"), ("1.7", "1.7"), ("0 / 0", "NaN")] {
+        let text = strictly(&format!("model {{ xs = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{[10, 20, 30][{ix}]}}\" }} }}"));
+        assert!(text.contains(&format!("an element is numbered from 0, found {found}")), "{ix}: {text}");
+        let slot = strictly(&format!("model {{ xs = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{model.xs[{ix}]}}\" }} }}"));
+        assert!(slot.contains(&format!("an element is numbered from 0, found {found}")), "{ix}: {slot}");
+        let id = strictly(&format!("scene {{ size = (40px, 40px); stack {{ id = cell[{ix}]; size = (10px, 10px) }} }}"));
+        assert!(id.contains(&format!("an element is numbered from 0, found {found}")), "{ix}: {id}");
+    }
+    assert_eq!(strictly("model { xs = [10, 20, 30] }\nscene { size = (40px, 40px); text { content = \"{model.xs[2]}\" } }"), "");
+}
+
+/// A count and a loop are bounded. A count of `1e30` is a whole number, and
+/// `fill` asked the allocator for that many and stopped the process.
+#[test]
+fn a_count_and_a_loop_are_bounded() {
+    let most = fairlightui_lang::env::MOST;
+    let fill = |n: &str| strictly(&format!("model {{ xs = fill(0, {n}) }}\nscene {{ size = (40px, 40px) }}"));
+    assert_eq!(fill(&most.to_string()), "");
+    for n in ["1e30".to_string(), (most + 1).to_string()] {
+        assert!(fill(&n).contains(&format!("a count is a whole number up to {most}")), "{n}: {}", fill(&n));
+    }
+    let each = |range: &str| strictly(&format!("scene {{ size = (40px, 40px); column {{ for i in {range} {{ stack {{ size = (1px, 1px) }} }} }} }}"));
+    assert_eq!(each("-2 .. 2"), "");
+    assert!(each("0 .. 1e30").contains(&format!("a `for` takes at most {most} steps")), "{}", each("0 .. 1e30"));
+    assert!(each("0 .. 2.5").contains("a `for` steps over whole numbers, found `0 .. 2.5`"), "{}", each("0 .. 2.5"));
+    assert!(each("0 .. 1 / 0").contains("a `for` steps over whole numbers"), "{}", each("0 .. 1 / 0"));
+}
+
 /// A name in a string's hole that names nothing is a misspelling, since it
 /// would show as the word itself; a binding holding a word is not.
 #[test]
