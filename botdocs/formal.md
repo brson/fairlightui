@@ -197,6 +197,12 @@ both ways of every `and` and `or`. It is the operators' proof composed with
 the join's laws, and it leaves out what that does, overflow, and the parts
 whose types are not plain.
 
+**Nor raises a false alarm** (`expr_no_false_alarm`), T2 of the same
+expressions: where the check pass says anything of one, some run is
+refused. Of these types a refused operator, `-`, `not` or condition is
+refused of every value of its operands' types, so the run that reaches the
+refused part is refused, whatever the parts around it make.
+
 ## What it found
 
 Writing the model turned up three crashes in the Rust, each now fixed with
@@ -303,9 +309,7 @@ behind the `formal` feature, which only the test crate turns on.
 - **The rest of the expressions**: records, fields, indexes, ranges,
   strings with holes, calls to functions and tagged values, and `check`
   against a property's want. The model has the part that computes from
-  values; these are the next of it. T2 of a whole expression, that some run
-  reaches what the check pass refuses, needs the refusals' witnesses
-  composed as `expr_sound` composes the types.
+  values; these are the next of it.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.
