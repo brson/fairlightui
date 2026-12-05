@@ -177,13 +177,14 @@ compute each: `binTy` and `evalBin` match on string literals, which leaves
 Lean without equations to rewrite them by, and a concrete case needs none.
 
 The other operands -- strings, colours, lists, finishes, gradients, `and`
-and `or` -- are held to the model by the differential tests only. Proving
-them sound would meet two things: a union let through where one of its
-members would do, which is the check pass's design, and a tagged type
-saying nothing of its arguments, so that `linear(1, 2) * 0.5` is a gradient
-scaled to the check pass and a refusal to the evaluator. A record type was
-a third, naming only the fields its values had at least, so `==` compared
-fields no type named; record types are exact now (see [Issues](issues.md#a-record-type-named-only-some-of-its-values-fields)).
+and `or` -- are held to the model by the differential tests only. Proving them sound
+would meet a union let through where one of its members would do, which is
+the check pass's design. Two other obstacles were the type system's, and
+are gone: a record type named only the fields its values had at least, so
+`==` compared fields no type named, and a tagged type said nothing of its
+arguments, so `linear(1, 2) * 0.5` was a gradient to the check pass and a
+refusal to the evaluator (see [Issues](issues.md#a-record-type-named-only-some-of-its-values-fields)
+and [Issues](issues.md#a-tagged-type-said-nothing-of-its-arguments)).
 
 **An expression evaluates to its type** (`expr_sound`, `Proofs/Expr.lean`),
 T1 for the expressions that compute numbers and truths. Where every part of

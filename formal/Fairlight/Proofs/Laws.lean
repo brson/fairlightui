@@ -289,7 +289,7 @@ theorem conforms_joinAll {v : Value} {t : Ty} {ts : List Ty} (ht : t ∈ ts) (h 
 /-- Whether a value holds a list or a record, which are what `Value.WF`
 says something of. -/
 def Value.isCompound : Value → Bool
-  | .list _ | .record _ => true
+  | .list _ | .record _ | .call _ _ => true
   | _ => false
 
 /-- The names of each record in a value are distinct. A record the language
@@ -297,6 +297,7 @@ builds has them so; one a host writes may not. -/
 inductive Value.WF : Value → Prop
   | list {xs : List Value} : (∀ x ∈ xs, WF x) → WF (.list xs)
   | record {fs : List (String × Value)} : (fs.map Prod.fst).Nodup → (∀ p ∈ fs, WF p.2) → WF (.record fs)
+  | call {n : String} {xs : List Value} : (∀ x ∈ xs, WF x) → WF (.call n xs)
   | other {v : Value} : v.isCompound = false → WF v
 
 theorem lookup_of_mem {α β} [BEq α] [LawfulBEq α] : (fs : List (α × β)) → (fs.map Prod.fst).Nodup →
@@ -309,6 +310,14 @@ theorem lookup_of_mem {α β} [BEq α] [LawfulBEq α] : (fs : List (α × β)) �
     · simp
     · have hne : (p.1 == k) = false := beq_false_of_ne fun he => hn.1 ⟨p, hp, he⟩
       simp [List.lookup_cons, hne, lookup_of_mem qs hn.2 p hp]
+
+/-- Each argument of its type, a call is of its arguments' types. -/
+theorem argsConform_map (f : Value → Ty) : (xs : List Value) → (∀ x ∈ xs, conforms x (f x) = true) →
+    argsConform xs (Tys.ofList (xs.map f)) = true
+  | [], _ => by simp [argsConform, Tys.ofList]
+  | x :: xs, h => by
+    simp only [List.map_cons, Tys.ofList, argsConform, Bool.and_eq_true]
+    exact ⟨h x List.mem_cons_self, argsConform_map f xs fun y hy => h y (List.mem_cons_of_mem _ hy)⟩
 
 theorem conforms_of {v : Value} (h : v.WF) : conforms v (Ty.of v) = true := by
   induction h with
@@ -328,6 +337,13 @@ theorem conforms_of {v : Value} (h : v.WF) : conforms v (Ty.of v) = true := by
     rintro _ ⟨p, hp, rfl⟩
     rw [lookup_of_mem fs hn p hp]
     simpa using conforms_widened _ _ (ih p hp)
+  | @call n xs _ ih =>
+    rw [Ty.of]
+    simp only [conforms, beq_self_eq_true, Bool.true_and]
+    have : (xs.attach.map fun ⟨x, _⟩ => (Ty.of x).widened) = xs.map fun x => (Ty.of x).widened := by
+      simp
+    rw [this]
+    exact argsConform_map _ xs fun x hx => conforms_widened _ _ (ih x hx)
   | other hc =>
     rename_i v
     cases v <;> simp_all [Value.isCompound, Ty.of, conforms, Unit.sameQuantity]

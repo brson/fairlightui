@@ -1612,6 +1612,7 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
 
 /// `e` evaluated with only `vars` bound, or `None` where the evaluator
 /// refuses it.
+#[cfg(feature = "formal")]
 pub(crate) fn eval_alone(vars: &[(String, Value)], e: &Expr) -> Option<Value> {
     let m = Model::default();
     let mut env = Env::new(Inputs::at(&m, 0.0));
@@ -1670,7 +1671,8 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
         }
         && let Value::Call(tag, args) = g
         && &**tag == "linear"
-        && let [angle, Value::Colour(from, _), Value::Colour(to, _)] = &args[..]
+        && let [angle @ Value::Num(_, u), Value::Colour(from, _), Value::Colour(to, _)] = &args[..]
+        && u.is_angle()
     {
         return Ok(Value::Call(tag.clone(), Arc::from([angle.clone(), Value::colour(from.scale(k)), Value::colour(to.scale(k))])));
     }

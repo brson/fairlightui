@@ -123,14 +123,21 @@ impl Ty {
         }
     }
 
+    /// Whether this is a `linear(…)` of a gradient's arguments, which is
+    /// what the evaluator scales stop by stop.
+    fn is_gradient(&self) -> bool {
+        matches!(self, Ty::Tagged(t, _) if t == "linear") && fits(self, &Ty::gradient())
+    }
+
     /// Whether this is a number of any kind.
     fn numeric(&self) -> bool {
         self.quantity().is_some()
     }
 
-    /// The type `gradient`: `linear(angle, from, to)`.
+    /// The type `gradient`: `linear(angle, from, to)`. An angle in degrees
+    /// is one in radians too, being one quantity.
     fn gradient() -> Ty {
-        Ty::Tagged("linear".to_string(), Vec::new())
+        Ty::Tagged("linear".to_string(), vec![Ty::num(Unit::Deg), Ty::Colour, Ty::Colour])
     }
 
     /// The type `albedo`, what a finish paints: a colour or a gradient.
@@ -264,7 +271,7 @@ impl Ty {
             Value::Record(fs) => Ty::Record(fs.iter().map(|(k, v)| (k.clone(), Ty::of(v).widened())).collect()),
             Value::Name(n) => Ty::Ident(n.to_string()),
             Value::Indexed(..) => Ty::Indexed,
-            Value::Call(n, _) => Ty::Tagged(n.to_string(), Vec::new()),
+            Value::Call(n, args) => Ty::Tagged(n.to_string(), args.iter().map(|a| Ty::of(a).widened()).collect()),
             Value::Nil => Ty::Unknown,
         }
     }
@@ -881,6 +888,7 @@ fn binary(
 
 /// `synth` in a normal check with only `vars` in scope: the type of `e`,
 /// and whether the pass says anything is wrong in it.
+#[cfg(feature = "formal")]
 pub(crate) fn synth_alone(vars: &[(String, Ty)], e: &Expr) -> (Ty, bool) {
     let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
     for (n, t) in vars {
@@ -893,6 +901,7 @@ pub(crate) fn synth_alone(vars: &[(String, Ty)], e: &Expr) -> (Ty, bool) {
 
 /// `binary_ty` in a normal check with nothing in scope: the type of
 /// `x op y`, and whether the pass says anything is wrong with it.
+#[cfg(feature = "formal")]
 pub(crate) fn binary_alone(op: &str, x: Ty, y: Ty) -> (Ty, bool) {
     let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
     let mut out = Vec::new();
@@ -939,7 +948,9 @@ pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a
         }
         // An albedo scales whichever it is, a gradient stop by stop, and is
         // still an albedo.
-        "*" if matches!((&x, &y), (Ty::Tagged(t, _), Ty::Num(_) | Ty::Int | Ty::Unknown) | (Ty::Num(_) | Ty::Int | Ty::Unknown, Ty::Tagged(t, _)) if t == "linear") => {
+        "*" if (x.is_gradient() && matches!(y, Ty::Num(_) | Ty::Int | Ty::Unknown))
+            || (y.is_gradient() && matches!(x, Ty::Num(_) | Ty::Int | Ty::Unknown)) =>
+        {
             return Ty::gradient();
         }
         "*" if (x == Ty::albedo() && matches!(y, Ty::Num(_) | Ty::Int | Ty::Unknown)) || (y == Ty::albedo() && matches!(x, Ty::Num(_) | Ty::Int | Ty::Unknown)) => {
@@ -1929,7 +1940,10 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (Value::Name(n), Ty::Ident(m)) => **n == **m,
         (Value::Name(_), Ty::Word) => true,
         (Value::Indexed(..), Ty::Indexed) => true,
-        (Value::Call(f, _), Ty::Tagged(g, _)) => **f == **g,
+        // A call of the name, of as many arguments, each of its type.
+        (Value::Call(f, xs), Ty::Tagged(g, ts)) => {
+            **f == **g && xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| conforms(x, t))
+        }
         _ => false,
     }
 }
@@ -2333,9 +2347,9 @@ pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Lit(a), Ty::Lit(b)) => a == b,
         (Ty::Ident(a), Ty::Ident(b)) => a == b,
         (Ty::Ident(_) | Ty::Word, Ty::Word) => true,
-        // A tagged value of the name declared; what it holds is the
-        // reader's to say, as it is of a literal.
-        (Ty::Tagged(a, _), Ty::Tagged(b, _)) => a == b,
+        // A tagged value of the name declared, of as many arguments, each
+        // fitting.
+        (Ty::Tagged(a, xs), Ty::Tagged(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y)),
         (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
         (Ty::Material, Ty::Material) => true,
         (Ty::Record(a), Ty::Record(b)) => {

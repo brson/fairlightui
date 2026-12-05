@@ -38,7 +38,7 @@ def fits (got decl : Ty) : Bool :=
   | .ident a, .ident b => a == b
   | .ident _, .word => true
   | .word, .word => true
-  | .tagged a _, .tagged b _ => a == b
+  | .tagged a xs, .tagged b ys => a == b && fitsArgs xs ys
   | .finish, .finish => true
   | .record _, .finish => true
   | .material, .material => true
@@ -46,6 +46,14 @@ def fits (got decl : Ty) : Bool :=
   | .list a, .list b => fits a b
   | a, b => a == b
 termination_by sizeOf got + sizeOf decl
+
+/-- As many arguments, each fitting. -/
+def fitsArgs (xs ys : Tys) : Bool :=
+  match xs, ys with
+  | .nil, .nil => true
+  | .cons x xs, .cons y ys => fits x y && fitsArgs xs ys
+  | _, _ => false
+termination_by sizeOf xs + sizeOf ys
 
 /-- Each of a union's members fits. -/
 def fitsAll (ts : Tys) (d : Ty) : Bool :=

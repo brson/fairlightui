@@ -21,7 +21,7 @@ const PER_SEED: usize = 20;
 /// `conforms_of` assumes.
 fn distinct(v: &Value) -> bool {
     match v {
-        Value::List(xs) => xs.iter().all(distinct),
+        Value::List(xs) | Value::Call(_, xs) => xs.iter().all(distinct),
         Value::Record(fs) => {
             fs.iter().enumerate().all(|(i, (k, _))| fs[..i].iter().all(|(j, _)| j != k)) && fs.iter().all(|(_, x)| distinct(x))
         }
@@ -78,7 +78,7 @@ fn definite(t: &Ty) -> bool {
         Ty::Unknown | Ty::Num(UnitOf::Unknown) => false,
         Ty::List(t) => definite(t),
         Ty::Record(fs) => fs.iter().all(|(_, t)| definite(t)),
-        Ty::Either(ts) => ts.iter().all(definite),
+        Ty::Either(ts) | Ty::Tagged(_, ts) => ts.iter().all(definite),
         _ => true,
     }
 }

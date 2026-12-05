@@ -25,6 +25,7 @@ mutual
 def Ty.wf : Ty → Bool
   | .list t => t.wf
   | .record fs => fs.wf
+  | .tagged _ ts => ts.wf
   | .either .nil => false
   | .either ts => ts.wf
   | _ => true
@@ -58,10 +59,14 @@ def Ty.sample : Ty → Value
   | .ident n => .name n
   | .word => .name ""
   | .indexed => .indexed ""
-  | .tagged n _ => .call n []
+  | .tagged n ts => .call n ts.sample
   | .either (.cons t _) => t.sample
   | .either .nil => .nil
   | .unknown => .nil
+
+def Tys.sample : Tys → List Value
+  | .nil => []
+  | .cons t ts => t.sample :: ts.sample
 
 def Fields.sample : Fields → List (String × Value)
   | .nil => []
@@ -106,7 +111,17 @@ theorem conforms_sample (t : Ty) (hw : t.wf = true) : conforms t.sample t = true
     | cons u us =>
       simp only [Ty.wf, Tys.wf, Bool.and_eq_true] at hw
       simp [Ty.sample, conforms, anyConforms, conforms_sample u hw.1]
+  | tagged n ts =>
+    simp only [Ty.sample, conforms, beq_self_eq_true, Bool.true_and]
+    exact args_sample ts (by simpa [Ty.wf] using hw)
   | _ => simp [Ty.sample, conforms]
+
+theorem args_sample (ts : Tys) (hw : ts.wf = true) : argsConform ts.sample ts = true := by
+  cases ts with
+  | nil => simp [Tys.sample, argsConform]
+  | cons t rest =>
+    simp only [Tys.wf, Bool.and_eq_true] at hw
+    simp only [Tys.sample, argsConform, conforms_sample t hw.1, args_sample rest hw.2, Bool.and_self]
 
 theorem fields_sample (fs : Fields) (hw : fs.wf = true) : allConform fs.sample fs = true := by
   cases fs with

@@ -383,7 +383,10 @@ impl Gen {
                 n.as_str().into(),
                 Arc::from([Value::Num(1.0, Unit::Deg), Value::Colour(Color::BLACK, None), Value::Colour(Color::BLACK, None)]),
             ),
-            Ty::Tagged(n, _) => Value::Call(n.as_str().into(), Arc::from([])),
+            Ty::Tagged(n, args) => {
+                let args: Vec<Value> = args.iter().map(|t| self.value_of(t, depth.saturating_sub(1))).collect();
+                Value::Call(n.as_str().into(), args.into())
+            }
             Ty::List(t) => {
                 let n = self.rng.random_range(0..=4);
                 Value::List((0..n).map(|_| self.value_of(t, depth.saturating_sub(1))).collect::<Vec<_>>().into())

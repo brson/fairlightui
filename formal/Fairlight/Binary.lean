@@ -1,4 +1,4 @@
-import Fairlight.Ty
+import Fairlight.Fits
 
 /-!
 # Operators
@@ -27,7 +27,7 @@ def Ty.quantity : Ty → Option UnitOf
 def Ty.numeric (t : Ty) : Bool := t.quantity.isSome
 
 /-- The type `gradient`, `linear(…)`. -/
-def Ty.gradient : Ty := .tagged "linear" .nil
+def Ty.gradient : Ty := .tagged "linear" (.cons (.num (.known .deg)) (.cons .colour (.cons .colour .nil)))
 
 /-- The type `albedo`: a colour or a gradient. -/
 def Ty.albedo : Ty := .either (.cons .colour (.cons .gradient .nil))
@@ -87,7 +87,8 @@ def Ty.boolish (t : Ty) : Bool := t matches .bool | .unknown | .either _
 /-- What may scale a light or an albedo: a number, or what may be one. -/
 def Ty.scalar (t : Ty) : Bool := t matches .num _ | .int | .unknown
 
-def Ty.isLinear (t : Ty) : Bool := t matches .tagged "linear" _
+/-- `Ty::is_gradient`: a `linear(…)` of a gradient's arguments. -/
+def Ty.isGradient (t : Ty) : Bool := (t matches .tagged "linear" _) && fits t .gradient
 
 def ordering (op : String) : Bool := ["<", "<=", ">", ">=", "==", "!="].contains op
 
@@ -130,7 +131,7 @@ def binTy (op : String) (x y : Ty) : Ty × Bool :=
   else if (op == "==" || op == "!=") && !(x.numeric && y.numeric) then (.bool, x.mismatch y)
   else if op == "*" && ((x matches .finish | .colour) && y.scalar || x.scalar && (y matches .finish | .colour)) then
     (if x == .finish || y == .finish then .finish else .colour, false)
-  else if op == "*" && (x.isLinear && y.scalar || x.scalar && y.isLinear) then (.gradient, false)
+  else if op == "*" && (x.isGradient && y.scalar || x.scalar && y.isGradient) then (.gradient, false)
   else if op == "*" && (x == .albedo && y.scalar || y == .albedo && x.scalar) then (.albedo, false)
   else if op == "+" && x.isText && y.isText then (.str, false)
   else if op == "-" && x == .ident "own" && (y matches .num (.known .px) | .unknown) then (.unknown, false)
@@ -185,9 +186,10 @@ def evalBin (op : String) (a b : Value) : Option Value :=
   else if op == "*" && (a matches .colour) && b.quantity.isSome then some .colour
   else if op == "*" && a.quantity.isSome && (b matches .colour) then some .colour
   else match op, a, b with
-  | "*", .call "linear" [angle, .colour, .colour], k => if k.quantity.isSome then some (.call "linear" [angle, .colour, .colour]) else numericVal op a b
-  | "*", k, .call "linear" [angle, .colour, .colour] => if (k matches .call ..) then numericVal op a b
-      else if k.quantity.isSome then some (.call "linear" [angle, .colour, .colour]) else numericVal op a b
+  | "*", .call "linear" [.num u, .colour, .colour], k =>
+      if u.isAngle && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
+  | "*", k, .call "linear" [.num u, .colour, .colour] => if (k matches .call ..) then numericVal op a b
+      else if u.isAngle && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
   | "+", .str s, .str t => some (.str (s ++ t))
   | "-", .name "own", .num .px => some (.call "own" [b])
   | _, _, _ => numericVal op a b

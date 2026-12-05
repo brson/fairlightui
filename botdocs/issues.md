@@ -10,6 +10,7 @@ rule is what it is.
 - [A finish fitted any record of its field names](#a-finish-fitted-any-record-of-its-field-names) -- fixed
 - [A comparison held only its outermost numbers to one quantity](#a-comparison-held-only-its-outermost-numbers-to-one-quantity) -- fixed
 - [A record type named only some of its values' fields](#a-record-type-named-only-some-of-its-values-fields) -- fixed
+- [A tagged type said nothing of its arguments](#a-tagged-type-said-nothing-of-its-arguments) -- fixed
 
 ## A component's root positioned its instances
 
@@ -312,3 +313,33 @@ their fields, a diagnostic writes both out rather than calling each "a
 record". The tests are `a_record_has_exactly_its_types_fields`,
 `a_record_argument_has_exactly_its_parameters_fields` and
 `a_slot_argument_is_held_to_its_callers_type_by_its_flow`.
+
+## A tagged type said nothing of its arguments
+
+December 2026, extending the formal model's operators to tagged values.
+
+### What happened
+
+A tagged value -- `bevel(2px)`, `linear(90deg, #fff, #000)`,
+`spring(150ms)` -- had a type that kept its arguments' types, and nothing
+read them: whether a value was of the type, and whether one type fitted
+another, compared the name alone, a value's own type forgot its arguments,
+and `gradient` was any `linear(…)`. So `linear(1, 2) * 0.5` was a gradient
+scaled to the check pass and a refusal to the evaluator, which scales only
+`linear(angle, colour, colour)`; and a prop declared `bevel(px)` took
+`bevel(2deg)`, to be refused by the profile's reader when it drew. A
+literal call written on a property was checked argument by argument by a
+rule of its own; one passed through a `let`, a prop or an operator was not.
+
+### What was done
+
+A tagged type is its name and its arguments' types: `conforms` and `fits`
+want the name, as many arguments, and each of its type; a call value's type
+keeps its arguments'. `gradient` is `linear(deg, colour, colour)` -- `deg`
+being `rad` too -- and only a gradient of that shape scales as one, at load
+as when it runs. The evaluator's scaling wanted a colour for each stop but
+took anything for the angle, which the type now forbids, so it wants an
+angle too, as the albedo's reader always did. The regression test is
+`a_tagged_type_says_what_its_arguments_are`. A profile's, a travel's and a
+motion's want still check a passed value by name, leaving its arguments to
+the reader when it draws.

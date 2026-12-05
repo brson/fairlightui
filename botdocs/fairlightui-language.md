@@ -1048,7 +1048,7 @@ takes it.
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | `word` | any word, which one not fixed: a setting its caller chooses |
 | `id` | a name indexed, `cell[i]`: an id |
-| `name(T, …)` | a tagged value of that name: `bevel(px)` |
+| `name(T, …)` | a tagged value of that name and of arguments of those types: `bevel(px)` |
 | a name starting with a capital, `T` | a type variable, below |
 | any other name | that word: `center` |
 | `"left"` | a string of that text |

@@ -257,13 +257,14 @@ def Ty.of : Value → Ty
   | .record fs => .record (Fields.ofList (fs.attach.map fun ⟨p, _⟩ => (p.1, (Ty.of p.2).widened)))
   | .name n => .ident n
   | .indexed _ => .indexed
-  | .call n _ => .tagged n .nil
+  | .call n args => .tagged n (Tys.ofList (args.attach.map fun ⟨x, _⟩ => (Ty.of x).widened))
   | .nil => .unknown
 decreasing_by
   all_goals simp_wf
   · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
   · have := List.sizeOf_lt_of_mem ‹p ∈ fs›
     cases p; simp_all; omega
+  · have := List.sizeOf_lt_of_mem ‹x ∈ args›; omega
 
 mutual
 
@@ -297,9 +298,15 @@ def conforms (v : Value) : Ty → Bool
     | _ => false
   | .word => (v matches .name _)
   | .indexed => (v matches .indexed _)
-  | .tagged g _ => match v with
-    | .call f _ => f == g
+  | .tagged g ts => match v with
+    | .call f xs => f == g && argsConform xs ts
     | _ => false
+
+/-- A call's arguments, as many as the types, each of its type. -/
+def argsConform : List Value → Tys → Bool
+  | [], .nil => true
+  | x :: xs, .cons t ts => conforms x t && argsConform xs ts
+  | _, _ => false
 
 def anyConforms (v : Value) : Tys → Bool
   | .nil => false

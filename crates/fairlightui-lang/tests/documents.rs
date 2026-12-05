@@ -3306,6 +3306,29 @@ fn a_comparison_of_lists_holds_their_numbers_to_one_quantity() {
     }
 }
 
+/// A tagged value's type says what its arguments are, so only a gradient
+/// of a gradient's arguments scales as one, and a tagged argument is held to
+/// its parameter's arguments: the check pass took any `linear(…)` for a
+/// gradient and any `bevel(…)` for a `bevel(px)`.
+#[test]
+fn a_tagged_type_says_what_its_arguments_are() {
+    let checked = |e: &str| {
+        let src = format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ stack {{ size = (4px, 4px); finish = {{ albedo = {e} }} }} }} }}\n");
+        Document::parse("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{e}")).take_warnings().join("\n")
+    };
+    assert_eq!(checked("linear(90deg, #ffffff, #000000) * 0.5"), "");
+    for e in ["linear(1, 2) * 0.5", "linear(1, #ffffff, #000000) * 0.5"] {
+        assert!(checked(e).contains("cannot apply `*` to a call and a number"), "{e}: {}", checked(e));
+    }
+    let src = |arg: &str| format!(
+        "component bar {{\n  props {{ p: bevel(px) = bevel(1px) }}\n  scene {{ size = (20px, 20px); stack {{ size = (4px, 4px); profile = p }} }}\n}}\n\
+         scene {{ size = (40px, 40px); bar {{ p = {arg} }} }}"
+    );
+    assert_eq!(strictly(&src("bevel(2px)")), "");
+    let said = strictly(&src("bevel(2deg)"));
+    assert!(said.contains("`bar`'s `p` is `bevel(px)`, and this is `bevel(deg)`"), "{said}");
+}
+
 /// A record type names every field its values have, so a record written
 /// against one may not have another, and a host may not write one.
 #[test]

@@ -26,6 +26,7 @@ def Ty.definite : Ty → Bool
   | .list t => t.definite
   | .record fs => fs.definite
   | .either ts => ts.definite
+  | .tagged _ ts => ts.definite
   | _ => true
 
 def Tys.definite : Tys → Bool
@@ -90,6 +91,8 @@ theorem fits_either_right (g : Ty) (ds : Tys) (hu : g ≠ .unknown) (he : ∀ ts
     fits g (.either ds) = fitsAny g ds := by
   cases g <;> simp_all [fits]
 
+mutual
+
 /-- **`fits` is sound.** A value of a definite type that fits a declared one
 is a value of the declared one. -/
 theorem fits_sound (v : Value) (g d : Ty) (hg : g.definite = true) (hf : fits g d = true)
@@ -141,6 +144,13 @@ theorem fits_sound (v : Value) (g d : Ty) (hg : g.definite = true) (hf : fits g 
       simp only [hx, Option.any_some]
       exact fits_sound x t u (Fields.definite_of_lookup fa (by simpa [Ty.definite] using hg) ht) hft hcx
     | _ => simp [conforms] at hc
+  case tagged.tagged f xs g ys =>
+    simp only [fits, Bool.and_eq_true, beq_iff_eq] at hf
+    cases v with
+    | call n vs =>
+      simp only [conforms, Bool.and_eq_true, beq_iff_eq] at hc ⊢
+      exact ⟨hc.1.trans hf.1, fitsArgs_sound vs xs ys (by simpa [Ty.definite] using hg) hf.2 hc.2⟩
+    | _ => simp [conforms] at hc
   case num.num a b =>
     rcases a with a | _ <;> rcases b with b | _
     · -- One quantity, of the value's: the quantity is an equality.
@@ -162,5 +172,21 @@ theorem fits_sound (v : Value) (g d : Ty) (hg : g.definite = true) (hf : fits g 
   all_goals (cases v <;> simp_all [fits, conforms, Ty.definite])
 termination_by sizeOf g + sizeOf d
 decreasing_by all_goals (subst_vars; simp <;> omega)
+
+/-- A call's arguments, each of a definite type that fits its declared one,
+are each of the declared one. -/
+theorem fitsArgs_sound (vs : List Value) (xs ys : Tys) (hd : xs.definite = true)
+    (hf : fitsArgs xs ys = true) (hc : argsConform vs xs = true) : argsConform vs ys = true := by
+  match vs, xs, ys with
+  | [], .nil, .nil => simp [argsConform]
+  | v :: vs, .cons x xs, .cons y ys =>
+    simp only [fitsArgs, argsConform, Tys.definite, Bool.and_eq_true] at hf hc hd ⊢
+    exact ⟨fits_sound v x y hd.1 hf.1 hc.1, fitsArgs_sound vs xs ys hd.2 hf.2 hc.2⟩
+  | [], .cons _ _, _ | _ :: _, .nil, _ => simp [argsConform] at hc
+  | _, .nil, .cons _ _ | _, .cons _ _, .nil => simp [fitsArgs] at hf
+termination_by sizeOf xs + sizeOf ys
+decreasing_by all_goals (subst_vars; simp <;> omega)
+
+end
 
 end Fairlight
