@@ -188,10 +188,77 @@ They don't use design tokens.
 
 ## Some goals and requirements
 
-lightmode/darkmode
+FairlightUI's surfaces are drawn with _finishes_
+that define the physical interaction with light.
 
-Fairlight UI doesn't currently support translucent layers
-so I won't consider iOS-style liquid glass and vibrancy effects.
+A finish is composed of
+
+- an _albedo_, which itself is either a _color_ or gradient,
+- an _emmisive_, a color the components of which
+  can be scaled greater than white, producing HDR bloom,
+- a _material_, that defines the physical interaction with light,
+  the definition of which has many components.
+
+I will focus on defining variables (tokens)
+for colors, emmissives, materials, and finishes.
+I will define a non-themed _baseline palette_,
+and a _theme palette_, defined in terms of the baseline.
+Components in FairlightUI have default properties defined by the theme,
+and the theme can be overridden globally.
+Individual component properties can also be overridden.
+
+
+## Baseline palette
+
+Baseline colors are in four categories:
+
+- _basic_, static colors independent of light/dark mode.
+- _light_, static colors defined for use in light mode.
+- _dark_, static colors defined for use in dark mode.
+- _dynamic_, the light/dark mode colors, responsive to the global mode.
+  Theme's are defined in terms of the dynamic colors.
+
+Black and white will be defined once.
+They are independent of dynamic light/dark mode.
+These may not actually be #000000 and #ffffff because of
+the HDR tone mapping curve.
+
+For each of the color categories I will define
+grays and colors, including brown.
+I single out brown because I forget about it
+and not all the design guidelines I've referenced bother to define it.
+Apple's do.
+Surely somebody wants brown in their UI.
+
+I will also define set of baseline materials
+spanning what the system is capable of.
+Keep them subtle and not garish.
+I don't have a firm idea of what I actually want here.
+Materials are independent of dark/light mode.
+
+Also a set of colored emissives, including white.
+at three brightness levels, dim, normal, bright.
+Also independent of dark/light mode.
+
+I don't think I want to define finishes in the baseline,
+leave those for the theme.
+
+
+## Theme palette
+
+I don't have a clear idea of what I want here yet,
+both because I haven't reviewed the semantic colors
+of the reference design guidelines in detail,
+and also because the components defined by FairlightUI
+currently are basic and don't represent much of what will be needed semantically.
+
+I will define semantic values for
+
+- colors
+- finishes, including emmissive finishes
+
+These will be responsive to light/dark mode.
+
 
 
 
