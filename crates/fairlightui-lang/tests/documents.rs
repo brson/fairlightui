@@ -3171,7 +3171,7 @@ scene { size = (40px, 40px) }
     for (src, says) in [
         ("scene { size = (40px, 40px); stack { w: px = 1px } }", "a type is written on a model slot or a prop, and this is in `stack`"),
         ("let x = { w: px = 1px }\nscene { size = (40px, 40px) }", "a type is written on a model slot or a prop, and this is a record's field"),
-        ("model { x: = 1 }\nscene { size = (40px, 40px) }", "a type is a name, a string, `[T]` or `{ name: T }`"),
+        ("model { x: = 1 }\nscene { size = (40px, 40px) }", "a type is a name, a string, `[T]`, `{ name: T }` or `name(T)`"),
         ("model { x: [str, str] = [] }\nscene { size = (40px, 40px) }", "a list type is `[T]`"),
         ("model { x: str }\nscene { size = (40px, 40px) }", "`x: …` is followed by its value"),
     ] {

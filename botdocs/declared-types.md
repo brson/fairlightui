@@ -197,7 +197,9 @@ Each step leaves the suite passing and is committed alone.
    that index or count with an undeclared slot change, and they say `int`.
    Done.
 2. **`word`, tagged types and type variables** in declarations, with the
-   generic groups taken from the variables where they are written.
+   generic groups taken from the variables where they are written. Done: a
+   tagged type matches by name, which it did not before, since any tagged
+   value fitted any.
 3. **`uilib/toggle.fui`**, and the toggles moved to it.
 4. **Declarations made mandatory**, and every document, test source,
    example in the docs and the generator's output given its types.

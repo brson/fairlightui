@@ -192,9 +192,14 @@ pub struct TypeExpr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TypeKind {
-    /// `str`, `bool`, `colour`, `finish`, `range`, `number`, or a unit,
-    /// `px`; or, being none of those, a word: `center`.
+    /// `str`, `bool`, `colour`, `finish`, `range`, `number`, `int`, `word`,
+    /// or a unit, `px`; or, being none of those, a word: `center`.
     Name(String),
+    /// A name starting with a capital, `T`: a type variable, which the
+    /// parameters naming it share.
+    Var(String),
+    /// `bevel(px)`: a tagged value, its arguments of these types.
+    Call(String, Vec<TypeExpr>),
     /// `"left"`: a string of this text.
     Lit(String),
     /// `[T]`.

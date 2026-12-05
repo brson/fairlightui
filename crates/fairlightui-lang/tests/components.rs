@@ -1244,6 +1244,55 @@ fn a_generic_pair_may_be_any_type_but_one_type() {
     assert!(said.contains("`value` is a bare number and `slot` holds true or false"), "{said}");
 }
 
+/// The toggle with its pair declared generic, `value: T` and `slot: T`.
+fn declared_toggle() -> String {
+    TOGGLE.replace("value = true;", "value: T = true;").replace("slot = false", "slot: T = false")
+}
+
+#[test]
+fn a_declared_variable_makes_a_pair_generic() {
+    for (model, instance) in [
+        ("x = false", "toggle { id = tg; slot = model.x; value = true }"),
+        ("x: int = 0", "toggle { id = tg; slot = model.x; value = 2 }"),
+        ("x = \"a\"", "toggle { id = tg; slot = model.x; value = \"b\" }"),
+    ] {
+        let said = said(&using(model, instance), &declared_toggle());
+        assert_eq!(said, "", "{instance}");
+    }
+    let said = self::said(&using("x: int = 0", "toggle { id = tg; slot = model.x; value = true }"), &declared_toggle());
+    assert!(said.contains("`toggle`'s `value` and `slot` hold one type"), "{said}");
+}
+
+/// Inside its component a variable's parameter is opaque, and a use of it at
+/// a type is said there, in the component, rather than at its callers.
+#[test]
+fn a_variable_is_opaque_inside_its_component() {
+    let misused = declared_toggle().replace("content = \"{value}\"", "content = \"{value + 1}\"");
+    let said = said(&using("x = false", "toggle { id = tg; slot = model.x; value = true }"), &misused);
+    assert!(said.contains("`value` is `T`, which is whatever its caller gives, and this uses it as one type"), "{said}");
+    assert!(said.contains("toggle.fui"), "said at the component: {said}");
+}
+
+/// A prop may be any word, or a tagged value of one name.
+#[test]
+fn a_prop_may_be_any_word_or_a_tagged_value() {
+    let bar = "props { side: word = left; edge: bevel(px) = bevel(1px) }\n\
+               scene { size = (40px, 20px); stack { w = 4px; h = 4px; profile = edge } }\n";
+    let said = |args: &str| {
+        let main = format!("use \"bar.fui\" as bar\nscene {{ size = (100px, 100px); bar {{ {args} }} }}\n");
+        let (_dir, main) = files(&[("main.fui", main.as_str()), ("bar.fui", bar)]);
+        match Document::open_strict(&main) {
+            Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default(),
+            Err(e) => e,
+        }
+    };
+    assert_eq!(said("side = right; edge = bevel(2px)"), "");
+    let s = said("side = \"right\"");
+    assert!(s.contains("`bar`'s `side` is a word, and this is a string"), "{s}");
+    let s = said("edge = groove(1px)");
+    assert!(s.contains("`bar`'s `edge` is `bevel(…)`, and this is `groove(…)`"), "{s}");
+}
+
 #[test]
 fn a_parameter_used_at_a_type_is_not_generic() {
     // The same toggle, but writing one more than it was given: `value` is a

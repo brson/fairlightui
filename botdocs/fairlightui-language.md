@@ -1043,6 +1043,9 @@ takes it.
 | `number` | a bare number, whole or not |
 | `int` | a whole number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
+| `word` | any word, which one not fixed: a setting its caller chooses |
+| `name(T, …)` | a tagged value of that name: `bevel(px)` |
+| a name starting with a capital, `T` | a type variable, below |
 | any other name | that word: `center` |
 | `"left"` | a string of that text |
 | `[T]` | a list of `T` |
@@ -1277,7 +1280,14 @@ number of the same quantity, a record with at least the default's fields,
 and so on. The component's body was checked against that type, so this is
 what makes the check sound across the boundary.
 
-**A parameter only written, compared or interpolated is generic.** There is
+**A parameter typed by a variable is generic.** `value: T = 1` and
+`slot: T = 0` say that the two hold one type, whatever the caller gives,
+and an instance's pair takes the type of the first given, or its default's.
+Inside the component they are opaque: written by a control, compared or
+interpolated, and any other use of one is said there, at the use, rather
+than at every caller. A variable is scoped to its file's interface.
+
+**Undeclared, a parameter only written, compared or interpolated is generic.** There is
 no trait system, so a generic parameter is opaque: the body may do with it
 only what every value supports. That is to write it into a slot through a
 control -- `bind = model.slot; value = value` on a `row`, `column` or `stack`
@@ -1287,7 +1297,8 @@ held to giving them one: `uilib/switch.fui` takes a bool slot and a bool
 `value` as readily as a number and a number, and refuses a number and a
 bool. A parameter not passed counts at its default's type. Any other use
 makes it, and every parameter it was grouped with, concrete, as does writing
-its type.
+a type that is not a variable. This is how an undeclared interface is
+recovered; a declared one says `T`.
 
 | an instance takes | |
 | --- | --- |

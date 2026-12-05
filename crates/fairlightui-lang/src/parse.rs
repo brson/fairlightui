@@ -274,18 +274,10 @@ fn type_expr(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
     })
 }
 
-/// One alternative of a type: a name, a string, `[T]` or `{ name: T, … }`.
+/// One alternative of a type: a name, a variable, a tagged value's
+/// `name(T, …)`, a string, `[T]` or `{ name: T, … }`.
 fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
     let span = s.here();
-    if let Some((name, span)) = s.name() {
-        return Ok(TypeExpr { kind: TypeKind::Name(name), span });
-    }
-    if let Some((raw, span)) = s.string() {
-        return match string(&raw, span)?.kind {
-            ExprKind::Str { parts, holes } if holes.is_empty() => Ok(TypeExpr { kind: TypeKind::Lit(parts.concat()), span }),
-            _ => Err(Diag::new(span, "a string in a type is one text, with nothing interpolated")),
-        };
-    }
     let groups = |inner| -> Result<Vec<Cursor<'_>>, Diag> {
         Ok(lines(inner)?
             .into_iter()
@@ -294,6 +286,28 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
             .filter(|t| !t.is_empty())
             .collect())
     };
+    if let Some((name, span)) = s.name() {
+        if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Ok(TypeExpr { kind: TypeKind::Var(name), span });
+        }
+        if let Some(inner) = s.glued_branch(Sigil::ParenOpen) {
+            let mut args = Vec::new();
+            for toks in groups(inner)? {
+                let aspan = span_of(toks);
+                let mut sub = Stream::new(s.db, toks, s.source, aspan);
+                args.push(type_expr(&mut sub)?);
+                sub.expect_end("an argument's type")?;
+            }
+            return Ok(TypeExpr { kind: TypeKind::Call(name, args), span });
+        }
+        return Ok(TypeExpr { kind: TypeKind::Name(name), span });
+    }
+    if let Some((raw, span)) = s.string() {
+        return match string(&raw, span)?.kind {
+            ExprKind::Str { parts, holes } if holes.is_empty() => Ok(TypeExpr { kind: TypeKind::Lit(parts.concat()), span }),
+            _ => Err(Diag::new(span, "a string in a type is one text, with nothing interpolated")),
+        };
+    }
     if let Some(inner) = s.branch(Sigil::BracketOpen) {
         let mut one = groups(inner)?;
         if one.len() != 1 {
@@ -320,8 +334,8 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
         }
         return Ok(TypeExpr { kind: TypeKind::Record(fields), span });
     }
-    Err(Diag::new(span, "a type is a name, a string, `[T]` or `{ name: T }`")
-        .note("`str`, `bool`, `colour`, `finish`, `range`, `number`, `int`, a unit such as `px`, or a word such as `center`"))
+    Err(Diag::new(span, "a type is a name, a string, `[T]`, `{ name: T }` or `name(T)`")
+        .note("`str`, `bool`, `colour`, `finish`, `range`, `number`, `int`, `word`, a unit such as `px`, a word such as `center`, or a variable such as `T`"))
 }
 
 fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {

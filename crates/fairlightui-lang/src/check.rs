@@ -1617,6 +1617,21 @@ pub fn document(
     let inputs: Vec<&str> =
         ast.model.iter().filter(|(_, _, _, f, _)| *f == ast::Flow::In).map(|(n, ..)| n.as_str()).collect();
 
+    // A parameter a variable makes generic is opaque, which is what lets a
+    // caller give it any type.
+    for (p, var, at) in generics(ast).misused {
+        let name = match p {
+            Param::Prop(i) => ast.props[i].0.as_str(),
+            Param::Slot(i) => ast.model[i].0.as_str(),
+        };
+        out.push(
+            Diag::new(at, format!("`{name}` is `{var}`, which is whatever its caller gives, and this uses it as one type"))
+                .about(format!("a use of `{var}`"))
+                .note("a parameter of a variable's type is only written by a control, compared or interpolated")
+                .help(format!("give `{name}` a type of its own if the component needs one")),
+        );
+    }
+
     let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
     // The prelude's palette is beneath every file's own names, and its
     // materials and the file's own are bound before anything made of them.
@@ -1778,11 +1793,15 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "albedo" => Ty::albedo(),
             "number" => Ty::num(Unit::None),
             "int" => Ty::Int,
+            "word" => Ty::Word,
             n => match Unit::from_suffix(n) {
                 Some(u) => Ty::num(u),
                 None => Ty::Ident(n.to_string()),
             },
         },
+        // Opaque inside its component: what it is, is the caller's.
+        ast::TypeKind::Var(_) => Ty::Unknown,
+        ast::TypeKind::Call(n, args) => Ty::Tagged(n.clone(), args.iter().map(declared).collect()),
         ast::TypeKind::Lit(text) => Ty::Lit(text.clone()),
         ast::TypeKind::List(each) => Ty::List(Box::new(declared(each))),
         ast::TypeKind::Record(fs) => Ty::Record(fs.iter().map(|(k, t)| (k.clone(), declared(t))).collect()),
@@ -1942,7 +1961,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
             props.push((name.clone(), t));
         }
     }
-    let generic = generics(ast);
+    let generic = generics(ast).groups;
     Component { ast, props, slots, generic }
 }
 
@@ -1959,10 +1978,13 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
 /// - interpolated: `"{value}"`, which displays any value.
 ///
 /// The first two say that the parameters involved hold one type, and put them
-/// in one group. Any other use -- arithmetic, a field, a property, an
-/// argument to another component -- makes the parameter and its group
-/// concrete, typed by its default as any other.
-fn generics(ast: &ast::Document) -> Vec<Vec<Param>> {
+/// in one group. A parameter declared with a variable, `value: T`, is
+/// generic because it says so, with every other naming `T`, and any other
+/// use of it is a mistake. An undeclared one is generic where every use
+/// allows it; any other use -- arithmetic, a field, a property, an argument
+/// to another component -- makes it and its group concrete, typed by its
+/// default as any other.
+fn generics(ast: &ast::Document) -> Generics {
     let mut u = Uses {
         ast,
         params: (0..ast.props.len()).map(Param::Prop).chain((0..ast.model.len()).map(Param::Slot)).collect(),
@@ -1970,15 +1992,24 @@ fn generics(ast: &ast::Document) -> Vec<Vec<Param>> {
         concrete: Vec::new(),
     };
     u.parent = (0..u.params.len()).collect();
-    // A parameter whose type is written is that type.
-    u.concrete = u
-        .params
-        .iter()
-        .map(|p| match *p {
-            Param::Prop(i) => ast.props[i].3.is_some(),
-            Param::Slot(i) => ast.model[i].4.is_some(),
-        })
-        .collect();
+    u.concrete = vec![None; u.params.len()];
+    let written = |p: Param| match p {
+        Param::Prop(i) => ast.props[i].3.as_ref(),
+        Param::Slot(i) => ast.model[i].4.as_ref(),
+    };
+    // What a parameter says it is: a variable it shares with those naming
+    // it, or a type of its own.
+    let var = |p: Param| match written(p).map(|t| &t.kind) {
+        Some(ast::TypeKind::Var(v)) => Some(v.clone()),
+        _ => None,
+    };
+    let vars: Vec<Option<String>> = u.params.iter().map(|p| var(*p)).collect();
+    let typed: Vec<bool> = u.params.iter().zip(&vars).map(|(p, v)| written(*p).is_some() && v.is_none()).collect();
+    for i in 0..u.params.len() {
+        if let Some(j) = (0..i).find(|&j| vars[j].is_some() && vars[j] == vars[i]) {
+            u.join(i, j);
+        }
+    }
 
     for (_, e, ..) in &ast.props {
         u.expr(e);
@@ -2001,20 +2032,45 @@ fn generics(ast: &ast::Document) -> Vec<Vec<Param>> {
         u.items(&scene.body);
     }
 
+    // A group a variable names is generic because it says so, and a use of
+    // one of it at a type of its own is the component's mistake, said at
+    // the use. A group none names is generic where every use allows it,
+    // as it was before parameters said their types. A parameter typed
+    // otherwise is in no group.
     let n = u.params.len();
-    let mut groups: Vec<(usize, Vec<Param>)> = Vec::new();
     let roots: Vec<usize> = (0..n).map(|i| u.find(i)).collect();
-    for i in 0..n {
+    let mut out = Generics::default();
+    let mut groups: Vec<(usize, Vec<Param>)> = Vec::new();
+    let (roots, typed) = (&roots, &typed);
+    for i in (0..n).filter(|&i| !typed[i]) {
         let root = roots[i];
-        if (0..n).any(|j| roots[j] == root && u.concrete[j]) {
-            continue;
+        let members = || (0..n).filter(move |&j| roots[j] == root && !typed[j]);
+        let named = members().find_map(|j| vars[j].clone());
+        match &named {
+            Some(v) => {
+                if let Some(at) = u.concrete[i] {
+                    out.misused.push((u.params[i], v.clone(), at));
+                }
+            }
+            // One used at a type, or joined to one typed, is that type.
+            None if (0..n).any(|j| roots[j] == root && (typed[j] || u.concrete[j].is_some())) => continue,
+            None => {}
         }
         match groups.iter_mut().find(|(r, _)| *r == root) {
             Some((_, g)) => g.push(u.params[i]),
             None => groups.push((root, vec![u.params[i]])),
         }
     }
-    groups.into_iter().map(|(_, g)| g).collect()
+    out.groups = groups.into_iter().map(|(_, g)| g).collect();
+    out
+}
+
+/// A component's generic parameters: the groups that share a type, and each
+/// use of a parameter its variable makes generic at a type of its own.
+#[derive(Default)]
+struct Generics {
+    groups: Vec<Vec<Param>>,
+    misused: Vec<(Param, String, Span)>,
 }
 
 /// The walk [`generics`] makes over a component, recording each use of a
@@ -2024,8 +2080,8 @@ struct Uses<'a> {
     params: Vec<Param>,
     /// A union-find over `params`: the parameters that hold one type.
     parent: Vec<usize>,
-    /// Whether a parameter was used at a type of its own.
-    concrete: Vec<bool>,
+    /// Where a parameter was first used at a type of its own.
+    concrete: Vec<Option<Span>>,
 }
 
 impl Uses<'_> {
@@ -2058,7 +2114,7 @@ impl Uses<'_> {
     /// every value supports.
     fn expr(&mut self, e: &Expr) {
         if let Some(i) = self.param(e) {
-            self.concrete[i] = true;
+            self.concrete[i].get_or_insert(e.span);
             return;
         }
         match &e.kind {
@@ -2081,7 +2137,7 @@ impl Uses<'_> {
             ExprKind::Index(base, idx) if matches!(&base.kind, ExprKind::Name(m) if m == "model") => {
                 for (i, p) in self.params.iter().enumerate() {
                     if matches!(p, Param::Slot(_)) {
-                        self.concrete[i] = true;
+                        self.concrete[i].get_or_insert(e.span);
                     }
                 }
                 self.expr(idx);
@@ -2173,7 +2229,9 @@ fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Lit(a), Ty::Lit(b)) => a == b,
         (Ty::Ident(a), Ty::Ident(b)) => a == b,
         (Ty::Ident(_) | Ty::Word, Ty::Word) => true,
-        (Ty::Tagged(..), Ty::Tagged(..)) => true,
+        // A tagged value of the name declared; what it holds is the
+        // reader's to say, as it is of a literal.
+        (Ty::Tagged(a, _), Ty::Tagged(b, _)) => a == b,
         (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
         (Ty::Material, Ty::Material) => true,
         (Ty::Finish, Ty::Record(fs)) => fs.iter().all(|(k, _)| matches!(k.as_str(), "albedo" | "emission" | "material")),
