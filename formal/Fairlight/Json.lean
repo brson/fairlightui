@@ -41,6 +41,11 @@ def single (j : Json) : Except String (String × Json) := do
   | #[⟨k, v⟩] => pure (k, v)
   | _ => throw s!"expected an object of one key: {j.compress}"
 
+def triple (j : Json) : Except String (Json × Json × Json) := do
+  match ← j.getArr? with
+  | #[a, b, c] => pure (a, b, c)
+  | _ => throw s!"expected a triple: {j.compress}"
+
 def pair (j : Json) : Except String (Json × Json) := do
   match ← j.getArr? with
   | #[a, b] => pure (a, b)
@@ -132,6 +137,18 @@ partial def Value.fromJson (j : Json) : Except String Value := do
     let (n, args) ← pair v
     return .call (← n.getStr?) (← (← args.getArr?).toList.mapM Value.fromJson)
   | k => throw s!"no value `{k}`"
+
+partial def Value.toJson : Value → Json
+  | .num u => Json.mkObj [("num", u.name)]
+  | .int => "int"
+  | .str s => Json.mkObj [("str", s)]
+  | .bool => "bool" | .colour => "colour" | .finish => "finish"
+  | .material => "material" | .range => "range" | .nil => "nil"
+  | .list xs => Json.mkObj [("list", Json.arr (xs.map Value.toJson).toArray)]
+  | .record fs => Json.mkObj [("record", Json.arr (fs.map fun (k, x) => Json.arr #[k, x.toJson]).toArray)]
+  | .name n => Json.mkObj [("name", n)]
+  | .indexed n => Json.mkObj [("indexed", n)]
+  | .call n xs => Json.mkObj [("call", Json.arr #[n, Json.arr (xs.map Value.toJson).toArray])]
 
 def Want.fromJson (j : Json) : Except String Want := do
   if let .ok s := j.getStr? then

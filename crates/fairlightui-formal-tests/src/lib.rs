@@ -130,7 +130,10 @@ pub fn want_to_json(w: Want) -> Json {
 // -- generation ----------------------------------------------------------------
 
 /// The names and texts generated: a few of every kind a rule tells apart.
-pub const NAMES: &[&str] = &["a", "b", "auto", "none", "self", "left", "top", "right", "bottom"];
+pub const NAMES: &[&str] = &["a", "b", "auto", "none", "self", "left", "top", "right", "bottom", "own", "linear"];
+
+/// The binary operators.
+pub const OPS: &[&str] = &["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!=", "and", "or"];
 
 /// The settings a generated `OneOf` has.
 pub const SETTINGS: &[&[&str]] = &[&[], &["a"], &["a", "b"], &["auto", "none"], &["left", "top", "self"]];
@@ -245,6 +248,16 @@ impl Gen {
     /// then, and a record's field name now and then swapped for another or
     /// for one of its others. Where `join` has rules for two alike, two at
     /// random rarely reach them.
+    /// An operand's type: a number of some unit as often as anything else,
+    /// since that is where an operator's rules are.
+    pub fn operand(&mut self, depth: u32) -> Ty {
+        match self.rng.random_range(0..4) {
+            0 => Ty::Num(UnitOf::Known(self.pick(UNITS))),
+            1 => Ty::Int,
+            _ => self.ty(depth),
+        }
+    }
+
     pub fn near(&mut self, t: &Ty, depth: u32) -> Ty {
         match t {
             Ty::List(e) => Ty::List(Box::new(self.near(e, depth.saturating_sub(1)))),
@@ -308,6 +321,12 @@ impl Gen {
             Ty::Finish => Value::Finish(Finish::default(), None),
             Ty::Lit(text) => Value::Str(text.clone().into()),
             Ty::Ident(n) => Value::Name(n.as_str().into()),
+            // A gradient as one is written, now and then, so that scaling
+            // one is asked about.
+            Ty::Tagged(n, _) if n == "linear" && self.rng.random_range(0..2) == 0 => Value::Call(
+                n.as_str().into(),
+                Arc::from([Value::Num(1.0, Unit::Deg), Value::Colour(Color::BLACK, None), Value::Colour(Color::BLACK, None)]),
+            ),
             Ty::Tagged(n, _) => Value::Call(n.as_str().into(), Arc::from([])),
             Ty::List(t) => {
                 let n = self.rng.random_range(0..=4);

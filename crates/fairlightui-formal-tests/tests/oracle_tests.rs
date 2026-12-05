@@ -93,6 +93,23 @@ fn cases(seed: u64) -> Vec<Case> {
                 what: fmt!("seed {seed}: fits {pj} {qj}"),
             });
         }
+        // Each operator over two operands, and over values of them.
+        let (x, y) = (g.operand(DEPTH), g.operand(DEPTH));
+        let (va, vb) = (g.value_of(&x, DEPTH), g.value_of(&y, DEPTH));
+        let (xj, yj, vaj, vbj) = (ty_to_json(&x), ty_to_json(&y), value_to_json(&va), value_to_json(&vb));
+        for &op in OPS {
+            let (t, refused) = formal::binary_ty(op, &x, &y);
+            out.push(Case {
+                query: json!({ "binary": [op, xj, yj] }),
+                rust: json!([ty_to_json(&t), refused]),
+                what: fmt!("seed {seed}: binary {op} {xj} {yj}"),
+            });
+            out.push(Case {
+                query: json!({ "eval": [op, vaj, vbj] }),
+                rust: formal::binary_values(op, &va, &vb).map_or(Json::Null, |v| value_to_json(&v)),
+                what: fmt!("seed {seed}: eval {op} {vaj} {vbj}"),
+            });
+        }
         out.push(Case {
             query: json!({ "widened": ta }),
             rust: ty_to_json(&formal::widened(&a)),

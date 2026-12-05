@@ -14,6 +14,8 @@ line, and writes one answer per line to stdout, in order:
 {"widened": T}         →  T       (Ty.widened)
 {"of": V}              →  T       (Ty.of)
 {"fits": [T, T]}       →  bool    (fits)
+{"binary": [O, T, T]}  →  [T, bool]  (binTy: the type and whether refused)
+{"eval": [O, V, V]}    →  V | null   (evalBin)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -41,6 +43,15 @@ def answer (q : Json) : Except String Json := do
     return ((← Ty.fromJson a).join (← Ty.fromJson b)).toJson
   | "widened" => return (← Ty.fromJson v).widened.toJson
   | "of" => return (Ty.of (← Value.fromJson v)).toJson
+  | "binary" =>
+    let (op, x, y) ← triple v
+    let (t, refused) := binTy (← op.getStr?) (← Ty.fromJson x) (← Ty.fromJson y)
+    return Json.arr #[t.toJson, Json.bool refused]
+  | "eval" =>
+    let (op, a, b) ← triple v
+    return match evalBin (← op.getStr?) (← Value.fromJson a) (← Value.fromJson b) with
+      | some r => r.toJson
+      | none => Json.null
   | "fits" =>
     let (a, b) ← pair v
     return Json.bool (fits (← Ty.fromJson a) (← Ty.fromJson b))

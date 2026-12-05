@@ -3289,6 +3289,23 @@ fn an_index_is_a_whole_number_from_0() {
     assert_eq!(strictly("model { xs: [number] = [10, 20, 30] }\nscene { size = (40px, 40px); text { content = \"{model.xs[2]}\" } }"), "");
 }
 
+/// A comparison holds the numbers in each side, place by place, to one
+/// quantity, at load as well as when it runs: the check pass said nothing of
+/// `[1px] == [1deg]`, which the evaluator refuses.
+#[test]
+fn a_comparison_of_lists_holds_their_numbers_to_one_quantity() {
+    let checked = |e: &str| {
+        let src = format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ text {{ content = \"{{{e}}}\" }} }} }}\n");
+        Document::parse("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{e}")).take_warnings().join("\n")
+    };
+    for e in ["[1px] == [1deg]", "{ a = 1px } == { a = 2deg }", "[[1px]] != [[1]]"] {
+        assert!(checked(e).contains("are not the same quantity"), "{e}: {}", checked(e));
+    }
+    for e in ["[1px] == [2px]", "[1px] == []", "{ a = 1px } == { b = 2deg }", "[true] == [1px]", "90deg == 1rad"] {
+        assert_eq!(checked(e), "", "{e}");
+    }
+}
+
 /// A finish is not a record, even of a finish's field names: the check took
 /// one for any such record, whatever its fields' types, so a finish passed
 /// where `{ albedo: str }` was declared loaded and its `albedo` was no string.

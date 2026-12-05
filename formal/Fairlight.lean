@@ -1,6 +1,7 @@
 import Fairlight.Ty
 import Fairlight.Want
 import Fairlight.Fits
+import Fairlight.Binary
 import Fairlight.Json
 import Fairlight.Proofs.Lists
 import Fairlight.Proofs.Laws

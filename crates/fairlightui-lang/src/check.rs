@@ -102,6 +102,27 @@ impl Ty {
         }
     }
 
+    /// The first two numbers, in the same place in each type, of different
+    /// quantities, as `(this side's, the other's)`: `Value::mismatch` over
+    /// types. A union is mismatched where any of its members is, since a
+    /// value of that member would be.
+    fn mismatch(&self, other: &Ty) -> Option<(Unit, Unit)> {
+        match (self, other) {
+            (Ty::Either(ts), y) => ts.iter().find_map(|t| t.mismatch(y)),
+            (x, Ty::Either(ts)) => ts.iter().find_map(|t| x.mismatch(t)),
+            (x, y) if x.numeric() && y.numeric() => match (x.quantity(), y.quantity()) {
+                (Some(UnitOf::Known(p)), Some(UnitOf::Known(q))) if !p.same_quantity(q) => Some((p, q)),
+                _ => None,
+            },
+            (Ty::List(a), Ty::List(b)) => a.mismatch(b),
+            (Ty::Record(a), Ty::Record(b)) => {
+                a.iter().find_map(|(k, t)| b.iter().find(|(j, _)| j == k).and_then(|(_, u)| t.mismatch(u)))
+            }
+            (Ty::Tagged(f, xs), Ty::Tagged(g, ys)) if f == g => xs.iter().zip(ys).find_map(|(x, y)| x.mismatch(y)),
+            _ => None,
+        }
+    }
+
     /// Whether this is a number of any kind.
     fn numeric(&self) -> bool {
         self.quantity().is_some()
@@ -845,19 +866,50 @@ fn binary(
     out: &mut Vec<Diag>,
 ) -> Ty {
     let (x, y) = (synth(scope, a, out), synth(scope, b, out));
+    binary_ty(scope, op, x, y, span, a.span, b.span, out)
+}
+
+/// `binary_ty` in a normal check with nothing in scope: the type of
+/// `x op y`, and whether the pass says anything is wrong with it.
+pub(crate) fn binary_alone(op: &str, x: Ty, y: Ty) -> (Ty, bool) {
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+    let mut out = Vec::new();
+    let t = binary_ty(&scope, op, x, y, Span::default(), Span::default(), Span::default(), &mut out);
+    (t, !out.is_empty())
+}
+
+/// The type of `x op y`, saying what is wrong with it into `out`: the
+/// operator's rule over the types its operands synthesized, `a` and `b`
+/// being where they are written.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a: Span, b: Span, out: &mut Vec<Diag>) -> Ty {
     let cannot = |x: &Ty, y: &Ty| Diag::new(span, format!("cannot apply `{op}` to {} and {}", x.kind(), y.kind()));
 
     match op {
         "and" | "or" => {
             for (side, t) in [(a, &x), (b, &y)] {
-                mixed(scope, out, side.span, t);
+                mixed(scope, out, side, t);
                 if !matches!(t, Ty::Bool | Ty::Unknown | Ty::Either(_)) {
-                    out.push(Diag::new(side.span, format!("expected true or false, found {}", t.kind())).about(t.describe()));
+                    out.push(Diag::new(side, format!("expected true or false, found {}", t.kind())).about(t.describe()));
                 }
             }
             return Ty::Bool;
         }
-        "==" | "!=" if !(x.numeric() && y.numeric()) => return Ty::Bool,
+        // Two of anything compare, but a number inside each, in the same
+        // place, is held to one quantity, as two numbers are: the evaluator
+        // refuses `[1px] == [1deg]` by `Value::mismatch`, and this by the
+        // same rule over types.
+        "==" | "!=" if !(x.numeric() && y.numeric()) => {
+            if let Some((p, q)) = x.mismatch(&y) {
+                out.push(
+                    Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity()))
+                        .about(p.quantity())
+                        .and(b, q.quantity())
+                        .note(format!("`{op}` compares the numbers in each, place by place")),
+                );
+            }
+            return Ty::Bool;
+        }
         // Scaling a finish or a colour turns its light down and is not
         // arithmetic on a number.
         "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, Ty::Num(_) | Ty::Int | Ty::Unknown) | (Ty::Num(_) | Ty::Int | Ty::Unknown, Ty::Finish | Ty::Colour)) => {
@@ -886,13 +938,13 @@ fn binary(
         // says this is undecided rather than that it is wrong.
         if [&x, &y].iter().any(|t| matches!(t, Ty::Unknown | Ty::Either(_))) {
             if ordering {
-                mixed(scope, out, a.span, &x);
-                mixed(scope, out, b.span, &y);
+                mixed(scope, out, a, &x);
+                mixed(scope, out, b, &y);
             }
             return if ordering { Ty::Bool } else { Ty::Unknown };
         }
         // The evaluator's sentence, so a branch that runs says it once.
-        let d = cannot(&x, &y).about(x.describe()).and(b.span, y.describe());
+        let d = cannot(&x, &y).about(x.describe()).and(b, y.describe());
         return match ordering {
             true => {
                 out.push(d);
@@ -924,7 +976,7 @@ fn binary(
                 out.push(
                     Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity()))
                         .about(p.quantity())
-                        .and(b.span, q.quantity())
+                        .and(b, q.quantity())
                         .note(format!("`{}` needs both sides measured the same way", written(op))),
                 );
             }
@@ -937,7 +989,7 @@ fn binary(
                 out.push(
                     Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity()))
                         .about(p.quantity())
-                        .and(b.span, q.quantity())
+                        .and(b, q.quantity())
                         .note(format!("`{op}` needs both sides measured the same way")),
                 );
                 Ty::Num(UnitOf::Unknown)
@@ -952,7 +1004,7 @@ fn binary(
                 out.push(
                     Diag::new(span, format!("{} times {} is not a quantity this language has", p.quantity(), q.quantity()))
                         .about(p.quantity())
-                        .and(b.span, q.quantity())
+                        .and(b, q.quantity())
                         .note("a measurement is scaled by a bare number"),
                 );
                 Ty::Num(UnitOf::Unknown)
@@ -974,7 +1026,7 @@ fn binary(
                 out.push(
                     Diag::new(span, format!("{} divided by {} is not a quantity this language has", p.quantity(), q.quantity()))
                         .about(p.quantity())
-                        .and(b.span, q.quantity())
+                        .and(b, q.quantity())
                         .note("like over like is a ratio, and a measurement is scaled by a bare number"),
                 );
                 Ty::Num(UnitOf::Unknown)

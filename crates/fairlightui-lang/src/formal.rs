@@ -16,6 +16,22 @@ pub fn join(a: Ty, b: Ty) -> Ty {
     a.join(b)
 }
 
+/// The type of `x op y` and whether the check pass says anything is wrong
+/// with it.
+pub fn binary_ty(op: &str, x: &Ty, y: &Ty) -> (Ty, bool) {
+    crate::check::binary_alone(op, x.clone(), y.clone())
+}
+
+/// `a op b` with the operands evaluated, or `None` where the evaluator
+/// refuses it. `and` and `or` are as in the run where the left side does not
+/// decide them, which is how the model has them.
+pub fn binary_values(op: &str, a: &Value, b: &Value) -> Option<Value> {
+    match op {
+        "and" | "or" => (matches!(a, Value::Bool(_)) && matches!(b, Value::Bool(_))).then(|| Value::Bool(true)),
+        _ => crate::env::binary_values(op, a.clone(), b.clone(), Span::default()).ok(),
+    }
+}
+
 pub fn fits(got: &Ty, declared: &Ty) -> bool {
     crate::check::fits(got, declared)
 }

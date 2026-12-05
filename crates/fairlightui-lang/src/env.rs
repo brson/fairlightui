@@ -1607,7 +1607,12 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
 
     let a = eval(l, env)?;
     let b = eval(r, env)?;
+    binary_values(op, a, b, span)
+}
 
+/// `a op b`, the operands evaluated: every operator but the two that
+/// short-circuit, which are `binary`'s.
+pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<Value, Diag> {
     // Whether a length equals an angle has no answer worth giving, and an
     // answer of false would hide the mistake, so it is refused as a sum is.
     if op == "==" || op == "!=" {
