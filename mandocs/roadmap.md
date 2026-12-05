@@ -6,6 +6,7 @@
 
 ## On deck
 
+- move editing etc off window thread
 - prelude
 - uilib
 - slidedeck/streaming overlay
