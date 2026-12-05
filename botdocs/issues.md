@@ -8,6 +8,7 @@ rule is what it is.
 - [The check pass and the evaluator disagreed about types](#the-check-pass-and-the-evaluator-disagreed-about-types) -- fixed
 - [Numbers became counts and indexes by casting](#numbers-became-counts-and-indexes-by-casting) -- fixed
 - [A finish fitted any record of its field names](#a-finish-fitted-any-record-of-its-field-names) -- fixed
+- [A comparison held only its outermost numbers to one quantity](#a-comparison-held-only-its-outermost-numbers-to-one-quantity) -- fixed
 
 ## A component's root positioned its instances
 
@@ -253,3 +254,25 @@ The rule is gone; nothing in the tree relied on it. A finish fits `finish`,
 and a record of a finish's fields fits `finish` as before. The regression
 test is `a_finish_is_not_a_record_of_its_fields`, and the model's
 `fits_sound` fails with the rule put back.
+
+## A comparison held only its outermost numbers to one quantity
+
+December 2026, transcribing the operators into the Lean model.
+
+### What happened
+
+`10px == 5deg` is refused at load and when it runs, since whether a length
+equals an angle has no answer worth giving. `[1px] == [1deg]` was refused
+only when it ran: the evaluator's `Value::mismatch` compares the numbers
+inside lists, records and calls place by place, and the check pass looked
+at a comparison's units only where both sides were numbers. In a branch no
+frame took, the mistake was never said.
+
+### What was done
+
+`Ty::mismatch` is `Value::mismatch` over types: the first two numbers in
+the same place, inside lists, records of the same field and calls of the
+same name, of different quantities, and a union mismatched where a member
+is. A comparison of two types it finds such a pair in is refused, in the
+evaluator's words. The regression test is
+`a_comparison_of_lists_holds_their_numbers_to_one_quantity`.

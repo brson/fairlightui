@@ -75,6 +75,8 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.join` | `Ty::join` | `Fairlight/Ty.lean` |
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` | `Fairlight/Fits.lean` |
+| `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
+| `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
 | `conforms` | `check::conforms` | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
@@ -157,6 +159,30 @@ of the check pass does: an unknown fits anything, and a number of some unit
 fits any number. With every prop and slot declared, the types it compares
 are mostly definite.
 
+**Unit arithmetic** (`Proofs/Binary.lean`). Of two numbers, of a known unit
+or whole, and every arithmetic and comparison operator:
+
+- where the check pass gives `x op y` a type and says nothing, every value
+  of `x` and `y` evaluates, to a value of that type: the unit the check pass
+  works out is the one the evaluator makes (`arith_sound`), the T1 of an
+  operator;
+- where it says something, the plainest values of `x` and `y` are refused
+  (`arith_no_false_alarm`), its T2.
+
+Whole-number arithmetic past an `i64` fails, which the model, having no
+magnitudes, does not have: the one way an operator on numbers fails that no
+type says. The proofs split into the finitely many cases the units make and
+compute each: `binTy` and `evalBin` match on string literals, which leaves
+Lean without equations to rewrite them by, and a concrete case needs none.
+
+The other operands -- strings, colours, lists, finishes, gradients, `and`
+and `or` -- are held to the model by the differential tests only. Proving
+them sound would meet three things the type system does by design: a union
+let through where one of its members would do, a record type naming only
+the fields its values have at least (`==` compares the others), and a
+tagged type saying nothing of its arguments, so that `linear(1, 2) * 0.5`
+is a gradient scaled to the check pass and a refusal to the evaluator.
+
 ## What it found
 
 Writing the model turned up three crashes in the Rust, each now fixed with
@@ -186,6 +212,13 @@ given a finish; a prop says `finish` now, nothing relied on it, and it is
 gone (`a_finish_is_not_a_record_of_its_fields`). Put back, the proof fails
 at exactly that case.
 
+Tracing `binary_ty` beside `binary_values` found the check pass saying
+nothing of `[1px] == [1deg]`, which the evaluator refuses: two numbers
+compared were held to one quantity, but not two numbers inside lists,
+records or calls compared. `Ty::mismatch` does over types what
+`Value::mismatch` does over values
+(`a_comparison_of_lists_holds_their_numbers_to_one_quantity`).
+
 Transcribing the readers also showed the pair reader refusing a bare
 `auto`, which the check pass and the language reference both take; the
 model transcribed the Rust faithfully, refusal and all, and the reader now
@@ -208,9 +241,9 @@ just test-formal               # and hold the Rust to it, 200 seeds
 just test-formal 1000 5000     # 5000 seeds from 1000
 ```
 
-`test-formal` asks 680 questions a seed, of seven kinds: `fits`, `satisfies`,
-`accepts`, `conforms`, `join`, `widened` and `of`. A thousand seeds take
-about twenty seconds. The law tests run in `just test`:
+`test-formal` asks 920 questions a seed, of nine kinds: `binary` and `eval`
+for every operator, `fits`, `satisfies`, `accepts`, `conforms`, `join`,
+`widened` and `of`. A thousand seeds take about twenty-five seconds. The law tests run in `just test`:
 
 ```text
 cargo test -p fairlightui-formal-tests --test law_tests
@@ -226,7 +259,7 @@ formal/.lake/build/bin/fairlight-oracle /tmp/q.jsonl
 
 ## Keeping it true
 
-A change to `check::Ty`, `fits`, `Ty::join`, `Ty::widened`, `Ty::of`, `conforms`,
+A change to `check::Ty`, `fits`, `binary_ty`, `env::binary_values`, `Ty::join`, `Ty::widened`, `Ty::of`, `conforms`,
 `satisfies` for a modelled want, or a reader in `props.rs` for one, changes
 the model too:
 
@@ -247,6 +280,7 @@ behind the `formal` feature, which only the test crate turns on.
 - **The other wants.** A finish, a material, a profile, a motion, a carve
   and an outline are read with the material table and the theme; modelling
   them needs a model of those.
+- **Operators on all but numbers**, proved; see above.
 - **`synth` and `check` over expressions.** The model takes a type as given;
   that the check pass gives an expression the type it does, and that
   evaluating the expression gives a value of it, is the other half of T2 and

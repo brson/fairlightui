@@ -7,3 +7,4 @@ import Fairlight.Proofs.Lists
 import Fairlight.Proofs.Laws
 import Fairlight.Proofs.NoFalseAlarm
 import Fairlight.Proofs.Fits
+import Fairlight.Proofs.Binary
