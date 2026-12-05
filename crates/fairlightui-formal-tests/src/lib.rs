@@ -258,6 +258,62 @@ impl Gen {
         }
     }
 
+    /// An expression over the names in `vars`, as `.fui` writes it and as
+    /// the model's `Expr` in JSON.
+    pub fn expr(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
+        let leaf = depth == 0;
+        match self.rng.random_range(0..if leaf { 5 } else { 10 }) {
+            0 => ("1".into(), json!("int")),
+            1 => {
+                let u = self.pick(UNITS);
+                let src = match u {
+                    Unit::None => "2.0".to_string(),
+                    u => fmt!("2{}", u.as_str()),
+                };
+                (src, json!({ "num": unit_to_json(u) }))
+            }
+            2 => {
+                let n = self.pick(&["a", "b"]);
+                (fmt!("\"{n}\""), json!({ "str": n }))
+            }
+            3 => ("true".into(), json!("bool")),
+            4 => match vars.is_empty() {
+                true => ("1".into(), json!("int")),
+                false => {
+                    let n = vars[self.rng.random_range(0..vars.len())].clone();
+                    (n.clone(), json!({ "var": n }))
+                }
+            },
+            5 => {
+                let n = self.rng.random_range(0..=2);
+                let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.expr(depth - 1, vars)).unzip();
+                (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
+            }
+            6 => {
+                let op = self.pick(&["-", "not"]);
+                let (src, ast) = self.expr(depth - 1, vars);
+                (fmt!("{op} ({src})"), json!({ "unary": [op, ast] }))
+            }
+            7 | 8 => {
+                let op = self.pick(OPS);
+                let written = match op {
+                    "<" => ".<",
+                    ">" => ".>",
+                    op => op,
+                };
+                let (a, aa) = self.expr(depth - 1, vars);
+                let (b, ba) = self.expr(depth - 1, vars);
+                (fmt!("({a} {written} {b})"), json!({ "binary": [op, aa, ba] }))
+            }
+            _ => {
+                let (c, ca) = self.expr(depth - 1, vars);
+                let (a, aa) = self.expr(depth - 1, vars);
+                let (b, ba) = self.expr(depth - 1, vars);
+                (fmt!("(if {c} {{ {a} }} else {{ {b} }})"), json!({ "cond": [ca, aa, ba] }))
+            }
+        }
+    }
+
     pub fn near(&mut self, t: &Ty, depth: u32) -> Ty {
         match t {
             Ty::List(e) => Ty::List(Box::new(self.near(e, depth.saturating_sub(1)))),

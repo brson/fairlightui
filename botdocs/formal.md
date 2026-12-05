@@ -76,6 +76,8 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
+| `Expr`, `synth`, `unaryTy` | `ast::Expr`'s literals, names, lists, `-`, `not`, operators and `if`; `check::synth` of them | `Fairlight/Expr.lean` |
+| `evalAll`, `unaryVal` | `env::eval` of them, every outcome a run could have | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
 | `conforms` | `check::conforms` | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
@@ -183,6 +185,18 @@ the fields its values have at least (`==` compares the others), and a
 tagged type saying nothing of its arguments, so that `linear(1, 2) * 0.5`
 is a gradient scaled to the check pass and a refusal to the evaluator.
 
+**An expression evaluates to its type** (`expr_sound`, `Proofs/Expr.lean`),
+T1 for the expressions that compute numbers and truths. Where every part of
+an expression -- a literal, a name, `-`, `not`, an arithmetic or comparison
+operator, `and`, `or`, `if` -- is typed a number of a known unit, a whole
+number or true or false, the check pass says nothing of it, and each name
+holds a value of its type, every run of the evaluator gives a value of the
+type the check pass gave the whole. "Every run": the model does not know
+whether a boolean is true, so `evalAll` has both arms of every `if` and
+both ways of every `and` and `or`. It is the operators' proof composed with
+the join's laws, and it leaves out what that does, overflow, and the parts
+whose types are not plain.
+
 ## What it found
 
 Writing the model turned up three crashes in the Rust, each now fixed with
@@ -243,7 +257,11 @@ just test-formal 1000 5000     # 5000 seeds from 1000
 
 `test-formal` asks 920 questions a seed, of nine kinds: `binary` and `eval`
 for every operator, `fits`, `satisfies`, `accepts`, `conforms`, `join`,
-`widened` and `of`. A thousand seeds take about twenty-five seconds. The law tests run in `just test`:
+`widened` and `of`. A second test, `expressions_agree`, writes ten expressions a seed over
+three names of generated types, has the Rust parse, type and evaluate each,
+and asks the model's `synth` and `evalAll`: the type and whether it is
+refused must be the model's, and the Rust's outcome one of the model's. A
+thousand seeds of both take about twenty-five seconds. The law tests run in `just test`:
 
 ```text
 cargo test -p fairlightui-formal-tests --test law_tests
@@ -280,13 +298,14 @@ behind the `formal` feature, which only the test crate turns on.
 - **The other wants.** A finish, a material, a profile, a motion, a carve
   and an outline are read with the material table and the theme; modelling
   them needs a model of those.
-- **Operators on all but numbers**, proved; see above.
-- **`synth` and `check` over expressions.** The model takes a type as given;
-  that the check pass gives an expression the type it does, and that
-  evaluating the expression gives a value of it, is the other half of T2 and
-  the first step of T1. The expression language is small (thirteen kinds of
-  expression), but its evaluator lives in `env.rs` with the building of the
-  element tree.
+- **Operators on all but numbers**, and expressions with a part not plain,
+  are held to the model by the differential tests only; see above.
+- **The rest of the expressions**: records, fields, indexes, ranges,
+  strings with holes, calls to functions and tagged values, and `check`
+  against a property's want. The model has the part that computes from
+  values; these are the next of it. T2 of a whole expression, that some run
+  reaches what the check pass refuses, needs the refusals' witnesses
+  composed as `expr_sound` composes the types.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

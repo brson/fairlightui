@@ -16,6 +16,9 @@ line, and writes one answer per line to stdout, in order:
 {"fits": [T, T]}       →  bool    (fits)
 {"binary": [O, T, T]}  →  [T, bool]  (binTy: the type and whether refused)
 {"eval": [O, V, V]}    →  V | null   (evalBin)
+{"expr": [[[N, T, V], …], E]}  →  [T, bool, [V | null, …]]
+                          (synth, of the names typed, and evalAll, of them
+                           holding the values: every outcome a run could have)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -52,6 +55,17 @@ def answer (q : Json) : Except String Json := do
     return match evalBin (← op.getStr?) (← Value.fromJson a) (← Value.fromJson b) with
       | some r => r.toJson
       | none => Json.null
+  | "expr" =>
+    let (vars, e) ← pair v
+    let vars ← (← vars.getArr?).toList.mapM fun x => triple x
+    let types ← vars.mapM fun (n, t, _) => return ((← n.getStr?), (← Ty.fromJson t))
+    let values ← vars.mapM fun (n, _, x) => return ((← n.getStr?), (← Value.fromJson x))
+    let e ← Expr.fromJson e
+    let (t, refused) := synth types e
+    let outcomes := (evalAll values e).map fun o => match o with
+      | some r => r.toJson
+      | none => Json.null
+    return Json.arr #[t.toJson, Json.bool refused, Json.arr outcomes.toArray]
   | "fits" =>
     let (a, b) ← pair v
     return Json.bool (fits (← Ty.fromJson a) (← Ty.fromJson b))

@@ -32,6 +32,15 @@ pub fn binary_values(op: &str, a: &Value, b: &Value) -> Option<Value> {
     }
 }
 
+/// The type the check pass gives the expression written `src`, with `vars`
+/// in scope, and whether it says anything is wrong in it; and what the
+/// evaluator makes of it with them holding `values`, `None` for a refusal.
+pub fn expr(src: &str, vars: &[(String, Ty)], values: &[(String, Value)]) -> (Ty, bool, Option<Value>) {
+    let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
+    let (t, refused) = crate::check::synth_alone(vars, &e);
+    (t, refused, crate::env::eval_alone(values, &e))
+}
+
 pub fn fits(got: &Ty, declared: &Ty) -> bool {
     crate::check::fits(got, declared)
 }

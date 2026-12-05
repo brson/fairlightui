@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import Fairlight.Want
+import Fairlight.Expr
 
 /-!
 # The oracle's encoding
@@ -149,6 +150,28 @@ partial def Value.toJson : Value → Json
   | .name n => Json.mkObj [("name", n)]
   | .indexed n => Json.mkObj [("indexed", n)]
   | .call n xs => Json.mkObj [("call", Json.arr #[n, Json.arr (xs.map Value.toJson).toArray])]
+
+partial def Expr.fromJson (j : Json) : Except String Expr := do
+  if let .ok s := j.getStr? then
+    return ← match s with
+      | "int" => pure .int | "bool" => pure .bool
+      | s => throw s!"no expression `{s}`"
+  let (k, v) ← single j
+  match k with
+  | "num" => return .num (← Unit.fromJson v)
+  | "str" => return .str (← v.getStr?)
+  | "var" => return .var (← v.getStr?)
+  | "list" => return .list (← (← v.getArr?).toList.mapM Expr.fromJson)
+  | "unary" => do
+    let (op, e) ← pair v
+    return .unary (← op.getStr?) (← Expr.fromJson e)
+  | "binary" => do
+    let (op, a, b) ← triple v
+    return .binary (← op.getStr?) (← Expr.fromJson a) (← Expr.fromJson b)
+  | "cond" => do
+    let (c, a, b) ← triple v
+    return .cond (← Expr.fromJson c) (← Expr.fromJson a) (← Expr.fromJson b)
+  | k => throw s!"no expression `{k}`"
 
 def Want.fromJson (j : Json) : Except String Want := do
   if let .ok s := j.getStr? then

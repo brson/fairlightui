@@ -1610,6 +1610,17 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
     binary_values(op, a, b, span)
 }
 
+/// `e` evaluated with only `vars` bound, or `None` where the evaluator
+/// refuses it.
+pub(crate) fn eval_alone(vars: &[(String, Value)], e: &Expr) -> Option<Value> {
+    let m = Model::default();
+    let mut env = Env::new(Inputs::at(&m, 0.0));
+    for (n, v) in vars {
+        env.push(n, v.clone());
+    }
+    eval(e, &env).ok()
+}
+
 /// `a op b`, the operands evaluated: every operator but the two that
 /// short-circuit, which are `binary`'s.
 pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<Value, Diag> {

@@ -21,6 +21,7 @@ use rmx::serde_json::{Value as Json, json};
 use fairlightui_lang::check::{self, Ty};
 use fairlightui_lang::diag::Span;
 use fairlightui_lang::formal;
+use fairlightui_lang::value::Value;
 use fairlightui_formal_tests::*;
 
 const DEPTH: u32 = 3;
@@ -135,4 +136,47 @@ fn oracle_agrees() {
     }
     println!("{} questions asked", cases.len());
     assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), cases.len(), failures.iter().take(20).join("\n"));
+}
+
+/// Expressions over names of generated types holding values of them: the
+/// check pass's type and whether it says anything, against the model's
+/// `synth`, and the evaluator's outcome among the model's `evalAll`, which
+/// has every outcome some run could have, a boolean's truth being nothing
+/// the model knows.
+#[test]
+fn expressions_agree() {
+    if std::env::var("FORMAL_ORACLE_TEST").is_err() {
+        println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
+        return;
+    }
+    let mut asked = Vec::new();
+    for seed in env_seeds("FORMAL_ORACLE", 0, 200) {
+        let mut g = Gen::new(seed);
+        for _ in 0..PER_SEED {
+            let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
+            let types: Vec<Ty> = names.iter().map(|_| match g.rng.random_range(0..3) {
+                0 => Ty::Bool,
+                _ => g.operand(1),
+            }).collect();
+            let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
+            let (src, ast) = g.expr(3, &names);
+            let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
+            let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
+            let env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
+            let rust = formal::expr(&src, &vars, &vals);
+            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust));
+        }
+    }
+    let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());
+    let mut failures = Vec::new();
+    for ((what, _, (t, refused, outcome)), model) in asked.iter().zip(&answers) {
+        let outcome = outcome.as_ref().map_or(Json::Null, value_to_json);
+        let typed = json!([ty_to_json(t), refused]);
+        let outcomes = model[2].as_array().expect("outcomes");
+        if json!([model[0], model[1]]) != typed || !outcomes.contains(&outcome) {
+            failures.push(fmt!("{what}\n  rust:  {typed} {outcome}\n  model: {model}"));
+        }
+    }
+    println!("{} expressions asked", asked.len());
+    assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), asked.len(), failures.iter().take(20).join("\n"));
 }

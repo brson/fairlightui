@@ -869,6 +869,18 @@ fn binary(
     binary_ty(scope, op, x, y, span, a.span, b.span, out)
 }
 
+/// `synth` in a normal check with only `vars` in scope: the type of `e`,
+/// and whether the pass says anything is wrong in it.
+pub(crate) fn synth_alone(vars: &[(String, Ty)], e: &Expr) -> (Ty, bool) {
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+    for (n, t) in vars {
+        scope.push(n, t.clone());
+    }
+    let mut out = Vec::new();
+    let t = synth(&scope, e, &mut out);
+    (t, !out.is_empty())
+}
+
 /// `binary_ty` in a normal check with nothing in scope: the type of
 /// `x op y`, and whether the pass says anything is wrong with it.
 pub(crate) fn binary_alone(op: &str, x: Ty, y: Ty) -> (Ty, bool) {
