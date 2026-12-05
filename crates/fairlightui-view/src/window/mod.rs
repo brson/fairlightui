@@ -48,6 +48,15 @@ use stats::{Stages, Startup};
 /// What the app's thread wakes the event loop with: a scene is ready.
 pub struct Built;
 
+/// How long a frame drawn just after a finish slider moved waits for the
+/// scene with that edit in it, so the scene changes in the frame the slider
+/// does rather than one behind it.
+///
+/// A frame at 60 Hz: an edit is a write and a reparse, which is a few
+/// milliseconds unoptimised, and a document slower than this is drawn the
+/// frame after, as it was before there was any waiting.
+const EDIT_PATIENCE: std::time::Duration = std::time::Duration::from_millis(16);
+
 /// Run the app `make` makes in a window, building its scenes on a thread of
 /// its own, with the panels around it if there is an `inspector`.
 pub fn run<A: App + 'static>(
@@ -671,9 +680,10 @@ impl Host {
             self.sources = sources;
             self.front.sources(sources);
         }
-        if let Some(took) = self.front.take() {
+        let (built, took) = self.front.take_edited(Instant::now() + EDIT_PATIENCE);
+        if built > 0 {
             self.stages.build += took;
-            self.stages.built += 1;
+            self.stages.built += built;
             if let (Some(scene), Some(p)) = (self.front.scene(), self.panels.as_mut()) {
                 p.observe(scene);
             }
