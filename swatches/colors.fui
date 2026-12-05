@@ -24,15 +24,15 @@ defs colors {
   let gray7_static = #b8b8b8
   let gray8_static = #d5d5d5
 
-  let red_static = #f33535
-  let orange_static = #f38e35
-  let yellow_static = #f3da35
-  let green_static = #35c944
-  let cyan_static = #35daf3
-  let blue_static = #357bf3
-  let purple_static = #a435f3
-  let pink_static = #f33594
-  let brown_static = #8a5530
+  let red_static = #f35256
+  let orange_static = #f3923d
+  let yellow_static = #f3dc30
+  let green_static = #56f360
+  let cyan_static = #57ddf3
+  let blue_static = #618bf3
+  let purple_static = #c680f3
+  let pink_static = #f35091
+  let brown_static = #b67c55
 
   let gray1_dark = gray1_static
   let gray2_dark = gray2_static
